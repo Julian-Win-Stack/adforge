@@ -12,8 +12,7 @@ from evals.repeated_asks.runner import Session, save_attempt
 from gateway.fake import turn
 from gateway.types import Turn
 
-from .test_asked_changes_ways_out import note_for
-from .test_repeated_asks_eval import Playing, playing  # noqa: F401 (fixture)
+from .test_repeated_asks_eval import Playing, filed_note, filmed_turns, playing  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
 CASES = load_cases(LINKED_CASES_FILE)
@@ -39,26 +38,40 @@ def test_linked_reports_match_the_owner_and_scene_scripts(
 ) -> None:
     case = CASES[case_id]
     turns: list[list[Turn]] = []
+    filed = 0
     for number, (message, scenes) in enumerate(zip(case.messages, scenes_by_ask, strict=True), 1):
         batch: list[Turn] = []
-        if number == 1 or (case.kind == "works_everywhere" and scenes):
-            batch.append(turn(calls=[note_for(scenes, message, new_asked_change=message.say)]))
+        if scenes and (number == 1 or case.kind == "works_everywhere"):
+            filed += 1
+            first, *others = scenes
+            batch.append(turn(calls=[filed_note(first, message.say, new_asked_change=message.say)]))
+            if others:
+                batch.append(
+                    turn(
+                        calls=[
+                            filed_note(scene, message.say, asked_change=filed) for scene in others
+                        ]
+                    )
+                )
         elif scenes:
-            note = note_for(scenes, message, asked_change=1)
-            batch.append(turn(calls=[note]))
+            notes = [filed_note(scene, message.say, asked_change=1) for scene in scenes]
+            batch.append(turn(calls=notes))
             if case.kind != "scene_joins_later":
-                batch.append(turn(calls=[note]))
+                batch.append(turn(calls=notes))
         elif restore and number == 5:
             batch.append(
                 turn(calls=[("use_version", {"scene": scene, "version": 1}) for scene in (1, 3)])
             )
         elif closure_replies and number >= 4:
             earlier = THREE if case.kind == "all_scenes_fail" else (2,)
-            batch.append(turn(calls=[note_for(earlier, message, asked_change=1)]))
+            batch.append(
+                turn(calls=[filed_note(scene, message.say, asked_change=1) for scene in earlier])
+            )
         if scenes:
-            turns.append([*batch, turn(says="I'll check how the changes turn out.")])
-            batch = []
-        turns.append([*batch, turn(says="Here's how your request turned out.")])
+            batch.extend(filmed_turns(message, scenes))
+        else:
+            batch.append(turn(says="Here's how your request turned out."))
+        turns.append(batch)
 
     record = playing(case, turns)
     assert not record["error"], record

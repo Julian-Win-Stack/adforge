@@ -6,11 +6,11 @@ from django.db.models import Q
 
 from . import cut_and_send, library_items
 from .library import PagePhoto
-from .models import PICTURE_PLAN_CHOICES, ProducedItem, Scene, SceneStep
+from .models import HISTORICAL_SCENE_WORK, PICTURE_PLAN_CHOICES, ProducedItem, Scene, SceneStep
 
 type PictureKind = Literal["starting_picture", "end_picture"]
 DRAWING_STEPS = (
-    SceneStep.Kind.SCENE_AGENT,
+    HISTORICAL_SCENE_WORK,
     SceneStep.Kind.DRAW_SCENE_PICTURE,
     SceneStep.Kind.END_SCENE_PICTURE,
 )
@@ -28,7 +28,7 @@ def from_agent(picture: ProducedItem) -> bool:
 def current(scene: Scene) -> ProducedItem | None:
     picture = (
         scene.produced.filter(
-            Q(step__kind=SceneStep.Kind.SCENE_AGENT) | Q(step__status=SceneStep.Status.FINISHED),
+            Q(step__kind=HISTORICAL_SCENE_WORK) | Q(step__status=SceneStep.Status.FINISHED),
             kind=ProducedItem.Kind.STARTING_PICTURE,
             step__kind__in=DRAWING_STEPS,
         )
@@ -153,7 +153,7 @@ def visible(picture: ProducedItem) -> bool:
         return False
     newest = (
         scene.produced.filter(
-            Q(step__kind=SceneStep.Kind.SCENE_AGENT) | Q(step__status=SceneStep.Status.FINISHED),
+            Q(step__kind=HISTORICAL_SCENE_WORK) | Q(step__status=SceneStep.Status.FINISHED),
             kind=ProducedItem.Kind.STARTING_PICTURE,
             step__kind__in=DRAWING_STEPS,
         )

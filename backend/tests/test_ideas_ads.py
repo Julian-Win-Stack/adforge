@@ -10,25 +10,33 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents.models import ToolCall
-from agents.plan_tools import WritePlan
+from agents.plan_tools import OneAgentWritePlan
 from agents.producer_common import _with_its_page
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs import library_sheets, notices
+from jobs.cast import members
 from jobs.library import Moment, VideoWatch, keep_watch
 from jobs.models import Job, ProducedItem, ProductVideo, ReferenceAdBreakdown, SceneStep
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, chat, facts_ok, handoffs, results_of
-from .scene_script import script_scene_agents
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 from .test_owner_video_purpose import send_video
 from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _messages, _the_card, an_idea
 from .test_producer_checks import failing
 from .test_reference_ads import answer as reference_labels
 from .test_reference_ads import two_shots  # noqa: F401 (a fixture)
-from .test_write_plan import MIXED_SCENES, plan
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import MIXED_SCENES, free_plan_from
+from .test_write_plan import plan as checked_plan
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def plan(**changes: Any) -> dict[str, Any]:
+    return free_plan_from(checked_plan(**changes))
 
 
 @pytest.mark.real_ffmpeg
@@ -192,7 +200,6 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     settings.ONE_AD_AT_A_TIME = True
     _card_shown(producer, product_page_url)
     card_id = _the_card(api, session_id)["id"]
-    reply_quote = "Hot all morning"
     numbers = (1, 2, 3)
     voices = ["Warm and clear", "Low and bright", "Easy and upbeat"]
     moods = ["Acoustic guitar", "Bright strings", "Soft piano"]
@@ -220,13 +227,7 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
                 ("create_music", {"ad": ad}),
             ]
         )
-    calls.extend(
-        (
-            "start_scene_agent",
-            {"ad": ad, "scene": 1, "instruction": "Film the plan.", "quotes": [reply_quote]},
-        )
-        for ad in numbers
-    )
+    calls.extend(draw(ad=ad) for ad in numbers)
     fake_model.respond("fact_check", *(facts_ok(1) for _ in numbers))
     fake_model.respond("produce", turn(calls=calls), turn(says="I'm filming all three ads."))
 
@@ -237,8 +238,9 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     ads = list(owner.jobs.order_by("number"))
     assert {ad.product_id for ad in ads} == {owner.product.pk}
     assert owner.product.product_url == product_page_url
-    assert [ad.person_looks for ad in ads] == looks
-    assert [ad.person_voice for ad in ads] == voices
+    assert [(members(ad)[0].looks, members(ad)[0].voice) for ad in ads] == list(
+        zip(looks, voices, strict=True)
+    )
     assert [ad.music_mood for ad in ads] == moods
     for kind in (ProducedItem.Kind.PORTRAIT, ProducedItem.Kind.MUSIC):
         assert len({ad.produced.get(kind=kind).file for ad in ads}) == 3
@@ -247,24 +249,29 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
         SceneStep.objects.filter(pk__in=pending, status=SceneStep.Status.RUNNING)
         .order_by("scene__job__number")
         .values_list("scene__job__number", flat=True)
-    ) == [1, 2, 3], [results_of(tool) for tool in ("write_plan", "start_scene_agent")]
+    ) == [1, 2, 3], [results_of(tool) for tool in ("write_plan", "draw_scene_picture")]
 
     other = api.post("/api/sessions/", {}, format="json").json()["id"]
     refused = api.post(f"/api/sessions/{other}/messages/", {"text": "Make an ad."})
     assert refused.status_code == 409
     assert api.get(f"/api/sessions/{other}/messages/").json() == []
 
-    # A worker for ad 3 is the first to return, while ads 1 and 2 remain in flight.
+    # Ad 3's draw and film finish while the other ads' draws are still queued.
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.answer_unscripted("transcribe_line", lambda _: {"text": talking["line"]})
     pending.insert(0, pending.pop())
-    script_scene_agents(fake_model)
-    settings.PRODUCER_MOST_NUDGES = 2
-    producer.woken(
-        "The third ad's shots are ready.",
+    producer.steps.run_next()
+    producer.told("Film the third ad.", film(ad=3), "I'm filming ad 3.")
+    pending.insert(0, pending.pop())
+    producer.steps.run_next()
+    producer.told(
+        "Finish ad 3.",
+        keep(1, ad=3),
         ("assemble_ad", {"ad": 3}),
         ("see", {**REVIEW_FIRST_AD[1], "ad": 3}),
         "Here is ad 3.",
     )
-    settings.PRODUCER_MOST_NUDGES = 0
     finished = ads[2].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     look_call = ToolCall.objects.get(session_id=session_id, tool="see")
     assert look_call.job_id == ads[2].pk, look_call.result
@@ -279,16 +286,31 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
 
     pending.reverse()
     failure = "No usable view of the handle."
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": failure})]))
-    producer.woken("Ad 2 needs another view of the handle. Ad 1 is still filming.")
-    assert failure in str(handoffs("produce")[-1]["conversation"])
-    assert failure in ads[1].scenes.get().steps.get(kind=SceneStep.Kind.SCENE_AGENT).result
+    producer.steps.run_next()
+    producer.told(
+        "Use the best of the other ads.",
+        (
+            "give_up",
+            {
+                "ad": 2,
+                "scene": 1,
+                "reason": failure,
+                "alternative": "Try a view from the other side.",
+            },
+        ),
+        "Ad 2 needs a different view of the handle.",
+    )
+    assert failure in results_of("give_up")[-1]
     assert not ads[1].produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
 
-    script_scene_agents(fake_model)
-    producer.woken(
+    producer.steps.run_next()
+    producer.told("Film ad 1.", film(ad=1), "I'm filming ad 1.")
+    producer.steps.run_held()
+    producer.told(
+        "Finish ad 1.",
+        keep(1, ad=1),
         ("assemble_ad", {"ad": 1}),
-        REVIEW_FIRST_AD,
+        ("see", {**REVIEW_FIRST_AD[1], "ad": 1}),
         "Here is ad 1.",
     )
     other_finished = ads[0].produced.get(kind=ProducedItem.Kind.FINISHED_AD)
@@ -316,9 +338,9 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
     tried: list[int] = []
     blocked = True
 
-    save = WritePlan.run
+    save = OneAgentWritePlan.run
 
-    def required_write(tool: WritePlan, call: ToolCall) -> str:
+    def required_write(tool: OneAgentWritePlan, call: ToolCall) -> str:
         job = _with_its_page(call, "its plan needs it", ad=tool.ad)
         tried.append(job.number)
         if blocked and job.number == 2:
@@ -326,8 +348,8 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
         return save(tool, call)
 
     # Inject the required-tool failure at the ad boundary. Saving a plan makes no model call.
-    monkeypatch.setattr(WritePlan, "stops_ad_when_filter_blocks", True)
-    monkeypatch.setattr(WritePlan, "run", required_write)
+    monkeypatch.setattr(OneAgentWritePlan, "stops_ad_when_filter_blocks", True)
+    monkeypatch.setattr(OneAgentWritePlan, "run", required_write)
     fake_model.respond(
         "produce",
         turn(calls=[("write_plan", plan(ad=ad)) for ad in (2, 1, 2)]),

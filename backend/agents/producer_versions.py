@@ -154,8 +154,7 @@ class AssembleAd(AdTool):
         shown = _last_shown_file(call.session, job) == ad.file
         review = ""
         if (
-            call.session.one_agent
-            and not shown
+            not shown
             and not job.produced.filter(
                 kind=ProducedItem.Kind.FINISHED_AD, version__lt=ad.version
             ).exists()
@@ -306,18 +305,12 @@ class UseVersion(AdTool):
                 go_back(scene, self.version)
             except SceneBusy as busy:
                 raise Refused(str(busy)) from busy
-            if call.session.one_agent:
-                return (
-                    f"Scene {number}'s v{self.version} {VERSION_RESTORED} "
-                    "It hasn't been filmed again yet. File the approved change with "
-                    "file_scene_change. Use draw_scene_picture if a current starting picture "
-                    "is needed. Use film with the current cast and voice, keep the clip, "
-                    "then assemble the ad."
-                )
             return (
                 f"Scene {number}'s v{self.version} {VERSION_RESTORED} "
-                "It hasn't been filmed again yet. Start its scene agent to draw a current picture "
-                "and film it with the current voice and presenter, then assemble the ad."
+                "It hasn't been filmed again yet. File the approved change with "
+                "file_scene_change. Use draw_scene_picture if a current starting picture "
+                "is needed. Use film with the current cast and voice, keep the clip, "
+                "then assemble the ad."
             )
         in_use = _current_clip_in_use(scene)
         if (
@@ -494,8 +487,6 @@ def _assemble_current(
     defer_first_delivery: bool,
     music_mix: MusicMixChoice,
 ) -> tuple[ProducedItem, bool]:
-    from .tasks import fallback_scenes, fallback_signatures
-
     try:
         with transaction.atomic():
             # Keep the choices, current version and message on the same job lock as
@@ -507,12 +498,6 @@ def _assemble_current(
             timeline = work.ad_timeline(scenes, music, job=job)
             mix = _mix_for_join(job, timeline.seconds, music_mix)
             mix_record = mix.record()
-            if (fallbacks := fallback_scenes(job)) and (
-                job.words_page is None
-                or job.words_page.get("recovered_scenes") != fallback_signatures(fallbacks)
-                or job.words_page["timings"] != ad_words.timings_of(timeline)
-            ):
-                raise Refused("write the words page with the replacement shot's photo and words.")
             layer = ad_words.layer_of(job.words_page)
             # Only compared here. The card's photo is described when the ad is joined.
             card_key = "words_page" if layer is not None else "card"
@@ -584,8 +569,6 @@ def assembly_inputs(
     job: Job, *, music_required: bool = True
 ) -> tuple[list[work.SceneCut], ProducedItem | None]:
     """The scenes, any kept footage and music, shared by previewing cuts and joining."""
-    from .tasks import failed_approaches
-
     scenes = list(job.scenes.all())
     being_made = [
         scene.number
@@ -593,7 +576,6 @@ def assembly_inputs(
         if scene.steps.filter(
             kind__in=(
                 SceneStep.Kind.CLIP,
-                SceneStep.Kind.SCENE_AGENT,
                 *one_agent_scenes.MAKING_STEPS,
             ),
             status=SceneStep.Status.RUNNING,
@@ -608,24 +590,15 @@ def assembly_inputs(
     if unfinished:
         isnt, them = ("isn't", "it") if len(unfinished) == 1 else ("aren't", "them")
         problem = f"{_scenes([scene.number for scene in unfinished])} {isnt} finished."
-        if any(failed_approaches(scene) for scene in unfinished):
-            blockers.append(f"{problem} Follow the next replacement step in Shot recovery.")
-        else:
-            blockers.append(
-                f"{problem} Film {them} again or remove {them} with remove_scene"
-                f"{'.' if being_made else ', then assemble the ad.'}"
-            )
-    if being_made and job.session and job.session.one_agent:
+        blockers.append(
+            f"{problem} Film {them} again or remove {them} with remove_scene"
+            f"{'.' if being_made else ', then assemble the ad.'}"
+        )
+    if being_made:
         verb = "has" if len(being_made) == 1 else "have"
         blockers.append(
             f"{_scenes(being_made).capitalize()} still {verb} work in progress. "
             "You'll be told when it finishes; assemble the ad then."
-        )
-    elif being_made:
-        is_, it = ("clip is", "it's") if len(being_made) == 1 else ("clips are", "they're")
-        blockers.append(
-            f"{_scenes(being_made)}'s {is_} still being made. You'll be told when {it} "
-            "ready; assemble the ad then."
         )
     if blockers:
         raise Refused(" ".join(blockers))
@@ -720,7 +693,7 @@ def publish_first_joins(
             )
             if look is None and not review_interrupted:
                 continue
-            if session.one_agent and _review_work_waiting(first):
+            if _review_work_waiting(first):
                 continue
             revised = (
                 latest(job, ProducedItem.Kind.FINISHED_AD)
@@ -776,8 +749,7 @@ def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
     """Show a finished ad when it differs from the last one shown for this job."""
     if _last_shown_file(session, ad.job) != ad.file:
         _post_ad(session, ad, made_for)
-    elif session.one_agent:
-        _report_give_ups(ad.job)
+    _report_give_ups(ad.job)
 
 
 @transaction.atomic
@@ -789,8 +761,7 @@ def _post_ad(session: Session, ad: ProducedItem, made_for: str) -> None:
         text=f"Ad version {ad.version}, with {made_for}." if made_for else "",
         carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
     )
-    if session.one_agent:
-        _report_give_ups(ad.job)
+    _report_give_ups(ad.job)
 
 
 def _report_give_ups(job: Job) -> None:
@@ -829,7 +800,7 @@ def _current_clip_in_use(scene: Scene) -> ProducedItem | None:
         newest is None
         or newest != stale.current_clip(scene)
         or scene.steps.filter(
-            kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.FILM_SCENE, SceneStep.Kind.SCENE_AGENT],
+            kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.FILM_SCENE],
             status=SceneStep.Status.RUNNING,
         ).exists()
     ):

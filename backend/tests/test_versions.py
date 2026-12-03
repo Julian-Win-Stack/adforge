@@ -8,42 +8,97 @@ go-back, which code calls; the models are faked at the gateway, but the clips ar
 tiny videos and ffmpeg runs for real."""
 
 from collections.abc import Callable
+from datetime import timedelta
 
 import pytest
 from rest_framework.test import APIClient
 
+from adforge import file_store
 from agents.models import ToolCall
+from chat import messages
 from chat.models import Attachment, Message
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs import library, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
+from .archived_cards import archived_card_ad, draw_version, saved_picture  # noqa: F401 (a fixture)
 from .conftest import HeldSteps, paid_for, results_of, sent_list_in_the_store
-from .test_producer_broll import checked  # noqa: F401 (a fixture)
-from .test_producer_picture_restore import (  # noqa: F401 (a fixture)
-    SCENE,
-    SLOWER,
-    higher_then_slower,
-)
+from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
+from .test_producer_picture_restore import SCENE, SLOWER
 from .test_producer_picture_then_clip import (
     HIGHER,
     ads,
     assemble,
-    assembled,  # noqa: F401 (a fixture)
     clip,
-    new_picture,
     status,
 )
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("checked", "higher_then_slower"),
+    pytest.mark.usefixtures("higher_then_slower"),
 ]
 
 NEW_LINE = "Stoneware that keeps your tea hot."
 # Spec #210 point 19: a scene that shows the product has no starting picture; these run on
 # talking scene SCENE (test_producer_picture_restore), whose versions are pictures with clips.
+
+
+@pytest.fixture
+def higher_then_slower(
+    fake_model: FakeModel,
+    archived_card_ad: ProducedItem,  # noqa: F811
+) -> None:
+    scene = the_scene()
+    first = scene.produced.get(kind=ProducedItem.Kind.CLIP)
+    assert first.step is not None and scene.job.session is not None
+    start = saved_picture(scene)
+    ProducedItem.objects.filter(pk=start.pk).update(
+        created_at=first.created_at - timedelta(seconds=1)
+    )
+    first.picture = start
+    first.sent = {**(first.sent or {}), "voice_words": work.voice_words(scene.job)}
+    first.save(update_fields=["picture", "sent"])
+    messages.add(
+        scene.job.session,
+        role=Message.Role.AGENT,
+        carrying=[
+            messages.AttachedFile(
+                Attachment.Kind.PICTURE, start.file, SCENE, work.version_label(start)
+            )
+        ],
+    )
+    for number, note in enumerate((HIGHER, SLOWER), 2):
+        start = saved_picture(scene)
+        start.change = note
+        start.save(update_fields=["change"])
+        step = scene.steps.create(
+            tool_call=first.step.tool_call,
+            kind=SceneStep.Kind.CLIP,
+            status=SceneStep.Status.FINISHED,
+            picture=start,
+            **SceneStep.snapshot(scene),
+        )
+        made = scene.produced.create(
+            job=scene.job,
+            step=step,
+            kind=ProducedItem.Kind.CLIP,
+            version=number,
+            file=file_store.save(f"stored/clip-{number}.mp4", file_store.read(first.file)),
+            seconds=first.seconds,
+            sent=first.sent,
+            picture=start,
+        )
+        messages.add(
+            scene.job.session,
+            role=Message.Role.AGENT,
+            carrying=[
+                messages.AttachedFile(
+                    Attachment.Kind.VIDEO, made.file, SCENE, work.version_label(made), clip=made
+                )
+            ],
+        )
+    fake_model.answer_unscripted("produce", lambda _: turn())
 
 
 def the_scene() -> Scene:
@@ -138,27 +193,11 @@ def test_a_newer_change_after_going_back_is_the_next_version(
 ) -> None:
     work.go_back(the_scene(), 1)
 
-    new_picture(fake_model, steps, say, SCENE, "Make the workshop brighter.")
+    draw_version(fake_model, steps, say, SCENE, "Make the workshop brighter.")
 
     labels = [version.label for version in work.versions(the_scene())]
     assert labels[3:] == ["v4 back to v1", "v5 Make the workshop brighter."]
     assert work.versions(the_scene())[-1].clip == clip(SCENE)
-
-
-def clip_step_from(picture: ProducedItem) -> SceneStep:
-    """Scene 3's clip step from `picture`, started as code starts one after going back."""
-    scene = the_scene()
-    audio = scene.produced.filter(kind="line_audio").latest("version")
-    assert picture.step is not None
-    return SceneStep.objects.create(
-        scene=scene,
-        kind=SceneStep.Kind.CLIP,
-        tool_call=ToolCall.objects.filter(agent="producer").latest("id"),
-        **SceneStep.snapshot(scene),
-        made_from=audio,
-        picture=picture,
-        picture_step=picture.step,
-    )
 
 
 @pytest.mark.parametrize(
@@ -193,7 +232,7 @@ def test_there_is_no_going_back_while_the_scenes_picture_or_clip_is_being_made()
     scene = the_scene()
     SceneStep.objects.create(
         scene=scene,
-        kind=SceneStep.Kind.CLIP,
+        kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
         tool_call=ToolCall.objects.latest("id"),
         **SceneStep.snapshot(scene),
     )
@@ -203,17 +242,16 @@ def test_there_is_no_going_back_while_the_scenes_picture_or_clip_is_being_made()
 
 
 def filming(scene: Scene) -> None:
-    """The scene's agent is filming it again for a note: its own step runs, while each try it
-    makes is kept as a finished step of its own."""
+    """The Producer has started a film that has not finished."""
     SceneStep.objects.create(
         scene=scene,
-        kind=SceneStep.Kind.SCENE_AGENT,
+        kind=SceneStep.Kind.FILM_SCENE,
         tool_call=ToolCall.objects.latest("id"),
         **SceneStep.snapshot(scene),
     )
 
 
-def test_no_clip_is_kept_or_gone_back_to_while_the_scenes_agent_films_it() -> None:
+def test_no_clip_is_kept_or_gone_back_to_while_the_producer_films_it() -> None:
     scene = the_scene()
     filming(scene)
 
@@ -224,10 +262,10 @@ def test_no_clip_is_kept_or_gone_back_to_while_the_scenes_agent_films_it() -> No
     assert len(work.versions(scene)) == 3
 
 
-def test_the_version_in_use_isnt_called_unchanged_while_the_scenes_agent_films_it(
+def test_the_version_in_use_isnt_called_unchanged_while_the_producer_films_it(
     fake_model: FakeModel, say: Callable[..., None]
 ) -> None:
-    # Its agent may put a new try in the scene at any moment: the producer is told to wait.
+    # A completed take can change which version is in use.
     filming(the_scene())
 
     answer = use_version(fake_model, say, "Use the third one.", 3)
@@ -248,8 +286,11 @@ def test_versions_of_a_job_with_no_session_are_still_read() -> None:
 def test_going_back_after_the_voice_changed_copies_the_picture_and_remakes_its_clip() -> None:
     # A clip in the person's old voice isn't the ad's clip any more, however the line reads.
     job = Job.objects.get()
-    job.person_voice = "A soft and measured voice, with an even English accent."
-    job.save(update_fields=["person_voice"])
+    voice = "A soft and measured voice, with an even English accent."
+    job.person_voice = voice
+    if job.cast:
+        job.cast = [{**member, "voice": voice} for member in job.cast]
+    job.save(update_fields=["cast", "person_voice"])
     paid = paid_for()
 
     gone = work.go_back(the_scene(), 1)

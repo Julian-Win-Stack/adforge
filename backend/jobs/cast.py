@@ -25,7 +25,8 @@ def visible(scene: Scene) -> list[str]:
     if scene.people is not None:
         return list(scene.people)
     if scene.saved_person_in_shot or (
-        scene.saved_person_in_shot is None and scene.portrait_shown() is not None
+        scene.saved_person_in_shot is None
+        and (scene.kind == Scene.Kind.TALKING or scene.portrait_shown() is not None)
     ):
         return [EARLIER_PRESENTER]
     return []

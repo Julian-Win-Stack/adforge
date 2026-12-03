@@ -46,6 +46,10 @@ _TOOL_COST = {
     "read_ad": re.compile(rf"^Its finished work cost {_AMOUNT}\.\n?", re.MULTILINE),
 }
 _EARLIER_CALL = re.compile(r"Your (\w+) call answered:")
+_OLD_OWNER_QUESTION_HANDOFF = re.compile(
+    r"If they answer with a photo or a video, call pass_note for scene \d+ "
+    r"with its instruction and checked owner quotes\."
+)
 _SALE_FACT_SECTION = re.compile(
     r"(\nRating:\n[^\n]*)\nSale price ends:\n.*?"
     r"(?=\n(?:Shop logo:|Reviews \(buyers' words,|The page's videos are still being watched\."
@@ -117,6 +121,12 @@ def agent_reply(text: str) -> str:
 
 def system_note(note: SystemNote) -> str:
     text = note.text
+    if note.kind == SystemNote.Kind.AGENT_ASKED:
+        return _OLD_OWNER_QUESTION_HANDOFF.sub(
+            "If they answer with a photo or a video, use add_to_library to save the reference. "
+            "If the owner requests a specific change, use file_scene_change before making it.",
+            text.replace(", and keeps filming its tries meanwhile", ""),
+        )
     for old, new in _OLD_SYSTEM_NOTES.get(note.kind, {}).items():
         text = text.replace(old, new)
     return text

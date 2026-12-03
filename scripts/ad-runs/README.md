@@ -29,16 +29,14 @@ omitted, the first message is the `url`, with the style appended if `--style` is
 ]
 ```
 
-From the VM, run the comparison with the agreed budget. Leave the live `ONE_AGENT`
-setting off. `--one-agent` sets the same choice on the script's new chats before sending
-their first message. Keep quality checks on for the comparison.
+From the VM, run the comparison with the agreed budget and quality checks enabled.
 
 ```sh
-python3 scripts/ad-runs/run.py /path/to/run-dir --name Comparison --pause-at 100 --one-agent
+python3 scripts/ad-runs/run.py /path/to/run-dir --name Comparison --pause-at 100
 ```
 
-`ads.json` still maps each key to its session ID. `run.json` records the path stored on
-each new chat in `agent_paths` (`one_agent` or `legacy`). Resuming skips ads already
-started, and `--one-agent` applies to the new ones. For a no-cost check from `backend/`,
-run `uv run pytest -q tests/test_ad_run_script.py` to exercise both paths with the VM API
-and backend shell faked.
+`ads.json` maps each key to its session ID. `run.json` records the Producer path in
+`agent_paths` and preserves earlier entries. If a pre-cutover session has no recorded path,
+the entry is `unknown`. Resuming skips ads already started. For a no-cost check from
+`backend/`, run `uv run pytest -q tests/test_ad_run_script.py` with the VM API and backend
+shell faked.

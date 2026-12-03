@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents import tasks
 from agents.models import ToolCall
-from agents.scene_forms import PRODUCT_DESIGN_LINE
+from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import StepFinished
@@ -27,11 +27,6 @@ PICTURE_FAILS = {
     **PICTURE_PASSES,
     "physics": {"passes": False, "says": "The handle floats beside the product."},
 }
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 @pytest.fixture

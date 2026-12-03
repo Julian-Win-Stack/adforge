@@ -7,11 +7,13 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from typing import Any
 
 import httpx
 import pytest
 from django.db import connection
+from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
@@ -21,7 +23,7 @@ from agents import tasks
 from chat.models import Session
 from gateway import gateway
 from gateway.fake import FakeModel, turn
-from gateway.models import ModelCall
+from gateway.models import ModelCall, ServicePace
 from gateway.types import Handoff, Picture, ToolUse, Transcription
 from jobs import firecrawl as firecrawl_api
 from jobs.models import Job, SceneStep
@@ -29,6 +31,7 @@ from jobs.notices import warnings_for_ad
 from jobs.watcher import ProbeAnswer
 
 from .conftest import READABLE, FakeFirecrawl, HeldSteps, chat, recorded, shampoo_picked
+from .test_one_agent_scene_pictures import draw
 from .test_pictures_on_azure import script_pictures
 from .test_producer_broll import calling, checked  # noqa: F401
 from .test_providers import wav
@@ -365,17 +368,14 @@ def test_a_scene_waiting_for_pictures_keeps_beating_and_is_not_failed_as_dead(
 ) -> None:
     settings.STEP_HEARTBEAT_SECONDS = 0.02
     settings.STEP_DEAD_AFTER_SECONDS = 0.3
+    settings.STEP_FAILED_AFTER_SECONDS = 0.3
     settings.OPENAI_PICTURES_PER_MINUTE = 60
     settings.SERVICE_LIMIT_NOTICE_SECONDS = 0.05
-    gateway.draw_picture(job=Job.objects.get(), purpose="draw_person", prompt="A potter.")
     script_pictures(fake_model)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": "Draw its picture.", "quotes": ["Go on"]},
-        ),
+    calling(fake_model, say, draw())
+    reserved, _ = ServicePace.objects.update_or_create(
+        service="openai_pictures",
+        defaults={"next_start": timezone.now() + timedelta(minutes=2)},
     )
     (step_id,) = steps.held
     fake_model.respond("produce", turn(says="Done."))
@@ -388,18 +388,23 @@ def test_a_scene_waiting_for_pictures_keeps_beating_and_is_not_failed_as_dead(
 
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(work)
-        deadline = time.monotonic() + 10
-        beats = set()
-        while time.monotonic() < deadline:
-            step = SceneStep.objects.get(pk=step_id)
-            if step.taken_at:
-                beats.add(step.seen_at)
-            if len(beats) >= 3:
-                break
-            time.sleep(0.02)
-        assert len(beats) >= 3
-        assert not pending.done(), "The scene should still be waiting for its picture slot"
-        tasks.fail_dead_steps()
-        assert SceneStep.objects.get(pk=step_id).status == SceneStep.Status.RUNNING
+        try:
+            deadline = time.monotonic() + 10
+            beats = set()
+            while time.monotonic() < deadline:
+                step = SceneStep.objects.get(pk=step_id)
+                if step.taken_at:
+                    beats.add(step.seen_at)
+                if len(beats) >= 3 and any(
+                    "still waiting" in text for _, text in recorded(api, session_id)
+                ):
+                    break
+                time.sleep(0.02)
+            assert len(beats) >= 3
+            assert not pending.done(), "The scene should still be waiting for its picture slot"
+            tasks.fail_dead_steps()
+            assert SceneStep.objects.get(pk=step_id).status == SceneStep.Status.RUNNING
+        finally:
+            ServicePace.objects.filter(pk=reserved.pk).update(next_start=None)
         pending.result(timeout=30)
     assert any("still waiting" in text for _, text in recorded(api, session_id))

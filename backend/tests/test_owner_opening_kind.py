@@ -1,21 +1,21 @@
-"""An owner's opening kind survives later automatic fixes (#550, #563, #567)."""
-
-from collections.abc import Callable
+"""An owner's opening direction holds through further edits and filming (#550, #563, #567)."""
 
 import pytest
 
-from gateway.fake import FakeModel, meanwhile, turn
-from jobs import plan_edits
+from agents import tasks
+from gateway.fake import FakeModel
+from jobs import stale
 from jobs.models import ProducedItem, Scene
+from jobs.pace import h3_clip_seconds
 
-from .conftest import NO_CHOICES, HeldSteps, facts_ok, paid_for, results_of
+from .archived_cards import archived_card_ad, edit_scene_fields, file_change  # noqa: F401
+from .conftest import NO_CHOICES, ScriptedProducer, WorkerStopped, facts_ok, handoffs, paid_for
 from .legacy_ads import archived_broll_checked  # noqa: F401
-from .test_producer_broll import assemble_through_the_chat, checked, run  # noqa: F401
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_fixes import shown  # noqa: F401
-from .test_producer_plan_edits import AS_BROLL, answer_of, owner_says
-from .test_scene_agent_changes import change
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_producer_plan_edits import answer_of
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
 OWNER_NOTE = "Make the opening a close view of the product instead of her talking."
@@ -23,139 +23,110 @@ PLANNED = "The mug sits on a sunny windowsill."
 AUTOMATIC = "A hand rests the mug on a folded cloth."
 
 
-def choose_product_opening(fake_model: FakeModel, say: Callable[..., None]) -> None:
-    opening = plan_edits.scene_plan(Scene.objects.get(number=1)).model_dump()
-    product_opening = {
-        **opening,
-        "on_screen": "product",
-        "sound": "voice_over",
-        "shows": PLANNED,
-        "saved_person_in_shot": False,
-    }
-    owner_says(
-        fake_model,
-        say,
+def choose_product_opening(producer: ScriptedProducer) -> None:
+    opening = Scene.objects.get(number=1)
+    assert opening.kind == Scene.Kind.TALKING
+    producer.told(
         OWNER_NOTE,
-        ("edit_scene", {"scene": 1, "scene_plan": product_opening, "owner_asked": True}),
+        file_change(1, OWNER_NOTE),
+        (
+            "edit_scene",
+            {
+                "scene": 1,
+                "scene_plan": edit_scene_fields(
+                    opening, shows=PLANNED, people=[], speaker="presenter"
+                ),
+                "owner_asked": True,
+            },
+        ),
+        "I'll open on the mug.",
     )
-    assert not answer_of("edit_scene").startswith("Refused:"), answer_of("edit_scene")
+    assert answer_of("file_scene_change").startswith("Filed the owner's change for scene 1")
+    assert answer_of("edit_scene").startswith("Changed the plan")
+
+
+def adjust_the_action(producer: ScriptedProducer) -> Scene:
+    opening = Scene.objects.get(number=1)
+    assert opening.shows == PLANNED
+    producer.told(
+        "Carry on.",
+        ("edit_scene", {"scene": 1, "scene_plan": edit_scene_fields(opening, shows=AUTOMATIC)}),
+        "I'll show the mug on a cloth.",
+    )
+    assert answer_of("edit_scene").startswith("Changed the plan")
+    opening.refresh_from_db()
+    assert (opening.on_screen, opening.kind, opening.shows) == (
+        "product",
+        Scene.Kind.SILENT,
+        AUTOMATIC,
+    )
+    assert (opening.people, opening.speaker, opening.sound) == ([], "presenter", "voice_over")
+    return opening
 
 
 def test_a_later_producer_action_edit_keeps_the_owner_chosen_opening_kind(
-    fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
-    say: Callable[..., None],
+    producer: ScriptedProducer,
 ) -> None:
-    choose_product_opening(fake_model, say)
     before = paid_for()
-    opening = plan_edits.scene_plan(Scene.objects.get(number=1)).model_dump()
-    owner_says(
-        fake_model,
-        say,
-        "Carry on.",
-        ("edit_scene", {"scene": 1, "scene_plan": {**opening, "shows": AUTOMATIC}}),
-    )
-    assert not answer_of("edit_scene").startswith("Refused:"), answer_of("edit_scene")
-    first = Scene.objects.get(number=1)
-    assert (first.on_screen, first.kind, first.shows) == ("product", Scene.Kind.SILENT, AUTOMATIC)
+    choose_product_opening(producer)
+    adjust_the_action(producer)
     assert paid_for() == before
+    assert not producer.steps.held
 
 
-def test_an_automatic_scene_run_keeps_the_owner_chosen_archived_opening_kind(
+@pytest.mark.parametrize("restart", [False, True], ids=["normal", "recovered"])
+def test_a_saved_talking_opening_can_be_remade_with_the_owners_product_direction(
+    archived_card_ad: ProducedItem,  # noqa: F811
     fake_model: FakeModel,
-    archived_broll_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    producer: ScriptedProducer,
+    restart: bool,
 ) -> None:
-    assemble_through_the_chat(fake_model, steps, say)
-    owner_says(
-        fake_model,
-        say,
-        OWNER_NOTE,
-        ("edit_scene", {"scene": 1, "shows": PLANNED, **AS_BROLL, "owner_asked": True}),
-    )
-    assert not answer_of("edit_scene").startswith("Refused:"), answer_of("edit_scene")
-    fake_model.respond("fact_check", facts_ok(1), facts_ok(1))
-    owner_says(fake_model, say, "Check the chosen opening.", ("run_planning_checks", NO_CHOICES))
-    first = Scene.objects.get(number=1)
-    changed = change(line=first.line, shows=AUTOMATIC)
-    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[changed]),
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("film", FILM)]),
-    )
-    owner_says(
-        fake_model,
-        say,
-        "Carry on.",
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 1,
-                        "instruction": AUTOMATIC,
-                        "quotes": [OWNER_NOTE],
-                        "owner_asked": False,
-                    }
-                ]
-            },
-        ),
-    )
-    run(fake_model, steps)
-    assert results_of("change_scene")[-1].startswith("The scene row changed:"), results_of(
-        "change_scene"
-    )
-    first.refresh_from_db()
-    assert (first.kind, first.shows) == ("broll", AUTOMATIC)
+    paid = paid_for().count("make_broll_clip")
+    original = archived_card_ad.job.scenes.get(number=1)
+    line = original.line
+    old_clip = original.produced.get(kind=ProducedItem.Kind.CLIP)
+    choose_product_opening(producer)
+    opening = adjust_the_action(producer)
+    assert opening.line == line
 
-
-def test_an_automatic_run_can_change_an_archived_opening_to_broll(
-    fake_model: FakeModel,
-    archived_broll_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    assemble_through_the_chat(fake_model, steps, say)
-    first = Scene.objects.get(number=1)
-    fake_model.respond("fact_check", facts_ok(1))
-
-    def check_change() -> None:
-        first.refresh_from_db()
-        assert (first.kind, first.shows) == ("broll", AUTOMATIC)
-
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                change(
-                    line=first.line, shows=AUTOMATIC, kind="broll", kind_why="A close product view."
-                )
-            ]
-        ),
-        meanwhile(
-            check_change, turn(calls=[("give_up", {"reason": "The new shot cannot be filmed."})])
-        ),
+    fake_model.respond("fact_check", facts_ok(1, 3))
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("transcribe_line", {"text": line})
+    producer.told(
+        "Prepare the new opening.",
+        ("run_planning_checks", NO_CHOICES),
+        draw(1, description=AUTOMATIC),
+        "I started the new picture.",
     )
-    owner_says(
-        fake_model,
-        say,
-        "Continue automatically.",
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 1,
-                        "instruction": "Try a closer product view.",
-                        "quotes": ["Continue automatically."],
-                        "owner_asked": False,
-                    }
-                ]
-            },
+    assert not answer_of("run_planning_checks").startswith(("Failed:", "Refused:"))
+    producer.steps_run()
+    if restart:
+        fake_model.respond("collect_clip", WorkerStopped())
+    producer.told(
+        "Film the new opening.",
+        film(
+            1, description=AUTOMATIC, seconds=h3_clip_seconds(len(line.split())), owner_asked=True
         ),
+        "I started the new clip.",
     )
-    run(fake_model, steps)
-    assert results_of("change_scene")[-1].startswith("The scene row changed:")
+    if restart:
+        with pytest.raises(WorkerStopped):
+            producer.steps.run_next()
+        assert paid_for().count("make_broll_clip") == paid + 1
+        tasks.carry_on_after_the_worker_starts()
+    producer.steps_run()
+    assert "They match the planned line" in recent_results(fake_model)[-1].text
+    producer.told("Use the new opening.", keep(1), "I kept the new opening.")
+
+    opening.refresh_from_db()
+    assert (opening.on_screen, opening.kind, opening.shows) == (
+        "product",
+        Scene.Kind.SILENT,
+        AUTOMATIC,
+    )
+    assert (opening.line, opening.people, opening.speaker) == (line, [], "presenter")
+    kept = stale.current_clip(opening)
+    assert kept is not None and kept.file != old_clip.file
+    assert AUTOMATIC in handoffs("make_broll_clip")[-1]["prompt"]
+    assert paid_for().count("make_broll_clip") == paid + 1

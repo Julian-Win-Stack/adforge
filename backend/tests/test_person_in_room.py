@@ -1,355 +1,222 @@
-"""The ad's person-in-room picture and its room alone, driven through the chat from the shop
-owner's first message: once the ad is planned, one picture of the presenter relaxed in the
-before-picture's room, nothing else happening, drawn in one go from her portrait and words
-(spec #401), and one of the room alone taken out of it, with nothing of the scenes in it, for
-shots whose face stays out of frame (spec #210 point 12; spec 2 item 53).
-They are kept and shown like other produced pictures, and drawn when the first scene clip
-is made, before its scene agent draws a starting picture. The
-producer's model and every outside service are faked at the gateway."""
+"""The Producer can use an approved room in new and saved ads."""
 
 from collections.abc import Callable
-from typing import Any
 
 import pytest
-from rest_framework.test import APIClient
+from django.db.models.signals import pre_save
 
-from agents.models import ToolCall
+from adforge import file_store
+from agents.models import AskedChangeFiling, ToolCall
+from agents.tasks import restart_dead_producers
+from chat import messages
 from chat.models import Attachment, Message
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter
-from jobs.models import Job, SceneStep
-from jobs.scenes import ROOM_ALONE_PROMPT, ROOM_FROM_PERSON_PROMPT
-from jobs.work import person_and_room
+from jobs.models import Job, ProducedItem, Scene
+from jobs.pace import h3_clip_seconds
 
-from .conftest import (
-    NO_CHOICES,
-    PLAN,
-    READABLE,
-    HeldSteps,
-    broll,
-    facts_ok,
-    handoffs,
-    paid_for,
-    plan_for_scenes,
-    recorded,
-)
-from .scene_script import script_scene_agents
-from .test_end_to_end import TURNED, chat_and_run
+from .archived_cards import file_change
+from .conftest import ScriptedProducer, handoffs, photo, results_of
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
+from .test_producer_broll import checked  # noqa: F401 (a fixture)
+from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
+from .test_scene_pictures import PICTURE_PASSES
 
-# Each request commits on its own, as on the real server, and so does the producer's work.
 pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
-# Scene 2 shows the presenter's face; scene 3 shows only a hand.
-PLANNED: dict[str, Any] = {
-    **PLAN,
-    "plan": {
-        **PLAN["plan"],
-        "scenes": [
-            {**PLAN["plan"]["scenes"][0]},
-            broll(
-                {
-                    "line": (
-                        "Hand-thrown, holds 350 ml, and dishwasher safe for "
-                        "everyday drinks every single day."
-                    ),
-                    "kind": "talking",
-                    "shows": "the presenter smiles as she lifts the mug to her lips",
-                    "person_shown": "has face",
-                    "talking_style": "talking while doing it",
-                    "product_state": "in use",
-                }
-            ),
-            broll(
-                {
-                    "line": "Every mug is hand-thrown, so each one is its own every single day.",
-                    "shows": TURNED,
-                }
-            ),
-            {**PLAN["plan"]["scenes"][2], "product_state": "out of the box"},
-        ],
-    },
-}
-
-
-def agent_calls(quote: str = "Keep going") -> list[tuple[str, dict[str, Any]]]:
-    return [
-        (
-            "start_scene_agent",
-            {"scene": n, "instruction": "Film the planned scene.", "quotes": [quote]},
-        )
-        for n in range(1, 5)
-    ]
-
-
-def paid_file(purpose: str) -> str:
-    """The picture the one call for `purpose` drew."""
-    output = ModelCall.objects.get(purpose=purpose).output
-    assert output is not None
-    file: str = output["file"]
-    return file
-
-
-@pytest.fixture
-def room_refused(fake_model: FakeModel) -> None:
-    """The external picture model refuses each scene's shared-room draw."""
-    fake_model.respond("make_room_alone", *[BlockedBySafetyFilter("refused")] * 4)
-
-
-def clips_made(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    steps: HeldSteps,
-    clips: list[tuple[str, dict[str, Any]]],
-    owner_note: str = "Keep going",
-    *,
-    with_person: bool = True,
-) -> None:
-    """A chat that took the mug's ad, with a talking scene and a close-up where
-    her face stays out of frame, from the shop owner's first message to every scene's
-    clip, made by the producer's `clips` calls."""
-
-    def chatting(message: str, *answer: Any) -> None:
-        chat_and_run(fake_model, say, steps, message, *answer)
-
-    fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
-    chatting(
-        f"Make a 30 second ad for {product_page_url}",
-        turn(calls=[("read_page", {"link": product_page_url, "target_seconds": 30})]),
-        turn(calls=[("write_plan", plan_for_scenes(PLANNED))]),
-        *([turn(calls=[("create_person", {})])] if with_person else []),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="Here's your script. Shall I make it?"),
-    )
-    script_scene_agents(fake_model, scenes=4)
-    chatting(
-        owner_note,
-        turn(calls=clips),
-        turn(says="Making the clips."),
-    )
-
-
-@pytest.fixture
-def pictures_made(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], steps: HeldSteps
-) -> None:
-    """A chat that took the mug's ad, with a talking scene and a close-up where
-    her face stays out of frame, from the shop owner's first message to every scene's clip."""
-    clips_made(fake_model, product_page_url, say, steps, agent_calls())
-
-
-def test_the_ad_gets_one_person_in_room_picture_and_one_room_alone(
-    pictures_made: None,
-) -> None:
-    job = Job.objects.get()
-    assert job.produced.filter(kind="person_in_room").count() == 1
-    assert job.produced.filter(kind="room_alone").count() == 1
-    # Each drawn once for the ad, though all four scenes were made: her in the room first.
-    assert [p for p in paid_for() if p in ("make_room_alone", "make_person_in_room")] == [
-        "make_person_in_room",
-        "make_room_alone",
-    ]
-
-
-def test_the_person_in_room_is_drawn_in_one_go_from_the_portrait_and_words(
-    pictures_made: None,
-) -> None:
-    job = Job.objects.get()
-    (asked,) = handoffs("make_person_in_room")
-    # Only the portrait, as her face: no finished room picture is merged with it.
-    assert asked["pictures"] == [job.produced.get(kind="portrait").file]
-    prompt = asked["prompt"]
-    # The room from the before-picture's words, her and her clothes from the plan's.
-    assert job.produced.get(kind="before_picture").text in prompt
-    assert job.person_looks in prompt
-    person = job.produced.get(kind="person_in_room")
-    assert person.file == paid_file("make_person_in_room")
-
-
-def test_the_room_alone_is_her_picture_with_her_taken_out_and_only_the_room_in_it(
-    pictures_made: None,
-) -> None:
-    job = Job.objects.get()
-    (asked,) = handoffs("make_room_alone")
-    assert asked["pictures"] == [job.produced.get(kind="person_in_room").file]
-    assert ROOM_FROM_PERSON_PROMPT in asked["prompt"]
-    room = job.produced.get(kind="room_alone")
-    assert room.file == paid_file("make_room_alone")
-
-
-def test_no_picture_call_but_a_talking_starting_picture_takes_a_portrait_and_a_room_together(
-    pictures_made: None,
-) -> None:
-    # The shared picture is drawn in one go so she doesn't look pasted on (#405); a talking
-    # starting picture takes her portrait and the room alone so its camera setup comes from the
-    # words (Julian, Nov 9 2026).
-    job = Job.objects.get()
-    portrait = job.produced.get(kind="portrait").file
-    rooms = set(
-        job.produced.filter(kind__in=["room_alone", "before_picture"]).values_list(
-            "file", flat=True
-        )
-    )
-    talking = set(
-        job.produced.filter(kind="starting_picture", scene__kind="talking").values_list(
-            "file", flat=True
-        )
-    )
-    assert talking
-    for call in ModelCall.objects.exclude(handoff__pictures=None):
-        if call.purpose == "draw_scene_picture" and (call.output or {}).get("file") in talking:
-            continue
-        pictures = set(call.handoff.get("pictures") or [])
-        assert not (portrait in pictures and pictures & rooms), call.purpose
-
-
-def test_both_pictures_are_shown_in_the_chat_once(pictures_made: None) -> None:
-    job = Job.objects.get()
-    for kind in ("person_in_room", "room_alone"):
-        shown = Attachment.objects.filter(file=job.produced.get(kind=kind).file)
-        assert [(each.kind, each.scene) for each in shown] == [("picture", None)]
-
-
-def test_each_scene_picture_is_drawn_from_its_own_shared_place_then_sent_alone(
-    pictures_made: None,
-) -> None:
-    job = Job.objects.get()
-    person, room = (job.produced.get(kind=k) for k in ("person_in_room", "room_alone"))
-    portrait = job.produced.get(kind="portrait")
-    for scene_number, shared in ((2, [person]), (3, [room])):
-        clip = job.produced.get(kind="clip", scene__number=scene_number)
-        assert clip.picture is not None and clip.picture.sent is not None
-        if clip.scene is not None and clip.scene.kind == "talking":
-            shared = [portrait, room]
-        drawn_from = [photo["file"] for photo in clip.picture.sent["photos"]]
-        assert drawn_from[-len(shared) :] == [each.file for each in shared]
-        assert clip.sent is not None and clip.sent["pictures"] == []
-        assert clip.sent["starting_picture"]["file"] == clip.picture.file
-    assert job.produced.filter(kind="starting_picture", scene__number__in=[2, 3]).count() == 2
-
-
-def test_pictures_drawn_before_the_worker_stopped_are_not_paid_for_again(
-    pictures_made: None,
-) -> None:
-    job = Job.objects.get()
-    drawn = {kind: job.produced.get(kind=kind).file for kind in ("room_alone", "person_in_room")}
-    # As when the worker stopped once each was paid for, before it was kept.
-    for kind in ("room_alone", "person_in_room"):
-        job.produced.filter(kind=kind).delete()
-    step = SceneStep.objects.filter(scene__number=2, kind="clip").get()
-
-    person, room = person_and_room(step, step.person_shown)
-    assert person is not None
-
-    assert {"room_alone": room.file, "person_in_room": person.file} == drawn
-    assert [p for p in paid_for() if p in ("make_room_alone", "make_person_in_room")] == [
-        "make_person_in_room",
-        "make_room_alone",
-    ]
-    # Shown once, as before the worker stopped.
-    assert Attachment.objects.filter(file__in=drawn.values()).count() == 2
-
-
-def test_each_picture_is_kept_with_what_it_was_drawn_from(pictures_made: None) -> None:
-    job = Job.objects.get()
-    person = job.produced.get(kind="person_in_room")
-    assert person.made_from == job.produced.get(kind="before_picture")
-    assert job.produced.get(kind="room_alone").made_from == person
-
-
-def test_a_shared_room_that_cannot_be_drawn_fails_only_the_scene_agents_and_records_it(
-    room_refused: None,
-    pictures_made: None,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    job = Job.objects.get()
-    assert not job.produced.filter(kind="clip").exists()
-    assert not job.produced.filter(kind="room_alone").exists()
-    assert SceneStep.objects.filter(kind="scene_agent", status="failed").count() == 4
-    said = "The picture of the ad's place on its own couldn't be drawn"
-    told = [(level, text) for level, text in recorded(api, session_id) if said in text]
-    assert [level for level, _text in told] == ["problem"] * 4
-    assert not Message.objects.filter(text__contains=said).exists()
-
-
-# The owner's instruction reaches scene 3 before its first picture is drawn.
+ROOM = "A whitewashed kitchen with a timber island beneath a sunlit window."
 NOTE = "Turn the mug slowly so its glaze catches the light."
-NOTED_CLIPS = [
-    ("start_scene_agent", {"scene": 3, "instruction": NOTE, "quotes": [NOTE]}),
-    *[call for call in agent_calls(quote=NOTE) if call[1]["scene"] != 3],
-]
 
 
-def test_a_first_clip_note_is_read_before_preparing_the_shared_room(
+def place(number: int = 1, description: str = ROOM) -> tuple[str, dict[str, object]]:
+    return "set_place", {"scene": number, "new_place": description}
+
+
+def room_of(number: int) -> ProducedItem:
+    return ProducedItem.objects.get(kind=ProducedItem.Kind.SCENE_ROOM, scene__number=number)
+
+
+def test_one_saved_room_reaches_a_named_talking_shot_and_the_owners_product_close_up(
+    checked: None,  # noqa: F811
     fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    steps: HeldSteps,
+    producer: ScriptedProducer,
 ) -> None:
-    clips_made(fake_model, product_page_url, say, steps, NOTED_CLIPS, owner_note=NOTE)
-    job = Job.objects.get()
-    room = job.produced.get(kind="room_alone")
-    requests = [
-        r
-        for r in fake_model.turns_taken
-        if r.purpose == "scene_agent" and NOTE in str(r.handoff.conversation)
-    ]
-    assert NOTE in str(requests[0].handoff.conversation)
-    assert room.file not in [image.key for image in requests[0].images]
-    assert any(room.file in [image.key for image in request.images] for request in requests[1:])
-    clip = job.produced.get(kind="clip", scene__number=3)
-    assert clip.picture is not None and clip.picture.sent is not None
-    assert clip.picture.sent["photos"][-1]["file"] == room.file
-    assert paid_for().count("make_room_alone") == 1
-    assert "rewrite_clip_prompt" not in paid_for()
+    producer.told(
+        NOTE,
+        file_change(2, NOTE),
+        place(2),
+        "I kept the room and your instruction for the close-up.",
+    )
+    room = room_of(2)
+    filing = AskedChangeFiling.objects.get()
+    assert filing.owner_message.text == NOTE and filing.coverage.scene_id == room.scene_id
+    [drawn] = handoffs("draw_scene_room")
+    assert ROOM in drawn["prompt"]
+    assert Attachment.objects.filter(file=room.file).count() == 1
+    assert not producer.steps.held
+
+    portrait = Job.objects.get().produced.get(kind=ProducedItem.Kind.PORTRAIT)
+    picks = [{"picture": room.pk, "take": "Keep this room and the light from its window."}]
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    producer.told(
+        "Use this room in both scenes.",
+        [draw(1, picks=picks), draw(2, picks=picks, description=NOTE)],
+        turn(),
+    )
+    producer.steps.run_held()
+    speaking, close_up = handoffs("draw_scene_picture")
+    assert {portrait.file, room.file} <= set(speaking["pictures"])
+    assert room.file in close_up["pictures"] and portrait.file not in close_up["pictures"]
+    assert NOTE in close_up["prompt"]
+    scenes = list(Scene.objects.filter(number__in=(1, 2)).order_by("number"))
+    fake_model.respond("transcribe_line", *({"text": scene.line} for scene in scenes))
+    producer.told(
+        "Film both scenes.",
+        [
+            film(
+                scene.number,
+                description=NOTE if scene.number == 2 else "She speaks to camera in the kitchen.",
+                owner_asked=scene.number == 2,
+                seconds=h3_clip_seconds(len(scene.line.split())),
+            )
+            for scene in scenes
+        ],
+        turn(),
+    )
+    producer.steps.run_held()
+    producer.told("Keep both.", [keep(1), keep(2)], turn())
+    assert all(answer.startswith("Kept try 1") for answer in results_of("keep_clip"))
+    for scene in scenes:
+        clip = scene.produced.get(kind=ProducedItem.Kind.CLIP)
+        assert clip.picture is not None and clip.sent is not None
+        assert clip.sent["starting_picture"]["file"] == clip.picture.file
+    assert filing.runs.get().kept == scenes[1].produced.get(kind=ProducedItem.Kind.CLIP)
+    assert len(handoffs("draw_scene_room")) == 1
+    assert not handoffs("rewrite_clip_prompt")
 
 
-def test_a_shared_room_failure_for_a_first_note_is_attempted_once_per_scene(
+def test_a_room_draw_paid_before_worker_shutdown_is_kept_once_after_recovery(
+    checked: None,  # noqa: F811
     fake_model: FakeModel,
-    product_page_url: str,
     say: Callable[..., None],
-    steps: HeldSteps,
-    room_refused: None,
-    api: APIClient,
     session_id: str,
 ) -> None:
-    clips_made(fake_model, product_page_url, say, steps, NOTED_CLIPS, owner_note=NOTE)
-    job = Job.objects.get()
-    assert not job.produced.filter(kind="clip", scene__number__in=[2, 3]).exists()
-    assert paid_for().count("make_room_alone") == 4
-    said = "The picture of the ad's place on its own couldn't be drawn"
-    assert len([text for _level, text in recorded(api, session_id) if said in text]) == 4
+    fake_model.respond("produce", turn(calls=[place()]))
+    with (
+        the_worker_stops(pre_save, ProducedItem, when=lambda item: item.kind == "scene_room"),
+        pytest.raises(WorkerStopped),
+    ):
+        say("Use this kitchen in scene 1.")
+    receipt = ModelCall.objects.get(purpose="draw_scene_room")
+    assert receipt.output is not None
+    assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.SCENE_ROOM).exists()
+
+    the_producer_died(session_id)
+    fake_model.respond("produce", turn(says="The kitchen is ready."))
+    restart_dead_producers()
+
+    room = room_of(1)
+    assert room.file == receipt.output["file"]
+    assert ModelCall.objects.get(purpose="draw_scene_room") == receipt
+    assert Attachment.objects.filter(file=room.file).count() == 1
+    assert ToolCall.objects.get(tool="set_place").finished
 
 
-def test_an_ad_with_no_presenter_draws_its_room_alone_from_the_before_picture(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], steps: HeldSteps
+def test_room_draw_failure_leaves_the_producer_free_to_choose_another_place(
+    checked: None,  # noqa: F811
+    fake_model: FakeModel,
+    producer: ScriptedProducer,
 ) -> None:
-    # The chat starts no scene agent before the presenter is made, so the step that needs
-    # the room is made here as one would be.
-    clips_made(fake_model, product_page_url, say, steps, [], with_person=False)
-    job = Job.objects.get()
-    step = SceneStep.objects.create(
-        scene=job.scenes.get(number=3),
-        kind="clip",
-        person_shown="no face",
-        tool_call=ToolCall.objects.filter(tool="write_plan").get(),
+    # The fake uses its draw_person script for any draw without reference pictures.
+    fake_model.respond("draw_person", ConnectionError("The picture service is unavailable."))
+    producer.told("Give scene 1 its own room.", place(), "I can use another setting.")
+    assert results_of("set_place")[-1].startswith("Failed:")
+    assert Scene.objects.get(number=1).place is None
+    assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.SCENE_ROOM).exists()
+    assert not producer.steps.held
+
+    producer.told("Give scene 2 a different room.", place(2), "I'll use this kitchen.")
+    room = room_of(2)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told(
+        "Draw the close-up there.",
+        draw(2, picks=[{"picture": room.pk, "take": "Use this kitchen."}]),
+        turn(),
+    )
+    producer.steps_run()
+    assert handoffs("draw_scene_picture")[-1]["pictures"][-1] == room.file
+    assert Scene.objects.get(number=1).place is None
+
+
+def test_see_place_opens_an_explicit_room_for_a_scene_with_visible_cast(
+    checked: None,  # noqa: F811
+    producer: ScriptedProducer,
+) -> None:
+    producer.told("Set the presenter in this kitchen.", place(), turn())
+    room = room_of(1)
+
+    producer.told(
+        "Show that setting.", ("see", {"scene": 1, "what": "place", "number": None}), turn()
     )
 
-    person, room = person_and_room(step, step.person_shown)
+    seen = ToolCall.objects.filter(tool="see").latest("pk")
+    assert seen.answer == "made", seen.result
+    assert [picture["key"] for picture in seen.pictures] == [room.file]
+    producer.told(
+        "Show the setting for ad 9.",
+        ("see", {"ad": 9, "scene": 1, "what": "place", "number": None}),
+        turn(),
+    )
+    refused = ToolCall.objects.filter(tool="see").latest("pk")
+    assert refused.answer == "cant" and "this chat has no ad 9" in refused.result
+    assert not refused.pictures
 
-    assert person is None
-    assert not job.produced.filter(kind__in=["portrait", "person_in_room"]).exists()
-    assert "make_person_in_room" not in paid_for()
-    (asked,) = handoffs("make_room_alone")
-    before = job.produced.get(kind="before_picture")
-    assert asked["pictures"] == [before.file]
-    assert ROOM_FROM_PERSON_PROMPT not in asked["prompt"]
-    assert ROOM_ALONE_PROMPT in asked["prompt"]
-    assert room == job.produced.get(kind="room_alone")
-    assert room.made_from == before
+
+def test_old_person_and_room_pictures_remain_visible_with_their_saved_provenance(
+    checked: None,  # noqa: F811
+    producer: ScriptedProducer,
+) -> None:
+    job = Job.objects.get()
+    assert job.session is not None
+    portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
+    before = job.produced.create(
+        kind=ProducedItem.Kind.BEFORE_PICTURE,
+        file=file_store.save("archived-before-picture.png", photo(27)),
+        text=ROOM,
+    )
+    person = job.produced.create(
+        kind=ProducedItem.Kind.PERSON_IN_ROOM,
+        file=file_store.save("archived-person-in-room.png", photo(28)),
+        made_from=before,
+        person=portrait,
+    )
+    room = job.produced.create(
+        kind=ProducedItem.Kind.ROOM_ALONE,
+        file=file_store.save("archived-room-alone.png", photo(29)),
+        made_from=person,
+    )
+    messages.add(
+        job.session,
+        role=Message.Role.AGENT,
+        carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, p.file) for p in (person, room)],
+    )
+
+    producer.told(
+        "Show the original settings.",
+        [("see", {"scene": n, "what": "place", "number": None}) for n in (1, 2)],
+        turn(),
+    )
+
+    sees = ToolCall.objects.filter(tool="see").order_by("pk")
+    assert [call.answer for call in sees] == ["made", "made"]
+    assert [[picture["key"] for picture in call.pictures] for call in sees] == [
+        [person.file],
+        [room.file],
+    ]
+    assert room.made_from == person and person.made_from == before and person.person == portrait
+    assert not handoffs("draw_scene_room")

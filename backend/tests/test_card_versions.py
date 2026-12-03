@@ -20,21 +20,32 @@ from gateway.fake import FakeModel, meanwhile, turn
 from jobs import assembly, work
 from jobs.models import AgentFix, OwnerQuestion, ProducedItem, Scene, SceneStep
 
-from .conftest import chat, paid_for, recorded
+from .archived_cards import checked_cards  # noqa: F401 (a fixture)
+from .archived_cards import made_card_ad as made_ad  # noqa: F401 (a fixture)
+from .conftest import REVIEW_FIRST_AD, chat, paid_for, recorded
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_pick_from_tries import (
     current_clip,
-    failed_ad,  # noqa: F401 (a fixture)
     labels,
-    made_ad,  # noqa: F401 (a fixture)
     tries,
     use_on_card,
 )
+from .test_pick_from_tries import failed_ad as stored_failed_ad  # noqa: F401 (a fixture)
 from .test_producer_auto_fix import FLOATS, SPINS
-from .test_producer_broll import checked  # noqa: F401 (a fixture)
+from .test_producer_broll import calling
 from .test_producer_picture_then_clip import ads
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
+
+
+@pytest.fixture
+def failed_ad(
+    stored_failed_ad: ProducedItem,  # noqa: F811
+    fake_model: FakeModel,
+    say: Callable[..., None],
+) -> ProducedItem:
+    calling(fake_model, say, REVIEW_FIRST_AD)
+    return stored_failed_ad
 
 
 def cards(api: APIClient, session_id: str) -> dict[int, list[dict[str, Any]]]:
@@ -226,11 +237,11 @@ def filming(number: int) -> None:
     made = scene.steps.last()
     assert made is not None
     SceneStep.objects.create(
-        scene=scene, kind=SceneStep.Kind.SCENE_AGENT, tool_call=made.tool_call, line=scene.line
+        scene=scene, kind=SceneStep.Kind.FILM_SCENE, tool_call=made.tool_call, line=scene.line
     )
 
 
-def test_a_swap_on_a_scene_its_agent_is_filming_is_refused_until_its_ready(
+def test_a_swap_on_a_scene_the_producer_is_filming_is_refused_until_its_ready(
     failed_ad: ProducedItem,  # noqa: F811
     api: APIClient,
     session_id: str,
@@ -251,14 +262,14 @@ def test_a_swap_on_a_scene_its_agent_is_filming_is_refused_until_its_ready(
     assert ads() == [failed_ad]
 
 
-def test_a_swap_while_another_scenes_agent_films_waits_to_assemble_the_ad(
+def test_a_swap_while_another_scene_is_filming_waits_to_assemble_the_ad(
     failed_ad: ProducedItem,  # noqa: F811
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
 ) -> None:
     _, try_1, _ = tries()
-    # Scene 1's agent is filming it again for a note; its newest try isn't judged yet.
+    # Scene 1 is filming for a note; its newest try isn't judged yet.
     filming(1)
 
     sent = use_on_card(api, session_id, fake_model, 2)
@@ -309,7 +320,7 @@ def test_a_clip_the_judge_passed_or_never_judged_shows_so_with_its_first_frame(
         True,
         False,
     )
-    # The new scene agent's clip starts from its checked picture.
+    # The Producer's clip starts from the picture it checked.
     assert version["picture"] == file_store.url(broll.picture.file)
     # Saved clips from before H3 have no judge ruling.
     talking.ruling = {}

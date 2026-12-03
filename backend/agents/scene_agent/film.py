@@ -1,196 +1,25 @@
 """Film a scene picture and return the clip judge's answer."""
 
-from typing import Annotated, Any, ClassVar
-
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F
-from pydantic import BeforeValidator, Field, model_validator
 
-from agents import execution_boundary
-from agents.loop import Refused, Tool, ToolResult
+from agents.loop import Refused
 from agents.models import ToolCall
-from agents.scene_forms import VideoForm, video_prompt
 from chat.models import Message
 from gateway.types import ClipFailed
 from jobs import (
     clip_words,
-    colours,
-    cut_and_send,
     library,
     notices,
-    scene_pictures,
     step_lines,
     work,
 )
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.notices import warnings_for_ad
-from jobs.pace import h3_planned_clip_seconds
-from jobs.scene_look import with_ad_look
 
-from . import history, lifecycle, page_views
-from . import still_shot as stills
-from .draw_starting_picture import current_picture
-from .make_end_picture import newest_for
+from . import lifecycle, page_views
 from .photos import evidence_photos
-from .reference import pieces_for
-
-
-class Film(Tool):
-    """Film a starting picture from this scene.
-    Describe the clip with the video form;
-    read the clip's frames and judge's answer, then fix the picture or film again as needed.
-    """
-
-    name: ClassVar[str] = "film"
-    form: VideoForm
-    picture: int | None = Field(
-        default=None,
-        description="Starting picture ID from this scene; omit to use the current working picture.",
-    )
-    still_shot: Annotated[stills.StillShot, BeforeValidator(stills.normalize_direction)] = Field(
-        default=stills.NOT_STILL,
-        description="Only for a planned B-roll still shot. Choose the direction of the camera "
-        "move. Code films it as a small camera move between the "
-        "starting picture and a crop cut from it, around crop_x and crop_y: the crop is the "
-        "first frame of a pull back and the last frame of a push in. Any end picture is not "
-        "used. Write the camera move in the camera box and beats; nothing else moves.",
-    )
-    crop_x: int = Field(
-        default=50,
-        ge=0,
-        le=100,
-        description="Still shot only: the crop's centre, percent of the starting picture's "
-        "width from its left edge.",
-    )
-    crop_y: int = Field(
-        default=50,
-        ge=0,
-        le=100,
-        description="Still shot only: the crop's centre, percent of the starting picture's "
-        "height from its top edge.",
-    )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _read_saved_arguments(cls, arguments: Any) -> Any:
-        if isinstance(arguments, dict):
-            return history.tool_arguments(cls.name, arguments)
-        return arguments
-
-    def run(self, call: ToolCall) -> ToolResult:
-        from . import current_run
-
-        assert call.agent_fix is not None
-        fixing = call.agent_fix
-        scene = fixing.step.scene
-        speaks = scene.sound != "music"
-        row = fixing.tries.filter(tool_call=call).first()
-        if row is None:
-            window = current_run(fixing)
-            if lifecycle.clips_used_up(window):
-                raise Refused(lifecycle.CLIP_LIMIT_REACHED)
-            # The old tool refused two choices before reservation. Keep that for saved calls.
-            if (
-                call.arguments.get("picture") is not None
-                and call.arguments.get("closest_picture") is not None
-            ):
-                raise Refused("Choose one starting picture ID.")
-            seconds = None
-            if speaks:
-                lifecycle._validate_line(scene.line)
-            else:
-                if scene.seconds is None:
-                    raise Refused("The scene needs a planned duration before filming.")
-                seconds = h3_planned_clip_seconds(scene.seconds)
-            picture = starting_picture(call, self.picture)
-            still = self.still_shot != stills.NOT_STILL
-            if still and scene.kind != Scene.Kind.BROLL:
-                raise Refused("Only a B-roll scene can be a planned still shot.")
-            # A still shot's other end is a crop of the starting picture, never an end picture.
-            end_picture = None if still else newest_for(picture)
-            _note_a_judge_failed_pair(scene, picture, end_picture)
-            execution_boundary.before_film(call, fixing, picture, end_picture)
-            pieces = pieces_for(scene)
-            voice_words = work.voice_words(scene.job) if speaks else ""
-            prompt = video_prompt(
-                self.form,
-                reference_mode=bool(pieces),
-                end_picture=end_picture is not None or still,
-                line=scene.line,
-                voice_words=voice_words,
-                kind=scene.kind,
-                gender=scene.job.person_gender,
-                still_shot=self.still_shot,
-                speech=speaks,
-            )
-            prompt = with_ad_look(scene.job, prompt)
-            first_file = picture.file
-            last_file = end_picture.file if end_picture is not None else None
-            if still:
-                first_file, last_file = stills.frames(
-                    picture.file, self.still_shot, self.crop_x, self.crop_y
-                )
-            colour = cut_and_send.planned_colour(scene)
-            sent = library.SentList(
-                colour=colour or colours.NONE,
-                pictures=[
-                    library.SentPicture(
-                        image=number,
-                        tier=3,
-                        library_number=None,
-                        drawn=work.drawn_for(work.person_shown_in(scene)),
-                        for_=None,
-                        label=label,
-                        file=file,
-                    )
-                    for number, (label, file) in enumerate(
-                        [("Starting picture", first_file), ("End picture", last_file)],
-                        1,
-                    )
-                ]
-                if pieces and last_file
-                else [],
-                pieces=pieces,
-                left_out=[],
-                recolours=[],
-                prompt=prompt,
-                mode="reference" if pieces else "start_frame",
-                starting_picture=library.StartingPicture(file=first_file),
-                end_picture=library.StartingPicture(file=last_file) if last_file else None,
-                failed_end_picture_id=(
-                    end_picture.pk
-                    if end_picture is not None
-                    and (end_picture.ruling or {}).get("status") == "failed"
-                    else None
-                ),
-                scene_run=window.pk,
-                voice_words=voice_words,
-                seconds=seconds,
-                picture_photos=judge_picture_references(scene, picture, colour),
-            )
-            row = submit_try(fixing, call, window, picture, prompt, sent)
-        window = render_try(fixing, row, transcribe=speaks)
-        return lifecycle._told(row, window)
-
-
-def starting_picture(call: ToolCall, requested: int | None) -> ProducedItem:
-    """Select a current starting picture from the scene, whatever its check reported."""
-    assert call.agent_fix is not None
-    scene = call.agent_fix.step.scene
-    if requested is None:
-        picture = current_picture(call)
-        if picture is None:
-            raise Refused("There is no starting picture yet; draw one first.")
-    else:
-        picture = scene.produced.filter(
-            kind=ProducedItem.Kind.STARTING_PICTURE, pk=requested
-        ).first()
-        if picture is None:
-            raise Refused("Name a starting picture from this scene.")
-    if not scene_pictures.matches(picture, scene):
-        raise Refused("The starting picture is out of date; draw a new picture.")
-    return picture
 
 
 def submit_try(

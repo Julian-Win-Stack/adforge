@@ -97,7 +97,6 @@ export type SceneAsk = { ad: number; scene: number; clip: number | null; request
  * panel, so a note survives the panel closing, another ad's tab, or the ad made again. */
 export type SceneWork = {
   ad: number;
-  oneAgent: boolean;
   revision: number;
   cards: SceneCard[];
   /** Each scene's saved clips, including the ones whose checks are still running. */
@@ -161,14 +160,12 @@ export function useSceneWork({
   watch,
   scenePlan = INITIAL_SCENE_PLAN,
   sceneCardVersion = 0,
-  oneAgent = false,
 }: {
   sessionId: string | null;
   messages: Message[];
   watch: WatchClip | null;
   scenePlan?: ScenePlanRevision;
   sceneCardVersion?: number;
-  oneAgent?: boolean;
 }): {
   byAd: ReadonlyMap<number, SceneWork>;
   noteList: NoteList;
@@ -315,7 +312,6 @@ export function useSceneWork({
     // eslint-disable-next-line react-hooks/refs
     byAd.set(ad, {
       ad,
-      oneAgent,
       revision: revisionOf(scenePlan, ad),
       cards: [...cards.values()].sort((a, b) => a.scene - b.scene),
       versions: new Map(current.map(({ scene, versions }) => [scene, versions])),

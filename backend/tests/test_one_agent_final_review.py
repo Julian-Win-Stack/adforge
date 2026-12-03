@@ -11,7 +11,8 @@ from jobs import assembly, notices
 from jobs.models import Job, ProducedItem
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, ScriptStep, handoffs, results_of
-from .test_one_agent_film import film, keep, product_plan
+from .test_free_scene_plan import free_scene
+from .test_one_agent_film import film, keep
 from .test_one_agent_recovery import IDEA, PURPOSE, _approved_plan
 from .test_one_agent_scene_pictures import draw
 from .test_plan_card import CARD
@@ -22,7 +23,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 @pytest.fixture(autouse=True)
 def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
     settings.QUALITY_CHECKS = False
 
 
@@ -45,11 +45,7 @@ def test_scene_changes_only_get_the_whole_ad_reminder_after_go(
     approved = {**_approved_plan(), "ad": 2}
     producer.told("Plan that ad.", ("write_plan", approved))
     assert IDEA not in results_of("write_plan")[-1]
-    addition = {
-        **product_plan()["scenes"][0],
-        "purpose": PURPOSE,
-        "shows": "The mug sits by the kitchen door.",
-    }
+    addition = free_scene(purpose=PURPOSE, shows="The mug sits by the kitchen door.")
     producer.told(
         "Reshape the ad.",
         ("edit_scene", {"ad": 2, "scene": 1, "overlay": "Quiet mornings"}),

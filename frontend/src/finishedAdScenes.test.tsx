@@ -450,14 +450,14 @@ test("while the agent works, a note in the list turns the button into the return
   expect(sendButton().getAttribute("aria-label")).toBe("Send, the agent reads it next");
 });
 
-test("no panel while the ad is made; it opens by itself on the ad once finished, ✕ keeps it closed, the pill brings it back", async () => {
+test("the ads button is available during the first ad and the panel opens when it finishes", async () => {
   const making = madeAd();
   const finished = making.pop()!;
   const { add, user } = await session(making);
-  // Pictures and clips land in the chat; nothing on the right, no pill.
+  // Pictures and clips land in the chat. The owner can open their scene cards.
   expect(screen.getAllByLabelText("Video the agent made").length).toBeGreaterThan(0);
   expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Your ads/ })).toBeNull();
+  expect(pill().getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("group", { name: /scenes$/ })).toBeNull();
 
   add(finished);

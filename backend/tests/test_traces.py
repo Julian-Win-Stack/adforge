@@ -71,7 +71,7 @@ from .test_producer_music import make_music
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 from .test_product_videos import picks_videos, player  # noqa: F401
 from .test_round_results import AD, exported
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 from .test_video_watcher import DEMO, serve
 from .traced import Score, Traces
 
@@ -465,19 +465,8 @@ def test_an_ads_trace_name_drops_blanks_and_repeats_and_a_name_with_a_link_is_no
 
 SCENE_REQUEST = {
     "scene": 1,
-    "instruction": "Hold it by the handle.",
-    "quotes": ["Make scene 1's starting picture"],
+    "description": "Hold it by the handle.",
 }
-
-
-def picture_scene_turns(fake_model: FakeModel) -> None:
-    """Draw through the live scene agent without paying for a clip this test does not need."""
-    fake_model.respond("check_scene_picture", PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "The picture is ready for a later filming run."})]),
-    )
 
 
 def test_a_scene_step_lands_under_the_tool_call_that_started_it_with_what_it_was_asked_and_made(
@@ -489,11 +478,11 @@ def test_a_scene_step_lands_under_the_tool_call_that_started_it_with_what_it_was
 ) -> None:
     fake_model.respond(
         "produce",
-        turn(calls=[("start_scene_agent", SCENE_REQUEST)]),
+        turn(calls=[("draw_scene_picture", SCENE_REQUEST)]),
         turn(says="I've started scene 1's picture."),
     )
     say("Make scene 1's starting picture")
-    picture_scene_turns(fake_model)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("produce", turn(says="Scene 1's starting picture is ready!"))
 
     # Once the producer's work on the message is over, as a step run by another worker is.
@@ -502,23 +491,22 @@ def test_a_scene_step_lands_under_the_tool_call_that_started_it_with_what_it_was
     (tool,) = [
         found
         for trace in traces.all()
-        for found in trace.find(name="start_scene_agent", kind="tool")
+        for found in trace.find(name="draw_scene_picture", kind="tool")
     ]
-    assert tool.name == "start_scene_agent"
-    assert [part.name for part in tool.inside] == ["scene 1 · scene agent"]
-    assert len(tool.find(name="draw_starting_picture", kind="tool")) == 1
+    assert tool.name == "draw_scene_picture"
+    assert [part.name for part in tool.inside] == ["scene 1 · draw scene picture"]
     assert len(tool.find(name="draw_scene_picture", kind="generation")) == 1
     assert len(tool.find(name="check_scene_picture", kind="generation")) == 1
     # Named after its scene and kind, which its metadata also keeps.
     (step,) = tool.inside
-    assert step.metadata() == {"scene": 1, "step": "scene_agent"}
-    made = SceneStep.objects.get(kind="scene_agent")
+    assert step.metadata() == {"scene": 1, "step": SceneStep.Kind.DRAW_SCENE_PICTURE}
+    made = SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE)
     assert step.value("input") == {
-        "kind": "scene_agent",
+        "kind": SceneStep.Kind.DRAW_SCENE_PICTURE,
         "scene": 1,
         "line": made.line,
         "note": "Hold it by the handle.",
-        "prompt": ModelCall.objects.get(purpose="make_room_alone").handoff["prompt"],
+        "prompt": ModelCall.objects.get(purpose="draw_scene_picture").handoff["prompt"],
     }
     assert step.value("output") == {"result": made.result}
 
@@ -532,11 +520,11 @@ def test_a_scene_step_that_fails_still_shows_what_it_was_asked(
 ) -> None:
     fake_model.respond(
         "produce",
-        turn(calls=[("start_scene_agent", SCENE_REQUEST)]),
+        turn(calls=[("draw_scene_picture", SCENE_REQUEST)]),
         turn(says="I've started scene 1's picture."),
     )
     say("Make scene 1's starting picture")
-    fake_model.respond("scene_agent", ValueError("The scene agent broke."))
+    fake_model.respond("draw_scene_picture", ValueError("The picture model broke."))
     fake_model.respond("produce", turn(says="Scene 1's starting picture failed."))
 
     steps.run_held()
@@ -544,13 +532,13 @@ def test_a_scene_step_that_fails_still_shows_what_it_was_asked(
     (step,) = [
         found
         for trace in traces.all()
-        for found in trace.find(name="scene 1 · scene agent", kind="chain")
+        for found in trace.find(name="scene 1 · draw scene picture", kind="chain")
     ]
     assert step.attributes["langfuse.observation.level"] == "ERROR"
     assert step.value("input") == {
-        "kind": "scene_agent",
+        "kind": SceneStep.Kind.DRAW_SCENE_PICTURE,
         "scene": 1,
-        "line": SceneStep.objects.get(kind="scene_agent").line,
+        "line": SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).line,
         "note": "Hold it by the handle.",
     }
 
@@ -564,11 +552,11 @@ def test_a_messages_work_woken_again_by_a_scene_step_stays_in_the_messages_trace
 ) -> None:
     fake_model.respond(
         "produce",
-        turn(calls=[("start_scene_agent", SCENE_REQUEST)]),
+        turn(calls=[("draw_scene_picture", SCENE_REQUEST)]),
         turn(says="I've started scene 1's picture."),
     )
     say("Make scene 1's starting picture")
-    picture_scene_turns(fake_model)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("produce", turn(says="Scene 1's starting picture is ready!"))
 
     steps.run_held()
@@ -582,10 +570,10 @@ def test_a_messages_work_woken_again_by_a_scene_step_stays_in_the_messages_trace
     named = f"{Session.objects.get().name} · Stoneware Mug"
     assert [each.attributes["langfuse.trace.name"] for each in (first, woken)] == [named] * 2
     assert "localhost" in woken.attributes["langfuse.trace.tags"]
-    assert woken.metadata() == {"woken_by": ["scene 1's scene agent"]}
+    assert woken.metadata() == {"woken_by": ["scene 1's starting picture"]}
     assert woken.value("input") == {
         "message": "Make scene 1's starting picture",
-        "woken_by": ["scene 1's scene agent"],
+        "woken_by": ["scene 1's starting picture"],
     }
     assert woken.value("output") == {"said": ["Scene 1's starting picture is ready!"]}
     assert woken.outline() == dedent(
@@ -604,19 +592,19 @@ def test_a_scene_step_lands_under_its_tool_call_run_again_after_the_worker_stopp
     session_id: str,
     say: Callable[..., None],
 ) -> None:
-    fake_model.respond("produce", turn(calls=[("start_scene_agent", SCENE_REQUEST)]))
+    fake_model.respond("produce", turn(calls=[("draw_scene_picture", SCENE_REQUEST)]))
     # The step is started, then the worker stops before the tool's checkpoint is finished.
     tool_finishing = the_worker_stops(
         pre_save,
         ToolCall,
-        when=lambda call: call.tool == "start_scene_agent" and call.finished_at is not None,
+        when=lambda call: call.tool == "draw_scene_picture" and call.finished_at is not None,
     )
     with tool_finishing, pytest.raises(WorkerStopped):
         say("Make scene 1's starting picture")
     the_producer_died(session_id)
     fake_model.respond("produce", turn(says="I've started scene 1's picture."))
     restart_dead_producers()
-    picture_scene_turns(fake_model)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("produce", turn(says="Scene 1's starting picture is ready!"))
 
     steps.run_held()
@@ -624,10 +612,10 @@ def test_a_scene_step_lands_under_its_tool_call_run_again_after_the_worker_stopp
     first, again = [
         found
         for trace in traces.all()
-        for found in trace.find(name="start_scene_agent", kind="tool")
+        for found in trace.find(name="draw_scene_picture", kind="tool")
     ]
     assert first.inside == []
-    assert [step.name for step in again.inside] == ["scene 1 · scene agent"]
+    assert [step.name for step in again.inside] == ["scene 1 · draw scene picture"]
 
 
 def kinds_of_file(sent: list[str]) -> list[str]:
@@ -647,10 +635,15 @@ def test_pictures_and_audio_given_to_or_made_by_a_model_are_shown_in_the_trace(
     calls = {found.name: found for trace in traces.all() for found in trace.find(kind="generation")}
     assert kinds_of_file(calls["draw_person"].value("output")["made"]) == ["image/png"]
     drawn = calls["draw_scene_picture"]
-    # A product photo, the page's other view (#516), her portrait and the room alone.
-    assert kinds_of_file(drawn.value("input")["shown"]) == ["image/png"] * 4
+    sent = ModelCall.objects.get(purpose="draw_scene_picture").handoff["pictures"]
+    assert sent
+    assert kinds_of_file(drawn.value("input")["shown"]) == ["image/png"] * len(sent)
     assert kinds_of_file(drawn.value("output")["made"]) == ["image/png"]
-    assert kinds_of_file(calls["check_scene_picture"].value("input")["shown"]) == ["image/png"] * 5
+    checked = ModelCall.objects.get(purpose="check_scene_picture").images
+    assert checked
+    assert kinds_of_file(calls["check_scene_picture"].value("input")["shown"]) == [
+        "image/png"
+    ] * len(checked)
     assert kinds_of_file(calls["transcribe_line"].value("input")["shown"]) == ["audio/wav"]
     assert "measure_voice" not in calls
 
@@ -729,18 +722,18 @@ def test_tracing_that_fails_never_fails_a_tool_a_turn_or_a_scene_step(
 ) -> None:
     fake_model.respond(
         "produce",
-        turn(calls=[("start_scene_agent", SCENE_REQUEST)]),
+        turn(calls=[("draw_scene_picture", SCENE_REQUEST)]),
         turn(says="I've started scene 1's picture."),
     )
-    picture_scene_turns(fake_model)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("produce", turn(says="Scene 1's starting picture is ready!"))
 
     with tracing.use_client(cast(Langfuse, Broken())):
         say("Make scene 1's starting picture")
         steps.run_held()
 
-    assert results_of("start_scene_agent")[0].startswith("Started scene 1's agent")
-    assert SceneStep.objects.get(kind="scene_agent").status == "finished"
+    assert results_of("draw_scene_picture")[0].startswith("Started scene 1's starting picture")
+    assert SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).status == "finished"
     assert chat(api, session_id)[-1] == ("agent", "Scene 1's starting picture is ready!")
 
 
@@ -1128,23 +1121,27 @@ def test_a_whole_ad_keeps_every_calls_why_lists_them_after_the_first_clip_and_tr
     assert not [part for each in everything for part in each.find(name="check_clip_motion")]
     crossings = [part for each in everything for part in each.find(name="check_clip_pass_through")]
     assert len(crossings) == 3
-    # Scene 2's scene-agent step owns the draw, film and choice, and records its result.
-    (scene_work,) = [
+    # Scene 2's direct draw and film each own their background work and paid checkpoint.
+    for tool, kind, generation in (
+        ("draw_scene_picture", SceneStep.Kind.DRAW_SCENE_PICTURE, "draw_scene_picture"),
+        ("film", SceneStep.Kind.FILM_SCENE, "make_broll_clip"),
+    ):
+        (asked,) = [
+            part
+            for each in everything
+            for part in each.find(name=tool, kind="tool")
+            if part.value("input")["arguments"].get("scene") == 2
+        ]
+        (scene_work,) = asked.inside
+        saved = SceneStep.objects.get(kind=kind, scene__number=2)
+        assert scene_work.value("input")["kind"] == kind
+        assert scene_work.value("input")["scene"] == 2
+        assert scene_work.value("output") == {"result": saved.result}
+        assert len(scene_work.find(name=generation, kind="generation")) == 1
+    (kept,) = [
         part
         for each in everything
-        for part in each.find(name="scene 2 · scene agent", kind="chain")
+        for part in each.find(name="keep_clip", kind="tool")
+        if part.value("input")["arguments"].get("scene") == 2
     ]
-    step = SceneStep.objects.get(kind="scene_agent", scene__number=2)
-    assert scene_work.value("input")["kind"] == "scene_agent"
-    assert scene_work.value("input")["scene"] == 2
-    assert scene_work.value("output") == {"result": step.result}
-    assert len(scene_work.find(name="draw_starting_picture", kind="tool")) == 1
-    assert len(scene_work.find(name="film", kind="tool")) == 1
-    assert len(scene_work.find(name="keep_clip", kind="tool")) == 1
-    scene_turns = scene_work.find(name="scene_agent", kind="generation")
-    assert (
-        len(scene_turns)
-        == ModelCall.objects.filter(purpose="scene_agent", tool_call__agent_fix__step=step).count()
-        == 3
-    )
-    assert {part.value("output")["output"]["reasoning"] for part in scene_turns} == {REASONING}
+    assert "Kept try 1" in kept.value("output")["result"]

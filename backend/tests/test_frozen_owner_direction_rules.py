@@ -4,12 +4,10 @@ import pytest
 
 from agents.producer import PRODUCER
 from agents.producer_versions import CreateMusic
-from agents.scene_agent.instructions import INSTRUCTIONS as SCENE_INSTRUCTIONS
 from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
 from jobs.plan_form import PlanForm
 
 APP_LIMITS = {
-    "a2-100": 'say "can\'t, because" and offer what can be done before starting work.',
     "a2-205": "Exact length. Offer fewer scenes or shorter lines and report the resulting length.",
     "a2-206": "Stop a clip once filming starts. It still finishes and is paid for. "
     "Change the next try instead.",
@@ -51,17 +49,14 @@ def test_the_music_forms_allow_an_owner_to_describe_the_music() -> None:
 
 
 @pytest.mark.parametrize("rule", OWNER_RULES.values(), ids=OWNER_RULES)
-def test_both_agents_get_the_retained_owner_rules(rule: str) -> None:
+def test_the_producer_gets_the_retained_owner_rules(rule: str) -> None:
     assert rule in OWNER_WORDS_RULE
     assert OWNER_WORDS_RULE in PRODUCER.instructions
-    assert OWNER_WORDS_RULE in SCENE_INSTRUCTIONS
 
 
 def test_the_producer_alone_can_clarify_a_blocking_change_request() -> None:
-    # a1-181 stays with the Producer. The scene agent cannot ask the owner.
     assert (
         "ask one short question with 2 or 3 concrete options. Wait for the answer before "
         "starting that change." in OWNER_CHANGE_QUESTION
     )
     assert OWNER_CHANGE_QUESTION in PRODUCER.instructions
-    assert OWNER_CHANGE_QUESTION not in SCENE_INSTRUCTIONS

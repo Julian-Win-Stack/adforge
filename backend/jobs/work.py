@@ -114,6 +114,7 @@ from .library import Drawn, PictureLabel, SentList, lock_picture_positions, watc
 from .models import (
     BROLL_FIELDS,
     CLIP_ONLY_INPUTS,
+    HISTORICAL_SCENE_WORK,
     STEP_BROLL_FIELDS,
     AgentFix,
     AgentFixTry,
@@ -1578,10 +1579,13 @@ def voice_description(voice: str, gender: str) -> str:
 def scene_speech(scene: Scene) -> tuple[str, str, bool]:
     """Voice words, gender and camera placement for this scene's line."""
     if scene.people is None:
+        on_camera = scene.sound == "speaking" or (
+            not scene.sound and scene.kind == Scene.Kind.TALKING
+        )
         return (
             voice_words(scene.job) if scene.line else "",
             scene.job.person_gender,
-            (scene.sound == "speaking"),
+            on_camera,
         )
     from .cast import speaker
 
@@ -3550,35 +3554,6 @@ def open_question(scene: Scene) -> OwnerQuestion | None:
     )
 
 
-def say_the_agent_asked(question: OwnerQuestion) -> None:
-    """Put the fixing agent's question to the shop owner once, in plain words, never as an
-    error (round 7 spec section 4, Julian 2026-10-30): the fix keeps trying, and the ad never
-    waits for the answer. The producer is told in a system note, so it never asks it again,
-    and knows to hand a photo or video they answer with to the fix."""
-    scene = question.scene
-    number = scene.number
-    post_notice(
-        scene.job,
-        notices.AGENT_ASKED,
-        f"A question about scene {number}'s clip, while I keep working on it: "
-        f"{question.question} If you have one, send it here. If not, there's no need to "
-        "answer: the ad goes on without it.",
-        Message.Level.INFO,
-        owner_question=question.pk,
-    )
-    # The agents' models import this module, so they are imported where they are used.
-    from agents.models import SystemNote
-
-    SystemNote.objects.create(
-        session=question.agent_fix.step.tool_call.session,
-        kind=SystemNote.Kind.AGENT_ASKED,
-        text=f"The fixing agent working on scene {number}'s clip asked the shop owner in the "
-        f'chat, and keeps filming its tries meanwhile: "{question.question}" Don\'t ask it '
-        f"again, and don't wait for the answer. If they answer with a photo or a video, call "
-        f"pass_note for scene {number} with its instruction and checked owner quotes.",
-    )
-
-
 def say_the_agent_gave_up(step: SceneStep) -> None:
     """Show the shop owner every try of a B-roll clip the fixing agent gave up on, to pick
     from, by code, never silent: the judge failed each, and the scene keeps its last try, or
@@ -3671,7 +3646,7 @@ def _try_to_use(clip: ProducedItem) -> int:
             SceneStep.Kind.END_SCENE_PICTURE,
             SceneStep.Kind.CLIP,
             SceneStep.Kind.FILM_SCENE,
-            SceneStep.Kind.SCENE_AGENT,
+            HISTORICAL_SCENE_WORK,
         ],
         status=SceneStep.Status.RUNNING,
     ).exists():
@@ -3743,7 +3718,7 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
                 SceneStep.Kind.END_SCENE_PICTURE,
                 SceneStep.Kind.CLIP,
                 SceneStep.Kind.FILM_SCENE,
-                SceneStep.Kind.SCENE_AGENT,
+                HISTORICAL_SCENE_WORK,
             ],
             status=SceneStep.Status.RUNNING,
         ).exists():
@@ -3814,45 +3789,6 @@ def _ad_behind(step: SceneStep) -> str:
     return " The scene's clip changed since the ad was shown: assemble the ad again to show it."
 
 
-def _carry_it_on(step: SceneStep) -> str:
-    """What the producer is told to do with a fix the shop owner's pause parked."""
-    return (
-        f"After the shop owner's message, call pass_note for scene {step.scene.number} to carry "
-        "it on, or leave it."
-    )
-
-
-def what_the_fix_did(step: SceneStep, clip: ProducedItem) -> str:
-    """How the producer's fix (fix_scene, door 2) of `step`'s scene ended, as the producer is
-    told it with the step's result: the try that passed; parked on the shop owner's pause; or
-    no try passing, the last try in the ad (Julian's Q19).
-    `clip` is the clip the step kept in the ad."""
-    number = step.scene.number
-    ended = AgentFix.objects.select_related("passed").get(step=step)
-    filmed = len(_clip_tries(step))
-    tries = "1 try" if filmed == 1 else f"{filmed} tries"
-    if ended.passed is not None:
-        return (
-            f"Scene {number}'s fix passed: the fixing agent filmed {tries}, and try "
-            f"{ended.passed.remake} passed the clip judge with the change made. It is scene "
-            f"{number}'s clip now (version {clip.version}). Look at it if you need to, then "
-            "assemble the ad to show it."
-        )
-    meanwhile = _in_the_ad_meanwhile(step, ended)
-    after = "before filming a try" if not filmed else f"after {tries}"
-    if ended.paused_at is not None:
-        return (
-            f"Scene {number}'s fix stopped {after} for the shop owner's pause, so {meanwhile} "
-            f"meanwhile. {_carry_it_on(step)}"
-        )
-    capped = " and the fixing agent filmed as many tries as it may" if ended.ended_by_cap else ""
-    return (
-        f"Scene {number}'s fix ended with no try passing ({tries}){capped}: "
-        f'"{ended.gave_up}" So {meanwhile}, and the chat showed the shop owner every try to tap '
-        f"one instead, for nothing.{_ad_behind(step)}"
-    )
-
-
 def _ruling(clip: ProducedItem) -> dict[str, Any]:
     """The clip judge's ruling on `clip`, judged."""
     ruling: dict[str, Any] | None = clip.ruling
@@ -3874,7 +3810,7 @@ def _make_clip(
     sent: SentList | None = None,
     new_render_refusal: str = "",
 ) -> ProducedItem:
-    """Make a talking clip or the scene agent's explicit starting-picture clip.
+    """Make a clip from the Producer's saved picture or reference inputs.
 
     The submitted and collected model calls are checkpoints, so restarting collects
     the same clip without paying for another render. Historical sent lists are read
@@ -3884,7 +3820,7 @@ def _make_clip(
     job = scene.job
     picture, audio = step.picture, step.made_from
     if sent is None:
-        raise ClipFailed("An H3 clip must be made by its scene agent from a starting picture.")
+        raise ClipFailed("An H3 clip needs a starting picture or saved references.")
     handoff = sent_handoff(step, sent)
     making, collecting = _clip_purposes(step)
 
@@ -4225,7 +4161,7 @@ def _was_shown(made: ProducedItem) -> bool:
 
         if scene_pictures.from_agent(made):
             return (
-                step.kind == SceneStep.Kind.SCENE_AGENT or step.status == SceneStep.Status.FINISHED
+                step.kind == HISTORICAL_SCENE_WORK or step.status == SceneStep.Status.FINISHED
             ) and scene_pictures.visible(made)
     if step.status != SceneStep.Status.FINISHED:
         return False
@@ -4325,7 +4261,7 @@ def go_back(scene: Scene, number: int, *, show: bool = True) -> GoneBack:
                 SceneStep.Kind.END_SCENE_PICTURE,
                 SceneStep.Kind.CLIP,
                 SceneStep.Kind.FILM_SCENE,
-                SceneStep.Kind.SCENE_AGENT,
+                HISTORICAL_SCENE_WORK,
             ],
             status=SceneStep.Status.RUNNING,
         ).exists():
@@ -4495,8 +4431,8 @@ def clip_voice_is_current(scene: Scene, clip: ProducedItem) -> bool:
     started = clip.step.started_at if clip.step is not None else clip.created_at
     if voice_changes.changed_after(scene.job, started):
         return False
-    words = (clip.sent or {}).get("voice_words")
-    return words is None or words in {
+    earlier_words = (clip.sent or {}).get("voice_words")
+    return earlier_words is None or earlier_words in {
         voice_words(scene.job),
         _older_voice_words(scene.job),
     }

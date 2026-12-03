@@ -152,7 +152,7 @@ class OwnerMessage:
     say: str
     # How any remake this message leads to ends: its clip passes its check and shows the
     # change ("passes"), passes its check but Look finds the change isn't there
-    # ("passes_missing"), or the scene agent gives up with `reason` ("gives_up").
+    # ("passes_missing"), or the Producer gives up with `reason` ("gives_up").
     ending: Ending
     # What Look says about the scene's newest clip, if the producer asks.
     look: str

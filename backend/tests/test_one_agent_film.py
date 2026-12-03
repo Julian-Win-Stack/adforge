@@ -9,7 +9,12 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import tasks
-from agents.scene_forms import LIP_SYNC_LINE, NO_SILENT_VOCALS, PRODUCT_DESIGN_LINE, REFERENCE_START
+from agents.scene_prompts import (
+    LIP_SYNC_LINE,
+    NO_SILENT_VOCALS,
+    PRODUCT_DESIGN_LINE,
+    REFERENCE_START,
+)
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem, SceneStep
 from jobs.pace import h3_clip_seconds
@@ -29,11 +34,6 @@ pytestmark = [
 
 ACTION = "The camera arcs slowly while the light crosses the handle."
 SOUNDS = "Quiet room ambience and a soft tap on the table"
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 def film(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:

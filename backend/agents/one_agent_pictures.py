@@ -11,7 +11,7 @@ from gateway.models import ModelCall
 from jobs import library, library_items, real_photo, scene_references, step_lines
 from jobs.models import ProducedItem, Scene, SceneStep
 
-from . import one_agent_scenes, step_signals
+from . import one_agent_scenes, reusable_media, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -20,7 +20,7 @@ from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
 from .scene_agent.draw_starting_picture import draw_starting_picture, result
 from .scene_agent.paid_picture import recover_picture
 from .scene_agent.silent import PhotoFit
-from .scene_forms import PRODUCT_DESIGN_LINE, EditForm
+from .scene_prompts import PictureEdit
 
 DRAW = SceneStep.Kind.DRAW_SCENE_PICTURE
 END = SceneStep.Kind.END_SCENE_PICTURE
@@ -122,10 +122,15 @@ class ChangeScenePicture(AdTool):
     change: str = Field(description="The one visible change to make.")
     keep: list[str] = Field(description="What stays as it is in the original picture.")
 
-    def edit(self) -> EditForm:
+    def edit(self) -> PictureEdit:
         if not self.change.strip():
             raise Refused("Say what one thing to change in the picture.")
-        return EditForm(change=self.change, keep=self.keep, anything_else=PRODUCT_DESIGN_LINE)
+        return PictureEdit(change=self.change, keep=self.keep)
+
+    def source(self, scene: Scene) -> ProducedItem:
+        picture = one_agent_scenes.starting_picture(scene, self.picture)
+        reusable_media.check_ancestry(scene, [picture.file])
+        return picture
 
 
 class EditScenePicture(ChangeScenePicture):
@@ -140,7 +145,7 @@ class EditScenePicture(ChangeScenePicture):
                 scene = one_agent_scenes.locked_scene(
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
-                picture = one_agent_scenes.starting_picture(scene, self.picture)
+                picture = self.source(scene)
                 run = one_agent_scenes.run_for_making(scene, call.session)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
@@ -155,6 +160,7 @@ def edit_picture(step: SceneStep) -> ProducedItem:
     old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
     if old is not None:
         return old
+    reusable_media.check_ancestry(step.scene, [step.picture.file])
     recover_picture(step, "draw_scene_picture")
     tool = EditScenePicture.model_validate(step.tool_call.arguments)
     picks, _ = one_agent_scenes.DrawScenePicture(
@@ -185,7 +191,7 @@ class MakeSceneEndPicture(ChangeScenePicture):
                 scene = one_agent_scenes.locked_scene(
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
-                picture = one_agent_scenes.starting_picture(scene, self.picture)
+                picture = self.source(scene)
                 run = one_agent_scenes.run_for_making(scene, call.session)
                 if run is not None and run.end_pictures >= run.end_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "end"))
@@ -198,6 +204,7 @@ class MakeSceneEndPicture(ChangeScenePicture):
 def make_end(step: SceneStep) -> ProducedItem:
     call = step.tool_call
     assert call.scene_run is not None and step.picture is not None
+    reusable_media.check_ancestry(step.scene, [step.picture.file])
     tool = MakeSceneEndPicture.model_validate(call.arguments)
     with step_lines.showing(step.scene.job, "making the end picture", scene_step=step):
         return make_end_picture.make_end_picture(

@@ -54,5 +54,3 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **A checked take can still have findings.** The Producer can keep an imperfect clip and
   report the finding with the clean seconds. Each direct run has six starting pictures,
   six end pictures and up to four filmed tries. [H3 limits](h3-limits.md)
-
-[Limitations of the old path](how-it-works.md#old-path-until-it-is-removed)

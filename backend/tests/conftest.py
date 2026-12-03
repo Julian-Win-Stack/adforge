@@ -28,7 +28,7 @@ from rest_framework.test import APIClient
 from werkzeug import Request, Response
 
 from adforge import celery_app, file_store
-from agents import producer_page, scene_agent, tasks
+from agents import producer_page, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from chat.models import Session
@@ -541,10 +541,6 @@ NOTHING_WATCHED: dict[str, Any] = {
 }
 
 
-# What the cohesion check says of a changed scene when a test doesn't say.
-SCENES_MATCH = {"decision": "matches", "reason": "It shows the same product and objects."}
-
-
 # The first-send writer's sentence, when a test doesn't say.
 FIRST_SEND_SENTENCE = "A hand uses the product in the room until the job is done."
 
@@ -611,26 +607,10 @@ def fake_model(
         "check_clip_pass_through",
         lambda _: {"answer": "no", "seconds": [], "what": "Nothing passes through anything solid."},
     )
-    fake.answer_unscripted("check_scene_cohesion", lambda _: SCENES_MATCH)
     # A product video's watcher sees the product and nothing else in it, unless a test says.
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
-    fake.answer_unscripted("scene_agent", keep_last_film)
-    if "current_scene_endings" not in request.fixturenames:
-        call_fields = scene_agent._call_fields
-
-        def older_scripted_ending(arguments: dict[str, Any], *, tool: str) -> dict[str, Any]:
-            fields = call_fields(arguments, tool=tool)
-            # Old scripts that test other behavior still stand for pre-release calls.
-            # Explicit schema arguments and all other tools use the real checkpoint fields.
-            if tool == "keep_clip" and "clean_seconds" not in arguments:
-                fields["arguments"].pop("clean_seconds", None)
-            if tool == "give_up" and "alternative" not in arguments:
-                fields["arguments"].pop("alternative", None)
-            return fields
-
-        monkeypatch.setattr(scene_agent, "_call_fields", older_scripted_ending)
     with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
@@ -880,17 +860,6 @@ def _start_session(api: APIClient) -> str:
 @pytest.fixture
 def session_id(api: APIClient) -> str:
     return _start_session(api)
-
-
-@pytest.fixture
-def one_agent_session_id(api: APIClient, settings: Settings) -> str:
-    """Create a one-agent chat through the same endpoint as the owner."""
-    old_default = settings.ONE_AGENT
-    settings.ONE_AGENT = True
-    try:
-        return _start_session(api)
-    finally:
-        settings.ONE_AGENT = old_default
 
 
 @pytest.fixture
@@ -1308,7 +1277,7 @@ def plan_for_scenes(
 
 @pytest.fixture
 def the_plan(request: pytest.FixtureRequest) -> dict[str, Any]:
-    """The Producer's checked plan, or a deliberately different form for a test."""
+    """The Producer's plan, using the supplied scenes when a test selects them."""
     plan: dict[str, Any] = getattr(request, "param", checked_plan())
     return plan
 
@@ -1318,8 +1287,12 @@ def planned(
     fake_model: FakeModel, page_read: str, the_plan: dict[str, Any], say: Callable[..., None]
 ) -> None:
     """A chat whose Producer saved the plan form."""
+    from .test_write_plan import free_plan_from
+
     fake_model.respond(
-        "produce", turn(calls=[("write_plan", the_plan)]), turn(says="Here's the plan.")
+        "produce",
+        turn(calls=[("write_plan", free_plan_from(the_plan))]),
+        turn(says="Here's the plan."),
     )
     say("Plan it")
 

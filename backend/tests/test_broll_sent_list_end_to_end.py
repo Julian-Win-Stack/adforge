@@ -1,8 +1,7 @@
-"""A page-video B-roll scene made by its agent from a checked starting picture.
+"""The Producer films with a page-video moment or an exact starting picture.
 
-The owner's first link builds the real library, product-only and recoloured photo inputs.
-The scene agent chooses its inputs, draws, checks and films with the page-video piece.
-Every external model is scripted at the gateway; the chat and cards show the actual clip.
+The owner's first link builds the library. Kept clips show what the video model received
+and which source pictures the judge used.
 """
 
 from collections.abc import Callable
@@ -13,16 +12,19 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.scene_prompts import REFERENCE_START
 from gateway.fake import FakeModel, turn
 from gateway.types import Turn
 from jobs.library import LookFrame, PagePhoto, ProductOnly, Recoloured, library_of, sent_list_of
-from jobs.models import Job
+from jobs.models import Job, ProducedItem
+from jobs.pace import h3_clip_seconds
 
 from .conftest import (
     LABELLED,
     NO_CHOICES,
     PLAN,
     READABLE,
+    REVIEW_FIRST_AD,
     SHAMPOO_PICKED,
     FakeFirecrawl,
     HeldSteps,
@@ -32,12 +34,11 @@ from .conftest import (
     paid_for,
 )
 from .legacy_ads import save_legacy_ad
-from .scene_script import script_scene_agents
-from .test_end_to_end import clip_calls
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
 from .test_product_videos import picks_videos, player  # noqa: F401 (a fixture)
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -62,6 +63,7 @@ PICKED = {**SHAMPOO_PICKED, "gallery_images": [8, 101, 102, 103, 104], "pictures
 
 # What the watcher sees in a page video: the pump pressed from 1 s to 4 s, and the bottle black.
 PRESSED = "A hand presses the pump and shampoo comes out."
+COPY_MOVEMENT = "Copy the pump pressing movement."
 
 
 def watched(colour: str, happens: str) -> dict[str, Any]:
@@ -103,6 +105,7 @@ def a_plan(in_use: int, video: int) -> dict[str, Any]:
             "scenes": [
                 {
                     **PLAN["plan"]["scenes"][0],
+                    "shows": "The presenter lifts the shampoo bottle beside her face.",
                     "line": (
                         "Meet the Detox Shampoo, made for your daily "
                         "routine at home every single day."
@@ -123,15 +126,12 @@ def a_plan(in_use: int, video: int) -> dict[str, Any]:
                 },
                 {
                     **PLAN["plan"]["scenes"][2],
+                    "shows": "The presenter places the shampoo bottle on the counter.",
                     "line": "Get yours today and enjoy the Detox Shampoo at home every single day.",
                 },
             ],
         },
     }
-
-
-def every_scene(tool: str, **arguments: Any) -> list[tuple[str, dict[str, Any]]]:
-    return [(tool, {"scene": scene, **arguments}) for scene in (1, 2, 3)]
 
 
 @pytest.fixture
@@ -140,6 +140,7 @@ def page_with_a_video(
     firecrawl: FakeFirecrawl,
     labelled_page: str,  # noqa: F811 (the fixture)
     picks_videos: list[dict[str, Any]],  # noqa: F811 (the fixture)
+    producer_starts_page_read: None,
 ) -> str:
     """The shampoo's page with PAGE_PHOTOS and one 6-second video. Gives the page's link."""
     httpserver.expect_request("/cdn/videos/press.mp4").respond_with_data(
@@ -158,10 +159,9 @@ def make_the_ad(
     picked: dict[str, Any] = PICKED,
     *,
     photo_marks: tuple[str, ...] = ("I8", "I104", "I101", "I102"),
+    exact_picture: bool = False,
 ) -> None:
-    """The shop owner's chat from the link to the finished ad: the page read and watched, its
-    photos picked as `picked` says, the plan `plan` gives for the job as read, then every
-    scene made and the ad put together."""
+    """Open the saved shampoo plan and make its three scenes through the Producer."""
 
     def chatting(message: str, *answer: Turn) -> None:
         fake_model.respond("produce", *answer)
@@ -172,6 +172,7 @@ def make_the_ad(
 
     fake_model.respond("check_page", READABLE)
     fake_model.respond("pick_photos", picked)
+    fake_model.answer_unscripted("produce", lambda _: turn())
     # The back's product-only version, as the labelling call labels it.
     fake_model.answer_unscripted("label_photo", lambda _: BACK_ALONE)
     chatting(
@@ -179,7 +180,10 @@ def make_the_ad(
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),
         turn(says="I've read your page."),
     )
-    save_legacy_ad(plan(Job.objects.get()))
+    job = Job.objects.get()
+    saved = plan(job)
+    moment = saved["plan"]["scenes"][1].pop("piece")
+    save_legacy_ad(saved)
     fake_model.respond("fact_check", facts_ok(1, 2, 3))
     chatting(
         "Plan it",
@@ -192,33 +196,44 @@ def make_the_ad(
         turn(calls=[("create_music", {"mood": "light upbeat lo-fi"})]),
         turn(says="On its way."),
     )
-    scene = Job.objects.get().scenes.get(number=2)
-    assert scene.piece is not None
-    picks = [
-        {"item": item_of(scene.job, mark), "take": "Copy this view of the product."}
-        for mark in photo_marks
-    ]
+    scenes = list(job.scenes.order_by("number"))
+    examples = [item_of(job, mark) for mark in photo_marks]
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    script_scene_agents(fake_model)
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[("look_at_library", {"item": None, "video": scene.piece["video"], "moment": 1})]
-        ),
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})]),
-        turn(
-            calls=[
-                (
-                    "film",
-                    {"form": {**FILM["form"], "video_for": "Copy the pump pressing movement"}},
-                )
-            ]
-        ),
-        turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
+    draws = [draw(scene.number, description=scene.shows) for scene in scenes if scene.number != 2]
+    if exact_picture:
+        draws.append(
+            draw(
+                2,
+                description=SHOWS,
+                picks=[{"library_item": number, "take": "Copy this view."} for number in examples],
+            )
+        )
+    else:
+        chatting(
+            "Use the watched movement for scene 2.",
+            turn(calls=[("set_references", {"scene": 2, "piece": moment})]),
+            turn(says="I picked the movement."),
+        )
+    chatting(
+        "Draw the scenes that need a starting picture.", turn(calls=draws), turn(says="Drawing.")
     )
-    script_scene_agents(fake_model)
-    chatting("Keep going", turn(calls=clip_calls((2,))), turn(says="Making clips."))
-    chatting("Put it together", turn(calls=[("assemble_ad", {})]), turn(says="Here's your ad!"))
+
+    fake_model.respond("transcribe_line", *({"text": scene.line} for scene in scenes))
+    films = [
+        film(
+            scene.number, description=scene.shows, seconds=h3_clip_seconds(len(scene.line.split()))
+        )
+        if scene.number != 2 or exact_picture
+        else film(2, description=f"{SHOWS}. {COPY_MOVEMENT}", examples=examples, seconds=5)
+        for scene in scenes
+    ]
+    chatting("Film these scenes.", turn(calls=films), turn(says="Filming."))
+    chatting(
+        "Keep the clips and put the ad together.",
+        turn(calls=[*(keep(scene.number) for scene in scenes), ("assemble_ad", {})]),
+        turn(calls=[REVIEW_FIRST_AD]),
+        turn(says="Here's your ad!"),
+    )
 
 
 def item_of(job: Job, mark: str) -> int:
@@ -237,83 +252,124 @@ def ad_from_its_sent_lists(
     say: Callable[..., None],
     steps: HeldSteps,
     page_with_a_video: str,
+    request: pytest.FixtureRequest,
 ) -> None:
     fake_model.answer_unscripted("watch_video", lambda _: watched("black", PRESSED))
     make_the_ad(
-        fake_model, say, steps, page_with_a_video, lambda job: a_plan(item_of(job, "I104"), 1)
+        fake_model,
+        say,
+        steps,
+        page_with_a_video,
+        lambda job: a_plan(item_of(job, "I104"), 1),
+        exact_picture=getattr(request, "param", False),
     )
 
 
-@pytest.mark.without_end_card_rules
-def test_page_video_clip_sends_its_starting_picture_and_piece_with_product_photos_only_to_draw(
-    fake_model: FakeModel,
-    ad_from_its_sent_lists: None,
-) -> None:
-    job = Job.objects.get()
-    clip = job.produced.get(kind="clip", scene__number=2)
-    sent = sent_list_of(clip)
-    assert sent is not None and sent.starting_picture is not None
-    assert sent.mode == "reference" and sent.pictures == []
-    picture = clip.picture
-    assert picture is not None and picture.sent is not None
-    selected = [p for p in picture.sent["photos"] if p.get("library_number")]
-    assert [p["library_number"] for p in selected] == [
-        item_of(job, m) for m in ("I8", "I104", "I101", "I102")
-    ]
-    library = {item.number: item for item in library_of(job)}
-    paints = [item for item in library.values() if isinstance(item.source, Recoloured)]
-    assert len(paints) == 4
-    assert all(p.colour == "black" for p in paints)
-    # A scene picture's pick goes as its true crop, here the whole photo, never a redrawn
-    # cut-out (#524).
-    assert not any(isinstance(item.source, ProductOnly) for item in library.values())
-    assert all(p["file"] in {paint.file for paint in paints} for p in selected)
-    asked = fake_model.broll_clips_asked[1]
-    assert asked["starting_picture"] is None
-    assert asked["example_pictures"] == [file_store.read(picture.file)]
-    (piece,) = asked["reference_videos"]
-    assert (piece["start"], piece["end"], piece["trim"]) == (1.0, 4.0, None)
-    assert [(p.video, p.moment, p.start, p.end) for p in sent.pieces] == [(1, 1, 1.0, 4.0)]
-    assert asked["prompt"] == sent.prompt
-    assert "The clip starts exactly like Image 1." in sent.prompt
-    assert "Copy the pump pressing movement" in sent.prompt
-    assert asked["seconds"] == 5 and handoffs("make_broll_clip")[1]["prompt_enhancement"] is False
-
-
-@pytest.mark.without_end_card_rules
-def test_the_judge_sees_the_starting_picture_then_drawing_sources_and_the_card_shows_it(
-    ad_from_its_sent_lists: None, api: APIClient, session_id: str
-) -> None:
-    job = Job.objects.get()
-    (clip,) = job.produced.filter(kind="clip", scene__number=2)
-    sent = sent_list_of(clip)
-    assert sent is not None
-    assert sent.starting_picture is not None
-    judged = handoffs("check_clip_references") + handoffs("check_clip_product")
-    assert len([ask for ask in judged if ask["prompt_sent_to_the_video_api"] == sent.prompt]) == 2
-    assert clip.ruling is not None
-    assert [item["key"] for item in clip.ruling["pictures"]["references"]][:5] == [
-        sent.starting_picture.file,
-        *[p.file for p in sent.picture_photos],
-    ]
-    # The scene's card: its clip in the chat carries what it was sent.
+def shown_sent(api: APIClient, session_id: str) -> dict[str, Any]:
     conversation = api.get(f"/api/sessions/{session_id}/").json()["messages"]
-    (shown,) = [
+    records: list[dict[str, Any]] = [
         attachment["sent"]
         for message in conversation
         for attachment in message["attachments"]
         if attachment["kind"] == "video" and attachment["scene"] == 2
     ]
-    assert shown["pictures"] == []
-    assert shown["starting_picture"]["file"] == sent.starting_picture.file
-    assert [(p["video"], p["start"], p["end"]) for p in shown["pieces"]] == [(1, 1.0, 4.0)]
+    (shown,) = records
+    return shown
 
 
 @pytest.mark.without_end_card_rules
-def test_broll_starting_picture_is_drawn_and_checked_before_filming(
+def test_page_video_clip_sends_example_photos_and_its_watched_movement(
+    fake_model: FakeModel,
     ad_from_its_sent_lists: None,
+    api: APIClient,
+    session_id: str,
 ) -> None:
     job = Job.objects.get()
+    clip = job.produced.get(kind="clip", scene__number=2)
+    sent = sent_list_of(clip)
+    assert sent is not None and sent.mode == "reference"
+    assert sent.starting_picture is None and clip.picture is None
+    assert sent.picture_photos == []
+    examples = [item_of(job, mark) for mark in ("I8", "I104", "I101", "I102")]
+    assert [picture.library_number for picture in sent.pictures] == examples
+    paints = [item for item in library_of(job) if isinstance(item.source, Recoloured)]
+    assert len(paints) == 4
+    assert all(paint.colour == "black" for paint in paints)
+    assert {picture.file for picture in sent.pictures} == {paint.file for paint in paints}
+    (back,) = [item for item in library_of(job) if isinstance(item.source, ProductOnly)]
+    assert back.source == ProductOnly(of=item_of(job, "I101"))
+    assert back.number in [recolour.of for recolour in sent.recolours]
+    (asked,) = [each for each in fake_model.broll_clips_asked if each["prompt"] == sent.prompt]
+    assert asked["starting_picture"] is None
+    assert asked["example_pictures"] == [file_store.read(picture.file) for picture in sent.pictures]
+    (piece,) = asked["reference_videos"]
+    assert (piece["start"], piece["end"], piece["trim"]) == (1.0, 4.0, None)
+    assert [(p.video, p.moment, p.start, p.end) for p in sent.pieces] == [(1, 1, 1.0, 4.0)]
+    assert REFERENCE_START not in sent.prompt and COPY_MOVEMENT in sent.prompt
+    assert asked["seconds"] == 5
+    (call,) = [each for each in handoffs("make_broll_clip") if each["prompt"] == sent.prompt]
+    assert call["prompt_enhancement"] is False
+
+    (judge,) = [
+        each
+        for each in handoffs("check_clip_references")
+        if each["prompt_sent_to_the_video_api"] == sent.prompt
+    ]
+    assert any(line.startswith("Video 1:") for line in judge["references"])
+    assert clip.ruling is not None
+    ruling = clip.ruling["pictures"]["references"]
+    assert [each["key"] for each in ruling[: len(examples)]] == [
+        photo.file for photo in sent.pictures
+    ]
+    assert ruling[len(examples)]["label"].startswith("Video 1, frames cut from the reference video")
+
+    shown = shown_sent(api, session_id)
+    assert shown["mode"] == "reference" and "starting_picture" not in shown
+    assert [picture["library_number"] for picture in shown["pictures"]] == examples
+    assert [(p["video"], p["start"], p["end"]) for p in shown["pieces"]] == [(1, 1.0, 4.0)]
+    assert sorted(
+        job.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).values_list(
+            "scene__number", flat=True
+        )
+    ) == [1, 3]
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+
+
+@pytest.mark.without_end_card_rules
+@pytest.mark.parametrize("ad_from_its_sent_lists", [True], indirect=True)
+def test_exact_start_keeps_the_checked_picture_and_its_own_judge_evidence(
+    ad_from_its_sent_lists: None, api: APIClient, session_id: str
+) -> None:
+    job = Job.objects.get()
+    (clip,) = job.produced.filter(kind="clip", scene__number=2)
+    sent = sent_list_of(clip)
+    assert sent is not None and sent.mode == "start_frame" and sent.starting_picture is not None
+    assert not sent.pictures and not sent.pieces
+    picture = clip.picture
+    assert picture is not None and picture.sent is not None
+    selected = [p for p in picture.sent["photos"] if p.get("library_number")]
+    examples = [item_of(job, mark) for mark in ("I8", "I104", "I101", "I102")]
+    assert [entry["library_number"] for entry in selected] == examples
+    assert [photo.library_number for photo in sent.picture_photos][: len(examples)] == examples
+    assert not any(isinstance(item.source, ProductOnly) for item in library_of(job))
+    assert sent.starting_picture.file == picture.file
+    (call,) = [each for each in handoffs("make_broll_clip") if each["prompt"] == sent.prompt]
+    assert call["starting_picture"] == picture.file
+    assert call["example_pictures"] == call.get("reference_videos", []) == []
+    assert REFERENCE_START in sent.prompt
+    judged = handoffs("check_clip_references") + handoffs("check_clip_product")
+    assert len([ask for ask in judged if ask["prompt_sent_to_the_video_api"] == sent.prompt]) == 2
+    assert clip.ruling is not None
+    assert [item["key"] for item in clip.ruling["pictures"]["references"]] == [
+        sent.starting_picture.file,
+        *[p.file for p in sent.picture_photos],
+    ]
+    shown = shown_sent(api, session_id)
+    assert shown["mode"] == "start_frame" and shown["pictures"] == shown["pieces"] == []
+    assert shown["starting_picture"]["file"] == sent.starting_picture.file
+    assert [entry["file"] for entry in shown["picture_photos"]] == [
+        photo.file for photo in sent.picture_photos
+    ]
     # Every scene gets its own starting picture.
     assert sorted(
         job.produced.filter(kind="starting_picture").values_list("scene__number", flat=True)

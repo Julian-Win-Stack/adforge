@@ -53,13 +53,12 @@ async function session(
   messages: Omit<Message, "seq">[],
   stepLine: () => { place: string; action: string } | string | null = () => null,
   scenePlanVersion = "0",
-  producerWorking: () => boolean | null = () => null,
+  producerWorking: () => boolean = () => false,
 ) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
     const line = stepLine();
-    const working = producerWorking();
     if (line && url.includes("/messages/")) {
       expect(new Headers(init?.headers).get("X-Step-Line-Format")).toBe("parts");
     }
@@ -69,7 +68,7 @@ async function session(
         headers: {
           "X-Scene-Plan-Version": scenePlanVersion,
           ...(line === null ? {} : { "X-Step-Line": JSON.stringify(line) }),
-          ...(working === null ? {} : { "X-Producer-Working": String(working) }),
+          "X-Producer-Working": String(producerWorking()),
         },
       },
     );
@@ -89,14 +88,16 @@ async function session(
   await screen.findByText(words || links[0].label);
 }
 
-test("a quiet one-agent turn ends its waiting bubble without a chat message", async () => {
+test("the poll starts and ends a quiet turn's waiting bubble without an agent message", async () => {
   let working = true;
-  await session(
+  const opening = session(
     [said("user", "Draw the opening.")],
     () => null,
     "0",
     () => working,
   );
+  expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
+  await opening;
 
   const turn = screen.getByRole("group", { name: "The agent's turn" });
   expect(within(turn).getByText("The agent is working")).toBeTruthy();
@@ -112,30 +113,16 @@ test("a quiet one-agent turn ends its waiting bubble without a chat message", as
   expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
 });
 
-test.each([true, false])(
-  "only the one-agent chat offers a card while a first ad is made (%s)",
-  async (oneAgent) => {
-    await session(
-      [
-        said("user", "Draw the opening."),
-        said("notice", "Making scene 1's starting picture.", { step: started(1) }),
-      ],
-      () => null,
-      "0",
-      () => (oneAgent ? false : null),
-    );
-    const openAds = screen.queryByRole("button", { name: "Your ads · 1" });
-    if (!oneAgent) {
-      expect(openAds).toBeNull();
-      return;
-    }
-    expect(openAds).toBeTruthy();
-    await userEvent.click(openAds!);
-    await userEvent.click(screen.getByRole("button", { name: "Scene 1" }));
-    const card = within(screen.getByRole("article", { name: "Scene 1" }));
-    expect(card.getByText("Making the picture")).toBeTruthy();
-  },
-);
+test("the chat offers a scene card while the first ad is being made", async () => {
+  await session([
+    said("user", "Draw the opening."),
+    said("notice", "Making scene 1's starting picture.", { step: started(1) }),
+  ]);
+  await userEvent.click(screen.getByRole("button", { name: "Your ads · 1" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scene 1" }));
+  const card = within(screen.getByRole("article", { name: "Scene 1" }));
+  expect(card.getByText("Making the picture")).toBeTruthy();
+});
 
 test("a quiet give-up refreshes an open scene card after the last step stops", async () => {
   const starting = file("picture", "/start.png", 1);
@@ -183,7 +170,7 @@ test("a quiet give-up refreshes an open scene card after the last step stops", a
   expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
 });
 
-test("an unanswered one-agent Ideas card still waits for the owner after the Producer stops", async () => {
+test("an unanswered Ideas card still waits for the owner after the Producer stops", async () => {
   await session(
     [
       said("user", "Make an ad."),
@@ -486,7 +473,12 @@ test("the producer is said to be working while it makes what the owner asked for
 });
 
 test("before any scene is made, the status says the agent is working without an Agent label", async () => {
-  await session([said("user", "https://shop.example/shoes")]);
+  await session(
+    [said("user", "https://shop.example/shoes")],
+    () => null,
+    "0",
+    () => true,
+  );
 
   const working = screen.getByRole("group", { name: "The agent's turn" });
   expect(within(working).queryByText("Agent")).toBeNull();
@@ -496,8 +488,11 @@ test("before any scene is made, the status says the agent is working without an 
 test("the first page read shows each phase in the waiting bubble before there are scenes", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   let line: string | null = "Fetching the page";
-  await session([said("user", "https://shop.example/shoes")], () =>
-    line === null ? null : { place: "", action: line },
+  await session(
+    [said("user", "https://shop.example/shoes")],
+    () => (line === null ? null : { place: "", action: line }),
+    "0",
+    () => true,
   );
 
   const working = screen.getByRole("group", { name: "The agent's turn" });
@@ -525,6 +520,8 @@ test("the first reply leaves the ideas step and message box active", async () =>
       said("agent", "These are running shoes. Three ideas are on the way.", { first_reply: true }),
     ],
     () => ({ place: "", action: "Writing the ideas" }),
+    "0",
+    () => true,
   );
 
   expect(screen.getByText("These are running shoes. Three ideas are on the way.")).toBeTruthy();
@@ -640,7 +637,12 @@ test("the status clock counts from the owner's last message and ticks each secon
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(new Date(NOW));
   const sentAt = new Date(Date.now() - 74_000).toISOString();
-  await session([said("user", "https://shop.example/shoes", { created_at: sentAt })]);
+  await session(
+    [said("user", "https://shop.example/shoes", { created_at: sentAt })],
+    () => null,
+    "0",
+    () => true,
+  );
 
   const clock = screen.getByRole("timer");
   expect(clock.textContent).toBe("1:14");
@@ -1343,6 +1345,7 @@ async function boxSession({
       {
         headers: {
           "X-Producer-Read-Up-To": String(state.readUpTo),
+          "X-Producer-Working": String(stepLine !== null),
           "X-Session-Paused": state.paused ? "true" : "false",
           ...(stepLine === null
             ? {}

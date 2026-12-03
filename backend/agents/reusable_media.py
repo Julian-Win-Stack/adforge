@@ -9,7 +9,7 @@ from django.utils import timezone
 from chat.models import Session
 from jobs import cast, cut_and_send, scene_references, stale, work
 from jobs.library import library_of
-from jobs.models import ProducedItem, Scene, SceneStep
+from jobs.models import HISTORICAL_SCENE_WORK, ProducedItem, Scene, SceneStep
 from jobs.plan_form import EARLIER_PRESENTER
 
 from . import hard_list, loop
@@ -37,7 +37,7 @@ def pictures(session_id: UUID) -> QuerySet[ProducedItem]:
         .filter(
             Q(step__isnull=True)
             | Q(step__status=SceneStep.Status.FINISHED)
-            | Q(step__kind=SceneStep.Kind.SCENE_AGENT)
+            | Q(step__kind=HISTORICAL_SCENE_WORK)
         )
         .exclude(file="")
     )

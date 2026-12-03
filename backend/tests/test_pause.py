@@ -1,4 +1,4 @@
-"""Pausing cancels queued scene agents, keeps results from paid work already in flight,
+"""Pausing cancels queued scene work, keeps results from paid work already in flight,
 and parks before new work. The producer hears which scenes were cancelled or kept; until
 the owner writes, every tool that spends answers "paused". Driven through the chat."""
 
@@ -21,7 +21,7 @@ from agents.models import ToolCall
 from agents.pause import PAUSED_NOTICE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
-from jobs.models import AgentFix, Job, ProducedItem, SceneStep
+from jobs.models import Job, ProducedItem, SceneStep
 
 from .conftest import (
     HeldSteps,
@@ -35,7 +35,8 @@ from .conftest import (
     scripted_turns,
 )
 from .test_producer_restarts import WorkerStopped, the_worker_stops
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import free_plan_from
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -49,8 +50,8 @@ def pause(api: APIClient, session_id: str) -> dict[str, Any]:
 
 def scene_call(scene: int, why: str) -> tuple[str, dict[str, Any]]:
     return (
-        "start_scene_agent",
-        {"scene": scene, "instruction": why, "quotes": ["Make"], "why": why},
+        "draw_scene_picture",
+        {"scene": scene, "description": why, "why": why},
     )
 
 
@@ -74,7 +75,6 @@ def the_worker_carries_on(steps: HeldSteps) -> None:
 
 def picture_paid_but_not_kept(fake_model: FakeModel) -> None:
     """A taken scene's real drawing checkpoint was paid before its worker stopped."""
-    fake_model.respond("scene_agent", turn(calls=[("draw_starting_picture", PICTURE_FORM)]))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     not_kept = the_worker_stops(
         pre_save, ProducedItem, when=lambda item: item.kind == "starting_picture"
@@ -100,7 +100,8 @@ def notes_given(number: int) -> list[str]:
 def three_scenes_started(
     fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
-    """Every scene agent started; none taken by the worker yet."""
+    """All three draws are queued before the worker takes any of them."""
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond(
         "produce",
         turn(
@@ -110,7 +111,7 @@ def three_scenes_started(
                 scene_call(3, "Scene 3 closes on the price."),
             ]
         ),
-        turn(says="I've started every scene's agent."),
+        turn(says="I've started every scene's starting picture."),
     )
     say("Make every scene")
 
@@ -138,12 +139,12 @@ def test_pause_cancels_the_queued_steps_keeps_the_running_one_and_starts_nothing
     # The producer is told which were cancelled, what each was for, and which runs on.
     told = notes_given(producer_turns() - 1)[-1]
     cancelled, running = told.split("Still running")
-    assert "scene 2's scene agent" in cancelled
+    assert "scene 2's starting picture" in cancelled
     assert "Scene 2 shows the mug in use." in cancelled
-    assert "scene 3's scene agent" in cancelled
+    assert "scene 3's starting picture" in cancelled
     assert "Scene 3 closes on the price." in cancelled
-    assert "scene 1's scene agent" not in cancelled
-    assert "scene 1's scene agent" in running
+    assert "scene 1's starting picture" not in cancelled
+    assert "scene 1's starting picture" in running
     # The note is all it is told of them: no cancelled step comes as a step result of its own.
     assert [
         each["text"]
@@ -152,7 +153,7 @@ def test_pause_cancels_the_queued_steps_keeps_the_running_one_and_starts_nothing
     ] == []
     # Every scene tool answers paused, and starts nothing.
     assert (
-        ToolCall.objects.filter(tool="start_scene_agent")
+        ToolCall.objects.filter(tool="draw_scene_picture")
         .latest("id")
         .result.startswith("Refused: paused")
     )
@@ -171,10 +172,10 @@ def test_pause_cancels_the_queued_steps_keeps_the_running_one_and_starts_nothing
     steps.run_held()
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["finished", "cancelled", "cancelled"]
     assert paid_for().count("draw_scene_picture") == 1
-    assert AgentFix.objects.get(step=step_of(1)).paused_at is not None
+    assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is True
     assert ProducedItem.objects.filter(kind="starting_picture", scene__number=1).count() == 1
     assert (
-        ToolCall.objects.filter(tool="start_scene_agent")
+        ToolCall.objects.filter(tool="draw_scene_picture")
         .latest("id")
         .result.startswith("Refused: paused")
     )
@@ -189,9 +190,9 @@ def test_pause_cancels_the_queued_steps_keeps_the_running_one_and_starts_nothing
 
     assert step_of(2).status == "running"
     assert (
-        ToolCall.objects.filter(tool="start_scene_agent")
+        ToolCall.objects.filter(tool="draw_scene_picture")
         .latest("id")
-        .result.startswith("Started scene 2's agent")
+        .result.startswith("Started scene 2's starting picture")
     )
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
 
@@ -217,10 +218,10 @@ def test_a_pause_pressed_while_the_producer_decides_reaches_it_before_any_of_its
 
     # Neither ran: the producer read the pause's note first.
     assert [result.split(".")[0] for result in results_of("create_music")] == ["Refused: paused"]
-    assert [result.split(".")[0] for result in results_of("start_scene_agent")] == [
+    assert [result.split(".")[0] for result in results_of("draw_scene_picture")] == [
         "Refused: paused"
     ]
-    held = ToolCall.objects.filter(tool__in=["create_music", "start_scene_agent"])
+    held = ToolCall.objects.filter(tool__in=["create_music", "draw_scene_picture"])
     assert [call.answer for call in held] == ["cant", "cant"]
     assert "make_music" not in paid_for()
     assert not SceneStep.objects.exists()
@@ -276,7 +277,7 @@ def test_a_message_sent_right_after_the_pause_lets_the_turns_calls_run(
     say("Make scene 1's picture")
 
     # The pause ended before the call ran, so it started its step.
-    assert results_of("start_scene_agent")[0].startswith("Started scene 1's agent")
+    assert results_of("draw_scene_picture")[0].startswith("Started scene 1's starting picture")
     assert step_of(1).status == "running"
 
 
@@ -346,7 +347,7 @@ def test_steps_the_pause_cancelled_stay_cancelled_as_the_worker_starts_again(
     steps: HeldSteps,
     session_id: str,
 ) -> None:
-    taken_by_the_worker(1)
+    picture_paid_but_not_kept(fake_model)
     fake_model.respond("produce", turn(says="Paused. Scene 1's picture is finishing."))
     pause(api, session_id)
     turns = producer_turns()
@@ -354,18 +355,19 @@ def test_steps_the_pause_cancelled_stay_cancelled_as_the_worker_starts_again(
     fake_model.respond("produce", turn(says="Scene 1's picture stopped partway."))
     tasks.carry_on_after_the_worker_starts()
 
-    # The taken H3 parent resumes, parks before unpaid work, and is told once.
+    # The taken draw resumes while the two waiting draws stay cancelled.
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["running", "cancelled", "cancelled"]
     the_worker_carries_on(steps)
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["finished", "cancelled", "cancelled"]
-    assert AgentFix.objects.get(step=step_of(1)).paused_at is not None
+    assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is True
+    assert paid_for().count("draw_scene_picture") == 1
     assert producer_turns() == turns + 1
     told = [each["text"] for each in given_to_the_producer(producer_turns())[-1:]]
-    assert "scene 1's agent parked for the owner's pause" in told[0]
+    assert "Scene 1's starting picture is ready" in told[0]
     # The chat says once that each cancelled picture wasn't made, and never that it failed.
     texts = [text for _, text in chat(api, session_id)]
-    assert sum("Scene 2's clip" in text for text in texts) == 1
-    assert sum("Scene 3's clip" in text for text in texts) == 1
+    assert sum("Scene 2's starting picture" in text for text in texts) == 1
+    assert sum("Scene 3's starting picture" in text for text in texts) == 1
 
 
 def test_the_chat_shows_the_pause_until_the_owner_writes_and_a_second_press_does_nothing_more(
@@ -397,7 +399,7 @@ def test_the_chat_shows_the_pause_until_the_owner_writes_and_a_second_press_does
         if message["step"] is not None and message["step"]["state"] == "not_made"
     ]
     assert ended == [
-        ("info", {"ad": 1, "scene": scene, "kind": "clip", "state": "not_made"})
+        ("info", {"ad": 1, "scene": scene, "kind": "starting_picture", "state": "not_made"})
         for scene in (1, 2, 3)
     ]
 
@@ -423,7 +425,7 @@ def test_while_paused_every_tool_that_costs_money_answers_paused_and_a_free_one_
         turn(
             calls=[
                 ("create_music", {"mood": "calm"}),
-                ("write_plan", checked_plan()),
+                ("write_plan", free_plan_from(checked_plan())),
                 ("read_ad", {"scene": None}),
             ]
         ),
@@ -548,11 +550,10 @@ def test_the_pause_note_names_each_step_by_its_call_and_the_running_ones_oldest_
 
     cancelled, running = notes_given(producer_turns())[-1].split("Still running")
     # The call that started it, with what it was asked.
-    assert "start_scene_agent {" in cancelled
+    assert "draw_scene_picture {" in cancelled
     assert '"scene": 3' in cancelled
-    assert '"instruction": "Scene 3 closes on the price."' in cancelled
-    assert '"quotes": ["Make"]' in cancelled
-    assert running.index("scene 1's scene agent") < running.index("scene 2's scene agent")
+    assert '"description": "Scene 3 closes on the price."' in cancelled
+    assert running.index("scene 1's starting picture") < running.index("scene 2's starting picture")
 
 
 def test_while_paused_the_tools_that_spend_nothing_still_run(
@@ -606,7 +607,7 @@ def test_the_scripted_producer_paused_with_two_steps_queued_and_one_running_re_c
             scene_call(2, "Scene 2 shows the mug in use."),
             scene_call(3, "Scene 3 closes on the price."),
         ],
-        "I've started every scene's agent.",
+        "I've started every scene's starting picture.",
     )
     picture_paid_but_not_kept(fake_model)
     paid = paid_for()
@@ -628,9 +629,9 @@ def test_the_scripted_producer_paused_with_two_steps_queued_and_one_running_re_c
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["running", "cancelled", "cancelled"]
     cancelled, running = notes_given(producer_turns() - 1)[-1].split("Still running")
     for scene, why in ((2, "Scene 2 shows the mug in use."), (3, "Scene 3 closes on the price.")):
-        assert f"scene {scene}'s scene agent" in cancelled and why in cancelled
-    assert "scene 1's scene agent" in running
-    assert results_of("start_scene_agent")[-1].startswith("Refused: paused")
+        assert f"scene {scene}'s starting picture" in cancelled and why in cancelled
+    assert "scene 1's starting picture" in running
+    assert results_of("draw_scene_picture")[-1].startswith("Refused: paused")
     assert SceneStep.objects.count() == 3
     assert producer.said()[-1] == "Paused. Scene 1's picture is finishing. What should change?"
 
@@ -639,7 +640,7 @@ def test_the_scripted_producer_paused_with_two_steps_queued_and_one_running_re_c
     producer.woken(scene_call(3, "Scene 3 still needs its picture."), "Scene 1 is ready.")
     producer.steps.run_held()
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["finished", "cancelled", "cancelled"]
-    assert results_of("start_scene_agent")[-1].startswith("Refused: paused")
+    assert results_of("draw_scene_picture")[-1].startswith("Refused: paused")
     # The paid drawing is kept without paying again, and no clip starts while paused.
     assert paid_for() == paid
     assert paid_for().count("draw_scene_picture") == 1
@@ -652,6 +653,6 @@ def test_the_scripted_producer_paused_with_two_steps_queued_and_one_running_re_c
         scene_call(2, "The owner wants scene 2 after all."),
         "Making scene 2's picture again.",
     )
-    assert results_of("start_scene_agent")[-1].startswith("Started scene 2's agent")
+    assert results_of("draw_scene_picture")[-1].startswith("Started scene 2's starting picture")
     assert step_of(2).status == "running"
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False

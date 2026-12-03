@@ -45,7 +45,6 @@ pytestmark = [
 
 @pytest.fixture(autouse=True)
 def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
     settings.QUALITY_CHECKS = False
 
 
@@ -113,7 +112,7 @@ def test_changes_are_filed_before_filming_and_the_one_agent_makes_the_revision(
     assert run.clips == 1
     scene.refresh_from_db()
     assert run.agent_fix.first_clip == previous
-    assert not scene.steps.filter(kind=SceneStep.Kind.SCENE_AGENT).exists()
+    assert not scene.steps.filter(kind="scene_agent").exists()
     producer.told(
         "Use the closest version.",
         keep(2),

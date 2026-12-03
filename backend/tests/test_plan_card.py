@@ -202,7 +202,6 @@ def test_the_producer_is_told_to_answer_each_owner_question_in_one_short_point(
     card_tool = next(tool for tool in offering.tools if tool.name == "show_plan_card")
     opening = card_tool.arguments.model_json_schema()["properties"]["opening"]
     assert opening["description"] == plan_card.OPENING_GUIDANCE
-    assert plan_card.OPENING_GUIDANCE in offering.instructions
     shown = _the_card(api, session_id)
     assert shown["opening"] == POINTS_OPENING
     assert PlanCard.objects.get(session_id=session_id).card["opening"] == POINTS_OPENING
@@ -212,11 +211,17 @@ def _kinds(*names: str) -> list[str]:
     return [w["kind"] for w in warnings_for_ad(Job.objects.get()) if w.get("kind") in names]
 
 
+def _write_plan(**changes: Any) -> tuple[str, dict[str, Any]]:
+    from .test_write_plan import free_plan_from
+
+    return "write_plan", free_plan_from(checked_plan(**changes))
+
+
 def test_planning_tools_are_not_locked_by_an_unanswered_card(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)
-    producer.told("What is happening?", ("write_plan", checked_plan()), "The plan is ready.")
+    producer.told("What is happening?", _write_plan(), "The plan is ready.")
 
     assert results_of("write_plan")[0].startswith("Saved 3 scenes")
     assert _the_card(api, session_id)["state"] == "open"
@@ -445,7 +450,7 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     card_id = _the_card(api, session_id)["id"]
     producer.fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", checked_plan(why="Answered."))]),
+        turn(calls=[_write_plan()]),
         turn(says="Here's the plan."),
     )
 
@@ -507,7 +512,7 @@ def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
             "take_owners_idea",
             {"idea": None, "idea_number": None, "option_named": "", "question_answers": answers},
         ),
-        ("write_plan", checked_plan()),
+        _write_plan(),
         "Planned.",
     )
 
@@ -673,7 +678,7 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
                 ("take_owners_idea", {"idea": OWNER_IDEA, "idea_number": None, "option_named": ""})
             ]
         ),
-        turn(calls=[("write_plan", checked_plan())]),
+        turn(calls=[_write_plan()]),
         turn(says="Here's the plan."),
     )
 
@@ -970,7 +975,22 @@ def test_a_page_with_multiple_options_needs_no_fixed_option_question(
     assert [q["key"] for q in card["questions"]] == ["plan"]
     producer.fake_model.respond("produce", turn(says="On it."))
     assert _answer(api, session_id, card["id"], use_picks=True).status_code == 201
-    photos = _numbers(library_items.originals(Job.objects.get()))
+    job = Job.objects.get()
+    assert not job.product_option
+    assert "The jade pendant from the front." in _numbers(library_items.originals(job))
+    if named:
+        assert job.chosen_plan is not None and job.chosen_plan["product_option"] == named
+
+    producer.told(
+        "Save the plan.",
+        _write_plan(product_colour=None),
+        "Here is the plan.",
+    )
+
+    assert results_of("write_plan")[-1].startswith("Saved 3 scenes")
+    job.refresh_from_db()
+    assert job.product_option == named
+    photos = _numbers(library_items.originals(job))
     assert "The rose quartz pendant from the back." in photos
     assert ("The jade pendant from the front." in photos) == (not named)
 

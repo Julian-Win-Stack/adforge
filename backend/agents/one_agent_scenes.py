@@ -13,7 +13,6 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import cast as ad_cast
 from jobs import library_items, owner_parts, scene_pictures, scene_references, work
-from jobs.library import OwnerPhoto, PagePhoto
 from jobs.models import PLAN_CHOICES, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 from jobs.plan_form import CastName
@@ -288,16 +287,13 @@ class DrawScenePicture(AdTool):
             pick.whole_shop_model
             and (
                 not can_redraw_shop_model(scene)
-                or not isinstance(originals[pick.library_item].source, PagePhoto | OwnerPhoto)
-                or (
-                    isinstance(source := originals[pick.library_item].source, OwnerPhoto)
-                    and originals[pick.library_item].file != source.original
-                )
+                or not library_items.is_original_shop_photo(originals[pick.library_item])
+                or originals[pick.library_item].alone == "yes"
             )
             for pick in library_picks
         ):
             raise Refused(
-                "Choose an original shop photo for a drawn shot of someone using the product "
+                "Choose an original shop photo of a person using the product for a drawn scene "
                 "without the ad's saved person, or clear whole_shop_model."
             )
 

@@ -71,8 +71,7 @@ MAX_WORK_STEPS = 8
 
 
 @pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
+def quality_checks(settings: Settings) -> None:
     settings.QUALITY_CHECKS = True
 
 

@@ -1,18 +1,16 @@
-"""A page's how-to photos (ticket #477): the scene agent of every scene that uses the product
-sees them as if it had opened them, on every turn of its fix, and a scene that doesn't use the
-product never does. Driven through the chat from the shop owner's first message, outside
-services faked."""
+"""A shop's how-to photo is readable evidence for the Producer."""
 
 from collections.abc import Callable
 
 import pytest
 
-from gateway.fake import FakeModel
-from gateway.types import ToolUse, TurnRequest
-from jobs.library import library_of
+from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
+from gateway.types import ToolUse
+from jobs.library import library_of, sent_list_of
 from jobs.models import Job
 
-from .conftest import HeldSteps
+from .conftest import HeldSteps, ScriptedProducer, paid_for, results_of
 from .test_broll_sent_list_end_to_end import (
     PAGE_PHOTOS,
     PICKED,
@@ -23,39 +21,27 @@ from .test_broll_sent_list_end_to_end import (
     page_with_a_video,  # noqa: F401 (a fixture)
     watched,
 )
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
 from .test_product_videos import picks_videos, player  # noqa: F401 (fixtures)
 
-pytestmark = [
-    pytest.mark.django_db(transaction=True),
-]
+pytestmark = pytest.mark.django_db(transaction=True)
 
-HOW_TO = label(
-    "I103", 4, "how-to", "none", "A guide: fill the bottle, shake, pump twice.", alone="no"
-)
+GUIDE = "A guide: fill the bottle, shake, pump twice."
+HOW_TO = label("I103", 4, "how-to", "none", GUIDE, alone="no")
 PICKED_HOW_TO = {**PICKED, "pictures": [*PAGE_PHOTOS[:3], HOW_TO, PAGE_PHOTOS[4]]}
 
 
-def scene_of(request: TurnRequest) -> str:
-    intro = request.handoff.conversation[0].text  # type: ignore[union-attr]
-    return str(intro.split("You own scene ")[1].split(".")[0])
-
-
-def how_to_shown(request: TurnRequest) -> list[ToolUse]:
-    return [
-        each
-        for each in request.handoff.conversation
-        if isinstance(each, ToolUse) and each.call_id == "how-to-photos" and each.pictures
-    ]
-
-
 @pytest.mark.without_end_card_rules
-def test_how_to_photos_reach_each_scene_that_uses_the_product(
+def test_the_producer_can_read_a_how_to_photo_and_film_from_the_products_evidence(
     fake_model: FakeModel,
     say: Callable[..., None],
     steps: HeldSteps,
-    page_with_a_video: str,  # noqa: F811 (the fixture)
+    page_with_a_video: str,  # noqa: F811 (a fixture)
+    producer: ScriptedProducer,
 ) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("watch_video", lambda _: watched("black", PRESSED))
     make_the_ad(
         fake_model,
@@ -67,16 +53,62 @@ def test_how_to_photos_reach_each_scene_that_uses_the_product(
     )
 
     job = Job.objects.get()
-    how_to = library_of(job)[item_of(job, "I103") - 1]
+    number = item_of(job, "I103")
+    how_to = next(item for item in library_of(job) if item.number == number)
     assert how_to.kind == "how-to"
-    turns: dict[str, list[TurnRequest]] = {}
-    for request in fake_model.turns_taken:
-        if request.purpose == "scene_agent":
-            turns.setdefault(scene_of(request), []).append(request)
-    # Scene 1 talks with the product out of its box; scene 2 does a job with it.
-    assert job.scenes.get(number=2).broll_kind == "does a job"
-    assert not any(how_to_shown(each) for each in turns["1"])
-    assert turns["2"] and all(how_to_shown(each) for each in turns["2"])
-    (shown,) = how_to_shown(turns["2"][0])
-    assert [picture.key for picture in shown.pictures] == [how_to.file]
-    assert str(how_to.number) in shown.result
+    scene = job.scenes.get(number=2)
+    clip = scene.produced.get(kind="clip")
+    sent = sent_list_of(clip)
+    assert sent is not None and sent.mode == "reference"
+    assert (sent.starting_picture, clip.picture) == (None, None)
+    assert item_of(job, "I104") in [photo.library_number for photo in sent.pictures]
+    assert [(piece.video, piece.moment) for piece in sent.pieces] == [(1, 1)]
+
+    producing = ModelCall.objects.filter(
+        purpose__in=[
+            "draw_scene_picture",
+            "make_broll_clip",
+            "check_scene_picture",
+            "check_clip_references",
+            "check_clip_product",
+        ]
+    )
+    assert producing.exists()
+    for call in producing:
+        assert how_to.file not in [image["key"] for image in call.images]
+        assert how_to.file not in str(call.handoff)
+
+    before = paid_for()
+    producer.told(
+        "Read the shop's directions for using the bottle.",
+        ("see", {"what": "library_item", "scene": 2, "number": number}),
+        "The guide says to fill the bottle, shake it, and pump twice.",
+    )
+    [opened] = [
+        item
+        for item in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(item, ToolUse)
+        and item.tool == "see"
+        and item.result.startswith(f"Showing library item {number}.")
+    ]
+    assert GUIDE in opened.result
+    assert [picture.key for picture in opened.pictures] == [how_to.file]
+
+    request = "Try putting the guide itself into the second shot."
+    producer.told(
+        request,
+        (
+            "file_scene_change",
+            {"scene": 2, "instruction": request, "quotes": [request], "new_asked_change": request},
+        ),
+        draw(2, picks=[{"library_item": number, "take": "Copy the guide."}]),
+        film(2, examples=[number], seconds=5, owner_asked=True),
+        "I’ll follow its steps in words and use the product photos.",
+    )
+    for tool in ("draw_scene_picture", "film"):
+        refused = results_of(tool)[-1]
+        assert refused.startswith("Refused:")
+        assert f"Library item {number} is a how-to photo" in refused
+        assert "Follow its steps in words" in refused
+    assert paid_for() == before
+    assert not steps.held

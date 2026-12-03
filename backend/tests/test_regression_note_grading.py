@@ -308,7 +308,8 @@ def test_the_words_box_saves_after_a_pause_in_typing_and_on_leaving_it(
         browser = playwright.chromium.launch()
         page = browser.new_page()
         page.set_default_timeout(5000)
-        page.clock.install()
+        page.clock.install(time="2026-01-01T00:00:00Z")
+        page.clock.pause_at("2026-01-02T00:00:00Z")
         _open(page, target / "grading.html", httpserver, FIXED)
         box = page.get_by_role("textbox", name=f"{FIXED} owner note words")
         gone = f"window.savedDocs['grades/{FIXED}__note__gone']?.note"

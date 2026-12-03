@@ -50,18 +50,15 @@ from .models import ToolCall
 from .one_agent_scenes import CLIP_LIMIT_REACHED
 from .producer_common import AdTool, whole_ad_reminder
 from .scene_agent import lifecycle
-from .scene_agent.film import judge_picture_references, render_try, submit_try
+from .scene_agent.film import (
+    _note_a_judge_failed_pair,
+    judge_picture_references,
+    render_try,
+    submit_try,
+)
 from .scene_agent.keep_clip import KeepClip, _keep, _tries
 from .scene_agent.reference import pieces_for
-from .scene_forms import PULL_BACK, SilentMove, prose_video_prompt
-
-SAME_SCENE_TRIES = 2
-CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
-UNCHANGED_THIRD_TRY = (
-    "This third try used the same planned action as try 2. Change the angle, framing or "
-    "action for the next try and carry the same purpose."
-)
-KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
+from .scene_prompts import PULL_BACK, ClipMove, prose_video_prompt
 
 SAME_SCENE_TRIES = 2
 CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
@@ -109,7 +106,7 @@ class FilmScene(AdTool):
     end_picture: int | None = Field(
         default=None, description="End picture number made from this starting picture, if needed."
     )
-    move: SilentMove = Field(
+    move: ClipMove = Field(
         default="action", description="Use a previewed frame for a push in or pull back."
     )
     close_frame: int | None = Field(
@@ -408,9 +405,20 @@ def film(step: SceneStep) -> ProducedItem:
             if frame_picture
             else [],
         )
-        row = submit_try(
-            fixing, call, run, picture, prompt, sent, background_step=step, clip_limit=CLIP_TRIES
-        )
+        # Record the notice with the try so a resumed provider request cannot repeat it.
+        with transaction.atomic():
+            if picture is not None:
+                _note_a_judge_failed_pair(scene, picture, end)
+            row = submit_try(
+                fixing,
+                call,
+                run,
+                picture,
+                prompt,
+                sent,
+                background_step=step,
+                clip_limit=CLIP_TRIES,
+            )
     elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():
         raise Refused(
             "The video request was interrupted before its receipt was saved. It may have been "

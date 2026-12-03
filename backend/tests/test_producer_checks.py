@@ -223,6 +223,8 @@ def test_a_saved_fact_finding_is_rechecked_when_the_owner_supplies_the_fact(
 def test_an_unchecked_scene_can_start_only_if_its_line_fits_one_clip(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], over_limit: bool
 ) -> None:
+    from .test_one_agent_film import film
+
     checking(fake_model, product_page_url, PLAN, checks=False)
     say(product_page_url)
     if over_limit:
@@ -230,23 +232,18 @@ def test_an_unchecked_scene_can_start_only_if_its_line_fits_one_clip(
         Job.objects.get().scenes.filter(number=2).update(line=" ".join(["word"] * 43))
     fake_model.respond(
         "produce",
-        turn(
-            calls=[
-                ("start_scene_agent", {"scene": 2, "instruction": "Film it.", "quotes": ["Go on"]})
-            ]
-        ),
+        turn(calls=[film(2, seconds=6, examples=[1])]),
         turn(says="Done."),
     )
 
     say("Go on")
 
-    (result,) = results_of("start_scene_agent")
+    (result,) = results_of("film")
     if over_limit:
-        assert "Scene 2 cannot be filmed in one clip" in result
         assert "The line takes more than 14 seconds to say." in result
         assert not Job.objects.get().scenes.get(number=2).steps.exists()
     else:
-        assert result.startswith("Started scene 2's agent")
+        assert result.startswith("Started filming scene 2")
     assert handoffs("fact_check") == []
 
 

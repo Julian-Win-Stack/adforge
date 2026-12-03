@@ -25,7 +25,7 @@ cuts or words using the saved H3 clips. The shop owner gets the result when the 
 (`agents/producer_versions.py:publish_first_joins`). The edit playbook also gives tips on
 lettering. The Producer can `give_up` when no clip serves the scene's purpose. It decides
 whether to use another scene, carry the purpose elsewhere, or use a shop photo with a camera
-move. The owner hears what changed after the join. [One-agent flow](how-it-works.md#one-agent-from-product-link-to-finished-ad) · [Old path](how-it-works.md#old-path-until-it-is-removed)
+move. The owner hears what changed after the join. [One-agent flow](how-it-works.md#one-agent-from-product-link-to-finished-ad)
 
 The words page uses the band from 285 to 1540 pixels for animated text and end-card
 parts. The app draws spoken captions separately. The Producer can fix missing text,
@@ -57,7 +57,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 - **How we get around it:**
   - The start picture pins the product's look in frame 1.
   - For each side of the product the side picker found, its chosen page photo goes to the image model and the picture check beside the Producer's picks, as its true crop, labelled with only the picker's line on what the crop shows (the fallback views keep the page label and side), so a side the agent never picked isn't guessed, even one only shown with a person (`agents/scene_agent/page_views.py:added`, round 13 root cause 1, #516, #525). A side whose first ranked photo can't go takes its next one; a side the agent's picks already cover gets none. When the picker fails, every page photo of the product on its own goes instead, with a developer notice. Short of room, views of sides the picks don't show go first; one left out posts a developer notice. The clip judge gets the same views its starting picture was drawn and checked with, read from the picture's sent record, and judges colour only against the starting picture and the agent's picks (`page_views.drawn_with`, #520).
-  - For the one-agent path, code adds "Do not alter the product design." before the sound instructions (`agents/scene_forms.py:prose_video_prompt`). The old path uses a product-specific lock and can name the parts to preserve after a failed try (`agents/scene_forms.py:VideoForm.lock_line`).
+  - Code adds the fixed product instruction before the sound instructions (`agents/scene_prompts.py:prose_video_prompt`).
   - Only the product is locked; she is never told to hold still or freeze (item 17).
   - A one-sided hair brush is held the way it works, bristles into the hair and its back to the camera, with her face in the shot; with no page photo of its back, the scene films the finished hair instead (`jobs/picture_rules.py:HAIR_TOOL_RULE`, round 13 Wet Brush filmed bristles to the lens). Not proven by a graded round yet.
   - The clip judge's PRODUCT check looks at 10 frames a second and fails a clip whose product changed (`jobs/clip_judge.py:judge_clip`).
@@ -81,7 +81,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 - **How we get around it:**
   - One product action per clip (face, head, free-hand and camera moves don't count); the voice carries other steps. A two-state claim is two clips with a cut.
   - Show the action as the page shows it; a page-video piece goes as a movement reference (`agents/scene_agent/reference.py:pieces_for`). An owner video sent with words is watched for that purpose, keeping its moments and look frames even when no product is shown (`jobs/watcher.py:_watch`, `_keep`, #554). Each moment stays within H3's longest piece; owner uploads over the watch limit get a notice asking for a shorter video.
-  - In one-agent chats, `see` opens a watched video moment. Select it with `set_references` and give `film` up to nine example library pictures for the product's look. An attached reference ad's breakdown makes its measured moments available the same way. To use an exact starting picture with an optional end frame, remove the video moment first (`backend/agents/one_agent_filming.py:FilmScene`).
+  - `see` opens a watched video moment. Select it with `set_references` and give `film` up to nine example library pictures for the product's look. An attached reference ad's breakdown makes its measured moments available the same way. To use an exact starting picture with an optional end frame, remove the video moment first (`backend/agents/one_agent_filming.py:FilmScene`).
   - A video sent with a scene note must supply a watched moment to that scene, or the Producer must explain why it cannot use it or ask about a vague note. Unused videos get two reminders and then an owner notice (`backend/agents/note_photos.py`).
   - Don't film actions H3 can't do.
 - **Proof:** R4 #8 s2/s3, hand round 1 cocofloss-s4-v2, R7 n01 s3, R7 n08 s3, R9 clip 3936.
@@ -129,7 +129,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 
 - **What H3 does:** Letters drift and labels go soft, even on clips that otherwise pass.
 - **How we get around it:**
-  - The producer can put on-screen words in an overlay without refilming. The edit playbook explains when to use it for tiny print. Scene descriptions can include quoted details. Code supplies the spoken line (`agents/scene_forms.py:prose_video_prompt`).
+  - The producer can put on-screen words in an overlay without refilming. The edit playbook explains when to use it for tiny print. Scene descriptions can include quoted details. Code supplies the spoken line (`agents/scene_prompts.py:prose_video_prompt`).
   - The scene playbooks advise keeping the product design and warn about props with garbled writing.
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
   - The planner and talking-scene playbook suggest bringing the label closer for a show-only shot (`jobs/picture_rules.py:LABEL_RULE`).
@@ -149,7 +149,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
   - Voice words never ask for a slow pace (`jobs/planning.py:NEVER_SLOW`).
   - Real pace is measured per clip and posted as a `pace` developer notice; it never fails a clip (`jobs/clip_words.py:record_pace`).
   - Assembly cuts silence over 0.3 s before the first word and keeps at most 0.5 s after each clip's last word (`jobs/assembly.py:opening_silence`, `closing_silence_end`).
-  - Movement from the first frame (`agents/scene_forms.py:FIRST_FRAME_LINE`); beats fill the clip with one action; `after_last_word` covers the time after the line.
+  - The Producer describes the action from the first frame through the last, including what happens after the spoken line. Code adds the chosen frame cues (`agents/scene_prompts.py:prose_video_prompt`).
 - **Proof:** `docs/lessons.md` #1; round 11 pace measures.
 - **Status:** In code. Whether 2.8 is enough is read from the next round's pace measures.
 
@@ -157,7 +157,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 
 - **What H3 does:** It speaks any quoted text, can say the line wrong or add a false start, drifts in voice between clips, and picks a gender at random if not told.
 - **How we get around it:**
-  - Code puts the checked line in `<d>` tags; the agent never writes speech (`agents/scene_forms.py:prose_video_prompt`).
+  - Code puts the checked line in `<d>` tags and takes the delivery from the scene's saved speaker (`agents/scene_prompts.py:prose_video_prompt`).
   - Extra leading words are trimmed (`jobs/clip_words.py:trim_leading_words`). Every clip is transcribed for timing, and captions show its script line even if H3 says a word differently (`jobs/work.py:timed_caption_words`, ADR 0014).
   - The same voice words go into every clip, gender first (`jobs/work.py:voice_words`). Some drift is accepted (ADR 0012).
   - Plans ask for a warm, chatty, never-slow voice (`jobs/planning.py:NATURAL_VOICE`, `NEVER_SLOW`). B-roll uses the same voice words.
@@ -189,7 +189,6 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 - **What H3 does:** If the start picture shows her pasted onto the background, H3 films her that way. The fault starts in our picture.
 - **How we get around it:**
   - The Producer draws the scene from portrait references and can name a previously made picture to keep a room consistent (`agents/one_agent_scenes.py:DrawScenePicture`).
-  - On the old path, her picture in the room is drawn in one call from her portrait and the room description (`jobs/work.py:person_and_room`, `jobs/scenes.py:PERSON_IN_ROOM_PROMPT`). The prompt asks for a lived-in room lit by its own lights and a relaxed pose.
   - The B-roll room is that picture with her taken out (`ROOM_FROM_PERSON_PROMPT`); a scene's own place likewise (`new_scene_place`, `presenter_in_place`).
   - A talking start picture is drawn from her portrait and the room alone, since the picture model copied the shared picture's camera (`agents/scene_agent/draw_starting_picture.py:make_picture`; 4 of 4 better in Julian's test).
 - **Proof:** R11 p01 and p10 clip 4252. Not graded in a full round since the fix.
@@ -228,7 +227,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
   - For a still product scene, the Producer previews a crop with `show_close_frame` and pins the start and end in the order of the camera move (`agents/one_agent_pictures.py:ShowSceneCloseFrame`, `agents/one_agent_filming.py:FilmScene.frames`).
   - For a shop photo, crop when everything the shot needs stays in frame. If a crop would cut it off, extend a background that can continue cleanly, describing each band above and below. The pasted photo fades into those bands over about 4% of its height at each edge. If the background is too busy or two fits fail the picture check in the same run, the Producer gets the reason and can plan a drawn shot or use a different photo (`agents/one_agent_pictures.py:UseShopPhoto`, `jobs/real_photo.py:fit`).
   - A product shot starts from one picture by default. A pinned product zoom moves between that picture and the close crop the Producer already previewed. When the shop photo has more pixels than the fitted frame, the close shot uses its original pixels wherever they cover the crop, with the fitted frame supplying the extended background. The prompt describes the camera's travel, light travelling over the product, natural movement in the background and the product's fixed position and shape. Slow light or background motion is allowed in this prompt. For a drawn scene with an action, the video model receives only its starting frame and the action from the plan. When the plan calls for voice-over, the same product-shot prompt gives H3 the exact line and an off-camera voice. The render follows the regular spoken clip pace and the finished ad times its script captions from the transcript (`agents/one_agent_filming.py:film`).
-  - Code adds the required product, reference, voice and sound lines to the filming description (`agents/scene_forms.py:prose_video_prompt`).
+  - Code adds the required product, reference, voice and sound lines to the filming description (`agents/scene_prompts.py:prose_video_prompt`).
 - **Proof:** Physics try (Nov 9): 5 of 5 still shots used the camera move; Julian passed R13 Dash s2 2 of 2.
 - **Status:** In code.
 

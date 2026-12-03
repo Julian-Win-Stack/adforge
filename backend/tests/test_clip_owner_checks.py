@@ -11,9 +11,10 @@ from jobs.models import Job, ProducedItem
 
 from .conftest import CLIP_PRODUCT_OK, HeldSteps, handoffs, paid_for
 from .test_h3_scene_film import h3_agent_ready  # noqa: F401
-from .test_h3_scene_words import LINE, TALKING_PICTURE, words_ready  # noqa: F401
+from .test_h3_scene_words import LINE, words_ready  # noqa: F401
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import calling, run
-from .test_scene_film import FILM
 from .test_scene_pictures import picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -35,16 +36,9 @@ def unsure_clip(
         "check_clip_product",
         lambda _: {**CLIP_PRODUCT_OK, "verdict": "unsure", "references_never_show": WHY},
     )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
-    )
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    calling(fake_model, say, film(2, seconds=6))
     run(fake_model, steps)
     card = next(
         row for row in api.get(f"/api/sessions/{session_id}/scenes/").json() if row["scene"] == 2
@@ -95,24 +89,21 @@ def test_looks_wrong_starts_a_scene_note_with_the_judges_reason_and_owner_words(
         turn(
             calls=[
                 (
-                    "pass_note",
+                    "file_scene_change",
                     {
-                        "scenes": [
-                            {
-                                "scene": 2,
-                                "instruction": "Fix the clip the owner marked wrong.",
-                                "quotes": [
-                                    "This clip looks wrong.",
-                                    "The handle should be on the other side.",
-                                ],
-                            }
-                        ]
+                        "scene": 2,
+                        "new_asked_change": "Put the handle on the other side.",
+                        "instruction": "Fix the clip the owner marked wrong.",
+                        "quotes": [
+                            "This clip looks wrong.",
+                            "The handle should be on the other side.",
+                        ],
                     },
-                )
+                ),
+                draw(2, description="Put the mug's handle on the other side."),
             ]
         ),
         turn(says="I passed your check on."),
-        turn(says="The scene is ready."),
     )
     response = api.post(
         f"/api/sessions/{session_id}/scenes/2/check/",
@@ -125,9 +116,8 @@ def test_looks_wrong_starts_a_scene_note_with_the_judges_reason_and_owner_words(
     )
     assert response.status_code == 200, response.json()
     assert len(steps.held) == 1
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Need a new view."})]))
     run(fake_model, steps)
-    given = str(handoffs("scene_agent")[-1])
+    given = str(handoffs("produce")[-1])
     assert "looks wrong" in given
     assert WHY in given
     assert "spoken words could not be checked" not in given.lower()

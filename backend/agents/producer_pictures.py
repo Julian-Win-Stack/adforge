@@ -314,8 +314,6 @@ class AddToLibrary(Tool):
         direction = (
             "For a change the owner asked for, use file_scene_change before drawing or filming. "
             "Give scene-note pictures to draw_scene_picture by library number. "
-            if call.session.one_agent
-            else "Pass a scene its owner's direction with pass_note. "
         )
         return (
             f"{said}\n{direction}"
@@ -437,19 +435,15 @@ class CorrectOwnerPart(AdTool):
             raise Refused(str(unusable)) from unusable
         scene.refresh_from_db()
         call.asked_about = "the owner part"
-        return _part_drawn(scene, part, one_agent=call.session.one_agent)
+        return _part_drawn(scene, part)
 
 
-def _part_drawn(scene: Scene, part: owner_parts.OwnerPart, *, one_agent: bool = False) -> str:
+def _part_drawn(scene: Scene, part: owner_parts.OwnerPart) -> str:
     """Draw and show the part, returning its library picture or the reason it failed."""
     try:
         owner_parts.draw_part_picture(scene)
     except owner_parts.PartPictureFailed as failed:
-        retry = (
-            "Use draw_scene_picture to try drawing the part again."
-            if one_agent
-            else "Start its scene agent to try drawing the part again."
-        )
+        retry = "Use draw_scene_picture to try drawing the part again."
         return (
             f"Scene {scene.number}'s picture of {part.what} could not be drawn: {failed}. {retry}"
         )

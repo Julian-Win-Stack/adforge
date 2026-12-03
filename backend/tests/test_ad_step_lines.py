@@ -19,7 +19,7 @@ from jobs import assembly, step_lines, work
 from jobs.card_parts import CardParts
 from jobs.models import Job, SceneStep
 
-from .conftest import FACTS_OK, NO_CHOICES, REVIEW_FIRST_AD, HeldSteps, plan_for_scenes
+from .conftest import FACTS_OK, NO_CHOICES, REVIEW_FIRST_AD, HeldSteps, plan_for_scenes, results_of
 from .test_producer_assemble import ads_shown, finish
 from .test_producer_broll import BROLL_PLAN
 from .test_scene_step_lines import _line, _step
@@ -36,7 +36,10 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from .test_write_plan import free_plan_from
+
     seen: list[dict[str, str] | None] = []
+    fake_model.answer_unscripted("produce", lambda _: turn())
 
     def watch() -> dict[str, Any]:
         seen.append(_line(api, session_id))
@@ -44,20 +47,18 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
 
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", plan_for_scenes(BROLL_PLAN))]),
+        turn(calls=[("write_plan", free_plan_from(plan_for_scenes(BROLL_PLAN)))]),
         turn(says="Here's the plan."),
     )
     say("Plan it")
 
-    fake_model.respond("draw_person", watch)
+    fake_model.respond("draw_person", watch, watch)
     fake_model.respond(
         "produce", turn(calls=[("create_person", {})]), turn(says="Meet the presenter.")
     )
     say("Make the presenter")
     assert _line(api, session_id) is None
 
-    fake_model.respond("make_scene_person_in_room", watch)
-    fake_model.respond("make_scene_room", watch)
     fake_model.respond(
         "produce",
         turn(calls=[("set_place", {"scene": 1, "new_place": "A sunny kitchen."})]),
@@ -66,6 +67,8 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
     )
     fake_model.respond("fact_check", FACTS_OK)
     say("Use a sunny kitchen for scene 1, and check the plan.")
+    [place] = results_of("set_place")
+    assert place.startswith("Made and showed scene 1"), place
     assert _line(api, session_id) is None
 
     fake_model.respond("make_music", watch)
@@ -121,7 +124,6 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
     assert seen == [
         _step("Making the person"),
         _step("Making the place", "Scene 1"),
-        _step("Making the place", "Scene 1"),
         _step("Making the music"),
         _step("Joining the ad"),
         _step("Joining the ad"),
@@ -143,12 +145,12 @@ def test_the_waiting_bubble_names_the_ad_for_each_operation(
         session=session,
         job=second,
         agent="producer",
-        tool="start_scene_agent",
+        tool="film",
         call_id="scene-two",
         arguments={"ad": 2, "scene": 2},
     )
     step = scene.steps.create(
-        kind=SceneStep.Kind.SCENE_AGENT,
+        kind=SceneStep.Kind.FILM_SCENE,
         status=SceneStep.Status.RUNNING,
         taken_at=timezone.now(),
         tool_call=call,

@@ -57,7 +57,7 @@ from gateway.types import (
     rules_broken,
 )
 from jobs import notices, page, product_card
-from jobs.models import Job, Product, SceneStep
+from jobs.models import HISTORICAL_SCENE_WORK, Job, Product, SceneStep
 from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
@@ -763,11 +763,7 @@ def settle(
         ]
         call.finished_at = timezone.now()
         fields = ["result", "answer", "pictures", "asked_about", "finished_at"]
-        owns_tip_checkpoint = (
-            agent.name == "producer"
-            and call.session.one_agent
-            and call.tool in producer_tips.TIP_TOOLS
-        )
+        owns_tip_checkpoint = agent.name == "producer" and call.tool in producer_tips.TIP_TOOLS
         with transaction.atomic() if owns_tip_checkpoint else nullcontext():
             if owns_tip_checkpoint:
                 Session.objects.select_for_update().get(pk=call.session_id)
@@ -1360,7 +1356,7 @@ def _as_given(
             else ""
         )
         result = happened.result
-        if happened.kind == SceneStep.Kind.SCENE_AGENT:
+        if happened.kind == HISTORICAL_SCENE_WORK:
             result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
         text = prefix + producer_history.step_answer(result)
         if happened.pictures_hidden:

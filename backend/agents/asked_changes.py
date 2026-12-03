@@ -19,7 +19,14 @@ from agents.models import (
 from chat.models import Message, Session
 from gateway.models import ModelCall
 from jobs import stale
-from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import (
+    HISTORICAL_SCENE_WORK,
+    AgentFixTry,
+    ProducedItem,
+    Scene,
+    SceneAgentRun,
+    SceneStep,
+)
 
 DID_NOT_COUNT = "This run did not count as a try."
 _KEEP_THE_CLIP = "Keep the scene's clip. Tell the owner what was tried and how it went."
@@ -247,12 +254,10 @@ def run_ended(step: SceneStep, run: SceneAgentRun | None, *, include_linked: boo
 
 
 def _unfinished_try_line(run: SceneAgentRun) -> str:
-    from agents.scene_agent.hand_back import HANDED_BACK
-
     if (
         (not run.step_failed and not run.reason and not run.still_wrong)
         or run.reason == SceneAgentRun.SUPERSEDED
-        or run.reason.startswith(HANDED_BACK)
+        or run.reason.startswith("Handed back")
         or run.agent_fix.paused_at is not None
     ):
         return ""
@@ -285,7 +290,7 @@ def counted(run: SceneAgentRun, step: SceneStep | None = None) -> bool:
         # A render that arrives after the replacement remains a version, but was
         # still unfinished when the new ask was admitted.
         return made_clip(run, by=run.finished_at)
-    if run.agent_fix.step.kind != SceneStep.Kind.SCENE_AGENT:
+    if run.agent_fix.step.kind != HISTORICAL_SCENE_WORK:
         return made_clip(run)
     step = step or run.agent_fix.step
     return (not run.step_failed and step.status != SceneStep.Status.CANCELLED) or made_clip(run)

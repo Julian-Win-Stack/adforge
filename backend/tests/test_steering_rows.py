@@ -6,7 +6,9 @@ was sent, and the reply describing the change. Every model is faked at the gatew
 clips are real tiny videos."""
 
 from collections.abc import Callable
+from dataclasses import asdict
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,26 +18,26 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents.models import ToolCall
-from chat.models import Attachment
+from agents.models import AskedChangeFiling, ToolCall
+from agents.producer_versions import assembly_inputs
+from chat import messages
+from chat.models import Attachment, Message
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs import plan_edits
+from jobs import stale, work
 from jobs.library import PAGE_VIEW_TIER, LookFrame, OwnerPhoto, library_of
 from jobs.models import Job, ProducedItem, Product, Scene
 from jobs.notices import warnings_for_ad
 from jobs.reference_photos import clean_photo_of
 
+from .archived_cards import edit_scene_fields, file_change, saved_picture
 from .conftest import (
     CUT_OUT_OK,
     LABELLED,
-    NO_CHOICES,
     NOTHING_WATCHED,
-    HeldSteps,
     ScriptedProducer,
     chat,
-    facts_ok,
     given_to_the_producer,
     handoffs,
     paid_for,
@@ -44,31 +46,25 @@ from .conftest import (
     recorded,
     scripted_turns,
 )
-from .legacy_ads import archived_broll_checked  # noqa: F401
+from .legacy_ads import archived_broll_checked as archived_broll_checked
+from .legacy_ads import save_legacy_ad
 from .library_photos import label, page_photo
-from .scene_script import script_scene_agents
 from .sent_lists import piece
+from .test_assembly import clip
+from .test_edit_plan_form import filming_receipt
 from .test_make_picture import PASSES
-from .test_producer_broll import assemble_through_the_chat, checked  # noqa: F401 (a fixture)
-from .test_producer_fixes import shown  # noqa: F401 (a fixture)
-from .test_producer_person_and_room import PLACES, ROOMS, five_shown  # noqa: F401
+from .test_mixed_assembly import _finished_clip
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
+from .test_producer_broll import BROLL_PLAN, check_broll_plan
+from .test_producer_person_and_room import PLACES, ROOMS, ROOMS_PLAN
 from .test_producer_plan_edits import SHOWS_1, SHOWS_3
 from .test_product_only import failing
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 
-AS_BROLL = {
-    "kind": "broll",
-    "kind_why": "A close view cannot be shown at arm’s length.",
-    "broll_kind": "showcase",
-    "person_shown": "no face",
-    "usage": None,
-    "result": None,
-}
 LINE_1 = "Meet the Stoneware Mug, hand-thrown by Kiln and Co today every single day."
-LINE_3 = "Yours today for just $24.00, from Kiln and Co online every single day."
 # The last line keeps saying the brand (Julian, Nov 8 2026).
-SHORT_3 = "Get your mug today for $24.00 from Kiln & Co right now."
+SHORT_3 = "Get your mug for $24.00 from Kiln & Co."
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -165,11 +161,37 @@ class Watched:
 @pytest.fixture
 def watched(
     fake_model: FakeModel,
-    shown: ProducedItem,  # noqa: F811
+    page_read: str,
+    say: Callable[..., None],
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
+    tmp_path: Path,
 ) -> Watched:
-    """The three-scene ad (scenes 1 and 3 her talking, scene 2 the mug) shown, watched."""
+    """Start steering from a previously delivered three-scene ad and its saved takes."""
+    save_legacy_ad(BROLL_PLAN)
+    check_broll_plan(fake_model, say)
+    job = Job.objects.get()
+    producer.told("Make the music.", ("create_music", {"mood": "light upbeat lo-fi"}), turn())
+    media = clip(tmp_path, "steering-kept", seconds=7)
+    for scene in job.scenes.all():
+        _finished_clip(scene, media, 7, last_word=4.5)
+        scene.produced.filter(kind=ProducedItem.Kind.CLIP).update(sent=filming_receipt(scene))
+    scenes, music = assembly_inputs(job)
+    timeline = work.ad_timeline(scenes, music, job=job)
+    ad = job.produced.create(
+        kind=ProducedItem.Kind.FINISHED_AD,
+        file=file_store.save("steering-delivered.mp4", media.read_bytes()),
+        cuts=[asdict(cut) for cut in timeline.cuts],
+        seconds=timeline.seconds,
+    )
+    assert job.session is not None
+    messages.add(
+        job.session,
+        role=Message.Role.AGENT,
+        ad=job.number,
+        carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
+    )
     return Watched(fake_model, api, session_id)
 
 
@@ -178,11 +200,6 @@ def sent_of(clip: ProducedItem) -> dict[str, Any]:
     sent: dict[str, Any] | None = clip.sent
     assert sent is not None
     return sent
-
-
-def sent_pictures(clip: ProducedItem) -> list[bytes]:
-    """The pictures a clip's sent list names, as files."""
-    return [file_store.read(picture["file"]) for picture in sent_of(clip)["pictures"]]
 
 
 def newest_clip(scene: int) -> ProducedItem:
@@ -195,52 +212,35 @@ def newest_clip(scene: int) -> ProducedItem:
 
 
 def test_make_every_legacy_scene_broll_accepts_the_opening_and_the_end(
-    fake_model: FakeModel,
-    producer: ScriptedProducer,
-    archived_broll_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
+    producer: ScriptedProducer, archived_broll_checked: None
 ) -> None:
-    assemble_through_the_chat(fake_model, steps, say)
-    watched = Watched(fake_model, api, session_id)
-    said = "The opening and the last scene will show the product."
-    producer.told(
-        "Make every scene B-roll.",
-        [
-            ("edit_scene", {"scene": 1, "line": LINE_1, "shows": SHOWS_1, **AS_BROLL}),
-            (
-                "edit_scene",
-                {
-                    "scene": 3,
-                    "line": Scene.objects.get(number=3).line,
-                    "shows": SHOWS_3,
-                    **AS_BROLL,
-                },
-            ),
-        ],
-        said,
-    )
-    assert [(asked["scene"], asked["shows"]) for asked in told("edit_scene")] == [
-        (1, SHOWS_1),
-        (3, SHOWS_3),
+    request = "Make every scene B-roll."
+    paid_before = paid_for()
+    first, last = (Scene.objects.get(number=number) for number in (1, 3))
+    edits = [
+        (
+            "edit_scene",
+            {
+                "scene": scene.number,
+                "scene_plan": edit_scene_fields(
+                    scene, shows=show, line=line, people=[], speaker="presenter"
+                ),
+            },
+        )
+        for scene, show, line in ((first, SHOWS_1, LINE_1), (last, SHOWS_3, last.line))
     ]
-    first, third = [" ".join(call.result.split()) for call in calls_of("edit_scene")]
-    assert "Refused:" not in first
-    assert "Refused:" not in third
-    assert list(Scene.objects.order_by("number").values_list("kind", flat=True)) == [
-        "broll",
-        "broll",
-        "broll",
+    producer.told(request, edits, "The opening and the last scene will show the product.")
+    assert [call.answer for call in calls_of("edit_scene")] == ["made", "made"], [
+        call.result for call in calls_of("edit_scene")
     ]
-    assert Scene.objects.get(number=1).shows == SHOWS_1
-    assert Scene.objects.get(number=3).shows == SHOWS_3
-    assert watched.broll_sent() == []
-    assert watched.talking_sent() == []
-    assert watched.paid_for() == []
-    assert ads()[-1].version == watched.ad.version
-    assert ("agent", said) in watched.owner_saw()
+    assert not Scene.objects.filter(kind=Scene.Kind.TALKING).exists()
+    first.refresh_from_db()
+    last.refresh_from_db()
+    assert (first.shows, last.shows) == (SHOWS_1, SHOWS_3)
+    assert (first.sound, last.sound) == ("voice_over", "voice_over")
+    assert (first.speaker, last.speaker) == ("presenter", "presenter")
+    assert paid_for() == paid_before
+    assert not ads()
 
 
 # --- "Scene 2 is boring" -----------------------------------------------------------------------
@@ -248,90 +248,83 @@ def test_make_every_legacy_scene_broll_accepts_the_opening_and_the_end(
 LIVELIER = "Her hand swirls the tea in the mug, then lifts it up towards the light."
 
 
-def test_a_boring_scene_gets_a_new_action_and_one_new_clip(
-    fake_model: FakeModel, producer: ScriptedProducer, watched: Watched
-) -> None:
-    from .test_scene_agent_changes import change
-
-    fake_model.respond("fact_check", facts_ok(2))
-    fake_model.respond(
-        "scene_agent", turn(calls=[change(shows=LIVELIER)]), turn(calls=[change(shows=LIVELIER)])
-    )
-    script_scene_agents(fake_model)
+def remake(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    scene: int,
+    *,
+    action: str,
+    picks: list[dict[str, Any]] | None = None,
+    examples: list[int] | None = None,
+) -> ProducedItem:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    if examples is None:
+        producer.told(
+            "Draw the revised scene.", draw(scene, description=action, picks=picks or []), turn()
+        )
+        assert answer_of("draw_scene_picture").startswith("Started"), answer_of(
+            "draw_scene_picture"
+        )
+        producer.steps.run_next()
     producer.told(
-        "Scene 2 is boring.",
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": LIVELIER,
-                        "quotes": ["Scene 2 is boring."],
-                    }
-                ]
-            },
-        ),
+        "Film the change.",
+        film(scene, owner_asked=True, seconds=7, description=action, examples=examples or []),
+        turn(),
     )
-    producer.woken(("assemble_ad", {}), "Scene 2 has a livelier action now.")
+    assert answer_of("film").startswith("Started"), answer_of("film")
+    producer.steps.run_next()
+    producer.told("Use the new clip.", keep(scene), turn())
+    assert answer_of("keep_clip").startswith("Kept"), answer_of("keep_clip")
+    return newest_clip(scene)
 
-    # One new clip, the scene's alone, sent its new action through the first-send writer.
-    (asked,) = watched.broll_sent()
-    clip = newest_clip(2)
-    assert asked["example_pictures"] == sent_pictures(clip)
-    assert asked["prompt"] == sent_of(clip)["prompt"]
-    assert LIVELIER in str(handoffs("scene_agent")[-1])
-    assert not handoffs("write_first_send_prompt")
-    assert watched.talking_sent() == []
-    assert watched.paid_for().count("make_broll_clip") == 1
+
+@pytest.mark.parametrize("change", ["action", "shorter line"])
+def test_a_requested_change_updates_the_scene_and_rejoins_only_its_new_clip(
+    fake_model: FakeModel, producer: ScriptedProducer, watched: Watched, change: str
+) -> None:
+    action = change == "action"
+    number = 2 if action else 3
+    scene = Scene.objects.get(number=number)
+    if not action:
+        assert len(SHORT_3.split()) < len(scene.line.split())
+    request = "Scene 2 is boring." if action else "Make the last line shorter."
+    changed = edit_scene_fields(
+        scene,
+        people=[] if action else ["presenter"],
+        speaker="presenter",
+        **({"shows": LIVELIER} if action else {"line": SHORT_3}),
+    )
+    producer.told(
+        request,
+        file_change(number, request),
+        ("edit_scene", {"scene": number, "scene_plan": changed, "owner_asked": True}),
+        "I'll make that change.",
+    )
+    assert calls_of("edit_scene")[-1].answer == "made", answer_of("edit_scene")
+    filing = AskedChangeFiling.objects.get()
+    assert filing.owner_message.text == request and filing.coverage.scene_id == scene.pk
+    scene.refresh_from_db()
+    assert (scene.shows if action else scene.line) == changed["shows" if action else "line"]
+    assert stale.current_clip(scene) is None
+    fake_model.respond("transcribe_line", {"text": scene.line})
+    clip = remake(
+        producer, fake_model, number, action=scene.shows or "The presenter speaks to camera."
+    )
+    assert filing.runs.get().kept_id == clip.pk
+    producer.told("Show me the revision.", ("assemble_ad", {}), "Here is the revised ad.")
     ad = watched.new_ad()
     assert [cut["clip"] for cut in ad.cuts] == [
-        watched.ad.cuts[0]["clip"],
-        clip.pk,
-        watched.ad.cuts[2]["clip"],
+        clip.pk if int(cut["scene"]) == number else cut["clip"] for cut in watched.ad.cuts
     ]
-    assert "cost" not in answer_of("assemble_ad").lower()
-    watched.told_the_change("Scene 2 has a livelier action now.", ad)
-
-
-# --- "Make it shorter" -------------------------------------------------------------------------
-
-
-def test_make_it_shorter_refilms_only_where_the_line_changed(
-    fake_model: FakeModel, producer: ScriptedProducer, watched: Watched
-) -> None:
-    closing = plan_edits.scene_plan(Scene.objects.get(number=3)).model_dump()
-    assert len(SHORT_3) < len(closing["line"])
-    new_plan = {**closing, "line": SHORT_3}
-    fake_model.respond("fact_check", facts_ok(3))
-    producer.told(
-        "Make it shorter.",
-        ("edit_scene", {"scene": 3, "scene_plan": new_plan}),
-        ("run_planning_checks", NO_CHOICES),
-        "The shorter line is checked.",
-    )
-    assert told("edit_scene") == [{"scene": 3, "scene_plan": new_plan}]
-    assert "clip" in answer_of("edit_scene") and "stale" in answer_of("edit_scene")
-    script_scene_agents(fake_model)
-    producer.told(
-        "Make it shorter.",
-        (
-            "start_scene_agent",
-            {"scene": 3, "instruction": "Use the shorter line.", "quotes": ["Make it shorter."]},
-        ),
-    )
-    producer.woken(("assemble_ad", {}), "The last line is shorter now.")
+    [asked] = watched.broll_sent()
+    assert clip.picture is not None
+    assert asked["starting_picture"] == file_store.read(clip.picture.file)
+    assert (LIVELIER if action else SHORT_3) in sent_of(clip)["prompt"]
     assert watched.paid_for().count("make_broll_clip") == 1
     assert watched.paid_for().count("transcribe_line") == 1
     assert "speak_line" not in watched.paid_for()
-    assert len(watched.broll_sent()) == 1
-    ad = watched.new_ad()
-    assert ad.cuts[:2] == watched.ad.cuts[:2]
-    assert ad.cuts[2]["clip"] == newest_clip(3).pk
-    assert ad.seconds is not None and watched.ad.seconds is not None
-    assert SHORT_3 in sent_of(newest_clip(3))["prompt"]
-    assert "cost" not in answer_of("assemble_ad").lower()
-    watched.told_the_change("The last line is shorter now.", ad)
+    watched.told_the_change("Here is the revised ad.", ad)
 
 
 # --- "Slower" ----------------------------------------------------------------------------------
@@ -404,57 +397,32 @@ def test_the_photo_with_the_lid_off_is_used_and_an_excluded_side_never(
     job = Job.objects.get()
     back, side, lid_off = (page_photo(job, picture) for picture in (BACK, SIDE, LID_OFF))
     in_use = [page_photo(job, IN_USE) for _ in range(6)]
-    # The page gained these photos after the side picker was asked for the ad's first
-    # pictures; ask it again, so its sides (the page views since #525) include them.
     Product.objects.filter(pk=job.product_id).update(side_photos=None)
-    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                (
-                    "draw_starting_picture",
-                    {
-                        **PICTURE_FORM,
-                        "picks": [
-                            {"item": lid_off, "take": "Copy the lid-off state"},
-                            *[{"item": number, "take": "Copy the hand grip"} for number in in_use],
-                        ],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("film", FILM)]),
-    )
     note = "Use the photo with the lid off for scene 2, and never its back."
     producer.told(
-        note,
-        ("set_references", {"scene": 2, "exclude": [back]}),
-        (
-            "pass_note",
-            {"scenes": [{"scene": 2, "instruction": "Use the lid-off view.", "quotes": [note]}]},
-        ),
+        note, file_change(2, note), ("set_references", {"scene": 2, "exclude": [back]}), turn()
     )
     assert "owner exclusions" in answer_of("set_references")
-    producer.woken(("assemble_ad", {}), "Scene 2 shows the mug with its lid off now.")
-    clip = newest_clip(2)
-    assert clip.picture is not None and clip.sent is not None
-    # The agent's picks are tier 2; the page views code added beside them are tier 4 (#520).
-    sent = clip.sent["picture_photos"]
-    picked = [photo["library_number"] for photo in sent if photo["tier"] != PAGE_VIEW_TIER]
-    assert picked == [lid_off, *in_use]
-    assert back not in picked and side not in picked
-    # The excluded photo never reaches the judge, even as a page view; the other side does.
-    views = [photo["library_number"] for photo in sent if photo["tier"] == PAGE_VIEW_TIER]
-    assert side in views and back not in views
-    (asked,) = watched.broll_sent()
-    assert asked["example_pictures"] == []
-    assert asked["starting_picture"] == file_store.read(clip.picture.file)
-    assert not any("left out" in text for _, text in watched.owner_saw())
-    ad = watched.new_ad()
-    assert ad.cuts[1]["clip"] == clip.pk
-    assert "cost" not in answer_of("assemble_ad").lower()
-    watched.told_the_change("Scene 2 shows the mug with its lid off now.", ad)
+    clip = remake(
+        producer,
+        fake_model,
+        2,
+        action="Show the mug with its lid off.",
+        picks=[
+            {"library_item": lid_off, "take": "Copy the lid-off state"},
+            *[{"library_item": number, "take": "Copy the hand grip"} for number in in_use],
+        ],
+    )
+    assert clip.picture is not None
+    pictures = sent_of(clip)["picture_photos"]
+    assert {lid_off, *in_use} <= {
+        photo["library_number"] for photo in pictures if photo["tier"] != PAGE_VIEW_TIER
+    }
+    views = [photo["library_number"] for photo in pictures if photo["tier"] == PAGE_VIEW_TIER]
+    assert side in views
+    assert back not in [photo["library_number"] for photo in pictures]
+    [sent] = watched.broll_sent()
+    assert sent["starting_picture"] == file_store.read(clip.picture.file)
 
 
 # --- make_picture, then set_references ---------------------------------------------------------
@@ -463,67 +431,34 @@ MADE_PROMPT = "The mug from picture 1, full of steaming tea, on a plain light ba
 MADE_LABEL = "The mug full of steaming tea, from the front."
 
 
-def test_a_made_picture_is_stored_and_picked_by_the_scene_agent(
+def test_a_made_picture_is_stored_and_picked_by_the_direct_producer(
     fake_model: FakeModel, producer: ScriptedProducer, watched: Watched
 ) -> None:
     fake_model.respond("check_made_picture", PASSES)
-    # Labelled in the ad's colour, so it goes as it was made, not recoloured.
     fake_model.respond("label_photo", {**LABELLED, "colour": GREEN})
-    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                (
-                    "draw_starting_picture",
-                    {
-                        **PICTURE_FORM,
-                        "picks": [{"item": 3, "take": "Copy this result"}],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("film", FILM)]),
-    )
+    request = "Show the mug full of tea in scene 2."
     producer.told(
-        "Show the mug full of tea in scene 2.",
+        request,
+        file_change(2, request),
         ("make_picture", {"prompt": MADE_PROMPT, "references": [1, 2], "label": MADE_LABEL}),
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": "Show the result picture.",
-                        "quotes": ["Show the mug full of tea in scene 2."],
-                    }
-                ]
-            },
-        ),
+        turn(),
     )
-    # The picture tool was told the prompt and the references, and stored item 3 with the
-    # producer's label, drawn from items 1 and 2.
     made = Job.objects.get().product.library.get(number=3)
     assert answer_of("make_picture").startswith("Made library item 3")
     assert made.label == MADE_LABEL
-    front, other = (Job.objects.get().product.library.get(number=n).file for n in (1, 2))
-    assert handoffs("make_picture")[-1] == {"prompt": MADE_PROMPT, "pictures": [front, other]}
-    producer.woken(("assemble_ad", {}), "Scene 2 ends on the mug full of tea now.")
-
-    clip = newest_clip(2)
-    assert clip.sent is not None and clip.picture is not None
-    assert [
-        p["library_number"] for p in clip.sent["picture_photos"] if p["tier"] != PAGE_VIEW_TIER
-    ] == [3]
+    sent = handoffs("make_picture")[-1]
+    assert sent["prompt"] == MADE_PROMPT
+    assert sent["quality"] == "high"
+    clip = remake(
+        producer,
+        fake_model,
+        2,
+        action="Steam rises from the full mug.",
+        picks=[{"library_item": made.number, "take": "Copy the full mug"}],
+    )
     assert made.file in handoffs("draw_scene_picture")[-1]["pictures"]
-    (asked,) = watched.broll_sent()
-    assert asked["example_pictures"] == []
-    assert asked["starting_picture"] == file_store.read(clip.picture.file)
-    assert watched.paid_for()[:3] == ["make_picture", "check_made_picture", "label_photo"]
-    ad = watched.new_ad()
-    assert ad.cuts[1]["clip"] == clip.pk
-    assert "cost" not in answer_of("assemble_ad").lower()
-    watched.told_the_change("Scene 2 ends on the mug full of tea now.", ad)
+    assert made.number in [ref["library_number"] for ref in sent_of(clip)["picture_photos"]]
+    assert len(watched.broll_sent()) == 1
 
 
 # --- "Go back to the first version of scene 2" -------------------------------------------------
@@ -532,125 +467,95 @@ def test_a_made_picture_is_stored_and_picked_by_the_scene_agent(
 MORE_STEAM = "Let more steam rise from the tea."
 
 
+@pytest.mark.parametrize(
+    "original_has_picture",
+    [True, False],
+    ids=["archived-starting-picture", "archived-product-only"],
+)
 def test_going_back_to_the_first_version_of_scene_2_reassembles_and_pays_nothing(
-    fake_model: FakeModel, producer: ScriptedProducer, watched: Watched
+    fake_model: FakeModel, producer: ScriptedProducer, watched: Watched, original_has_picture: bool
 ) -> None:
     first = newest_clip(2)
-    script_scene_agents(fake_model)
+    if original_has_picture:
+        first.picture = saved_picture(Scene.objects.get(number=2))
+        first.save(update_fields=["picture"])
+    request = "Make scene 2 again with more steam."
+    producer.told(request, file_change(2, request), turn())
+    latest_take = remake(producer, fake_model, 2, action=MORE_STEAM)
+    assert latest_take.file != first.file
+    assert latest_take.picture is not None
     producer.told(
-        "Make scene 2 again with more steam.",
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": 2,
-                        "instruction": MORE_STEAM,
-                        "quotes": ["Make scene 2 again with more steam."],
-                    }
-                ]
-            },
-        ),
+        "Join the version with more steam.", ("assemble_ad", {}), "Here's the more steamy version."
     )
-    producer.woken(("assemble_ad", {}), "Scene 2 has more steam now.")
-    assert newest_clip(2).pk != first.pk
-    paid, broll, talking = (
-        len(paid_for()),
-        len(fake_model.broll_clips_asked),
-        len(fake_model.clips_asked),
-    )
+    paid = paid_for()
+    footage = (watched.broll_sent(), watched.talking_sent())
     second_ad = ads()[-1]
-
+    assert second_ad.cuts[1]["clip"] == latest_take.pk
     producer.told(
         "Go back to the first version of scene 2.",
         ("use_version", {"scene": 2, "version": 1}),
         "Scene 2 is back to its first version.",
     )
-
-    assert told("use_version") == [{"scene": 2, "version": 1}]
     answer = answer_of("use_version")
     assert answer.startswith("Scene 2 uses v1")
-    assert "without making it again" in answer
-    assert answer.endswith("Tell them in one line what changed.")
-    # Nothing made, sent or paid for; the ad assembled again with the first clip.
-    assert len(paid_for()) == paid
-    assert (len(fake_model.broll_clips_asked), len(fake_model.clips_asked)) == (broll, talking)
-    assert producer.steps.held == []
+    assert "The ad was assembled again with it" in answer, answer
+    assert paid_for() == paid
+    assert (watched.broll_sent(), watched.talking_sent()) == footage
+    assert not producer.steps.held
     ad = ads()[-1]
     assert ad.version == second_ad.version + 1
     assert Attachment.objects.filter(file=ad.file).exists()
-    assert ProducedItem.objects.get(pk=ad.cuts[1]["clip"]).file == first.file
-    assert ("agent", "Scene 2 is back to its first version.") in (watched.owner_saw())
+    restored = ProducedItem.objects.get(pk=ad.cuts[1]["clip"])
+    assert restored == newest_clip(2)
+    assert restored.file == first.file and restored.back_to == 1
+    assert (restored.picture is not None) == original_has_picture
+    assert ("agent", "Scene 2 is back to its first version.") in watched.owner_saw()
 
 
 # --- "Show her in five different rooms" --------------------------------------------------------
 
 
-def test_five_different_rooms(
-    fake_model: FakeModel,
-    five_shown: ProducedItem,  # noqa: F811
-    producer: ScriptedProducer,
-    api: APIClient,
-    session_id: str,
+def test_five_room_choices_reach_their_own_producer_draws(
+    fake_model: FakeModel, producer: ScriptedProducer, page_read: str
 ) -> None:
-    watching = Watched(fake_model, api, session_id)
-    script_scene_agents(fake_model, scenes=len(ROOMS))
+    save_legacy_ad(ROOMS_PLAN)
+    producer.told("Make the presenter.", ("create_person", {}), turn())
     producer.told(
         "Show her in five different rooms.",
-        [("set_place", {"scene": n, "new_place": PLACES[n]}) for n in ROOMS],
-        (
-            "pass_note",
-            {
-                "scenes": [
-                    {
-                        "scene": n,
-                        "instruction": "Use this scene's own room.",
-                        "quotes": ["Show her in five different rooms."],
-                    }
-                    for n in ROOMS
-                ]
-            },
-        ),
+        [("set_place", {"scene": number, "new_place": PLACES[number]}) for number in ROOMS],
+        turn(),
     )
-    assert [(asked["scene"], asked["new_place"]) for asked in told("set_place")] == [
-        (n, PLACES[n]) for n in ROOMS
-    ]
-    for call in calls_of("set_place"):
-        assert "starting picture and clip are stale now" in call.result
-    for _ in ROOMS[:-1]:
-        producer.finished_meanwhile()
-    producer.woken(("assemble_ad", {}), "She's in five different rooms now.")
-
-    # Five rooms and five pictures of her in them, each shown; five B-roll clips, each
-    # sent the presenter in its own scene's room.
-    assert watching.paid_for()[:10] == ["make_scene_person_in_room", "make_scene_room"] * 5
-    sent = watching.broll_sent()
-    assert len(sent) == 5
-    rooms = set()
-    for asked, number in zip(sent, ROOMS, strict=True):
+    assert all(call.answer == "made" for call in calls_of("set_place"))
+    rooms = {
+        number: Scene.objects.get(number=number).produced.get(kind="scene_room") for number in ROOMS
+    }
+    portrait = Job.objects.get().produced.get(kind=ProducedItem.Kind.PORTRAIT)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    producer.told(
+        "Use each scene's own room.",
+        [
+            draw(
+                number,
+                picks=[
+                    {"picture": room.pk, "take": "Use this setting."},
+                    {"person": "presenter", "take": "Use the same person."},
+                ],
+            )
+            for number, room in rooms.items()
+        ],
+        turn(),
+    )
+    producer.steps.run_held()
+    assert len({room.file for room in rooms.values()}) == len(ROOMS)
+    for number, room in rooms.items():
         scene = Scene.objects.get(number=number)
-        assert scene.saved_person_in_shot is True
-        room = scene.produced.get(kind="scene_room")
-        rooms.add(room.file)
-        person = scene.produced.get(kind="scene_person_in_room")
-        assert Attachment.objects.filter(file=person.file).exists()
-        clip = newest_clip(number)
-        assert asked["example_pictures"] == sent_pictures(clip)
-        assert clip.picture is not None and clip.picture.sent is not None
-        drawn_from = [photo["file"] for photo in clip.picture.sent["photos"]]
-        # Her talking is drawn from her portrait and its own room alone; anything else from
-        # the picture of her in its own room.
-        if scene.kind == Scene.Kind.TALKING:
-            assert room.file in drawn_from
-        else:
-            assert person.file in drawn_from
-        assert asked["starting_picture"] == file_store.read(clip.picture.file)
-    assert len(rooms) == len(ROOMS)
-    assert watching.talking_sent() == []
-    ad = watching.new_ad()
-    assert ad.cuts[0] == five_shown.cuts[0]
-    assert "cost" not in answer_of("assemble_ad").lower()
-    watching.told_the_change("She's in five different rooms now.", ad)
+        [start] = scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE)
+        assert (start.sent or {})["photos"]
+        used = {item["file"] for item in (start.sent or {})["photos"]}
+        assert {room.file, portrait.file} <= used
+        assert used.isdisjoint({other.file for key, other in rooms.items() if key != number})
+        assert Attachment.objects.filter(file=room.file).exists()
 
 
 # --- An owner attachment: a photo and a small video ---------------------------------------------
@@ -718,93 +623,36 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
     fake_model.respond("label_photo", {**LABELLED, "colour": GREEN, "label": "The mug, lid on."})
     note = "Here's the mug with its lid on, and how the lid goes on. Use them in scene 2."
     fake_model.respond(
-        "scene_agent",
-        turn(calls=[("look_at_library", {"item": None, "video": 1, "moment": 1})]),
-        turn(
-            calls=[
-                (
-                    "draw_starting_picture",
-                    {
-                        **PICTURE_FORM,
-                        "picks": [{"item": photo_number, "take": "Copy the lid-on state"}],
-                    },
-                )
-            ]
-        ),
-        turn(calls=[("film", {"form": {**FILM["form"], "video_for": "Copy how the lid closes"}})]),
-    )
-    fake_model.respond(
         "produce",
         *scripted_turns(
             ("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": [1]}),
+            file_change(2, note),
             ("set_references", {"scene": 2, "piece": {"video": 1, "moment": 1}}),
-            (
-                "pass_note",
-                {
-                    "scenes": [
-                        {
-                            "scene": 2,
-                            "instruction": "Use the owner's lid-on photo and lid-closing movement.",
-                            "quotes": [note],
-                        }
-                    ]
-                },
-            ),
+            "I saved both references.",
         ),
     )
-    sending(
-        api,
-        session_id,
-        "Here's the mug with its lid on, and how the lid goes on. Use them in scene 2.",
-        photos=[photo(7)],
-        videos=[piece(3.0)],
-    )
-    assert fake_model.left("produce") == 0
-    # The producer read them numbered, as the tool takes them.
-    assert "[Attached 1 picture and 1 video: owner photo 1 and owner video 1]" in str(
-        given_to_the_producer(producer_turns() - 3)
-    )
-
-    # The photo is in the library as the clean picture of what it shows, drawn from it once
-    # and labelled, never as sent; the video kept, watched and its look frame added.
-    assert told("add_to_library") == [{"photos": [{"photo": 1, "shows": LID_ON}], "videos": [1]}]
+    sending(api, session_id, note, photos=[photo(7)], videos=[piece(3.0)])
+    assert "owner photo 1 and owner video 1" in str(given_to_the_producer(producer_turns() - 3))
     entries = {item.number: item for item in library_of(job)}
     raw = owner_photo(1)
     assert entries[photo_number].source == OwnerPhoto(original=raw)
-    (drawn,) = handoffs("make_reference_photo_picture")
-    assert drawn == {"prompt": clean_photo_of(LID_ON), "pictures": [raw]}
     assert entries[photo_number].file != raw
+    [drawn] = handoffs("make_reference_photo_picture")
+    assert drawn == {"prompt": clean_photo_of(LID_ON), "pictures": [raw]}
     assert handoffs("label_photo")[-1]["shows"] == LID_ON
-    # Its clean picture was checked as keeping only what it shows.
     assert LID_ON in [each["keep"] for each in handoffs("check_cut_out")]
-    (video,) = job.product.videos.all()
+    [video] = job.product.videos.all()
     assert entries[frame_number].source == LookFrame(video=video.position, second=1.0)
-    answer = answer_of("add_to_library")
-    assert f"Owner photo 1: their photo is library item {photo_number}" in answer
-    assert (
-        f"Owner video 1: their video is page video {video.position}, watched: moments 1 to 1"
-        in answer
-    )
     assert "Video moment: video 1, moment 1" in answer_of("set_references")
-    producer.woken(("assemble_ad", {}), "Scene 2 uses your photo and video now.")
-
-    # The clip was sent the photo in tier 2 and the piece from the video's moment.
-    clip = newest_clip(2)
-    (asked,) = watched.broll_sent()
-    assert clip.picture is not None
-    assert asked["example_pictures"] == [file_store.read(clip.picture.file)]
-    assert entries[photo_number].file in handoffs("draw_scene_picture")[-1]["pictures"]
-    assert raw not in handoffs("draw_scene_picture")[-1]["pictures"]
-    ((piece_sent),) = asked["reference_videos"]
+    clip = remake(
+        producer, fake_model, 2, action="Copy how the lid closes.", examples=[photo_number]
+    )
+    [asked] = watched.broll_sent()
+    assert clip.picture is None
+    assert asked["example_pictures"] == [file_store.read(entries[photo_number].file)]
+    [piece_sent] = asked["reference_videos"]
     assert (piece_sent["start"], piece_sent["end"]) == (0.0, 2.5)
-    # The shop owner was thanked for the photo and the video they sent, the producer's line
-    # and the new ad.
-    saw = watched.owner_saw()
-    assert ("notice", "Thanks, I have your 1 photo and 1 video.") in saw
-    ad = watched.new_ad()
-    assert ad.cuts[1]["clip"] == clip.pk
-    assert "cost" not in answer_of("assemble_ad").lower()
-    watched.told_the_change("Scene 2 uses your photo and video now.", ad)
+    assert ("notice", "Thanks, I have your 1 photo and 1 video.") in watched.owner_saw()
 
 
 def test_an_attachment_named_wrongly_is_refused_and_nothing_is_added(

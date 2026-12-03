@@ -31,8 +31,8 @@ export function isNarrow(): boolean {
  * several. A finished ad shows its newest video, Download, its earlier videos, and a bar with
  * a button per scene in play order: a press plays the ad from that scene and opens it, to
  * preview and swap in its versions and write notes, which Add moves to the message box. A
- * scene with a note there is marked on the bar, and its ad's tab with a dot. An ad still being
- * made shows only when the app asks the owner about one of its scenes. On a
+ * scene with a note there is marked on the bar, and its ad's tab with a dot. The owner can
+ * open scene cards while the first ad is still being made. On a
  * narrow screen it covers the chat, and a swipe to the right closes it. */
 export function AdsPanel({
   id,

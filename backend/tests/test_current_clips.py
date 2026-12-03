@@ -7,22 +7,24 @@ import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
-from jobs.models import Scene, SceneAgentRun
+from jobs.models import ProducedItem, Scene, SceneStep
 
-from .conftest import HeldSteps, handoffs, recorded, results_of
+from .conftest import HeldSteps, handoffs, paid_for, recorded, results_of
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
-from .scene_script import script_scene_agents
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw, recent_results
 from .test_pick_from_tries import failed_ad  # noqa: F401
 from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
+from .test_scene_pictures import picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.mark.parametrize("change", ["place", "person"])
-def test_an_owner_change_while_filming_reaches_the_agent_and_the_old_clip_cannot_finish_it(
+@pytest.mark.usefixtures("picture_checked")
+def test_an_owner_change_while_filming_keeps_the_producer_responsive(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: APIClient,
@@ -42,26 +44,36 @@ def test_an_owner_change_while_filming_reaches_the_agent_and_the_old_clip_cannot
         say(words)
         return {"state": "working"}
 
-    script_scene_agents(fake_model)
-    fake_model.respond("collect_clip", change_while_filming)
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": number, "instruction": "Show the mug.", "quotes": ["Go on"]},
-        ),
-    )
-    fake_model.answer_unscripted("produce", lambda _: turn(says="Done."))
-    steps.run_held()
+    calling(fake_model, say, draw(number))
+    run(fake_model, steps)
+    if change == "place":
+        fake_model.respond("collect_clip", change_while_filming)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=number).line})
+    calling(fake_model, say, film(number, seconds=7))
+    assert results_of("film")[-1].startswith("Started filming"), results_of("film")[-1]
+    if change == "person":
+        fake_model.respond("produce", turn(calls=[tool]), turn(says="I’ll wait for this clip."))
+        say(words)
+        assert "finish before changing its cast" in results_of("remake_person")[-1]
+    run(fake_model, steps)
     scene = Scene.objects.get(number=number)
-    assert scene.status != Scene.Status.FINISHED
-    assert scene.produced.filter(kind="clip").exists(), results_of("film")
-    assert SceneAgentRun.objects.filter(instruction__icontains=change).exists()
-    assert words in str(handoffs("scene_agent")[-1])
-    producer = str(handoffs("produce")[-1]).lower()
-    assert f"scene {number}" in producer and "needs filming again" in producer
-    assert change in producer
+    assert scene.status == Scene.Status.PLANNED
+    clips = list(scene.produced.filter(kind=ProducedItem.Kind.CLIP))
+    assert len(clips) == 1, [event.text for event in recent_results(fake_model)]
+    (clip,) = clips
+    assert words in str(handoffs("produce"))
+    calls = paid_for()
+    calling(fake_model, say, keep(number))
+    scene.refresh_from_db()
+    kept = results_of("keep_clip")[-1]
+    if change == "place":
+        assert "place changed" in kept
+        assert scene.status == Scene.Status.PLANNED
+        assert clip.step is not None and clip.step.place != SceneStep.snapshot(scene)["place"]
+    else:
+        assert kept.startswith("Kept try 1")
+        assert scene.status == Scene.Status.FINISHED
+    assert paid_for().count("make_broll_clip") == calls.count("make_broll_clip") == 1
     assert not any("tool failed" in text for _, text in recorded(api, session_id))
 
 
@@ -96,9 +108,10 @@ def test_a_stale_finished_scene_cannot_stop_a_card_swap_or_later_owner_message(
 
 
 @pytest.mark.parametrize("outcome", ["pass", "give_up"])
+@pytest.mark.usefixtures("picture_checked")
 def test_a_clip_landing_after_an_external_place_change_does_not_finish_the_scene(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: APIClient,
@@ -115,22 +128,30 @@ def test_a_clip_landing_after_an_external_place_change_does_not_finish_the_scene
         work.new_scene_place(Scene.objects.get(number=2), "room", "A sunny kitchen.")
         return {"state": "working"}
 
-    script_scene_agents(fake_model)
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
     fake_model.respond("collect_clip", concurrent_change)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
     if outcome == "give_up":
         fake_model.respond("check_clip_product", failing("The mug has an extra handle."))
+    calling(fake_model, say, film(2, seconds=7))
+    run(fake_model, steps)
+    if outcome == "pass":
+        assert "It passes." in recent_results(fake_model)[-1].text
+        calling(fake_model, say, keep(2))
+        assert "place changed" in results_of("keep_clip")[-1]
     calling(
         fake_model,
         say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
+        (
+            "give_up",
+            {"scene": 2, "reason": "The owner moved the scene.", "alternative": "Redraw it."},
+        ),
     )
-    run(fake_model, steps)
     scene = Scene.objects.get(number=2)
     assert scene.status == Scene.Status.PLANNED
     assert scene.produced.filter(kind="clip").exists()
-    producer = str(handoffs("produce")[-1]).lower()
-    assert "scene 2 needs filming again" in producer
-    assert "place changed" in producer
+    assert "ended without a new clip" in results_of("give_up")[-1]
     assert any(
         event["fingerprint"] == ["notice", "scene_clip_not_current"] for event in sentry_events
     )
@@ -149,7 +170,6 @@ def test_legacy_talking_snapshots_stay_usable_until_the_presenter_really_changes
     session_id: str,
 ) -> None:
     from agents.models import ToolCall
-    from jobs.models import SceneStep
 
     # Persisted talking plans leave the B-roll face label blank; old snapshots kept no
     # portrait. The existing original file still identifies when its presenter was made.
@@ -177,9 +197,10 @@ def test_legacy_talking_snapshots_stay_usable_until_the_presenter_really_changes
     assert not any("tool failed" in text for _, text in recorded(api, session_id))
 
 
+@pytest.mark.usefixtures("picture_checked")
 def test_restoring_a_finished_scene_without_a_clip_records_the_recovery_for_the_developer(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
+    checked: None,  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
     api: APIClient,
@@ -190,13 +211,16 @@ def test_restoring_a_finished_scene_without_a_clip_records_the_recovery_for_the_
 
     # An inconsistent old row is restored when a new run gives up before filming.
     Scene.objects.filter(number=2).update(status=Scene.Status.FINISHED)
-    fake_model.respond("scene_agent", turn(calls=[("give_up", {"reason": "Need another photo."})]))
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
     calling(
         fake_model,
         say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
+        (
+            "give_up",
+            {"scene": 2, "reason": "Need another photo.", "alternative": "Use a shop photo."},
+        ),
     )
-    run(fake_model, steps)
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     warnings = [text for _, text in recorded(api, session_id)]
     recovery = next(text for text in warnings if "restored finished status" in text)

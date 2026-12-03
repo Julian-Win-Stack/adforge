@@ -1,234 +1,155 @@
-"""Review regressions through the owner chat and paid-model handoffs."""
-
-from collections.abc import Callable
+"""The Producer's picture checks and scene recovery through the owner chat."""
 
 import pytest
 
+from adforge import file_store
 from agents import pause, tasks
-from agents.scene_agent.draw_starting_picture import PORTRAIT_JOB
 from chat.models import Session
 from gateway.fake import FakeModel, turn
+from jobs import library
+from jobs.models import Job, ProducedItem, ProductVideo, SceneStep
 
-from .conftest import HeldSteps, WorkerStopped, facts_ok, handoffs, paid_for, results_of
-from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
-from .test_broll_sent_list_end_to_end import page_with_a_video  # noqa: F401
-from .test_picker_labels import labelled_page  # noqa: F401
-from .test_producer_broll import calling, checked, run  # noqa: F401
-from .test_product_videos import picks_videos  # noqa: F401
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_agent_changes import change
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
-from .test_scene_reference import video_scene_ready  # noqa: F401
+from .conftest import ScriptedProducer, WorkerStopped, a_video, handoffs, results_of
+from .test_free_scene_plan import free_plan
+from .test_one_agent_cast import CAST, shot
+from .test_one_agent_recovery import _approved_plan
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import write_through_chat
 
-pytestmark = [pytest.mark.django_db(transaction=True)]
-
-# What scene 2 becomes when the producer makes it talking: the one middle talking scene the
-# whole-plan rules allow (jobs.plan_rules), unlike scene 1's selfie out of its box.
-TALKING_2 = {"talking_style": "talking while doing it", "product_state": "in use"}
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
-def broll_before_the_last(fake_model: FakeModel, say: Callable[..., None], shows: str) -> None:
-    """The owner has a B-roll scene added before the last, which is always talking, so the
-    plan keeps a B-roll scene when the producer makes scene 2 talking (jobs.plan_rules). The last
-    scene moves beside its box first, so its product state differs from both scene 1's, out of
-    its box, and the "in use" scene 2 takes."""
-    calling(
-        fake_model,
-        say,
-        ("edit_scene", {"scene": 3, "product_state": "beside its box", "packaging_photo": 1}),
-        (
-            "add_scene",
-            {
-                "at": 3,
-                "line": "Every single detail is made to last you for years and years to come.",
-                "kind": "broll",
-                "kind_why": "A close view of the product is needed.",
-                "shows": shows,
-                "broll_kind": "showcase",
-                "person_shown": "no face",
-            },
-        ),
-    )
-    for tool in ("edit_scene", "add_scene"):
-        assert "Refused:" not in results_of(tool)[-1], results_of(tool)[-1]
-
-
-def check_middle_scenes(fake_model: FakeModel, say: Callable[..., None]) -> None:
-    fake_model.answer_unscripted(
-        "fact_check", lambda request: facts_ok(*(line.scene for line in request.handoff.lines))
-    )
-    calling(fake_model, say, ("run_planning_checks", {}))
-    checked_plan = results_of("run_planning_checks")[-1]
-    assert checked_plan.startswith("The checks passed."), checked_plan
-
-
-def test_restart_during_pause_finishes_started_draw_but_refuses_unstarted_draw(
-    fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    session_id: str,
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_restart_during_pause_finishes_a_started_draw_and_cancels_an_unstarted_draw(
+    planned: None, fake_model: FakeModel, producer: ScriptedProducer
 ) -> None:
-    fake_model.respond("check_scene_picture", WorkerStopped(), PICTURE_PASSES, PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(
-            calls=[
-                ("draw_starting_picture", PICTURE_FORM),
-                ("draw_starting_picture", {**PICTURE_FORM, "pose": "Hands beside it"}),
-            ]
-        ),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show its use.", "quotes": ["Go on"]}),
-    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", WorkerStopped(), PICTURE_PASSES)
+    producer.told("Draw the two scenes.", [draw(1), draw(2)])
     with pytest.raises(WorkerStopped):
-        steps.run_held()
-    pause.pause(Session.objects.get(pk=session_id), wake=False)
-    fake_model.respond("produce", turn(says="Paused."))
+        producer.steps.run_next()
+
+    session = Session.objects.get(pk=producer.session_id)
+    pause.pause(session, wake=False)
     tasks.carry_on_after_the_worker_starts()
-    steps.run_held()
-    assert paid_for().count("draw_scene_picture") == 1
-    assert "parked for the owner's pause" in str(handoffs("produce")[-1])
+    producer.steps.run_held()
 
-
-def test_drawing_uses_the_scene_face_choice_after_a_row_change(
-    fake_model: FakeModel,
-    archived_broll_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    broll_before_the_last(fake_model, say, "A hand sets the mug down on the table.")
-    request = "Show the presenter speaking in scene 2. The true colour is blue."
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=[
-                (
-                    "edit_scene",
-                    {"scene": 2, "kind": "talking", "owner_asked": True, **TALKING_2},
-                )
-            ]
-        ),
-        turn(says="I'll use the corrected appearance."),
+    rows = SceneStep.objects.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).order_by(
+        "scene__number"
     )
-    say(request)
-    assert not results_of("edit_scene")[-1].startswith("Refused:")
-    check_middle_scenes(fake_model, say)
+    started, unstarted = rows
+    assert (started.scene.number, started.status) == (1, SceneStep.Status.FINISHED)
+    assert (unstarted.scene.number, unstarted.status) == (2, SceneStep.Status.CANCELLED)
+    assert unstarted.taken_at is None
+    assert len(handoffs("draw_scene_picture")) == 1
+    assert "Cancelled before a worker took them" in str(handoffs("produce")[-1])
+
+
+def test_drawing_uses_the_new_visible_person_and_checks_the_owner_colour(
+    fake_model: FakeModel, producer: ScriptedProducer, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, free_plan(shot([]), cast=[CAST[0]]))
+    producer.told(
+        "Make the host's portrait.",
+        ("create_person", {"name": "host"}),
+        "The host's portrait is ready.",
+    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Need another angle."})]),
+    request = "Show the host with the mug. The true colour is blue."
+    changed = shot(["host"])
+    changed["shows"] = "The host holds the mug by the window."
+    producer.told(
+        request,
+        ("edit_scene", {"scene": 1, "scene_plan": changed}),
+        draw(1, description=changed["shows"]),
     )
-    calling(
-        fake_model,
-        say,
-        (
-            "start_scene_agent",
-            {"scene": 2, "instruction": "Show the presenter.", "quotes": ["Go on"]},
+    producer.steps.run_held()
+
+    scene = Job.objects.get().scenes.get(number=1)
+    assert scene.people == ["host"]
+    portrait = Job.objects.get().produced.get(kind=ProducedItem.Kind.PORTRAIT, cast_name="host")
+    [sent] = handoffs("draw_scene_picture")
+    assert portrait.file in sent["pictures"]
+    [checked] = handoffs("check_scene_picture")
+    assert "The true colour is blue." in checked["owner_chat"]
+
+
+@pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
+def test_giving_up_on_an_owner_edit_restores_the_picture_and_video_references(
+    planned: None, fake_model: FakeModel, producer: ScriptedProducer
+) -> None:
+    job = Job.objects.get()
+    video = job.product.videos.create(
+        kind=ProductVideo.Kind.VIDEO,
+        position=1,
+        file=file_store.save("page-video.mp4", a_video(96, 64, sound=True, seconds=5)),
+    )
+    library.keep_watch(
+        video,
+        library.VideoWatch(
+            moments=[
+                library.Moment(
+                    number=1, start=0, end=3, happens="The mug turns.", on_screen="The mug."
+                )
+            ],
+            look_frames=[],
+            colour="green",
+            transcript="",
         ),
     )
-    run(fake_model, steps)
-    assert PORTRAIT_JOB in handoffs("draw_scene_picture")[-1]["prompt"]
-    assert "The true colour is blue." in handoffs("check_scene_picture")[-1]["owner_chat"]
-
-
-@pytest.mark.without_end_card_rules
-def test_owner_answer_run_restores_photo_and_video_choices_after_an_action_gives_up(
-    fake_model: FakeModel,
-    video_scene_ready: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-) -> None:
-    from .conftest import picture
-    from .test_broll_sent_list_end_to_end import LINE
-
-    def inspect_references() -> list[str]:
-        # The question-only run creates no room; an existing photo still exposes
-        # the scene's reference metadata through the Producer's see tool.
-        calling(
-            fake_model,
-            say,
-            (
-                "see",
-                {
-                    "scene": 2,
-                    "what": "library_item",
-                    "number": 1,
-                },
-            ),
-        )
-        return [
-            line
-            for line in results_of("see")[-1].splitlines()
-            if line.startswith(("Its pictures:", "Its video piece:"))
-        ]
-
-    broll_before_the_last(fake_model, say, "A hand sets the shampoo bottle down on the shelf.")
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("give_up", {"reason": "Need another view."})]),
+    photos = [{"number": 1, "for": "state"}]
+    moment = {"video": 1, "moment": 1}
+    producer.told(
+        "Use the first photo and the opening video moment as references.",
+        ("set_references", {"scene": 2, "pictures": photos, "piece": moment}),
     )
-    calling(
-        fake_model,
-        say,
+    assert "Video moment: video 1, moment 1." in results_of("set_references")[-1]
+    scene = job.scenes.get(number=2)
+    before = (scene.shows, scene.scene_pictures, scene.piece)
+    assert before[1] == photos and before[2] == moment
+
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    finding = "The mug floats above the table."
+    fake_model.respond(
+        "check_scene_picture",
+        {**PICTURE_PASSES, "physics": {"passes": False, "says": finding}},
+    )
+    request = "Try showing a hand lifting the mug instead."
+    changed = shot([])
+    changed["shows"] = "A hand lifts the mug from the table."
+    producer.told(
+        request,
         (
-            "start_scene_agent",
+            "file_scene_change",
             {
                 "scene": 2,
-                "instruction": "Show its use.",
-                "quotes": ["Go on"],
+                "instruction": "Show a hand lifting the mug.",
+                "quotes": [request],
+                "new_asked_change": "Show the mug being lifted.",
             },
         ),
+        ("edit_scene", {"scene": 2, "scene_plan": changed, "owner_asked": True}),
+        draw(2, description=changed["shows"]),
     )
-    run(fake_model, steps)
-    before = inspect_references()
-    assert len(before) == 2
-    assert "video 1, moment 1" in before[1]
+    producer.steps.run_held()
+    result = recent_results(fake_model)[-1]
+    assert finding in result.text
+    scene.refresh_from_db()
+    assert (scene.shows, scene.scene_pictures, scene.piece) == (changed["shows"], [], None)
 
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=[
-                (
-                    "pass_note",
-                    {
-                        "scenes": [
-                            {
-                                "scene": 2,
-                                "instruction": "Use this view.",
-                                "quotes": ["Here is the missing view."],
-                                "owner_asked": True,
-                                "new_asked_change": "Here is the missing view.",
-                            }
-                        ]
-                    },
-                )
-            ]
+    producer.told(
+        "Keep the prior plan if that change isn't workable.",
+        (
+            "give_up",
+            {"scene": 2, "reason": finding, "alternative": "Return to the planned angle."},
         ),
-        turn(says="Thanks."),
     )
-    say("Here is the missing view.", ("view.png", picture(40, 30, (30, 100, 30))))
-    fake_model.respond("fact_check", facts_ok(2))
-    changed = change(
-        line=LINE,
-        shows="A hand smooths shampoo through wet hair.",
-    )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[changed]),
-        turn(calls=[changed]),
-        turn(calls=[("give_up", {"reason": "The action still cannot be made."})]),
-    )
-    run(fake_model, steps)
-    changed_context = handoffs("scene_agent")[-1]["conversation"][0]["text"]
-    scene_two = changed_context.split("Scene 2\n", 1)[1].split("Scene 3\n", 1)[0]
-    assert "scene kind: broll" in scene_two
-    assert "its pictures:" not in scene_two
-    assert "Draw the product in the page video's colour:" not in changed_context
-    assert "The scene row changed" in str(handoffs("scene_agent")[-1])
-    assert inspect_references() == before
+    assert "ended without a new clip" in results_of("give_up")[-1]
+    scene.refresh_from_db()
+    assert (scene.shows, scene.scene_pictures, scene.piece) == before
+    assert not handoffs("make_broll_clip")

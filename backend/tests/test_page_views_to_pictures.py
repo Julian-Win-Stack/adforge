@@ -1,8 +1,8 @@
-"""Every page view of the product reaches the image model and the picture check, beside the
-scene agent's picks, each photo labelled from the page (spec #514 root cause 1, ticket
-#516). Since #525 this is the views when the side picker fails for the ad, so every test
-here has it refused (the picker's own views: test_picker_page_views). Through the scene
-chat, faking only outside services."""
+"""The Producer sends page views and selected photos to the image model and picture check.
+
+When the side picker fails, the drawing tools use the page's fallback views (#516, #525).
+The tests run through the chat and fake outside services.
+"""
 
 from collections.abc import Callable
 from typing import Any
@@ -16,14 +16,13 @@ from jobs import cut_and_send
 from jobs.library import LibraryEntry
 from jobs.models import Job, ProducedItem, Scene
 
-from .conftest import HeldSteps, handoffs, paid_for, recorded
+from .conftest import HeldSteps, handoffs, paid_for, recorded, results_of
 from .library_photos import label, page_photo
-from .test_producer_broll import calling, checked, instructed, run  # noqa: F401
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw
+from .test_producer_broll import calling, checked, instructed  # noqa: F401 (fixtures)
 from .test_recolour import RECOLOUR_OK
-from .test_scene_agent import scene_agent_ready  # noqa: F401
-from .test_scene_end_pictures import END_PICTURE
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, picture_checked  # noqa: F401
+from .test_scene_pictures import picture_checked  # noqa: F401 (a fixture)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -31,14 +30,32 @@ pytestmark = [
 ]
 
 BACK_WORDS = "The mug from the back, a maker's stamp under the handle."
+FRONT = {"library_item": 1, "take": "Copy the shape and glaze."}
 
 
-def _start_scene_two(fake_model: FakeModel, say: Callable[..., None]) -> None:
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the pour.", "quotes": ["go on"]}),
+@pytest.fixture
+def ready(checked: None, picture_checked: None, fake_model: FakeModel) -> None:  # noqa: F811
+    fake_model.answer_unscripted("produce", lambda _: turn())
+
+
+def _draw(picks: list[dict[str, Any]] | None = None) -> tuple[str, dict[str, Any]]:
+    return draw(
+        2,
+        description="Show the mug halfway through the pour, held by hands at a desk.",
+        picks=[FRONT] if picks is None else picks,
     )
+
+
+def _make(
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    *calls: tuple[str, dict[str, Any]],
+) -> None:
+    for call in calls:
+        calling(fake_model, say, call)
+        assert results_of(call[0])[-1].startswith("Started"), results_of(call[0])
+        steps.run_held()
 
 
 def _checks() -> list[ModelCall]:
@@ -49,21 +66,14 @@ def _checks() -> list[ModelCall]:
 
 def test_a_back_view_the_agent_never_picked_reaches_the_image_model_and_the_check(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
     job = Job.objects.get()
     colour = cut_and_send.planned_colour(job.scenes.get(number=2))
     back = page_photo(job, label("side", "back", colour, BACK_WORDS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw())
 
     back_file = job.product.library.get(number=back).file
     [draw] = handoffs("draw_scene_picture")
@@ -82,8 +92,7 @@ def test_a_back_view_the_agent_never_picked_reaches_the_image_model_and_the_chec
 
 def test_a_view_in_another_colour_goes_as_shape_only_and_the_pick_gets_the_page_label(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     instructed: dict[str, list[str]],  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
@@ -94,13 +103,7 @@ def test_a_view_in_another_colour_goes_as_shape_only_and_the_pick_gets_the_page_
     shape_only = (
         f"This photo shows the product in red; it shows the shape only. The ad's product is {ad}."
     )
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw())
 
     [draw] = handoffs("draw_scene_picture")
     assert job.product.library.get(number=back).file in draw["pictures"]
@@ -121,18 +124,19 @@ def test_a_view_in_another_colour_goes_as_shape_only_and_the_pick_gets_the_page_
     assert page_views.CHECK_COLOUR_RULE in told
 
 
-EDIT = {
-    "keep": ["The mug, room and hand"],
-    "change": "Turn the mug towards the camera",
-    "anything_else": "not needed here",
-    "picks": [{"item": 1, "take": "Copy the round rim."}],
-}
+EDIT = (
+    "edit_scene_picture",
+    {"scene": 2, "keep": ["The mug, room and hand"], "change": "Turn the mug towards the camera"},
+)
+END_FRAME = (
+    "make_end_picture",
+    {"scene": 2, "keep": ["The hand, room and lighting"], "change": "Fill the mug with tea"},
+)
 
 
 def test_an_edit_and_the_end_picture_each_get_the_views_once(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     instructed: dict[str, list[str]],  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
@@ -142,18 +146,9 @@ def test_an_edit_and_the_end_picture_each_get_the_views_once(
     back = page_photo(job, label("side", "back", colour, BACK_WORDS))
     back_file = job.product.library.get(number=back).file
     view_line = f"Extra view, page photo {back}: {BACK_WORDS[:-1]} (side: back)."
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("edit_starting_picture", EDIT)]),
-        turn(calls=[("edit_starting_picture", EDIT)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw(), EDIT, EDIT, END_FRAME)
 
-    _draw, first_edit, second_edit = handoffs("draw_scene_picture")
+    _, first_edit, second_edit = handoffs("draw_scene_picture")
     for edit in (first_edit, second_edit):
         assert edit["pictures"].count(back_file) == 1
         assert edit["prompt"].count("an extra view of the product from its page") == 2
@@ -170,38 +165,20 @@ def test_an_edit_and_the_end_picture_each_get_the_views_once(
 
 def test_a_view_the_owner_excludes_never_goes_again_even_through_an_edit(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
     back_file = job.product.library.get(number=back).file
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "The owner should say."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw())
     assert back_file in handoffs("draw_scene_picture")[0]["pictures"]
 
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("edit_starting_picture", EDIT)]),
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("set_references", {"scene": 2, "exclude": [back]}),
-        ("start_scene_agent", {"scene": 2, "instruction": "Not its back.", "quotes": ["go on"]}),
-    )
-    run(fake_model, steps)
+    calling(fake_model, say, ("set_references", {"scene": 2, "exclude": [back]}))
+    _make(fake_model, steps, say, EDIT, END_FRAME)
 
-    _draw, edit = handoffs("draw_scene_picture")
+    _, edit = handoffs("draw_scene_picture")
     [end] = handoffs("make_end_picture")
     assert back_file not in edit["pictures"] + end["pictures"]
     assert all(back_file not in [i["key"] for i in check.images] for check in _checks()[1:])
@@ -209,20 +186,13 @@ def test_a_view_the_owner_excludes_never_goes_again_even_through_an_edit(
 
 def test_a_view_that_changes_on_the_page_never_makes_the_picture_out_of_date(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Wait for the owner."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw())
     picture = ProducedItem.objects.get(kind="starting_picture", scene__number=2)
     assert picture.sent is not None
     assert back in [p.get("library_number") for p in picture.sent["photos"]]
@@ -231,15 +201,8 @@ def test_a_view_that_changes_on_the_page_never_makes_the_picture_out_of_date(
         file="jobs/retaken-back.png"
     )
 
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, film(2))
 
-    assert "out of date" not in str(handoffs("scene_agent")[-1])
     assert ProducedItem.objects.filter(kind="clip", picture=picture).exists()
 
 
@@ -248,32 +211,23 @@ IN_USE = label("in-use", "none", "sage-green", "A hand holding the mug.", alone=
 
 def test_views_past_the_image_models_room_are_left_out_with_a_notice(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
     api: Any,
     session_id: str,
 ) -> None:
     job = Job.objects.get()
-    in_use = [page_photo(job, IN_USE) for _ in range(13)]
+    in_use = [page_photo(job, IN_USE) for _ in range(14)]
     back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
     side = page_photo(job, label("side", "side", "sage-green", "The mug from its side."))
-    picks = [{"item": 1, "take": "Copy the glaze."}] + [
-        {"item": number, "take": "Copy the grip."} for number in in_use
-    ]
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    picks = [FRONT] + [{"library_item": number, "take": "Copy the grip."} for number in in_use]
+    _make(fake_model, steps, say, _draw(picks))
 
-    # 14 picks and the room leave room for one view of the three (photo 2, back, side).
+    # Fifteen picks leave room for one page view. The back adds a side the picks lack.
     [draw] = handoffs("draw_scene_picture")
     assert len(draw["pictures"]) == 16
-    assert draw["pictures"][-2] == job.product.library.get(number=back).file
+    assert draw["pictures"][-1] == job.product.library.get(number=back).file
     left_out = [text for _, text in recorded(api, session_id) if "left out" in text]
     assert left_out == [
         f"Scene 2's starting picture: the page's views 2, {side} were left out, as the image "
@@ -283,8 +237,7 @@ def test_views_past_the_image_models_room_are_left_out_with_a_notice(
 
 def test_a_view_whose_file_is_gone_is_left_out_with_a_notice(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
     api: Any,
@@ -293,13 +246,7 @@ def test_a_view_whose_file_is_gone_is_left_out_with_a_notice(
     job = Job.objects.get()
     back = page_photo(job, label("side", "back", "sage-green", BACK_WORDS))
     job.product.library.filter(number=back).update(file="jobs/never-saved.png")
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", PICTURE_FORM)]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw())
 
     [draw] = handoffs("draw_scene_picture")
     assert "jobs/never-saved.png" not in draw["pictures"]
@@ -309,10 +256,9 @@ def test_a_view_whose_file_is_gone_is_left_out_with_a_notice(
     ) in [text for _, text in recorded(api, session_id)]
 
 
-def test_a_view_with_no_side_and_a_pick_gone_from_the_library_are_told_in_notices(
+def test_a_view_with_no_side_and_a_pick_removed_during_end_work_are_told_in_notices(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
     api: Any,
@@ -322,28 +268,16 @@ def test_a_view_with_no_side_and_a_pick_gone_from_the_library_are_told_in_notice
     colour = cut_and_send.planned_colour(job.scenes.get(number=2))
     sideless = page_photo(job, label("side", "none", colour, "The mug, its side unclear."))
     grip = page_photo(job, IN_USE)
-    picks = [{"item": 1, "take": "Copy the glaze."}, {"item": grip, "take": "Copy the grip."}]
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})]),
-        turn(calls=[("give_up", {"reason": "Wait."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw([FRONT, {"library_item": grip, "take": "Copy the grip."}]))
     [check] = _checks()
     assert (
         f"Extra view, page photo {sideless}: The mug, its side unclear (side: not given)."
         in check.handoff["photos"]
     )
+    calling(fake_model, say, END_FRAME)
+    assert results_of("make_end_picture")[-1].startswith("Started")
     job.product.library.filter(number=grip).delete()
-
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("make_end_picture", END_PICTURE)]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    steps.run_held()
 
     # The end picture's check is told only the agent's words for the gone pick.
     assert "Image 2: Copy the grip." in _checks()[1].handoff["photos"]
@@ -360,8 +294,7 @@ def test_a_view_with_no_side_and_a_pick_gone_from_the_library_are_told_in_notice
 
 def test_a_pick_recoloured_to_the_ads_colour_says_so_in_its_label(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
@@ -371,14 +304,7 @@ def test_a_pick_recoloured_to_the_ads_colour_says_so_in_its_label(
         job, label("side", "front", "sage-green", "The mug in its colour."), colour_photo=True
     )
     red = page_photo(job, label("side", "back", "red", BACK_WORDS))
-    picks = [{"item": 1, "take": "Copy the glaze."}, {"item": red, "take": "Copy the stamp."}]
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw([FRONT, {"library_item": red, "take": "Copy the stamp."}]))
 
     assert "recolour_picture" in paid_for()
     ad = cut_and_send.planned_colour(Scene.objects.get(number=2))
@@ -391,20 +317,12 @@ def test_a_pick_recoloured_to_the_ads_colour_says_so_in_its_label(
 
 def test_without_views_the_checks_instructions_stay_as_they_were(
     fake_model: FakeModel,
-    scene_agent_ready: None,  # noqa: F811
-    picture_checked: None,  # noqa: F811
+    ready: None,
     instructed: dict[str, list[str]],  # noqa: F811
     steps: HeldSteps,
     say: Callable[..., None],
 ) -> None:
-    picks = [{"item": 1, "take": "Copy the glaze."}, {"item": 2, "take": "Copy the handle."}]
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", {**PICTURE_FORM, "picks": picks})]),
-        turn(calls=[("give_up", {"reason": "Enough for this test."})]),
-    )
-    _start_scene_two(fake_model, say)
-    run(fake_model, steps)
+    _make(fake_model, steps, say, _draw([FRONT, {"library_item": 2, "take": "Copy the handle."}]))
 
     [told] = instructed["check_scene_picture"]
     assert told == picture_check.instructions(True)

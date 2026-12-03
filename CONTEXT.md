@@ -89,7 +89,7 @@ The one agent the owner talks to for the whole session. It reads the page, saves
 _Avoid_: Orchestrator, main agent, "the agent"
 
 **Scene agent**:
-The old path's per-scene helper, used in chats with the switch off during rollout. It makes and checks footage for its scene and answers the Producer. It retires when that path is removed.
+The retired per-scene helper named in historical run, try and clip records. The Producer handles new scene work.
 _Avoid_: Director, fixing agent, worker
 
 **Playbook**:
@@ -249,10 +249,6 @@ _Avoid_: Pair, variant, alternate use
 **Clip**:
 A scene's moving picture with its own sound and any spoken line. It can be filmed from a starting picture or from example pictures. The clip judge reports what it sees.
 _Avoid_: Video, render, shot
-
-**Video form**:
-The old path's set of fields for camera, action and sound. The Producer describes these in its own words on the one-agent path. The app supplies the spoken line, voice and required reference instructions.
-_Avoid_: Spoken script, finished prompt
 
 **Finished ad**:
 The ad's clips and only-text scenes joined in order with clip sound, captions, a words page and music through the end card. Older edits use scene overlays and an end card from parts. A changed edit is kept as a new version.
@@ -488,7 +484,7 @@ A photo the owner attaches to show how something in a scene should look. It ente
 _Avoid_: Reference picture, owner picture
 
 **Reference mode**:
-The video model takes example pictures and can also take a watched video moment as a movement reference. In the old path, a watched moment goes with the starting picture instead.
+The video model takes example pictures and can also take a watched video moment as a movement reference.
 _Avoid_: Reference picture mode, way 3
 
 **Owner part**:

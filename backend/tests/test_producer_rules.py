@@ -140,8 +140,8 @@ def test_a_tool_that_fails_hands_the_reason_back_to_the_producer(
         ),
         pytest.param(
             (
-                "start_scene_agent",
-                {"scene": 2, "instruction": "Film the scene.", "quotes": ["Go on"], "take": 3},
+                "draw_scene_picture",
+                {"scene": 2, "description": "Show the planned scene.", "take": 3},
             ),
             "Refused: it was called with arguments it can't use (take: Extra inputs are not "
             "permitted). Nothing was done.",

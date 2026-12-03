@@ -81,7 +81,7 @@ def fold_if_past(
         return []
 
     whole = [each for each in finished if not each.fold_line]
-    if session.one_agent and any(call.tip_files for call in whole):
+    if any(call.tip_files for call in whole):
         from .producer_tips import fold_protection
 
         protected = fold_protection(session)

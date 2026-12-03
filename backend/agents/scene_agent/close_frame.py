@@ -4,7 +4,7 @@ from typing import ClassVar
 
 from pydantic import Field
 
-from agents.loop import Tool, ToolResult
+from agents.loop import Tool
 from agents.models import ToolCall
 from chat.models import Message
 from gateway.models import ModelCall
@@ -13,7 +13,6 @@ from jobs import notices, real_photo
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
 from . import lifecycle
-from .film import starting_picture
 from .photos import SelectedPhoto, evidence_photos
 from .still_shot import crop
 
@@ -32,18 +31,6 @@ class ShowCloseFrame(Tool):
     closeness: float = Field(
         ge=1.5, le=2.5, description="How many times closer than the whole frame."
     )
-
-    def run(self, call: ToolCall) -> ToolResult:
-        assert call.agent_fix is not None
-        picture = starting_picture(call, self.picture)
-        scene = call.agent_fix.step.scene
-        [whole, close] = close_frame_images(
-            scene, picture, self.crop_x, self.crop_y, self.closeness
-        )
-        return ToolResult(
-            f"Look at the whole picture and this close frame before filming. {close.label}.",
-            [whole, close],
-        )
 
 
 def close_frame_images(

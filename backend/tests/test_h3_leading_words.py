@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs import assembly
 from jobs.models import Job, ProducedItem
@@ -19,20 +19,21 @@ from jobs.plan_edits import renumber
 
 from .conftest import (
     NO_CHOICES,
+    REVIEW_FIRST_AD,
     HeldSteps,
     chat,
     handoffs,
     paid_for,
     recorded,
-    results_of,
     served,
     video,
 )
 from .test_h3_planning import script_plan
 from .test_h3_scene_words import LINE, TALKING_PICTURE
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_broll import calling, run
 from .test_producer_broll_line_length import all_facts_ok, with_line
-from .test_scene_film import FILM
 from .test_scene_pictures import picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -50,12 +51,17 @@ def trim_ready(fake_model: FakeModel, product_page_url: str, say: Callable[..., 
 
 
 def only_scene(job: Job, number: int) -> None:
-    """Take every scene of `job` but scene `number` out of the plan, as remove_scene does.
-    The producer can't cut the ad down to one scene a scene at a time: no two-scene plan meets
-    the plan rules (talking first and last, with a B-roll scene)."""
+    """Keep only the filmed scene to isolate its caption and close timing."""
     with transaction.atomic():
         job.scenes.exclude(number=number).update(removed_at=timezone.now())
         renumber(job, list(job.scenes.order_by("number")))
+
+
+def film_trimmed_line(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> None:
+    calling(fake_model, say, draw(2, description=TALKING_PICTURE["pose"]))
+    run(fake_model, steps)
+    calling(fake_model, say, film(2, seconds=7))
+    run(fake_model, steps)
 
 
 @pytest.mark.parametrize("changed_price", [False, True])
@@ -73,18 +79,7 @@ def test_leading_junk_is_cut_even_when_the_remaining_words_differ(
     fake_model.words_per_second = 3
     heard = LINE.replace("$10", "$20") if changed_price else LINE
     fake_model.respond("transcribe_line", {"text": "Your tour. " + heard})
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The changed price cannot be used."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
+    film_trimmed_line(fake_model, steps, say)
 
     assert paid_for().count("make_broll_clip") == 1
     clip = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP)
@@ -111,13 +106,15 @@ def test_leading_junk_is_cut_even_when_the_remaining_words_differ(
     assert records[0]["seconds_removed"] == pytest.approx(removed, abs=0.001)
     assert records[0]["words_removed"] == "Your tour."
     assert not any("Your tour" in text for role, text in chat(api, session_id) if role == "notice")
-    assert "It passes." in results_of("film")[0]
+    assert "It passes." in recent_results(fake_model)[-1].text
+    calling(fake_model, say, keep(2))
     only_scene(trim_ready, 2)
     calling(
         fake_model,
         say,
         ("create_music", {"mood": "warm and calm"}),
         ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
     )
     ad = trim_ready.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     # The clip plays to half a second after its last word (#442), then the end card.
@@ -168,25 +165,14 @@ def test_a_cut_that_cannot_be_made_is_recorded_and_keeps_the_original_clip(
             return run_command(arguments, *args, **kwargs)
 
         monkeypatch.setattr(subprocess, "run", cut_fails)
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-        turn(calls=[("give_up", {"reason": "The words still do not match."})]),
-    )
-    calling(
-        fake_model,
-        say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
-    )
-    run(fake_model, steps)
+    film_trimmed_line(fake_model, steps, say)
 
     clip = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP)
     raw = ModelCall.objects.get(purpose="collect_broll_clip").output
     assert raw is not None
     assert clip.file == raw["file"]
     assert handoffs("check_words") == []
-    assert "It passes." in results_of("film")[0]
+    assert "It passes." in recent_results(fake_model)[-1].text
     warnings = [
         text for _, text in recorded(api, session_id) if "leading words were not cut" in text
     ]

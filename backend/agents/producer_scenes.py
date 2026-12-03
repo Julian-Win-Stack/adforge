@@ -1,19 +1,17 @@
 """Plan, change and start work on scenes for the Producer."""
 
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any
 
 from django.db import IntegrityError, transaction
-from pydantic import Field, StrictInt, field_validator
+from pydantic import Field
 
-from chat import waiting_messages
-from chat.models import Attachment, Message, Session
+from chat.models import Message, Session
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
     ad_words,
     assembly,
     notices,
-    owner_answers,
     plan_edits,
     product_card,
     scene_references,
@@ -24,26 +22,19 @@ from jobs.ad_photos import photos_for_ad
 from jobs.library import ScenePicture, library_of
 from jobs.models import (
     Job,
-    OwnerQuestion,
     ProducedItem,
     Scene,
-    SceneAgentRun,
     SceneStep,
 )
 from jobs.notices import post_notice
 from jobs.plan_checks import advice
-from jobs.plan_form import FreeScenePlan, NewFreeScenePlan, SavedPerson, ScenePlan
+from jobs.plan_form import FreeScenePlan, NewFreeScenePlan, SavedPerson
 from jobs.scene_details import (
-    Part,
-    PersonShown,
-    ProductState,
     ScenePiece,
-    TalkingStyle,
-    packaging_photo_number,
     pictures_missing,
     piece_missing,
 )
-from jobs.scene_paths import describe_planned_scene, is_silent, legacy_silent_plan
+from jobs.scene_paths import describe_planned_scene, is_silent
 from jobs.work import (
     latest,
     moments_by_video,
@@ -58,7 +49,7 @@ from . import (
     step_signals,
 )
 from .loop import Refused
-from .models import AskedChangeFiling, ToolCall
+from .models import ToolCall
 from .producer_common import (
     AdTool,
     _a_checked_scene,
@@ -67,7 +58,6 @@ from .producer_common import (
     _listed,
     _no_clip_being_made,
     _photos_in_use,
-    _require_footage,
     _scenes,
     _the_ad,
     listed_numbers,
@@ -176,15 +166,7 @@ def _current_words_page(job: Job) -> tuple[Job, list[str]]:
 
 
 # B-roll pictures belong to the scene agent, including the first make.
-NO_STARTING_PICTURE = "scene {scene}'s agent draws its starting picture; call start_scene_agent."
-
-
-def _refuse_legacy_scene_tool(scene: Scene) -> None:
-    """One switch policy for the temporary producer-owned scene tools."""
-    raise Refused(
-        "Every new clip is made by its scene agent. Call start_scene_agent, "
-        "or pass_note for a change."
-    )
+NO_STARTING_PICTURE = "scene {scene} needs a starting picture; call draw_scene_picture."
 
 
 def _heard_otherwise(audio: ProducedItem, line: str) -> str | None:
@@ -217,164 +199,11 @@ def _made_for_the_plan(scene: Scene) -> dict[str, Any]:
     return made_for
 
 
-def _hand_the_answer_back(
-    call: ToolCall,
-    scene: Scene,
-    question: OwnerQuestion,
-    instruction: str,
-    checked_quotes: list[dict[str, Any]],
-    *,
-    several_ads: bool,
-    asked_filing: AskedChangeFiling | None = None,
-) -> str | None:
-    """Hand back the owner's media reply, or let a note without media use its usual path."""
-    with transaction.atomic():
-        locked = Session.objects.select_for_update().get(pk=call.session_id)
-        replies = locked.messages.filter(
-            role=Message.Role.USER,
-            created_at__gt=question.asked_at,
-            created_at__lte=call.created_at,
-        )
-        if call.read_up_to is not None:
-            replies = replies.filter(seq__lte=call.read_up_to)
-        if several_ads:
-            replies = replies.filter(
-                pk__in=[quote["message_id"] for quote in checked_quotes], pasted_page=False
-            )
-        written = list(replies.prefetch_related("attachments").order_by("seq"))
-        files = [
-            file
-            for each in written
-            for file in each.attachments.all()
-            if file.kind in (Attachment.Kind.PICTURE, Attachment.Kind.VIDEO)
-            and (not several_ads or file.note_for_id in (None, scene.pk))
-        ]
-        if not files:
-            return None
-        waiting_messages.mark_taken(locked, written)
-    words = "\n".join(each.text.strip() for each in written if each.text.strip())
-    try:
-        handed = owner_answers.answer(
-            question,
-            words=words,
-            photos=[each.file for each in files if each.kind == Attachment.Kind.PICTURE],
-            videos=[each.file for each in files if each.kind == Attachment.Kind.VIDEO],
-            instruction=instruction,
-            checked_quotes=checked_quotes,
-            handoff_call=call,
-            asked_filing=asked_filing,
-        )
-    except ValueError:
-        raise Refused(
-            f"the shop owner hasn't answered the scene's question about scene "
-            f'{scene.number} yet: "{question.question}" Call pass_note once they answer.'
-        ) from None
-    except owner_answers.NotWaiting as not_waiting:
-        raise Refused(f"the question takes no answer now: {not_waiting}") from None
-    if handed.kind == "waiting":
-        return "\n".join(handed.said)
-    number = scene.number
-    return f"Handed the owner's answer to scene {number}'s agent: " + (
-        "it starts a new run in the same chat."
-        if handed.kind == "new_fix"
-        else "the answer reaches its next turn while it keeps working."
-    )
-
-
 class _OwnerChange(AdTool):
     owner_asked: bool = Field(
         default=False,
         description="True when the owner asked for this change. False for your own re-plan.",
     )
-
-
-class _SceneFields(_OwnerChange):
-    """What a plan edit can give a scene, each null to leave it as it is."""
-
-    scene_plan: ScenePlan | None = Field(
-        default=None, description="For a plan written on the plan form, give the whole new scene."
-    )
-    person: SavedPerson | None = Field(
-        default=None,
-        description="Choose a saved person if this edit needs one and the ad has none.",
-    )
-    voice: str | None = Field(
-        default=None, description="Choose a voice if this edit needs one and the ad has none."
-    )
-    kind: Literal["talking", "broll"] | None = Field(
-        default=None,
-        description="Talking on camera or B-roll. Null keeps it.",
-    )
-    kind_why: str | None = Field(
-        default=None,
-        description="An optional reason for the scene's filming choice. Null keeps it.",
-    )
-    line: str | None = Field(
-        default=None,
-        description="The scene's new line, exactly what the person says. Null keeps it.",
-    )
-    shows: str | None = Field(
-        default=None,
-        description="What the scene shows while its line is said. Null keeps it.",
-    )
-    broll_kind: str | None = Field(
-        default=None,
-        max_length=Scene._meta.get_field("broll_kind").max_length,
-        description="A short legacy scene label, if any. Null keeps it.",
-    )
-    person_shown: PersonShown | None = Field(
-        default=None,
-        description='For a scene that shows the product: "has face" when the presenter\'s '
-        'face is in it, "no face" when it isn\'t. Null keeps it.',
-    )
-    usage: str | None = Field(
-        default=None,
-        description="For a scene that shows the product: how the product is used in it, from "
-        "the page; an empty string when it isn't used. Null keeps it.",
-    )
-    result: str | None = Field(
-        default=None,
-        description="The result visible in the scene, if any. Null keeps it.",
-    )
-    part: Part | None = Field(
-        default=None, description="The part of the script the scene plays. Null keeps it."
-    )
-    overlay: str | None = Field(
-        default=None,
-        description="Code draws these words on the finished ad, along the top; an empty string "
-        "for none. Null keeps it.",
-    )
-    talking_style: TalkingStyle | None = Field(
-        default=None,
-        description="For a talking scene, how the presenter is filmed. Null keeps it.",
-    )
-    product_state: ProductState | None = Field(
-        default=None,
-        description="For a talking scene, where the product is. Null keeps it.",
-    )
-    shows_to_lens: bool | None = Field(
-        default=None,
-        description="Whether the scene's action only shows the product to the lens. Null keeps it.",
-    )
-    packaging_photo: StrictInt | None = Field(
-        default=None,
-        description="The library number of the photo that shows the packaging, for a box "
-        "state. Null keeps it.",
-    )
-
-    @field_validator("packaging_photo")
-    @classmethod
-    def _a_library_number(cls, number: int | None) -> int | None:
-        return packaging_photo_number(number)
-
-    def _fields(self) -> dict[str, Any]:
-        return {name: getattr(self, name) for name in plan_edits.EDITABLE}
-
-    def _refuse_mixed_fields(self) -> None:
-        if any(value is not None for key, value in self._fields().items() if key != "overlay"):
-            raise Refused(
-                "for the plan form, give the new scene in scene_plan and leave the old fields null."
-            )
 
 
 class ShortenOwnerLine(AdTool):
@@ -414,97 +243,11 @@ class ShortenOwnerLine(AdTool):
         )
 
 
-class EditScene(_SceneFields):
-    """Change a scene on the plan form with scene_plan. Give every choice in the replacement.
-    The tool returns all plan problems, or says what changed and which work is out of date.
-    Run the fact checks again when the tool asks. For a legacy plan, use the individual fields."""
-
-    name = "edit_scene"
-
-    scene: int = Field(description="The number of the scene.")
-    line_change_reason: str = Field(
-        default="",
-        description="When a model-written line must replace the owner's exact script, "
-        "name the actual unsupported fact or video-model maximum requiring the change. "
-        "The owner is told the original line, replacement and this reason. A new checked "
-        "owner script replaces the earlier script without this notice.",
-    )
-
-    def run(self, call: ToolCall) -> str:
-        scene = _a_planned_scene(call, self.scene, ad=self.ad)
-        if scene.on_screen:
-            self._refuse_mixed_fields()
-            if self.scene_plan is None and self.overlay is None:
-                raise Refused("give the whole changed scene with scene_plan.")
-
-            def edit() -> plan_edits.Edited:
-                from . import asked_changes, one_agent_changes, one_agent_scenes
-
-                current = scene
-                record: SceneAgentRun | AskedChangeFiling | None = None
-                before = {}
-                if call.session.one_agent:
-                    current = one_agent_scenes.locked_scene(
-                        call, self.scene, ad=self.ad, needs_clip=False
-                    )
-                    run = one_agent_scenes.open_run(current)
-                    record = run
-                    if self.owner_asked:
-                        message = asked_changes.owner_message_for(call)
-                        filing = one_agent_changes.pending_filing(current, run, message)
-                        if filing is not None and (run is None or run.asked_filing_id != filing.pk):
-                            one_agent_changes.require_open(filing)
-                            one_agent_changes.remember_earlier_clip(filing)
-                            record = filing
-                    if record is not None:
-                        before = one_agent_scenes.run_inputs(current)
-                fallback = (
-                    self.scene_plan is not None
-                    and not self.owner_asked
-                    and _check_replacement(scene, self.scene_plan)
-                )
-                edited = plan_edits.edit_form_scene(
-                    scene.job,
-                    self.scene,
-                    self.scene_plan,
-                    self.overlay,
-                    line_change_reason=self.line_change_reason,
-                    person=self.person,
-                    voice=self.voice,
-                    through=call.read_up_to,
-                    recovery_fallback=fallback,
-                )
-                if record is not None and edited.changed:
-                    current.refresh_from_db()
-                    one_agent_scenes.record_run_edit(record, before, current)
-                return edited
-
-            return _run_form_edit(call, scene.job, edit)
-        if self.scene_plan is not None or self.person is not None or self.voice is not None:
-            raise Refused("this ad has a legacy plan. Edit its scene using the individual fields.")
-        _require_footage(scene)
-        fields = self._fields()
-        if is_silent(scene):
-            if scene.sound != "voice_over" or self.line is None:
-                return _edit_silent_scene(call, scene, fields)
-            editable = {*plan_edits.SILENT_EDITABLE, "line"}
-            if any(value is not None and field not in editable for field, value in fields.items()):
-                raise Refused("a product voice-over edit can change its line, overlay or action.")
-        try:
-            edited = plan_edits.edit_scene(
-                scene,
-                fields,
-                line_change_reason=self.line_change_reason,
-            )
-        except plan_edits.CantEdit as cant:
-            raise Refused(str(cant)) from None
-        if not edited.changed:
-            return f"Scene {scene.number} already is as asked, so nothing was changed."
-        return _plan_edited(call, scene.job, edited)
-
-
 class _FreeSceneChanges(_OwnerChange):
-    overlay: str | None = Field(default=None, description="Words on screen. Null keeps them.")
+    overlay: str | None = Field(
+        default=None,
+        description="Words the app draws on the finished ad. Null keeps the saved words.",
+    )
     person: SavedPerson | None = Field(
         default=None, description="A saved person to use when the ad has none."
     )
@@ -520,7 +263,11 @@ class OneAgentEditScene(_FreeSceneChanges):
         default=None, description="Give the whole changed scene. Leave its purpose null to keep it."
     )
     line_change_reason: str = Field(
-        default="", description=EditScene.model_fields["line_change_reason"].description
+        default="",
+        description="When a model-written line must replace the owner's exact script, "
+        "name the actual unsupported fact or video-model maximum requiring the change. "
+        "The owner is told the original line, replacement and this reason. A new checked "
+        "owner script replaces the earlier script without this notice.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -555,49 +302,6 @@ class OneAgentEditScene(_FreeSceneChanges):
         return _run_form_edit(call, scene.job, edit)
 
 
-def _check_replacement(scene: Scene, replacement: ScenePlan) -> bool:
-    from .tasks import failed_approaches
-
-    Job.objects.select_for_update().get(pk=scene.job_id)
-    failed = failed_approaches(scene)
-    if not failed:
-        return False
-    length = failed[0].plan_choices.get("seconds", scene.seconds)
-    if length is not None and replacement.seconds != length:
-        raise Refused(f"keep scene {scene.number} at its planned {length:g} seconds.")
-    if replacement.on_screen == "text" and len(failed) < 3:
-        raise Refused("first try two different filming approaches for this shot.")
-    if replacement.on_screen != "text" and len(failed) >= 3:
-        raise Refused("replace this shot with a text-only cut and use the words page.")
-    return replacement.on_screen == "text"
-
-
-def _edit_silent_scene(call: ToolCall, scene: Scene, fields: dict[str, Any]) -> str:
-    """edit_scene on a silent scene: only its overlay and what it shows change."""
-    changes = {field: value for field, value in fields.items() if value is not None}
-    others = sorted(set(changes) - set(plan_edits.SILENT_EDITABLE))
-    if others:
-        raise Refused(
-            f"a silent scene's overlay and what it shows can change, not its {', '.join(others)}. "
-            "Use the checked scene form in a new ad for other changes."
-        )
-    try:
-        changed = plan_edits.edit_silent_scene(scene, changes)
-    except plan_edits.CantEdit as cant:
-        raise Refused(str(cant)) from None
-    if not changed:
-        return f"Scene {scene.number} already is as asked, so nothing was changed."
-    refilm = (
-        " Its starting picture and clip are out of date. Send its agent the change with pass_note."
-        if "shows" in changed
-        else " The overlay is drawn when the ad is put together, so nothing is filmed again."
-    )
-    return (
-        f"Scene {scene.number}'s {' and '.join(changed)} changed. Run the planning checks "
-        f"to review the claims.{refilm}" + whole_ad_reminder(call, scene.job)
-    )
-
-
 def _run_form_edit(call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edited]) -> str:
     """Keep a completed form edit and its answer together for checkpoint recovery."""
     try:
@@ -615,49 +319,6 @@ def _run_form_edit(call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edite
             return result
     except plan_edits.CantEdit as cant:
         raise Refused(str(cant)) from None
-
-
-class AddScene(_SceneFields):
-    """Add a scene to the plan at the number you give, the scenes from there on moved one
-    later. Use scene_plan for the plan form and the individual fields for a legacy plan.
-    Use the planning checks to review the new scene’s claims."""
-
-    name = "add_scene"
-
-    at: int = Field(description="The new scene's number: 1 to one past the last scene.")
-
-    def run(self, call: ToolCall) -> str:
-        job = _a_planned_job(call, ad=self.ad)
-        if job.scenes.exclude(on_screen="").exists():
-            self._refuse_mixed_fields()
-            if (new := self.scene_plan) is None:
-                raise Refused("give the whole new scene with scene_plan.")
-            return _run_form_edit(
-                call,
-                job,
-                lambda: plan_edits.add_form_scene(
-                    job,
-                    self.at,
-                    new,
-                    self.overlay,
-                    person=self.person,
-                    voice=self.voice,
-                    through=call.read_up_to,
-                ),
-            )
-        if self.scene_plan is not None or self.person is not None or self.voice is not None:
-            raise Refused("this ad has a legacy plan. Add its scene using the individual fields.")
-        if legacy_silent_plan(job):
-            raise Refused("Use the checked scene form in a new ad to add silent scenes.")
-        if not self.line:
-            raise Refused("a new scene needs its line: what the person says in it.")
-        try:
-            edited = plan_edits.add_scene(
-                job, self.at, self._fields(), owner_asked=self.owner_asked
-            )
-        except plan_edits.CantEdit as cant:
-            raise Refused(str(cant)) from None
-        return _plan_edited(call, job, edited)
 
 
 class OneAgentAddScene(_FreeSceneChanges):
@@ -699,15 +360,12 @@ class RemoveScene(_OwnerChange):
     scene: int = Field(description="The number of the scene.")
 
     def run(self, call: ToolCall) -> str:
-        from .tasks import failed_approaches
 
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if scene.on_screen:
 
             def remove() -> plan_edits.Edited:
                 Job.objects.select_for_update().get(pk=scene.job_id)
-                if not call.session.one_agent and not self.owner_asked and failed_approaches(scene):
-                    raise Refused(f"keep scene {scene.number} and replace the shot in place.")
                 return plan_edits.remove_scene(scene)
 
             return _run_form_edit(call, scene.job, remove)
@@ -764,7 +422,7 @@ def _plan_edited(call: ToolCall, job: Job, edited: plan_edits.Edited) -> str:
 class SetReferences(AdTool):
     """Choose a scene's drawing references and watched video moment. Keep owner exclusions
     in exclude and remove a video moment with no_piece. Changes make dependent work stale.
-    Pass an owner's checked direction to the scene agent with pass_note."""
+    File an owner's requested change before drawing or filming it."""
 
     name = "set_references"
 
@@ -837,15 +495,9 @@ class SetReferences(AdTool):
         else:
             told.append("Nothing changed: the scene had these references already.")
         told.append(
-            (
-                "For a video moment, call film with example library pictures. "
-                "For an exact starting picture, remove the video moment first. "
-                "Drawing references are used for the picture."
-            )
-            if call.session.one_agent
-            else "The video model receives only the scene's starting picture"
-            + (" as Image 1 plus the chosen video piece." if piece else ".")
-            + " Drawing references are used for the picture."
+            "For a video moment, call film with example library pictures. "
+            "For an exact starting picture, remove the video moment first. "
+            "Drawing references are used for the picture."
         )
         return " ".join(told)
 
@@ -915,24 +567,22 @@ class ReadAd(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, so there is nothing of it to read.")
-        one_agent = call.session.one_agent
         if self.scene is not None:
             scene = job.scenes.filter(number=self.scene).first()
             if scene is None:
                 raise Refused(
                     f"the ad has no scene {self.scene}: its scenes are 1 to {job.scenes.count()}."
                 )
-            text = snapshot.scene_in_full(scene, with_purpose=one_agent)
+            text = snapshot.scene_in_full(scene, with_purpose=True)
         else:
-            text = snapshot.ad_in_full(job, _the_plan(job), with_purpose=one_agent)
+            text = snapshot.ad_in_full(job, _the_plan(job), with_purpose=True)
             if job.words_page is not None:
                 text += f"\n\nSaved words page HTML:\n{job.words_page['html']}"
-        return "\n\n".join(part for part in (snapshot.plan_idea(job, one_agent), text) if part)
+        return "\n\n".join(part for part in (snapshot.plan_idea(job), text) if part)
 
 
 # What the producer calls each kind of step, in what it is told.
-STEP_NAMES = {
-    SceneStep.Kind.SCENE_AGENT: "scene agent",
+STEP_NAMES: dict[str, str] = {
     SceneStep.Kind.STARTING_PICTURE: "starting picture",
     SceneStep.Kind.DRAW_SCENE_PICTURE: "starting picture",
     SceneStep.Kind.END_SCENE_PICTURE: "end picture",

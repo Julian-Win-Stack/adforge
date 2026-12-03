@@ -66,4 +66,4 @@ checked plan with free scene descriptions, and code derives the choices assembly
 
 Revisit the decision if saved turns and graded ads show that the Producer consistently
 loses the idea or cannot make progress across independent scenes. The per-chat switch
-keeps the old path available during rollout. [Old path](../how-it-works.md#old-path-until-it-is-removed)
+kept the old path available during rollout. The cutover retired it and kept its saved chats and run records.

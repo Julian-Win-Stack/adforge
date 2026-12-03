@@ -6,7 +6,10 @@ import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
+from jobs import stale
+from jobs.cast import members
 from jobs.models import Job, ProducedItem
+from jobs.pace import h3_clip_seconds
 
 from .conftest import (
     NO_CHOICES,
@@ -22,8 +25,10 @@ from .conftest import (
 from .legacy_ads import open_legacy_ad
 from .test_h3_planning import h3_plan
 from .test_h3_scene_words import word_records
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
+from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import free_plan_from, free_scene_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -32,23 +37,22 @@ pytestmark = [
 
 
 def script_h3_scenes(fake: FakeModel, lines: list[str]) -> None:
+    fake.answer_unscripted("produce", lambda _: turn())
     fake.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    for index, line in enumerate(lines):
-        talking = index != 1
-        picture: dict[str, Any] = {
-            **PICTURE_FORM,
-            "person_and_room": "The woman and room from the shared picture"
-            if talking
-            else "Hands at a desk",
-            "bodies": "One woman with face and hands visible" if talking else "Two hands",
-        }
-        fake.respond(
-            "scene_agent",
-            turn(calls=[("draw_starting_picture", picture)]),
-            turn(calls=[("film", FILM)]),
-            turn(calls=[("keep_clip", {"try": 1, "still_wrong": ""})]),
-        )
+    for line in lines:
         fake.respond("transcribe_line", {"text": line})
+
+
+def file_change(scene: int, words: str, instruction: str) -> tuple[str, dict[str, Any]]:
+    return (
+        "file_scene_change",
+        {
+            "scene": scene,
+            "new_asked_change": instruction,
+            "instruction": instruction,
+            "quotes": [words],
+        },
+    )
 
 
 def first_h3_ad(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
@@ -59,22 +63,21 @@ def first_h3_ad(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
     producer.told(
         link,
         ("read_page", {"link": link, "target_seconds": None}),
-        ("write_plan", plan_for_scenes(planned)),
+        ("write_plan", free_plan_from(plan_for_scenes(planned))),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {"mood": "light upbeat lo-fi"}),
-        [
-            (
-                "start_scene_agent",
-                {"scene": n, "instruction": "Film the planned action.", "quotes": [link]},
-            )
-            for n in (1, 2, 3)
-        ],
+        [draw(n) for n in (1, 2, 3)],
         "I'm making your ad.",
     )
     producer.finished_meanwhile()
     producer.finished_meanwhile()
-    producer.woken(("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad!")
+    producer.woken([film(n) for n in (1, 2, 3)], turn())
+    producer.finished_meanwhile()
+    producer.finished_meanwhile()
+    producer.woken(
+        [keep(n) for n in (1, 2, 3)], ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad!"
+    )
 
 
 def test_one_link_makes_every_scene_with_h3_and_no_voice_sample(
@@ -118,7 +121,7 @@ def test_one_link_makes_every_scene_with_h3_and_no_voice_sample(
             ("transcribe_line_audio", {"scene": 1}),
             ("make_clip", {"scene": 1}),
         ],
-        "Every scene uses its agent.",
+        "The Producer can draw and film each scene.",
     )
     for tool in ("make_starting_picture", "make_line_audio", "transcribe_line_audio", "make_clip"):
         assert "unexpected error" in results_of(tool)[-1].lower()
@@ -133,7 +136,7 @@ def test_a_voice_change_waits_for_approval_then_refilms_every_scene(
     from agents.models import ToolCall
 
     first_h3_ad(producer, fake_model, product_page_url)
-    old_voice = Job.objects.get().person_voice
+    old_voice = members(Job.objects.get())[0].voice
     request = {"remake": "voice", "voice": "Warm, low and relaxed", "instruction": None}
     producer.told(
         "Make her voice warmer",
@@ -143,33 +146,33 @@ def test_a_voice_change_waits_for_approval_then_refilms_every_scene(
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
     before = paid_for()
     assert "$" not in quote.result
-    assert "filming every scene again" in quote.result
-    assert Job.objects.get().person_voice == old_voice
+    assert "film" in quote.result and "again" in quote.result
+    assert members(Job.objects.get())[0].voice == old_voice
     approved = {**request, "approval": quote.pk, "confirmation": "yes go ahead"}
     producer.told("yes go ahead", ("remake_person", approved), "I will refilm every scene.")
-    assert Job.objects.get().person_voice == "Warm, low and relaxed"
+    assert members(Job.objects.get())[0].voice == "Warm, low and relaxed"
     assert not {"design_voice", "measure_voice"} & set(paid_for())
     producer.told("Put it together now", ("assemble_ad", {}), "I must film the new voice first.")
     assert paid_for() == before
     script_h3_scenes(fake_model, list(Job.objects.get().scenes.values_list("line", flat=True)))
+    go_ahead = "Go ahead with the new voice."
     producer.told(
-        "Go ahead",
-        [
-            (
-                "start_scene_agent",
-                {
-                    "scene": n,
-                    "instruction": "Use the new voice.",
-                    "quotes": ["Make her voice warmer"],
-                },
-            )
-            for n in (1, 2, 3)
-        ],
+        go_ahead,
+        [file_change(n, go_ahead, "Film this scene with the approved voice.") for n in (1, 2, 3)],
+        [draw(n) for n in (1, 2, 3)],
+        "Drawing all scenes.",
+    )
+    producer.finished_meanwhile()
+    producer.finished_meanwhile()
+    producer.woken(
+        [film(n, description="Show the planned action.", owner_asked=True) for n in (1, 2, 3)],
         "Filming all scenes.",
     )
     producer.finished_meanwhile()
     producer.finished_meanwhile()
-    producer.woken(("assemble_ad", {}), "Here is the ad with the new voice.")
+    producer.woken(
+        [keep(n) for n in (1, 2, 3)], ("assemble_ad", {}), "Here is the ad with the new voice."
+    )
     assert paid_for().count("make_broll_clip") == 6
     assert all(
         "says with a woman's voice. Warm, low and relaxed" in sent["prompt"]
@@ -183,7 +186,7 @@ def first_h3_person(producer: ScriptedProducer, fake: FakeModel, link: str) -> N
     producer.told(
         link,
         ("read_page", {"link": link, "target_seconds": None}),
-        ("write_plan", plan_for_scenes(h3_plan())),
+        open_legacy_ad(h3_plan()),
         ("create_person", {}),
         ("run_planning_checks", NO_CHOICES),
         "Here is the planned presenter.",
@@ -233,21 +236,17 @@ def test_clips_finishing_do_not_void_a_voice_quote_or_count_as_owner_consent(
     first_h3_person(producer, fake_model, product_page_url)
     job = Job.objects.get()
     old_voice = job.person_voice
+    scene_two = free_scene_from(plan_for_scenes(h3_plan())["scenes"][1])
+    producer.told(
+        "Save the current second shot.", ("edit_scene", {"scene": 2, "scene_plan": scene_two})
+    )
     lines = list(job.scenes.order_by("number").values_list("line", flat=True))
     script_h3_scenes(fake_model, lines[:2])
+    producer.told("Draw scenes one and two.", [draw(1), draw(2)], turn())
+    producer.steps_run()
     producer.told(
-        "Film scenes one and two again",
-        [
-            (
-                "start_scene_agent",
-                {
-                    "scene": n,
-                    "instruction": "Film again.",
-                    "quotes": ["Film scenes one and two again"],
-                },
-            )
-            for n in (1, 2)
-        ],
+        "Make the ad.",
+        [film(n, seconds=h3_clip_seconds(len(lines[n - 1].split()))) for n in (1, 2)],
         "Filming.",
     )
     request = {"remake": "voice", "voice": "Warm, low and relaxed"}
@@ -273,10 +272,7 @@ def test_clips_finishing_do_not_void_a_voice_quote_or_count_as_owner_consent(
             "edit_scene",
             {
                 "scene": 2,
-                "scene_plan": {
-                    **plan_for_scenes(h3_plan())["scenes"][1],
-                    "shows": "The mug stands on a shelf.",
-                },
+                "scene_plan": {**scene_two, "shows": "The mug stands on a shelf."},
             },
         ),
         "I changed the action.",
@@ -315,11 +311,13 @@ def test_changed_scene_line_gets_one_fresh_voice_quote_before_agreement(
             "edit_scene",
             {
                 "scene": 2,
-                "scene_plan": {
-                    **plan_for_scenes(h3_plan())["scenes"][1],
-                    "line": "Enjoy warm tea from this handmade mug at home every single day.",
-                    "seconds": 5,
-                },
+                "scene_plan": free_scene_from(
+                    {
+                        **plan_for_scenes(h3_plan())["scenes"][1],
+                        "line": "Enjoy warm tea from this handmade mug at home every single day.",
+                        "seconds": 5,
+                    }
+                ),
             },
         ),
         "I changed the line.",
@@ -356,18 +354,27 @@ def test_a_give_up_keeps_the_existing_clip_without_an_owner_request(
     scene: int,
 ) -> None:
     first_h3_ad(producer, fake_model, product_page_url)
-    fake_model.respond(
-        "scene_agent", turn(calls=[("give_up", {"reason": "A needed view is missing."})])
-    )
+    row = Job.objects.get().scenes.get(number=scene)
+    kept = row.produced.filter(kind=ProducedItem.Kind.CLIP).get()
     producer.told(
         "Try another view",
-        (
-            "start_scene_agent",
-            {"scene": scene, "instruction": "Try the other view.", "quotes": ["Try another view"]},
-        ),
+        draw(scene, description="Try the other view."),
         "Trying another view.",
     )
-    producer.steps_run()
+    producer.woken(
+        (
+            "give_up",
+            {
+                "scene": scene,
+                "reason": "A needed view is missing.",
+                "alternative": "Keep the current clip in the ad.",
+            },
+        ),
+        "The ad is ready.",
+    )
+    assert "keeps its previous clip" in results_of("give_up")[-1]
+    row.refresh_from_db()
+    assert stale.current_clip(row) == kept
     shown = str(api.get(f"/api/sessions/{session_id}/messages/").json())
     assert "couldn't be filmed as planned" not in shown
     assert "last clip stays in the ad" not in shown
@@ -403,24 +410,20 @@ def test_old_clips_still_assemble_and_a_new_clip_uses_h3(
     assert job.produced.get(kind="finished_ad").cuts == old_cuts
     before = paid_for().count("make_talking_clip")
     producer.told(
-        "Another try at scene one", ("make_clip", {"scene": 1}), "I will use its scene agent."
+        "Another try at scene one", ("make_clip", {"scene": 1}), "I can use the current film tool."
     )
     assert "unexpected error" in results_of("make_clip")[-1]
     assert paid_for().count("make_talking_clip") == before
     script_h3_scenes(fake_model, [job.scenes.get(number=1).line])
+    words = "Show the product to the lens in scene one."
     producer.told(
-        "Try it",
-        (
-            "start_scene_agent",
-            {
-                "scene": 1,
-                "instruction": "Show the product to the lens while talking.",
-                "quotes": ["Another try at scene one"],
-            },
-        ),
+        words,
+        file_change(1, words, "Show the product to the lens while talking."),
+        draw(1),
         "Making it.",
     )
-    producer.woken(("assemble_ad", {}), "Here is the updated ad.")
+    producer.woken(film(1, owner_asked=True), turn())
+    producer.woken(keep(1), ("assemble_ad", {}), "Here is the updated ad.")
     assert paid_for().count("make_talking_clip") == before
     assert paid_for().count("make_broll_clip") == 4
     assert (
@@ -502,13 +505,10 @@ def test_old_long_talking_lines_need_shortening_before_new_filming_or_a_voice_qu
     assert "shorter lines" in results_of("remake_person")[-1]
     producer.told(
         "Film scene one",
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": "Show it to the lens.", "quotes": ["Film scene one"]},
-        ),
+        film(1, seconds=15),
         "I need to shorten that line first.",
     )
-    assert "more than 14 seconds to say" in results_of("start_scene_agent")[-1]
+    assert "more than 14 seconds to say" in results_of("film")[-1]
     assert paid_for() == before
 
 
@@ -521,15 +521,15 @@ def test_restoring_a_free_h3_version_keeps_its_captions_without_transcribing_aga
     job = Job.objects.get()
     original_captions = job.produced.get(kind="finished_ad").captions
     script_h3_scenes(fake_model, [job.scenes.get(number=1).line])
+    request = "Try scene one again."
     producer.told(
-        "Try scene one again",
-        (
-            "start_scene_agent",
-            {"scene": 1, "instruction": "Try the action again.", "quotes": ["Try scene one again"]},
-        ),
+        request,
+        file_change(1, request, "Try the action again."),
+        draw(1),
         "Making another take.",
     )
-    producer.woken(("assemble_ad", {}), "Here is the new take.")
+    producer.woken(film(1, owner_asked=True), turn())
+    producer.woken(keep(1), ("assemble_ad", {}), "Here is the new take.")
     before = paid_for()
     producer.told(
         "Use scene one's first take",

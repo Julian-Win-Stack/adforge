@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .models import Job, Scene
-from .plan_form import OnScreen, ScenePlan, Sound, StartsFrom
+from .plan_form import ScenePlan
 
 type SilentStart = Literal["real photo", "ai scene"]
 
@@ -18,37 +18,6 @@ class ScenePath:
 
 _SILENT_REAL = ScenePath(Scene.Kind.SILENT, silent_start="real photo")
 _SILENT_DRAWN = ScenePath(Scene.Kind.SILENT, silent_start="ai scene")
-
-_PATHS: dict[tuple[OnScreen, StartsFrom, Sound], ScenePath] = {
-    ("talking", "drawn", "speaking"): ScenePath(Scene.Kind.TALKING),
-    ("using", "drawn", "voice_over"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE),
-    ("using", "drawn", "music"): ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE),
-    ("product", "drawn", "voice_over"): _SILENT_DRAWN,
-    ("product", "real_photo", "voice_over"): _SILENT_REAL,
-    ("using", "real_photo", "music"): _SILENT_REAL,
-    ("product", "real_photo", "music"): _SILENT_REAL,
-    ("product", "drawn", "music"): _SILENT_DRAWN,
-    ("text", "drawn", "music"): ScenePath(Scene.Kind.TEXT),
-}
-
-
-def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> ScenePath | str:
-    """Return the filming path or a plain reason the combination cannot be filmed."""
-    if (path := _PATHS.get((on_screen, starts_from, sound))) is not None:
-        return path
-    if on_screen == "talking":
-        if sound != "speaking":
-            return "A person talking on screen needs their speaking voice."
-        return "A person talking on screen needs a drawn starting picture."
-    if sound == "speaking":
-        return "To hear someone speak on screen, choose a person talking for the shot."
-    if on_screen == "text":
-        if sound == "voice_over":
-            return "Only-text scenes cannot have a voice-over. Speech comes from filmed clips."
-        return "Choose drawn for the automatic plain backdrop of an only-text scene."
-    if sound == "voice_over":
-        return "Voice-over on a shop photo of someone using the product cannot be filmed yet."
-    return "This combination of shot, starting picture and sound cannot be filmed yet."
 
 
 def free_scene_path(scene: ScenePlan) -> ScenePath:
@@ -96,11 +65,11 @@ def is_silent(scene: Scene) -> bool:
 
 
 def can_redraw_shop_model(scene: Scene) -> bool:
-    """A shop model redraw uses the shop photo instead of the ad's saved person."""
+    """Free plans store a drawn shot with no saved person as a product shot."""
     return (
-        scene.on_screen == "using"
-        and scene.starts_from == "drawn"
+        scene.starts_from == "drawn"
         and scene.saved_person_in_shot is False
+        and (scene.on_screen == "using" or (scene.on_screen == "product" and bool(scene.purpose)))
     )
 
 

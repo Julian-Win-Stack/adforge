@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from pytest_django import Settings
 
-from agents.scene_forms import BROLL_SOUND
+from agents.scene_prompts import BROLL_SOUND
 from gateway.fake import FakeModel, turn
 from jobs.library import library_of
 from jobs.models import Job, ProducedItem, Scene
@@ -36,11 +36,6 @@ CAST = [
     },
 ]
 NARRATOR = CAST[0] | {"name": "narrator", "voice": "low breathy alto"}
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 def shot(people: list[str], speaker: str | None = None, line: str | None = None) -> dict[str, Any]:

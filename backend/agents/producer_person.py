@@ -25,12 +25,10 @@ from jobs.work import (
     NoPlaceYet,
     NoPresenterYet,
     create_person,
-    drawn_for,
     edit_scene_place,
     keep_cast_portrait,
     latest,
     new_scene_place,
-    person_shown_in,
     remade_portrait_file,
     remake_person,
     show_once,
@@ -254,26 +252,14 @@ class RemakePerson(AdTool):
                 + (portrait_line if look else "")
                 + (
                     "The voice words are kept; no voice sample is made. "
-                    f"Refilm {voice_changes.refilm_scope(job, refilm)} with start_scene_agent, "
+                    f"Refilm {voice_changes.refilm_scope(job, refilm)} with draw_scene_picture "
+                    "and film, "
                     "then assemble the ad. "
                     if voice
                     else ""
                 )
                 + " ".join(_person_stale(job, look))
             )
-            from .scene_tools import forward_change
-
-            for scene in refilm:
-                direction = (
-                    "use the current saved person"
-                    if scene.sound == "music"
-                    else "use the current presenter and voice words"
-                )
-                result += " " + forward_change(
-                    call,
-                    scene,
-                    f"person changed: {direction}; draw a fresh starting picture and film again.",
-                )
             # Description, owner attachments and recovery result commit together,
             # after provider calls have already kept their paid checkpoints.
             voice_changes.checkpoint(call, voice_changed=voice, text=result)
@@ -528,16 +514,15 @@ class SetPlace(AdTool):
             raise Refused("give a new place or an edit, one of the two.")
         if not words[0].strip():
             raise Refused("the words are blank: write the new place or the edit.")
-        drawn = "room" if call.session.one_agent else drawn_for(person_shown_in(scene))
         try:
             made = (
-                new_scene_place(scene, drawn, words[0])
+                new_scene_place(scene, "room", words[0])
                 if self.new_place is not None
-                else [edit_scene_place(scene, drawn, words[0])]
+                else [edit_scene_place(scene, "room", words[0])]
             )
         except NoPlaceYet as missing:
             raise Refused(
-                f"the ad has no {PLACE_NAMES[drawn]} yet to edit: it is drawn with the first "
+                f"the ad has no {PLACE_NAMES['room']} yet to edit: it is drawn with the first "
                 "scene that shows the product. Give a new place instead."
             ) from missing
         except NoPresenterYet as missing:
@@ -548,28 +533,8 @@ class SetPlace(AdTool):
         picture = made[-1]
         show_once(scene.job, made)
         stale_line = stale.after_edit(scene)
-        if call.session.one_agent:
-            return (
-                f"Made and showed scene {scene.number}'s own place (version {picture.version}). "
-                f"Choose reference picture {picture.pk} to use this place in a new draw. "
-                + (stale_line or "")
-            )
-        from .scene_tools import forward_change
-
-        forwarded = forward_change(
-            call,
-            scene,
-            f"place changed: {words[0].strip()} Use its new place; "
-            "draw a fresh starting picture and film again.",
-        )
-        return " ".join(
-            [
-                f"Made scene {scene.number}'s own {PLACE_NAMES[drawn]} (version "
-                f"{picture.version}), for this scene only: the other scenes keep theirs, and "
-                "it was shown to the shop owner in the chat. Its next clip is sent it. "
-                f"Use see with scene {scene.number} and what "
-                '"place" before its clip is made.',
-                stale_line or "Nothing made for the scene is stale.",
-                forwarded,
-            ]
+        return (
+            f"Made and showed scene {scene.number}'s own place (version {picture.version}). "
+            f"Choose reference picture {picture.pk} to use this place in a new draw. "
+            + (stale_line or "")
         )

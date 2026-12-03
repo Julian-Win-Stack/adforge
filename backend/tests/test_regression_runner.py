@@ -34,10 +34,10 @@ from jobs import firecrawl as page_firecrawl
 from jobs import words_page
 from jobs.models import Job, ProducedItem, SceneStep
 from jobs.notices import warnings_for_ad
+from jobs.pace import h3_clip_seconds
 from jobs.work import why_the_checks_havent_passed
 
-from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, plan_for_scenes, shampoo_picked
-from .test_h3_planning import h3_plan
+from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, shampoo_picked
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -47,6 +47,11 @@ pytestmark = [
 
 WORDS = "Try it today"
 WORDS_PAGE = f"<p data-start='0'>{WORDS}</p>"
+DIALOGUE = (
+    "Meet the Stoneware Mug, made for your morning tea and easy evenings at home.",
+    "It holds 350 ml of hot tea, with a hand thrown finish.",
+    "Enjoy the Stoneware Mug with your favourite drink, for $24.00 from Kiln & Co.",
+)
 
 
 def fake_words_browser(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,7 +122,37 @@ def saved_scenario(
 
 
 def eval_plan() -> dict[str, Any]:
-    return plan_for_scenes(h3_plan(), product_colour=None, product_photos=[1])
+    return {
+        "idea": "One mug fits a full morning tea routine.",
+        "cast": [
+            {"name": "Presenter", "looks": "Dark curls", "gender": "woman", "voice": "Warm"},
+            {"name": "Guest", "looks": "Round glasses", "gender": "man", "voice": "Quiet"},
+        ],
+        "music_mood": "Light acoustic music",
+        "product_photos": [1],
+        "scenes": [
+            {
+                "shows": shows,
+                "purpose": purpose,
+                "people": ["Presenter"] if number != 2 else ["Guest"],
+                "speaker": "Presenter",
+                "line": DIALOGUE[number - 1],
+                "text_only": False,
+                "seconds": h3_clip_seconds(len(DIALOGUE[number - 1].split())),
+            }
+            for number, (shows, purpose) in enumerate(
+                (
+                    ("The presenter holds the mug to the lens.", "Introduce the mug's shape."),
+                    ("The guest pours tea into the mug.", "Show the mug in use."),
+                    (
+                        "The presenter drinks tea from the mug.",
+                        "Show its role in a morning routine.",
+                    ),
+                ),
+                start=1,
+            )
+        ],
+    }
 
 
 def read_and_offer_ideas(scenario: Scenario) -> list[Turn]:
@@ -196,7 +231,7 @@ def test_a_saved_link_reaches_a_checked_plan_and_durable_outputs_before_any_pict
     assert (context["link"], context["situation"]) == (scenario.link, scenario.situation)
     plan = read_json(exported / scenario.key / "regression.json")
     assert len(plan["scenes"]) == 3
-    assert plan["scenes"][1]["line"] == h3_plan()["plan"]["scenes"][1]["line"]
+    assert plan["scenes"][1]["line"] == DIALOGUE[1]
     assert not any("clip" in scene or "picture" in scene for scene in plan["scenes"])
 
 

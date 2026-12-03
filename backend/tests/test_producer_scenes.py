@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
-from gateway.fake import FakeModel, turn
 from jobs.models import Job, SceneStep
 
 from .conftest import (
@@ -52,19 +51,6 @@ def step_messages(api: APIClient, session_id: str) -> list[tuple[str, str, str, 
 
 def picture_step(state: str, scene: int = 1) -> dict[str, Any]:
     return {"scene": scene, "kind": "starting_picture", "state": state}
-
-
-def making(fake_model: FakeModel, *scenes: tuple[int, str | None], reply: str = "On it.") -> None:
-    """Script the producer to start the starting picture for each of `scenes`, given as
-    (scene, note), one turn each, then reply."""
-    fake_model.respond(
-        "produce",
-        *(
-            turn(calls=[("make_starting_picture", {"scene": scene, "note": note})])
-            for scene, note in scenes
-        ),
-        turn(says=reply),
-    )
 
 
 # --- What the tool refuses ------------------------------------------------------------------

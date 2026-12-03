@@ -27,7 +27,10 @@ from .test_assembly import clip, generate, music
 from .test_mixed_assembly import _finished_clip, _music_only_plan
 from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 
 @pytest.mark.real_ffmpeg

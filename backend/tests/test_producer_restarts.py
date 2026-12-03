@@ -308,9 +308,7 @@ def test_the_portrait_paid_for_but_not_kept_when_the_worker_stopped_is_reused(
     assert times_paid_for("draw_person") == 1
     item = Job.objects.get().produced.get(kind="portrait")
     assert item.file == paid_for["file"]
-    assert ToolCall.objects.get(tool="create_person").result.endswith(
-        "Their voice will be heard in the clips."
-    )
+    assert "saved library item" in ToolCall.objects.get(tool="create_person").result
 
 
 def test_a_fact_check_batch_is_saved_together_and_replayed_after_a_worker_stops(
@@ -318,13 +316,14 @@ def test_a_fact_check_batch_is_saved_together_and_replayed_after_a_worker_stops(
 ) -> None:
     from .test_h3_planning import h3_plan
     from .test_producer_checks import failing
+    from .test_write_plan import free_plan_from
 
     plan = h3_plan()
     line = plan["plan"]["scenes"][2]["line"]
     problem = "The price is wrong."
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", plan_for_scenes(plan))]),
+        turn(calls=[("write_plan", free_plan_from(plan_for_scenes(plan)))]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
     )

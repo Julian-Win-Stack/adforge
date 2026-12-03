@@ -5,9 +5,10 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import producer, tasks
+from agents import tasks
 from agents.loop import Tool
 from agents.models import ToolCall
+from agents.producer import PRODUCER
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import ClipFailed, Image, StepFinished, ToolUse, TurnRequest
@@ -19,37 +20,6 @@ from .conftest import HeldSteps, picture
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_chat_uses_the_definition_it_was_created_with(
-    api: APIClient, fake_model: FakeModel, settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    legacy_chat = api.post("/api/sessions/", {}, format="json").json()["id"]
-    settings.ONE_AGENT = True
-    new_chat = api.post("/api/sessions/", {}, format="json").json()["id"]
-    assert Session.objects.create().one_agent
-    settings.ONE_AGENT = False
-
-    # Make the two definitions distinguishable at the model boundary while their
-    # production instructions and tools still match.
-    new_definition = replace(
-        producer.PRODUCER, instructions="Make the whole ad.", tools=producer.PRODUCER.tools[:1]
-    )
-    monkeypatch.setattr(producer, "ONE_AGENT_PRODUCER", new_definition, raising=False)
-
-    fake_model.respond(
-        "produce", turn(says="What are you selling?"), turn(says="What is the ad for?")
-    )
-    for chat in (legacy_chat, new_chat):
-        response = api.post(f"/api/sessions/{chat}/messages/", {"text": "Help me make an ad."})
-        assert response.status_code == 201
-
-    legacy_request, new_request = fake_model.turns_taken
-    assert [tool.name for tool in legacy_request.tools] == [
-        tool.name for tool in producer.PRODUCER.tools
-    ]
-    assert new_request.instructions == new_definition.instructions
-    assert [tool.name for tool in new_request.tools] == [tool.name for tool in new_definition.tools]
-
-
 class StartBackgroundWork(Tool):
     """Start the two background steps the test worker holds."""
 
@@ -59,7 +29,7 @@ class StartBackgroundWork(Tool):
         ad = Job.start(call.session)
         for number in (1, 2):
             scene = ad.scenes.create(number=number)
-            step = scene.steps.create(kind=SceneStep.Kind.STARTING_PICTURE, tool_call=call)
+            step = scene.steps.create(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, tool_call=call)
             tasks.run_scene_step.delay(step.pk)
         return "Started two steps."
 
@@ -67,11 +37,9 @@ class StartBackgroundWork(Tool):
 @pytest.fixture
 def background_steps(monkeypatch: pytest.MonkeyPatch, steps: HeldSteps) -> HeldSteps:
     """Keep the real chat, worker settlement and Producer wake. Replace the making work."""
-    for definition, module in [("PRODUCER", tasks), ("ONE_AGENT_PRODUCER", producer)]:
-        current = getattr(module, definition)
-        monkeypatch.setattr(
-            module, definition, replace(current, tools=[*current.tools, StartBackgroundWork])
-        )
+    monkeypatch.setattr(
+        tasks, "PRODUCER", replace(PRODUCER, tools=[*PRODUCER.tools, StartBackgroundWork])
+    )
     return steps
 
 
@@ -79,26 +47,15 @@ def _background_results(request: TurnRequest) -> list[StepFinished]:
     return [each for each in request.handoff.conversation if isinstance(each, StepFinished)]
 
 
-@pytest.mark.parametrize(
-    ("chat_fixture", "first_fails", "wakes_at_once"),
-    [
-        ("one_agent_session_id", False, True),
-        ("session_id", False, False),
-        ("session_id", True, True),
-    ],
-)
+@pytest.mark.parametrize("first_fails", [False, True])
 def test_when_background_work_finishes_the_right_chats_wake(
     api: APIClient,
     fake_model: FakeModel,
     background_steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
-    request: pytest.FixtureRequest,
-    chat_fixture: str,
+    session_id: str,
     first_fails: bool,
-    wakes_at_once: bool,
 ) -> None:
-    chat = request.getfixturevalue(chat_fixture)
-
     def make(step: SceneStep) -> ProducedItem | None:
         if first_fails and step.scene.number == 1:
             raise ClipFailed("Test step stopped.")
@@ -106,7 +63,7 @@ def test_when_background_work_finishes_the_right_chats_wake(
 
     monkeypatch.setitem(
         tasks.STEP_WORK,
-        SceneStep.Kind.STARTING_PICTURE,
+        SceneStep.Kind.DRAW_SCENE_PICTURE,
         tasks.StepWork(
             make=make,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
@@ -116,28 +73,27 @@ def test_when_background_work_finishes_the_right_chats_wake(
     fake_model.respond(
         "produce", turn(calls=[("start_background_work", {})]), turn(says="Making two scenes.")
     )
-    response = api.post(f"/api/sessions/{chat}/messages/", {"text": "Make two scenes."})
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "Make two scenes."})
     assert response.status_code == 201
 
     fake_model.respond("produce", turn())
     background_steps.run_next()
-    assert len(fake_model.turns_taken) == 2 + int(wakes_at_once)
-    if wakes_at_once:
-        [first] = _background_results(fake_model.turns_taken[-1])
-        assert "scene 1" in first.text
-        fake_model.respond("produce", turn())
+    assert len(fake_model.turns_taken) == 3
+    [first] = _background_results(fake_model.turns_taken[-1])
+    assert "scene 1" in first.text
+    fake_model.respond("produce", turn())
 
     background_steps.run_next()
-    assert len(fake_model.turns_taken) == 3 + int(wakes_at_once)
+    assert len(fake_model.turns_taken) == 4
     first, second = _background_results(fake_model.turns_taken[-1])
     assert "scene 1" in first.text
     assert "scene 2" in second.text
-    assert not Session.objects.get(pk=chat).producer_running
+    assert not Session.objects.get(pk=session_id).producer_running
 
 
 def test_steps_that_finish_during_a_turn_arrive_together_on_the_next_turn(
     api: APIClient,
-    one_agent_session_id: str,
+    session_id: str,
     fake_model: FakeModel,
     background_steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
@@ -148,7 +104,7 @@ def test_steps_that_finish_during_a_turn_arrive_together_on_the_next_turn(
 
     monkeypatch.setitem(
         tasks.STEP_WORK,
-        SceneStep.Kind.STARTING_PICTURE,
+        SceneStep.Kind.DRAW_SCENE_PICTURE,
         tasks.StepWork(
             make=lambda _: None,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
@@ -161,21 +117,19 @@ def test_steps_that_finish_during_a_turn_arrive_together_on_the_next_turn(
         meanwhile(finish_both, turn()),
         turn(),
     )
-    response = api.post(
-        f"/api/sessions/{one_agent_session_id}/messages/", {"text": "Make two scenes."}
-    )
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "Make two scenes."})
 
     assert response.status_code == 201
     assert len(fake_model.turns_taken) == 3
     first, second = _background_results(fake_model.turns_taken[-1])
     assert "scene 1" in first.text
     assert "scene 2" in second.text
-    assert not Session.objects.get(pk=one_agent_session_id).producer_running
+    assert not Session.objects.get(pk=session_id).producer_running
 
 
 def test_fresh_results_share_the_picture_budget_and_dropped_pictures_can_be_seen_again(
     api: APIClient,
-    one_agent_session_id: str,
+    session_id: str,
     fake_model: FakeModel,
     background_steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
@@ -188,7 +142,7 @@ def test_fresh_results_share_the_picture_budget_and_dropped_pictures_can_be_seen
 
     monkeypatch.setitem(
         tasks.STEP_WORK,
-        SceneStep.Kind.STARTING_PICTURE,
+        SceneStep.Kind.DRAW_SCENE_PICTURE,
         tasks.StepWork(
             make=lambda _: None,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
@@ -202,7 +156,7 @@ def test_fresh_results_share_the_picture_budget_and_dropped_pictures_can_be_seen
         meanwhile(background_steps.run_held, turn()),
         turn(),
     )
-    url = f"/api/sessions/{one_agent_session_id}/messages/"
+    url = f"/api/sessions/{session_id}/messages/"
     response = api.post(url, {"text": "Make two scenes."})
     assert response.status_code == 201
 

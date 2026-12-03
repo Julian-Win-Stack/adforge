@@ -13,7 +13,7 @@ from jobs.library import LibraryEntry, OwnerPart, library_of
 from jobs.models import Job, ProducedItem, ReferencePhoto, Scene
 
 from .conftest import HeldSteps, ScriptedProducer, paid_for, photo, results_of
-from .part_scene import part_scene_agent, script_part_picture  # noqa: F401
+from .part_scene import draw_part_scene, film_part_scene, part_picture_checks  # noqa: F401
 from .test_producer_broll import (
     DOES_A_JOB,
     checked,  # noqa: F401 (a fixture)
@@ -94,26 +94,16 @@ def lid_item() -> LibraryEntry:
     return item
 
 
-def every_clip(quote: str) -> list[tuple[str, dict[str, Any]]]:
-    return [
-        (
-            "start_scene_agent",
-            {
-                "scene": scene,
-                "instruction": "Show the lid." if scene == 2 else "Film the planned action.",
-                "quotes": [quote],
-            },
-        )
-        for scene in (1, 2, 3)
-    ]
-
-
 def test_owner_parts_film_with_the_ad_and_a_correction_films_the_redrawn_part(
-    producer: ScriptedProducer, fake_model: FakeModel, lid_shown: None
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    lid_shown: None,
 ) -> None:
-    producer.told("Make the clips", every_clip("Make the clips"), "Every scene is being made.")
-    assert all(not result.startswith("Refused") for result in results_of("start_scene_agent"))
-    producer.steps_run()
+    for number in (1, 2, 3):
+        draw_part_scene(fake_model, steps, say, scene=number)
+        film_part_scene(fake_model, steps, say, scene=number)
     assert (clips_of(1), clips_of(2), clips_of(3)) == (1, 1, 1)
     assert paid_for().count("make_part_picture") == 1
 
@@ -128,23 +118,8 @@ def test_owner_parts_film_with_the_ad_and_a_correction_films_the_redrawn_part(
     after = lid_item()
     assert after.number == before.number and after.file != before.file
     assert "say yes" not in results_of("correct_owner_part")[-1]
-    script_part_picture(fake_model, after.number)
-    producer.told(
-        "Use the new lid.",
-        [
-            (
-                "start_scene_agent",
-                {
-                    "scene": 2,
-                    "instruction": "Show the corrected lid.",
-                    "quotes": ["Use the new lid."],
-                },
-            )
-        ],
-        "Making scene 2 with the new lid.",
-    )
-    assert not results_of("start_scene_agent")[-1].startswith("Refused")
-    producer.steps_run()
+    draw_part_scene(fake_model, steps, say, item=after.number)
+    film_part_scene(fake_model, steps, say)
     assert clips_of(2) == 2
     clip = ProducedItem.objects.filter(kind="clip", scene__number=2).latest("pk")
     assert clip.picture is not None and clip.picture.sent is not None

@@ -25,7 +25,7 @@ def whole_ad_reminder(call: ToolCall, job: Job, *, saving_replan: bool = False) 
     """Remind the Producer what the changed ad is for after the owner gives the go."""
     from .tasks import _awaiting_replan_go
 
-    if not call.session.one_agent or not (job.chosen_plan or {}).get("idea"):
+    if not (job.chosen_plan or {}).get("idea"):
         return ""
     if not saving_replan and _awaiting_replan_go(job, call.session):
         return ""
@@ -65,7 +65,7 @@ def _no_clip_being_made(scene: Scene, then: str = "make its starting picture aga
     the scene once the change had un-finished it (#133). `then` says what to do once it's
     ready."""
     if scene.steps.filter(
-        kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.FILM_SCENE, SceneStep.Kind.SCENE_AGENT],
+        kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.FILM_SCENE],
         status=SceneStep.Status.RUNNING,
     ).exists():
         raise Refused(

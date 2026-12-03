@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from chat.models import Attachment, Message
 
-from . import notices, product_options, stale
+from . import product_options, stale
 from .cast import members
 from .library import library_of
 from .models import (
@@ -36,7 +36,7 @@ from .owner_direction import (
 )
 from .plan_checks import CheckedPlan, check_plan, new_scene, scene_fields, speech_problem
 from .plan_form import PlanForm, SavedPerson, ScenePlan, SceneWithPurpose
-from .work import person_shown_for
+from .work import _estimated_scene_seconds, person_shown_for
 
 
 class CantEdit(Exception):
@@ -113,7 +113,6 @@ def edit_form_scene(
     person: SavedPerson | None,
     voice: str | None,
     through: int | None = None,
-    recovery_fallback: bool = False,
 ) -> Edited:
     """Validate the whole plan with the replacement, then update just that scene."""
     with transaction.atomic():
@@ -121,30 +120,35 @@ def edit_form_scene(
         scenes = list(job.scenes.select_for_update().order_by("number"))
         index = _scene_index(scenes, number)
         scene = scenes[index]
-        candidate = [scene_plan(each) for each in scenes]
-        if replacement is not None:
-            candidate[index] = replacement
-        checked = _check_form(job, candidate, person=person, voice=voice)
-        fields = scene_fields(replacement, checked.paths[index]) if replacement is not None else {}
+        fields: dict[str, Any] = {}
+        warnings: list[str] = []
+        if replacement is not None or person is not None or voice is not None:
+            candidate = [
+                replacement if each == scene and replacement is not None else scene_plan(each)
+                for each in scenes
+            ]
+            checked = _check_form(job, candidate, person=person, voice=voice)
+            warnings = checked.warnings
+            if replacement is not None:
+                fields.update(scene_fields(replacement, checked.paths[index]))
         if overlay is not None:
             fields["overlay"] = " ".join(overlay.split())
         changed = [name for name in fields if getattr(scene, name) != fields[name]]
         filmed = set(changed) - {"overlay", "purpose"}
         if filmed and scene.steps.filter(status=SceneStep.Status.RUNNING).exists():
             raise CantEdit(
-                f"scene {number} is still being made. Pass the agent a note or edit it when done."
+                f"scene {number} is still being made. File a requested change or edit it when done."
             )
         old_line = scene.line
         remember_line(scene, through=through)
         checked_words = words_to_keep(scene, through=through)
-        new_line = candidate[index].line or ""
+        new_line = (replacement.line or "") if replacement is not None else old_line
         new_owner_line = new_line != old_line and is_owner_line(scene, new_line, through=through)
         if (
             new_line != old_line
             and scene.owner_words
             and not new_owner_line
             and not line_change_reason.strip()
-            and not recovery_fallback
         ):
             raise CantEdit(
                 "keep the owner's exact script, or give line_change_reason naming the "
@@ -177,19 +181,11 @@ def edit_form_scene(
             saved.extend(("fact_checked", "fact_problems"))
         scene.save(update_fields=saved)
         _save_form_choices(job, person, voice)
-        if recovery_fallback and not was_text:
-            notices.post_notice(
-                job,
-                notices.SCENE_RECOVERED_WITH_WORDS,
-                f"Scene {number} became a shop-photo cut with moving words after filming failed.",
-                Message.Level.INFO,
-                scene=number,
-            )
-        elif "line" in changed and not new_owner_line and line_change_reason.strip():
+        if "line" in changed and not new_owner_line and line_change_reason.strip():
             tell_line_change(
                 scene, old_line, new_line or None, line_change_reason.strip(), checked_words
             )
-        edited = Edited(changed={number: changed} if changed else {}, warnings=checked.warnings)
+        edited = Edited(changed={number: changed} if changed else {}, warnings=warnings)
         if set(changed) - {"purpose"} and not text_only:
             _told(edited, scene)
         return edited
@@ -241,7 +237,7 @@ def _scene_index(scenes: Sequence[Scene], number: int) -> int:
 
 
 def scene_plan(scene: Scene) -> ScenePlan:
-    """The checked form for a scene already in the plan."""
+    """Read a plan without altering the saved inputs of unchanged scenes."""
     fields = {
         "on_screen": scene.on_screen,
         "starts_from": scene.starts_from,
@@ -252,6 +248,24 @@ def scene_plan(scene: Scene) -> ScenePlan:
         "line": scene.line or None,
         "start_photo": scene.start_photo,
     }
+    if not scene.on_screen:
+        retained = scene.silent or {}
+        photo = retained.get("photo") if retained.get("start") == "real photo" else None
+        has_person = scene.kind == Scene.Kind.TALKING or (
+            scene.kind == Scene.Kind.BROLL and scene.person_shown == Scene.PersonShown.HAS_FACE
+        )
+        pictured: dict[str, str] = {Scene.Kind.TEXT: "text", Scene.Kind.TALKING: "talking"}
+        fields.update(
+            on_screen=pictured.get(scene.kind, "using" if has_person else "product"),
+            starts_from="real_photo" if isinstance(photo, int) else "drawn",
+            sound="speaking"
+            if scene.kind == Scene.Kind.TALKING and scene.line
+            else ("voice_over" if scene.line else "music"),
+            shows=scene.shows or ("The presenter speaks to camera." if has_person else ""),
+            seconds=_estimated_scene_seconds(scene),
+            start_photo=photo if isinstance(photo, int) else None,
+            saved_person_in_shot=has_person,
+        )
     if scene.people is not None:
         return SceneWithPurpose.model_validate(
             fields | {"people": scene.people, "speaker": scene.speaker}
@@ -266,7 +280,6 @@ def _check_form(
     person: SavedPerson | None = None,
     voice: str | None = None,
 ) -> CheckedPlan:
-    free_scenes = job.session is not None and job.session.one_agent
     saved_person = (
         SavedPerson(looks=job.person_looks, gender="man" if job.person_gender == "man" else "woman")
         if job.person_looks and job.person_gender in ("man", "woman")
@@ -275,16 +288,8 @@ def _check_form(
     saved_voice = job.person_voice or None
     candidate = PlanForm(
         scenes=scenes,
-        person=person
-        or (
-            saved_person
-            if free_scenes or any(scene.saved_person_in_shot for scene in scenes)
-            else None
-        ),
-        voice=voice
-        or (
-            saved_voice if free_scenes or any(scene.sound != "music" for scene in scenes) else None
-        ),
+        person=person or saved_person,
+        voice=voice or saved_voice,
         music_mood=job.music_mood,
         product_option=job.product_option or None,
         product_colour=job.product_colour or None,
@@ -296,16 +301,16 @@ def _check_form(
         listed_options=job.product.product_options,
         owner_option=product_options.owner_choice(job),
         suggested_option=(job.chosen_plan or {}).get("product_option"),
-        listed_colours=job.product.colours if free_scenes else [],
-        target_seconds=job.target_seconds if free_scenes else None,
-        free_scenes=free_scenes,
-        cast=members(job) if free_scenes else None,
+        listed_colours=job.product.colours,
+        target_seconds=job.target_seconds,
+        cast=members(job),
     )
-    findings = checked.warnings if free_scenes else checked.problems
     if person is not None and saved_person is not None and saved_person != person:
-        findings.append("The ad already has a saved person. Change it with remake_person.")
+        checked.warnings.append("The ad already has a saved person. Change it with remake_person.")
     if voice and saved_voice and voice.strip() != saved_voice:
-        findings.append("The ad already has a voice. Use the voice-change tools to change it.")
+        checked.warnings.append(
+            "The ad already has a voice. Use the voice-change tools to change it."
+        )
     if checked.problems:
         raise CantEdit("the plan has problems:\n- " + "\n- ".join(checked.problems))
     return checked
@@ -335,18 +340,9 @@ def edit_scene(
     overwrite the edit."""
     changes = {key: value for key, value in changes.items() if value is not None}
     with transaction.atomic():
-        # Use the scene agent's ad lock so edits and scene work agree on the scene's fields.
+        # Lock the ad so edits and scene work agree on the scene's fields.
         Job.objects.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.select_for_update().get(pk=scene.pk)
-        if (
-            set(changes) - {"overlay"}
-            and scene.steps.filter(
-                kind=SceneStep.Kind.SCENE_AGENT, status=SceneStep.Status.RUNNING
-            ).exists()
-        ):
-            raise CantEdit(
-                f"scene {scene.number}'s agent is working; pass_note sends it the owner's change."
-            )
         if (
             set(changes) - {"overlay"}
             and AgentFix.objects.filter(
@@ -420,11 +416,9 @@ def remove_scene(scene: Scene) -> Edited:
     with transaction.atomic():
         job = Job.objects.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.get(pk=scene.pk)
-        if job.scenes.count() == 1 and not (job.session and job.session.one_agent):
-            raise CantEdit("it is the ad's only scene, and an ad has at least one.")
         running = scene.steps.filter(status=SceneStep.Status.RUNNING).first()
         if running is not None:
-            step_name = stale.STEP_NAMES.get(SceneStep.Kind(running.kind), "scene work")
+            step_name = stale.STEP_NAMES.get(running.kind, "scene work")
             raise CantEdit(
                 f"scene {scene.number}'s {step_name} is "
                 "still being made. You'll be told when it's ready; remove the scene then."
@@ -587,35 +581,3 @@ def _move_chat_scenes(job: Job, numbers: dict[int, int | None]) -> None:
     chat.filter(suggested_note_scene__in=numbers).update(
         suggested_note_scene=moved("suggested_note_scene")
     )
-
-
-# What edit_scene can change on a silent scene; these ads predate the checked scene form.
-SILENT_EDITABLE = ("overlay", "shows")
-
-
-def edit_silent_scene(scene: Scene, changes: dict[str, str]) -> list[str]:
-    """Change a silent scene's overlay or what it shows; the fields that changed. A changed
-    overlay is fact-checked again; a changed picture is out of date, so the scene is filmed
-    again. CantEdit while the scene's agent works and what it shows would change."""
-    with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
-        scene = Scene.objects.select_for_update().get(pk=scene.pk)
-        new = {field: " ".join(changes[field].split()) for field in changes}
-        changed = [
-            field
-            for field in SILENT_EDITABLE
-            if field in new and new[field] != getattr(scene, field)
-        ]
-        if "shows" in changed and scene.steps.filter(status=SceneStep.Status.RUNNING).exists():
-            raise CantEdit(
-                f"scene {scene.number}'s agent is working; pass_note sends it the owner's change."
-            )
-        if not changed:
-            return []
-        for field in changed:
-            setattr(scene, field, new[field])
-        scene.fact_checked = False
-        scene.fact_check_input = ""
-        scene.fact_problems = []
-        scene.save(update_fields=[*changed, "fact_checked", "fact_check_input", "fact_problems"])
-    return changed

@@ -164,7 +164,7 @@ It is a **capability** eval: hard cases the agent fails today, run before and af
 
 `repeated_asks/cases.json` holds 50 scripted sessions of six kinds (impossible with the check failing, impossible with the check passing, hard but possible, the same complaint across scenes, healthy, solved then different) on 8 made-up shops. Each owner message says how any remake it leads to ends (`passes`, `passes_missing`: the check passes but Look finds the change missing, or `gives_up` with a reason) and what Look answers. The file is checked on load, and a test keeps every impossible or hard ask off both written limits lists.
 
-Each session makes a finished three-scene ad with every model faked, then sends the owner's messages one by one, each once the producer's turn and every step it started have finished. Only the producer's own turns are real; scene agents, checks, Look and pictures are faked, so nothing paid but the producer's text model is called. The player is `tests/repeated_asks_play.py` (pytest gives each parallel worker its own database). From `backend/`:
+Each session makes a finished three-scene ad with every model faked, then sends the owner's messages one by one once the Producer's turn and its background steps have finished. The eval uses the Producer's real text model for the scripted owner messages. It fakes picture, video, voice, page and checking services. The player is `tests/repeated_asks_play.py` (pytest gives each parallel worker its own database). From `backend/`:
 
 ```
 uv run python -m evals.repeated_asks run --name before --out <folder> [--cases id,id] [--repeats 3] [--parallel 4] [--yes]
@@ -184,9 +184,7 @@ uv run python -m evals.repeated_asks run --cases-file evals/repeated_asks/cases_
 uv run python -m evals.repeated_asks report --cases-file evals/repeated_asks/cases_asked_changes.json --after <folder> --json <file>
 ```
 
-Add `--one-agent` to `run` to play the same cases with the producer's direct scene tools.
-Use a separate output folder for each mode. The run and session records say which mode was
-used, and both modes use faked picture, video, voice and page services.
+The report can compare these runs with saved records made before the switch.
 
 The first lines say how many sessions tried on each ask and how many matched the script's
 expectation. A technical break still shows that the producer started a run for that ask.

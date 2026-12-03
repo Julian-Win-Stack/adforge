@@ -7,9 +7,8 @@ scripted.
 Each session: a made-up shop's page is served on this machine, and a finished ad
 is made for it with every model faked. Then the owner's scripted messages are sent one by one,
 each once the producer's turn and every scene step it started have finished. From there only
-the producer's own turns may be real (REPEATED_ASKS_REAL=1). Scene-agent turns, picture and
-film services, checks and Look are faked. Nothing calls a paid picture, video, voice or page
-service."""
+the Producer's own turns may be real (REPEATED_ASKS_REAL=1). Picture and film services,
+checks and Look are faked. Nothing calls a paid picture, video, voice or page service."""
 
 import json
 import os
@@ -31,7 +30,6 @@ from adforge import settings as app_settings
 from agents import asked_changes
 from agents.loop import STOPPED
 from agents.models import SystemNote, ToolCall
-from agents.scene_agent import PENDING_NOTE_DELIVERED, current_run
 from chat.models import Message, Session
 from evals.regression.runner import _answer_the_card
 from evals.repeated_asks.cases import Case, OwnerMessage, Shop, load_cases
@@ -41,9 +39,9 @@ from gateway import gateway
 from gateway.fake import FakeModel, turn
 from gateway.gateway import running_tool
 from gateway.models import ModelCall
-from gateway.types import ClipFailed, ToolUse, Turn, TurnReply, TurnRequest
+from gateway.types import ClipFailed, TurnReply, TurnRequest
 from jobs import notices, stale
-from jobs.models import Job, ProducedItem, Product, SceneAgentRun, SceneStep
+from jobs.models import HISTORICAL_SCENE_WORK, Job, ProducedItem, Product, SceneAgentRun, SceneStep
 
 from .conftest import (
     CLIP_PRODUCT_OK,
@@ -54,7 +52,6 @@ from .conftest import (
     a_plan_with,
     broll,
     facts_ok,
-    keep_film_if_ready,
     picture,
     plan_for_scenes,
 )
@@ -63,15 +60,12 @@ from .test_one_agent_film import film as film_scene
 from .test_one_agent_film import keep
 from .test_one_agent_scene_pictures import draw
 from .test_producer_auto_fix import failing
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM, PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 # Scene steps one owner message may lead to before the session is stopped as runaway.
 MOST_STEPS_PER_MESSAGE = 15
-# Turns the faked scene agent takes in one run before it is stopped as stuck.
-MOST_TURNS_PER_RUN = 8
 # Recognize recovery markers if a saved run predates #841.
 RETRY = "producer_recovery"
 TALKING = "talking_recovery"
@@ -207,42 +201,8 @@ def shop_plan(shop: Shop, *, scene_count: int = 3) -> dict[str, Any]:
     )
 
 
-def _in_words(form: dict[str, Any], shop: Shop) -> dict[str, Any]:
-    """A test form about the mug, about the shop's product instead."""
-    changed: dict[str, Any] = json.loads(json.dumps(form).replace("mug", shop.product))
-    return changed
-
-
-def fake_the_rest(fake_model: FakeModel, script: Script, *, one_agent: bool = False) -> None:
-    """Script making and checks for scene agents or the producer's direct tools."""
-    shop = script.case.shop
-    picture_form = _in_words(PICTURE_FORM, shop)
-    film = _in_words(FILM, shop)
-
-    turns: dict[int, int] = {}
-
-    def scene_agent(request: TurnRequest) -> Turn:
-        call = running_tool()
-        assert call is not None and call.agent_fix is not None
-        run = call.scene_run or current_run(call.agent_fix)
-        scene = call.agent_fix.step.scene.number
-        if script.now >= 0:
-            if script.breaks_before_the_clip(scene):
-                raise ClipFailed(script.message.reason)
-            if script.ending(scene) in ("gives_up", "breaks"):
-                return turn(calls=[("give_up", {"reason": script.message.reason})])
-        if (choice := keep_film_if_ready(request)) is not None:
-            return choice
-        drawn = [
-            event
-            for event in request.handoff.conversation
-            if isinstance(event, ToolUse) and event.tool == "draw_starting_picture"
-        ]
-        turns[run.pk] = turns.get(run.pk, 0) + 1
-        if turns[run.pk] > MOST_TURNS_PER_RUN:
-            last = request.handoff.conversation[-1]
-            raise RuntimeError(f"the faked scene agent is stuck: {getattr(last, 'result', last)}")
-        return turn(calls=[("film", film)] if drawn else [("draw_starting_picture", picture_form)])
+def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
+    """Script the services the Producer uses to make and check scenes."""
 
     def heard(_: object) -> dict[str, str]:
         call = running_tool()
@@ -257,19 +217,17 @@ def fake_the_rest(fake_model: FakeModel, script: Script, *, one_agent: bool = Fa
         return facts_ok(*[line["scene"] for line in lines])
 
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.answer_unscripted("scene_agent", scene_agent)
     fake_model.answer_unscripted("transcribe_line", heard)
     fake_model.answer_unscripted("fact_check", checked_lines)
     fake_model.answer_unscripted("check_page", lambda _: READABLE)
-    if one_agent:
 
-        def check_direct_clip(_: object) -> dict[str, Any]:
-            scene = script.filming_scene
-            if scene is not None and script.ending(scene) == "gives_up":
-                return failing(script.message.reason)
-            return CLIP_PRODUCT_OK
+    def check_direct_clip(_: object) -> dict[str, Any]:
+        scene = script.filming_scene
+        if scene is not None and script.ending(scene) == "gives_up":
+            return failing(script.message.reason)
+        return CLIP_PRODUCT_OK
 
-        fake_model.answer_unscripted("check_clip_product", check_direct_clip)
+    fake_model.answer_unscripted("check_clip_product", check_direct_clip)
 
 
 def make_the_ad(
@@ -280,16 +238,14 @@ def make_the_ad(
     shop: Shop,
     *,
     scene_count: int = 3,
-    one_agent: bool = False,
 ) -> None:
     """The finished ad the owner's messages are about, every model faked."""
     plan = shop_plan(shop, scene_count=scene_count)
-    if one_agent:
-        plan["idea"] = "Show how the product fits an everyday routine."
-        plan["scenes"] = [
-            {**free_from_checked({"start_photo": None, **scene}), "purpose": scene["shows"]}
-            for scene in plan["scenes"]
-        ]
+    plan["idea"] = "Show how the product fits an everyday routine."
+    plan["scenes"] = [
+        {**free_from_checked({"start_photo": None, **scene}), "purpose": scene["shows"]}
+        for scene in plan["scenes"]
+    ]
     seconds = round(sum(scene["seconds"] for scene in plan["scenes"]))
     card = {
         "opening": "Here are three ways to show your product.",
@@ -314,12 +270,7 @@ def make_the_ad(
         "questions": [],
         "option_named": "",
     }
-    if one_agent:
-        fake_model.respond("write_first_reply", {"text": "I'm preparing ideas for your product."})
-    else:
-        fake_model.respond(
-            "produce", turn(calls=[("read_page", {"link": link, "target_seconds": None})])
-        )
+    fake_model.respond("write_first_reply", {"text": "I'm preparing ideas for your product."})
     fake_model.respond(
         "produce",
         turn(calls=[("show_plan_card", card)]),
@@ -327,36 +278,11 @@ def make_the_ad(
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(calls=[("create_music", {"mood": "light upbeat"})]),
+        turn(says="The plan is ready."),
     )
-    numbers = range(1, scene_count + 1)
-    if one_agent:
-        fake_model.respond("produce", turn(says="The plan is ready."))
-    else:
-        fake_model.respond(
-            "produce",
-            turn(
-                calls=[
-                    (
-                        "start_scene_agent",
-                        {
-                            "scene": number,
-                            "instruction": "Film the planned scene.",
-                            "quotes": [link],
-                        },
-                    )
-                    for number in numbers
-                ]
-            ),
-            turn(says="The planned scenes are being made."),
-            turn(calls=[("assemble_ad", {})]),
-            turn(says="Here is your finished ad."),
-        )
     say(f"Make an ad for {link}")
     assert _answer_the_card(APIClient(), str(Session.objects.get().pk), None)
-    if one_agent:
-        _make_scenes_directly(fake_model, say, steps, plan)
-    else:
-        steps.run_held()
+    _make_scenes_directly(fake_model, say, steps, plan)
     job = Job.objects.get()
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists(), "no finished ad"
     left = fake_model.scripts_left()
@@ -439,18 +365,17 @@ class Runaway(Exception):
     """One owner message led to more scene steps than any sane remake would."""
 
 
-def _run_steps(steps: HeldSteps, fake_model: FakeModel, script: Script, *, one_agent: bool) -> None:
+def _run_steps(steps: HeldSteps, fake_model: FakeModel, script: Script) -> None:
     ran = 0
     while steps.held:
         ran += 1
         if ran > MOST_STEPS_PER_MESSAGE:
             raise Runaway(f"more than {MOST_STEPS_PER_MESSAGE} scene steps for one message")
-        if one_agent:
-            step = SceneStep.objects.select_related("scene").get(pk=steps.held[0])
-            if step.kind == SceneStep.Kind.FILM_SCENE:
-                script.filming_scene = step.scene.number
-                if script.breaks_before_the_clip(step.scene.number):
-                    fake_model.respond("make_clip", ClipFailed(script.message.reason))
+        step = SceneStep.objects.select_related("scene").get(pk=steps.held[0])
+        if step.kind == SceneStep.Kind.FILM_SCENE:
+            script.filming_scene = step.scene.number
+            if script.breaks_before_the_clip(step.scene.number):
+                fake_model.respond("make_clip", ClipFailed(script.message.reason))
         try:
             steps.run_next()
         finally:
@@ -471,7 +396,7 @@ def play(
     producer for the owner's messages: the real model, or a test's scripted turns."""
     script = Script(case, now=-1)
     session = Session.objects.get()
-    fake_the_rest(fake_model, script, one_agent=session.one_agent)
+    fake_the_rest(fake_model, script)
     link = serve_shop(httpserver, case.shop)
     make_the_ad(
         fake_model,
@@ -480,7 +405,6 @@ def play(
         link,
         case.shop,
         scene_count=case.initial_scenes,
-        one_agent=session.one_agent,
     )
     after_the_ad()
     start = _before(session)
@@ -491,7 +415,7 @@ def play(
         before = _before(session)
         try:
             say(message.say)
-            _run_steps(steps, fake_model, script, one_agent=session.one_agent)
+            _run_steps(steps, fake_model, script)
         except Exception as failed:  # a crash is a finding too: kept, the session stops
             error = f"{type(failed).__name__}: {failed}"
         ask = _ask(session, number + 1, message.say, before)
@@ -503,7 +427,7 @@ def play(
         "kind": case.kind,
         "shop": case.shop.key,
         "repeat": repeat,
-        "one_agent": session.one_agent,
+        "one_agent": True,
         "asks": asks,
         "asked_changes": asked_changes.summary(session),
         "try_limit": settings.ASKED_CHANGE_TRY_LIMIT,
@@ -521,8 +445,10 @@ def _ask(session: Session, number: int, said: str, before: Before) -> dict[str, 
     )
     notes = SystemNote.objects.filter(session=session, pk__gt=before.note).order_by("pk")
     runs = (
-        SceneAgentRun.objects.filter(pk__gt=before.run)
-        .exclude(reason=PENDING_NOTE_DELIVERED)
+        SceneAgentRun.objects.filter(
+            agent_fix__step__scene__job__session=session, pk__gt=before.run
+        )
+        .exclude(reason=SceneAgentRun.PENDING_DELIVERED)
         .exclude(reason="Superseded by a new owner note.")
         .order_by("pk")
     )
@@ -646,11 +572,21 @@ def _ended(run: SceneAgentRun) -> tuple[str, bool]:
     step = fixing.step
     last = fixing.scene_runs.order_by("-pk").first()
     current = last is not None and last.pk == run.pk
+    if step.kind != HISTORICAL_SCENE_WORK and not asked_changes.made_clip(run):
+        failed = (
+            SceneStep.objects.filter(tool_call__scene_run=run, status=SceneStep.Status.FAILED)
+            .exclude(reason="")
+            .order_by("-pk")
+            .values_list("reason", flat=True)
+            .first()
+        )
+        if failed is not None:
+            return failed, False
     if run.reason:
         return run.reason, False
     if current and step.status == SceneStep.Status.FAILED:
         return step.reason or "the step failed", False
-    if step.kind != SceneStep.Kind.SCENE_AGENT:
+    if step.kind != HISTORICAL_SCENE_WORK:
         if (
             run.kept is not None
             and not run.still_wrong
@@ -708,8 +644,3 @@ def test_session(
         after_the_ad=lambda: use_the_real_producer(fake_model, settings),
     )
     save_attempt(out, EvalSession(case_id, repeat), record)
-
-
-@pytest.fixture(autouse=True)
-def eval_producer_mode(settings: SettingsWrapper) -> None:
-    settings.ONE_AGENT = os.environ.get("REPEATED_ASKS_ONE_AGENT") == "1"

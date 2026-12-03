@@ -3,25 +3,28 @@ measured and kept without filming it again, and the ad opens on its first word."
 
 import json
 from collections.abc import Callable
-from typing import Any
 
 import pytest
 from rest_framework.test import APIClient
 
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel
+from jobs.cast import members
 from jobs.models import Job, ProducedItem
 from jobs.pace import END_CARD_SECONDS
 
-from .conftest import NO_CHOICES, HeldSteps, chat, paid_for, recorded, results_of
+from .conftest import NO_CHOICES, REVIEW_FIRST_AD, ScriptedProducer, chat, paid_for, recorded
 from .test_h3_leading_words import only_scene
 from .test_h3_planning import h3_plan, script_plan
-from .test_h3_scene_words import TALKING_PICTURE
-from .test_producer_broll import calling, run
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_producer_broll import calling
 from .test_producer_broll_line_length import all_facts_ok, with_line
-from .test_scene_film import FILM
-from .test_scene_pictures import picture_checked  # noqa: F401
+from .test_scene_pictures import PICTURE_PASSES
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
 
 # Scene 2's line: 14 words, a 6-second clip at 2.8 words a second.
 LINE = "This handmade mug costs only $10 and keeps your tea warm all morning long."
@@ -39,7 +42,7 @@ def test_the_voice_rules_are_told_to_the_planner_and_never_send_a_plan_back(
 
     say(product_page_url)
 
-    assert Job.objects.get().person_voice == voice
+    assert members(Job.objects.get())[0].voice == voice
 
 
 def test_the_planner_is_told_to_describe_a_warm_chatty_voice_without_ad_pace(
@@ -52,7 +55,7 @@ def test_the_planner_is_told_to_describe_a_warm_chatty_voice_without_ad_pace(
 
     say(product_page_url)
 
-    assert Job.objects.get().person_voice == voice
+    assert members(Job.objects.get())[0].voice == voice
 
 
 @pytest.fixture
@@ -62,41 +65,40 @@ def talking_scene_2(fake_model: FakeModel, product_page_url: str, say: Callable[
     script_plan(fake_model, product_page_url, plan)
     say(product_page_url)
     fake_model.respond("fact_check", all_facts_ok(plan))
-    calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
-    return Job.objects.get()
-
-
-def film_scene_2(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> None:
-    fake_model.respond("transcribe_line", {"text": LINE})
-    fake_model.respond(
-        "scene_agent",
-        turn(calls=[("draw_starting_picture", TALKING_PICTURE)]),
-        turn(calls=[("film", FILM)]),
-    )
     calling(
         fake_model,
         say,
-        ("start_scene_agent", {"scene": 2, "instruction": "Show the mug.", "quotes": ["Go on"]}),
+        ("create_person", {"name": "presenter"}),
+        ("run_planning_checks", NO_CHOICES),
     )
-    run(fake_model, steps)
+    return Job.objects.get()
+
+
+def film_scene_2(fake_model: FakeModel, producer: ScriptedProducer) -> None:
+    action = "The presenter warms her hands around the mug while speaking to the camera."
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("transcribe_line", {"text": LINE})
+    producer.told("Draw the second scene.", draw(2, description=action), "Drawing it.")
+    producer.steps_run()
+    producer.told("Film the second scene.", film(2, description=action), "Filming it.")
+    producer.steps_run()
+    assert "It passes." in recent_results(fake_model)[-1].text
+    producer.told("Keep the second scene.", keep(2), "The clip is kept.")
 
 
 def test_a_slow_clip_has_its_pace_recorded_and_is_kept_without_filming_again(
     fake_model: FakeModel,
     talking_scene_2: Job,
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
+    producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
 ) -> None:
     # Slower than the 2.8 words a second it was planned at.
     fake_model.words_per_second = 2.0
 
-    film_scene_2(fake_model, steps, say)
+    film_scene_2(fake_model, producer)
 
     assert paid_for().count("make_broll_clip") == 1
-    assert "It passes." in results_of("film")[0]
     clip = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP)
     # Kept beside the clip's verdicts, after the clip judge replaced its ruling.
     assert clip.ruling is not None
@@ -117,22 +119,20 @@ def test_a_slow_clip_has_its_pace_recorded_and_is_kept_without_filming_again(
 def test_the_ad_opens_on_its_first_word_not_on_the_silence_before_it(
     fake_model: FakeModel,
     talking_scene_2: Job,
-    picture_checked: None,  # noqa: F811
-    steps: HeldSteps,
-    say: Callable[..., None],
-    settings: Any,
+    producer: ScriptedProducer,
 ) -> None:
     # H3 left 1.2 seconds of silence before her first word, as Bondi's 1.66 seconds did.
     fake_model.words_per_second = 2.8
     fake_model.pause_seconds = 1.2
 
-    film_scene_2(fake_model, steps, say)
+    film_scene_2(fake_model, producer)
     only_scene(talking_scene_2, 2)
-    calling(
-        fake_model,
-        say,
+    producer.told(
+        "Assemble the single shot.",
         ("create_music", {"mood": "warm and calm"}),
         ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+        "Here's the ad.",
     )
 
     clip = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP)

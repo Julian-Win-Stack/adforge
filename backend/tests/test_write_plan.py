@@ -1,19 +1,22 @@
-"""Write a checked plan through the Producer's normal chat tools, with models faked."""
+"""Write a free-scene plan through the Producer's normal chat tools, with models faked."""
 
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
+from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import loop
 from agents.models import ToolCall
-from agents.plan_tools import WritePlan
+from agents.plan_tools import OneAgentWritePlan
 from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from jobs.checks import FACT_CHECK_INSTRUCTIONS, PLAN_FORM_FACT_RULES
 from jobs.models import Job, Scene
+from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
     FACTS_OK,
@@ -21,12 +24,12 @@ from .conftest import (
     NO_CHOICES,
     READABLE,
     ScriptedProducer,
-    chat,
     facts_ok,
     handoffs,
     paid_for,
     results_of,
 )
+from .test_one_agent_scene_pictures import draw
 from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 from .test_producer_checks import failing
@@ -84,6 +87,45 @@ def plan(**changes: Any) -> dict[str, Any]:
     }
 
 
+def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
+    """Give old fixture shots their equivalent free-scene choices."""
+    if "on_screen" not in scene:
+        return dict(scene)
+    text_only = scene["on_screen"] == "text"
+    line = scene.get("line")
+    choices = {
+        "shows": scene["shows"],
+        "purpose": scene.get("purpose", "Show this moment in the product's story."),
+        "seconds": scene.get("seconds"),
+        "start_photo": scene.get("start_photo"),
+        "text_only": text_only,
+        "people": [EARLIER_PRESENTER] if scene.get("saved_person_in_shot") else [],
+        "speaker": EARLIER_PRESENTER if line and not text_only else None,
+        "line": line,
+    }
+    if "same_as" in scene:
+        choices["same_as"] = scene["same_as"]
+    return choices
+
+
+def free_plan_from(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Submit reused fixtures as producer tool arguments with free scenes and a named cast."""
+    supplied = dict(arguments)
+    person = supplied.pop("person", None)
+    voice = supplied.pop("voice", None)
+    if person or voice:
+        supplied.setdefault(
+            "cast",
+            [
+                {"name": EARLIER_PRESENTER, "gender": "woman", "looks": "", "voice": voice or ""}
+                | (person or {})
+            ],
+        )
+    supplied["scenes"] = [free_scene_from(scene) for scene in supplied["scenes"]]
+    supplied.setdefault("idea", "Show how the product fits into the shop owner's customer's day.")
+    return supplied
+
+
 def write_through_chat(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -96,7 +138,7 @@ def write_through_chat(
     producer.told(
         f"Plan an ad for {link}",
         ("read_page", {"link": link, "target_seconds": target_seconds}),
-        ("write_plan", arguments),
+        ("write_plan", free_plan_from(arguments)),
         "Here is the plan.",
     )
 
@@ -106,13 +148,14 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, plan())
 
-    assert results_of("write_plan") == ["Saved 3 scenes with a total scene length of 14.5 seconds."]
+    assert results_of("write_plan")[-1].startswith(
+        "Saved 3 scenes with a total scene length of 14.5 seconds."
+    )
     assert "plan_ad" not in paid_for()
     job = Job.objects.get()
     assert job.status == Job.Status.PLANNED
-    assert job.person_looks == "Dark curls and glasses"
-    assert job.person_gender == Job.PersonGender.WOMAN
-    assert job.person_voice == "Warm, quiet and unhurried"
+    assert job.cast == free_plan_from(plan())["cast"]
+    assert job.idea == free_plan_from(plan())["idea"]
     assert job.music_mood == "Soft acoustic guitar"
     assert job.product_option == "350 ml"
     assert job.product_colour == "green"
@@ -130,10 +173,12 @@ def test_the_producer_saves_a_mixed_plan_without_a_separate_planner(
     ] == [
         ("talking", "drawn", "speaking", 6),
         ("product", "drawn", "voice_over", 5),
-        ("using", "real_photo", "music", 3.5),
+        ("product", "real_photo", "music", 3.5),
     ]
     assert [scene.shows for scene in scenes] == [each["shows"] for each in MIXED_SCENES]
-    assert [scene.saved_person_in_shot for scene in scenes] == [True, False, False]
+    assert [scene.people for scene in scenes] == [["presenter"], [], []]
+    assert [scene.speaker for scene in scenes] == ["presenter", "presenter", ""]
+    assert all(scene.purpose for scene in scenes)
     assert [scene.line for scene in scenes] == [
         MIXED_SCENES[0]["line"],
         MIXED_SCENES[1]["line"],
@@ -161,7 +206,7 @@ def test_a_valid_mixed_plan_over_target_is_saved_with_its_duration_finding(
     (checked,) = results_of("run_planning_checks")
     assert "6.5 seconds over the 11-second target" in checked
     assert "on screen: product" in checked and "sound: voice over" in checked
-    assert "on screen: using" in checked and "sound: music" in checked
+    assert "sound: music" in checked
     assert not {"shorten_script", "shorten_line", "lengthen_line"} & {
         request.purpose for request in fake_model.asked
     }
@@ -180,35 +225,40 @@ def test_a_short_spoken_line_does_not_block_music_or_a_silent_shot(
         request,
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {}),
-        ("start_scene_agent", {"scene": 3, "instruction": "Make the shot.", "quotes": [request]}),
+        draw(3),
         "The silent shot is on its way.",
     )
 
     assert "4 seconds of speech" in results_of("run_planning_checks")[-1]
     assert results_of("create_music")[-1].startswith("Made the music")
-    assert results_of("start_scene_agent")[-1].startswith("Started scene 3")
+    assert results_of("draw_scene_picture")[-1].startswith("Started scene 3")
 
 
 def test_a_short_spoken_line_can_be_planned_and_filmed(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
 ) -> None:
-    from .scene_script import script_scene_agents
+    from .test_one_agent_film import film, keep
 
+    settings.QUALITY_CHECKS = False
     short = "For you."
     scene = {**MIXED_SCENES[0], "line": short, "seconds": 5}
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[scene]))
     assert results_of("write_plan")[-1].startswith("Saved 1 scene")
     fake_model.respond("fact_check", facts_ok(1))
-    script_scene_agents(fake_model)
+    fake_model.respond("transcribe_line", {"text": short})
+    fake_model.answer_unscripted("produce", lambda _: turn())
 
     producer.told(
         "Go ahead and film.",
         ("run_planning_checks", NO_CHOICES),
-        ("create_person", {}),
-        ("start_scene_agent", {"scene": 1, "instruction": "Make it.", "quotes": ["Go ahead"]}),
-        "The shot is on its way.",
+        ("create_person", {"name": EARLIER_PRESENTER}),
+        draw(),
+        "The picture is underway.",
     )
-    producer.steps_run("The scene is filmed.")
+    producer.steps.run_next()
+    producer.told("Film the shot.", film(), "The clip is underway.")
+    producer.steps.run_next()
+    producer.told("Keep it.", keep(1), "I kept it.")
 
     assert "4 seconds of speech" in results_of("run_planning_checks")[-1]
     assert Scene.objects.get(number=1).line == short
@@ -232,7 +282,7 @@ def test_a_changed_silent_shot_on_a_mixed_plan_is_reviewed_again(
             "edit_scene",
             {
                 "scene": 3,
-                "scene_plan": {**MIXED_SCENES[2], "shows": shows},
+                "scene_plan": free_scene_from(MIXED_SCENES[2]) | {"shows": shows},
                 "overlay": "Hand-thrown",
             },
         ),
@@ -254,7 +304,7 @@ def test_the_producer_gets_all_plan_problems_without_saving_any_of_the_plan(
 ) -> None:
     scene = {
         **MIXED_SCENES[2],
-        "seconds": None,
+        "seconds": 0,
         "saved_person_in_shot": True,
         "start_photo": 90,
     }
@@ -265,12 +315,11 @@ def test_the_producer_gets_all_plan_problems_without_saving_any_of_the_plan(
         plan(scenes=[scene], person=None, voice=None),
     )
 
-    assert results_of("write_plan") == [
-        "Refused: the plan has problems:\n"
-        "- Scene 1: Give the scene a length in seconds.\n"
-        "- Scene 1: This shot shows the saved person, but the plan has no saved person.\n"
-        "- Scene 1: The library has no picture 90. Nothing was done."
-    ]
+    [refusal] = results_of("write_plan")
+    assert refusal.startswith("Refused:")
+    assert "Choose a cut above zero and at most 15 seconds" in refusal
+    assert "The library has no picture 90." in refusal
+    assert 'No cast member named "presenter"' in refusal
     job = Job.objects.get()
     assert job.status == Job.Status.PAGE_READ
     assert not job.scenes.exists()
@@ -284,7 +333,6 @@ def test_the_producer_gets_speech_timing_and_library_problems_in_one_plan_reply(
 ) -> None:
     talking = MIXED_SCENES[0]
     too_long = {**MIXED_SCENES[1], "line": " ".join(["word"] * 40)}
-    too_short = {**talking, "line": "Here it is."}
     too_fast = {
         **talking,
         "seconds": 2,
@@ -295,22 +343,19 @@ def test_the_producer_gets_speech_timing_and_library_problems_in_one_plan_reply(
         producer,
         fake_model,
         product_page_url,
-        plan(scenes=[too_long, too_short, too_fast, wrong_picture]),
+        plan(scenes=[too_long, too_fast, wrong_picture]),
         target_seconds=10,
     )
 
     (result,) = results_of("write_plan")
     assert "Scene 1: The line takes more than 14 seconds to say." in result
-    assert "Scene 2: This line makes a 5-second clip" in result
-    assert "Scene 3: The spoken line cannot fit in 2 seconds" in result
-    assert "Scene 4: The library has no picture 90." in result
-    assert "The scenes and end card total 19.5 seconds" in result
-    assert "10-second target" in result
+    assert "Scene 3: The library has no picture 90." in result
+    assert "Shorten the line or split the scene" in result
     assert Job.objects.get().status == Job.Status.PAGE_READ
     assert not Scene.objects.exists()
 
 
-def test_an_unusable_product_picture_gets_one_typed_notice_while_the_plan_is_refused(
+def test_a_plan_without_a_usable_product_photo_reports_advice(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
     fake_model.answer_unscripted(
@@ -328,20 +373,20 @@ def test_an_unusable_product_picture_gets_one_typed_notice_while_the_plan_is_ref
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("write_plan", arguments),
-        ("write_plan", arguments),
+        ("write_plan", free_plan_from(arguments)),
+        ("write_plan", free_plan_from(arguments)),
         "Please send a clear photo.",
     )
 
-    notice = "I need a clear photo of your product. Attach one so I can make the ad."
-    assert chat(api, producer.session_id).count(("notice", notice)) == 1
-    warnings = api.get(f"/api/sessions/{producer.session_id}/warnings/").json()
-    assert [warning["kind"] for warning in warnings if warning["text"] == notice] == [
-        "no_product_photo"
-    ]
-    assert len(results_of("write_plan")) == 2
-    assert all("no usable shop photo" in result for result in results_of("write_plan"))
-    assert not Scene.objects.exists()
+    result = results_of("write_plan")[-1]
+    assert result.startswith("Saved 3 scenes")
+    assert "The library has no usable shop photo of this product" in result
+    assert "These findings are advice" in result
+    assert not any(
+        notice["kind"] == "no_product_photo"
+        for notice in api.get(f"/api/sessions/{producer.session_id}/warnings/").json()
+    )
+    assert Scene.objects.count() == 3
 
 
 def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
@@ -355,9 +400,11 @@ def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
         plan(scenes=[scene], person=None, voice=None),
     )
 
-    assert results_of("write_plan") == ["Saved 1 scene with a total scene length of 3.5 seconds."]
+    assert results_of("write_plan")[-1].startswith(
+        "Saved 1 scene with a total scene length of 3.5 seconds."
+    )
     job = Job.objects.get()
-    assert (job.person_looks, job.person_gender, job.person_voice) == ("", "", "")
+    assert job.cast == []
     assert job.scenes.get().kind == Scene.Kind.SILENT
 
 
@@ -377,7 +424,7 @@ def test_spoken_facts_from_the_new_plan_get_the_plan_fact_rules(
 
 
 @pytest.mark.parametrize(("pick", "kept", "usable"), [(0, "Jade", [1, 3]), (2, "all", [1, 2, 3])])
-def test_an_unknown_option_reports_the_typo_and_every_photo_problem(
+def test_an_unknown_option_cannot_override_the_owners_choice(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     labelled_page: str,  # noqa: F811 (the fixture)
@@ -403,7 +450,7 @@ def test_an_unknown_option_reports_the_typo_and_every_photo_problem(
     )
     fake_model.respond(
         "produce",
-        turn(calls=[("write_plan", {**bad, "why": "Plan from the card."})]),
+        turn(calls=[("write_plan", {**free_plan_from(bad), "why": "Plan from the card."})]),
         turn(says="I'll correct the plan."),
     )
 
@@ -413,8 +460,7 @@ def test_an_unknown_option_reports_the_typo_and_every_photo_problem(
     assert answered.status_code == 201, answered.json()
 
     (refusal,) = results_of("write_plan")
-    assert 'The page does not sell an option called "Jdae".' in refusal
-    assert refusal.count("A drawn shot does not start from a shop photo.") == 2
+    assert "Use their choice or leave the option empty to keep it." in refusal
     assert ('Library picture 2 does not show the chosen option, "Jade".' in refusal) == (pick == 0)
     assert "The library has no picture 90." in refusal
     assert not Job.objects.get().scenes.exists()
@@ -423,12 +469,14 @@ def test_an_unknown_option_reports_the_typo_and_every_photo_problem(
         "Go with my choice from the card.",
         (
             "write_plan",
-            plan(
-                scenes=[{**drawn, "start_photo": None}],
-                person=None,
-                voice=None,
-                product_option=None,
-                product_photos=usable,
+            free_plan_from(
+                plan(
+                    scenes=[{**drawn, "start_photo": None}],
+                    person=None,
+                    voice=None,
+                    product_option=None,
+                    product_photos=usable,
+                )
             ),
         ),
         "The plan is saved.",
@@ -454,11 +502,11 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
         agent="producer",
         tool="write_plan",
         call_id="write_plan_when_the_worker_stopped",
-        arguments=plan(),
+        arguments=free_plan_from(plan()),
         why="Get the plan ready.",
     )
     # The worker stopped after the plan committed, before the loop finished the checkpoint.
-    saved = WritePlan.model_validate(checkpoint.arguments).run(checkpoint)
+    saved = OneAgentWritePlan.model_validate(checkpoint.arguments).run(checkpoint)
     assert not checkpoint.finished
     scenes_before = list(Job.objects.get().scenes.values_list("pk", flat=True))
 
@@ -467,15 +515,17 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
 
     checkpoint.refresh_from_db()
     assert checkpoint.finished and checkpoint.answer == "made"
-    assert checkpoint.result == saved
+    assert checkpoint.result.startswith(saved)
     producer.told(
         "Save another plan with the same scenes.",
         (
             "write_plan",
-            plan(
-                scenes=[
-                    {**scene, "same_as": number} for number, scene in enumerate(MIXED_SCENES, 1)
-                ]
+            free_plan_from(
+                plan(
+                    scenes=[
+                        {**scene, "same_as": number} for number, scene in enumerate(MIXED_SCENES, 1)
+                    ]
+                )
             ),
         ),
         "The plan still keeps those scenes.",

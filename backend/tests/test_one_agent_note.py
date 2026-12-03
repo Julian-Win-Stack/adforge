@@ -4,7 +4,6 @@ from typing import Any
 
 import pytest
 from django.utils import timezone
-from pytest_django import Settings
 
 from agents import one_agent_note, playbooks, snapshot
 from agents.models import ToolCall
@@ -16,11 +15,6 @@ from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, Scene
 from .conftest import ScriptedProducer, handoffs
 from .test_plan_idea_and_purpose import IDEA, PURPOSES, a_plan
 from .test_write_plan import write_through_chat
-
-
-@pytest.fixture(autouse=True)
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 @pytest.mark.django_db(transaction=True)
@@ -42,7 +36,7 @@ def test_the_next_producer_turn_gets_the_saved_idea_and_scenes_once(
 
 @pytest.fixture
 def ad() -> Job:
-    session = Session.objects.create(one_agent=True)
+    session = Session.objects.create()
     job = Job.start(session)
     job.product.product_name = "Travel mug"
     job.product.page_html_key = "product.html"
@@ -117,7 +111,7 @@ def test_planning_note_reports_only_saved_product_facts(ad: Job) -> None:
     assert "No scenes saved." in note
     assert "NOW: planning" in note
     assert all(word in note for word in playbooks.reminders("planning"))
-    assert playbooks.read("planning", one_agent=True) not in note
+    assert playbooks.read("planning") not in note
 
 
 @pytest.mark.django_db
@@ -155,7 +149,7 @@ def test_unmade_scene_names_its_step(
     assert "Not made." in note
     assert f"NOW: {step}" in note
     assert all(word in note for word in playbooks.reminders(book))
-    assert playbooks.read(book, one_agent=True) not in note
+    assert playbooks.read(book) not in note
 
 
 @pytest.mark.django_db
@@ -331,7 +325,7 @@ def test_ready_scene_leads_to_editing_until_its_join_is_shown(ad: Job) -> None:
     assert "Music: ready. Words on screen: not written. Joined ad: none." in editing
     assert "NOW: editing" in editing
     assert all(word in editing for word in playbooks.reminders("edit"))
-    assert playbooks.read("edit", one_agent=True) not in editing
+    assert playbooks.read("edit") not in editing
 
     finished = _media(
         ad,

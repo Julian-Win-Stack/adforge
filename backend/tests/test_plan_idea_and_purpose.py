@@ -4,9 +4,7 @@ from typing import Any
 
 import pytest
 from django.utils import timezone
-from pytest_django import Settings
 
-from agents.scene_agent import NO_USABLE_CLIP
 from gateway.fake import FakeModel
 from jobs.models import Job, SceneStep
 
@@ -16,7 +14,7 @@ from .test_write_plan import MIXED_SCENES, plan, write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("one_agent", "producer_starts_page_read"),
+    pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
 IDEA = "  A quiet household moment turns into an invitation to slow down.  "
@@ -26,11 +24,6 @@ PURPOSES = (
     "Show what the product feels like to hold.",
 )
 FREE_SCENES = [free_from_checked(scene) for scene in MIXED_SCENES]
-
-
-@pytest.fixture
-def one_agent(settings: Settings) -> None:
-    settings.ONE_AGENT = True
 
 
 def a_plan() -> dict[str, Any]:
@@ -122,11 +115,11 @@ def test_the_purpose_can_change_after_the_recorded_filming_failures(
     scene = job.scenes.get(number=1)
     for _ in range(3):
         scene.steps.create(
-            kind=SceneStep.Kind.SCENE_AGENT,
+            kind="scene_agent",
             tool_call=job.tool_calls.get(tool="write_plan"),
             status=SceneStep.Status.FINISHED,
             finished_at=timezone.now(),
-            result=NO_USABLE_CLIP,
+            result="The scene has no usable clip and stays in the plan.",
         )
     purpose = "Make the opening feel like the viewer's own routine."
 

@@ -53,10 +53,10 @@ def _picture_cost(*, shared: bool = True) -> Decimal:
     image = catalog.picture_cost_usd(
         catalog.MODEL_FOR_PURPOSE["draw_scene_picture"], 4_000, 3_000, 2_000
     )
-    # Portrait, shared person/room, three scene pictures and one ordinary redraw.
+    # Three scene pictures, one ordinary redraw and up to three cast portraits.
     return (
         (7 if shared else 4) * image
-        + 6 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["scene_agent"], 10_000, 1_000)
+        + 6 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["produce"], 10_000, 1_000)
         + 3 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["check_scene_picture"], 10_000, 1_500)
     )
 
@@ -64,10 +64,10 @@ def _picture_cost(*, shared: bool = True) -> Decimal:
 def _clip_cost(*, music: bool = True) -> Decimal:
     from gateway import catalog
 
-    # Three clips plus normal retries, and the scene/producer turns/checks they need.
+    # Three clips plus normal retries, and the Producer turns and checks they need.
     return (
         catalog.video_cost_usd(catalog.MODEL_FOR_PURPOSE["make_broll_clip"], 55)
-        + 15 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["scene_agent"], 50_000, 3_500)
+        + 15 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["produce"], 50_000, 3_500)
         # The Producer also writes the words page before joining the ad.
         + 5 * catalog.cost_usd(catalog.MODEL_FOR_PURPOSE["produce"], 40_000, 2_000)
         + sum(

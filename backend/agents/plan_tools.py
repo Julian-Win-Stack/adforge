@@ -1,18 +1,15 @@
 """The Producer's tool for saving a checked plan."""
 
 from collections.abc import Sequence
-from datetime import datetime
 from typing import Any
 
 from django.db import transaction
 from pydantic import Field, field_validator, model_validator
 
-from chat.models import Message
 from jobs import cast as ad_cast
-from jobs import colours, notices, plan_edits, product_options, work
+from jobs import colours, plan_edits, product_options, work
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
-from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, advice, check_plan, new_scene
 from jobs.plan_form import (
@@ -88,7 +85,7 @@ class _PlanTarget(AdTool):
         return seconds
 
 
-class WritePlan(_PlanTarget, PlanForm):
+class _SavedPlan(_PlanTarget, PlanForm):
     """Save a new plan or replan the whole ad. Identify unchanged scenes with same_as to
     keep their clips and versions. If any part cannot be made, get the problems together.
     Saving a plan does not make anything."""
@@ -96,19 +93,11 @@ class WritePlan(_PlanTarget, PlanForm):
     name = "write_plan"
     scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
 
-    def run(self, call: ToolCall) -> str:
-        return self.save_plan(call)
-
-    def save_plan(
-        self, call: ToolCall, *, idea: str | None = None, cast: list[CastMember] | None = None
-    ) -> str:
-        free_scenes = idea is not None
+    def save_plan(self, call: ToolCall, *, idea: str, cast: list[CastMember]) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
             job, call.created_at
         )
-        if needs_watch and not free_scenes:
-            raise Refused(page_video_watch.READ_THE_WATCH)
         with transaction.atomic():
             job = Job.objects.select_for_update().get(pk=job.pk)
             old = {scene.number: scene for scene in job.scenes.all()}
@@ -132,7 +121,6 @@ class WritePlan(_PlanTarget, PlanForm):
                 suggested_option=(job.chosen_plan or {}).get("product_option"),
                 listed_colours=job.product.colours,
                 target_seconds=target,
-                free_scenes=free_scenes,
                 cast=cast,
             )
             if cast is not None:
@@ -157,12 +145,10 @@ class WritePlan(_PlanTarget, PlanForm):
             kept = self._scenes_to_keep(
                 job, old, checked, {item.number: item for item in library}, cast=cast
             )
-            if free_scenes and needs_watch:
+            if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
             if not checked.problems:
                 return self._save(call, job, checked, old, kept, target, idea=idea, cast=cast)
-        if checked.needs_product_photo and not free_scenes:
-            _ask_for_product_photo(call, job)
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
         if checked.length_finding:
             report += "\n" + checked.length_finding
@@ -431,7 +417,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
         return value
 
     def run(self, call: ToolCall) -> str:
-        normalized = WritePlan.model_validate(
+        normalized = _SavedPlan.model_validate(
             self.model_dump(exclude={"idea", "scenes", "cast"})
             | {"scenes": [scene.for_storage() for scene in self.scenes]}
         )
@@ -486,26 +472,3 @@ def _replan_result(kept: dict[int, Scene], new_numbers: list[int], removed: list
         noun = "scene" if len(removed) == 1 else "scenes"
         lines.append(f"Took earlier {noun} {numbers} out of the plan.")
     return "\n".join(lines)
-
-
-def _ask_for_product_photo(call: ToolCall, job: Job) -> None:
-    """Keep one request for a usable photo per owner turn, including the page read's notice."""
-    owner = call.session.messages.filter(role=Message.Role.USER)
-    if call.read_up_to is not None:
-        owner = owner.filter(seq__lte=call.read_up_to)
-    spoke = owner.order_by("-seq").first()
-    since = spoke.created_at if spoke is not None else call.session.created_at
-    with transaction.atomic():
-        locked = Job.objects.select_for_update().get(pk=job.pk)
-        if any(
-            warning.get("kind") == notices.NO_PRODUCT_PHOTO.name
-            and datetime.fromisoformat(warning["at"]) >= since
-            for warning in warnings_for_ad(locked)
-        ):
-            return
-        notices.post_notice(
-            locked,
-            notices.NO_PRODUCT_PHOTO,
-            "I need a clear photo of your product. Attach one so I can make the ad.",
-            Message.Level.PROBLEM,
-        )

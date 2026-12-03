@@ -6,7 +6,7 @@ from typing import Literal
 
 import httpx
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 
 from evals.regression.budget import SpendLedger
 from evals.regression.database import url_for_database
@@ -14,18 +14,16 @@ from evals.regression.runner import run, run_scenario
 from evals.regression.scenarios import Scenario
 from evals.regression.store import Store, read_json
 from gateway.fake import FakeModel, turn
-from gateway.types import ToolUse, Turn, TurnRequest
+from gateway.gateway import running_tool
 
-from .conftest import READABLE, facts_ok, keep_film_if_ready
+from .conftest import CLIP_PRODUCT_OK, READABLE, facts_ok
 from .test_clip_judge import product
-from .test_regression_full_runner import finishing, script_render
+from .test_regression_full_runner import deliver, draws, films, keeps, script_render, script_scenes
 from .test_regression_runner import (
     CARD,
     eval_plan,
     saved_scenario,  # noqa: F401
 )
-from .test_scene_film import FILM
-from .test_scene_pictures import PICTURE_FORM
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -114,24 +112,18 @@ def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(
     )
 
 
-def repair_turn(request: TurnRequest) -> Turn:
-    if (choice := keep_film_if_ready(request, retry_failure=True)) is not None:
-        return choice
-    calls = [event for event in request.handoff.conversation if isinstance(event, ToolUse)]
-    if calls and calls[-1].tool == "film":
-        assert calls[-1].result.startswith("Try "), calls[-1].result
-    last_draw = max(
-        (number for number, call in enumerate(calls) if call.tool == "draw_starting_picture"),
-        default=-1,
-    )
-    last_film = max(
-        (number for number, call in enumerate(calls) if call.tool == "film"), default=-1
-    )
-    return turn(
-        calls=[("draw_starting_picture", PICTURE_FORM)]
-        if last_draw < 0 or last_film > last_draw
-        else [("film", FILM)]
-    )
+def check_scene_one_clip(fake_model: FakeModel, finding: str | None) -> None:
+    def judge(_: object) -> dict[str, object]:
+        nonlocal finding
+        call = running_tool()
+        assert call is not None
+        if finding is not None and call.arguments.get("scene") == 1:
+            result = product("fail", finding)
+            finding = None
+            return result
+        return CLIP_PRODUCT_OK
+
+    fake_model.answer_unscripted("check_clip_product", judge)
 
 
 @pytest.mark.parametrize("new_failure", [False, True])
@@ -144,9 +136,8 @@ def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_ch
     from jobs.models import Job, ProducedItem
 
     store, scenario = saved_scenario
-    script_render(fake_model, scenario, full=True)
-    fake_model.answer_unscripted("scene_agent", repair_turn)
-    fake_model.respond("check_clip_product", product("fail", "The rim changes shape."))
+    script_render(fake_model, scenario, full=True, retry_clip=True)
+    check_scene_one_clip(fake_model, "The rim changes shape.")
     baseline = run_scenario(
         store,
         "baseline",
@@ -157,7 +148,6 @@ def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_ch
         to="full",
     )
     assert baseline.status == "done", baseline.reason
-    assert baseline.job_id is not None
     assert baseline.job_id is not None
     job = Job.objects.get(pk=baseline.job_id)
     kept = read_json(store.scenario_dir("baseline", scenario.key) / "kept-pictures.json")
@@ -176,9 +166,16 @@ def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_ch
 
     monkeypatch.setattr(httpx, "stream", offline)
     monkeypatch.setattr(httpx, "post", offline)
-    if new_failure:
-        fake_model.respond("check_clip_product", product("fail", "The handle floats."))
-    fake_model.respond("produce", finishing(), turn(says="New ad."))
+    check_scene_one_clip(fake_model, "The handle floats." if new_failure else None)
+    fake_model.respond(
+        "produce",
+        draws(1),  # Refused before animation because the kept picture is current.
+        films(1, 2, 3),
+        turn(),
+        *([draws(1), turn(), films(1), turn()] if new_failure else [draws(1)]),
+        keeps(retry_scene=1 if new_failure else None),
+        *deliver(),
+    )
     assert (
         run(
             store,
@@ -254,7 +251,7 @@ def test_from_pictures_replaces_scene_work_and_keeps_shared_plan_outputs(
     photo.save(update_fields=["alone"])
     assert baseline.session_id is not None
     draw = ToolCall.objects.filter(
-        session_id=baseline.session_id, tool="draw_starting_picture"
+        session_id=baseline.session_id, tool="draw_scene_picture"
     ).first()
     assert draw is not None
     with charged_to(draw):
@@ -268,22 +265,9 @@ def test_from_pictures_replaces_scene_work_and_keeps_shared_plan_outputs(
     store.write_baselines({scenario.key: "baseline"})
     fake_model.respond(
         "produce",
-        turn(
-            calls=[
-                (
-                    "start_scene_agent",
-                    {
-                        "scene": number,
-                        "instruction": "Film the planned scene.",
-                        "quotes": [scenario.first_message],
-                    },
-                )
-                for number in (1, 2, 3)
-            ]
-        ),
-        turn(says="Making scenes."),
-        finishing(),
-        turn(says="Done."),
+        *script_scenes(),
+        keeps(),
+        *deliver(),
     )
     assert (
         run(
@@ -374,46 +358,142 @@ def test_later_starting_stages_estimate_less(saved_scenario: tuple[Store, Scenar
             run(store, [scenario], name="invalid", yes=True, to=to, from_stage=stage)
 
 
+def test_prefilm_receipt_follows_example_only_films_restored_takes_and_clip_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agents import reusable_media
+    from agents.models import ToolCall
+    from chat.models import Session
+    from evals.regression.replay import _keep_pictures
+    from evals.regression.runner import PictureReached, RenderBoundary
+    from jobs import work
+    from jobs.models import AgentFix, Job, ProducedItem, Product, Scene, SceneStep
+
+    session = Session.objects.create()
+    product = Product.objects.create(session=session, product_url="https://shop.test/mug")
+    job = Job.objects.create(session=session, product=product, status=Job.Status.READY_TO_RENDER)
+    source = job.scenes.create(number=1, kind=Scene.Kind.SILENT, seconds=5)
+    destination = job.scenes.create(number=2, kind=Scene.Kind.SILENT, seconds=5)
+    film = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="film",
+        call_id="film-examples",
+        arguments={"scene": 1, "examples": [1]},
+    )
+    step = source.steps.create(
+        kind=SceneStep.Kind.FILM_SCENE,
+        status=SceneStep.Status.FINISHED,
+        tool_call=film,
+        **SceneStep.snapshot(source),
+    )
+    fixing = AgentFix.objects.create(step=step)
+    window = fixing.scene_runs.create(number=1)
+    film.scene_run = window
+    film.agent_fix = fixing
+    film.save(update_fields=["scene_run", "agent_fix"])
+    boundary = RenderBoundary(tmp_path, "unused", pictures_only=True)
+    checkpoints: list[str] = []
+    monkeypatch.setattr(boundary, "checkpoint", lambda name, *_a, **_kw: checkpoints.append(name))
+
+    with pytest.raises(PictureReached):
+        boundary.before_film(film, fixing, picture=None, end_picture=None)
+
+    [receipt] = read_json(tmp_path / "film-selections.json")
+    assert receipt["picture"] is None
+    assert receipt["arguments"]["examples"] == [1]
+    assert checkpoints == ["latest"]
+
+    footage = source.produced.create(
+        job=job, kind=ProducedItem.Kind.CLIP, step=step, file="film-v1.mp4", seconds=5
+    )
+    fixing.tries.create(number=1, tool_call=film, step=step, clip=footage)
+    restored = work.bring_back_clip(footage, back_to=1)
+    reuse = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="reuse_clip",
+        call_id="reuse-examples",
+        arguments={"scene": 2, "clip": restored.pk},
+    )
+    with transaction.atomic():
+        reused = reusable_media.use_clip(reuse, destination, restored)
+    destination.status = Scene.Status.FINISHED
+    destination.save(update_fields=["status"])
+    job.produced.create(
+        kind=ProducedItem.Kind.FINISHED_AD,
+        file="ad.mp4",
+        cuts=[{"clip": restored.pk}, {"clip": reused.pk}],
+    )
+
+    boundary.save_kept(job)
+
+    direct, adopted = read_json(tmp_path / "kept-pictures.json")
+    assert direct["clip"] == restored.pk != footage.pk
+    assert adopted["clip"] == reused.pk
+    assert direct["call"] == adopted["call"] == str(film.pk)
+    assert direct["scene_id"] == adopted["scene_id"] == str(source.pk)
+    assert adopted["kept_scene_id"] == str(destination.pk)
+    assert adopted["reused_from_clip"] == restored.pk
+
+    with transaction.atomic():
+        _keep_pictures(job, [direct, adopted])
+
+    assert list(source.steps.values_list("pk", flat=True)) == [step.pk]
+    assert not destination.steps.exists()
+    assert list(job.scenes.values_list("status", flat=True)) == [Scene.Status.PLANNED] * 2
+    assert not job.produced.exists()
+
+
+def test_picture_stage_completes_a_checked_text_only_plan_without_scene_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rest_framework.test import APIClient
+
+    from chat.models import Session
+    from evals.regression.runner import Dispatch, RenderBoundary, ScenarioStopped, _drive
+    from evals.regression.scenarios import load_scenarios
+    from jobs.models import Job, Product, Scene
+
+    session = Session.objects.create()
+    product = Product.objects.create(session=session, product_url="https://shop.test/mug")
+    job = Job.objects.create(session=session, product=product, status=Job.Status.PLANNED)
+    job.scenes.create(number=1, kind=Scene.Kind.TEXT, seconds=5)
+    boundary = RenderBoundary(tmp_path, "unused", pictures_only=True)
+    saved: list[str] = []
+    monkeypatch.setattr(boundary, "checkpoint", lambda name, *_a, **_kw: saved.append(name))
+    options = (APIClient(), str(session.pk), load_scenarios()[0], Dispatch(), boundary)
+
+    with pytest.raises(ScenarioStopped):
+        _drive(*options, to="pictures")
+    assert not saved
+
+    job.status = Job.Status.READY_TO_RENDER
+    job.save(update_fields=["status"])
+    _drive(*options, to="pictures")
+
+    assert saved == ["plan"]
+    assert not boundary.selections
+
+
 @pytest.mark.parametrize("full_baseline", [False, True], ids=["picture-baseline", "ad-baseline"])
 def test_clip_replay_preserves_edited_ancestors_end_pair_and_exact_scene_window(
     full_baseline: bool,
     saved_scenario: tuple[Store, Scenario],  # noqa: F811
     fake_model: FakeModel,
 ) -> None:
-    from evals.regression.database import dump_database
-    from jobs.models import Job
+    from datetime import datetime, timedelta
 
-    from .test_scene_end_pictures import END_PICTURE
+    import psycopg
+
+    from adforge import file_store
+    from agents.one_agent_filming import FilmScene
+    from evals.regression.database import dump_database, isolated_database
+    from evals.regression.store import write_json
+    from jobs.models import HISTORICAL_SCENE_WORK, Job, ProducedItem, SceneAgentRun, SceneStep
 
     store, scenario = saved_scenario
-    # Full scripts supply the music/assemble continuation needed after picture replay.
     script_render(fake_model, scenario, full=True)
-
-    def chain(request: TurnRequest) -> Turn:
-        if (choice := keep_film_if_ready(request)) is not None:
-            return choice
-        calls = {event.tool for event in request.handoff.conversation if isinstance(event, ToolUse)}
-        if "draw_starting_picture" not in calls:
-            return turn(calls=[("draw_starting_picture", PICTURE_FORM)])
-        if "edit_starting_picture" not in calls:
-            return turn(
-                calls=[
-                    (
-                        "edit_starting_picture",
-                        {
-                            "keep": ["the room", "the mug"],
-                            "change": "Move the hand slightly left",
-                            "anything_else": "not needed here",
-                            "picks": PICTURE_FORM["picks"],
-                        },
-                    )
-                ]
-            )
-        if "make_end_picture" not in calls:
-            return turn(calls=[("make_end_picture", END_PICTURE)])
-        return turn(calls=[("film", FILM)])
-
-    fake_model.answer_unscripted("scene_agent", chain)
     baseline = run_scenario(
         store,
         "baseline",
@@ -427,17 +507,39 @@ def test_clip_replay_preserves_edited_ancestors_end_pair_and_exact_scene_window(
     assert baseline.job_id is not None
     job = Job.objects.get(pk=baseline.job_id)
     kept = read_json(store.scenario_dir("baseline", scenario.key) / "kept-pictures.json")
-    assert all(row["end_picture"] for row in kept)
-    assert all((job.produced.get(pk=row["picture"]).sent or {}).get("edited_from") for row in kept)
-    from datetime import datetime, timedelta
-
-    from evals.regression.store import write_json
-    from jobs.models import SceneAgentRun
-
-    # A saved later window must survive the worker's unconditional ensure-window-1.
+    ancestors = {}
     for row in kept:
-        SceneAgentRun.objects.filter(pk=row["window"]["id"]).update(number=2)
-        row["window"]["number"] = 2
+        # Historic receipts could include an edit chain, a paired end frame and
+        # a later run. Keep those immutable pictures while rerunning the footage.
+        selected = job.produced.get(pk=row["picture"])
+        selected.version = 2
+        selected.save(update_fields=["version"])
+        source = job.produced.create(
+            kind=ProducedItem.Kind.STARTING_PICTURE,
+            scene=selected.scene,
+            step=selected.step,
+            file=file_store.save(
+                f"archived-start-{selected.pk}.png", file_store.read(selected.file)
+            ),
+        )
+        ProducedItem.objects.filter(pk=source.pk).update(
+            created_at=selected.created_at - timedelta(seconds=1)
+        )
+        selected.sent = {**(selected.sent or {}), "edited_from": source.pk}
+        selected.save(update_fields=["sent"])
+        end = job.produced.create(
+            kind=ProducedItem.Kind.END_PICTURE,
+            scene=selected.scene,
+            step=selected.step,
+            made_from=selected,
+            file=file_store.save(f"archived-end-{selected.pk}.png", file_store.read(selected.file)),
+        )
+        ancestors[selected.pk] = source.pk
+        row["end_picture"] = end.pk
+        row["step_row"]["kind"] = HISTORICAL_SCENE_WORK
+        SceneStep.objects.filter(pk=row["step"]).update(kind=HISTORICAL_SCENE_WORK)
+        SceneAgentRun.objects.filter(pk=row["window"]["id"]).update(number=2, end_pictures=1)
+        row["window"].update(number=2, end_pictures=1)
         first = SceneAgentRun.objects.create(
             agent_fix_id=row["fixing"],
             number=1,
@@ -458,20 +560,31 @@ def test_clip_replay_preserves_edited_ancestors_end_pair_and_exact_scene_window(
         )
     write_json(store.scenario_dir("baseline", scenario.key) / "kept-pictures.json", kept)
     for scene in job.scenes.all():
-        # A later unused output and changed scene must not displace the actual ad inputs.
-        old = scene.produced.filter(kind="starting_picture").latest("created_at", "pk")
+        old = scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).latest(
+            "created_at", "pk"
+        )
         old.pk = None
         old.version += 1
         old.save()
         scene.line = "A later unused scene edit."
         scene.save(update_fields=["line"])
+    from evals.regression.runner import _save_media
+
+    _save_media(store.media_dir("baseline", scenario.key))
     dump_database(
         url_for_database(connection.settings_dict["NAME"]),
         store.dump_path("baseline", scenario.key),
     )
     store.write_baselines({scenario.key: "baseline"})
-    if full_baseline:
-        fake_model.respond("produce", finishing(), turn(says="Done."))
+    fake_model._scripts["produce"].clear()
+    end_pictures = (
+        {row["scene"]: row["end_picture"] for row in kept}
+        if "end_picture" in FilmScene.model_fields
+        else None
+    )
+    fake_model.respond(
+        "produce", films(1, 2, 3, end_pictures=end_pictures), turn(), keeps(), *deliver()
+    )
     assert (
         run(
             store,
@@ -498,11 +611,25 @@ def test_clip_replay_preserves_edited_ancestors_end_pair_and_exact_scene_window(
         strict=True,
     ):
         assert before["picture"] == after["picture"]
-        assert before["end_picture"] == after["end_picture"]
         assert before["scene_row"]["line"] == after["scene_row"]["line"]
         assert before["window"]["starting_pictures"] == after["window"]["starting_pictures"]
         assert before["window"]["end_pictures"] == after["window"]["end_pictures"]
         assert after["window"]["number"] == 2
+        if end_pictures:
+            assert before["end_picture"] == after["end_picture"]
+    with (
+        isolated_database(store.dump_path("chains", scenario.key)) as url,
+        psycopg.connect(url) as db,
+    ):
+        for row in kept:
+            pair = db.execute(
+                "SELECT id, made_from_id FROM jobs_produceditem WHERE id = ANY(%s)",
+                ([row["end_picture"], ancestors[row["picture"]]],),
+            ).fetchall()
+            assert dict(pair) == {
+                row["end_picture"]: row["picture"],
+                ancestors[row["picture"]]: None,
+            }
 
 
 def test_missing_saved_prefix_or_media_stops_before_payment(

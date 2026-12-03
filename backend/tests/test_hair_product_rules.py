@@ -11,7 +11,7 @@ import pytest
 
 from adforge import file_store
 from gateway.fake import FakeModel
-from jobs import work
+from jobs import cast, work
 from jobs.library import PagePhoto, PictureLabel, add_to_library, library_of
 from jobs.models import Job
 
@@ -47,9 +47,8 @@ def test_a_broll_hair_scene_can_keep_the_presenters_face(
 
     assert results_of("run_planning_checks")[0].startswith("The checks passed.")
     scene = Job.objects.get().scenes.get(number=2)
-    assert (scene.kind, scene.person_shown, scene.shows) == ("broll", "has face", BRUSHING)
-    assert work.person_shown_for(scene.kind, scene.person_shown) == "has face"
-    assert work.scene_place(scene, scene.person_shown)[0] == "person_in_room"
+    assert scene.shows == BRUSHING
+    assert cast.visible(scene) == [cast.members(scene.job)[0].name]
 
 
 def test_a_broll_scene_turned_from_talking_goes_without_her_face_unless_asked() -> None:
