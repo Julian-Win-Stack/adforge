@@ -602,10 +602,15 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert first.words_page is not None and second.words_page is not None
     assert first.words_page["html"] == "<p>Ad one</p>"
     assert second.words_page["html"] == "<p>Ad two</p>"
+    assert first.words_page["end_card_seconds"] == 2.4
+    assert second.words_page["end_card_seconds"] == 4
     assert second.words_page["layer"] != first.words_page["layer"]
     snapshot = handoffs("produce")[-1]["snapshot"]
-    assert "Ad 1's words page: saved, 2.4-second end card, needs a new join." in snapshot
-    assert "Ad 2's words page: saved, 4-second end card, needs a new join." in snapshot
+    one, _, two = snapshot.partition("\n\nAd 2\n")
+    assert "Words on screen: saved. Joined ad: none." in one
+    assert "Words on screen: saved. Joined ad: version 1." in two
+    joined = second.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert joined.end_card is not None and "words_page" not in joined.end_card
     [legacy] = commands
     assert any(arg.endswith("end-card.png") for arg in legacy)
     assert all("overlay=" not in arg for arg in legacy)
