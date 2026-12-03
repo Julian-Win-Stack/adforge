@@ -326,6 +326,7 @@ def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
     first, second = _background_results(fake_model.turns_taken[-1])
     assert [shown.key for shown in first.pictures] == [images[1].key]
     assert [shown.key for shown in second.pictures] == [images[2].key]
+    assert first.scene_step_id is not None and second.scene_step_id is not None
     assert SceneStep.objects.get(pk=first.scene_step_id).pictures_hidden
     assert not SceneStep.objects.get(pk=second.scene_step_id).pictures_hidden
 
