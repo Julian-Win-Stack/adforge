@@ -6,7 +6,9 @@ from pydantic import Field, StrictInt
 
 from chat import messages
 from chat.models import Attachment, Message
+from gateway.call_observer import NOT_SUBMITTED
 from gateway.models import ModelCall
+from gateway.types import RefusedForMoney
 from jobs import colours, cut_and_send, library, notices, pace, scene_pictures, script_words, work
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
@@ -26,6 +28,34 @@ def submitted_films() -> QuerySet[ModelCall]:
     """The saved receipts from which the worker can recover an already paid clip."""
     return ModelCall.objects.filter(
         purpose="make_broll_clip", outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="video_id"
+    )
+
+
+_FILM_RETRY_CLAIM = {"film_retry_claimed": True}
+
+
+def _claim_unbilled_film_retry(call: ToolCall) -> bool:
+    """Use the latest proof of no charge once, before retrying a provider request."""
+    attempts = list(
+        ModelCall.objects.filter(tool_call=call, purpose="make_broll_clip")
+        .only("outcome", "error", "cost_usd", "video_seconds", "output")
+        .order_by("pk")
+    )
+    if not attempts or any(
+        attempt.outcome != ModelCall.Outcome.FAILED
+        or attempt.cost_usd
+        or attempt.video_seconds
+        or not attempt.error.startswith((f"{RefusedForMoney.__name__}:", NOT_SUBMITTED))
+        or attempt.output not in (None, _FILM_RETRY_CLAIM)
+        for attempt in attempts
+    ):
+        return False
+    # A worker that loses the retry's receipt has no new proof to claim safely.
+    return (
+        ModelCall.objects.filter(pk=attempts[-1].pk, output__isnull=True).update(
+            output=_FILM_RETRY_CLAIM
+        )
+        == 1
     )
 
 
@@ -145,7 +175,11 @@ def film(step: SceneStep) -> ProducedItem:
             picture_photos=judge_picture_references(scene, picture, colour),
         )
         row = submit_try(fixing, call, run, picture, prompt, sent, background_step=step)
-    elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():
+    elif (
+        row.clip_id is None
+        and not submitted_films().filter(tool_call_id=call.pk).exists()
+        and not _claim_unbilled_film_retry(call)
+    ):
         raise Refused(
             "The video request was interrupted before its receipt was saved. It may have been "
             "billed. Repeat the request only if the owner asks for a new clip."

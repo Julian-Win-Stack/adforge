@@ -10,6 +10,10 @@ from .types import Handoff
 if TYPE_CHECKING:
     from .models import ModelCall
 
+# A caller vetoed the attempt before any provider request. Unlike an absent checkpoint,
+# this is durable evidence that an interrupted film can be submitted safely on resume.
+NOT_SUBMITTED = "Provider request was not submitted:"
+
 
 class CallObserver(Protocol):
     def attempt(
