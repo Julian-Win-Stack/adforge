@@ -118,3 +118,26 @@ def any_labelled(job: Job) -> bool:
         job.product.library.exclude(option="").exists()
         or job.product.photos.exclude(option="").exists()
     )
+
+
+def shown_names(job: Job) -> list[str]:
+    """The option names carried by the product's photos and library items."""
+    library_labels = job.product.library.exclude(option="").values_list("option", flat=True)
+    photo_labels = job.product.photos.exclude(option="").values_list("option", flat=True)
+    return list(dict.fromkeys([*library_labels, *photo_labels]))
+
+
+def photographed_options_help(
+    shown: Sequence[str], listed: Sequence[str], *, when_none_listed: str
+) -> str:
+    """Describe what the photos show and help the agent pick from current options."""
+    if not shown:
+        return when_none_listed
+    summary = f"The photos show {', '.join(repr(option) for option in shown)}."
+    choices = [option for option in shown if option in listed]
+    if not choices:
+        return f"{summary} {when_none_listed}"
+    if len(choices) == len(shown):
+        return f"{summary} Choose one of these options."
+    selectable = ", ".join(repr(option) for option in choices)
+    return f"{summary} The page still offers {selectable}. Choose one of those options."

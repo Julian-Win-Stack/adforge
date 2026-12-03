@@ -160,9 +160,10 @@ class ShowPlanCard(Tool):
                 for text in (idea.kind, idea.title, idea.built_on, idea.opens, idea.why)
             ):
                 return f"idea {number} needs its kind, title, what it is built on, opening and why."
-        if self.option_named.strip() and not _option(job, self.option_named):
+        named = _option(job, self.option_named)
+        if self.option_named.strip() and not named:
             return f"{self.option_named!r} is not one of the page's product options."
-        has_option = bool(self.option_named.strip())
+        options = [named] if named else []
         for number, question in enumerate(self.questions, start=1):
             if not question.asks.strip() or len(question.choices) < 2:
                 return f"question {number} needs its wording and at least two choices."
@@ -171,16 +172,27 @@ class ShowPlanCard(Tool):
             if not 1 <= question.pick <= len(question.choices):
                 return f"question {number}'s pick isn't the number of one of its choices."
             if question.product_options is not None:
-                if has_option:
+                if options:
                     return "the card sets the product option more than once."
-                if len(question.product_options) != len(question.choices) or not all(
-                    _option(job, option) for option in question.product_options
-                ):
+                options = [_option(job, option) for option in question.product_options]
+                if len(options) != len(question.choices) or not all(options):
                     return (
                         f"question {number} needs one of the page's product options "
                         "or all for each choice."
                     )
-                has_option = True
+        if options and product_options.any_labelled(job):
+            for option in options:
+                if option != product_options.ALL and not product_options.shown_in(job, option):
+                    help_with_options = product_options.photographed_options_help(
+                        product_options.shown_names(job),
+                        job.product.product_options,
+                        when_none_listed="Use 'all' or get a photo of a current option.",
+                    )
+                    return (
+                        f"No product photo shows {option!r}. {help_with_options} "
+                        "If a detail such as pack or clothing size does not change the look, "
+                        "keep it in the choice's words."
+                    )
         return None
 
     def _card(self) -> dict[str, object]:
