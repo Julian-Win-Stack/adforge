@@ -37,6 +37,7 @@ from .conftest import (
     results_of,
     told_by_the_tool,
 )
+from .test_write_plan import free_plan_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -58,7 +59,9 @@ def gave_up(sentry_events: list[dict[str, Any]]) -> list[str]:
 def person_made(fake_model: FakeModel, planned: None, say: Callable[..., None]) -> None:
     """A chat whose ad is planned and has its person."""
     fake_model.respond(
-        "produce", turn(calls=[("create_person", {})]), turn(says="Meet your presenter!")
+        "produce",
+        turn(calls=[("create_person", {"name": "presenter"})]),
+        turn(says="Meet your presenter!"),
     )
     say("Make the person")
 
@@ -67,12 +70,11 @@ def person_made(fake_model: FakeModel, planned: None, say: Callable[..., None]) 
 def planned_for_18_seconds(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
 ) -> None:
-    """A chat whose 18-second ad is planned: three scenes, whose clips and end card run 20
-    seconds, within the 2 seconds allowed over."""
+    """A planned ad with an 18-second target and no presenter drawn yet."""
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": 18})]),
-        turn(calls=[("write_plan", checked_plan())]),
+        turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
         turn(says="Here's the plan."),
     )
     fake_model.respond("check_page", READABLE)
@@ -309,14 +311,15 @@ def test_a_tool_call_past_the_limit_for_one_message_is_refused_and_the_count_res
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        turn(calls=[("write_plan", checked_plan())]),
-        turn(calls=[("create_person", {})]),
+        turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
+        turn(calls=[("create_person", {"name": "presenter"})]),
         turn(says=told),
     )
     fake_model.respond("check_page", READABLE)
 
     say(f"Make an ad for {product_page_url}")
 
+    assert results_of("write_plan")[-1].startswith("Saved 3 scenes")
     refused = ToolCall.objects.get(tool="create_person")
     assert refused.result == (
         "Refused: this would be tool call 3 since the shop owner's last message, and the "
@@ -338,7 +341,9 @@ def test_a_tool_call_past_the_limit_for_one_message_is_refused_and_the_count_res
 
     # The user's next message starts the count again.
     fake_model.respond(
-        "produce", turn(calls=[("create_person", {})]), turn(says="Meet your presenter!")
+        "produce",
+        turn(calls=[("create_person", {"name": "presenter"})]),
+        turn(says="Meet your presenter!"),
     )
     say("Go on")
     assert paid_for(including_card=False)[6:] == ["draw_person"]
@@ -799,7 +804,7 @@ def test_reading_the_same_page_again_hands_back_what_was_read_and_pays_nothing(
         pytest.param(
             "nothing_yet",
             "write_plan",
-            checked_plan(),
+            free_plan_from(checked_plan()),
             "Refused: the product page hasn't been read yet, and the ad is planned from it.",
             id="plan before the page is read",
         ),
@@ -898,7 +903,7 @@ def test_a_jobs_status_is_only_a_label_and_doesnt_decide_what_a_tool_may_do(
     fake_model.respond(
         "produce",
         turn(calls=[("use_photos", {"photos": [{"photo": 1, "shows": "the product"}]})]),
-        turn(calls=[("write_plan", checked_plan())]),
+        turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
         turn(says="Here's the plan."),
     )
 
@@ -948,7 +953,7 @@ def test_repeating_a_plan_keeps_the_named_scenes_and_waits_without_paying(
 ) -> None:
     job = Job.objects.get()
     original = list(job.scenes.order_by("number").values_list("pk", flat=True))
-    repeated = checked_plan()
+    repeated = free_plan_from(checked_plan())
     repeated["scenes"] = [
         {**scene, "same_as": number} for number, scene in enumerate(repeated["scenes"], 1)
     ]
@@ -984,22 +989,22 @@ def test_making_the_person_again_hands_back_the_person_and_pays_nothing(
     session_id: str,
     say: Callable[..., None],
 ) -> None:
+    job = Job.objects.get()
+    portrait = job.produced.get(kind="portrait", cast_name="presenter")
+    reference = job.product.library.get(file=portrait.file)
     fake_model.respond(
-        "produce", turn(calls=[("create_person", {})]), turn(says="That's still your presenter.")
+        "produce",
+        turn(calls=[("create_person", {"name": "presenter"})]),
+        turn(says="That's still your presenter."),
     )
 
     say("Make the person again")
 
-    assert (
-        results_of("create_person")
-        == [
-            "The person is made and their portrait is shown. "
-            "Their voice will be heard in the clips."
-        ]
-        * 2
-    )
-    assert Job.objects.get().produced.filter(kind="portrait").count() == 1
-    assert not Job.objects.get().produced.filter(kind="voice").exists()
+    first, repeated = results_of("create_person")
+    assert first == repeated
+    assert 'portrait of "presenter"' in repeated and f"library item {reference.number}" in repeated
+    assert job.produced.get(kind="portrait").pk == portrait.pk
+    assert not job.produced.filter(kind="voice").exists()
     assert paid_for(including_card=False) == [
         "check_page",
         "filter_page_text",
@@ -1010,7 +1015,8 @@ def test_making_the_person_again_hands_back_the_person_and_pays_nothing(
         "draw_person",
     ]
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
-    assert len([message for message in messages if message["attachments"]]) == 1
+    [shown] = [attachment for message in messages for attachment in message["attachments"]]
+    assert shown["url"].endswith(portrait.file)
 
 
 # --- A worker that stopped part-way through a tool -----------------------------------------

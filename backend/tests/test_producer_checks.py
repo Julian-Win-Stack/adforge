@@ -45,7 +45,7 @@ def checking(
     target_seconds: int | None = None,
     reply: str = "Here's where your ad stands.",
     checks: bool = True,
-    after_checks: Sequence[Turn] = (),
+    after_checks: Sequence[Turn | Callable[[], Turn]] = (),
 ) -> None:
     """Script the Producer to read `link` and open the stored `plan`,
     make the person and run the planning checks, then reply."""
@@ -153,6 +153,17 @@ def test_the_producer_can_fix_a_reported_fact_and_check_only_the_edited_scene(
     session_id: str,
 ) -> None:
     corrected = "Yours for $24.00, get the Stoneware Mug from our shop every day."
+
+    def correct_scene() -> Turn:
+        from .archived_cards import edit_scene_fields
+
+        scene = Job.objects.get().scenes.get(number=2)
+        return turn(
+            calls=[
+                ("edit_scene", {"scene": 2, "scene_plan": edit_scene_fields(scene, line=corrected)})
+            ]
+        )
+
     checking(
         fake_model,
         product_page_url,
@@ -162,7 +173,7 @@ def test_the_producer_can_fix_a_reported_fact_and_check_only_the_edited_scene(
             "Get your Stoneware Mug today for your favourite tea at home each day.",
         ),
         after_checks=[
-            turn(calls=[("edit_scene", {"scene": 2, "line": corrected})]),
+            correct_scene,
             turn(calls=[("run_planning_checks", NO_CHOICES)]),
         ],
     )
@@ -179,6 +190,7 @@ def test_the_producer_can_fix_a_reported_fact_and_check_only_the_edited_scene(
         api, session_id
     )
     assert not any("The line says $19.99." in text for _, text in chat(api, session_id))
+    assert results_of("edit_scene")[-1].startswith("Changed the plan")
     assert passed.startswith("The checks passed.")
     first, second = handoffs("fact_check")
     assert [given["scene"] for given in first["lines"]] == [1, 2, 3]
