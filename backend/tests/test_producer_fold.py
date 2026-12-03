@@ -168,6 +168,12 @@ def test_past_the_fold_point_old_picture_answers_lose_pictures_before_any_call_f
         if each.get("tool") == "read_earlier_call"
     ]
     assert recovery["pictures"] == old_look["pictures"]
+    (current_library,) = [
+        each
+        for each in given_to_the_producer(producer_turns())
+        if each.get("call_id") == library["call_id"]
+    ]
+    assert current_library == library
 
 
 def test_old_background_pictures_can_be_read_again_without_hiding_fresh_results(
