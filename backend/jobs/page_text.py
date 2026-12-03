@@ -145,7 +145,7 @@ def filter_page(
                     blocks={str(number): block.strip() for number, block in enumerate(blocks, 1)},
                 ),
                 output=ComparisonFilterAnswer if check_readability else FilterAnswer,
-                pay_once=job is not None,
+                pay_once="tool" if check_readability else job is not None,
                 # A comparison has no product for fallback notices. Keep the page whole
                 # if its one classification call fails.
                 single_attempt=job is None,

@@ -2,6 +2,16 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
+## Five reminders
+
+- Start from the shop photo when it already gives you the shot.
+- Keep the product large enough to read its label.
+- Check the starting picture against the real product before filming.
+- Describe a visible camera move that plays through the clip.
+- For a push-in, cut the close frame from real pixels in the starting picture.
+
+## Making a product shot
+
 - Start from the shop's real photo whenever one fits the shot. Draw a new picture only when the idea needs a person, hands or a place no photo shows.
 - Start the clip with one picture so the camera, people and background can move. Use an end picture only for a product-alone zoom to a real detail, an ending that must be exact, or a retry after the product changed shape or drifted near the end.
 - When pinning a zoom with `film_silent`, look at it with `show_close_frame` first. The wide frame shows the whole product. Choose the centre and a closeness from 1.5 to 2.5. The close frame shows either the whole product with room around it, or one real detail filling the frame on purpose. If the crop catches an edge by accident, move the centre, go less close or fill the frame with the detail. Below about 1.8 times closer the shot reads as a still photo. If the whole product cannot fit at 1.8 times, land on the detail or pull back from it. The close frame uses native pixels where a larger shop photo covers it.

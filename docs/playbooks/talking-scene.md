@@ -2,6 +2,16 @@
 
 This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
+## Five reminders
+
+- Keep the line under about 10 words.
+- Use one speaker per clip.
+- Frame the speaker from the waist up or wider.
+- Give the speaker one action while talking.
+- Avoid a big laugh in close-up.
+
+## Directing the speaker
+
 - Printed letters tend to garble at a distance, so when a scene shows the product to the lens bring it in close while keeping it whole in frame. A product in use has no lens size rule.
 - Showing the product to the lens counts as the action in a talking scene, but only the first or the last scene may just show the product to the lens, except as the last fallback for a failing talking clip.
 - The video model tends to make announcer-style delivery stiff and a slow description too slow, so give it a few casual words and a conversational pace. Use the same voice words, gender first, to keep a person sounding the same across clips.
@@ -37,3 +47,16 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - The opening is her own everyday moment and fits only this product.
 - By the second scene a stranger knows what the product is.
 - The last line says how it turned out, then asks casually.
+
+## Speech
+
+- Write in short, plain words the way people talk. Keep each line to one thought and have the person say the script word for word without additions. Longer lines tend to garble in the middle, so use the limit code gives you and aim for fewer words when you can.
+- Frame the speaker from the waist up or wider. Give them one natural action, like a lean, a gesture or holding the product, since a moving mouth on a still body looks artificial.
+- A big laugh or a wide grin in close-up can warp the mouth or teeth. Check an unusual name with the owner, since a pronunciation hint may be spoken out loud. Keep claims to what the shop supports.
+- Use the read-back to compare what the model said with the line. Redo a clip with a wrong word. Cut in the gaps and start the scene just before the first word so it stays whole.
+
+### Two speakers, one conversation
+
+- Film one clip for each speaker in a plan with two people speaking. This lets you check and redo each line on its own. Two speakers in one generation can swap voices or move their lips at the wrong time.
+- Start both clips from pictures of the same room, with matching light, props and time of day. Have one person look a little to the left and the other a little to the right so their looks meet. Close up gaps that make it feel like two separate videos. A wide scene with both people at the start or end shows they are together.
+- Reuse each person's portrait and voice words across their clips so the face and voice stay familiar.

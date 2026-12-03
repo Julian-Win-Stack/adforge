@@ -1,7 +1,7 @@
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -22,7 +22,7 @@ from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.gateway import asking_again, charged_to
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
+from gateway.types import BlockedBySafetyFilter, ClipFailed, Image, Shown, UnusableReply
 from jobs import notices, owner_answers, product_card, stale, step_lines
 from jobs.models import (
     AgentFix,
@@ -60,7 +60,7 @@ from .loop import (
     why_it_failed_plainly,
 )
 from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote
-from .producer import PRODUCER, STEP_NAMES
+from .producer import PRODUCER, STEP_NAMES, producer_for
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
 
@@ -246,7 +246,7 @@ def _work_until_it_stops(session: Session, copy: UUID) -> None:
 def _turns_taken(session: Session) -> int:
     """How many of the producer's turns its model answered in the session so far."""
     return ModelCall.objects.filter(
-        session=session, purpose=PRODUCER.purpose, outcome=ModelCall.Outcome.SUCCEEDED
+        session=session, purpose=producer_for(session).purpose, outcome=ModelCall.Outcome.SUCCEEDED
     ).count()
 
 
@@ -258,7 +258,7 @@ def _work_on(session: Session, copy: UUID) -> loop.WorkEnd:
     page_panel.take_pastes(session)
     card_picks.assemble_after_swaps(session)
     return loop.run(
-        PRODUCER,
+        producer_for(session, legacy=PRODUCER),
         session,
         woken_by=_woken_by(session),
         before_turn=producer_page.start_owner_link,
@@ -268,7 +268,7 @@ def _work_on(session: Session, copy: UUID) -> loop.WorkEnd:
 
 def _woken_by(session: Session) -> list[str]:
     """The scene steps that finished since the producer last read them, by name."""
-    unread = loop.unread_steps(PRODUCER, session).select_related("scene__job")
+    unread = loop.unread_steps(producer_for(session), session).select_related("scene__job")
     numbered_ads = session.jobs.count() > 1
     return [
         _step_name(step, numbered_ads=numbered_ads) for step in unread.order_by("finished_at", "id")
@@ -316,10 +316,11 @@ def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: U
 
 
 def _a_result_wakes_it(session: Session) -> bool:
-    """Whether a scene step's result the producer hasn't been given would wake it: one
-    failed, or none of the ad's steps is still running (round 7, item 13). A finished one
-    while another runs waits for the last to finish, which wakes it."""
-    unread = loop.unread_steps(PRODUCER, session)
+    """A result wakes the one agent immediately. For a legacy chat, a failure wakes it
+    immediately and a success waits until no steps of that ad are running."""
+    unread = loop.unread_steps(producer_for(session), session)
+    if session.one_agent:
+        return unread.exists()
     if unread.exclude(status=SceneStep.Status.FINISHED).exists():
         return True
     active_for_its_ad = SceneStep.objects.filter(
@@ -351,7 +352,7 @@ def _nudge(session: Session) -> bool:
         and not active_recoveries
         and left.join_progress is None
         and not session.tool_calls.filter(
-            agent=PRODUCER.name, created_at__gt=nudges[-1].created_at
+            agent=producer_for(session).name, created_at__gt=nudges[-1].created_at
         ).exists()
     ):
         return False
@@ -863,6 +864,7 @@ class StepWork:
     make: Callable[[SceneStep], ProducedItem | None]
     finished: Callable[[SceneStep, ProducedItem | None], str]
     shown: Callable[[SceneStep, ProducedItem | None], list[messages.AttachedFile]]
+    pictures: Callable[[SceneStep, ProducedItem | None], Sequence[Image | Shown]] | None = None
 
 
 def _retired_step(step: SceneStep) -> ProducedItem | None:
@@ -921,8 +923,7 @@ def _scene_agent_children() -> QuerySet[SceneStep]:
 @shared_task
 def run_scene_step(step_id: int) -> None:
     """Do a scene step's work in the background, then have the producer told: it reads the
-    result on its next turn, started if it isn't working once the step failed or no other
-    step of the ad runs (see _finish)."""
+    result on its next turn. See `_finish` for how the chat's Producer is woken."""
     step = SceneStep.objects.select_related("scene__job", "tool_call__session").get(pk=step_id)
     if step.tool_call.session.deleted_at is not None:
         return
@@ -1087,8 +1088,13 @@ def _finish(
         step.status = SceneStep.Status.FINISHED
         # Inside the transaction: a picture's message plans its scene again.
         step.result = work.finished(step, made)
+        if work.pictures is not None:
+            step.pictures = [
+                {"label": picture.label, "key": picture.key}
+                for picture in work.pictures(step, made)
+            ]
         step.finished_at = timezone.now()
-        step.save(update_fields=["status", "result", "finished_at"])
+        step.save(update_fields=["status", "result", "pictures", "finished_at"])
         tracing.handed_back(traced, step.result)
         # Once its step is finished, so its tries are versions.
         if step.kind == SceneStep.Kind.CLIP and step.shows and agent_gave_up(step):
@@ -1102,17 +1108,18 @@ def _finish(
             step.kind == SceneStep.Kind.SCENE_AGENT
             and scene_agent.current_run(step.agent_fix).finished_at is None
         )
-        if not pending_note and not _others_running(step):
+        if session.one_agent or (not pending_note and not _others_running(step)):
             wake_producer(str(session.pk))
     # A note's refused start must never roll back the clip and FINISHED above.
     from .scene_tools import start_pending_note
 
     if pending_note:
         start_pending_note(step)
-        with transaction.atomic():
-            Job.objects.select_for_update().get(pk=step.scene.job_id)
-            if not _others_running(step):
-                wake_producer(str(session.pk))
+        if not session.one_agent:
+            with transaction.atomic():
+                Job.objects.select_for_update().get(pk=step.scene.job_id)
+                if not _others_running(step):
+                    wake_producer(str(session.pk))
 
 
 def _others_running(step: SceneStep) -> bool:
