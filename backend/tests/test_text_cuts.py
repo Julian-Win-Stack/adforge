@@ -46,7 +46,7 @@ TEXT_SCENE = {
     "shows": "Only a line of text, shown on a plain background.",
     "saved_person_in_shot": False,
 }
-TEXT_REQUEST = "Add a screen with just the words and no video."
+TEXT_REQUEST = "Add a screen with just the words 'Ready to go'."
 
 
 def write_an_owner_text_plan(
@@ -61,16 +61,47 @@ def write_an_owner_text_plan(
     )
 
 
+@pytest.mark.parametrize(
+    ("owner_request", "quote"),
+    [
+        ("", None),
+        ("Make the opening shorter.", "Make the opening shorter."),
+        ("The product page has no video.", "The product page has no video."),
+        ("I already tried a text-only scene.", "I already tried a text-only scene."),
+        ("Don't add a text-only scene.", "add a text-only scene."),
+        (
+            "Keep the filmed opening, not a text-only scene.",
+            "Keep the filmed opening, not a text-only scene.",
+        ),
+    ],
+    ids=[
+        "no-quote",
+        "unrelated",
+        "no-video-description",
+        "text-only-description",
+        "negated-fragment",
+        "negated-sentence",
+    ],
+)
 def test_new_text_cuts_need_the_owners_request(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    owner_request: str,
+    quote: str | None,
 ) -> None:
     write_through_chat(
-        producer, fake_model, product_page_url, plan(scenes=[TEXT_SCENE], person=None, voice=None)
+        producer,
+        fake_model,
+        product_page_url,
+        plan(scenes=[TEXT_SCENE | {"owner_text_only_quote": quote}], person=None, voice=None),
+        owner_request=owner_request,
     )
 
     [written] = results_of("write_plan")
     assert written.startswith("Refused:")
     assert "over a filmed shot" in written and "on the end card" in written
+    assert "guarantee" in written and "returns" in written and "warranty" in written
     assert not Job.objects.get().scenes.exists()
 
 
@@ -327,7 +358,7 @@ def test_plan_edits_keep_text_ready_and_only_footage_needs_filming(
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[MIXED_SCENES[0]]))
     job = Job.objects.get()
     paid = paid_for()
-    request = "Add a short text-only cut after the opener."
+    request = "No video for the second scene, please."
     producer.told(
         request,
         (

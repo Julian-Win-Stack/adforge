@@ -140,7 +140,7 @@ def write_through_chat(
 ) -> None:
     fake_model.respond("check_page", READABLE)
     producer.told(
-        f"Plan an ad for {link} {owner_request}".strip(),
+        f"Plan an ad for {link}\n\n{owner_request}".strip(),
         ("read_page", {"link": link, "target_seconds": target_seconds}),
         ("write_plan", free_plan_from(arguments)),
         "Here is the plan.",

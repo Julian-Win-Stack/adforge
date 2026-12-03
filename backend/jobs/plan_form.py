@@ -100,7 +100,7 @@ class FreeScenePlan(BaseModel):
     )
     owner_text_only_quote: str | None = Field(
         default=None,
-        description="When making a scene text-only, quote the owner's exact request for it.",
+        description="When making a scene text-only, quote the owner's full sentence asking for it.",
     )
 
     @model_validator(mode="before")

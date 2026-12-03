@@ -1,5 +1,6 @@
 """Shared lookups, checks and reply helpers for the Producer's tools."""
 
+import re
 from collections.abc import Collection
 from datetime import datetime
 
@@ -20,19 +21,48 @@ from . import asked_changes, owner_quotes, picture_budget, producer_history
 from .loop import Refused, Tool, ToolResult
 from .models import ToolCall
 
+_VIDEO = r"(?:videos?|footage|clips?)"
+_STILLS = r"(?:text|words?|stills?|(?:still )?(?:photos?|images?|pictures?)|graphics?)"
+_SCENE = r"(?:ads?|scenes?|shots?|cuts?|screens?|slides?|open(?:er|ing))"
+_TEXT_ONLY = rf"(?:{_STILLS}[- ]only|(?:just|only) (?:(?:a|the) )?{_STILLS})"
+_NO_VIDEO = rf"(?:with no|without(?: a| any)?|instead of) (?:the )?{_VIDEO}"
+_SCENE_WITHOUT_FOOTAGE = re.compile(
+    rf"\b(?:{_STILLS}[- ]only {_SCENE}|{_SCENE}\b[^.!?]*\b(?:{_TEXT_ONLY}|{_NO_VIDEO}))\b"
+)
+_ASK_TO_EDIT = re.compile(
+    r"^(?:(?:yes|ok(?:ay)?),? )?(?:(?:for|in) [^,.!?]+, )?"
+    r"(?:please )?(?:(?:can|could|would) you )?"
+    r"(?:add|change|create|give|include|keep|make|replace|show|switch|use|write|"
+    r"(?:i|we) (?:want|need|would like)|(?:i|we)'d like)\b"
+)
+_SHORT_TEXT_ONLY_ASK = re.compile(
+    rf"^(?:please )?(?:(?:use|show) )?(?:{_TEXT_ONLY}|(?:no|skip) (?:the )?{_VIDEO})"
+    rf"(?: (?:for|in|on) [^.?!]*\b{_SCENE}\b[^.?!]*)?(?:,? please)?[.!?]?$"
+)
+_NEGATED_ASK = re.compile(r"\b(?:not|never|avoid|don't|doesn't|shouldn't)\b")
+
+
+def _asks_for_text_only(quote: str) -> bool:
+    request = " ".join(quote.casefold().replace("’", "'").split())
+    if _NEGATED_ASK.search(request):
+        return False
+    return bool(
+        _SHORT_TEXT_ONLY_ASK.fullmatch(request)
+        or (_ASK_TO_EDIT.match(request) and _SCENE_WITHOUT_FOOTAGE.search(request))
+    )
+
 
 def text_only_refusal(call: ToolCall, quote: str | None) -> str | None:
-    """Require a quote from the chat the Producer has actually read."""
-    if quote and (message := asked_changes.owner_message_for(call)) is not None:
-        try:
-            owner_quotes.check_session_quotes(call.session, [quote], through=message.seq)
-        except owner_quotes.QuoteNotFound:
-            pass
-        else:
+    """Require the owner's own request from the chat the Producer has read."""
+    if quote and _asks_for_text_only(quote):
+        message = asked_changes.owner_message_for(call)
+        if message is not None and owner_quotes.is_owner_sentence(
+            call.session, quote, through=message.seq
+        ):
             return None
     return (
         "A scene without video needs the owner's exact request for it. Put the words over "
-        "a filmed shot or on the end card."
+        "a filmed shot or on the end card, where a guarantee, returns line or warranty can go."
     )
 
 
