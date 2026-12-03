@@ -111,12 +111,20 @@ def run(
     repeats: int,
     parallel: int,
     yes: bool,
+    one_agent: bool = False,
     command: Callable[[int], list[str]] = player_command,
     poll_seconds: float = 10,
     say: TextIO = sys.stdout,
 ) -> int:
     """Play the sessions; 0 when every one was played, 2 on a STOP."""
     out.mkdir(parents=True, exist_ok=True)
+    saved_run = out / "run.json"
+    if (
+        saved_run.is_file()
+        and json.loads(saved_run.read_text()).get("one_agent", False) != one_agent
+    ):
+        print("This folder belongs to the other producer mode. Choose a new folder.", file=say)
+        return 1
     sessions = sessions_to_play(cases, repeats, out)
     cost = estimate(cases, sessions)
     messages = _message_count(cases, sessions)
@@ -133,12 +141,13 @@ def run(
     if not yes:
         print("Nothing started. Run again with --yes to spend it.", file=say, flush=True)
         return 0
-    _write_run(out, name, cases, repeats, cost)
+    _write_run(out, name, cases, repeats, cost, one_agent=one_agent)
     environment = {
         **os.environ,
         "REPEATED_ASKS_OUT": str(out.resolve()),
         "REPEATED_ASKS_CASES": str(cases_file.resolve()),
         "REPEATED_ASKS_REAL": "1",
+        "REPEATED_ASKS_ONE_AGENT": "1" if one_agent else "0",
         # pytest-django makes test_<name> from it, and each parallel worker its own copy.
         "DATABASE_URL": _database_url(name),
     }
@@ -233,12 +242,15 @@ def _database_url(name: str) -> str:
     return f"{root}/repeated_asks_{safe}"
 
 
-def _write_run(out: Path, name: str, cases: Sequence[Case], repeats: int, cost: Decimal) -> None:
+def _write_run(
+    out: Path, name: str, cases: Sequence[Case], repeats: int, cost: Decimal, *, one_agent: bool
+) -> None:
     info: dict[str, Any] = {
         "name": name,
         "started_at": datetime.now(UTC).isoformat(),
         "app_commit": _commit(),
         "asked_changes": True,
+        "one_agent": one_agent,
         "cases": [case.id for case in cases],
         "repeats": repeats,
         "estimate_usd": str(cost),

@@ -152,6 +152,10 @@ uv run python -m evals.repeated_asks run --cases-file evals/repeated_asks/cases_
 uv run python -m evals.repeated_asks report --cases-file evals/repeated_asks/cases_asked_changes.json --after <folder> --json <file>
 ```
 
+Add `--one-agent` to `run` to play the same cases with the producer's direct scene tools.
+Use a separate output folder for each mode. The run and session records say which mode was
+used, and both modes use faked picture, video, voice and page services.
+
 The first lines say how many sessions tried on each ask and how many matched the script's
 expectation. A technical break still shows that the producer started a run for that ask.
 The `breaks` scripts expect a run on the first ask, three further tries on the next three
