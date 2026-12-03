@@ -160,6 +160,7 @@ def edit_picture(step: SceneStep) -> ProducedItem:
     old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
     if old is not None:
         return old
+    reusable_media.check_ancestry(step.scene, [step.picture.file])
     recover_picture(step, "draw_scene_picture")
     tool = EditScenePicture.model_validate(step.tool_call.arguments)
     picks, _ = one_agent_scenes.DrawScenePicture(
@@ -203,6 +204,7 @@ class MakeSceneEndPicture(ChangeScenePicture):
 def make_end(step: SceneStep) -> ProducedItem:
     call = step.tool_call
     assert call.scene_run is not None and step.picture is not None
+    reusable_media.check_ancestry(step.scene, [step.picture.file])
     tool = MakeSceneEndPicture.model_validate(call.arguments)
     with step_lines.showing(step.scene.job, "making the end picture", scene_step=step):
         return make_end_picture.make_end_picture(

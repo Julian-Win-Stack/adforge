@@ -378,8 +378,9 @@ def test_pause_cancels_a_queued_draw_and_refuses_new_work(
 
 
 @pytest.mark.parametrize("tool", ["edit_scene_picture", "make_end_picture"])
+@pytest.mark.parametrize("while_queued", [False, True], ids=["before", "queued"])
 def test_an_excluded_source_photo_blocks_descendant_picture_work(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, tool: str
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, tool: str, while_queued: bool
 ) -> None:
     from jobs.library import ProductOnly
 
@@ -395,6 +396,18 @@ def test_an_excluded_source_photo_blocks_descendant_picture_work(
     say("Draw the second scene.")
     steps.run_held()
     assert len(handoffs("draw_scene_picture")) == 1
+    paid_edits = fake_model.edits_asked.copy()
+
+    def make_derivative() -> None:
+        fake_model.respond(
+            "produce",
+            turn(calls=[(tool, {"scene": 2, "change": "Move the mug closer.", "keep": []})]),
+        )
+        say("Move the mug closer in that picture.")
+
+    if while_queued:
+        make_derivative()
+        assert steps.held
 
     version = add_to_library(
         scene.job,
@@ -408,11 +421,11 @@ def test_an_excluded_source_photo_blocks_descendant_picture_work(
     )
     say("Do not use that photo again.")
     assert f"owner exclusions are {version.number}" in results_of("set_references")[-1]
-    fake_model.respond(
-        "produce", turn(calls=[(tool, {"scene": 2, "change": "Move the mug closer.", "keep": []})])
-    )
-    say("Move the mug closer in that picture.")
-
-    assert "owner excluded" in results_of(tool)[-1].casefold()
+    if while_queued:
+        steps.run_held()
+        assert "owner excluded" in recent_results(fake_model)[-1].text.casefold()
+    else:
+        make_derivative()
+        assert "owner excluded" in results_of(tool)[-1].casefold()
     assert not steps.held
-    assert len(handoffs("draw_scene_picture")) == 1
+    assert fake_model.edits_asked == paid_edits
