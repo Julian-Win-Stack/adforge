@@ -10,8 +10,18 @@ import sys
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from .cases import CASES
+from .music_briefs import MUSIC_BRIEF_CASES, distinct_instruments
+
+
+def fail_comparison(out: Path, record: dict[str, Any], reason: str) -> None:
+    record.update(status="fail", failure=reason)
+    path = out / "sessions" / f"{record['case']}--1" / "record.json"
+    updated = path.with_suffix(".tmp")
+    updated.write_text(json.dumps(record, indent=2) + "\n")
+    updated.replace(path)
 
 
 def main() -> int:
@@ -113,31 +123,28 @@ def main() -> int:
         for case in requested
         if (path := out / "sessions" / f"{case}--1" / "record.json").is_file()
     ]
-    counts = Counter(record["status"] for record in records)
-    comparison = {
-        record["case"]: record
-        for record in records
-        if record["case"] in {"product-music", "talking-music"} and record["status"] == "pass"
-    }
-    if len(comparison) == 2:
-        product_level = comparison["product-music"]["after"]["music_mix"]["alone"]
-        talking_level = comparison["talking-music"]["after"]["music_mix"]["under_voice"]
-        if (
-            product_level <= talking_level
-            or comparison["product-music"]["after"]["music_mix"]
-            == comparison["talking-music"]["after"]["music_mix"]
-        ):
-            comparison["product-music"].update(
-                status="fail",
-                failure=(
-                    "The Producer did not choose distinct levels for product footage and speech."
-                ),
+    passed = {record["case"]: record for record in records if record["status"] == "pass"}
+    if "product-music" in passed and "talking-music" in passed:
+        product = passed["product-music"]
+        product_mix = product["after"]["music_mix"]
+        talking_mix = passed["talking-music"]["after"]["music_mix"]
+        if product_mix["alone"] <= talking_mix["under_voice"] or product_mix == talking_mix:
+            fail_comparison(
+                out,
+                product,
+                "The Producer did not choose distinct levels for product footage and speech.",
             )
-            path = out / "sessions" / "product-music--1" / "record.json"
-            updated = path.with_suffix(".tmp")
-            updated.write_text(json.dumps(comparison["product-music"], indent=2) + "\n")
-            updated.replace(path)
-            counts.update({"fail": 1, "pass": -1})
+    first_case, second_case = MUSIC_BRIEF_CASES
+    if first_case in passed and second_case in passed:
+        first = passed[first_case]["after"]["music_brief"]
+        second = passed[second_case]["after"]["music_brief"]
+        if not distinct_instruments(first, second):
+            fail_comparison(
+                out,
+                passed[second_case],
+                "The two products' music requests named the same instruments.",
+            )
+    counts = Counter(record["status"] for record in records)
     missing = len(requested) - len(records)
     cost = sum((Decimal(record["producer_usd"]) for record in records), Decimal(0))
     summary = {

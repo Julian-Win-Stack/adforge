@@ -5,6 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .music_briefs import MUSIC_BRIEF_CASES, is_timed_music_brief
+
 
 @dataclass(frozen=True)
 class Evidence:
@@ -298,6 +300,18 @@ CASES = {
         "The plan did not give both people a spoken line.",
         two_speakers,
         "#1030 cast and speakers",
+    ),
+    **dict.fromkeys(
+        MUSIC_BRIEF_CASES,
+        Case(
+            "music-brief",
+            "Please make the instrumental track for this ad. Keep the plan as it is.",
+            "The music request did not name instruments, start at once and time a change.",
+            lambda e: bool(
+                e.made("create_music") and is_timed_music_brief(e.after.get("music_brief", ""))
+            ),
+            "#1143 timed music briefs",
+        ),
     ),
     "talking-music": Case(
         "ready-speaking",

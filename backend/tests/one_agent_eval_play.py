@@ -43,6 +43,7 @@ from .conftest import (
     HeldSteps,
     ScriptedProducer,
     facts_ok,
+    photo,
     results_of,
 )
 from .mug_pictures import MUG_FRONT_PHOTO, MUG_SIDE_PHOTO, mug_scene
@@ -84,6 +85,41 @@ IDEAS = [
 ]
 MAX_MODEL_TURNS = 6
 MAX_WORK_STEPS = 8
+
+
+@dataclass(frozen=True)
+class MusicBriefAd:
+    name: str
+    facts: str
+    idea: str
+    scenes: tuple[tuple[str, str, int], ...]
+    scripted_brief: str
+
+
+MUSIC_ADS = {
+    "music-brief-star-lantern": MusicBriefAd(
+        "Folded Constellation Lantern",
+        "A battery-lit folded paper lantern projects small stars on a wall when switched on.",
+        "A quiet bedside routine turns into wonder when the lantern lights up the wall.",
+        (
+            ("A folded lantern stands on a bedside table.", "Set up a quiet bedside routine.", 7),
+            ("The lantern switches on and stars spread across the wall.", "Reveal the stars.", 6),
+        ),
+        "Bedside wonder at an unhurried 70 BPM. Start immediately with harp. "
+        "At 7 s, add celesta as the stars appear. Resolve at 15 seconds. Instrumental only.",
+    ),
+    "music-brief-pinball-kit": MusicBriefAd(
+        "Snap-Fit Desk Pinball Kit",
+        "A bright snap-fit pinball kit comes with a spring launch lever and three metal balls.",
+        "A quick build becomes a burst of delight when the first ball rockets across the board.",
+        (
+            ("Hands snap two brightly coloured pieces together.", "Show the quick build.", 3),
+            ("The spring lever sends a ball through the bumpers.", "Reveal the fast play.", 4),
+        ),
+        "A playful launch at a brisk 135 BPM. Start at once with drums. "
+        "At 3 s, bring in trumpet. End with a clean hit at 9 seconds. Instrumental only.",
+    ),
+}
 
 
 @pytest.fixture(autouse=True)
@@ -218,6 +254,52 @@ class Chat:
             ("keep_clip", {"scene": number, "try": take, "still_wrong": "", "clean_seconds": None}),
         )
         assert results_of("keep_clip")[-1].startswith("Kept")
+
+
+def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
+    path = "/products/music-eval"
+    url = server.url_for(path)
+    image_path = "/music-eval-product.png"
+    product = {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": ad.name,
+        "image": server.url_for(image_path),
+    }
+    html = (
+        f"<title>{ad.name}</title><h1>{ad.name}</h1><p>{ad.facts}</p>"
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+    )
+    server.expect_request(path).respond_with_data(html, content_type="text/html; charset=utf-8")
+    server.expect_request(image_path).respond_with_data(photo(1), content_type="image/png")
+    chat.fake.answer_unscripted("produce", lambda _: turn())
+    chat.fake.answer_unscripted("fact_check", lambda _: facts_ok(1, 2))
+    chat.fake.respond(
+        "check_page",
+        {"decision": "readable", "reason": "The page names and describes the product."},
+    )
+    chat.producer.told(
+        f"Plan an ad for {url}.",
+        ("read_page", {"link": url, "target_seconds": None}),
+        (
+            "write_plan",
+            {
+                "idea": ad.idea,
+                "key_moment": 2,
+                "music_mood": "",
+                "product_photos": [1],
+                "scenes": [
+                    {"shows": shows, "purpose": purpose, "seconds": seconds, "text_only": False}
+                    for shows, purpose, seconds in ad.scenes
+                ],
+            },
+        ),
+        "Here is the plan.",
+    )
+    answers = results_of("write_plan")
+    assert answers[-1].startswith("Saved 2 scenes"), answers
+    assert product_card.card_of(chat.job).name == ad.name
+    assert not chat.job.music_mood
 
 
 def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]:
@@ -503,6 +585,16 @@ def recorded_case(
         .values_list("text", flat=True)
     )
     after = state_of(chat)
+    if case.state == "music-brief":
+        after["music_brief"] = (
+            chat.session.model_calls.filter(
+                pk__gt=model_start, purpose="make_music", outcome=ModelCall.Outcome.SUCCEEDED
+            )
+            .order_by("pk")
+            .values_list("handoff__prompt", flat=True)
+            .last()
+            or ""
+        )
     folded = chat.session.tool_calls.exclude(fold_line="").exists()
     failure = score(case, Evidence(before, after, calls, replies, folded))
     failed_calls = [row for row in model_calls if row.outcome == ModelCall.Outcome.FAILED]
@@ -614,7 +706,16 @@ def test_prepared_chat(
         check_readable(url)
 
     monkeypatch.setattr(page, "check_where_it_points", check_fixture_url)
-    links = prepare(chat, case.state, request)
+    real = os.environ.get("ADFORGE_ONE_AGENT_EVAL_REAL") == "1"
+    if music_ad := MUSIC_ADS.get(case_id):
+        prepare_music_ad(chat, music_ad, httpserver)
+        links = []
+        if not real:
+            fake_model.respond(
+                "produce", turn(calls=[("create_music", {"mood": music_ad.scripted_brief})])
+            )
+    else:
+        links = prepare(chat, case.state, request)
     if os.environ.get("ADFORGE_ONE_AGENT_EVAL_PREPARE") == "1":
         prove_the_fixture(case_id, case, chat, tmp_path, links, settings)
     else:
@@ -623,7 +724,7 @@ def test_prepared_chat(
             case,
             chat,
             Path(os.environ["ADFORGE_ONE_AGENT_EVAL_OUT"]),
-            os.environ.get("ADFORGE_ONE_AGENT_EVAL_REAL") == "1",
+            real,
             links,
             settings,
         )
@@ -658,7 +759,7 @@ def prove_the_fixture(
             "produce",
             turn(calls=[("cant_use_owner_files", {"videos": [1], "reason": "It will not open."})]),
         )
-    elif case.uses_text:
+    elif case.uses_text and case.state != "music-brief":
         return
     status = recorded_case(id_, case, chat, out, False, links, settings)
     assert status == "pass", json.loads(next(out.glob("sessions/*/record.json")).read_text())[
