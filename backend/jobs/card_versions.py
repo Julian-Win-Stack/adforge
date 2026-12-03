@@ -74,6 +74,19 @@ def shown(scene: Scene, *, made: list[work.Version] | None = None) -> list[CardV
     """The scene's clips as its card shows them, oldest first. A clip brought back by going
     back is the version it was brought back from, shown once: going back to v2 and back again
     leaves the card with the versions it had."""
+    versions, _ = _shown(scene, made=made)
+    return versions
+
+
+def last_selected_clip(scene: Scene) -> ProducedItem | None:
+    """The last kept clip, including after the scene's planned line changes."""
+    _, clip = _shown(scene)
+    return clip
+
+
+def _shown(
+    scene: Scene, *, made: list[work.Version] | None = None
+) -> tuple[list[CardVersion], ProducedItem | None]:
     if made is None:
         made = work.versions(scene)
     running_steps, unselected_steps, rulings = _try_results(scene)
@@ -97,7 +110,15 @@ def shown(scene: Scene, *, made: list[work.Version] | None = None) -> list[CardV
         else:
             shown_as[version.number] = version.number
         original.setdefault(render, shown_as[version.number])
-    in_ad = _in_the_ad(scene, made, shown_as, unselected_steps)
+    selected = _last_selected(made, shown_as, unselected_steps)
+    last_clip = selected.clip if selected is not None else None
+    in_ad = (
+        shown_as[selected.number]
+        if selected is not None
+        and last_clip is not None
+        and work.says_the_line_as_it_stands(scene, last_clip)
+        else None
+    )
     found: list[CardVersion] = []
     for version in made:
         clip = version.clip
@@ -123,7 +144,7 @@ def shown(scene: Scene, *, made: list[work.Version] | None = None) -> list[CardV
                 status=_status(here, verdict, working=clip.step_id in running_steps),
             )
         )
-    return found
+    return found, last_clip
 
 
 def use(scene: Scene, number: int) -> work.GoneBack:
@@ -217,13 +238,11 @@ def _status(here: bool, verdict: Verdict, *, working: bool) -> ClipStatus | None
     return None
 
 
-def _in_the_ad(
-    scene: Scene, made: list[work.Version], shown_as: dict[int, int], unselected: set[int]
-) -> int | None:
-    """The version the card shows the ad's clip for the scene as: its newest clip, while that
-    still says the scene's line as it stands. None when the line changed since, as the scene
-    waits for a clip of its new line."""
-    newest = next(
+def _last_selected(
+    made: list[work.Version], shown_as: dict[int, int], unselected: set[int]
+) -> work.Version | None:
+    """The newest saved clip that was selected, including an explicit restore."""
+    return next(
         (
             version
             for version in reversed(made)
@@ -236,11 +255,6 @@ def _in_the_ad(
         ),
         None,
     )
-    if newest is None or newest.clip is None:
-        return None
-    if not work.says_the_line_as_it_stands(scene, newest.clip):
-        return None
-    return shown_as[newest.number]
 
 
 def _free(scene: Scene, version: work.Version) -> bool:

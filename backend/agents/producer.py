@@ -130,6 +130,7 @@ from .loop import ToolResult as ToolResult
 from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
+from .one_agent_changes import FileSceneChange
 from .one_agent_filming import FilmScene, GiveUpScene, KeepSceneClip
 from .one_agent_pictures import (
     EditScenePicture,
@@ -694,6 +695,7 @@ ONE_AGENT_PRODUCER = replace(
             for tool in PRODUCER.tools
             if tool not in (StartSceneAgent, PassNote)
         ),
+        FileSceneChange,
         DrawScenePicture,
         UseShopPhoto,
         EditScenePicture,
@@ -728,7 +730,11 @@ ONE_AGENT_PRODUCER = replace(
     )
     .replace(SCENE_NOTE_RULES, "")
     .replace(ASKED_CHANGE_RULES, "")
-    .replace(IN_FLIGHT_MESSAGE_RULES, "Answer owner questions as soon as they come in.\n"),
+    .replace(
+        IN_FLIGHT_MESSAGE_RULES,
+        "Answer owner questions as soon as they come in. File each owner-requested scene change "
+        "before drawing or filming for it. If the scene is still working, wait for its result.\n",
+    ),
 )
 
 

@@ -48,6 +48,7 @@ from jobs.work import (
 from . import (
     card_picks,
     loop,
+    one_agent_changes,
     one_agent_filming,
     one_agent_pictures,
     one_agent_scenes,
@@ -1262,6 +1263,8 @@ def _fail(
         filmed = AgentFixTry.objects.filter(tool_call=step.tool_call).first()
         if filmed is not None:
             step.result += one_agent_filming.retry_notes(step, filmed, finding=True)
+    if step.kind in one_agent_scenes.MAKING_STEPS and (run := step.tool_call.scene_run) is not None:
+        step.result += one_agent_changes.result(run, step)
     step.save(update_fields=["status", "reason", "result", "finished_at"])
     if plainly is not None:
         step_signals.say_not_made(step, plainly, owner_can_help=owner_can_help and not recover)
