@@ -10,6 +10,7 @@ from jobs import library
 from jobs.models import Job, ProducedItem, ProductVideo, SceneStep
 
 from .conftest import ScriptedProducer, WorkerStopped, a_video, handoffs, results_of
+from .test_broll_sent_list_end_to_end import as_owner_videos
 from .test_free_scene_plan import free_plan
 from .test_one_agent_cast import CAST, shot
 from .test_one_agent_recovery import _approved_plan
@@ -87,7 +88,7 @@ def test_giving_up_on_an_owner_edit_restores_the_picture_and_video_references(
     video = job.product.videos.create(
         kind=ProductVideo.Kind.VIDEO,
         position=1,
-        file=file_store.save("page-video.mp4", a_video(96, 64, sound=True, seconds=5)),
+        file=file_store.save("owner-video.mp4", a_video(96, 64, sound=True, seconds=5)),
     )
     library.keep_watch(
         video,
@@ -102,6 +103,7 @@ def test_giving_up_on_an_owner_edit_restores_the_picture_and_video_references(
             transcript="",
         ),
     )
+    as_owner_videos()
     photos = [{"number": 1, "for": "state"}]
     moment = {"video": 1, "moment": 1}
     producer.told(
