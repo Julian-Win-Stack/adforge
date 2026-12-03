@@ -47,7 +47,8 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             playbooks.read("starting-guide"),
             playbooks.read("ad-types"),
         )
-        if session.tool_calls.filter(
+        if not session.one_agent
+        and session.tool_calls.filter(
             Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),
             tool__in=("read_page", "see_page", "use_photos"),
             result__contains=f"\n\n{PAGE_HEADING}",
@@ -66,7 +67,6 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     if session.one_agent:
         numbers = {picture.file: number for number, picture in chat_files.items()}
         notes = []
-        editing = False
         for job, scenes in plans:
             pending = (
                 bool(scenes)
@@ -77,16 +77,12 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
                 job, scenes, date=date, chat_pictures=numbers, editing=pending
             )
             notes.append(f"Ad {job.number}\n{note}" if multi else note)
-            editing = editing or pending
-        edit = (playbooks.read("edit"),) if editing else ()
         sections = (
             AD_AS_IT_STANDS,
             *shared,
             *(notes or [f"Today: {date}."]),
             *breakdowns,
             pictures,
-            *guidance,
-            *edit,
         )
         return "\n\n".join(section for section in sections if section)
     if not multi and not any(scenes for _, scenes in plans):

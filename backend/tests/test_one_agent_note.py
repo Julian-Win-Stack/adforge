@@ -6,7 +6,7 @@ import pytest
 from django.utils import timezone
 from pytest_django import Settings
 
-from agents import playbooks, snapshot
+from agents import one_agent_note, playbooks, snapshot
 from agents.models import ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -117,6 +117,7 @@ def test_planning_note_reports_only_saved_product_facts(ad: Job) -> None:
     assert "No scenes saved." in note
     assert "NOW: planning" in note
     assert all(word in note for word in playbooks.reminders("planning"))
+    assert playbooks.read("planning", one_agent=True) not in note
 
 
 @pytest.mark.django_db
@@ -143,7 +144,7 @@ def test_the_note_names_the_saved_presenter_and_their_available_picture(ad: Job)
         ({}, "making a product shot", "product-shot"),
     ],
 )
-def test_unmade_scene_uses_its_own_reminders(
+def test_unmade_scene_names_its_step(
     ad: Job, fields: dict[str, Any], step: str, book: playbooks.Playbook
 ) -> None:
     _plan(ad, **fields)
@@ -154,10 +155,11 @@ def test_unmade_scene_uses_its_own_reminders(
     assert "Not made." in note
     assert f"NOW: {step}" in note
     assert all(word in note for word in playbooks.reminders(book))
+    assert playbooks.read(book, one_agent=True) not in note
 
 
 @pytest.mark.django_db
-def test_every_kind_of_unmade_scene_contributes_its_reminders_once(ad: Job) -> None:
+def test_each_unmade_scene_step_is_named_once(ad: Job) -> None:
     _plan(ad, 1, line="It fits in my bag.")
     _plan(ad, 2, line="I can carry it.")
     _plan(ad, 3)
@@ -165,9 +167,8 @@ def test_every_kind_of_unmade_scene_contributes_its_reminders_once(ad: Job) -> N
     note = _note(ad)
 
     assert note.count("NOW:") == 1
-    books: tuple[playbooks.Playbook, ...] = ("talking-scene", "product-shot")
-    for book in books:
-        assert all(note.count(word) == 1 for word in playbooks.reminders(book))
+    assert note.count("making a speaking scene") == 1
+    assert note.count("making a product shot") == 1
 
 
 @pytest.mark.django_db
@@ -283,9 +284,17 @@ def test_a_give_up_displays_its_saved_alternative(ad: Job) -> None:
     assert "Given up: Show the detail in the opening." in note
     assert "keep the best take or give up" not in note
     assert "NOW:" not in note
+    assert one_agent_note.scene_settled(scene)
+
+    scene.kind = Scene.Kind.TEXT
+    scene.save(update_fields=["kind"])
+    assert "Words only. Given up: Show the detail in the opening." in _note(ad)
+    scene.kind = Scene.Kind.BROLL
+    scene.save(update_fields=["kind"])
 
     scene.shows = "A completely different shot."
     scene.save(update_fields=["shows"])
+    assert not one_agent_note.scene_settled(scene)
     rewritten = _note(ad)
     assert "Given up" not in rewritten
     assert "Tries: 0/4" in rewritten
@@ -322,6 +331,7 @@ def test_ready_scene_leads_to_editing_until_its_join_is_shown(ad: Job) -> None:
     assert "Music: ready. Words on screen: not written. Joined ad: none." in editing
     assert "NOW: editing" in editing
     assert all(word in editing for word in playbooks.reminders("edit"))
+    assert playbooks.read("edit", one_agent=True) not in editing
 
     finished = _media(
         ad,
