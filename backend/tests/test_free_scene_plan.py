@@ -264,3 +264,30 @@ def test_a_person_using_the_product_and_speaking_joins_with_captions(
     assert " ".join(caption["text"] for caption in ad.captions) == line
     messages = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
     assert any(attachment["finished_ad"] for msg in messages for attachment in msg["attachments"])
+
+
+def test_a_plan_whose_own_option_no_photo_shows_is_refused_with_the_options_photos_show(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    labelled_page: str,  # noqa: F811
+) -> None:
+    from .test_plan_card import _with_options
+
+    # Every photo shows a single stone: none is usable for Onyx.
+    picked = _with_options(["Jade", "Rose quartz", "Onyx"])
+    picked["pictures"][2] = {**picked["pictures"][2], "option": "Jade"}
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("pick_photos", picked)
+    producer.told(
+        f"Make an ad for {labelled_page}",
+        ("read_page", {"link": labelled_page, "target_seconds": None, "why": "To start."}),
+        ("write_plan", free_plan(free_scene(), product_option="Onyx", product_photos=[])),
+        ("write_plan", free_plan(free_scene(), product_option="Jade", product_photos=[1])),
+        "Planned.",
+    )
+
+    refused, saved = results_of("write_plan")
+    assert refused.startswith("Refused:") and '"Onyx"' in refused
+    assert "Jade" in refused and "Rose quartz" in refused
+    assert saved.startswith("Saved 1 scene")
+    assert Job.objects.get().product_option == "Jade"

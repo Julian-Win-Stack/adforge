@@ -149,10 +149,12 @@ def check_plan(
             )
         )
     elif missing:
+        photographed = dict.fromkeys(item.option for item in shop_photos if item.option)
         findings.append(
-            _Finding(
-                f'No usable shop photo shows "{option}". '
-                "Choose an option with a clear product photo."
+            _refusal(
+                f'No usable shop photo shows "{option}". The shop photos show only these '
+                f"product options: {'; '.join(photographed)}.",
+                "Choose one of them as the product option.",
             )
         )
     ad_colour = colours.entry(plan.product_colour or "")
