@@ -72,9 +72,9 @@ export function AdsPanel({
   return (
     <section
       id={id}
-      className={`ads-panel${drag ? " dragging" : ""}`}
+      className={`results-panel${drag ? " dragging" : ""}`}
       aria-label="Your ads"
-      style={drag ? ({ "--ads-panel-drag": `${drag.by}px` } as CSSProperties) : undefined}
+      style={drag ? ({ "--results-panel-drag": `${drag.by}px` } as CSSProperties) : undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape" && isNarrow()) onClose();
       }}
@@ -97,11 +97,11 @@ export function AdsPanel({
       }}
       onPointerCancel={() => setDrag(null)}
     >
-      <div className="ads-panel-head">
+      <div className="results-panel-head">
         <h2>Your ads</h2>
         <button
           type="button"
-          className="icon-button ads-panel-close"
+          className="icon-button results-panel-close"
           aria-label="Close your ads"
           title="Close"
           onClick={onClose}
@@ -110,7 +110,7 @@ export function AdsPanel({
         </button>
       </div>
       {ads.length > 1 && (
-        <div className="ads-panel-tabs" role="tablist" aria-label="Ads">
+        <div className="results-panel-tabs" role="tablist" aria-label="Choose an ad">
           {ads.map((one, index) => (
             <button
               key={one.ad}
@@ -121,22 +121,22 @@ export function AdsPanel({
               role="tab"
               id={`${id}-tab-${one.ad}`}
               aria-selected={one.ad === shown.ad}
-              aria-controls={`${id}-ad`}
+              aria-controls={`${id}-shown`}
               tabIndex={one.ad === shown.ad ? 0 : -1}
               onClick={() => onChoose(one.ad)}
               onKeyDown={(event) => onTabKey(event, index)}
             >
               {one.label}
               {one.work.noted.length > 0 && (
-                <i className="ads-panel-tab-noted" aria-label=", has notes" />
+                <i className="results-panel-tab-noted" aria-label=", has notes" />
               )}
             </button>
           ))}
         </div>
       )}
       <div
-        className="ads-panel-body"
-        id={`${id}-ad`}
+        className="results-panel-body"
+        id={`${id}-shown`}
         role={ads.length > 1 ? "tabpanel" : undefined}
         aria-labelledby={ads.length > 1 ? `${id}-tab-${shown.ad}` : undefined}
       >
@@ -216,13 +216,13 @@ function AdView({
   }
 
   return (
-    <div className="ads-panel-ad">
+    <div className="results-panel-item">
       {showing ? (
         <>
           <video
             ref={video}
             key={showing.attachment.url}
-            className="ads-panel-video"
+            className="results-panel-video"
             controls
             playsInline
             src={showing.attachment.url}
@@ -234,20 +234,20 @@ function AdView({
             onTimeUpdate={(event) => setNow(event.currentTarget.currentTime)}
           />
           {!isNewest && (
-            <p className="ads-panel-earlier-on" role="status">
+            <p className="results-panel-earlier-on" role="status">
               <span>Playing an earlier version.</span>
               <button type="button" onClick={() => play(null)}>
                 Back to the newest
               </button>
             </p>
           )}
-          <div className="ads-panel-actions">
-            <a className="ads-panel-download" href={newest?.attachment.url} download>
+          <div className="results-panel-actions">
+            <a className="results-panel-download" href={newest?.attachment.url} download>
               Download
             </a>
             <button
               type="button"
-              className="ads-panel-mark-fix"
+              className="results-panel-mark-fix"
               onClick={(event) => {
                 const player = video.current;
                 player?.pause();
@@ -268,7 +268,7 @@ function AdView({
             {older.length > 0 && (
               <button
                 type="button"
-                className="ads-panel-earlier-button"
+                className="results-panel-earlier-button"
                 aria-expanded={listOpen}
                 onClick={() => showList(!listOpen)}
               >
@@ -277,7 +277,7 @@ function AdView({
             )}
           </div>
           {listOpen && older.length > 0 && (
-            <ol className="ads-panel-earlier" aria-label="Earlier versions">
+            <ol className="results-panel-earlier" aria-label="Earlier versions">
               {older
                 .map((one, index) => ({ one, index }))
                 .reverse()
@@ -304,10 +304,10 @@ function AdView({
           )}
         </>
       ) : (
-        <p className="ads-panel-making">This ad is still being made.</p>
+        <p className="results-panel-making">This ad is still being made.</p>
       )}
       {parts.length > 0 && (
-        <div className="ad-bar" role="group" aria-label={`${label}'s scenes`}>
+        <div className="scene-bar" role="group" aria-label={`${label}'s scenes`}>
           {parts.map(({ number, scene, time }) => {
             const playsNow = playing && time !== null && now >= time.start && now < time.end;
             const isNoted = scene !== null && noted.has(scene);
@@ -315,7 +315,7 @@ function AdView({
               <button
                 key={number}
                 type="button"
-                className={`ad-bar-part${playsNow ? " playing" : ""}${isNoted ? " noted" : ""}`}
+                className={`scene-bar-part${playsNow ? " playing" : ""}${isNoted ? " noted" : ""}`}
                 style={time ? { flexGrow: time.end - time.start } : undefined}
                 aria-pressed={scene !== null && opened === scene}
                 aria-label={
@@ -333,7 +333,7 @@ function AdView({
         </div>
       )}
       {card ? (
-        <div className="ad-scene" key={`${work.ad}:${work.revision}:${card.scene}`}>
+        <div className="panel-scene" key={`${work.ad}:${work.revision}:${card.scene}`}>
           {showing && <SceneHead work={work} scene={card.scene} time={openedTime} noted={noted} />}
           <SceneCardView
             card={card}
@@ -346,7 +346,7 @@ function AdView({
         </div>
       ) : (
         parts.length > 0 && (
-          <p className="ads-panel-hint">Tap a scene to jump to it and write what to change.</p>
+          <p className="results-panel-hint">Tap a scene to jump to it and write what to change.</p>
         )
       )}
     </div>
@@ -371,9 +371,9 @@ function SceneHead({
   const says = inAd?.line ? `“${inAd.line}”` : (inAd?.shows ?? "");
   const picture = inAd?.picture ?? card?.picture?.url ?? null;
   return (
-    <div className="ad-scene-row">
+    <div className="panel-scene-row">
       {picture ? <img src={picture} alt="" loading="lazy" /> : <i />}
-      <span className="ad-scene-name">
+      <span className="panel-scene-name">
         Scene {scene}{" "}
         {time && (
           <small>
@@ -381,11 +381,11 @@ function SceneHead({
           </small>
         )}
       </span>{" "}
-      <span className="ad-scene-says">{says}</span>{" "}
+      <span className="panel-scene-says">{says}</span>{" "}
       {card?.busy ? (
-        <span className="ad-scene-mark busy">Being fixed</span>
+        <span className="panel-scene-mark busy">Being fixed</span>
       ) : noted.has(scene) ? (
-        <span className="ad-scene-mark">Note</span>
+        <span className="panel-scene-mark">Note</span>
       ) : null}
     </div>
   );

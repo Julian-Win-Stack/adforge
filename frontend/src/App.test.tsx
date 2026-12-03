@@ -1622,8 +1622,8 @@ async function noteScenes() {
 
 /** What scene `n`, opened in the panel, says of itself: being fixed, or waiting. */
 function statusOf(n: number) {
-  const opened = sceneCard(n).closest(".ad-scene") as HTMLElement;
-  return opened.querySelector(".ad-scene-mark.busy, .scene-status")?.textContent ?? null;
+  const opened = sceneCard(n).closest(".panel-scene") as HTMLElement;
+  return opened.querySelector(".panel-scene-mark.busy, .scene-status")?.textContent ?? null;
 }
 
 test("after the notes, a scene being redone says so until its new clip lands, the ad and its panel staying", async () => {
@@ -1993,7 +1993,7 @@ test("a scene with only a picture says it is being fixed when its picture starts
   await waitFor(() => expect(statusOf(5)).toBe("Being fixed"));
   expect(sceneCard(5).classList.contains("busy")).toBe(true);
   expect(
-    (sceneCard(5).closest(".ad-scene") as HTMLElement).querySelector("img")?.getAttribute("src"),
+    (sceneCard(5).closest(".panel-scene") as HTMLElement).querySelector("img")?.getAttribute("src"),
   ).toBe("/media/p5.png");
 });
 
@@ -2138,7 +2138,7 @@ test("a card shows every clip in a strip with what the check said, the one in th
       .getAllByRole("button")
       .map((one) => one.getAttribute("aria-label")),
   ).toEqual(["v1, failed the check", "v2, passed the check", "v3, not checked, in the ad"]);
-  expect(thumb(/^v3/).classList.contains("in-ad")).toBe(true);
+  expect(thumb(/^v3/).classList.contains("in-final")).toBe(true);
   // The one in the ad plays in the ad itself, not again in the row.
   expect(playing()).toBeNull();
   // One passed, so the owner isn't asked to pick.

@@ -30,7 +30,7 @@ export function MarkClipFix({
   return (
     <button
       type="button"
-      className="ads-panel-mark-fix clip-mark-fix"
+      className="results-panel-mark-fix clip-mark-fix"
       aria-label={`Mark a fix on ${action.name ?? action.source.label}`}
       onClick={(event) => {
         const video = player.current;

@@ -12,7 +12,8 @@ Warm dark greys, a soft Ember light behind the chat, white main buttons, Ember o
 8. Keep session list rows about 32px tall.
 9. Use Inter for reading text, buttons and labels. Use `--font-display` for the brand name, the top bar's chat title, the first-screen headline, the question on the Ideas card and the ads panel title. Set titles at weight 600 or 700 with slightly tight letter spacing.
 10. Give a picture progress frame `--box-ground`, a `--border-strong` edge and the picture's corner. Use `--accent-picture-fill` for the rising light and `--accent-picture-edge` with `--shadow-ember-picture-edge` at its top. Sweep `--picture-progress-sweep` across the frame. Use the display font with tabular figures for the percentage. With reduced motion, hide the sweep and fade in the finished picture without scaling it.
+11. Never give a class or id a word that is, or starts as, `ad` or `sponsor` (`ads-panel`, `ad-bar`, `adcard`), and never use an advert word alone as an `aria-label` (`Ads`). Ad blockers hide those on every site, so the piece vanishes for an owner who runs one. Name a piece for what it holds: `results-panel`, `scene-bar`, `finished-card`. The check and its word lists are in `frontend/src/advertNames.ts`.
 
 Text emphasis comes from `--text`, `--text-2` and `--text-3`. Render the agent's bold text as bold and keep passage replies tied to the exact source words.
 
-The stylesheet test (`frontend/src/styles.test.ts`) names every rule that uses another text size, corner or shadow, or an Ember value outside its approved marks. The video caption stylesheet follows the rendered ad's typography and scales with the clip.
+The stylesheet test (`frontend/src/styles.test.ts`) names every rule that uses another text size, corner or shadow, or an Ember value outside its approved marks, and every class named like an advert. The video caption stylesheet follows the rendered ad's typography and scales with the clip.

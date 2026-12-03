@@ -67,7 +67,7 @@ function Panel({
   const ad: PanelAd = { ad: 1, label: "Your ad", work: first, videos: [], cut: true };
   return (
     <AdsPanel
-      id="ads"
+      id="results"
       ads={[ad]}
       shown={ad}
       onChoose={() => {}}

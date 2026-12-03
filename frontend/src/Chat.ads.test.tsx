@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
+import { isAnAdvertWord, readsLikeAnAdvert } from "./advertNames";
 import { checkClip } from "./api";
 import type { CardVersion, Message, PlanCard, ScenePlanRevision } from "./api";
 import { useSceneWork } from "./sceneWork";
@@ -292,7 +293,8 @@ test("a fix send holds at most ten marks", async () => {
   expect(inPanel.getAllByRole("listitem")).toHaveLength(10);
 });
 
-test("three finished ads make three tabs, each with its own video and versions of scene 1", async () => {
+/** A chat whose three ads are finished, each with two versions of its scene 1. */
+async function renderThreeAds() {
   const conversation = [
     message(1, { role: "user", text: "Make three ads for my mug." }),
     ...[1, 2, 3].flatMap((ad) => [
@@ -326,6 +328,11 @@ test("three finished ads make three tabs, each with its own video and versions o
     return Response.json(conversation.filter((one) => one.seq > after));
   });
   await renderChat();
+  return { swaps };
+}
+
+test("three finished ads make three tabs, each with its own video and versions of scene 1", async () => {
+  const { swaps } = await renderThreeAds();
 
   expect(screen.getByRole("button", { name: "Your ads · 3" })).toBeTruthy();
   const tabs = panel().getAllByRole("tab");
@@ -366,6 +373,18 @@ test("three finished ads make three tabs, each with its own video and versions o
   expect(openScene(2, 1).getByText("“Ad 2's version 2.”")).toBeTruthy();
   expect(swaps).toEqual([{ ad: 2, version: 2 }]);
   expect(openScene(1, 1).getByText("“Ad 1's version 1.”")).toBeTruthy();
+});
+
+test("nothing in a chat with finished ads is named the way ad blockers hide", async () => {
+  await renderThreeAds();
+  expect(panel().getAllByRole("tab")).toHaveLength(3);
+  expect(openScene(2, 1).getByRole("button", { name: /v2/ })).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /Watch$/ })).toHaveLength(3);
+  const everything = [...document.body.querySelectorAll("*")];
+  const names = everything.flatMap((one) => [...one.classList, ...(one.id ? [one.id] : [])]);
+  expect([...new Set(names)].filter(readsLikeAnAdvert)).toEqual([]);
+  const labels = everything.map((one) => one.getAttribute("aria-label") ?? "");
+  expect(labels.filter(isAnAdvertWord)).toEqual([]);
 });
 
 test("a notice's link to a clip of an ad still being made opens the panel there; notes on both ads and a reply go in one message", async () => {
@@ -445,7 +464,7 @@ test("a notice's link to a clip of an ad still being made opens the panel there;
   ).toBe("");
   // Ad 1's tab carries the dot of its note; Ad 2's has none yet.
   expect(panel().getByRole("tab", { name: "Ad 1, has notes" })).toBeTruthy();
-  expect(tab.querySelector(".ads-panel-tab-noted")).toBeNull();
+  expect(tab.querySelector(".results-panel-tab-noted")).toBeNull();
   fireEvent.change(second.getByRole("textbox", { name: "Note for scene 1" }), {
     target: { value: "Use this mug." },
   });
@@ -453,7 +472,7 @@ test("a notice's link to a clip of an ad still being made opens the panel there;
     target: { files: [new File(["photo"], "mug.png", { type: "image/png" })] },
   });
   fireEvent.click(panel().getByRole("button", { name: "Add" }));
-  expect(tab.querySelector(".ads-panel-tab-noted")).toBeTruthy();
+  expect(tab.querySelector(".results-panel-tab-noted")).toBeTruthy();
   const rows = within(screen.getByRole("list", { name: "2 scene notes" })).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual([
     "Ad 1 · Scene 1Keep the wide angle.",

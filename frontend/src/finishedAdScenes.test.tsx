@@ -184,7 +184,7 @@ function sceneButton(scene: number) {
 
 /** The scene opened under the bar. */
 function opened() {
-  return panel().querySelector(".ad-scene") as HTMLElement;
+  return panel().querySelector(".panel-scene") as HTMLElement;
 }
 
 function player() {

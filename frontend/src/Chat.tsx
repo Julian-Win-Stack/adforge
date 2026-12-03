@@ -429,7 +429,7 @@ export function Chat({
     panelAds.find(({ ad }) => ad === chosenAd) ??
     panelAds.find(({ ad }) => ad === lastFinished) ??
     panelAds.at(-1);
-  const panelId = `ads-panel-${sessionId ?? "new"}`;
+  const panelId = `results-panel-${sessionId ?? "new"}`;
   /** A small picture of an ad: its first scene as it is in the ad. */
   const adPicture = (ad: number) => {
     const adWork = work.byAd.get(ad);
@@ -508,7 +508,7 @@ export function Chat({
         {panelAds.length > 0 && (
           <button
             type="button"
-            className="ads-panel-pill"
+            className="results-panel-pill"
             aria-expanded={adsOpen}
             aria-controls={adsOpen ? panelId : undefined}
             onClick={() => {
