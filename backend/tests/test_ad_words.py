@@ -222,16 +222,14 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
         "The first page is ready.",
     )
     answer = results_of("write_words_page")[-1]
-    for finding in (
+    findings = (
         "end card has no product picture",
         "end card has no price",
-        "Scene 2 has no text",
-        "Scene 3 has no text",
         "“Shop now” has no entrance animation",
         "“Limited offer” has no entrance animation",
-    ):
-        assert finding in answer
-    assert "Scene 1 has no text" not in answer
+    )
+    assert all(finding in answer for finding in findings)
+    assert "has no text over its filmed shot" not in answer
     assert notices_of_findings() == []
 
     # A layer saved before reviews existed is inspected when used for its next join.
@@ -244,7 +242,8 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     producer.told("Join the video.", ("assemble_ad", {"ad": 1}), "Here it is.")
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
     (notice,) = notices_of_findings()
-    assert "end card has no product picture" in notice and "Scene 3 has no text" in notice
+    assert all(finding in notice for finding in findings)
+    assert "has no text over its filmed shot" not in notice
     job.refresh_from_db()
     assert job.words_page == original
     assert any(

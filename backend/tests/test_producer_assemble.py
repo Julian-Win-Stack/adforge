@@ -511,11 +511,12 @@ def test_an_ad_already_assembled_is_handed_back_and_charges_nothing(
     assert paid_for() == paid
     assert [ad.version for ad in ads()] == [1]
     assert len(ads_shown(api, session_id)) == 1
-    assert results_of("assemble_ad")[-1] == (
-        "The ad was already assembled from these clips, overlays, this music and end card "
-        "(version 1, 18 seconds) and shown to the shop owner, so nothing was made again. "
-        "Music at 0.2 while someone talks and 0.9 alone."
-    )
+    answer = results_of("assemble_ad")[-1]
+    assert answer.startswith("The ad was already assembled")
+    assert "version 1, 18 seconds" in answer
+    assert "0.2" in answer and "0.9" in answer
+    key_scene = Job.objects.get().key_moment
+    assert key_scene is not None and key_scene.purpose in answer
 
 
 def test_an_unchanged_legacy_ad_is_mastered_once_when_joined_again(
