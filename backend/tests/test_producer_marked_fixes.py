@@ -229,24 +229,30 @@ def test_a_fix_on_an_old_end_card_names_the_latest_version_and_uses_the_saved_fi
     assert [picture.label for picture in heard.pictures] == ["Fix 1: whole picture"]
 
 
-def test_a_missing_marked_video_keeps_the_fix_and_records_the_fallback_only_once(
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "corrupt"])
+def test_an_unreadable_marked_video_keeps_each_fix_and_records_one_fallback(
     api: APIClient,
     session_id: str,
     filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
     fake_model: FakeModel,
+    missing: bool,
 ) -> None:
     _, video, source = filmed_ad
-    file_store.delete(video.file)
+    if missing:
+        file_store.delete(video.file)
+    else:
+        (settings.MEDIA_ROOT / video.file).write_bytes(b"This is no longer a video.")
     path = f"/api/sessions/{session_id}/messages/"
-    message = _send(api, path, source, FIX)
+    message = _send(api, path, source, FIX, OTHER_FIX)
 
     for attempt in range(2):
         if attempt:
             api.post(path, {"text": "That knit in the fix is the cuff."}, format="json")
         heard = _given(fake_model, message)
         assert str(FIX["words"]) in heard.text
+        assert str(OTHER_FIX["words"]) in heard.text
         assert "x=53.33% y=42.50% w=37.78% h=30.00%" in heard.text
-        assert "Pictures: none (the picture could not be made)" in heard.text
+        assert heard.text.count("Pictures: none (the picture could not be made)") == 2
         assert heard.pictures == []
         warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
         assert [item["kind"] for item in warnings] == ["marked_fix_pictures_unavailable"]

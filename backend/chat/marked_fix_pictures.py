@@ -27,55 +27,57 @@ def prepare(video: MarkedVideo) -> None:
         try:
             file_store.copy_to(video.video_file, source)
         except OSError as error:
-            for fix_id in unfinished:
-                _prepare_one(video, fix_id, source, source_error=error)
-        else:
-            for fix_id in unfinished:
+            _mark_failed(video, unfinished, error)
+            return
+        for fix_id in unfinished:
+            try:
                 _prepare_one(video, fix_id, source)
+            except (MarkedFrameError, OSError) as error:
+                _mark_failed(video, [fix_id], error)
 
 
-def _prepare_one(
-    video: MarkedVideo, fix_id: int, source: Path, *, source_error: OSError | None = None
-) -> None:
+def _prepare_one(video: MarkedVideo, fix_id: int, source: Path) -> None:
     with transaction.atomic():
         fix = MarkedFix.objects.select_for_update().get(pk=fix_id)
         if fix.picture or fix.frames_failed:
             return
-        try:
-            if source_error is not None:
-                raise source_error
-            made = mark_frame(source, fix.at, [Box(**box) for box in fix.boxes])
-            folder = f"marked-fixes/{video.message.session_id}/{fix.pk}"
-            fix.picture = _keep(f"{folder}/whole.jpg", made.whole)
-            fix.close_ups = [
-                _keep(f"{folder}/close-up-{number}.jpg", crop)
-                for number, crop in enumerate(made.close_ups, 1)
-            ]
-        except (MarkedFrameError, OSError) as error:
-            fix.frames_failed = True
-            fix.picture = ""
-            fix.save(update_fields=["frames_failed", "picture"])
+        made = mark_frame(source, fix.at, [Box(**box) for box in fix.boxes])
+        folder = f"marked-fixes/{video.message.session_id}/{fix.pk}"
+        fix.picture = _keep(f"{folder}/whole.jpg", made.whole)
+        fix.close_ups = [
+            _keep(f"{folder}/close-up-{number}.jpg", crop)
+            for number, crop in enumerate(made.close_ups, 1)
+        ]
+        # The composer may already have shown this message without any pictures.
+        locked = Session.objects.select_for_update().get(pk=video.message.session_id)
+        # The Producer has already advanced the read mark under this same lock.
+        # A withdrawal that beat it prevented this work from being scheduled at all.
+        changed = locked.messages.filter(pk=video.message_id, role=Message.Role.USER).update(
+            change=messages.next_change(locked)
+        )
+        if changed:
+            fix.width, fix.height = made.width, made.height
+            fix.save(update_fields=["picture", "close_ups", "width", "height"])
+
+
+def _mark_failed(video: MarkedVideo, fix_ids: list[int], error: Exception) -> None:
+    # All these fixes name the same source. Keep every failed row and one warning for
+    # that marked message, in the same transaction, even if workers overlap or restart.
+    with transaction.atomic():
+        MarkedVideo.objects.select_for_update().only("pk").get(pk=video.pk)
+        warned = video.fixes.filter(frames_failed=True).exists()
+        updated = video.fixes.filter(pk__in=fix_ids, picture="", frames_failed=False).update(
+            frames_failed=True
+        )
+        if updated and not warned:
             notices.record(
                 video.message.session,
                 notices.MARKED_FIX_PICTURES_UNAVAILABLE,
-                f"Could not prepare marked fix {fix.number} on {video.label} "
+                f"Could not prepare all marked pictures on {video.label} "
                 f"from message {video.message.seq}: {error}",
                 Message.Level.PROBLEM,
-                scene=fix.scene,
                 job=video.job,
             )
-        else:
-            # The composer may already have shown this message without any pictures.
-            locked = Session.objects.select_for_update().get(pk=video.message.session_id)
-            # The Producer has already advanced the read mark under this same lock.
-            # A withdrawal that beat it prevented this work from being scheduled at all.
-            changed = locked.messages.filter(pk=video.message_id, role=Message.Role.USER).update(
-                change=messages.next_change(locked)
-            )
-            if not changed:
-                return
-            fix.width, fix.height = made.width, made.height
-            fix.save(update_fields=["picture", "close_ups", "width", "height"])
 
 
 def _keep(key: str, picture: bytes) -> str:
