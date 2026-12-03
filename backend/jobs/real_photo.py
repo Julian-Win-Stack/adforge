@@ -7,7 +7,7 @@ up before it blends the original pixels back into the middle."""
 
 import io
 import statistics
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -176,6 +176,7 @@ def fit(
     method: FitChoice | None = None,
     continues_above: str = "",
     continues_below: str = "",
+    on_drawing: Callable[[], None] | None = None,
 ) -> Fitted:
     """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
     (percent of its width and height) or extended with drawn bands. Old calls without a
@@ -195,7 +196,7 @@ def fit(
     prompt = EXTEND_PROMPT
     if continues_above and continues_below:
         prompt += f"\nAbove the photo: {continues_above}\nBelow the photo: {continues_below}"
-    file, unaligned = _extended(job, picture, extended, prompt)
+    file, unaligned = _extended(job, picture, extended, prompt, on_drawing)
     return Fitted(
         file,
         "extended",
@@ -206,7 +207,11 @@ def fit(
 
 
 def _extended(
-    job: Job, picture: PIL.Image.Image, drawn_before: str | None, prompt: str
+    job: Job,
+    picture: PIL.Image.Image,
+    drawn_before: str | None,
+    prompt: str,
+    on_drawing: Callable[[], None] | None,
 ) -> tuple[str, tuple[Edge, ...]]:
     """`picture` whole across the tall frame's width, the bands above and below drawn by the
     picture model (or `drawn_before`) and lined up under it, and its own pixels pasted back
@@ -217,11 +222,14 @@ def _extended(
     if key is None:
         canvas = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), (128, 128, 128))
         canvas.paste(shown, (0, top))
+        canvas_file = _saved(canvas, "real-photo-canvas.png")
+        if on_drawing is not None:
+            on_drawing()
         key = edit_picture(
             job=job,
             purpose="extend_real_photo",
             prompt=prompt,
-            pictures=[_saved(canvas, "real-photo-canvas.png")],
+            pictures=[canvas_file],
             keep_shape=True,
         )
     try:

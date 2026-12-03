@@ -320,21 +320,73 @@ export type Polled = {
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
   stepLine: StepLine | null;
+  pictureProgress: PictureProgressReport;
   change: number | null;
   removed: readonly number[];
   taken: readonly number[];
   scenePlan: ScenePlanRevision;
 };
 
+export type DrawingPicture = {
+  key: string;
+  elapsed_seconds: number;
+  usual_seconds: number;
+  width: number;
+  height: number;
+  caption: string | null;
+};
+
+export type PictureProgressReport = {
+  active: DrawingPicture[];
+  landed: { key: string; seq: number }[];
+};
+
+function pictureProgressOf(response: Response): PictureProgressReport {
+  const header = response.headers.get("X-Picture-Progress");
+  const empty: PictureProgressReport = { active: [], landed: [] };
+  if (!header) return empty;
+  try {
+    const report = JSON.parse(header) as Partial<PictureProgressReport> | null;
+    if (!report || !Array.isArray(report.active) || !Array.isArray(report.landed)) return empty;
+    return {
+      active: report.active.filter(
+        (item) =>
+          item &&
+          typeof item.key === "string" &&
+          Number.isFinite(item.elapsed_seconds) &&
+          item.elapsed_seconds >= 0 &&
+          Number.isFinite(item.usual_seconds) &&
+          item.usual_seconds > 0 &&
+          Number.isFinite(item.width) &&
+          item.width > 0 &&
+          Number.isFinite(item.height) &&
+          item.height > 0 &&
+          (item.caption === null || typeof item.caption === "string"),
+      ),
+      landed: report.landed.filter(
+        (item) => item && typeof item.key === "string" && Number.isSafeInteger(item.seq),
+      ),
+    };
+  } catch {
+    return empty;
+  }
+}
+
 export async function getMessagesSince(
   sessionId: string,
   after: number,
   changedAfter: number | null = null,
+  pictureKeys: readonly string[] = [],
 ): Promise<Polled> {
   const changes = changedAfter === null ? "" : `&changed_after=${changedAfter}`;
-  const response = await fetch(`/api/sessions/${sessionId}/messages/?after=${after}${changes}`, {
-    headers: { "X-Step-Line-Format": "parts" },
-  });
+  const trackedPictures =
+    pictureKeys.length > 0 ? `&picture_keys=${encodeURIComponent(pictureKeys.join(","))}` : "";
+  const response = await fetch(
+    `/api/sessions/${sessionId}/messages/?after=${after}${changes}&picture_progress=1${trackedPictures}`,
+    {
+      headers: { "X-Step-Line-Format": "parts" },
+    },
+  );
   const messages = await readJson<Message[]>(response);
   const readUpTo = response.headers.get("X-Producer-Read-Up-To");
   const line = JSON.parse(response.headers.get("X-Step-Line") ?? "null") as
@@ -351,6 +403,7 @@ export async function getMessagesSince(
     removed: numbersIn(response, "X-Removed-Messages"),
     taken: numbersIn(response, "X-Taken-Messages"),
     stepLine: typeof line === "string" ? { place: "", action: line } : line,
+    pictureProgress: pictureProgressOf(response),
     scenePlan: scenePlanOf(response),
   };
 }

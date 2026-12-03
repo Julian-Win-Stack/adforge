@@ -65,7 +65,9 @@ function fakeBackend() {
       Object.assign(session, body);
       return Response.json(session);
     }
-    const poll = url.match(/^\/api\/sessions\/([\w-]+)\/messages\/\?after=\d+$/);
+    const poll = new URL(url, "http://chat.example").pathname.match(
+      /^\/api\/sessions\/([\w-]+)\/messages\/$/,
+    );
     if (poll) {
       const current = sessions.find((session) => session.id === poll[1])!;
       return Response.json([], {

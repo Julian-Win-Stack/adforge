@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from chat import session_copy
-from chat.models import Folder, Message, Session, StepLine
+from chat.models import Folder, Message, PictureProgress, Session, StepLine
 from evals.owner_notes.chat import Chat, Notes, send_notes
 from gateway.fake import FakeModel, turn
 from jobs import plan_edits
@@ -260,8 +260,8 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
                 belongs.add(model)
                 grew = True
 
-    # A Step line reports a live operation. A finished session has no progress to copy.
-    assert set(session_copy.MODELS) == belongs - {StepLine}
+    # Waiting lines and drawing progress belong to live work in the original chat.
+    assert set(session_copy.MODELS) == belongs - {StepLine, PictureProgress}
 
 
 def test_every_json_field_of_a_copied_table_is_known_to_hold_row_ids_or_not() -> None:

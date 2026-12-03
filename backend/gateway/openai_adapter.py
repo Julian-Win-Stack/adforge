@@ -55,7 +55,7 @@ _BLOCKED_CODES = {"content_policy_violation", "content_filter", "moderation_bloc
 # Why an answer stopped before the end when the safety filter stopped what the model wrote.
 _FILTERED = "content_filter"
 # Upright, the shape of the clips the portrait becomes.
-_PORTRAIT_SIZE: Any = "720x1280"
+_PORTRAIT_SIZE: Any = catalog.DRAW_SIZE
 
 
 class OpenAIProvider:

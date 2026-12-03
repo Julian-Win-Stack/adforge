@@ -45,10 +45,31 @@
   --accent-tint-edge: rgba(255, 122, 69, 0.34);
   --accent-pill: rgba(255, 122, 69, 0.16);
   --accent-text: #ffa27a;
+  --accent-picture-fill: linear-gradient(
+    180deg,
+    rgba(255, 154, 92, 0.5),
+    rgba(255, 95, 58, 0.2) 55%,
+    rgba(255, 64, 112, 0.12)
+  );
+  --accent-picture-edge: linear-gradient(
+    90deg,
+    transparent,
+    #ffc29a 30%,
+    #fff1e2 50%,
+    #ffc29a 70%,
+    transparent
+  );
+  --picture-progress-sweep: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 236, 214, 0.1) 50%,
+    transparent 65%
+  );
   --box-ground: linear-gradient(180deg, #27221c, #1f1b17);
   --shadow-box: 0 22px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 236, 214, 0.07);
   --shadow-ember: 0 6px 18px rgba(255, 110, 60, 0.4);
   --shadow-ember-small: 0 4px 14px rgba(255, 110, 60, 0.35);
+  --shadow-ember-picture-edge: 0 0 18px 3px rgba(255, 140, 80, 0.55);
   --glow:
     radial-gradient(760px 400px at 20% -8%, rgba(255, 122, 69, 0.26), transparent 68%),
     radial-gradient(640px 360px at 92% -12%, rgba(255, 64, 112, 0.14), transparent 70%);
@@ -1571,6 +1592,173 @@ button.plan-card-row:not(:disabled):hover,
 
 .attachments a:hover .picture {
   border-color: var(--border-strong);
+}
+
+.picture-progress-frames {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.picture-progress-frames .picture-progress-figure {
+  max-width: 100%;
+}
+
+.picture-progress-figure[data-leaving="true"] {
+  animation: picture-progress-fade 240ms ease-out both;
+}
+
+.picture-progress,
+.picture-arrival {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-12);
+}
+
+.picture-progress {
+  border: 1px solid var(--border-strong);
+  background: var(--box-ground);
+}
+
+.picture-progress-fill {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--picture-progress);
+  background: var(--accent-picture-fill);
+  transition: height 300ms linear;
+}
+
+.picture-progress-fill::before {
+  content: "";
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  background: var(--accent-picture-edge);
+  box-shadow: var(--shadow-ember-picture-edge);
+}
+
+.picture-progress-sweep {
+  position: absolute;
+  inset: 0;
+  background: var(--picture-progress-sweep);
+  background-size: 250% 100%;
+  animation: picture-progress-sweep 2.2s linear infinite;
+}
+
+.picture-progress-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.picture-progress-label b {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: var(--font-size-32);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.picture-arrival {
+  display: block;
+}
+
+.picture-arrival > .picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.picture-arrival:has(.picture-progress-complete) > .picture {
+  opacity: 0;
+}
+
+.picture-arrival[data-revealing="true"] > .picture {
+  animation: picture-reveal 700ms ease-out both;
+}
+
+.picture-progress-complete {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.picture-progress-complete .picture-progress-fill {
+  animation: picture-progress-finish 180ms ease-out both;
+}
+
+.picture-arrival[data-revealing="true"] .picture-progress-complete {
+  animation: picture-progress-fade 700ms ease-out both;
+}
+
+@keyframes picture-progress-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@keyframes picture-progress-finish {
+  from {
+    height: var(--picture-progress-previous);
+  }
+  to {
+    height: var(--picture-progress);
+  }
+}
+
+@keyframes picture-progress-fade {
+  25% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes picture-reveal {
+  0%,
+  25% {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes picture-reveal-still {
+  0%,
+  25% {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picture-progress-sweep {
+    display: none;
+  }
+
+  .picture-arrival[data-revealing="true"] > .picture {
+    animation-name: picture-reveal-still;
+  }
 }
 
 .video {

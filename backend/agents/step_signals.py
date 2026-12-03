@@ -8,10 +8,11 @@ Nothing made is the developer's to know, not the shop owner's (spec #272): it is
 and the chat gets a notice with no words, which the scene's card reads its state from and
 the chat doesn't show. An unusable file the owner sent gets its reason in words."""
 
-from chat import messages
+from chat import messages, picture_progress
 from chat.models import Message
+from gateway.gateway import EDIT_SIZE
 from jobs import notices
-from jobs.models import SceneStep
+from jobs.models import ProducedItem, SceneStep
 
 # The scene steps the chat follows, and their names in what it is told. A line's audio and
 # its transcript are the producer's to judge, so the shop owner isn't told of them.
@@ -48,6 +49,12 @@ def say_started(step: SceneStep) -> None:
         text=f"{'Remaking' if again else 'Making'} scene {started.scene}'s {name}.",
         step=started,
     )
+    if (
+        started.kind == Message.StepKind.STARTING_PICTURE
+        and name == "starting picture"
+        and not step.scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+    ):
+        picture_progress.start(step.tool_call, EDIT_SIZE, step=step)
 
 
 def say_not_made(step: SceneStep, why: str, *, owner_can_help: bool = False) -> None:

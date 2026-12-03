@@ -3,6 +3,7 @@ import uuid
 from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 
 class Folder(models.Model):
@@ -139,6 +140,26 @@ class StepLine(models.Model):
 
     def __str__(self) -> str:
         return self.action
+
+
+class PictureProgress(models.Model):
+    """The time a visible picture started and, if it landed, the message that showed it."""
+
+    tool_call = models.OneToOneField("agents.ToolCall", on_delete=models.CASCADE)
+    scene_step = models.ForeignKey("jobs.SceneStep", on_delete=models.CASCADE, null=True)
+    producer_copy = models.UUIDField(null=True)
+    width = models.PositiveSmallIntegerField()
+    height = models.PositiveSmallIntegerField()
+    usual_seconds = models.FloatField()
+    started_at = models.DateTimeField(default=timezone.now)
+    stopped_at = models.DateTimeField(null=True)
+    landing = models.OneToOneField("Message", on_delete=models.CASCADE, null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["stopped_at"], name="picture_progress_recent")]
+
+    def __str__(self) -> str:
+        return f"Picture from tool call {self.tool_call_id}"
 
 
 class Message(models.Model):

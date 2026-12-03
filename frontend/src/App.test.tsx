@@ -90,7 +90,8 @@ function fakeBackend() {
       return Response.json(sessions.map(summary));
     }
 
-    const messages = url.match(/^\/api\/sessions\/([\w-]+)\/messages\/(?:\?after=(\d+))?$/);
+    const requested = new URL(url, "http://chat.example");
+    const messages = requested.pathname.match(/^\/api\/sessions\/([\w-]+)\/messages\/$/);
     if (messages) {
       const session = find(messages[1]);
       if (method === "POST") {
@@ -140,7 +141,7 @@ function fakeBackend() {
       }
       if (heldPolls) await heldPolls;
       if (pollsFail) throw new TypeError("Failed to fetch");
-      const after = Number(messages[2] ?? 0);
+      const after = Number(requested.searchParams.get("after") ?? 0);
       return Response.json(
         session.messages.filter((message) => message.seq > after),
         // As chat/api.py says whether the pause holds, with every poll.
@@ -412,14 +413,16 @@ test("the first message starts a session, names it, and the agent's replies arri
   ]);
   const polls = backend.requests.filter((request) => request.includes("?after="));
   expect(polls.slice(0, 2)).toEqual([
-    "GET /api/sessions/session-1/messages/?after=0",
-    "GET /api/sessions/session-1/messages/?after=1",
+    "GET /api/sessions/session-1/messages/?after=0&picture_progress=1",
+    "GET /api/sessions/session-1/messages/?after=1&picture_progress=1",
   ]);
 
   // Nothing new since: another poll shows nothing twice.
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(conversation()).toHaveLength(3);
-  expect(backend.requests.at(-1)).toBe("GET /api/sessions/session-1/messages/?after=3");
+  expect(backend.requests.at(-1)).toBe(
+    "GET /api/sessions/session-1/messages/?after=3&picture_progress=1",
+  );
 });
 
 test("shows a picture, plays a sound and plays a video the agent made", async () => {
@@ -2406,7 +2409,9 @@ test("the menu only offers Duplicate for chats with messages, even when their na
   render(<App />);
   await openRowMenu(user, "Named but empty");
   await waitFor(() =>
-    expect(backend.requests).toContain("GET /api/sessions/session-1/messages/?after=0"),
+    expect(backend.requests).toContain(
+      "GET /api/sessions/session-1/messages/?after=0&picture_progress=1",
+    ),
   );
   expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
   await user.keyboard("{Escape}");

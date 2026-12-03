@@ -42,6 +42,8 @@ const brandMarks = new Set([
   ".brand-mark", // the logo
   ".hero-mark", // the logo on the first screen
   ".working-ring", // the progress ring
+  ".picture-progress-fill",
+  ".picture-progress-fill::before",
   ".spinner", // every spinner
   ".scene-status-ring", // a clip's progress
   ".menu-check", // a picked menu item
@@ -86,10 +88,11 @@ const raisedOverlays = new Set([
 const raisedBoxes = new Set([".composer", ".plan-card-form", ".plan-card-form:not([hidden])"]);
 const emberShadows = new Map([
   [".brand-mark", "var(--shadow-ember-small)"],
+  [".picture-progress-fill::before", "var(--shadow-ember-picture-edge)"],
   ['.send[data-look="send"]:not(:disabled)', "var(--shadow-ember)"],
   ['.send[data-look="queue"]:not(:disabled)', "var(--shadow-ember)"],
 ]);
-const emberShadow = /var\(\s*--shadow-ember(?:-small)?(?=[\s,)])/;
+const emberShadow = /var\(\s*--shadow-ember(?:-small|-picture-edge)?(?=[\s,)])/;
 const chatGlow = new Set([".chat", ".chat::before", ".chat-main", ".chat-main::before"]);
 
 function violations(css: string): string[] {

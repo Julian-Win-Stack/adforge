@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from adforge import monitoring, tracing
 from adforge.retry import OutsideServiceDown
-from chat import messages
+from chat import messages, picture_progress
 from chat.models import Attachment, Message, Session
 from gateway.gateway import asking_again, charged_to
 from gateway.models import ModelCall
@@ -1079,12 +1079,14 @@ def _finish(
             return
         shown = work.shown(step, made)
         if shown:
-            messages.add(
+            posted = messages.add(
                 session,
                 role=Message.Role.AGENT,
                 carrying=shown,
                 step=step_signals.signal(step, Message.StepState.MADE),
             )
+            if made is not None and made.kind == ProducedItem.Kind.STARTING_PICTURE:
+                picture_progress.land(step.tool_call, posted)
         step.status = SceneStep.Status.FINISHED
         # Inside the transaction: a picture's message plans its scene again.
         step.result = work.finished(step, made)
@@ -1369,6 +1371,7 @@ def carry_on_after_the_worker_starts() -> None:
     with transaction.atomic():
         hold_one_at_a_time_lock()
         step_lines.clear_abandoned_chat_lines()
+        picture_progress.worker_restarted()
         visible = Session.objects.filter(deleted_at__isnull=True)
         sessions = set(visible.filter(producer_running=True).values_list("pk", flat=True))
         running = SceneStep.objects.filter(
