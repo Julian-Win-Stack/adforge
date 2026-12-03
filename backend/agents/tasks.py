@@ -48,6 +48,7 @@ from . import (
     card_picks,
     loop,
     one_agent_filming,
+    one_agent_pictures,
     one_agent_scenes,
     page_panel,
     page_video_watch,
@@ -902,10 +903,15 @@ RETIRED_STEP = StepWork(
 
 STEP_WORK = {
     SceneStep.Kind.DRAW_SCENE_PICTURE: StepWork(
-        make=one_agent_scenes.draw,
+        make=one_agent_pictures.starting_picture_work,
         finished=one_agent_scenes.finished,
         shown=one_agent_scenes.shown,
         pictures=one_agent_scenes.pictures,
+    ),
+    SceneStep.Kind.END_SCENE_PICTURE: StepWork(
+        make=one_agent_pictures.make_end,
+        finished=one_agent_pictures.end_finished,
+        shown=lambda _step, _picture: [],
     ),
     SceneStep.Kind.FILM_SCENE: StepWork(
         make=one_agent_filming.film,
@@ -1268,8 +1274,8 @@ def _ended_partway_ways_on(step: SceneStep) -> str:
     """The ways on from a step whose work stopped partway and can't be carried on, as a dead
     worker's (spec #247 point 8): start it again, or skip it, as a sentence to follow another."""
     number = step.scene.number
-    if step.kind == SceneStep.Kind.DRAW_SCENE_PICTURE:
-        return f"Call draw_scene_picture again for scene {number} if it still needs a picture. "
+    if step.kind in (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.END_SCENE_PICTURE):
+        return f"Call {step.tool_call.tool} again for scene {number} if it still needs a picture. "
     if step.kind == SceneStep.Kind.FILM_SCENE:
         return (
             f"Scene {number} has no completed clip from this attempt. Use film for another try "

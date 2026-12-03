@@ -110,6 +110,18 @@ class DetailSource:
     feather: int | None = None
 
 
+def needs_extension(photo: str, method: FitChoice) -> bool:
+    """Whether an explicit fit choice will ask the picture model to add any pixels."""
+    if method == "crop":
+        return False
+    try:
+        width, height = _opened(photo).size
+    except OSError, PIL.Image.DecompressionBombError:
+        # Let fit give the reason for a photo it cannot open.
+        return False
+    return width / height > TALL
+
+
 def detail_source(
     key: str, how: FitMethod, focus_x: int, focus_y: int, *, feather: int | None = None
 ) -> DetailSource | None:
@@ -177,6 +189,8 @@ def fit(
     continues_above: str = "",
     continues_below: str = "",
     on_drawing: Callable[[], None] | None = None,
+    before_extension: Callable[[str], None] | None = None,
+    checkpoint_key: str | None = None,
 ) -> Fitted:
     """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
     (percent of its width and height) or extended with drawn bands. Old calls without a
@@ -192,11 +206,19 @@ def fit(
         or width / height <= TALL
         or (method is None and right - left >= width * LEAST_WIDTH_KEPT)
     ):
-        return Fitted(_tall(picture.crop(box)), "cropped")
+        return Fitted(_tall(picture.crop(box), checkpoint_key=checkpoint_key), "cropped")
     prompt = EXTEND_PROMPT
     if continues_above and continues_below:
         prompt += f"\nAbove the photo: {continues_above}\nBelow the photo: {continues_below}"
-    file, unaligned = _extended(job, picture, extended, prompt, on_drawing)
+    file, unaligned = _extended(
+        job,
+        picture,
+        extended,
+        prompt,
+        on_drawing=on_drawing,
+        before_extension=before_extension,
+        checkpoint_key=checkpoint_key,
+    )
     return Fitted(
         file,
         "extended",
@@ -211,7 +233,10 @@ def _extended(
     picture: PIL.Image.Image,
     drawn_before: str | None,
     prompt: str,
-    on_drawing: Callable[[], None] | None,
+    *,
+    on_drawing: Callable[[], None] | None = None,
+    before_extension: Callable[[str], None] | None = None,
+    checkpoint_key: str | None = None,
 ) -> tuple[str, tuple[Edge, ...]]:
     """`picture` whole across the tall frame's width, the bands above and below drawn by the
     picture model (or `drawn_before`) and lined up under it, and its own pixels pasted back
@@ -223,6 +248,8 @@ def _extended(
         canvas = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), (128, 128, 128))
         canvas.paste(shown, (0, top))
         canvas_file = _saved(canvas, "real-photo-canvas.png")
+        if before_extension is not None:
+            before_extension(prompt)
         if on_drawing is not None:
             on_drawing()
         key = edit_picture(
@@ -241,7 +268,7 @@ def _extended(
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
     drawn, unaligned = _lined_up(drawn, shown, top)
     drawn.paste(shown, (0, top), _feathered(shown.height))
-    return _saved(drawn, "real-photo-extended.png"), unaligned
+    return _saved(drawn, "real-photo-extended.png", checkpoint_key=checkpoint_key), unaligned
 
 
 @dataclass(frozen=True)
@@ -563,9 +590,11 @@ def _shown_height(picture: PIL.Image.Image) -> int:
     return max(1, round(picture.height * FRAME_WIDTH / picture.width))
 
 
-def _tall(cut: PIL.Image.Image) -> str:
+def _tall(cut: PIL.Image.Image, *, checkpoint_key: str | None = None) -> str:
     return _saved(
-        cut.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS), "real-photo.png"
+        cut.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS),
+        "real-photo.png",
+        checkpoint_key=checkpoint_key,
     )
 
 
@@ -597,7 +626,12 @@ def _opened(key: str) -> PIL.Image.Image:
     return flat.convert("RGB")
 
 
-def _saved(picture: PIL.Image.Image, name: str) -> str:
-    out = io.BytesIO()
-    picture.save(out, format="PNG")
-    return file_store.save(name, out.getvalue())
+def _saved(picture: PIL.Image.Image, name: str, *, checkpoint_key: str | None = None) -> str:
+    def png() -> bytes:
+        out = io.BytesIO()
+        picture.save(out, format="PNG")
+        return out.getvalue()
+
+    if checkpoint_key is not None:
+        return file_store.save_once(checkpoint_key, png, whole=file_store.whole_picture)
+    return file_store.save(name, png())

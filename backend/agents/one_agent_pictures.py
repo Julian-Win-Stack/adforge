@@ -1,0 +1,258 @@
+"""Fit, edit and preview a starting picture or make the scene's end frame."""
+
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+from pydantic import Field
+
+from chat import messages
+from chat.models import Message
+from gateway.models import ModelCall
+from jobs import library, library_items, real_photo, scene_references
+from jobs.models import ProducedItem, Scene, SceneStep
+
+from . import one_agent_scenes, step_signals
+from .loop import Refused, ToolResult
+from .models import ToolCall
+from .producer_common import AdTool
+from .scene_agent import lifecycle, make_end_picture
+from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
+from .scene_agent.draw_starting_picture import draw_starting_picture, result
+from .scene_agent.paid_picture import recover_picture
+from .scene_agent.silent import PhotoFit
+from .scene_forms import PRODUCT_DESIGN_LINE, EditForm
+
+DRAW = SceneStep.Kind.DRAW_SCENE_PICTURE
+END = SceneStep.Kind.END_SCENE_PICTURE
+
+
+class UseShopPhoto(AdTool, PhotoFit):
+    """Fit an original shop photo as the scene's starting picture. Crop around a focus or
+    extend the background to fit the tall frame. The shot keeps the shop's original pixels."""
+
+    name = "use_shop_photo"
+    scene: int
+    library_item: int = Field(description="The number of an original shop photo in this ad.")
+    method: real_photo.FitChoice = Field(
+        description="Crop around the focus or extend the background."
+    )
+
+    def photo(self, scene: Scene) -> library.LibraryEntry:
+        original = next(
+            (
+                item
+                for item in library_items.originals(scene.job)
+                if item.number == self.library_item
+            ),
+            None,
+        )
+        if original is None or not library_items.is_original_shop_photo(original):
+            raise Refused(
+                f"Library item {self.library_item} is not an original shop photo for this ad. "
+                "Choose a photo from the shop page or supplied by the owner, or draw a picture."
+            )
+        if scene_references.excluded_among(scene, [self.library_item]):
+            raise Refused("Choose another shop photo because the owner excluded this one.")
+        return original
+
+    def run(self, call: ToolCall) -> str | ToolResult:
+        with transaction.atomic():
+            existing = call.scene_steps.filter(kind=DRAW).first()
+            if existing is not None:
+                if existing.status == SceneStep.Status.FINISHED and not existing.result:
+                    return result(existing.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE))
+            else:
+                scene = one_agent_scenes.locked_scene(
+                    call, self.scene, ad=self.ad, needs_clip=False
+                )
+                original = self.photo(scene)
+                run = one_agent_scenes.open_run(scene)
+                if run is not None and run.starting_pictures >= run.starting_picture_limit:
+                    raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
+                free = not settings.QUALITY_CHECKS and not real_photo.needs_extension(
+                    original.file, self.method
+                )
+                step = one_agent_scenes.start_making_step(
+                    call,
+                    scene,
+                    DRAW,
+                    run=run,
+                    note=f"Fit library photo {self.library_item}.",
+                    enqueue=not free,
+                )
+                step.pictures_sent = [original.model_dump(mode="json")]
+                step.save(update_fields=["pictures_sent"])
+                if free:
+                    made = fit_photo(step)
+                    step.status = SceneStep.Status.FINISHED
+                    step.finished_at = timezone.now()
+                    step.save(update_fields=["status", "finished_at"])
+                    messages.add(
+                        call.session,
+                        role=Message.Role.AGENT,
+                        carrying=one_agent_scenes.shown(step, made),
+                        step=step_signals.signal(step, Message.StepState.MADE),
+                    )
+                    answer = result(made)
+                    call.result, call.answer = answer.text, "made"
+                    call.pictures = [{"label": p.label, "key": p.key} for p in answer.pictures]
+                    call.save(update_fields=["result", "answer", "pictures"])
+                    return answer
+        return f"Started fitting scene {self.scene}'s shop photo. You'll see the fitted picture."
+
+
+def fit_photo(step: SceneStep) -> ProducedItem:
+    call = step.tool_call
+    run = call.scene_run
+    assert run is not None
+    old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
+    if old is not None:
+        return old
+    tool = UseShopPhoto.model_validate(call.arguments)
+    (source,) = step.pictures_sent
+    original = library.LibraryEntry.model_validate(source)
+    return tool.fit_photo(call, run, original, step=step)
+
+
+class ChangeScenePicture(AdTool):
+    scene: int
+    picture: int | None = Field(
+        default=None, description="Starting picture number. Null uses the latest."
+    )
+    change: str = Field(description="The one visible change to make.")
+    keep: list[str] = Field(description="What stays as it is in the original picture.")
+
+    def edit(self) -> EditForm:
+        if not self.change.strip():
+            raise Refused("Say what one thing to change in the picture.")
+        return EditForm(change=self.change, keep=self.keep, anything_else=PRODUCT_DESIGN_LINE)
+
+
+class EditScenePicture(ChangeScenePicture):
+    """Edit a scene's starting picture in the background. Name one change and what stays."""
+
+    name = "edit_scene_picture"
+
+    def run(self, call: ToolCall) -> str:
+        with transaction.atomic():
+            if not call.scene_steps.filter(kind=DRAW).exists():
+                self.edit()
+                scene = one_agent_scenes.locked_scene(
+                    call, self.scene, ad=self.ad, needs_clip=False
+                )
+                picture = one_agent_scenes.starting_picture(scene, self.picture)
+                run = one_agent_scenes.open_run(scene)
+                if run is not None and run.starting_pictures >= run.starting_picture_limit:
+                    raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
+                one_agent_scenes.start_making_step(
+                    call, scene, DRAW, run=run, note=self.change, picture=picture
+                )
+        return f"Started editing scene {self.scene}'s starting picture. You'll see the edit."
+
+
+def edit_picture(step: SceneStep) -> ProducedItem:
+    assert step.picture is not None
+    old = step.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).first()
+    if old is not None:
+        return old
+    recover_picture(step, "draw_scene_picture")
+    tool = EditScenePicture.model_validate(step.tool_call.arguments)
+    picks, _ = one_agent_scenes.DrawScenePicture(
+        scene=tool.scene, description=tool.change
+    ).references(step.scene)
+    return draw_starting_picture(
+        step.tool_call, tool.edit(), picks, editing=step.picture, step=step
+    )
+
+
+def starting_picture_work(step: SceneStep) -> ProducedItem:
+    if step.tool_call.tool == UseShopPhoto.name:
+        return fit_photo(step)
+    if step.tool_call.tool == EditScenePicture.name:
+        return edit_picture(step)
+    return one_agent_scenes.draw(step)
+
+
+class MakeSceneEndPicture(ChangeScenePicture):
+    """Make the exact last frame of a scene in the background, using its starting picture."""
+
+    name = "make_end_picture"
+
+    def run(self, call: ToolCall) -> str:
+        with transaction.atomic():
+            if not call.scene_steps.filter(kind=END).exists():
+                self.edit()
+                scene = one_agent_scenes.locked_scene(
+                    call, self.scene, ad=self.ad, needs_clip=False
+                )
+                picture = one_agent_scenes.starting_picture(scene, self.picture)
+                run = one_agent_scenes.open_run(scene)
+                if run is not None and run.end_pictures >= run.end_picture_limit:
+                    raise Refused(lifecycle.picture_tries_used_up(run, "end"))
+                one_agent_scenes.start_making_step(
+                    call, scene, END, run=run, note=self.change, picture=picture
+                )
+        return f"Started scene {self.scene}'s end picture. You'll see it beside the start."
+
+
+def make_end(step: SceneStep) -> ProducedItem:
+    call = step.tool_call
+    assert call.scene_run is not None and step.picture is not None
+    tool = MakeSceneEndPicture.model_validate(call.arguments)
+    return make_end_picture.make_end_picture(
+        call, tool.edit(), step.picture, call.scene_run, step=step
+    )
+
+
+def end_finished(step: SceneStep, made: ProducedItem | None) -> ToolResult:
+    assert made is not None
+    messages.add(
+        step.tool_call.session,
+        role=Message.Role.NOTICE,
+        step=step_signals.signal(step, Message.StepState.MADE),
+    )
+    answer = make_end_picture.result(made)
+    return ToolResult(f"Scene {step.scene.number}. {answer.text}", answer.pictures)
+
+
+class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
+    """Preview a crop of a scene's starting picture. Give film its number for a push in or
+    pull back."""
+
+    scene: int
+
+    def run(self, call: ToolCall) -> ToolResult:
+        with transaction.atomic():
+            scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
+            picture = one_agent_scenes.starting_picture(scene, self.picture)
+            shown = close_frame_images(scene, picture, self.crop_x, self.crop_y, self.closeness)
+            call.job = scene.job
+            call.save(update_fields=["job"])
+        return ToolResult(
+            f"Close frame {call.pk} previews the crop of picture {picture.pk}.", shown
+        )
+
+
+def previewed_frame(call: ToolCall, picture: ProducedItem, number: int) -> str:
+    """Retrieve the exact crop the Producer saw, from this starting picture."""
+    preview = call.session.tool_calls.filter(
+        pk=number,
+        job=picture.job,
+        agent=call.agent,
+        tool=ShowSceneCloseFrame.name,
+        answer="made",
+        finished_at__lte=call.created_at,
+    ).first()
+    if preview is not None and len(preview.pictures) == 2:
+        whole, close = preview.pictures
+        if whole == {"label": f"Whole starting picture {picture.pk}", "key": picture.file} and (
+            ModelCall.objects.filter(
+                session=call.session,
+                purpose="produce",
+                outcome=ModelCall.Outcome.SUCCEEDED,
+                created_at__lte=call.created_at,
+                images__contains=[close],
+            ).exists()
+        ):
+            return str(close["key"])
+    raise Refused("Preview the close frame for this starting picture with show_close_frame first.")
