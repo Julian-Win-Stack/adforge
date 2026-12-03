@@ -5,7 +5,7 @@ from enum import Enum, auto
 
 from django.db.models import Q
 
-from jobs import auto_fix, product_card, script_words, stale, work
+from jobs import auto_fix, cast, product_card, script_words, stale, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
@@ -37,7 +37,17 @@ def for_ad(
     lines = [f"Today: {date}." + (f" Product: {product}." if product else "")]
     if job.idea:
         lines.append(f"IDEA: {job.idea}")
-    if job.person_looks:
+    if job.cast is not None:
+        people = []
+        for member in cast.members(job):
+            person = member.name
+            portrait = cast.portrait(job, member.name)
+            if portrait is not None and (number := chat_pictures.get(portrait.file)) is not None:
+                person += f" (picture {number})"
+            people.append(person)
+        if people:
+            lines.append(f"People: {', '.join(people)}.")
+    elif job.person_looks:
         person = f"People: {_short(job.person_looks, words=10)}"
         portrait = work.latest(job, ProducedItem.Kind.PORTRAIT)
         if portrait is not None and (number := chat_pictures.get(portrait.file)) is not None:

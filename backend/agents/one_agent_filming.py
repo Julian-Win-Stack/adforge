@@ -25,6 +25,7 @@ from jobs import (
     script_words,
     work,
 )
+from jobs.cast import speaker
 from jobs.models import (
     AgentFixTry,
     ProducedItem,
@@ -149,6 +150,10 @@ class FilmScene(AdTool):
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise Refused(CLIP_LIMIT_REACHED)
+                if scene.people is not None and scene.line and speaker(scene) is None:
+                    raise Refused(
+                        "Name the one speaker for this line with edit_scene before filming."
+                    )
                 self.clip_seconds(scene)
                 self.example_items(scene)
                 picture = None if self.examples else self.starting_picture(scene)
@@ -339,7 +344,9 @@ def film(step: SceneStep) -> ProducedItem:
     if row is None:
         scene, picture = step.scene, step.picture
         tool = FilmScene.model_validate(call.arguments)
-        voice = work.voice_words(scene.job) if scene.line else ""
+        voice, gender, on_camera = work.scene_speech(scene)
+        member = speaker(scene) if on_camera and scene.people else None
+        speaking_person = f"{member.name} ({member.looks.rstrip('.')})" if member else ""
         first, last, end = tool.frames(call, picture) if picture is not None else (None, None, None)
         execution_boundary.before_film(call, fixing, picture, end)
         pieces = pieces_for(scene)
@@ -356,9 +363,10 @@ def film(step: SceneStep) -> ProducedItem:
             description,
             tool.sounds,
             line=scene.line,
-            on_camera=scene.sound == "speaking",
+            on_camera=on_camera,
             voice_words=voice,
-            gender=scene.job.person_gender,
+            gender=gender,
+            speaker_description=speaking_person,
             has_end=last is not None,
             has_start=first is not None,
         )

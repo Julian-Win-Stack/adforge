@@ -9,7 +9,11 @@ from pathlib import Path
 import pytest
 from django.conf import settings
 
-from jobs import assembly, audio_loudness
+from adforge import file_store
+from agents.models import ToolCall
+from chat.models import Session
+from jobs import assembly, audio_loudness, work
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.music_mix import MusicMix, MusicMoment
 
 from .test_assembly import MUSIC_HERTZ, VOICE_HERTZ, a_cut, generate, one_scene
@@ -58,6 +62,70 @@ def test_speaking_clips_are_matched_before_the_mix(tmp_path: Path) -> None:
     quiet, _ = measured(out, prefilter="atrim=start=0.5:end=2.5,")
     loud, _ = measured(out, prefilter="atrim=start=3.5:end=5.5,")
     assert quiet == pytest.approx(loud, abs=2)
+
+
+@pytest.mark.django_db
+@pytest.mark.real_ffmpeg
+def test_named_speakers_share_one_voice_level_in_the_finished_ad(tmp_path: Path) -> None:
+    session = Session.objects.create(one_agent=True)
+    job = Job.start(session, product_url="https://shop.example/mug")
+    call = ToolCall.objects.create(
+        session=session, job=job, agent="producer", tool="film", call_id="film-clips", arguments={}
+    )
+    parts = []
+    original_levels = []
+    for number, (speaker, voice, amplitude) in enumerate(
+        (("Alex", "warm alto", 0.08), ("Alex", "warm alto", 0.253), ("Lee", "baritone", 0.45)),
+        start=1,
+    ):
+        scene = job.scenes.create(
+            number=number,
+            kind=Scene.Kind.TALKING,
+            line="I use it every morning.",
+            sound="speaking",
+            people=[speaker],
+            speaker=speaker,
+        )
+        step = scene.steps.create(
+            kind=SceneStep.Kind.FILM_SCENE,
+            status=SceneStep.Status.FINISHED,
+            tool_call=call,
+            **SceneStep.snapshot(scene),
+        )
+        source = generate(
+            tmp_path / f"voice-{number}.mp4",
+            "color=c=red:s=72x128:r=25",
+            f"aevalsrc={amplitude}*sin(2*PI*{VOICE_HERTZ}*t):s=48000",
+            seconds=3,
+        )
+        original_levels.append(measured(source)[0])
+        clip = scene.produced.create(
+            job=job,
+            kind=ProducedItem.Kind.CLIP,
+            seconds=3,
+            step=step,
+            file=file_store.save(source.name, source.read_bytes()),
+            sent={"voice_words": voice},
+        )
+        parts.append(work.SceneCut(scene=scene, clip=clip))
+    assert original_levels[1] - original_levels[0] == pytest.approx(10, abs=1)
+    assert original_levels[2] - original_levels[1] > 4
+    tune = generate(tmp_path / "music.wav", "anullsrc=r=48000", seconds=13)
+    music = job.produced.create(
+        kind=ProducedItem.Kind.MUSIC, file=file_store.save(tune.name, tune.read_bytes())
+    )
+    timeline = work.ad_timeline(parts, music)
+
+    made = work.assemble_ad(job, parts, music, timeline)
+
+    out = tmp_path / "ad.mp4"
+    out.write_bytes(file_store.read(made.file))
+    levels = [
+        measured(out, prefilter=f"atrim=start={start + 0.5}:end={start + 2.5},")[0]
+        for start in (0, 3, 6)
+    ]
+    assert max(levels) - min(levels) <= 2
+    assert timeline.matches(made.cuts)
 
 
 def test_voice_matching_limits_the_gain_on_near_silent_audio() -> None:

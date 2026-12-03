@@ -172,6 +172,7 @@ from .producer_page import _doubtful as _doubtful
 from .producer_page import _none_kept as _none_kept
 from .producer_page import _not_downloaded as _not_downloaded
 from .producer_page import _photos as _photos
+from .producer_person import CreateCastPerson, RemakeCastPerson
 from .producer_person import CreatePerson as CreatePerson
 from .producer_person import RemakePerson as RemakePerson
 from .producer_person import SetPlace as SetPlace
@@ -293,6 +294,7 @@ presenter pictures as needed.
 """
 
 DIRECT_SCENE_WORK_ORDER = """\
+Make each visible cast member's portrait with create_person before drawing their scenes.
 Draw the starting picture yourself with draw_scene_picture. Give the picture in your own
 words and say what to take from each reference. Start the independent draws in one turn.
 When no photo shows a product part, save it with set_owner_part for all scenes that show it.
@@ -693,6 +695,8 @@ _ONE_AGENT_PLAN_TOOLS: dict[str, type[Tool]] = {
     CreateMusic.name: OneAgentCreateMusic,
     EditScene.name: OneAgentEditScene,
     AddScene.name: OneAgentAddScene,
+    CreatePerson.name: CreateCastPerson,
+    RemakePerson.name: RemakeCastPerson,
 }
 
 
@@ -764,6 +768,11 @@ ONE_AGENT_PRODUCER = replace(
     )
     .replace(SCENE_NOTE_RULES, "")
     .replace(ASKED_CHANGE_RULES, "")
+    .replace(
+        "Use remake_person for a changed look or voice.",
+        "Name the cast member in create_person and remake_person. Use remake_person "
+        "for a changed look or voice.",
+    )
     .replace(
         IN_FLIGHT_MESSAGE_RULES,
         "Answer owner questions as soon as they come in. File each owner-requested scene change "

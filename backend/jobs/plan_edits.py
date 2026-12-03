@@ -16,6 +16,7 @@ from django.utils import timezone
 from chat.models import Attachment, Message
 
 from . import notices, product_options, stale
+from .cast import members
 from .library import library_of
 from .models import (
     BROLL_FIELDS,
@@ -34,7 +35,7 @@ from .owner_direction import (
     words_to_keep,
 )
 from .plan_checks import CheckedPlan, check_plan, new_scene, scene_fields, speech_problem
-from .plan_form import PlanForm, SavedPerson, ScenePlan
+from .plan_form import PlanForm, SavedPerson, ScenePlan, SceneWithPurpose
 from .work import person_shown_for
 
 
@@ -163,7 +164,7 @@ def edit_form_scene(
         if "line" in filmed:
             scene.shortened_from = []
             saved.append("shortened_from")
-        if {"shows", "kind", "on_screen", "starts_from", "start_photo"} & filmed:
+        if {"shows", "kind", "on_screen", "starts_from", "start_photo", "people"} & filmed:
             scene.scene_pictures = []
             scene.piece = None
             saved.extend(("scene_pictures", "piece"))
@@ -241,18 +242,21 @@ def _scene_index(scenes: Sequence[Scene], number: int) -> int:
 
 def scene_plan(scene: Scene) -> ScenePlan:
     """The checked form for a scene already in the plan."""
-    return ScenePlan.model_validate(
-        {
-            "on_screen": scene.on_screen,
-            "starts_from": scene.starts_from,
-            "sound": scene.sound,
-            "seconds": scene.seconds,
-            "shows": scene.shows,
-            "saved_person_in_shot": scene.saved_person_in_shot,
-            "line": scene.line or None,
-            "start_photo": scene.start_photo,
-        }
-    )
+    fields = {
+        "on_screen": scene.on_screen,
+        "starts_from": scene.starts_from,
+        "sound": scene.sound,
+        "seconds": scene.seconds,
+        "shows": scene.shows,
+        "saved_person_in_shot": scene.saved_person_in_shot,
+        "line": scene.line or None,
+        "start_photo": scene.start_photo,
+    }
+    if scene.people is not None:
+        return SceneWithPurpose.model_validate(
+            fields | {"people": scene.people, "speaker": scene.speaker}
+        )
+    return ScenePlan.model_validate(fields)
 
 
 def _check_form(
@@ -295,6 +299,7 @@ def _check_form(
         listed_colours=job.product.colours if free_scenes else [],
         target_seconds=job.target_seconds if free_scenes else None,
         free_scenes=free_scenes,
+        cast=members(job) if free_scenes else None,
     )
     findings = checked.warnings if free_scenes else checked.problems
     if person is not None and saved_person is not None and saved_person != person:

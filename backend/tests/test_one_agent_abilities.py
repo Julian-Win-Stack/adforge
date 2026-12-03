@@ -25,7 +25,7 @@ from .conftest import (
 )
 from .library_photos import label, page_photo
 from .test_broll_sent_list_end_to_end import page_with_a_video  # noqa: F401
-from .test_free_scene_plan import free_from_checked, free_plan
+from .test_free_scene_plan import free_from_checked, free_plan, free_scene
 from .test_one_agent_film import film, keep, product_plan, write_through_chat
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_owner_video_purpose import send_video
@@ -43,7 +43,7 @@ from .test_reference_ads import (
 from .test_reference_shots import video
 from .test_scene_pictures import PICTURE_PASSES
 from .test_scene_reference import video_scene_ready  # noqa: F401
-from .test_write_plan import MIXED_SCENES, plan
+from .test_write_plan import write_through_chat as write_free_plan
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -279,14 +279,17 @@ def test_the_hard_list_refuses_a_page_how_to_photo_before_a_paid_draw(
 def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
-    scene = {
-        **MIXED_SCENES[2],
-        "starts_from": "drawn",
-        "start_photo": None,
-        "shows": "The shop model lifts the cup by its handle.",
-    }
-    write_through_chat(
-        producer, fake_model, product_page_url, plan(scenes=[scene], person=None, voice=None)
+    scene = free_scene(shows="The shop model lifts the cup by its handle.")
+    named = free_scene(shows="Nora lifts the cup by its handle.", people=["Nora"])
+    write_free_plan(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(
+            scene,
+            named,
+            cast=[{"name": "Nora", "looks": "Dark curls", "gender": "woman", "voice": ""}],
+        ),
     )
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -304,10 +307,15 @@ def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
         "This photo only shows the cup.",
     )
     assert "original shop photo of a person" in results_of("draw_scene_picture")[-1]
+    producer.told(
+        "Could the shop model replace Nora in scene two?",
+        draw(2, picks=[{"library_item": shop_model, "take": "Model", "whole_shop_model": True}]),
+        "Scene two needs Nora.",
+    )
+    assert "without the ad's saved person" in results_of("draw_scene_picture")[-1]
     assert not producer.steps.held
     assert not handoffs("draw_scene_picture")
 
-    fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_policy_violation"))
     producer.told(
         "Use the person in this photo.",
         draw(
@@ -317,6 +325,9 @@ def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
         ),
         "The drawing is underway.",
     )
+    answer = results_of("draw_scene_picture")[-1]
+    assert answer.startswith("Started"), answer
+    fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_policy_violation"))
     producer.steps.run_held()
     assert "faceless person" in recent_results(fake_model)[-1].text
     assert any("safety filter" in text for _, text in recorded(api, producer.session_id))

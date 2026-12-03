@@ -209,6 +209,9 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told(
+        "Make the presenter.", ("create_person", {"name": "presenter"}), "Portrait ready."
+    )
     producer.told("Draw the opening.", draw(), "I started the drawing.")
     assert results_of("draw_scene_picture")[-1].startswith("Started")
     producer.steps.run_next()
@@ -437,6 +440,9 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
     }
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
     fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told(
+        "Make the presenter.", ("create_person", {"name": "presenter"}), "Portrait ready."
+    )
     producer.told("Draw the opening.", draw(), "I started the drawing.")
     assert results_of("draw_scene_picture")[-1].startswith("Started")
     producer.steps.run_next()
