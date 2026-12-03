@@ -30,7 +30,8 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.notices import post_notice
-from jobs.plan_form import NewSceneWithPurpose, SavedPerson, ScenePlan, SceneWithPurpose
+from jobs.plan_checks import advice
+from jobs.plan_form import FreeScenePlan, NewFreeScenePlan, SavedPerson, ScenePlan
 from jobs.scene_details import (
     Part,
     PersonShown,
@@ -438,7 +439,6 @@ class EditScene(_SceneFields):
                 fallback = (
                     self.scene_plan is not None
                     and not self.owner_asked
-                    and not self._changes_only_plan_metadata(scene, self.scene_plan)
                     and _check_replacement(scene, self.scene_plan)
                 )
                 return plan_edits.edit_form_scene(
@@ -476,21 +476,45 @@ class EditScene(_SceneFields):
             return f"Scene {scene.number} already is as asked, so nothing was changed."
         return _plan_edited(scene.job, edited)
 
-    def _changes_only_plan_metadata(self, scene: Scene, plan: ScenePlan) -> bool:
-        return (
-            isinstance(plan, SceneWithPurpose)
-            and self.person is None
-            and self.voice is None
-            and plan.model_dump(exclude={"purpose"}) == plan_edits.scene_plan(scene).model_dump()
-        )
+
+class _FreeSceneChanges(_OwnerChange):
+    overlay: str | None = Field(default=None, description="Words on screen. Null keeps them.")
+    person: SavedPerson | None = Field(
+        default=None, description="A saved person to use when the ad has none."
+    )
+    voice: str | None = Field(default=None, description="A voice to use when the ad has none.")
 
 
-class OneAgentEditScene(EditScene):
+class OneAgentEditScene(_FreeSceneChanges):
     """Give the changed scene in scene_plan. An omitted purpose keeps the saved purpose."""
 
-    scene_plan: SceneWithPurpose | None = Field(
+    name = "edit_scene"
+    scene: int = Field(description="The number of the scene.")
+    scene_plan: FreeScenePlan | None = Field(
         default=None, description="Give the whole changed scene. Leave its purpose null to keep it."
     )
+    line_change_reason: str = Field(
+        default="", description=EditScene.model_fields["line_change_reason"].description
+    )
+
+    def run(self, call: ToolCall) -> str:
+        scene = _a_planned_scene(call, self.scene, ad=self.ad)
+        if self.scene_plan is None and self.overlay is None:
+            raise Refused("Give the changed scene with scene_plan or the new overlay.")
+        return _run_form_edit(
+            call,
+            scene.job,
+            lambda: plan_edits.edit_form_scene(
+                scene.job,
+                self.scene,
+                self.scene_plan.for_storage() if self.scene_plan is not None else None,
+                self.overlay,
+                line_change_reason=self.line_change_reason,
+                person=self.person,
+                voice=self.voice,
+                through=call.read_up_to,
+            ),
+        )
 
 
 def _check_replacement(scene: Scene, replacement: ScenePlan) -> bool:
@@ -546,6 +570,7 @@ def _run_form_edit(call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edite
                 if changed.changed
                 else "The plan already is as asked, so nothing changed."
             )
+            result += advice(changed.warnings)
             call.result = result
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
@@ -597,10 +622,34 @@ class AddScene(_SceneFields):
         return _plan_edited(job, edited)
 
 
-class OneAgentAddScene(AddScene):
+class OneAgentAddScene(_FreeSceneChanges):
     """Add a scene at the given number. Give the new scene and its purpose in scene_plan."""
 
-    scene_plan: NewSceneWithPurpose = Field(description="The whole new scene, with its purpose.")
+    name = "add_scene"
+    at: int = Field(description="The new scene's number: 1 to one past the last scene.")
+    scene_plan: NewFreeScenePlan = Field(description="The whole new scene, with its purpose.")
+
+    def run(self, call: ToolCall) -> str:
+        job = _the_ad(call, self.ad)
+        if job is None or not (
+            job.idea
+            or job.status in (Job.Status.PLANNED, Job.Status.READY_TO_RENDER)
+            or job.scenes.exists()
+        ):
+            raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
+        return _run_form_edit(
+            call,
+            job,
+            lambda: plan_edits.add_form_scene(
+                job,
+                self.at,
+                self.scene_plan.for_storage(),
+                self.overlay,
+                person=self.person,
+                voice=self.voice,
+                through=call.read_up_to,
+            ),
+        )
 
 
 class RemoveScene(_OwnerChange):
@@ -619,7 +668,7 @@ class RemoveScene(_OwnerChange):
 
             def remove() -> plan_edits.Edited:
                 Job.objects.select_for_update().get(pk=scene.job_id)
-                if not self.owner_asked and failed_approaches(scene):
+                if not call.session.one_agent and not self.owner_asked and failed_approaches(scene):
                     raise Refused(f"keep scene {scene.number} and replace the shot in place.")
                 return plan_edits.remove_scene(scene)
 

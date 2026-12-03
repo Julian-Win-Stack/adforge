@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .models import Job, Scene
-from .plan_form import OnScreen, Sound, StartsFrom
+from .plan_form import OnScreen, ScenePlan, Sound, StartsFrom
 
 type SilentStart = Literal["real photo", "ai scene"]
 
@@ -49,6 +49,17 @@ def path_for(on_screen: OnScreen, starts_from: StartsFrom, sound: Sound) -> Scen
     if sound == "voice_over":
         return "Voice-over on a shop photo of someone using the product cannot be filmed yet."
     return "This combination of shot, starting picture and sound cannot be filmed yet."
+
+
+def free_scene_path(scene: ScenePlan) -> ScenePath:
+    """Select the saved clip kind from a free scene's derived choices."""
+    if scene.on_screen == "text":
+        return ScenePath(Scene.Kind.TEXT)
+    if scene.sound == "speaking":
+        return ScenePath(Scene.Kind.TALKING)
+    if scene.on_screen == "using" and scene.starts_from == "drawn":
+        return ScenePath(Scene.Kind.BROLL, Scene.PersonShown.HAS_FACE)
+    return _SILENT_REAL if scene.starts_from == "real_photo" else _SILENT_DRAWN
 
 
 def describe_choices(scene: Scene) -> str:
