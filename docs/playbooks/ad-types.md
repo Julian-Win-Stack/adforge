@@ -69,22 +69,13 @@ the reason to buy in this idea. Every ad finishes on its end card.
 
 ## The music request
 
-Open with the ad's feeling and what the ad is about. Choose instruments and tempo for that
-feeling, then say where the track lifts and how it ends cleanly. Give the length and ask
-for instrumental music. Put the lift on the ad's biggest moment. No music means no music.
+Write a short timed script, starting with what the ad is for and its one feeling. Choose
+the tempo from how quickly the shots change and name instruments that belong in the
+product's world. Ask the track to start at once, with no quiet intro. Say what changes
+at which second as the scenes play, and put the lift on the ad's biggest moment. Say how
+it ends at the ad's length and ask for instrumental music only. No music means no music.
 
-The table gives examples to judge from. Tempo is in beats per minute.
-
-| Ad type | Mood | Tempo | Instruments | Structure |
-|---|---|---|---|---|
-| Product hero | Clean, confident | 95 to 115 | Light percussion, plucked guitar or synth, soft bass | Steady pulse, lift at the close-up or the end card |
-| Meaning or identity | Hopeful, reverent | 70 to 90 | Fingerpicked guitar, felt piano, soft strings | Quiet start, gentle swell around two thirds, resolved ending |
-| Gift moment | Warm, tender | 75 to 95 | Acoustic guitar, piano, light bells in season | Soft start, lift at the reveal |
-| Proof of quality | Steady, assured | 90 to 110 | Muted guitar, light percussion, low piano | Even groove, a small accent on each fact |
-| Creator | Light and casual, or none | 100 to 120 | Lo-fi beat, clean guitar | Flat and quiet, under the voice |
-| Problem then solution | Tense, then bright | 90 to 120 | A sparse pulse, then a full band | Thin until the product enters, full after |
-| Before and after, or demo | Upbeat, rhythmic | 110 to 125 | Claps, snaps, bass | A hit on each step, a drop on the result |
-| Offer | Energetic | 120 to 130 | Punchy drums, synth | Starts strong, a big hit on the offer |
-| Social proof | Positive, light | 95 to 110 | Guitar, claps, airy synth | Even, a small accent on each quote |
+Lists of usual instruments gave us quiet tracks that sounded alike, and Julian liked
+the tracks made from a timed script for the ad.
 
 The app measures the rendered track's beat for cutting.
