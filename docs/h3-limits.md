@@ -249,7 +249,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 ## 22. It treats editing instructions as part of the shot
 
 - **What H3 does:** H3 can render lettering, introduce cuts or change locations based on words anywhere in a clip request, including an ad-wide style sentence.
-- **How we get around it:** Film requests describe the individual shot. The app sends the saved ad look only to drawn picture requests and shows it in the words-page answer. The Producer adds on-screen text in the edit.
+- **How we get around it:** Film requests describe the individual shot. The app sends the saved ad look only to drawn picture requests and shows it in the words-page answer. The Producer writes on-screen text on the words page. Code overlays it at the join.
 - **Status:** In code (#1139).
 
 ## How to fix a failed clip (Julian, R11)

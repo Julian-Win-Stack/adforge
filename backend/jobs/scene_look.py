@@ -1,4 +1,4 @@
-"""The plan's look is shared by all of an ad's picture and clip requests."""
+"""The plan's look is shared by all of an ad's drawn picture requests."""
 
 from .models import Job
 

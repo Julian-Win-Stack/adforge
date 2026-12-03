@@ -351,7 +351,8 @@ def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
     refused: bool,
     retry_outcome: Literal["lost receipt", "another refusal"] | None,
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    look = "Soft morning light and small, deliberate movements."
+    write_through_chat(producer, fake_model, product_page_url, product_plan() | {"look": look})
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     producer.told("Draw the opening.", draw(), "The drawing is underway.")
@@ -373,6 +374,15 @@ def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
     assert step.tool_call.scene_run.clips == 1
     attempts = ModelCall.objects.filter(tool_call_id=step.tool_call_id, purpose="make_broll_clip")
     assert attempts.count() == int(refused)
+    # Restore the saved request as it would have looked before the worker upgrade.
+    tried = step.tool_call.scene_run.agent_fix.tries.get(tool_call=step.tool_call)
+    assert tried.step is not None and tried.sent is not None
+    shot_prompt = tried.video_prompt
+    tried.video_prompt = f"{shot_prompt}\n\n{look}"
+    tried.sent = tried.sent | {"prompt": tried.video_prompt}
+    tried.save(update_fields=["video_prompt", "sent"])
+    tried.step.motion_prompt = tried.video_prompt
+    tried.step.save(update_fields=["motion_prompt"])
 
     if retry_outcome == "lost receipt":
         # The retry reaches the provider, but the app has not saved the returned ID yet.
@@ -411,7 +421,8 @@ def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
             ).count()
             == 1
         )
-        assert attempts.filter(outcome=ModelCall.Outcome.SUCCEEDED).count() == 1
+        paid = attempts.get(outcome=ModelCall.Outcome.SUCCEEDED)
+        assert paid.handoff["prompt"] == shot_prompt
     else:
         assert step.status == SceneStep.Status.FAILED
         assert "before its receipt was saved" in step.reason

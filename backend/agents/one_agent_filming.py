@@ -108,6 +108,28 @@ def _claim_unbilled_film_retry(call: ToolCall) -> bool:
     )
 
 
+def _prepare_unbilled_film_retry(call: ToolCall, row: AgentFixTry, look: str) -> None:
+    """Claim the retry and remove the ad look appended by an earlier worker."""
+    with transaction.atomic():
+        if not _claim_unbilled_film_retry(call):
+            raise Refused(
+                "The video request was interrupted before its receipt was saved. "
+                "It may have been billed. Repeat the request only if the owner asks for a new clip."
+            )
+        if not look:
+            return
+        # The plan cannot change while its film step is running.
+        shot_prompt = row.video_prompt.removesuffix(f"\n\n{look}")
+        if shot_prompt == row.video_prompt:
+            return
+        assert row.sent is not None and row.step is not None
+        row.video_prompt = shot_prompt
+        row.sent = row.sent | {"prompt": shot_prompt}
+        row.save(update_fields=["video_prompt", "sent"])
+        row.step.motion_prompt = shot_prompt
+        row.step.save(update_fields=["motion_prompt"])
+
+
 class FilmScene(AdTool):
     __doc__ = (
         "Film from the scene's starting picture or example library pictures in the background. "
@@ -464,13 +486,8 @@ def film(step: SceneStep) -> ProducedItem:
     elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():
         assert row.step is not None
         collected = work.collected_clip_file(row.step)
-        if (not collected or not file_store.exists(collected)) and not _claim_unbilled_film_retry(
-            call
-        ):
-            raise Refused(
-                "The video request was interrupted before its receipt was saved. "
-                "It may have been billed. Repeat the request only if the owner asks for a new clip."
-            )
+        if not collected or not file_store.exists(collected):
+            _prepare_unbilled_film_retry(call, row, step.scene.job.look)
     render_try(fixing, row, transcribe=bool(step.line), background_step=step, clip_limit=CLIP_TRIES)
     assert row.clip is not None
     return row.clip
