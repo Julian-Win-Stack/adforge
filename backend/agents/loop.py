@@ -395,7 +395,11 @@ def _work(
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
         if agent.most_pictures is not None:
-            conversation = picture_budget.fit(conversation, most_pictures=agent.most_pictures)
+            conversation = picture_budget.fit(
+                conversation,
+                most_pictures=agent.most_pictures,
+                fresh_scene_step_ids={step.pk for step in steps if step.producer_read_at is None},
+            )
         if agent.shows_each_picture_once:
             # Only pictures that survive the budget can stand in for an earlier answer.
             conversation = each_picture_once(conversation)
@@ -1079,6 +1083,8 @@ def _the_same(now: Happened, then: Happened) -> bool:
     same call, folded since or not: a fold changes how it is given, not what happened."""
     if isinstance(now, ToolUse) and isinstance(then, ToolUse):
         return (now.call_id, now.tool) == (then.call_id, then.tool)
+    if isinstance(now, StepFinished) and isinstance(then, StepFinished) and now.scene_step_id:
+        return now.scene_step_id == then.scene_step_id
     return now == then
 
 
@@ -1315,7 +1321,11 @@ def _as_given(
         result = happened.result
         if happened.kind == SceneStep.Kind.SCENE_AGENT:
             result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
-        return StepFinished(text=prefix + producer_history.step_answer(result))
+        return StepFinished(
+            text=prefix + producer_history.step_answer(result),
+            pictures=[Shown(**picture) for picture in happened.pictures],
+            scene_step_id=happened.pk if happened.pictures else None,
+        )
     if isinstance(happened, SystemNote):
         return StepFinished(
             text=f"{SYSTEM_NOTE} {producer_history.system_note(happened)}",

@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -20,16 +21,31 @@ class Folder(models.Model):
         return self.name
 
 
+def default_one_agent() -> bool:
+    return bool(settings.ONE_AGENT)
+
+
 class Session(models.Model):
     """One conversation thread, named and returned to. It holds every message and every
     job made in it."""
+
+    class NameSource(models.TextChoices):
+        FIRST_WORDS = "words"
+        PRODUCT = "product"
+        IDEA = "idea"
+        FIXED = "fixed"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(
         max_length=200,
         blank=True,
-        help_text="Taken from the user's first message, until they rename it. Blank until "
-        "they have said something.",
+        help_text="The name shown in the chat list.",
+    )
+    name_source = models.CharField(
+        max_length=7,
+        choices=NameSource.choices,
+        default=NameSource.FIRST_WORDS,
+        db_default=NameSource.FIRST_WORDS,
     )
     created_at = models.DateTimeField(auto_now_add=True)
     folder = models.ForeignKey(
@@ -39,6 +55,11 @@ class Session(models.Model):
         on_delete=models.SET_NULL,
         related_name="sessions",
         help_text="Where the user filed it in the sidebar. Blank for none.",
+    )
+    one_agent = models.BooleanField(
+        default=default_one_agent,
+        editable=False,
+        help_text="Whether this chat uses the one-agent Producer, set when created.",
     )
     deleted_at = models.DateTimeField(
         null=True,

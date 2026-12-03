@@ -870,12 +870,27 @@ def shampoo_page_url(httpserver: HTTPServer, firecrawl: FakeFirecrawl) -> str:
     return httpserver.url_for("/products/detox-shampoo")
 
 
-@pytest.fixture
-def session_id(api: APIClient) -> str:
+def _start_session(api: APIClient) -> str:
     response = api.post("/api/sessions/", {}, format="json")
     assert response.status_code == 201, response.json()
     started: str = response.json()["id"]
     return started
+
+
+@pytest.fixture
+def session_id(api: APIClient) -> str:
+    return _start_session(api)
+
+
+@pytest.fixture
+def one_agent_session_id(api: APIClient, settings: Settings) -> str:
+    """Create a one-agent chat through the same endpoint as the owner."""
+    old_default = settings.ONE_AGENT
+    settings.ONE_AGENT = True
+    try:
+        return _start_session(api)
+    finally:
+        settings.ONE_AGENT = old_default
 
 
 @pytest.fixture

@@ -1301,6 +1301,9 @@ class SceneStep(models.Model):
         blank=True,
         help_text="What the producer is told when the step finishes or fails. Blank while it runs.",
     )
+    pictures = models.JSONField(
+        default=list, blank=True, help_text="Pictures shown with the result, by label and file key."
+    )
     started_at = models.DateTimeField(auto_now_add=True)
     seen_at = models.DateTimeField(
         default=timezone.now,

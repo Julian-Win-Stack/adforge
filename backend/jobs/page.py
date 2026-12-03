@@ -15,6 +15,8 @@ from urllib.parse import SplitResult, urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 
 from adforge import monitoring
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
@@ -31,6 +33,17 @@ MAX_REDIRECTS = 10
 # How much page text a model is sent.
 PAGE_TEXT_FOR_MODEL = 200_000
 DECLARED_DATA_HEADING = "\n\nProduct data the page declares for search engines:\n"
+
+
+def product_link(link: str) -> str:
+    """Validate a product-page URL with the same limits before either kind of read."""
+    if len(link) > 2000:
+        raise ValueError("it is over 2,000 characters, too long to be stored")
+    try:
+        URLValidator(schemes=["http", "https"])(link)
+    except ValidationError:
+        raise ValueError(f'"{link}" isn\'t a link to a web page') from None
+    return link
 
 
 def site_of(link: SplitResult) -> str:
