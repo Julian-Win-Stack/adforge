@@ -7,7 +7,7 @@ Built from the rows each time; a turn paid for before a worker stopped is matche
 it (gateway._answered_before), as work running meanwhile may have changed it."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from django.db.models import Q
 from django.utils import timezone
@@ -19,7 +19,7 @@ from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
-from . import playbooks
+from . import one_agent_note, playbooks
 from .page_for_producer import PAGE_HEADING, page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -32,9 +32,11 @@ AD_AS_IT_STANDS = (
 
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     """Today's date, the shared page and Product card, and the work kept for each ad."""
-    today = f"Today's date: {timezone.localdate().isoformat()}."
+    date = timezone.localdate().isoformat()
+    today = f"Today's date: {date}."
     jobs = list(session.jobs.select_related("product").order_by("number"))
-    pictures = _chat_picture_list(session, read_up_to, multi=len(jobs) > 1)
+    chat_files = chat_pictures(session, through=read_up_to)
+    pictures = _chat_picture_list(chat_files, multi=len(jobs) > 1)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
     # The full page answer stays on its row after folding. Keep the guides together
     # from that first view because later turns can plan another ad or replace its music.
@@ -60,6 +62,32 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         if card := product_card.for_producer(product):
             shared.append(card)
     breakdowns = _reference_ad_breakdowns(session, read_up_to, plans)
+    if session.one_agent:
+        numbers = {picture.file: number for number, picture in chat_files.items()}
+        notes = []
+        editing = False
+        for job, scenes in plans:
+            pending = (
+                bool(scenes)
+                and all(scene.status == Scene.Status.FINISHED for scene in scenes)
+                and _edit_pending(session, job, [(scene, work.versions(scene)) for scene in scenes])
+            )
+            note = one_agent_note.for_ad(
+                job, scenes, date=date, chat_pictures=numbers, editing=pending
+            )
+            notes.append(f"Ad {job.number}\n{note}" if multi else note)
+            editing = editing or pending
+        edit = (playbooks.read("edit"),) if editing else ()
+        sections = (
+            AD_AS_IT_STANDS,
+            *shared,
+            *(notes or [f"Today: {date}."]),
+            *breakdowns,
+            pictures,
+            *guidance,
+            *edit,
+        )
+        return "\n\n".join(section for section in sections if section)
     if not multi and not any(scenes for _, scenes in plans):
         words = _words_page_status(jobs[0]) if jobs else ""
         sections = (today, "\n".join(shared), *breakdowns, *guidance, words, pictures)
@@ -148,10 +176,10 @@ def _words_page_status(ad: Job) -> str:
     return f"Ad {ad.number}'s words page: {detail}. {ad_words.assets_for(ad).describe()}"
 
 
-def _chat_picture_list(session: Session, read_up_to: int, *, multi: bool) -> str:
+def _chat_picture_list(pictures: Mapping[int, Attachment], *, multi: bool) -> str:
     """Name the chat pictures with the numbers make_picture accepts, even after a fold."""
     lines = []
-    for number, picture in chat_pictures(session, through=read_up_to).items():
+    for number, picture in pictures.items():
         if picture.message.role == Message.Role.USER:
             origin = f"owner photo {owner_photo_number(picture)}"
         elif picture.scene is not None:
