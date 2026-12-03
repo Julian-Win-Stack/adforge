@@ -20,6 +20,7 @@ from agents.scene_forms import (
     SilentVideoForm,
     silent_video_prompt,
 )
+from chat import picture_progress
 from chat.models import Message
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ToolSpec
@@ -34,6 +35,7 @@ from jobs import (
     step_lines,
     work,
 )
+from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.pace import h3_clip_seconds, h3_planned_clip_seconds
 from jobs.scene_look import with_ad_look
@@ -241,6 +243,7 @@ class PhotoFit(BaseModel):
                 )
             )
             try:
+                visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
                 fitted = real_photo.fit(
                     scene.job,
                     item.file,
@@ -252,6 +255,15 @@ class PhotoFit(BaseModel):
                     continues_below=below,
                     before_extension=partial(mark_picture_request, step) if step else None,
                     checkpoint_key=f"real-photo-step-{step.pk}.png" if step else None,
+                    on_drawing=(
+                        lambda: picture_progress.start(
+                            call,
+                            f"{FRAME_WIDTH}x{FRAME_HEIGHT}",
+                            step=step or window.agent_fix.step,
+                        )
+                    )
+                    if visible
+                    else None,
                 )
             except real_photo.PhotoNotFitted as error:
                 reason = f"Library item {number} can't start the scene because {error}."

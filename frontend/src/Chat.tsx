@@ -28,6 +28,8 @@ import { AttachmentView, attachmentLabel } from "./ChatAttachment";
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
+import { PictureProgressFrames } from "./PictureProgress";
+import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
 import { ArrowDownIcon, CloseIcon, CopyIcon, SidebarIcon, SparkIcon } from "./icons";
 
@@ -81,6 +83,8 @@ export function Chat({
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
+  const [pictureActivity, setPictureActivity] = useState(initialPictureActivity);
+  const pictureKeys = useRef<readonly string[]>([]);
   const [taken, setTaken] = useState<readonly number[]>([]);
   const [copyNote, setCopyNote] = useState(copiedFrom);
   const lastSeq = useRef(0);
@@ -161,6 +165,7 @@ export function Chat({
   });
 
   useEffect(() => {
+    pictureKeys.current = [];
     if (sessionId === null) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -175,12 +180,13 @@ export function Chat({
       try {
         const id = sessionId as string;
         const seen = lastSeq.current;
-        let polled = await getMessagesSince(id, lastSeq.current, lastChange.current);
+        const trackedPictures = pictureKeys.current;
+        let polled = await getMessagesSince(id, seen, lastChange.current, trackedPictures);
         if (stopped) return;
         const beforePlan = planSeen.current;
         if (!sameScenePlan(polled.scenePlan, beforePlan) && lastSeq.current > 0) {
           // Replanning changes which scene old messages refer to. Refresh their cards.
-          polled = await getMessagesSince(id, 0, lastChange.current);
+          polled = await getMessagesSince(id, 0, lastChange.current, trackedPictures);
           if (stopped) return;
           const refreshed = polled.messages;
           const through = refreshed.at(-1)?.seq ?? 0;
@@ -221,6 +227,11 @@ export function Chat({
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
+        pictureKeys.current = polled.pictureProgress.active.map(({ key }) => key);
+        const observedAt = performance.now();
+        setPictureActivity((previous) =>
+          updatePictureActivity(previous, polled.pictureProgress, observedAt),
+        );
         setTaken(polled.taken);
         setPollError(null);
       } catch {
@@ -456,6 +467,7 @@ export function Chat({
         role={message.role}
         label={attachmentLabel(message, attachment, index, work.multiAd)}
         cover={covers.get(attachment)?.url}
+        arriving={pictureActivity.landed.get(message.seq)}
         finished={
           finished
             ? {
@@ -603,6 +615,19 @@ export function Chat({
                   );
                 })}
               </ol>
+
+              {pictureActivity.active.length + pictureActivity.departing.length > 0 && (
+                <PictureProgressFrames
+                  active={pictureActivity.active}
+                  departing={pictureActivity.departing}
+                  onDeparted={(key) =>
+                    setPictureActivity((current) => ({
+                      ...current,
+                      departing: current.departing.filter((picture) => picture.key !== key),
+                    }))
+                  }
+                />
+              )}
 
               {(producerHasTheFloor ||
                 expectsReply ||

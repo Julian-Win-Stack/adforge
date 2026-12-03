@@ -4,11 +4,12 @@ When there is a product library, check and label the picture before adding it as
 Library references use their product-only versions where applicable. Chat references are sent
 whole. A chat without a library can still make a picture."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from chat.models import Session
-from gateway.gateway import draw_picture, edit_picture
+from gateway.catalog import DRAW_SIZE
+from gateway.gateway import EDIT_SIZE, draw_picture, edit_picture
 from gateway.models import ModelCall
 
 from .cut_out import Unchecked, check_made_picture
@@ -41,6 +42,7 @@ def make_picture(
     chat_ancestry: Sequence[int],
     label: str,
     paid_under: int,
+    on_drawing: Callable[[str], None] | None = None,
 ) -> MadePicture:
     """Draw the picture, then keep a checked library item when `job` has a library.
 
@@ -51,7 +53,11 @@ def make_picture(
     sent = [(reference.file, reference.label) for reference in library]
     sent.extend((file, f"Chat picture {number}") for number, file in chat_pictures)
     pictures = [file for file, _ in sent]
-    file = _paid_for(session, prompt, pictures, paid_under) or _drawn(job, prompt, pictures)
+    file = _paid_for(session, prompt, pictures, paid_under)
+    if file is None:
+        if on_drawing is not None:
+            on_drawing(EDIT_SIZE if pictures else DRAW_SIZE)
+        file = _drawn(job, prompt, pictures)
     if job is None:
         return MadePicture(file)
     said = check_made_picture(

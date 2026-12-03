@@ -233,6 +233,7 @@ TOOL_WITHOUT_A_WHY = _developer("tool_without_a_why")
 # An agent's tool raised: an outside service failed (a refused H3 render, say) or code broke.
 TOOL_FAILED = _developer("tool_failed")
 STEP_LINE_FAILED = _developer("step_line_failed")
+PICTURE_PROGRESS_FAILED = _developer("picture_progress_failed")
 REQUIRED_AD_STEP_BLOCKED = _developer("required_ad_step_blocked")
 # Starting a late note failed after its completed scene was safely committed.
 PENDING_NOTE_FAILED = _developer("pending_note_failed")

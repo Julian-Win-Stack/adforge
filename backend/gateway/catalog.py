@@ -5,6 +5,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 
+DRAW_SIZE = "720x1280"
+
 PRODUCER_MODEL = "gpt-6.2-sol"
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"

@@ -190,6 +190,7 @@ def fit(
     continues_below: str = "",
     before_extension: Callable[[str], None] | None = None,
     checkpoint_key: str | None = None,
+    on_drawing: Callable[[], None] | None = None,
 ) -> Fitted:
     """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
     (percent of its width and height) or extended with drawn bands. Old calls without a
@@ -216,6 +217,7 @@ def fit(
         prompt,
         before_extension=before_extension,
         checkpoint_key=checkpoint_key,
+        on_drawing=on_drawing,
     )
     return Fitted(
         file,
@@ -234,6 +236,7 @@ def _extended(
     *,
     before_extension: Callable[[str], None] | None = None,
     checkpoint_key: str | None = None,
+    on_drawing: Callable[[], None] | None,
 ) -> tuple[str, tuple[Edge, ...]]:
     """`picture` whole across the tall frame's width, the bands above and below drawn by the
     picture model (or `drawn_before`) and lined up under it, and its own pixels pasted back
@@ -247,6 +250,8 @@ def _extended(
         source = _saved(canvas, "real-photo-canvas.png")
         if before_extension is not None:
             before_extension(prompt)
+        if on_drawing is not None:
+            on_drawing()
         key = edit_picture(
             job=job,
             purpose="extend_real_photo",
