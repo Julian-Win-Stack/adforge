@@ -267,17 +267,19 @@ button:disabled {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-6);
-  background: var(--accent);
-  color: var(--bg);
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-8);
+  background: var(--accent-ground);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-ember-small);
 }
 
 .brand-name {
-  font-weight: 650;
-  font-size: var(--font-size-14);
-  letter-spacing: -0.01em;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--font-size-17);
+  letter-spacing: -0.03em;
 }
 
 .brand-spacer {
@@ -307,26 +309,29 @@ button:disabled {
   color: var(--text);
 }
 
-/* New chat: a plain row with a + icon, like the chats under it. */
 .new-session {
   display: flex;
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 32px;
+  min-height: 36px;
   padding: 6px 10px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-8);
-  color: var(--text-2);
+  background: var(--surface);
+  color: var(--text);
   font-size: var(--font-size-14);
+  font-weight: 500;
   outline-offset: -2px;
-  transition:
-    background 120ms,
-    color 120ms;
+  transition: background 120ms;
 }
 
 .new-session:hover {
-  background: var(--surface);
-  color: var(--text);
+  background: var(--surface-2);
+}
+
+.new-session svg {
+  color: var(--accent);
 }
 
 .session-groups {
@@ -363,7 +368,6 @@ button:disabled {
   background: var(--surface);
 }
 
-/* The open chat: a lighter shade and bright words, no brand colour. */
 .session-item.active {
   background: var(--surface-2);
 }
@@ -392,6 +396,17 @@ button:disabled {
 .session-item:hover .session-open,
 .session-item.active .session-open {
   color: var(--text);
+}
+
+.session-item.active .session-open::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 2px;
 }
 
 .session-item .icon-button {
@@ -778,11 +793,34 @@ button:disabled {
 
 .chat {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   height: 100%;
+  background: var(--bg);
+}
+
+/* These layers belong to the column, beneath its scrolling thread and the ads panel. */
+.chat::before,
+.chat::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.chat::before {
+  z-index: -2;
+  background: var(--glow);
+}
+
+.chat::after {
+  z-index: -1;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23noise)'/%3E%3C/svg%3E");
+  opacity: 0.07;
+  mix-blend-mode: overlay;
 }
 
 .chat-top {
@@ -796,8 +834,10 @@ button:disabled {
 
 .chat-title {
   min-width: 0;
-  font-weight: 550;
-  font-size: var(--font-size-13);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--font-size-15);
+  letter-spacing: -0.02em;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
@@ -805,8 +845,10 @@ button:disabled {
 }
 
 .chat-title-site {
-  color: var(--text-3);
+  color: var(--text-2);
   font-weight: 400;
+  font-family: var(--font);
+  letter-spacing: normal;
 }
 
 :is(.chat-top, .copy-note, .page-panel-head, .passage-draft) > .icon-button {
@@ -850,6 +892,10 @@ button:disabled {
   width: min(680px, 100% - 40px);
   margin: 0 auto;
   padding: 12px 0 32px;
+}
+
+.thread-inner:has(.plan-card-form:not([hidden])) {
+  padding-bottom: 64px;
 }
 
 .messages {
@@ -978,10 +1024,11 @@ button:disabled {
   margin-left: 6px;
 }
 
-/* The owner's message: a soft filled shape, no border, on the right. */
+/* The owner's message: a soft filled shape on the right. */
 .bubble {
   max-width: 80%;
-  padding: 9px 14px;
+  padding: 8px 13px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-18);
   background: var(--surface-2);
   white-space: pre-wrap;
@@ -1012,9 +1059,10 @@ button:disabled {
 .link-chip {
   max-width: 100%;
   padding: 2px 10px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   background: var(--surface-3);
-  color: var(--text-2);
+  color: var(--accent-text);
   font-size: var(--font-size-13);
   text-decoration: none;
   white-space: nowrap;
@@ -1023,7 +1071,7 @@ button:disabled {
 }
 
 .link-chip:hover {
-  color: var(--text);
+  border-color: var(--border-strong);
 }
 
 .prose {
@@ -1037,13 +1085,13 @@ button:disabled {
 }
 
 .prose a {
-  color: var(--text-2);
+  color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
 .prose a:hover {
-  color: var(--text);
+  color: var(--accent);
 }
 
 .prose strong,
@@ -1276,8 +1324,10 @@ button:disabled {
   flex-direction: column;
   gap: 12px;
   padding: 16px;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-18);
-  background: var(--surface);
+  background: var(--box-ground);
+  box-shadow: var(--shadow-box);
 }
 
 .plan-card-head {
@@ -1289,6 +1339,23 @@ button:disabled {
 .plan-card-count {
   color: var(--text-3);
   font-size: var(--font-size-13);
+}
+
+.plan-card-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.plan-card-progress-bar {
+  width: 22px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+}
+
+.plan-card-progress-bar[data-filled="true"] {
+  background: var(--accent);
 }
 
 .plan-card-steps {
@@ -1326,8 +1393,10 @@ button:disabled {
 
 .plan-card-question {
   margin: 0;
-  font-size: var(--font-size-17);
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: var(--font-size-20);
+  font-weight: 700;
+  letter-spacing: -0.03em;
   overflow-wrap: anywhere;
 }
 
@@ -1344,15 +1413,20 @@ button:disabled {
   gap: 2px 12px;
   width: 100%;
   padding: 10px 12px;
+  border: 1px solid transparent;
   border-radius: var(--radius-12);
   color: var(--text);
   text-align: left;
   overflow-wrap: anywhere;
 }
 
-button.plan-card-row:not(:disabled):hover,
-.plan-card-row[data-picked="true"] {
+button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--surface-2);
+}
+
+.plan-card-row[data-picked="true"] {
+  background: var(--accent-tint);
+  border-color: var(--accent-tint-edge);
 }
 
 .plan-card-tick {
@@ -1371,8 +1445,9 @@ button.plan-card-row:not(:disabled):hover,
 }
 
 .plan-card-row[data-picked="true"] .plan-card-tick {
-  background: var(--main-button);
-  border-color: var(--main-button);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .plan-card-row-head {
@@ -1385,11 +1460,14 @@ button.plan-card-row:not(:disabled):hover,
 
 .plan-card-title {
   font-size: var(--font-size-15);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .plan-card-pick {
-  color: var(--accent);
+  padding-inline: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-pill);
+  color: var(--accent-text);
   font-size: var(--font-size-12);
   font-weight: 500;
 }
@@ -1507,7 +1585,8 @@ button.plan-card-row:not(:disabled):hover,
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-12);
   background: var(--surface);
   color: var(--text-2);
@@ -1770,7 +1849,8 @@ button.plan-card-row:not(:disabled):hover,
   gap: 12px;
   width: 300px;
   max-width: 100%;
-  padding: 8px 14px 8px 8px;
+  padding: 7px 13px 7px 7px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-12);
   background: var(--surface);
   text-align: left;
@@ -1925,6 +2005,11 @@ button.plan-card-row:not(:disabled):hover,
 }
 
 @media (forced-colors: active) {
+  .chat::before,
+  .chat::after {
+    background-image: none;
+  }
+
   .working-action {
     color: CanvasText;
     animation: none;
@@ -1953,33 +2038,29 @@ button.plan-card-row:not(:disabled):hover,
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 12vh 0 32px;
+  padding: 14vh 0 32px;
   animation: rise 400ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-
-.hero-mark {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--radius-6);
-  background: var(--accent);
-  color: var(--bg);
-  margin-bottom: 22px;
 }
 
 .hero h1 {
   margin: 0 0 8px;
-  font-size: var(--font-size-20);
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-family: var(--font-display);
+  font-size: var(--font-size-52);
+  line-height: 1.02;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+.hero-accent {
+  color: var(--accent);
 }
 
 .hero p {
   margin: 0;
-  max-width: 460px;
+  max-width: 480px;
   color: var(--text-2);
-  font-size: var(--font-size-14);
+  font-size: var(--font-size-15);
 }
 
 .suggestions {
@@ -1993,9 +2074,9 @@ button.plan-card-row:not(:disabled):hover,
 .suggestion {
   padding: 8px 14px;
   border-radius: var(--radius-pill);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   background: var(--surface);
-  color: var(--text-2);
+  color: var(--text);
   font-size: var(--font-size-13);
   transition:
     background 120ms,
@@ -2015,7 +2096,6 @@ button.plan-card-row:not(:disabled):hover,
   position: relative;
   flex-shrink: 0;
   padding: 0 24px 18px;
-  background: var(--bg);
 }
 
 /* The down arrow that takes a reader who scrolled up back to the newest message. It floats
@@ -2569,19 +2649,19 @@ button.plan-card-row:not(:disabled):hover,
   cursor: default;
 }
 
-/* The message box: one soft filled shape in the thread's column. Focused, a thin strong line
-   and nothing brighter. */
+/* The message box lifts above the chat ground, with a stronger edge when focused. */
 .composer {
   width: min(680px, 100%);
   margin: 0 auto;
   border-radius: var(--radius-18);
-  border: 1px solid transparent;
-  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  background: var(--box-ground);
+  box-shadow: var(--shadow-box);
   transition: border-color 120ms;
 }
 
 .composer:focus-within {
-  border-color: var(--border-strong);
+  border-color: var(--border-focus);
 }
 
 .composer textarea {
@@ -2815,9 +2895,7 @@ button.plan-card-row:not(:disabled):hover,
   color: var(--text);
 }
 
-/* The one round button on the right: white with a dark up arrow to send; a white return arrow
-   while the agent works, as the message will wait for it; a dark circle with a white square to
-   pause while the agent works and the box is empty; grey when there is nothing to send. */
+/* Up arrow to send, return arrow to queue while the agent works, square to pause. */
 .send {
   display: grid;
   place-items: center;
@@ -2826,16 +2904,22 @@ button.plan-card-row:not(:disabled):hover,
   flex-shrink: 0;
   margin-left: auto;
   border-radius: var(--radius-pill);
-  background: var(--main-button);
-  color: var(--main-button-ink);
   transition:
     background 120ms,
     color 120ms,
+    filter 120ms,
     transform 120ms;
 }
 
-.send:hover:not(:disabled) {
-  background: var(--main-button-hover);
+.send[data-look="send"]:not(:disabled),
+.send[data-look="queue"]:not(:disabled) {
+  background: var(--accent-ground);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-ember);
+}
+
+.send:is([data-look="send"], [data-look="queue"]):hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .send:active:not(:disabled) {
@@ -2909,6 +2993,7 @@ button.plan-card-row:not(:disabled):hover,
 
 .ads-panel-head h2 {
   margin: 0;
+  font-family: var(--font-display);
   font-size: var(--font-size-15);
   font-weight: 600;
 }
@@ -3993,6 +4078,16 @@ button.plan-card-row:not(:disabled):hover,
 
   .thread-inner {
     width: min(680px, 100% - 32px);
+  }
+
+  .plan-card-form:not([hidden]) {
+    /* Give the shadow more room without narrowing its fields. */
+    margin-inline: 12px;
+    padding-inline: 8px;
+  }
+
+  .hero h1 {
+    font-size: var(--font-size-32);
   }
 
   .composer-wrap {

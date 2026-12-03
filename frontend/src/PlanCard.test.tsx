@@ -141,6 +141,36 @@ const LINK = said("user", "Make an ad for https://shop.example/mug");
 const back = () => screen.getByRole("button", { name: "Previous question" });
 const next = () => screen.getByRole("button", { name: "Next question" });
 
+test.each([1, 2, 3])("the Ideas card shows progress for %i questions", async (steps) => {
+  const third: PlanCard["questions"][number] = {
+    key: "question_2",
+    asks: "Show the gift box?",
+    choices: ["Yes", "No"],
+    pick: 0,
+  };
+  const planCard = { ...IDEAS, questions: [...IDEAS.questions, third].slice(0, steps) };
+  await session([LINK, said("agent", "", { plan_card: planCard })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  if (steps === 1) {
+    expect(card.queryByTestId("question-progress")).toBeNull();
+    return;
+  }
+
+  const progress = card.getByTestId("question-progress");
+  expect(progress.getAttribute("aria-hidden")).toBe("true");
+  const filled = () => [...progress.children].map((bar) => bar.getAttribute("data-filled"));
+  for (let active = 1; active <= steps; active++) {
+    const count = card.getByText(`Question ${active} of ${steps}`);
+    expect(count.getAttribute("aria-live")).toBe("polite");
+    expect(count.getAttribute("aria-atomic")).toBe("true");
+    expect(filled()).toEqual(Array.from({ length: steps }, (_, index) => String(index < active)));
+    if (active < steps) await userEvent.click(next());
+  }
+  await userEvent.click(back());
+  expect(filled()).toEqual(Array.from({ length: steps }, (_, index) => String(index < steps - 1)));
+});
+
 test("the opening is agent text above the card, with no grey block after it", async () => {
   await session([LINK, said("agent", "", { plan_card: IDEAS })]);
 
