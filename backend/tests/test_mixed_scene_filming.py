@@ -280,7 +280,12 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     end = job.produced.get(kind=ProducedItem.Kind.END_PICTURE)
     _work(
         producer,
-        film(1, description=actions[0], end_picture=end.pk),
+        film(
+            1,
+            description=actions[0],
+            end_picture=end.pk,
+            end_picture_reason="Match the final pose.",
+        ),
         film(2, description=actions[1]),
         film(3, description=actions[2]),
     )

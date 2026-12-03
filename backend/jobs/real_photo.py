@@ -110,6 +110,16 @@ class DetailSource:
     feather: int | None = None
 
 
+@dataclass(frozen=True)
+class DetailCrop:
+    """Native photo coordinates and the rows they replace within the fitted frame."""
+
+    original_box: Box
+    top: int
+    bottom: int
+    frame_width: int
+
+
 def needs_extension(photo: str, method: FitChoice) -> bool:
     """Whether an explicit fit choice will ask the picture model to add any pixels."""
     if method == "crop":
@@ -135,12 +145,8 @@ def detail_source(
     return DetailSource(original, how, focus_x, focus_y, feather)
 
 
-def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PIL.Image.Image:
-    """Map the selected box in the fitted frame back to its original photo pixels.
-
-    For an extended photo, keep the pixels from the fitted frame in the drawn bands and
-    at their feathered seams. Only the strictly photographic area uses the sharper source.
-    """
+def detail_crop(box: Box, source: DetailSource) -> DetailCrop | None:
+    """Map the fitted crop to the original pixels we can paste back into it."""
     picture = source.picture
     left, top, right, bottom = box
     if source.how == "cropped":
@@ -152,7 +158,7 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
             x + round(right * kept_width / FRAME_WIDTH),
             y + round(bottom * kept_height / FRAME_HEIGHT),
         )
-        return picture.crop(original_box).resize(close.size, PIL.Image.Resampling.LANCZOS)
+        return DetailCrop(original_box, top, bottom, kept_width)
 
     shown_height = _shown_height(picture)
     shown_top = (FRAME_HEIGHT - shown_height) // 2
@@ -161,7 +167,7 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
     photo_top = max(top, shown_top + feather)
     photo_bottom = min(bottom, shown_top + shown_height - feather)
     if photo_top >= photo_bottom:
-        return close
+        return None
 
     original_box = (
         round(left * picture.width / FRAME_WIDTH),
@@ -169,9 +175,18 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
         round(right * picture.width / FRAME_WIDTH),
         round((photo_bottom - shown_top) * picture.height / shown_height),
     )
-    out_top = round((photo_top - top) * close.height / (bottom - top))
-    out_bottom = round((photo_bottom - top) * close.height / (bottom - top))
-    sharp = picture.crop(original_box).resize(
+    return DetailCrop(original_box, photo_top, photo_bottom, picture.width)
+
+
+def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PIL.Image.Image:
+    """Restore original photo pixels, leaving drawn bands and their feathered seams intact."""
+    details = detail_crop(box, source)
+    if details is None:
+        return close
+    _, top, _, bottom = box
+    out_top = round((details.top - top) * close.height / (bottom - top))
+    out_bottom = round((details.bottom - top) * close.height / (bottom - top))
+    sharp = source.picture.crop(details.original_box).resize(
         (close.width, out_bottom - out_top), PIL.Image.Resampling.LANCZOS
     )
     close.paste(sharp, (0, out_top))

@@ -1,5 +1,6 @@
 """Preview the exact free crop a pinned product shot will use."""
 
+import math
 from typing import ClassVar
 
 from pydantic import Field
@@ -7,6 +8,7 @@ from pydantic import Field
 from agents.loop import Tool
 from agents.models import ToolCall
 from chat.models import Message
+from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import notices, real_photo
@@ -14,7 +16,7 @@ from jobs.models import ProducedItem, Scene, SceneAgentRun
 
 from . import lifecycle
 from .photos import SelectedPhoto, evidence_photos
-from .still_shot import crop
+from .still_shot import ClosePixels, crop_with_pixels
 
 
 class ShowCloseFrame(Tool):
@@ -35,13 +37,31 @@ class ShowCloseFrame(Tool):
 
 def close_frame_images(
     scene: Scene, picture: ProducedItem, x: int, y: int, closeness: float
-) -> list[Image]:
+) -> tuple[list[Image], str]:
     source = _detail_source(scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture))
-    cut = crop(picture.file, x, y, closeness=closeness, source=source)
-    return [
+    cut = crop_with_pixels(picture.file, x, y, closeness=closeness, source=source)
+    images = [
         Image(label=f"Whole starting picture {picture.pk}", key=picture.file),
-        Image(label=_label(picture, x, y, closeness), key=cut),
+        Image(label=_label(picture, x, y, closeness), key=cut.file),
     ]
+    return images, _pixel_advice(cut)
+
+
+def _pixel_advice(cut: ClosePixels) -> str:
+    across = f"The crop uses {cut.crop_width} real pixels across"
+    if cut.fitted_crop_width is not None:
+        across += f" the shop photo and {cut.fitted_crop_width} across the fitted background"
+    advice = f"{across}. The clip is {PORTRAIT_CLIP_WIDTH} pixels wide."
+    if cut.crop_width >= PORTRAIT_CLIP_WIDTH:
+        return advice
+    advice += (
+        " The crop will stretch in the clip, so small print and fine detail may be soft "
+        "at that end of the move."
+    )
+    closest = math.floor(cut.frame_width / PORTRAIT_CLIP_WIDTH * 100) / 100
+    if closest < 1:
+        return advice + " Even the whole picture is too narrow to stay sharp at the clip's width."
+    return advice + f" The closest this picture stays sharp is {closest:g} times closer."
 
 
 def _label(picture: ProducedItem, x: int, y: int, closeness: float) -> str:

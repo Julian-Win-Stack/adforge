@@ -79,6 +79,14 @@ UNCHANGED_THIRD_TRY = (
     "This third try used the same planned action as try 2. Change the angle, framing or "
     "action for the next try and carry the same purpose."
 )
+LAST_FRAME_RETRY = (
+    "\nIf the move jumps or rushes near the end, go less close or film a longer clip."
+    "\nIf the picture holds still or arrives early, name a motion that continues to the end."
+    "\nIf it bends or warps near the end, the two frames disagree. Remove anything that must "
+    "undo itself before the last frame, such as a moving hand, product or light, or go less "
+    "close. If only the last moments bend, use keep_clip for the clean seconds before them."
+    "\nChange one thing per try so you can tell what helped."
+)
 KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
 
 
@@ -181,6 +189,10 @@ class FilmScene(AdTool):
     end_picture: int | None = Field(
         default=None, description="End picture number made from this starting picture, if needed."
     )
+    end_picture_reason: str | None = Field(
+        default=None,
+        description="For an action with an end picture, say why the last frame must be exact.",
+    )
     move: ClipMove = Field(
         default="action", description="Use a previewed frame for a push in or pull back."
     )
@@ -250,6 +262,20 @@ class FilmScene(AdTool):
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
                     )
+                    if (
+                        end is not None
+                        and not self.owner_asked
+                        and not (self.end_picture_reason or "").strip()
+                    ):
+                        raise Refused(
+                            f"Scene {self.scene}'s end picture makes the clip land on that exact "
+                            "picture. Everything that moves must end as shown without undoing "
+                            "itself. Film from the starting picture alone. To hold the product's "
+                            "look after drift, keep it still, use show_close_frame, then choose "
+                            "push in or pull back. Or keep the end picture and fill "
+                            "end_picture_reason with why it must be exact, such as a page-backed "
+                            "result where the product touched."
+                        )
                     if picture.scene_id != scene.pk:
                         source = picture
                         reusable_media.check_picture_presenter(scene, source)
@@ -503,6 +529,7 @@ def film(step: SceneStep) -> ProducedItem:
             mode="reference" if references else "start_frame",
             starting_picture=library.StartingPicture(file=first) if first else None,
             end_picture=library.StartingPicture(file=last) if last else None,
+            end_picture_reason=(tool.end_picture_reason or "").strip() if end is not None else "",
             keep_final_frame=last is not None,
             failed_end_picture_id=(
                 end.pk if end and (end.ruling or {}).get("status") == "failed" else None
@@ -584,6 +611,8 @@ def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
     advice = retry_advice(step.scene, _scene_try(run, row)) if finding else ""
     if run is not None and _unchanged_third_try(step, row, run):
         advice += f"\n{UNCHANGED_THIRD_TRY}"
+    if finding and (row.sent or {}).get("end_picture"):
+        advice += LAST_FRAME_RETRY
     return advice
 
 

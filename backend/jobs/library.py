@@ -488,6 +488,7 @@ class SentList(_Shape):
     end_picture: StartingPicture | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    end_picture_reason: str = Field(default="", exclude_if=lambda value: not value)
     # New product shots with a chosen end use the clip's tail for a default cut.
     keep_final_frame: bool = Field(default=False, exclude_if=lambda value: not value)
     # The chosen end picture's failed check at reservation, used to report a completed clip.

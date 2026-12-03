@@ -251,7 +251,11 @@ def test_worker_restart_collects_the_in_flight_clip_with_its_failed_picture_noti
     selected = ProducedItem.objects.get(kind=f"{failed_frame}_picture", scene__number=2)
     fake_model.respond("collect_clip", WorkerStopped())
     fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
-    chosen = {"end_picture": selected.pk} if failed_frame == "end" else {"picture": selected.pk}
+    chosen = (
+        {"end_picture": selected.pk, "end_picture_reason": "Match the finished result."}
+        if failed_frame == "end"
+        else {"picture": selected.pk}
+    )
     calling(fake_model, say, film(2, **chosen))
     with pytest.raises(WorkerStopped):
         steps.run_held()

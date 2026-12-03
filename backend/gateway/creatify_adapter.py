@@ -34,6 +34,7 @@ from .money import refuse_if_out_of_money
 from .types import ClipFailed, ClipStatus, LoadedPiece
 
 MODEL = "boreal-h3"
+PORTRAIT_CLIP_WIDTH = 768
 # Creatify's statuses for a task it has finished with.
 _FAILED = ("failed", "rejected")
 
@@ -69,7 +70,7 @@ class CreatifyProvider:
     ) -> str:
         body: dict[str, Any] = {
             "model": MODEL,
-            "resolution": "768p",
+            "resolution": f"{PORTRAIT_CLIP_WIDTH}p",
             "duration": seconds,
             "prompt": prompt,
             "prompt_enhancement": "auto" if prompt_enhancement else "none",

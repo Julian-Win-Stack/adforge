@@ -49,7 +49,11 @@ def test_a_failed_picture_can_be_filmed_with_its_saved_developer_notice(
     finding = "The object floats." if frame == "starting" else "The label is gone."
     assert finding in recent_results(fake_model)[-1].text
     picture = ProducedItem.objects.get(kind=f"{frame}_picture", scene__number=scene)
-    frame_pick = {"picture": picture.pk} if frame == "starting" else {"end_picture": picture.pk}
+    frame_pick = (
+        {"picture": picture.pk}
+        if frame == "starting"
+        else {"end_picture": picture.pk, "end_picture_reason": "Match the finished result."}
+    )
     calling(fake_model, say, film(scene, **frame_pick))
     run(fake_model, steps)
 

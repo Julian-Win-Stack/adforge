@@ -83,7 +83,11 @@ def test_an_end_picture_on_the_same_start_is_filmed_after_a_judge_fail(
     start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
     assert end.made_from == start
-    producer.told("Film again, with that ending.", film(2, end_picture=end.pk), turn())
+    producer.told(
+        "Film again, with that ending.",
+        film(2, end_picture=end.pk, end_picture_reason="Match the finished result."),
+        turn(),
+    )
     producer.woken(turn())
 
     assert "It passes." in recent_results(fake_model)[-1].text

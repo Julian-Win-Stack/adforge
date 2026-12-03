@@ -15,7 +15,7 @@ from jobs import notices
 from jobs.models import Job, ProducedItem, Scene
 from jobs.notices import warnings_for_ad
 
-from .conftest import HeldSteps, handoffs, paid_for, results_of
+from .conftest import HeldSteps, handoffs, paid_for, picture, results_of
 from .legacy_ads import archived_broll_checked  # noqa: F401
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw
@@ -47,6 +47,30 @@ def close_frame(
     ][-1]
     _, crop = shown.pictures
     return int(shown.result.split()[2]), crop.key
+
+
+def test_a_close_preview_reports_native_width_and_warns_before_stretching(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    picture_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).update(
+        file=file_store.save("drawn-frame.png", picture(1152, 2048, (60, 80, 90)))
+    )
+
+    close_frame(fake_model, say, 2)
+    stretched = results_of("show_close_frame")[-1]
+    calling(fake_model, say, ("show_close_frame", {"scene": 2, "closeness": 1.5}))
+    sharp = results_of("show_close_frame")[-1]
+
+    assert "576 real pixels" in stretched and "768 pixels wide" in stretched
+    assert "stretch" in stretched and "small print" in stretched and "1.5 times closer" in stretched
+    assert "768 real pixels" in sharp and "stretch" not in sharp
+    assert not handoffs("make_broll_clip")
 
 
 @pytest.mark.parametrize("direction", [PULL_BACK, PUSH_IN])
@@ -150,3 +174,23 @@ def test_a_camera_move_uses_the_new_preview_when_retrying_a_saved_scene(
     sent: list[dict[str, Any]] = handoffs("make_broll_clip")
     assert [request["end_picture"] for request in sent] == [cropped for _, cropped in chosen]
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP).count() == 1
+
+
+def test_a_pinned_move_refuses_an_edited_end_picture_even_with_a_crop(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    picture_checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+) -> None:
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    calling(fake_model, say, end_picture(2))
+    run(fake_model, steps)
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    number, _ = close_frame(fake_model, say, 2)
+
+    calling(fake_model, say, film(2, move=PUSH_IN, close_frame=number, end_picture=end.pk))
+
+    assert "one at a time" in results_of("film")[-1]
+    assert not handoffs("make_broll_clip")

@@ -6,15 +6,17 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents.models import ToolCall
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
-from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .conftest import ScriptedProducer, handoffs, recorded, results_of
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_one_agent_scene_pictures import saved_plan as saved_plan
+from .test_producer_auto_fix import failing
 from .test_scene_pictures import END_PICTURE_PASSES, PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -25,6 +27,7 @@ END_PICTURE = {
     "change": "The mug is full of tea beneath the pouring spout",
     "anything_else": "not needed here",
 }
+EXACT_RESULT = "The finished result must match the page where the product touched."
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +59,78 @@ def made(producer: ScriptedProducer, call: tuple[str, dict[str, Any]]) -> None:
     producer.woken(turn())
 
 
+def test_an_action_needs_a_reason_to_use_an_exact_end_frame(producer: ScriptedProducer) -> None:
+    made(producer, draw())
+    made(producer, end_picture())
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+
+    producer.told("Film that ending.", film(end_picture=end.pk, end_picture_reason="  "), turn())
+
+    answer = results_of("film")[-1]
+    assert answer.startswith("Refused: Scene 1")
+    assert all(
+        choice in answer
+        for choice in ("starting picture alone", "show_close_frame", "end_picture_reason")
+    )
+    assert "undoing itself" in answer
+    assert not producer.steps.held
+    assert not handoffs("make_broll_clip")
+
+    made(producer, film(end_picture=end.pk, end_picture_reason=EXACT_RESULT))
+
+    (sent,) = handoffs("make_broll_clip")
+    assert sent["end_picture"] == end.file
+    attempt = AgentFixTry.objects.get()
+    assert attempt.sent is not None and attempt.sent["end_picture_reason"] == EXACT_RESULT
+    assert EXACT_RESULT not in sent["prompt"]
+
+
+def test_a_queued_action_with_an_old_end_frame_call_is_still_filmed(
+    producer: ScriptedProducer,
+) -> None:
+    made(producer, draw())
+    made(producer, end_picture())
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    producer.told(
+        "Film that ending.", film(end_picture=end.pk, end_picture_reason=EXACT_RESULT), turn()
+    )
+    queued = ToolCall.objects.get(tool="film")
+    queued.arguments.pop("end_picture_reason")
+    queued.save(update_fields=["arguments"])
+
+    producer.woken(turn())
+
+    (sent,) = handoffs("make_broll_clip")
+    assert sent["end_picture"] == end.file
+
+
+@pytest.mark.parametrize("pinned", [False, True], ids=["without-last-frame", "with-last-frame"])
+def test_a_finding_gets_last_frame_advice_only_when_a_frame_was_pinned(
+    producer: ScriptedProducer, fake_model: FakeModel, pinned: bool
+) -> None:
+    made(producer, draw())
+    if pinned:
+        made(producer, end_picture())
+        end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+        request = film(end_picture=end.pk, end_picture_reason=EXACT_RESULT)
+    else:
+        request = film()
+    fake_model.respond("check_clip_product", failing("The product bends near the end."))
+
+    made(producer, request)
+
+    answer = recent_results(fake_model)[-1].text
+    assert "The product bends near the end." in answer
+    assert "Fix what went wrong" in answer
+    for wording in (
+        "jumps or rushes",
+        "holds still or arrives early",
+        "bends or warps",
+        "one thing per try",
+    ):
+        assert (wording in answer) is pinned
+
+
 @pytest.mark.parametrize("redos", [0, 1])
 def test_the_producer_sees_each_end_beside_its_start_and_films_the_chosen_pair(
     producer: ScriptedProducer, fake_model: FakeModel, redos: int
@@ -81,7 +156,7 @@ def test_the_producer_sees_each_end_beside_its_start_and_films_the_chosen_pair(
     for edit in edits:
         assert edit["pictures"][0] == start.file
         assert "Copy the shape and glaze." in edit["prompt"]
-    made(producer, film(end_picture=endings[0].pk))
+    made(producer, film(end_picture=endings[0].pk, end_picture_reason=EXACT_RESULT))
     [sent] = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (start.file, endings[0].file)
 
@@ -157,7 +232,7 @@ def test_h3_refusal_of_an_end_picture_reaches_the_producer_and_developer(
     made(producer, draw())
     made(producer, end_picture())
     end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
-    made(producer, film(end_picture=end.pk))
+    made(producer, film(end_picture=end.pk, end_picture_reason=EXACT_RESULT))
 
     assert "H3 refused" in recent_results(fake_model)[-1].text
     assert any("H3 refused" in text for _, text in recorded(api, producer.session_id))
