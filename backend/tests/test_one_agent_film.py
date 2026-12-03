@@ -92,6 +92,7 @@ def write_through_chat(
         arguments
         | {
             "idea": "Show the product in a familiar moment.",
+            "key_moment": arguments.get("key_moment", 1),
             "scenes": [free_from_checked(scene) for scene in arguments["scenes"]],
         },
     )

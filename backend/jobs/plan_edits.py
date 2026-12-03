@@ -439,9 +439,11 @@ def remove_scene(scene: Scene) -> Edited:
 
 def take_out(job: Job, scenes: Sequence[Scene]) -> None:
     """Take scenes out of the plan, within the caller's job lock, and detach their cards."""
-    Scene.objects.filter(pk__in=[scene.pk for scene in scenes], job=job).update(
-        removed_at=timezone.now()
-    )
+    removed = [scene.pk for scene in scenes]
+    Scene.objects.filter(pk__in=removed, job=job).update(removed_at=timezone.now())
+    if job.key_moment_id in removed:
+        job.key_moment_id = None
+        job.save(update_fields=["key_moment"])
     _move_chat_scenes(job, dict.fromkeys(scene.number for scene in scenes))
 
 

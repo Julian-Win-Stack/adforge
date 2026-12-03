@@ -237,6 +237,7 @@ class Job(models.Model):
         null=True,
         blank=True,
         related_name="+",
+        editable=False,
         help_text="The scene where the ad's feeling lands, from its plan.",
     )
     status = models.CharField(

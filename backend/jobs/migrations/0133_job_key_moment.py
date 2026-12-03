@@ -15,6 +15,7 @@ class Migration(migrations.Migration):
             name="key_moment",
             field=models.ForeignKey(
                 blank=True,
+                editable=False,
                 help_text="The scene where the ad's feeling lands, from its plan.",
                 null=True,
                 on_delete=django.db.models.deletion.SET_NULL,

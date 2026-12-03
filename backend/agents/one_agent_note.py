@@ -49,7 +49,7 @@ def for_ad(
     if scenes:
         for scene in scenes:
             state, work_state = _scene_state(scene)
-            lines.append(_scene_line(scene, state))
+            lines.append(_scene_line(scene, state, key_moment=scene.pk == job.key_moment_id))
             ready = ready and work_state is _SceneWork.READY
             if work_state is _SceneWork.MAKING:
                 unmade.append(scene)
@@ -72,10 +72,11 @@ def for_ad(
     return "\n".join(lines)
 
 
-def _scene_line(scene: Scene, states: Sequence[str]) -> str:
+def _scene_line(scene: Scene, states: Sequence[str], *, key_moment: bool) -> str:
+    key = " [key moment]" if key_moment else ""
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
-    return f"{scene.number}{purpose}{shown} {' '.join(states)}"
+    return f"{scene.number}{key}{purpose}{shown} {' '.join(states)}"
 
 
 def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:

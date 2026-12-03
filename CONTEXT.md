@@ -141,6 +141,9 @@ or a drawing, what is heard, and how long it plays. Spoken lines are part of the
 required person, music and clips are ready, the Producer reads the checks, sets any cut windows,
 writes the words page and joins the ad.
 
+**Key moment**:
+The scene where the ad's feeling lands, or the scene the ad is about when no people appear. The Producer names it in the plan. It follows the same scene when the plan is reordered, and the note marks it until a replan names its replacement.
+
 **Saved person**:
 The person whose look is kept for a job. A talking scene always shows them. Other scenes can show them or show the people named in the scene's free line.
 

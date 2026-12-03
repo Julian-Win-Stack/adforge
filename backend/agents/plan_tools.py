@@ -152,6 +152,9 @@ class WritePlan(_PlanTarget, PlanForm):
         if proposed is not None:
             if 1 <= proposed <= len(self.scenes):
                 return proposed
+            if not self.scenes:
+                checked.problems.append("Add a scene and choose it as the key moment.")
+                return None
             choices = (
                 "scene 1" if len(self.scenes) == 1 else f"a scene from 1 to {len(self.scenes)}"
             )
@@ -356,8 +359,9 @@ class WritePlan(_PlanTarget, PlanForm):
         if key_scene is not None:
             assert key_moment is not None
             result += advice(checked.warnings) + PLAN_QUESTIONS
+            purpose = " ".join(key_scene.purpose.split())
             result += (
-                f"\nKey moment: scene {key_moment}, {key_scene.purpose} "
+                f"\nKey moment: scene {key_moment} ({purpose}). "
                 "Keep it on screen long enough for the feeling to land."
             )
         # The saved plan and the reply belong to the same checkpoint, even if the
