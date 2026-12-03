@@ -58,6 +58,7 @@ from .conftest import (
     picture,
     plan_for_scenes,
 )
+from .test_free_scene_plan import free_from_checked
 from .test_one_agent_film import film as film_scene
 from .test_one_agent_film import keep
 from .test_one_agent_scene_pictures import draw
@@ -285,8 +286,10 @@ def make_the_ad(
     plan = shop_plan(shop, scene_count=scene_count)
     if one_agent:
         plan["idea"] = "Show how the product fits an everyday routine."
-        for scene in plan["scenes"]:
-            scene["purpose"] = scene["shows"]
+        plan["scenes"] = [
+            {**free_from_checked({"start_photo": None, **scene}), "purpose": scene["shows"]}
+            for scene in plan["scenes"]
+        ]
     seconds = round(sum(scene["seconds"] for scene in plan["scenes"]))
     card = {
         "opening": "Here are three ways to show your product.",

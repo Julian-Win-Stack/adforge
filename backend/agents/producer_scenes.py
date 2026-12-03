@@ -438,7 +438,7 @@ class EditScene(_SceneFields):
                 raise Refused("give the whole changed scene with scene_plan.")
 
             def edit() -> plan_edits.Edited:
-                from . import asked_changes, one_agent_changes, one_agent_scenes
+                from . import one_agent_changes, one_agent_scenes
 
                 current = scene
                 record: SceneAgentRun | AskedChangeFiling | None = None
@@ -447,15 +447,9 @@ class EditScene(_SceneFields):
                     current = one_agent_scenes.locked_scene(
                         call, self.scene, ad=self.ad, needs_clip=False
                     )
-                    run = one_agent_scenes.open_run(current)
-                    record = run
-                    if self.owner_asked:
-                        message = asked_changes.owner_message_for(call)
-                        filing = one_agent_changes.pending_filing(current, run, message)
-                        if filing is not None and (run is None or run.asked_filing_id != filing.pk):
-                            one_agent_changes.require_open(filing)
-                            one_agent_changes.remember_earlier_clip(filing)
-                            record = filing
+                    record = one_agent_changes.edit_record(
+                        call, current, owner_asked=self.owner_asked
+                    )
                     if record is not None:
                         before = one_agent_scenes.run_inputs(current)
                 fallback = (
@@ -529,14 +523,14 @@ class OneAgentEditScene(_FreeSceneChanges):
             raise Refused("Give the changed scene with scene_plan or the new overlay.")
 
         def edit() -> plan_edits.Edited:
-            from . import one_agent_scenes
+            from . import one_agent_changes, one_agent_scenes
 
             job = Job.objects.select_for_update().get(pk=scene.job_id)
             current = job.scenes.filter(number=self.scene).first()
             if current is None or current.pk != scene.pk:
                 raise Refused("The scene changed. Read the current plan and choose its scene.")
-            run = one_agent_scenes.open_run(current)
-            before = one_agent_scenes.run_inputs(current) if run is not None else {}
+            record = one_agent_changes.edit_record(call, current, owner_asked=self.owner_asked)
+            before = one_agent_scenes.run_inputs(current) if record is not None else {}
             edited = plan_edits.edit_form_scene(
                 job,
                 self.scene,
@@ -547,9 +541,9 @@ class OneAgentEditScene(_FreeSceneChanges):
                 voice=self.voice,
                 through=call.read_up_to,
             )
-            if run is not None and edited.changed:
+            if record is not None and edited.changed:
                 current.refresh_from_db()
-                one_agent_scenes.record_run_edit(run, before, current)
+                one_agent_scenes.record_run_edit(record, before, current)
             return edited
 
         return _run_form_edit(call, scene.job, edit)
