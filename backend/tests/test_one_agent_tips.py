@@ -1,0 +1,180 @@
+"""One-agent chats receive each playbook at the tool boundary where it applies."""
+
+import pytest
+from pytest_django import Settings
+
+from agents import fold, playbooks
+from agents.models import ToolCall
+from chat import messages
+from chat.models import Attachment, Message
+from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
+from jobs.models import Job, ProducedItem
+
+from .conftest import ScriptedProducer, results_of
+from .test_free_scene_plan import free_plan, free_scene
+from .test_one_agent_film import film, keep
+from .test_one_agent_scene_pictures import draw
+from .test_write_plan import write_through_chat
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
+
+PAGE: tuple[playbooks.Playbook, ...] = (
+    "planning",
+    "starting-guide",
+    "ad-types",
+    "choosing-the-person",
+)
+PRODUCT: tuple[playbooks.Playbook, ...] = ("setting-the-scene", "checking", "product-shot")
+EDIT: tuple[playbooks.Playbook, ...] = ("edit", "sound")
+
+
+@pytest.fixture(autouse=True)
+def one_agent(settings: Settings) -> None:
+    settings.ONE_AGENT = True
+    settings.QUALITY_CHECKS = False
+
+
+def books_in(answer: str) -> tuple[playbooks.Playbook, ...]:
+    books: tuple[playbooks.Playbook, ...] = (*PAGE, *PRODUCT, "people", "talking-scene", *EDIT)
+    return tuple(book for book in books if playbooks.read(book) in answer)
+
+
+def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
+    assert books_in(answer) == books
+    assert answer.endswith("\n\n".join(playbooks.read(book) for book in books))
+
+
+def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    first = free_plan(free_scene())
+    write_through_chat(producer, fake_model, product_page_url, first)
+    page = ToolCall.objects.get(tool="read_page")
+    assert_ends_with_books(page.result, *PAGE)
+    [plan] = results_of("write_plan")
+    assert_ends_with_books(plan, *PRODUCT)
+    assert plan.index("Would the buyer see themselves in it?") < plan.index(
+        playbooks.read("setting-the-scene")
+    )
+
+    job = Job.objects.get()
+    assert job.session is not None
+    second = Job.start(job.session)
+    producer.told(
+        "Write a second ad with only words.",
+        ("write_plan", free_plan(free_scene(text_only=True), ad=second.number)),
+        "The second plan is saved.",
+    )
+    assert_ends_with_books(results_of("write_plan")[-1], *EDIT)
+    producer.told(
+        "Give the first ad a line.",
+        (
+            "edit_scene",
+            {"ad": job.number, "scene": 1, "scene_plan": free_scene(line="I reach for this.")},
+        ),
+        "I added the line.",
+    )
+    assert_ends_with_books(results_of("edit_scene")[-1], "talking-scene")
+    producer.told(
+        "Save another version of the first plan with an on-camera person.",
+        (
+            "write_plan",
+            free_plan(
+                free_scene(line="I reach for this.", saved_person_in_shot=True),
+                ad=job.number,
+                person={"looks": "Long hair", "gender": "woman"},
+                voice="A quiet, conversational voice",
+            ),
+        ),
+        "I saved the new plan.",
+    )
+    assert_ends_with_books(results_of("write_plan")[-1], "people")
+    producer.told(
+        "Read the page and speaking tips.",
+        [
+            ("read_page", {"link": product_page_url, "target_seconds": None}),
+            ("read_tips", {"name": "talking-scene"}),
+            ("read_tips", {"name": "not-a-tip"}),
+        ],
+        "Here are the speaking tips.",
+    )
+    repeated = ToolCall.objects.filter(tool="read_page").last()
+    assert repeated is not None and repeated.answer == "made"
+    assert not books_in(repeated.result)
+    known, unknown = results_of("read_tips")
+    assert known == playbooks.read("talking-scene")
+    assert "Refused" in unknown and "talking-scene" in unknown and "sound" in unknown
+    assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
+
+
+@pytest.mark.parametrize("give_up", [False, True])
+def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    give_up: bool,
+) -> None:
+    write_through_chat(
+        producer, fake_model, product_page_url, free_plan(free_scene(), free_scene())
+    )
+    job = Job.objects.get()
+    assert job.session is not None
+    plan = job.session.tool_calls.get(tool="write_plan")
+    fake_model.answer_unscripted("produce", lambda _: turn())
+
+    producer.told("Draw the scenes.", [draw(), draw(2)], "The pictures are underway.")
+    producer.steps.run_held()
+    settings.FOLD_SHARE_OF_CALLS = 1
+    last = ModelCall.objects.filter(session=job.session, purpose="produce").last()
+    assert last is not None
+    last.input_tokens = fold.fold_point("produce") + 1
+    last.save(update_fields=["input_tokens"])
+    _ = fold.fold_if_past(job.session, "producer", "produce")
+    plan.refresh_from_db()
+    assert plan.fold_line == ""
+    assert books_in(plan.result) == PRODUCT
+
+    if not give_up:
+        producer.told("Film the scenes.", [film(), film(2)], "The clips are underway.")
+        producer.steps.run_held()
+
+    def finish(number: int) -> tuple[str, dict[str, object]]:
+        if give_up:
+            return (
+                "give_up",
+                {"scene": number, "reason": "The angle failed.", "alternative": "Use words."},
+            )
+        return keep(number)
+
+    producer.told("Finish the first scene.", finish(1), "One scene is finished.")
+    assert not books_in(results_of(finish(1)[0])[-1])
+    producer.told("Finish the second scene.", finish(2), "Both scenes are settled.")
+    assert_ends_with_books(results_of(finish(2)[0])[-1], *EDIT)
+
+    last = ModelCall.objects.filter(session=job.session, purpose="produce").last()
+    assert last is not None
+    last.input_tokens = fold.fold_point("produce") + 1
+    last.save(update_fields=["input_tokens"])
+    _ = fold.fold_if_past(job.session, "producer", "produce")
+    plan.refresh_from_db()
+    assert plan.fold_line
+    assert books_in(plan.result) == PRODUCT
+    delivered = job.session.tool_calls.filter(tool=finish(2)[0]).last()
+    assert delivered is not None and delivered.fold_line == ""
+    assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
+
+    ad = job.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="joined.mp4", version=1)
+    messages.add(
+        job.session,
+        role=Message.Role.AGENT,
+        carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
+    )
+    _ = fold.fold_if_past(job.session, "producer", "produce")
+    delivered.refresh_from_db()
+    assert delivered.fold_line
+    assert books_in(delivered.result) == EDIT

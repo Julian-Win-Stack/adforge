@@ -1,0 +1,121 @@
+"""The moments when the one agent gets advice, and how long it stays in view."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+from django.db.models import Q
+
+from chat.models import Attachment, Message, Session
+from jobs.models import ProducedItem, Scene
+
+from . import one_agent_note, playbooks
+from .models import ToolCall
+
+PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
+PLAN_TOOLS = frozenset(("write_plan", "edit_scene", "add_scene"))
+SCENE_END_TOOLS = frozenset(("keep_clip", "give_up"))
+TIP_TOOLS = PAGE_TOOLS | PLAN_TOOLS | SCENE_END_TOOLS
+
+PAGE: tuple[playbooks.Playbook, ...] = (
+    "planning",
+    "starting-guide",
+    "ad-types",
+    "choosing-the-person",
+)
+PLANNED: tuple[playbooks.Playbook, ...] = ("setting-the-scene", "checking")
+SCENE_KINDS: tuple[playbooks.Playbook, ...] = ("product-shot", "people", "talking-scene")
+EDITING: tuple[playbooks.Playbook, ...] = ("edit", "sound")
+
+
+def _plan_tips(scenes: list[Scene]) -> list[playbooks.Playbook]:
+    filmed = [scene for scene in scenes if scene.kind != Scene.Kind.TEXT]
+    people = [scene for scene in filmed if scene.saved_person_in_shot]
+    names: list[playbooks.Playbook] = []
+    if len(people) < len(filmed):
+        names.append("product-shot")
+    if people:
+        names.append("people")
+    if any(scene.line for scene in filmed):
+        names.append("talking-scene")
+    return names
+
+
+def _at_this_step(call: ToolCall) -> tuple[playbooks.Playbook, ...]:
+    if call.tool in PAGE_TOOLS:
+        from .page_for_producer import PAGE_HEADING
+
+        return PAGE if f"\n\n{PAGE_HEADING}" in call.result else ()
+    if call.job is None:
+        return ()
+    scenes = list(call.job.scenes.order_by("number"))
+    ready = bool(scenes) and all(one_agent_note.scene_settled(scene) for scene in scenes)
+    if call.tool == "write_plan":
+        return (*PLANNED, *_plan_tips(scenes), *(EDITING if ready else ()))
+    if call.tool in PLAN_TOOLS:
+        return tuple(_plan_tips(scenes))
+    return EDITING if call.tool in SCENE_END_TOOLS and ready else ()
+
+
+def append_to(call: ToolCall) -> None:
+    """Add the as-yet unseen advice to this answer before its finished row is committed.
+
+    The caller holds the session row lock, so two completions cannot hand out the same file.
+    """
+    wanted = _at_this_step(call)
+    if not wanted:
+        return
+    already = {
+        name
+        for files in call.session.tool_calls.exclude(tip_files=[]).values_list(
+            "tip_files", flat=True
+        )
+        for name in files
+    }
+    fresh = [name for name in wanted if name not in already]
+    if fresh:
+        call.result += "\n\nAdvice for the step starting now\n\n" + "\n\n".join(
+            playbooks.read(name) for name in fresh
+        )
+        call.tip_files = fresh
+
+
+@dataclass(frozen=True)
+class FoldProtection:
+    """The work whose advice still needs the full answer in the conversation."""
+
+    planning: bool
+    making_scenes: bool
+    shown_ads: dict[UUID, datetime]
+
+    def protects(self, call: ToolCall) -> bool:
+        files = set(call.tip_files)
+        shown = self.shown_ads.get(call.job_id) if call.job_id is not None else None
+        return bool(
+            (self.planning and files.intersection(PAGE))
+            or (self.making_scenes and files.intersection((*PLANNED, *SCENE_KINDS)))
+            or (files.intersection(EDITING) and (shown is None or shown < call.created_at))
+        )
+
+
+def fold_protection(session: Session) -> FoldProtection:
+    jobs = session.jobs.all()
+    started = jobs.filter(~Q(idea="") | Q(scenes__removed_at__isnull=True, scenes__isnull=False))
+    making = any(
+        not one_agent_note.scene_settled(scene)
+        for scene in Scene.objects.filter(job__session=session).exclude(kind=Scene.Kind.TEXT)
+    )
+    ads = dict(
+        ProducedItem.objects.filter(
+            job__session=session, kind=ProducedItem.Kind.FINISHED_AD
+        ).values_list("file", "job_id")
+    )
+    shown = {
+        ads[file]: at
+        for file, at in Attachment.objects.filter(
+            message__session=session, message__role=Message.Role.AGENT, file__in=ads
+        )
+        .order_by("message__created_at")
+        .values_list("file", "message__created_at")
+    }
+    return FoldProtection(not started.exists(), making, shown)

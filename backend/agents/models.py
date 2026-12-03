@@ -76,6 +76,7 @@ class ToolCall(models.Model):
         help_text="The pictures it handed back with its result, in the order the agent is "
         "shown them: each one's label, written by code, and its file-store key.",
     )
+    tip_files = models.JSONField(default=list, blank=True)
     asked_about = models.CharField(
         max_length=50,
         blank=True,

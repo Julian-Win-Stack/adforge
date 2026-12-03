@@ -50,5 +50,9 @@ def reminders(name: Playbook) -> tuple[str, ...]:
 
 def load() -> None:
     """Check that every playbook and its reminders are available at startup."""
-    for name in get_args(Playbook):
+    for name in names():
         reminders(name)
+
+
+def names() -> tuple[Playbook, ...]:
+    return get_args(Playbook)

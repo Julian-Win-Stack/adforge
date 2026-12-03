@@ -62,7 +62,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import execution_boundary, fold, picture_budget, producer_history
+from . import execution_boundary, fold, picture_budget, producer_history, producer_tips
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -751,9 +751,21 @@ def settle(
         call.pictures = [
             {"label": picture.label, "key": picture.key} for picture in answer.pictures
         ]
+        call.finished_at = timezone.now()
+        fields = ["result", "answer", "pictures", "asked_about", "finished_at"]
+        gives_tips = (
+            agent.name == "producer"
+            and call.session.one_agent
+            and call.answer == "made"
+            and call.tool in producer_tips.TIP_TOOLS
+        )
+        with transaction.atomic() if gives_tips else nullcontext():
+            if gives_tips:
+                Session.objects.select_for_update().get(pk=call.session_id)
+                producer_tips.append_to(call)
+                fields.append("tip_files")
+            call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
-    call.finished_at = timezone.now()
-    call.save(update_fields=["result", "answer", "pictures", "asked_about", "finished_at"])
     if blocked is not None:
         # Checkpoint the failure before ending the run, so a later owner message doesn't
         # replay this tool. The other tools this turn asked for must spend nothing too.

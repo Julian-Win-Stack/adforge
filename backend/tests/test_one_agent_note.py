@@ -116,7 +116,7 @@ def test_planning_note_reports_only_saved_product_facts(ad: Job) -> None:
     assert f"Today: {timezone.localdate().isoformat()}. Product: Travel mug, Large, $25." in note
     assert "No scenes saved." in note
     assert "NOW: planning" in note
-    assert all(word in note for word in playbooks.reminders("planning"))
+    assert all(word not in note for word in playbooks.reminders("planning"))
 
 
 @pytest.mark.django_db
@@ -143,7 +143,7 @@ def test_the_note_names_the_saved_presenter_and_their_available_picture(ad: Job)
         ({}, "making a product shot", "product-shot"),
     ],
 )
-def test_unmade_scene_uses_its_own_reminders(
+def test_unmade_scene_names_its_step(
     ad: Job, fields: dict[str, Any], step: str, book: playbooks.Playbook
 ) -> None:
     _plan(ad, **fields)
@@ -153,11 +153,11 @@ def test_unmade_scene_uses_its_own_reminders(
     assert "1 (purpose: Show the real size against a familiar thing.): The mug rests" in note
     assert "Not made." in note
     assert f"NOW: {step}" in note
-    assert all(word in note for word in playbooks.reminders(book))
+    assert all(word not in note for word in playbooks.reminders(book))
 
 
 @pytest.mark.django_db
-def test_every_kind_of_unmade_scene_contributes_its_reminders_once(ad: Job) -> None:
+def test_each_unmade_scene_step_is_named_once(ad: Job) -> None:
     _plan(ad, 1, line="It fits in my bag.")
     _plan(ad, 2, line="I can carry it.")
     _plan(ad, 3)
@@ -165,9 +165,8 @@ def test_every_kind_of_unmade_scene_contributes_its_reminders_once(ad: Job) -> N
     note = _note(ad)
 
     assert note.count("NOW:") == 1
-    books: tuple[playbooks.Playbook, ...] = ("talking-scene", "product-shot")
-    for book in books:
-        assert all(note.count(word) == 1 for word in playbooks.reminders(book))
+    assert note.count("making a speaking scene") == 1
+    assert note.count("making a product shot") == 1
 
 
 @pytest.mark.django_db
@@ -271,7 +270,7 @@ def test_ready_scene_leads_to_editing_until_its_join_is_shown(ad: Job) -> None:
     assert "Words only." in editing
     assert "Music: ready. Words on screen: not written. Joined ad: none." in editing
     assert "NOW: editing" in editing
-    assert all(word in editing for word in playbooks.reminders("edit"))
+    assert all(word not in editing for word in playbooks.reminders("edit"))
 
     finished = _media(
         ad,

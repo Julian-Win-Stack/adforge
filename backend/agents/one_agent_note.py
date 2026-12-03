@@ -6,8 +6,6 @@ from jobs import auto_fix, product_card, script_words, stale, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from . import playbooks
-
 _MAKING = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
 
 
@@ -46,13 +44,9 @@ def for_ad(
         f"Words on screen: {'saved' if job.words_page else 'not written'}. "
         f"Joined ad: {f'version {joined.version}' if joined else 'none'}."
     )
-    reminders = _reminder_steps(job, scenes, editing=editing)
-    if reminders:
-        lines.extend(("", f"NOW: {', '.join(reminders)}"))
-        for step, book in reminders.items():
-            if len(reminders) > 1:
-                lines.append(f"{step.capitalize()}:")
-            lines.extend(f"- {line}" for line in playbooks.reminders(book))
+    steps = _current_steps(job, scenes, editing=editing)
+    if steps:
+        lines.extend(("", f"NOW: {', '.join(steps)}"))
     return "\n".join(lines)
 
 
@@ -63,14 +57,32 @@ def _scene_line(scene: Scene) -> str:
     return f"{scene.number}{purpose}{shown} {' '.join(states)}"
 
 
-def _scene_state(scene: Scene) -> list[str]:
-    run = (
+def latest_run(scene: Scene) -> SceneAgentRun | None:
+    return (
         SceneAgentRun.objects.filter(
             agent_fix__step__scene=scene, agent_fix__step__kind__in=_MAKING
         )
         .order_by("-created_at", "-pk")
         .first()
     )
+
+
+def scene_settled(scene: Scene) -> bool:
+    """Whether the plan has its scene, or the Producer ended its work with an alternative."""
+    if scene.kind == Scene.Kind.TEXT:
+        return True
+    if scene.status == Scene.Status.FINISHED and stale.current_clip(scene) is not None:
+        return True
+    run = latest_run(scene)
+    return bool(
+        run is not None
+        and run.finished_at is not None
+        and run.charged_tools.filter(tool="give_up", answer="made").exists()
+    )
+
+
+def _scene_state(scene: Scene) -> list[str]:
+    run = latest_run(scene)
     given_up = _give_up(run) if run is not None and run.finished_at is not None else ""
     if scene.kind == Scene.Kind.TEXT:
         return ["Words only.", *([given_up] if given_up else [])]
@@ -195,24 +207,22 @@ def _price(job: Job) -> str:
     )
 
 
-def _reminder_steps(
-    job: Job, scenes: Sequence[Scene], *, editing: bool
-) -> dict[str, playbooks.Playbook]:
+def _current_steps(job: Job, scenes: Sequence[Scene], *, editing: bool) -> list[str]:
     if not scenes:
-        return {"planning": "planning"} if job.product.page_html_key else {}
-    steps: dict[str, playbooks.Playbook] = {}
+        return ["planning"] if job.product.page_html_key else []
+    steps = []
     for scene in scenes:
-        if scene.kind == Scene.Kind.TEXT or scene.status == Scene.Status.FINISHED:
+        if scene_settled(scene):
             continue
         if scene.line:
-            steps["making a speaking scene"] = "talking-scene"
+            steps.append("making a speaking scene")
         elif scene.saved_person_in_shot or scene.on_screen in ("talking", "using"):
-            steps["making a scene with a person"] = "people"
+            steps.append("making a scene with a person")
         else:
-            steps["making a product shot"] = "product-shot"
+            steps.append("making a product shot")
     if not steps and editing:
-        steps["editing"] = "edit"
-    return steps
+        return ["editing"]
+    return list(dict.fromkeys(steps))
 
 
 def _short(value: str, *, words: int) -> str:
