@@ -1020,9 +1020,15 @@ def _the_plan(job: Job) -> str:
                 if colour_photos
                 else "no photo clearly."
             ),
-            "The person: "
-            + (f"a {job.person_gender}. " if job.person_gender else "")
-            + f"{job.person_looks} Their voice: {job.person_voice}",
+            *(
+                [
+                    "The person: "
+                    + (f"a {job.person_gender}. " if job.person_gender else "")
+                    + f"{job.person_looks} Their voice: {job.person_voice}"
+                ]
+                if job.cast is None
+                else []
+            ),
         ]
     )
 

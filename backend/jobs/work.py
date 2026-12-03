@@ -1575,6 +1575,26 @@ def voice_description(voice: str, gender: str) -> str:
     return f"a {gender}'s voice. {voice}"
 
 
+def scene_speech(scene: Scene) -> tuple[str, str, bool]:
+    """Voice words, gender and camera placement for this scene's line."""
+    if scene.people is None:
+        return (
+            voice_words(scene.job) if scene.line else "",
+            scene.job.person_gender,
+            (scene.sound == "speaking"),
+        )
+    from .cast import speaker
+
+    member = speaker(scene)
+    if member is None or not scene.line:
+        return "", "", False
+    return (
+        voice_description(member.voice, member.gender),
+        member.gender,
+        member.name in scene.people,
+    )
+
+
 def _older_voice_words(job: Job) -> str:
     """The voice words older clips kept in their sent list, so a clip filmed before the
     voice words said the gender once doesn't turn stale with no voice change."""
@@ -1606,7 +1626,12 @@ def create_person(job: Job, *, photo: str | None = None) -> ProducedItem:
 
 
 def remake_person(
-    job: Job, *, look: bool, instruction: str, call: ToolCall, photo: str | None = None
+    job: Job,
+    *,
+    look: bool,
+    instruction: str,
+    call: ToolCall,
+    photo: str | None = None,
 ) -> ProducedItem | None:
     """Keep the supplied photo as the portrait, or draw it from the plan and instruction.
     H3's voice words are saved by the producer after owner approval; no voice file is made.
@@ -1615,16 +1640,30 @@ def remake_person(
     Run again, as after a worker stopped, it pays for nothing `call` already paid for."""
     if not look:
         return None
+    file = remade_portrait_file(
+        job, call, who=_who_the_person_is(job), instruction=instruction, photo=photo
+    )
+    return _job_version(job, ProducedItem.Kind.PORTRAIT, file=file)
+
+
+def remade_portrait_file(
+    job: Job, call: ToolCall, *, who: str, instruction: str, photo: str | None
+) -> str:
+    """Recover the paid result, keep the owner's file, or draw this person's portrait."""
     paid_for = _paid_for_before(job, "draw_person", charged_to=call)
     if paid_for:
-        photo = paid_for["file"]
-    elif photo is None:
-        who = _who_the_person_is(job)
-        direction = instruction.strip()
-        prompt = f"The person: {who}\n{direction}" if direction else PORTRAIT_PROMPT.format(who=who)
-        with step_lines.showing(job, step_lines.MAKING_PERSON):
-            photo = draw_picture(job=job, purpose="draw_person", prompt=prompt)
-    return _job_version(job, ProducedItem.Kind.PORTRAIT, file=photo)
+        return str(paid_for["file"])
+    if photo is not None:
+        return photo
+    direction = instruction.strip()
+    prompt = f"The person: {who}\n{direction}" if direction else PORTRAIT_PROMPT.format(who=who)
+    with step_lines.showing(job, step_lines.MAKING_PERSON):
+        return draw_picture(job=job, purpose="draw_person", prompt=prompt)
+
+
+def keep_cast_portrait(job: Job, name: str, file: str) -> ProducedItem:
+    """Publish a prepared portrait inside the same state change as its cast entry and receipt."""
+    return _job_version(job, ProducedItem.Kind.PORTRAIT, file=file, cast_name=name)
 
 
 def _job_version(job: Job, kind: ProducedItem.Kind, **made: Any) -> ProducedItem:
@@ -4391,7 +4430,9 @@ def version_scene_row(version: Version) -> dict[str, Any]:
     filmed = AgentFixTry.objects.filter(clip__file=made.file, clip__scene=made.scene).first()
     if filmed is not None:
         row.update(filmed.scene_row)
-    row.update(step.plan_choices)
+    row.update(
+        {name: value for name, value in step.plan_choices.items() if name != "cast_portraits"}
+    )
     # Before whole-version restores, a try kept the talking style but not the explicit
     # kind. Older talking steps instead left their action or B-roll labels blank.
     if "kind" not in row:
@@ -4403,14 +4444,16 @@ def version_scene_row(version: Version) -> dict[str, Any]:
 
 def version_refilm_reason(scene: Scene, clip: ProducedItem) -> str:
     """Only a changed voice or presenter prevents reusing an already filmed version."""
-    if not clip_voice_is_current(scene, clip):
+    if scene.people is None and not clip_voice_is_current(scene, clip):
         return "made with the old voice"
     expected = copy(scene)
     for name, value in version_scene_row(Version(0, "", clip.picture, clip, None)).items():
         setattr(expected, name, value)
+    if expected.people is not None and not clip_voice_is_current(expected, clip):
+        return "made with the old voice"
     if clip.step is not None and clip.step.portrait_id is not None:
-        portrait = latest(scene.job, ProducedItem.Kind.PORTRAIT)
-        if clip.step.portrait_id != (portrait.pk if portrait is not None else None):
+        current = _presenter_portrait(scene.job)
+        if clip.step.portrait_id != (current.pk if current is not None else None):
             return "made with the old presenter"
     if not clip_presenter_is_current(expected, clip):
         return "made with the old presenter"
@@ -4452,6 +4495,9 @@ def clip_voice_is_current(scene: Scene, clip: ProducedItem) -> bool:
 
     if scene.sound == "music":
         return True
+    if scene.people is not None:
+        planned_voice, _, _ = scene_speech(scene)
+        return (clip.sent or {}).get("voice_words") == planned_voice
     started = clip.step.started_at if clip.step is not None else clip.created_at
     if voice_changes.changed_after(scene.job, started):
         return False
@@ -4470,9 +4516,15 @@ def clip_presenter_is_current(scene: Scene, clip: ProducedItem) -> bool:
     that record use the portrait present when the original file was made, never when a
     later free restore copied it.
     """
+    if scene.people is not None:
+        from .cast import portrait_keys
+
+        return bool(
+            clip.step and clip.step.plan_choices.get("cast_portraits") == portrait_keys(scene)
+        )
     if scene.kind != Scene.Kind.TALKING or (clip.step and clip.step.portrait_id is not None):
         return True
-    current = latest(scene.job, ProducedItem.Kind.PORTRAIT)
+    current = _presenter_portrait(scene.job)
     portrait_id = None
     if clip.picture is not None:
         from .scene_pictures import _place_inputs
@@ -4504,6 +4556,14 @@ def clip_presenter_is_current(scene: Scene, clip: ProducedItem) -> bool:
             .first()
         )
     return portrait_id == (current.pk if current is not None else None)
+
+
+def _presenter_portrait(job: Job) -> ProducedItem | None:
+    """The first presenter of an earlier plan, including after it gained a named cast."""
+    from .cast import portrait
+    from .plan_form import EARLIER_PRESENTER
+
+    return portrait(job, EARLIER_PRESENTER)
 
 
 def stale_clip_reason(scene: Scene, clip: ProducedItem) -> str:

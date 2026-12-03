@@ -1,0 +1,255 @@
+"""A one-agent ad uses named portraits and one named speaker per scene."""
+
+from typing import Any
+
+import pytest
+from pytest_django import Settings
+
+from agents.models import ToolCall
+from agents.scene_forms import BROLL_SOUND
+from gateway.fake import FakeModel, turn
+from jobs.library import library_of
+from jobs.models import Job, ProducedItem, Scene
+
+from .conftest import ScriptedProducer, handoffs, results_of
+from .test_free_scene_plan import free_plan, free_scene
+from .test_one_agent_film import film
+from .test_one_agent_scene_pictures import draw, recent_results
+from .test_write_plan import write_through_chat
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
+
+CAST = [
+    {
+        "name": "host",
+        "looks": "A tall woman with dark curls.",
+        "gender": "woman",
+        "voice": "warm contralto",
+    },
+    {
+        "name": "guest",
+        "looks": "A man with round glasses.",
+        "gender": "man",
+        "voice": "soft baritone",
+    },
+]
+NARRATOR = CAST[0] | {"name": "narrator", "voice": "low breathy alto"}
+
+
+@pytest.fixture(autouse=True)
+def one_agent(settings: Settings) -> None:
+    settings.ONE_AGENT = True
+
+
+def shot(people: list[str], speaker: str | None = None, line: str | None = None) -> dict[str, Any]:
+    scene = free_scene(people=people, speaker=speaker, line=line)
+    del scene["saved_person_in_shot"]
+    return scene
+
+
+def test_see_shows_the_saved_room_for_a_named_cast_scene(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    plan = free_plan(shot(["host"], "host", "I use it every day."), cast=[CAST[0]])
+    write_through_chat(producer, fake_model, product_page_url, plan)
+    producer.told("Make the presenter.", ("create_person", {"name": "host"}), turn())
+    producer.told(
+        "Give the opening its own place.",
+        ("set_place", {"scene": 1, "new_place": "A pale kitchen with a large window."}),
+        turn(),
+    )
+    first = Job.objects.get()
+    room = first.produced.get(kind=ProducedItem.Kind.SCENE_ROOM)
+    query = {"scene": 1, "what": "place", "number": None}
+    producer.told("Show that setting.", ("see", query), turn())
+
+    seen = ToolCall.objects.filter(tool="see").latest("pk")
+    assert seen.answer == "made", seen.result
+    assert [picture["key"] for picture in seen.pictures] == [room.file]
+
+    producer.told("Show the setting for ad 9.", ("see", query | {"ad": 9}), turn())
+    refused = ToolCall.objects.filter(tool="see").latest("pk")
+    assert refused.answer == "cant" and "this chat has no ad 9" in refused.result
+    assert not refused.pictures
+
+    assert first.session is not None
+    other = Job.start(first.session)
+    # A saved pointer outside its scene must not make another ad's room visible.
+    other.scenes.create(number=1, kind=Scene.Kind.TALKING, saved_person_in_shot=True, place=room)
+    producer.told("Show the second ad's setting.", ("see", query | {"ad": other.number}), turn())
+    refused = ToolCall.objects.filter(tool="see").latest("pk")
+    assert refused.answer == "cant" and "place isn't drawn yet" in refused.result
+    assert not refused.pictures
+
+
+def test_the_producer_uses_named_portraits_and_speaker(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    cast = [*CAST, NARRATOR]
+    look = "  Soft window light with muted blue shadows.  "
+    plan = free_plan(
+        shot(["host"], "host", "I use it every day."),
+        shot(["guest"], "guest", "I am glad you do."),
+        shot(["host", "guest"]),
+        shot(["guest"], "narrator", "Watch what happens next."),
+        cast=cast,
+        look=look,
+    )
+    write_through_chat(producer, fake_model, product_page_url, plan)
+    assert results_of("write_plan")[-1].startswith("Saved 4 scenes")
+    producer.told("Draw the shared scene.", draw(3), "It needs the portraits first.")
+    assert all(name in results_of("draw_scene_picture")[-1] for name in ("host", "guest"))
+    assert not producer.steps.held
+    producer.told(
+        "Make the cast.",
+        [("create_person", {"name": "host"}), ("create_person", {"name": "guest"})],
+        "The two portraits are ready.",
+    )
+    job = Job.objects.get()
+    assert job.look == look
+    portraits = dict(
+        job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).values_list("cast_name", "file")
+    )
+    assert set(portraits) == {"host", "guest"}
+    assert set(portraits.values()) <= {item.file for item in library_of(job)}
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told(
+        "Give the opening its own place.",
+        ("set_place", {"scene": 1, "new_place": "A pale kitchen with a large window."}),
+        "The place is ready.",
+    )
+    place = job.produced.get(kind=ProducedItem.Kind.SCENE_ROOM)
+    producer.told(
+        "Draw the scenes.",
+        [
+            draw(1, picks=[{"picture": place.pk, "take": "Use the place from a wider angle."}]),
+            draw(2),
+            draw(3),
+            draw(4),
+        ],
+        "Drawing the scenes.",
+    )
+    producer.steps.run_held()
+    requests = handoffs("draw_scene_picture")
+    assert all(request["prompt"].count(look) == 1 for request in requests)
+    assert place.file in requests[0]["pictures"]
+    assert not job.produced.filter(
+        kind__in=[ProducedItem.Kind.PERSON_IN_ROOM, ProducedItem.Kind.SCENE_PERSON_IN_ROOM]
+    ).exists()
+    assert [
+        [name for name, file in portraits.items() if file in request["pictures"]]
+        for request in requests
+    ] == [
+        ["host"],
+        ["guest"],
+        list(portraits),
+        ["guest"],
+    ]
+    heard = ["I use it every day.", "I am glad you too.", "Watch what happens next."]
+    fake_model.respond("transcribe_line", *({"text": line} for line in heard))
+    producer.told("Film them.", [film(number) for number in range(1, 5)], "Filming the scenes.")
+    for number in range(1, 5):
+        producer.steps.run_next()
+        latest = recent_results(fake_model)[-1].text
+        if number in (1, 4):
+            assert "They match the planned line" in latest
+        elif number == 2:
+            assert heard[1] in latest and "They differ from the planned line" in latest
+        else:
+            assert "Words heard" not in latest
+    clips = [
+        scene.produced.get(kind=ProducedItem.Kind.CLIP) for scene in job.scenes.order_by("number")
+    ]
+    sent = [clip.sent or {} for clip in clips]
+    assert all(clip["prompt"].endswith(look.strip()) for clip in sent)
+    assert all(clip["prompt"].count(look.strip()) == 1 for clip in sent)
+    assert "warm contralto" in sent[0]["voice_words"]
+    assert "soft baritone" in sent[1]["voice_words"]
+    assert sent[2]["voice_words"] == ""
+    assert NARRATOR["voice"] in sent[3]["voice_words"]
+    assert BROLL_SOUND in sent[3]["prompt"]
+    producer.told("Read the ad.", ("read_ad", {"scene": None}), "Here is the ad.")
+    assert "guest" in results_of("read_ad")[-1] and "host" in results_of("read_ad")[-1]
+    assert "host" in fake_model.turns_taken[-1].handoff.snapshot
+    assert "guest" in fake_model.turns_taken[-1].handoff.snapshot
+
+    changed_cast = [*CAST, NARRATOR | {"voice": "bright alto"}]
+    producer.told(
+        "Save a different voice in the plan.",
+        ("write_plan", plan | {"cast": changed_cast}),
+        "I need approval to change the voice.",
+    )
+    assert "remake_person" in results_of("write_plan")[-1]
+    assert Job.objects.get().cast == cast
+
+    change = {"name": "narrator", "remake": "voice", "voice": "bright alto"}
+    producer.told(
+        "Could you change the narrator's voice?", ("remake_person", change), "Please confirm."
+    )
+    approval = Job.objects.get().tool_calls.filter(tool="remake_person").last()
+    assert approval is not None
+    assert "narrator" in approval.result and "scene 4" in approval.result
+    for reply in ["No", "What is the product price?"]:
+        producer.told(
+            reply,
+            ("remake_person", change | {"approval": approval.pk, "confirmation": reply}),
+            "The voice is still as planned.",
+        )
+        assert "Refused" in results_of("remake_person")[-1]
+        assert Job.objects.get().cast == cast
+    reply = "Yes, please change the narrator's voice and film that scene again."
+    producer.told(
+        reply,
+        ("remake_person", change | {"approval": approval.pk, "confirmation": reply}),
+        "I updated the voice.",
+    )
+    job.refresh_from_db()
+    assert job.cast == changed_cast
+    assert "Refilm scene 4" in results_of("remake_person")[-1]
+
+
+def test_cast_names_are_checked_and_cast_advice_is_saved(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(shot(["visitor"], "another person", "Hello."), cast=CAST),
+    )
+    refused = results_of("write_plan")[-1]
+    assert "visitor" in refused and "another person" in refused
+    assert not Scene.objects.exists()
+
+    cast = [
+        CAST[0] | {"voice": ""},
+        CAST[1],
+        CAST[1] | {"name": "helper"},
+        CAST[1] | {"name": "shopkeeper"},
+        CAST[1] | {"name": "neighbour"},
+    ]
+    producer.told(
+        "Save the corrected plan.",
+        (
+            "write_plan",
+            free_plan(shot(["host", "guest", "helper", "shopkeeper"], "host", "Hello."), cast=cast),
+        ),
+        "I saved the plan.",
+    )
+    saved = results_of("write_plan")[-1]
+    assert saved.startswith("Saved 1 scene")
+    assert "three people" in saved and 'Choose a voice for "host"' in saved
+    assert 'No scene shows cast member "neighbour"' in saved
+    producer.told(
+        "Try the line without assigning a speaker.",
+        ("edit_scene", {"scene": 1, "scene_plan": shot(["host"], None, "Hello.")}),
+        film(),
+        "The line needs one speaker.",
+    )
+    assert "Name the one speaker" in results_of("edit_scene")[-1]
+    assert "Name the one speaker" in results_of("film")[-1]
