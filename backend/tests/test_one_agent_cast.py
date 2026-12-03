@@ -11,6 +11,7 @@ from chat.messages import chat_pictures
 from gateway.fake import FakeModel, turn
 from jobs.library import library_of
 from jobs.models import Job, ProducedItem, Scene
+from jobs.work import PORTRAIT_PROMPT, WORN_CAST_PROMPT
 
 from .conftest import ScriptedProducer, handoffs, results_of
 from .test_free_scene_plan import free_plan, free_scene
@@ -26,13 +27,15 @@ pytestmark = [
 CAST = [
     {
         "name": "host",
-        "looks": "A tall woman with dark curls.",
+        "looks": "Dark curls and a light blue blouse.",
+        "age": "early thirties",
         "gender": "woman",
         "voice": "warm contralto",
     },
     {
         "name": "guest",
-        "looks": "A man with round glasses.",
+        "looks": "Round glasses and an ochre shirt.",
+        "age": "late forties",
         "gender": "man",
         "voice": "soft baritone",
     },
@@ -44,6 +47,91 @@ def shot(people: list[str], speaker: str | None = None, line: str | None = None)
     scene = free_scene(people=people, speaker=speaker, line=line)
     del scene["saved_person_in_shot"]
     return scene
+
+
+def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_picture(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    person = {
+        "name": "Kai",
+        "looks": "Side-parted hair, a green jacket and a brushed metal watch.",
+        "gender": "man",
+        "voice": "",
+    }
+    age = "mid thirties"
+    cast_plan = free_plan(shot(["Kai"]), cast=[person])
+    write_through_chat(producer, fake_model, product_page_url, cast_plan)
+    answer = results_of("write_plan")[-1]
+    assert answer.startswith("Refused") and "Kai" in answer and "age" in answer
+    assert not Job.objects.get().scenes.exists()
+
+    worn = person | {"age": age, "wears_product": True, "worn_photo": 2}
+    producer.told(
+        "Use this cast for the plan.",
+        ("write_plan", cast_plan | {"cast": [worn | {"worn_photo": 99}]}),
+        turn(),
+    )
+    answer = results_of("write_plan")[-1]
+    assert answer.startswith("Refused") and "Kai" in answer and "99" in answer
+    producer.told("Save the plan.", ("write_plan", cast_plan | {"cast": [worn]}), turn())
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+
+    job = Job.objects.get()
+    references = {item.number: item.file for item in library_of(job)}
+    producer.told("Make Kai's picture.", ("create_person", {"name": "Kai"}), turn())
+    [portrait_request] = handoffs("draw_person")
+    assert portrait_request["pictures"] == [references[2], references[1]]
+    assert WORN_CAST_PROMPT in portrait_request["prompt"]
+    assert f"a {worn['gender']} in their {age}" in portrait_request["prompt"]
+
+    producer.told("Draw the scene without any picks.", draw(), turn())
+    answer = results_of("draw_scene_picture")[-1]
+    assert answer.startswith("Refused") and "Kai" in answer
+    assert not producer.steps.held
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told(
+        "Draw the scene with Kai.",
+        draw(picks=[{"person": "Kai", "take": "Keep Kai's styling and fit."}]),
+        turn(),
+    )
+    producer.steps.run_held()
+    [scene_request] = handoffs("draw_scene_picture")
+    portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
+    assert portrait.file in scene_request["pictures"]
+    assert f"a {worn['gender']} in their {age}" in scene_request["prompt"]
+
+    age_change = ("remake_person", {"name": "Kai", "remake": "look", "age": "late fifties"})
+    producer.told("Cast Kai in their late fifties instead.", age_change, turn())
+    remake = handoffs("draw_person")[-1]
+    assert remake["pictures"] == portrait_request["pictures"]
+    assert "late fifties" in remake["prompt"]
+
+
+def test_an_earlier_named_person_can_still_be_drawn_and_filmed_without_an_age(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    person = CAST[0]
+    write_through_chat(
+        producer, fake_model, product_page_url, free_plan(shot(["host"]), cast=[person])
+    )
+    job = Job.objects.get()
+    job.cast = [{key: value for key, value in person.items() if key != "age"}]
+    job.save(update_fields=["cast"])
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Make the presenter.", ("create_person", {"name": "host"}), turn())
+    [request] = handoffs("draw_person")
+    assert request["prompt"] == PORTRAIT_PROMPT.format(
+        who=f"a {person['gender']}. {person['looks']}"
+    )
+    producer.told("Read the saved plan.", ("read_ad", {"scene": None}), turn())
+    assert "host" in results_of("read_ad")[-1]
+    producer.told("Draw the scene.", draw(), turn())
+    producer.steps.run_held()
+    producer.told("Film the scene.", film(), turn())
+    producer.steps.run_held()
+    assert len(handoffs("make_broll_clip")) == 1
 
 
 def test_see_shows_the_saved_room_for_a_named_cast_scene(
@@ -114,6 +202,10 @@ def test_the_producer_uses_named_portraits_and_speaker(
         job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).values_list("cast_name", "file")
     )
     assert set(portraits) == {"host", "guest"}
+    for person, request in zip(CAST, handoffs("draw_person"), strict=True):
+        who = f"a {person['gender']} in their {person['age']}. {person['looks']}"
+        assert request["prompt"] == PORTRAIT_PROMPT.format(who=who)
+        assert "pictures" not in request
     assert set(portraits.values()) <= {item.file for item in library_of(job)}
     fake_model.answer_unscripted("produce", lambda _: turn())
     producer.told(

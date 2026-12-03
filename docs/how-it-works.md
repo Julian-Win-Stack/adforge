@@ -24,12 +24,20 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    Code derives the older scene labels used by the edit and cards. The plan answer names the
    key moment scene and repeats its purpose. A replan carries that same scene through a
    reorder and asks for a replacement key moment if the scene is replaced.
+   Each cast member has a planned age, style, voice and whether they wear the product, with
+   an original shop photo as a worn reference when available. When showing the plan, the
+   Producer names each cast member's gender, age and style.
    The plan tool returns its warnings, four questions for the Producer's review and any tips
    the chat has yet to receive. [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
 3. **Make pictures in parallel.** The Producer uses `create_person` with each visible cast
-   member's name to draw their portrait or save an owner photo. It calls `draw_scene_picture`
+   member's name to draw their portrait or save an owner photo. A cast member who wears the
+   product gets a whole-person picture at eye level. The tool includes their age, a worn
+   shop photo when selected for fit, and product photos for design. The Producer calls
+   `draw_scene_picture`
    with the scene, its own description and any specific references. The tool adds saved
-   product references and every visible cast member's portrait, then reports the picture check.
+   product references and every visible cast member's saved picture, then reports the picture
+   check. Pick each visible person who wears the product to draw even a close or cropped shot
+   from their saved picture. The tool labels those references with their gender and age.
    `use_shop_photo` fits original shop pixels. `edit_scene_picture`, `make_end_picture` and
    `show_close_frame` handle a single change, an exact ending and a previewed crop. References
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share

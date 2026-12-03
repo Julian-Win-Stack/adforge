@@ -126,8 +126,20 @@ def eval_plan() -> dict[str, Any]:
         "idea": "One mug fits a full morning tea routine.",
         "key_moment": 1,
         "cast": [
-            {"name": "Presenter", "looks": "Dark curls", "gender": "woman", "voice": "Warm"},
-            {"name": "Guest", "looks": "Round glasses", "gender": "man", "voice": "Quiet"},
+            {
+                "name": "Presenter",
+                "looks": "Dark curls",
+                "gender": "woman",
+                "voice": "Warm",
+                "age": "early thirties",
+            },
+            {
+                "name": "Guest",
+                "looks": "Round glasses",
+                "gender": "man",
+                "voice": "Quiet",
+                "age": "late forties",
+            },
         ],
         "music_mood": "Light acoustic music",
         "product_photos": [1],

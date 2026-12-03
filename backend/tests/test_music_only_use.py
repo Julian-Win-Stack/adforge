@@ -66,7 +66,15 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
     saved_person: bool,
 ) -> None:
     shows = "A gray-haired shopper fastens the jade pendant and lets it settle against their shirt."
-    cast = [{"name": "shopper", "looks": "Gray hair", "gender": "woman", "voice": ""}]
+    cast = [
+        {
+            "name": "shopper",
+            "looks": "Gray hair",
+            "gender": "woman",
+            "voice": "",
+            "age": "early sixties",
+        }
+    ]
     scene = free_scene(shows=shows, seconds=6.5, people=["shopper"] if saved_person else [])
     write_through_chat(
         producer,
@@ -166,6 +174,7 @@ def test_a_new_voice_refilms_only_the_spoken_scene_and_an_extra_view_keeps_its_o
             "looks": "Brown hair",
             "gender": "woman",
             "voice": "Warm and quiet.",
+            "age": "mid thirties",
         }
     ]
     fake_model.answer_unscripted("note_face", lambda _: {"has_face": True})

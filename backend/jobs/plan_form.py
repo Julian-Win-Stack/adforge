@@ -1,5 +1,6 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
+import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -11,6 +12,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictInt,
     StringConstraints,
     model_validator,
 )
@@ -63,6 +65,21 @@ PlanWords = Annotated[str, StringConstraints(strip_whitespace=False), AfterValid
 PURPOSE_DESCRIPTION = "The one thing this scene must show for the ad's idea to work."
 CastName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 EARLIER_PRESENTER = "presenter"
+CAST_AGE_DESCRIPTION = (
+    "Give the age in words as part of a decade. Use the age suggested by the shop's photos, "
+    "or by the buyer this product and idea speak to. An unspecified age comes back random "
+    "from the picture model. When only the owner knows the buyers, use an Ideas card question "
+    "with your pick marked."
+)
+_CAST_AGE = re.compile(
+    r"(?:early|mid|late)[ -]"
+    r"(?:teens|twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)",
+    re.IGNORECASE,
+)
+
+
+def is_cast_age(age: str) -> bool:
+    return _CAST_AGE.fullmatch(age.strip()) is not None
 
 
 class ScenePlan(BaseModel):
@@ -234,9 +251,42 @@ class CastMember(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     name: CastName = Field(description="A short name used when this person appears or speaks.")
-    looks: str = Field(description="What the person's face, hair and usual clothing look like.")
+    looks: str = Field(
+        description="Describe hair, grooming, clothes and small accessories that fit the brand. "
+        "Cast a good-looking, well-styled person the buyer might know, or an ordinary-looking "
+        "person when the idea needs one or the product sells a result the viewer needs to trust. "
+        "Get the look from styling, grooming, posture and natural light. Leave out body "
+        "descriptions and praise of the face, which distort proportions and make faces glossy."
+    )
     gender: Literal["man", "woman"] = Field(description="How the person presents.")
     voice: str = Field(description="How the voice sounds, or empty for a person who never speaks.")
+    age: str = Field(default="", description=CAST_AGE_DESCRIPTION)
+    wears_product: bool = Field(
+        default=False,
+        description="True when this person wears or carries the product on their body.",
+    )
+    worn_photo: StrictInt | None = Field(
+        default=None,
+        description="An original shop photo's library number showing the product worn on a person, "
+        "or null if there is none. A real photo gives the model a more reliable reference for "
+        "build, fit and how the product hangs than a description.",
+    )
+
+    def identity(self) -> str:
+        age = f" in their {self.age}" if self.age else ""
+        return f"a {self.gender}{age}"
+
+
+class PlannedCastMember(CastMember):
+    age: str = Field(description=CAST_AGE_DESCRIPTION)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _age_for_plan_checks(cls, value: Any) -> Any:
+        # The plan check can name the person and recognise an earlier saved cast member.
+        if isinstance(value, dict) and value.get("age") is None:
+            return value | {"age": ""}
+        return value
 
 
 class _SinglePresenter(BaseModel):

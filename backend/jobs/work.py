@@ -155,6 +155,7 @@ from .picture_check import (
     STARTING_PICTURE_CHECK,
     StartingPictureVerdict,
 )
+from .plan_form import CastMember
 from .reference_photos import ReferencePhotoUnusable
 from .scene_details import Need
 from .scene_look import with_ad_look
@@ -1535,6 +1536,13 @@ naturally. Not a real, famous person. No text, logos or products in the picture.
 person: {who}"""
 
 
+WORN_CAST_PROMPT = (
+    "Draw a candid, photorealistic vertical picture with unretouched skin. Show the whole "
+    "person from head to feet, facing the camera at eye level, wearing the product in plain, "
+    "even light."
+)
+
+
 def _who_the_person_is(job: Job) -> str:
     """The person as the portrait's prompt describes them: the plan's gender first, then
     its looks, so the picture model never picks a gender at random. A job planned before
@@ -1646,25 +1654,63 @@ def remake_person(
     Run again, as after a worker stopped, it pays for nothing `call` already paid for."""
     if not look:
         return None
-    file = remade_portrait_file(
-        job, call, who=_who_the_person_is(job), instruction=instruction, photo=photo
-    )
+    file = remade_portrait_file(job, call, instruction=instruction, photo=photo)
     return _job_version(job, ProducedItem.Kind.PORTRAIT, file=file)
 
 
 def remade_portrait_file(
-    job: Job, call: ToolCall, *, who: str, instruction: str, photo: str | None
+    job: Job,
+    call: ToolCall,
+    *,
+    instruction: str,
+    photo: str | None,
+    member: CastMember | None = None,
 ) -> str:
-    """Recover the paid result, keep the owner's file, or draw this person's portrait."""
+    """Recover a paid picture, keep the owner's file, or draw the saved person."""
     paid_for = _paid_for_before(job, "draw_person", charged_to=call)
     if paid_for:
         return str(paid_for["file"])
     if photo is not None:
         return photo
     direction = instruction.strip()
-    prompt = f"The person: {who}\n{direction}" if direction else PORTRAIT_PROMPT.format(who=who)
+    who = _who_the_person_is(job) if member is None else f"{member.identity()}. {member.looks}"
     with step_lines.showing(job, step_lines.MAKING_PERSON):
+        if member is not None and member.wears_product:
+            return _draw_worn_cast(job, member, who, direction)
+        prompt = f"The person: {who}\n{direction}" if direction else PORTRAIT_PROMPT.format(who=who)
         return draw_picture(job=job, purpose="draw_person", prompt=prompt)
+
+
+def _draw_worn_cast(job: Job, member: CastMember, who: str, direction: str) -> str:
+    by_number = {item.number: item for item in library_items.originals(job)}
+    worn = by_number.get(member.worn_photo) if member.worn_photo is not None else None
+    prompt = f"{WORN_CAST_PROMPT} The person: {who}"
+    pictures: list[str] = []
+    if member.worn_photo is not None:
+        if worn is None or not library_items.is_original_shop_photo(worn):
+            from agents.loop import Refused
+
+            raise Refused(
+                f'Choose an original worn shop photo for "{member.name}" or clear the worn photo.'
+            )
+        pictures.append(worn.file)
+        prompt += (
+            " Use Image 1 for body proportions, fit and how the product hangs. "
+            "Draw a new face in the planned age and style."
+        )
+    product_photos = [
+        by_number[number].file for number in job.product_photos if number in by_number
+    ]
+    pictures.extend(product_photos)
+    if pictures:
+        prompt += " Match the exact product design, colour and lettering in its references."
+    if direction:
+        prompt += f"\nRequested change: {direction}"
+    if pictures:
+        return edit_picture(
+            job=job, purpose="draw_person", prompt=prompt, pictures=list(dict.fromkeys(pictures))
+        )
+    return draw_picture(job=job, purpose="draw_person", prompt=prompt)
 
 
 def keep_cast_portrait(job: Job, name: str, file: str) -> ProducedItem:

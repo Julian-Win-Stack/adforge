@@ -18,7 +18,7 @@ from jobs.models import (
     Scene,
     SceneStep,
 )
-from jobs.plan_form import EARLIER_PRESENTER, CastMember, CastName
+from jobs.plan_form import EARLIER_PRESENTER, CastMember, CastName, is_cast_age
 from jobs.scene_details import PersonGender
 from jobs.scene_paths import legacy_silent_plan
 from jobs.work import (
@@ -304,8 +304,8 @@ def _show_cast_portrait(call: ToolCall, job: Job, member: CastMember, picture: P
 
 
 class CreateCastPerson(CreatePerson):
-    """Draw the named cast member's portrait from the plan, or use an owner photo.
-    The portrait is shown in the chat and saved in the library."""
+    """Draw the named cast member's saved picture from the plan, or use an owner photo.
+    The picture is shown in the chat and saved in the library."""
 
     person_name: CastName | None = Field(default=None, alias="name")
 
@@ -332,7 +332,7 @@ class CreateCastPerson(CreatePerson):
                 call,
                 instruction="",
                 photo=photo,
-                who=f"a {member.gender}. {member.looks}",
+                member=member,
             )
         )
         with transaction.atomic():
@@ -351,6 +351,10 @@ class RemakeCastPerson(RemakePerson):
     refilming, get the owner's clear approval using the named proposal and exact reply."""
 
     person_name: CastName | None = Field(default=None, alias="name")
+    age: str | None = Field(
+        default=None,
+        description="The new age in words as part of a decade. Null keeps it.",
+    )
 
     def run(self, call: ToolCall) -> str:
         if completed := voice_changes.completed(call):
@@ -365,22 +369,28 @@ class RemakeCastPerson(RemakePerson):
         voice = self.remake in ("voice", "both")
         if look and ad_cast.portrait(job, member.name) is None:
             raise Refused(f'Use create_person to make the portrait of "{member.name}" first.')
-        if not look and (self.looks is not None or self.photo is not None):
+        if not look and any(value is not None for value in (self.looks, self.photo, self.age)):
             raise Refused('Change the portrait with remake "look" or "both".')
         if not voice and self.voice is not None:
             raise Refused('Change the voice with remake "voice" or "both".')
         if self.gender and member.gender != self.gender and self.remake != "both":
             raise Refused('Change the gender with remake "both", so the portrait and voice match.')
+        age = member.age if self.age is None else self.age.strip()
+        if self.age is not None and not is_cast_age(age):
+            raise Refused(f'Give "{member.name}" an age in words as part of a decade.')
         proposed_voice = member.voice if self.voice is None else self.voice.strip()
         if voice and self.instruction:
             proposed_voice = " ".join(
                 words for words in (proposed_voice, self.instruction.strip()) if words
             )
-        updated = CastMember(
-            name=member.name,
-            gender=self.gender or member.gender,
-            looks=self.looks if self.looks is not None else member.looks,
-            voice=proposed_voice,
+        updated = CastMember.model_validate(
+            member.model_dump()
+            | {
+                "gender": self.gender or member.gender,
+                "looks": self.looks if self.looks is not None else member.looks,
+                "voice": proposed_voice,
+                "age": age,
+            }
         )
         if voice and not look and updated == member:
             raise Refused("Describe the new voice or give an instruction that changes it.")
@@ -394,7 +404,10 @@ class RemakeCastPerson(RemakePerson):
         photo = _presenter_photo(call, self.photo) if self.photo is not None else None
         if refilm:
             change = "look and voice" if self.remake == "both" else self.remake
-            proposal = self.model_dump(exclude={"ad", "approval", "confirmation", "person_name"})
+            excluded = {"ad", "approval", "confirmation", "person_name"}
+            if self.age is None:
+                excluded.add("age")
+            proposal = self.model_dump(exclude=excluded)
             quote = voice_changes.consent(
                 job,
                 call,
@@ -412,7 +425,7 @@ class RemakeCastPerson(RemakePerson):
                 call,
                 instruction=self.instruction or "",
                 photo=photo,
-                who=f"a {updated.gender}. {updated.looks}",
+                member=updated,
             )
             if look
             else None
@@ -420,7 +433,9 @@ class RemakeCastPerson(RemakePerson):
         with transaction.atomic():
             locked = Job.objects.select_for_update().get(pk=job.pk)
             locked.cast = [
-                (updated if earlier.name == member.name else earlier).model_dump()
+                (updated if earlier.name == member.name else earlier).model_dump(
+                    exclude_defaults=True
+                )
                 for earlier in ad_cast.members(locked)
             ]
             fields = ["cast"]

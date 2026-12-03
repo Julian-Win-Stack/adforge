@@ -207,6 +207,8 @@ class OwnerNotesProvider:
                 {
                     "name": name,
                     "gender": person.get("gender", "woman"),
+                    # Archived replays use their stored pictures and clips for appearance.
+                    "age": person.get("age") or "mid thirties",
                     "looks": looks if name in visible else "",
                     "voice": voice if name in speakers else "",
                 }
