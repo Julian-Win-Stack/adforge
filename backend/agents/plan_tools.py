@@ -28,7 +28,7 @@ from jobs.plan_form import (
 from . import page_video_watch
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
-from .producer_common import AdTool, _with_its_page, whole_ad_reminder
+from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
 
 
 class ReplannedScene(ScenePlan):
@@ -42,6 +42,8 @@ class ReplannedScene(ScenePlan):
 
 class _StoredReplannedScene(ReplannedScene, SceneWithPurpose):
     """A free scene with its derived choices, ready to save."""
+
+    owner_text_only_quote: str | None = Field(default=None, exclude=True)
 
 
 class OneAgentReplannedScene(FreeScenePlan):
@@ -57,7 +59,11 @@ class OneAgentReplannedScene(FreeScenePlan):
         return self
 
     def for_storage(self) -> _StoredReplannedScene:
-        return _StoredReplannedScene(**super().for_storage().model_dump(), same_as=self.same_as)
+        return _StoredReplannedScene(
+            **super().for_storage().model_dump(),
+            same_as=self.same_as,
+            owner_text_only_quote=self.owner_text_only_quote,
+        )
 
 
 _SAME_FIELDS = (
@@ -155,6 +161,16 @@ class _SavedPlan(_PlanTarget, PlanForm):
             kept = self._scenes_to_keep(
                 job, old, checked, {item.number: item for item in library}, cast=cast
             )
+            for number, scene in enumerate(self.scenes, 1):
+                if number in kept or scene.on_screen != "text":
+                    continue
+                quote = (
+                    scene.owner_text_only_quote
+                    if isinstance(scene, _StoredReplannedScene)
+                    else None
+                )
+                if refusal := text_only_refusal(call, quote):
+                    checked.problems.append(f"Scene {number}: {refusal}")
             key_moment = self._key_moment(job, kept, checked, key_moment)
             if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)

@@ -61,6 +61,7 @@ from .producer_common import (
     _scenes,
     _the_ad,
     listed_numbers,
+    text_only_refusal,
     whole_ad_reminder,
 )
 from .scene_agent.reference import refuse_page_video
@@ -283,12 +284,16 @@ class OneAgentEditScene(_FreeSceneChanges):
             current = job.scenes.filter(number=self.scene).first()
             if current is None or current.pk != scene.pk:
                 raise Refused("The scene changed. Read the current plan and choose its scene.")
+            proposed = self.scene_plan
+            if proposed is not None and proposed.text_only and current.kind != Scene.Kind.TEXT:
+                if refusal := text_only_refusal(call, proposed.owner_text_only_quote):
+                    raise Refused(refusal)
             record = one_agent_changes.edit_record(call, current, owner_asked=self.owner_asked)
             before = one_agent_scenes.run_inputs(current) if record is not None else {}
             edited = plan_edits.edit_form_scene(
                 job,
                 self.scene,
-                self.scene_plan.for_storage() if self.scene_plan is not None else None,
+                proposed.for_storage() if proposed is not None else None,
                 self.overlay,
                 line_change_reason=self.line_change_reason,
                 person=self.person,
@@ -337,6 +342,9 @@ class OneAgentAddScene(_FreeSceneChanges):
             or job.scenes.exists()
         ):
             raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
+        if self.scene_plan.text_only:
+            if refusal := text_only_refusal(call, self.scene_plan.owner_text_only_quote):
+                raise Refused(refusal)
         return _run_form_edit(
             call,
             job,

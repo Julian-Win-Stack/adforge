@@ -65,9 +65,13 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     job = Job.objects.get()
     assert job.session is not None
     second = Job.start(job.session)
+    request = "Write a second ad with only words."
     producer.told(
-        "Write a second ad with only words.",
-        ("write_plan", free_plan(free_scene(text_only=True), ad=second.number)),
+        request,
+        (
+            "write_plan",
+            free_plan(free_scene(text_only=True, owner_text_only_quote=request), ad=second.number),
+        ),
         "The second plan is saved.",
     )
     assert_ends_with_books(results_of("write_plan")[-1], *EDIT)
@@ -232,16 +236,21 @@ def test_the_people_tips_apply_to_a_shop_model_outside_the_cast() -> None:
 def test_the_last_needed_scene_is_resolved_by_a_plan_change(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, change: str
 ) -> None:
-    words = free_scene(text_only=True)
+    request = "Use a text-only screen for the second scene."
+    words = free_scene(text_only=True, owner_text_only_quote=request)
     write_through_chat(
         producer,
         fake_model,
         product_page_url,
         free_plan(free_scene(), words),
+        owner_request=request,
     )
     assert books_in(results_of("write_plan")[-1]) == PRODUCT
-    args = {"scene": 1, "scene_plan": words} if change == "edit_scene" else {"scene": 1}
-    producer.told(
-        "Finish the remaining shot as words.", (change, args), "The plan is ready to edit."
+    request = "Replace the remaining footage with a text-only screen."
+    args = (
+        {"scene": 1, "scene_plan": words | {"owner_text_only_quote": request}}
+        if change == "edit_scene"
+        else {"scene": 1}
     )
+    producer.told(request, (change, args), "The plan is ready to edit.")
     assert_ends_with_books(results_of(change)[-1], *EDIT)

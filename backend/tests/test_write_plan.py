@@ -105,6 +105,8 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
     }
     if "same_as" in scene:
         choices["same_as"] = scene["same_as"]
+    if "owner_text_only_quote" in scene:
+        choices["owner_text_only_quote"] = scene["owner_text_only_quote"]
     return choices
 
 
@@ -134,10 +136,11 @@ def write_through_chat(
     arguments: dict[str, Any],
     *,
     target_seconds: int | None = None,
+    owner_request: str = "",
 ) -> None:
     fake_model.respond("check_page", READABLE)
     producer.told(
-        f"Plan an ad for {link}",
+        f"Plan an ad for {link} {owner_request}".strip(),
         ("read_page", {"link": link, "target_seconds": target_seconds}),
         ("write_plan", free_plan_from(arguments)),
         "Here is the plan.",

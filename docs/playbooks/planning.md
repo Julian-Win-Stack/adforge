@@ -63,7 +63,6 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - **Talking.** The drawn, saved presenter speaks a line on camera.
 - **Voice-over.** Use it over a product shot or a drawn shot of someone using the product. A shot starting from a shop photo of someone using the product supports music only.
 - **Clip length.** A source clip is five to fifteen seconds. Cut any shorter shot from a five-second clip. Give the action the seconds it takes at real speed so the model does not stretch it out.
-- **Text only.** The words page draws it and the scene has no clip.
 
 ## From the idea to the script
 

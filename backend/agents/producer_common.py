@@ -16,9 +16,24 @@ from jobs.models import (
     SceneStep,
 )
 
-from . import picture_budget, producer_history
+from . import asked_changes, owner_quotes, picture_budget, producer_history
 from .loop import Refused, Tool, ToolResult
 from .models import ToolCall
+
+
+def text_only_refusal(call: ToolCall, quote: str | None) -> str | None:
+    """Require a quote from the chat the Producer has actually read."""
+    if quote and (message := asked_changes.owner_message_for(call)) is not None:
+        try:
+            owner_quotes.check_session_quotes(call.session, [quote], through=message.seq)
+        except owner_quotes.QuoteNotFound:
+            pass
+        else:
+            return None
+    return (
+        "A scene without video needs the owner's exact request for it. Put the words over "
+        "a filmed shot or on the end card."
+    )
 
 
 def whole_ad_reminder(call: ToolCall, job: Job, *, saving_replan: bool = False) -> str:

@@ -95,7 +95,13 @@ class FreeScenePlan(BaseModel):
     start_photo: int | None = Field(
         default=None, description="The library number of an original shop photo, or null to draw."
     )
-    text_only: bool = Field(description="True for a words-page scene with no clip.")
+    text_only: bool = Field(
+        description="True only for a words-page scene the owner asked to have no clip."
+    )
+    owner_text_only_quote: str | None = Field(
+        default=None,
+        description="When making a scene text-only, quote the owner's exact request for it.",
+    )
 
     @model_validator(mode="before")
     @classmethod
