@@ -16,6 +16,17 @@ def test_each_playbook_has_five_reminders(name: playbooks.Playbook) -> None:
     assert all(reminder and "\n" not in reminder for reminder in reminders)
 
 
+@pytest.mark.parametrize("name", ["planning", "edit"])
+def test_shared_advice_uses_the_tools_for_each_path(name: playbooks.Playbook) -> None:
+    direct = playbooks.read(name, one_agent=True)
+    legacy = playbooks.read(name)
+
+    assert "scene agent" not in direct and "start_scene_agent" not in direct
+    assert "scene agent" in legacy
+    assert "<!-- Old path:" not in direct + legacy
+    assert all(reminder in direct and reminder in legacy for reminder in playbooks.reminders(name))
+
+
 @pytest.mark.parametrize(
     ("missing_file", "malformed_content", "error"),
     [

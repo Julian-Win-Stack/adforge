@@ -117,7 +117,7 @@ def test_planning_note_reports_only_saved_product_facts(ad: Job) -> None:
     assert "No scenes saved." in note
     assert "NOW: planning" in note
     assert all(word in note for word in playbooks.reminders("planning"))
-    assert playbooks.read("planning") not in note
+    assert playbooks.read("planning", one_agent=True) not in note
 
 
 @pytest.mark.django_db
@@ -155,7 +155,7 @@ def test_unmade_scene_names_its_step(
     assert "Not made." in note
     assert f"NOW: {step}" in note
     assert all(word in note for word in playbooks.reminders(book))
-    assert playbooks.read(book) not in note
+    assert playbooks.read(book, one_agent=True) not in note
 
 
 @pytest.mark.django_db
@@ -319,7 +319,7 @@ def test_ready_scene_leads_to_editing_until_its_join_is_shown(ad: Job) -> None:
     assert "Music: ready. Words on screen: not written. Joined ad: none." in editing
     assert "NOW: editing" in editing
     assert all(word in editing for word in playbooks.reminders("edit"))
-    assert playbooks.read("edit") not in editing
+    assert playbooks.read("edit", one_agent=True) not in editing
 
     finished = _media(
         ad,

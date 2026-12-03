@@ -689,7 +689,7 @@ class ReadTips(Tool):
         names = playbooks.names()
         for name in names:
             if name == self.book:
-                return playbooks.read(name)
+                return playbooks.read(name, one_agent=True)
         raise Refused("choose a tip file from " + ", ".join(names) + ".")
 
 

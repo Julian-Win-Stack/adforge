@@ -44,12 +44,12 @@ def one_agent(settings: Settings) -> None:
 
 def books_in(answer: str) -> tuple[playbooks.Playbook, ...]:
     books: tuple[playbooks.Playbook, ...] = (*PAGE, *PRODUCT, "people", "talking-scene", *EDIT)
-    return tuple(book for book in books if playbooks.read(book) in answer)
+    return tuple(book for book in books if playbooks.read(book, one_agent=True) in answer)
 
 
 def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
     assert books_in(answer) == books
-    assert answer.endswith("\n\n".join(playbooks.read(book) for book in books))
+    assert answer.endswith("\n\n".join(playbooks.read(book, one_agent=True) for book in books))
 
 
 def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
@@ -96,19 +96,19 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     )
     assert_ends_with_books(results_of("write_plan")[-1], "people")
     producer.told(
-        "Read the page and speaking tips.",
+        "Read the page and editing tips.",
         [
             ("read_page", {"link": product_page_url, "target_seconds": None}),
-            ("read_tips", {"name": "talking-scene"}),
+            ("read_tips", {"name": "edit"}),
             ("read_tips", {"name": "not-a-tip"}),
         ],
-        "Here are the speaking tips.",
+        "Here are the editing tips.",
     )
     repeated = ToolCall.objects.filter(tool="read_page").last()
     assert repeated is not None and repeated.answer == "made"
     assert not books_in(repeated.result)
     known, unknown = results_of("read_tips")
-    assert known == playbooks.read("talking-scene")
+    assert known == playbooks.read("edit", one_agent=True)
     assert "Refused" in unknown and "talking-scene" in unknown and "sound" in unknown
     assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
 
