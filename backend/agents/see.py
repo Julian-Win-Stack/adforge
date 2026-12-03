@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import Any, Literal, assert_never
 
 import PIL.Image
+from django.db.models import F
 from pydantic import Field
 
 from adforge import file_store
-from chat.models import Message
+from chat import marked_fix_pictures
+from chat.models import MarkedVideo, Message
 from gateway.types import Image
 from jobs import (
     assembly,
@@ -202,6 +204,7 @@ type What = Literal[
     "starting_picture",
     "end_picture",
     "finished_ad",
+    "marked_fixes",
 ]
 _CARD_PICTURES = ("starting_picture", "end_picture")
 _NUMBERED = ("version", "try", "library_item", *_CARD_PICTURES)
@@ -231,6 +234,7 @@ class See(AdTool):
         "the first library number to show, or null to start at 1. "
         "Null for clip, person, place and finished_ad, which uses the ad field.",
     )
+    fix_number: int | None = None
 
     def while_working(self, call: ToolCall) -> AbstractContextManager[None]:
         if self.what == "finished_ad":
@@ -258,6 +262,10 @@ class See(AdTool):
         return job
 
     def run(self, call: ToolCall) -> ToolResult:
+        if self.what == "marked_fixes":
+            return self._marked_fixes(call)
+        if self.fix_number is not None:
+            raise Refused("fix_number is only for marked fixes.")
         if self.what == "finished_ad":
             return _finished_ad_shown(self._finished_ad_job(call))
         job = self._job(call)
@@ -282,6 +290,34 @@ class See(AdTool):
         if scene is not None:
             parts.append(scene_facts(scene))
         return ToolResult("\n\n".join(parts), fitted(pictures, picture_budget.MOST_SEE_PICTURES))
+
+    def _marked_fixes(self, call: ToolCall) -> ToolResult:
+        if self.scene is not None or self.number is None or self.number < 1:
+            raise Refused("name the owner's message with number, and leave scene empty.")
+        video = (
+            MarkedVideo.objects.filter(
+                message__session=call.session,
+                message__role=Message.Role.USER,
+                message__seq=self.number,
+                message__seq__lte=F("message__session__producer_read_up_to"),
+            )
+            .select_related("message__session")
+            .first()
+        )
+        if video is None or (self.ad is not None and video.ad != self.ad):
+            raise Refused(f"there are no marked fixes available from owner message {self.number}.")
+        text, groups = marked_fix_pictures.described(video)
+        if self.fix_number is not None:
+            if self.fix_number not in groups:
+                raise Refused(f"owner message {self.number} has no fix {self.fix_number}.")
+            groups = {self.fix_number: groups[self.fix_number]}
+        pictures: list[Image] = []
+        for number, group in groups.items():
+            if len(pictures) + len(group) <= picture_budget.MOST_SEE_PICTURES:
+                pictures.extend(Image(label=picture.label, key=picture.key) for picture in group)
+            else:
+                text += f"\n{picture_budget.marked_fixes_hint(self.number, fix=number)}"
+        return ToolResult(text, pictures)
 
 
 def _look_action(what: What, scene: int | None, number: int | None) -> str | None:
@@ -409,7 +445,8 @@ def _what_is_shown(
     job: Job, scene: Scene | None, what: What, number: int | None
 ) -> tuple[str, str, list[Image]]:
     """Name the selected media and return its words and pictures."""
-    assert what != "library" and what != "finished_ad", "these views select their own media"
+    # Each of these views selects its own media before this point.
+    assert what != "library" and what != "finished_ad" and what != "marked_fixes"
     if what == "clip" or what == "version":
         assert scene is not None
         return _version_shown(scene, number)

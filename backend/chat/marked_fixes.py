@@ -186,18 +186,23 @@ def prepare(session: Session, request: FixesInput, photo_numbers: list[int]) -> 
     latest = versions.order_by("version", "pk").last()
     assert latest is not None
     multi_ad = session.jobs.count() > 1
+    label = _label(produced, multi_ad=multi_ad, from_attachment=source is not None)
+    newest = latest.pk == produced.pk
+    newest_label = _label(latest, multi_ad=multi_ad, from_attachment=source is not None)
+    if not newest and newest_label == label:
+        newest_label = f"{newest_label}, version {latest.version}"
     video = MarkedVideo(
         source_video=produced,
         source_attachment=source,
         job=produced.job,
         video_file=file,
-        label=_label(produced, multi_ad=multi_ad, from_attachment=source is not None),
+        label=label,
         finished_ad=finished_ad,
         ad=produced.job.number,
         scene=source.scene if source and source.scene is not None else _scene_number(produced),
         length=length,
-        newest=latest.pk == produced.pk,
-        newest_label=_label(latest, multi_ad=multi_ad, from_attachment=source is not None),
+        newest=newest,
+        newest_label=newest_label,
     )
     cut_scenes = _cut_scenes(produced) if finished_ad else {}
     by_input = []

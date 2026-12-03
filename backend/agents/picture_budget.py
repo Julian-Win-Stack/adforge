@@ -5,7 +5,7 @@ import re
 from collections.abc import Collection, Iterable, Sequence
 from typing import Literal
 
-from gateway.types import Happened, Shown, StepFinished, ToolUse
+from gateway.types import Happened, Said, Shown, StepFinished, ToolUse
 from jobs.clip_judge import MOST_PICTURES
 
 from .models import ToolCall
@@ -57,13 +57,21 @@ def fit(
     *,
     most_pictures: int,
     fresh_scene_step_ids: Collection[int] = (),
+    fresh_marked_messages: Collection[int] = (),
 ) -> list[Happened]:
-    """Keep each fresh scene result in reach, then the latest library and media answers."""
+    """Keep new marked fixes and scene results in reach, then the latest visual answers."""
     newest = newest_picture_answers(each for each in conversation if isinstance(each, ToolUse))
     reserved: dict[str, int] = {}
     room = most_pictures
     scene_pictures: dict[int, list[Shown]] = {}
+    marked_counts: dict[int, int] = {}
     seen: set[str] = set()
+    for each in reversed(conversation):
+        if isinstance(each, Said) and each.marked_message in fresh_marked_messages:
+            assert each.marked_message is not None
+            count = min(room, len(each.pictures))
+            marked_counts[each.marked_message] = count
+            room -= count
     for each in reversed(conversation):
         if not isinstance(each, StepFinished) or each.scene_step_id not in fresh_scene_step_ids:
             continue
@@ -113,7 +121,24 @@ def fit(
 
     kept: list[Happened] = []
     for each in reversed(conversation):
-        if isinstance(each, StepFinished) and each.pictures:
+        if isinstance(each, Said) and each.pictures and each.marked_message is not None:
+            marked_count = marked_counts.get(each.marked_message)
+            if marked_count is None:
+                marked_count = min(len(each.pictures), older_room)
+                older_room -= marked_count
+            if marked_count < len(each.pictures):
+                each = each.model_copy(
+                    update={
+                        "pictures": each.pictures[:marked_count],
+                        "text": (
+                            f"{each.text}\n{len(each.pictures) - marked_count} of "
+                            f"{len(each.pictures)} "
+                            "pictures from these marks are no longer shown. "
+                            f"{marked_fixes_hint(each.marked_message)}"
+                        ),
+                    }
+                )
+        elif isinstance(each, StepFinished) and each.pictures:
             step_id = each.scene_step_id
             if step_id is not None and step_id in scene_pictures:
                 pictures = scene_pictures[step_id]
@@ -195,6 +220,14 @@ def recovery_hint(call: ToolCall | ToolUse) -> str:
 
 def saved_pictures_hint(call_id: str) -> str:
     return f"Call read_earlier_call with call id {call_id} to show the pictures again."
+
+
+def marked_fixes_hint(message: int, *, fix: int | None = None) -> str:
+    selection = f" and fix_number {fix}" if fix is not None else ""
+    return (
+        f'Call see with what "marked_fixes" and number {message}{selection} '
+        "to show the marked pictures again."
+    )
 
 
 def saved_answer(tool: str, text: str) -> str:

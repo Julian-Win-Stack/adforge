@@ -3,13 +3,13 @@
 from datetime import datetime
 
 from django.db import transaction
-from django.db.models import Max, Q, QuerySet
+from django.db.models import Q, QuerySet
 
 from adforge import file_store
 from jobs import notices
 from jobs.models import OwnerQuestion, SceneAgentRun
 
-from .messages import name_from
+from .messages import name_from, next_change
 from .models import Attachment, MarkedVideo, Message, Session
 
 ALREADY_READ = "The agent has already read this message. Send a new message."
@@ -95,7 +95,7 @@ def edit(message: Message, locked: Session, text: str) -> None:
     """Change only the message's words. The caller holds the Session lock."""
     old_text = message.text
     message.text = text
-    message.change = _next_change(locked)
+    message.change = next_change(locked)
     message.save(update_fields=["text", "change"])
     _refresh_automatic_name(locked, message.seq, old_text)
 
@@ -109,7 +109,7 @@ def withdraw(message: Message, locked: Session) -> None:
     message.role = Message.Role.WITHDRAWN
     message.text = ""
     message.trace_id = ""
-    message.change = _next_change(locked)
+    message.change = next_change(locked)
     message.save(
         update_fields=["role", "text", "trace_id", "change", "removed_pictures", "removed_videos"]
     )
@@ -162,10 +162,6 @@ def mark_taken(session: Session, said: list[Message]) -> None:
     ]
     if pending:
         session.messages.filter(pk__in=pending).update(taken_by_code=True)
-
-
-def _next_change(session: Session) -> int:
-    return (session.messages.aggregate(last=Max("change"))["last"] or 0) + 1
 
 
 def name_if_automatic(locked: Session, name: str) -> None:

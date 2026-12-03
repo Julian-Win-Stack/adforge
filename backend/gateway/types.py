@@ -193,6 +193,13 @@ class ModelProvider(Protocol):
     ) -> ModelReply[Out]: ...
 
 
+class Shown(Handoff):
+    """A picture given to an agent, by its label and its key in the file store."""
+
+    label: str = Field(min_length=1)
+    key: str = Field(min_length=1)
+
+
 class Said(Handoff):
     """Something said in an agent's conversation: by the user, or by the agent itself."""
 
@@ -200,20 +207,19 @@ class Said(Handoff):
     by: Literal["user", "agent"]
     text: str
     first_reply: bool = False
+    pictures: list[Shown] = Field(default_factory=list)
+    marked_message: int | None = None
 
     @model_serializer(mode="wrap")
-    def _only_mark_the_first_reply(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
+    def _omit_unused_fields(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
         said: dict[str, Any] = dump(self)
         if not self.first_reply:
             said.pop("first_reply", None)
+        if not self.pictures:
+            said.pop("pictures", None)
+        if self.marked_message is None:
+            said.pop("marked_message", None)
         return said
-
-
-class Shown(Handoff):
-    """A picture a tool handed back, by the label code gave it and its key in the file store."""
-
-    label: str = Field(min_length=1)
-    key: str = Field(min_length=1)
 
 
 class ToolUse(Handoff):
@@ -295,8 +301,8 @@ class ToolSpec:
 
 @dataclass(frozen=True)
 class TurnRequest:
-    """One turn to take. `images` are the pictures the conversation's tools handed back, read
-    from the file store, one for each picture its tool uses name, in the same order."""
+    """One turn to take. `images` are the pictures in the conversation, loaded from the file
+    store in the order each message or tool result names them."""
 
     purpose: str
     model: str

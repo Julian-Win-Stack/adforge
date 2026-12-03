@@ -24,8 +24,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from adforge import tracing
 from adforge.retry import OutsideServiceDown
-from chat import messages
-from chat.models import Message, Session
+from chat import marked_fix_pictures, messages
+from chat.models import MarkedVideo, Message, Session
 from gateway.gateway import (
     IMAGE_TYPE_NAMES,
     UnreadableImage,
@@ -391,6 +391,9 @@ def _work(
             settle(agent, app_call, counted=False)
             worked = True
             continue
+        # The read mark is now durable. Extract frames outside the session lock, so the
+        # owner can send another message while the worker reads the marked video.
+        conversation, fresh_marks = _show_marks(agent, session, conversation)
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
@@ -399,6 +402,7 @@ def _work(
                 conversation,
                 most_pictures=agent.most_pictures,
                 fresh_scene_step_ids={step.pk for step in steps if step.producer_read_at is None},
+                fresh_marked_messages=fresh_marks,
             )
         if agent.shows_each_picture_once:
             # Only pictures that survive the budget can stand in for an earlier answer.
@@ -514,7 +518,6 @@ def take_a_turn(
         dict.fromkeys(
             Image(label=picture.label, key=picture.key)
             for each in conversation
-            if isinstance(each, (ToolUse, StepFinished))
             for picture in each.pictures
         )
     )
@@ -587,7 +590,6 @@ def replay_paid_turn(
     left_out = [
         Image(label=picture.label, key=picture.key)
         for each in conversation
-        if isinstance(each, (ToolUse, StepFinished))
         for picture in each.pictures
         if (picture.label, picture.key) not in shown
     ]
@@ -630,7 +632,7 @@ def each_picture_once(conversation: Sequence[Happened]) -> list[Happened]:
     seen: set[str] = set()
     kept: list[Happened] = []
     for each in reversed(conversation):
-        if isinstance(each, (ToolUse, StepFinished)) and each.pictures:
+        if each.pictures:
             new = [picture for picture in each.pictures if picture.key not in seen]
             seen.update(picture.key for picture in each.pictures)
             if len(new) != len(each.pictures):
@@ -645,9 +647,7 @@ def _leaving_out(conversation: Sequence[Happened], left_out: Sequence[Image]) ->
     gone = {(image.label, image.key) for image in left_out}
     kept: list[Happened] = []
     for each in conversation:
-        if isinstance(each, (ToolUse, StepFinished)) and any(
-            (picture.label, picture.key) in gone for picture in each.pictures
-        ):
+        if any((picture.label, picture.key) in gone for picture in each.pictures):
             dropped = [
                 picture.label for picture in each.pictures if (picture.label, picture.key) in gone
             ]
@@ -660,9 +660,7 @@ def _leaving_out(conversation: Sequence[Happened], left_out: Sequence[Image]) ->
     return kept
 
 
-def _pictures_left(
-    each: ToolUse | StepFinished, pictures: list[Shown], explanation: str
-) -> ToolUse | StepFinished:
+def _pictures_left(each: Happened, pictures: list[Shown], explanation: str) -> Happened:
     if isinstance(each, ToolUse):
         return each.model_copy(
             update={"pictures": pictures, "result": f"{each.result}\n{explanation}"}
@@ -1083,6 +1081,8 @@ def _the_same(now: Happened, then: Happened) -> bool:
     same call, folded since or not: a fold changes how it is given, not what happened."""
     if isinstance(now, ToolUse) and isinstance(then, ToolUse):
         return (now.call_id, now.tool) == (then.call_id, then.tool)
+    if isinstance(now, Said) and isinstance(then, Said) and now.marked_message is not None:
+        return now.marked_message == then.marked_message
     if isinstance(now, StepFinished) and isinstance(then, StepFinished):
         if now.scene_step_id is not None:
             return now.scene_step_id == then.scene_step_id
@@ -1164,7 +1164,7 @@ def _conversation(
 
     A system note comes where the agent was first given it, as a step does."""
     said = list(
-        session.messages.select_related("answers_plan_card").prefetch_related(
+        session.messages.select_related("answers_plan_card", "marked_video").prefetch_related(
             "attachments", "passages__source"
         )
     )
@@ -1231,6 +1231,40 @@ def _conversation(
             )
         )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
+
+
+def _show_marks(
+    agent: Agent, session: Session, conversation: list[Happened]
+) -> tuple[list[Happened], set[int]]:
+    marks = [
+        (index, each, each.marked_message)
+        for index, each in enumerate(conversation)
+        if isinstance(each, Said) and each.marked_message is not None
+    ]
+    if not marks:
+        return conversation, set()
+    videos = {
+        video.message.seq: video
+        for video in MarkedVideo.objects.filter(
+            message__session=session, message__seq__in=[number for _, _, number in marks]
+        ).select_related("message__session", "job")
+    }
+    for index, each, number in marks:
+        video = videos[number]
+        marked_fix_pictures.prepare(video)
+        description, pictures = marked_fix_pictures.described(video)
+        conversation[index] = each.model_copy(
+            update={
+                "text": description,
+                "pictures": [p for group in pictures.values() for p in group],
+            }
+        )
+    already_seen = {
+        each.marked_message
+        for each in (last_turn_given(session, agent.purpose) or [])
+        if isinstance(each, Said)
+    }
+    return conversation, {number for _, _, number in marks if number not in already_seen}
 
 
 # What a tool that spends answers while the shop owner's pause holds (spec #247 point 14),
@@ -1388,4 +1422,5 @@ def _as_given(
         by="user" if happened.role == Message.Role.USER else "agent",
         text=text,
         first_reply=happened.first_reply,
+        marked_message=happened.seq if hasattr(happened, "marked_video") else None,
     )

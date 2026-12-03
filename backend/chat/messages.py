@@ -20,6 +20,11 @@ NAME_LENGTH = 80
 PASTE_ACCEPTED = "accepted"
 
 
+def next_change(session: Session) -> int:
+    """The next poll revision. The caller holds the session lock until it is saved."""
+    return (session.messages.aggregate(last=Max("change"))["last"] or 0) + 1
+
+
 class ChatMessage(Handoff):
     """One message in the conversation with the shop owner as a model sees it."""
 
