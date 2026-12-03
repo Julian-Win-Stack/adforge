@@ -113,6 +113,7 @@ class MakePicture(Tool):
                 chat_ancestry=ancestry,
                 label=self.label.strip(),
                 paid_under=call.pk,
+                quality="medium" if standalone else "high",
                 on_drawing=lambda size: picture_progress.start(call, size),
             )
         except PictureNotMade as not_made:
