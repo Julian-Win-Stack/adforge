@@ -11,7 +11,14 @@ from jobs import colours, cut_and_send, library, notices, pace, script_words, wo
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import SIDE_RULE
 
-from . import execution_boundary, one_agent_pictures, one_agent_scenes, scene_agent, step_signals
+from . import (
+    execution_boundary,
+    one_agent_pictures,
+    one_agent_scenes,
+    reusable_media,
+    scene_agent,
+    step_signals,
+)
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -43,7 +50,7 @@ class FilmScene(AdTool):
     sounds: str = Field(description="The quiet sounds in the scene, apart from any speech.")
     picture: int | None = Field(
         default=None,
-        description="Starting picture number from this scene. Null uses the last draw.",
+        description="Starting picture number in this chat. Null uses this scene's last draw.",
     )
     seconds: StrictInt | None = Field(
         default=None,
@@ -62,7 +69,8 @@ class FilmScene(AdTool):
 
     def run(self, call: ToolCall) -> str:
         with transaction.atomic():
-            if not call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).exists():
+            step = call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).first()
+            if step is None:
                 scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
                 one_agent_scenes.require_idle_scene(scene)
                 run = one_agent_scenes.open_run(scene)
@@ -70,17 +78,31 @@ class FilmScene(AdTool):
                     raise Refused(lifecycle.CLIP_LIMIT_REACHED)
                 self.clip_seconds(scene)
                 picture = self.starting_picture(scene)
-                self.frames(call, picture)
-                one_agent_scenes.start_making_step(
+                _, _, end = self.frames(call, picture)
+                reusable_media.check_ancestry(scene, [picture.file, *([end.file] if end else [])])
+                source = None
+                if picture.scene_id != scene.pk:
+                    source = picture
+                    reusable_media.check_picture_presenter(scene, source)
+                    picture = reusable_media.use_picture(call, scene, source)
+                step = one_agent_scenes.start_making_step(
                     call,
                     scene,
                     SceneStep.Kind.FILM_SCENE,
                     run=run,
                     note=self.description,
                     picture=picture,
+                    made_from=source,
                 )
                 scene.plan_again()
-        return f"Started filming scene {self.scene}. You'll see the clip when it is ready."
+        answer = f"Started filming scene {self.scene}. You'll see the clip when it is ready."
+        if step.made_from is None:
+            return answer
+        caution = reusable_media.failed_picture_notes([step.made_from])
+        return (
+            f"{answer} Reusing starting picture {step.made_from_id} as starting picture "
+            f"{step.picture_id} for scene {self.scene}." + (f" {caution}" if caution else "")
+        )
 
     def clip_seconds(self, scene: Scene) -> int:
         seconds = self.seconds
@@ -104,6 +126,10 @@ class FilmScene(AdTool):
         return seconds
 
     def starting_picture(self, scene: Scene) -> ProducedItem:
+        if self.picture is not None:
+            picture = reusable_media.starting_picture(scene, self.picture)
+            if picture.scene_id != scene.pk:
+                return picture
         return one_agent_scenes.starting_picture(scene, self.picture)
 
     def frames(
@@ -154,7 +180,8 @@ def film(step: SceneStep) -> ProducedItem:
         scene, picture = step.scene, step.picture
         tool = FilmScene.model_validate(call.arguments)
         voice = work.voice_words(scene.job) if scene.line else ""
-        first, last, end = tool.frames(call, picture)
+        frame_picture = step.made_from or picture
+        first, last, end = tool.frames(call, frame_picture)
         prompt = prose_video_prompt(
             tool.description,
             tool.sounds,
@@ -185,7 +212,7 @@ def film(step: SceneStep) -> ProducedItem:
             scene_run=run.pk,
             voice_words=voice,
             seconds=tool.clip_seconds(scene),
-            picture_photos=judge_picture_references(scene, picture, colour),
+            picture_photos=judge_picture_references(scene, frame_picture, colour),
         )
         row = submit_try(fixing, call, run, picture, prompt, sent, background_step=step)
     elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():
@@ -228,6 +255,51 @@ def _ready_run(scene: Scene) -> SceneAgentRun:
     if run is None:
         raise Refused(f"Scene {scene.number} has no open run to finish.")
     return run
+
+
+class ReuseSceneClip(AdTool):
+    """Keep another scene's saved clip for this scene. Use its number from the note.
+    Use set_cut_windows to choose the part that plays here.
+    """
+
+    name = "reuse_clip"
+    scene: int
+    clip: int = Field(description="The number of a kept clip in this chat.")
+
+    def run(self, call: ToolCall) -> str:
+        with transaction.atomic():
+            reused = ProducedItem.objects.filter(
+                step__tool_call=call, kind=ProducedItem.Kind.CLIP
+            ).first()
+            if reused is None:
+                scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
+                one_agent_scenes.require_idle_scene(scene)
+                source = reusable_media.named_clip(call, self.clip)
+                if source.scene_id == scene.pk:
+                    return f"Clip {source.pk} is already kept for scene {scene.number}."
+                heard = source.step.line if source.step is not None else ""
+                if scene.line and script_words.tidy(heard) != script_words.tidy(scene.line):
+                    raise Refused(
+                        f"Clip {source.pk} was filmed for a different line. "
+                        f"Choose a clip that says scene {scene.number}'s line."
+                    )
+                reused = reusable_media.use_clip(call, scene, source)
+                if not work.says_the_line_as_it_stands(scene, reused):
+                    raise Refused(work.stale_clip_reason(scene, reused))
+                run = one_agent_scenes.open_run(scene)
+                if run is not None:
+                    _keep(
+                        run.agent_fix,
+                        run,
+                        reused,
+                        snapshot=lifecycle._row(scene),
+                        still_wrong="",
+                    )
+                else:
+                    work.finish_with_clip(scene, reused)
+        caution = reusable_media.failed_picture_notes([reused.picture] if reused.picture else [])
+        answer = f"Kept clip {reused.pk} for scene {self.scene}, reusing clip {self.clip}."
+        return answer + (f" {caution}" if caution else "")
 
 
 class KeepSceneClip(AdTool, KeepClip):

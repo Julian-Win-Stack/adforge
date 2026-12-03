@@ -10,15 +10,13 @@ from chat.models import Attachment
 from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import library_items, scene_pictures, scene_references, work
-from jobs.library import library_of
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 
-from . import hard_list, scene_agent
+from . import hard_list, reusable_media, scene_agent
 from .loop import Refused
 from .models import ToolCall
 from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
-from .producer_pictures import library_ancestry
 from .producer_scenes import _start_step
 from .scene_agent import lifecycle, page_views
 from .scene_agent.draw_starting_picture import (
@@ -94,6 +92,7 @@ def start_making_step(
     run: SceneAgentRun | None,
     note: str,
     picture: ProducedItem | None = None,
+    made_from: ProducedItem | None = None,
     enqueue: bool = True,
 ) -> SceneStep:
     """Queue work while holding the ad lock. The run keeps its first step as its anchor."""
@@ -104,6 +103,7 @@ def start_making_step(
         kind,
         busy=f"Scene {scene.number} already has work in progress.",
         note=note,
+        made_from=made_from,
         picture=picture,
         enqueue=enqueue,
     )
@@ -121,7 +121,7 @@ class LibraryPick(BaseModel):
 
 
 class EarlierPicturePick(BaseModel):
-    picture: int = Field(description="The number returned when an earlier scene picture was made.")
+    picture: int = Field(description="A picture number saved in the note for any ad in this chat.")
     take: str = Field(description="What to take from this picture.")
 
 
@@ -139,6 +139,7 @@ class DrawScenePicture(AdTool):
     picks: list[LibraryPick | EarlierPicturePick] = Field(default_factory=list)
 
     def run(self, call: ToolCall) -> str:
+        caution = ""
         with transaction.atomic():
             started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
             if started is None:
@@ -146,7 +147,8 @@ class DrawScenePicture(AdTool):
                 run = open_run(locked)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
-                self.references(locked)
+                _, earlier = self.references(locked)
+                caution = reusable_media.failed_picture_notes(picture for picture, _ in earlier)
                 start_making_step(
                     call,
                     locked,
@@ -154,7 +156,17 @@ class DrawScenePicture(AdTool):
                     run=run,
                     note=self.description,
                 )
-        return f"Started scene {self.scene}'s starting picture. You'll see it when it's ready."
+            else:
+                numbers = [
+                    pick.picture for pick in self.picks if isinstance(pick, EarlierPicturePick)
+                ]
+                sources = reusable_media.pictures(call.session_id).in_bulk(numbers)
+                caution = reusable_media.failed_picture_notes(
+                    sources[number] for number in numbers if number in sources
+                )
+        return f"Started scene {self.scene}'s starting picture. You'll see it when it's ready." + (
+            f" {caution}" if caution else ""
+        )
 
     def references(self, scene: Scene) -> tuple[list[Pick], tuple[tuple[ProducedItem, str], ...]]:
         originals = {item.number for item in library_items.originals(scene.job)}
@@ -173,28 +185,14 @@ class DrawScenePicture(AdTool):
 
         session_id = scene.job.session_id
         assert session_id is not None
-        earlier = ProducedItem.objects.filter(
-            job__session_id=session_id,
-            kind__in=[ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE],
-            step__status=SceneStep.Status.FINISHED,
-        ).exclude(file="")
+        earlier = reusable_media.pictures(session_id)
         by_number = earlier.in_bulk({pick.picture for pick in earlier_picks})
         if missing := sorted({pick.picture for pick in earlier_picks} - by_number.keys()):
             raise Refused(
                 f"No finished scene pictures {', '.join(map(str, missing))} in this chat. "
-                "Use the picture number returned for a finished draw."
+                "Use the picture number returned for a finished draw or listed in the note."
             )
-        if by_number:
-            library = {item.number: item for item in library_of(scene.job)}
-            ancestry = library_ancestry(
-                scene.job, library, {item.file for item in by_number.values()}
-            )
-            if scene_references.excluded_among(scene, ancestry):
-                raise Refused(
-                    "The owner excluded a photo used to make that picture. Use another picture."
-                )
-            hard_list.refuse_part_picture_elsewhere(scene, ancestry)
-            hard_list.refuse_how_to_photo(scene.job, ancestry)
+        reusable_media.check_ancestry(scene, (item.file for item in by_number.values()))
         if any(not pick.take.strip() for pick in self.picks):
             raise Refused("Say what to take from each reference photo or picture.")
 

@@ -7,7 +7,9 @@ Built from the rows each time; a turn paid for before a worker stopped is matche
 it (gateway._answered_before), as work running meanwhile may have changed it."""
 
 import json
+from collections import defaultdict
 from collections.abc import Sequence
+from uuid import UUID
 
 from django.db.models import Q
 from django.utils import timezone
@@ -19,7 +21,7 @@ from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
-from . import playbooks
+from . import playbooks, reusable_media
 from .page_for_producer import PAGE_HEADING, page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -65,6 +67,11 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         sections = (today, "\n".join(shared), *breakdowns, *guidance, words, pictures)
         return "\n\n".join(section for section in sections if section)
     lines = [AD_AS_IT_STANDS, today, *shared]
+    reuse_by_scene: dict[tuple[UUID, int | None], list[str]] = defaultdict(list)
+    if session.one_agent:
+        saved_pictures = reusable_media.pictures(session.pk).only("kind", "job_id", "scene_id")
+        for picture in saved_pictures.order_by("pk"):
+            reuse_by_scene[picture.job_id, picture.scene_id].append(reusable_media.label(picture))
     edit_pending = False
     for job, scenes in plans:
         title = _idea_title(job)
@@ -72,6 +79,8 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             lines.append(f"\nAd {job.number}" + (f" ({title})" if title else ""))
         elif title:
             lines.append(f"Idea: {title}.")
+        if pictures_of_ad := reuse_by_scene[job.pk, None]:
+            lines.append(f"Saved pictures: {', '.join(pictures_of_ad)}.")
         lines.append(_words_page_status(job))
         if not scenes:
             lines.append("The plan has not been written yet.")
@@ -81,7 +90,11 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         versions = [(scene, work.versions(scene)) for scene in scenes]
         for scene, found in versions:
             if scene.kind != Scene.Kind.TEXT:
-                lines.append(f"Scene {scene.number}: {_versions(found)}")
+                media = reuse_by_scene[job.pk, scene.pk]
+                if session.one_agent and (kept := reusable_media.kept_clip(scene)) is not None:
+                    media.append(f"kept clip {kept.pk}")
+                reuse = f" Saved for reuse: {', '.join(media)}." if media else ""
+                lines.append(f"Scene {scene.number}: {_versions(found)}{reuse}")
         if multi and (finished := work.latest(job, ProducedItem.Kind.FINISHED_AD)):
             lines.append(f"The latest joined ad is version {finished.version}.")
         edit_pending = edit_pending or _edit_pending(session, job, versions)

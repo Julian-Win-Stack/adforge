@@ -67,11 +67,18 @@ def current_clip(scene: Scene) -> ProducedItem | None:
     if picture is not None:
         # Of the starting picture as it stands: any version of it, one brought back being
         # the same picture (#143).
-        clips = (
-            clips.filter(picture__file=picture.file)
+        from_current_picture = (
+            Q(picture__file=picture.file)
             if scene_pictures.from_agent(picture)
-            else clips.filter(picture__step=picture.step)
+            else Q(picture__step=picture.step)
         )
+        # The Producer explicitly kept footage that did not use a starting picture.
+        reused_without_picture = Q(
+            picture__isnull=True,
+            step__made_from__kind=ProducedItem.Kind.CLIP,
+            step__tool_call__tool="reuse_clip",
+        )
+        clips = clips.filter(from_current_picture | reused_without_picture)
     elif scene.shows and _finished(scene, SceneStep.Kind.STARTING_PICTURE):
         clips = clips.filter(picture__isnull=True)
     return next(

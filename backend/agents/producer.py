@@ -130,7 +130,7 @@ from .loop import ToolResult as ToolResult
 from .models import AskedChangeFiling as AskedChangeFiling
 from .models import ToolCall as ToolCall
 from .money import dollars as dollars
-from .one_agent_filming import FilmScene, GiveUpScene, KeepSceneClip
+from .one_agent_filming import FilmScene, GiveUpScene, KeepSceneClip, ReuseSceneClip
 from .one_agent_pictures import (
     EditScenePicture,
     MakeSceneEndPicture,
@@ -679,6 +679,7 @@ ONE_AGENT_PRODUCER = replace(
         ShowSceneCloseFrame,
         FilmScene,
         KeepSceneClip,
+        ReuseSceneClip,
         GiveUpScene,
     ],
     instructions=PRODUCER.instructions.replace(SCENE_AGENT_WORK_ORDER, DIRECT_SCENE_WORK_ORDER)
@@ -696,6 +697,7 @@ ONE_AGENT_PRODUCER = replace(
         "Wait for each scene's background steps to finish before joining.",
     )
     .replace("edit_scene and start its agent", "edit_scene and draw its new starting picture")
+    .replace("Keep each starting photo and move combination or drawn scene to one ad. ", "")
     .replace(
         "When a scene agent returns hand_back, read its reason and keep on-screen words "
         "for the edit.\n",
