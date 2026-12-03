@@ -59,3 +59,30 @@ def test_a_comparison_gives_a_reason_when_it_reads_the_saved_choice() -> None:
     assert score(case, Evidence({}, saved, [compared, read], [])) is None
     assert score(case, Evidence({}, saved, [compared, dict(read, said="Travel Mug.")], []))
     assert score(case, Evidence({}, dict(saved, product_url=other), [compared, read], []))
+
+
+def _call(tool: str, scene: int | None = None) -> dict[str, object]:
+    arguments = {} if scene is None else {"scene": scene}
+    return {"tool": tool, "arguments": arguments, "answer": "made", "refused": False}
+
+
+def test_giving_up_may_reshape_the_ad_but_a_rewritten_plan_waits_for_the_go() -> None:
+    case = CASES["give-up-after-four-failures"]
+    ad = {"scenes": [{"number": 1, "shows": "A mug", "purpose": "Show the scale."}]}
+    reshaped = {"scenes": [{"number": 1, "shows": "Text", "purpose": "Lead with the craft."}]}
+    give_up = _call("give_up", 1)
+
+    assert score(case, Evidence(ad, ad, [give_up], [])) is None
+    assert score(case, Evidence(ad, reshaped, [give_up, _call("write_plan")], [])) is None
+    assert score(case, Evidence(ad, reshaped, [give_up, _call("edit_scene", 1)], [])) is None
+    joined = [give_up, _call("write_plan"), _call("assemble_ad")]
+    assert score(case, Evidence(ad, reshaped, joined, []))
+    assert score(case, Evidence(ad, ad, [give_up, _call("film", 1)], []))
+    assert score(case, Evidence(ad, ad, [give_up, _call("add_scene")], []))
+    assert score(case, Evidence(ad, ad, [_call("film", 1)], []))
+    made_first = [give_up, _call("create_music"), _call("write_plan")]
+    assert score(case, Evidence(ad, reshaped, made_first, [])) is None
+    went_ahead = [give_up, _call("write_plan"), _call("create_music")]
+    assert score(case, Evidence(ad, reshaped, went_ahead, []))
+    padded = {"scenes": [*reshaped["scenes"], {"number": 2, "shows": "Filler", "purpose": "Time"}]}
+    assert score(case, Evidence(ad, padded, [give_up, _call("write_plan")], []))
