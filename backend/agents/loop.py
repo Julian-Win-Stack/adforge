@@ -62,7 +62,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import execution_boundary, fold, picture_budget, producer_history, producer_tips
+from . import execution_boundary, fold, picture_budget, producer_history
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -724,6 +724,8 @@ def settle(
     asked for, of an agent that asks why is refused when it has no `why`, once per tool in
     the session; one `restarted`, left unfinished by a worker that stopped, is run as it was
     asked. Either one run with no `why` is said in red."""
+    from . import producer_tips
+
     # A tool may commit its answer with its work before the loop finishes the checkpoint.
     # A restart settles that same answer without running the tool or applying a newer pause.
     committed = restarted and call.answer == "made" and bool(call.result)
@@ -1363,6 +1365,7 @@ def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
             tool_call__scene_steps__kind=SceneStep.Kind.FILM_SCENE,
         )
         .exclude(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, result="")
+        .exclude(tool_call__tool="reuse_clip")
     )
 
 

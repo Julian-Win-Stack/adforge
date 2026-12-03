@@ -1,15 +1,16 @@
 """The one-agent note, assembled from plans, scene runs and saved work."""
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from enum import Enum, auto
 
 from django.db.models import Q
 
-from jobs import auto_fix, cast, product_card, script_words, stale, work
+from jobs import auto_fix, cast, product_card, script_words, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from . import playbooks
+from . import playbooks, reusable_media
 
 _MAKING = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
 
@@ -53,12 +54,19 @@ def for_ad(
         if portrait is not None and (number := chat_pictures.get(portrait.file)) is not None:
             person += f" (picture {number})"
         lines.append(f"{person}.")
+    saved: dict[int | None, list[ProducedItem]] = defaultdict(list)
+    if job.session_id is not None:
+        pictures = reusable_media.pictures(job.session_id).filter(job=job).only("kind", "scene_id")
+        for picture in pictures.order_by("pk"):
+            saved[picture.scene_id].append(picture)
+    if pictures_of_ad := saved[None]:
+        lines.append(f"Saved pictures: {', '.join(map(reusable_media.label, pictures_of_ad))}.")
     lines.extend(("", "SCENES"))
     unmade = []
     ready = bool(scenes)
     if scenes:
         for scene in scenes:
-            state, work_state = _scene_state(scene)
+            state, work_state = _scene_state(scene, saved[scene.pk])
             lines.append(_scene_line(scene, state))
             ready = ready and work_state is _SceneWork.READY
             if work_state is _SceneWork.MAKING:
@@ -102,19 +110,23 @@ def scene_settled(scene: Scene) -> bool:
     """Whether the plan has its scene, or the Producer ended its work with an alternative."""
     if scene.kind == Scene.Kind.TEXT:
         return True
-    if scene.status == Scene.Status.FINISHED and stale.current_clip(scene) is not None:
+    if reusable_media.kept_clip(scene) is not None:
         return True
     run = latest_run(scene)
     return bool(run is not None and run.finished_at is not None and _give_up(scene, run))
 
 
-def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:
+def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str], _SceneWork]:
     run = latest_run(scene)
     given_up = _give_up(scene, run) if run is not None and run.finished_at is not None else ""
     if scene.kind == Scene.Kind.TEXT:
         return ["Words only.", *([given_up] if given_up else [])], _SceneWork.READY
     picture = scene.current_picture()
-    if scene.status == Scene.Status.FINISHED and (clip := stale.current_clip(scene)) is not None:
+    other_pictures = [
+        reusable_media.label(item) for item in saved if picture is None or item.pk != picture.pk
+    ]
+    saved_labels = [f"Saved pictures: {', '.join(other_pictures)}."] if other_pictures else []
+    if (clip := reusable_media.kept_clip(scene)) is not None:
         number = _kept_try(scene, clip)
         selected = f"Kept try {number}." if number is not None else "Clip kept."
         return [
@@ -122,6 +134,7 @@ def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:
             f"Check: {_clip_finding(clip)}.",
             f"Clip {clip.pk}.",
             *([f"Picture {picture.pk}."] if picture is not None else []),
+            *saved_labels,
             *([given_up] if given_up else []),
         ], _SceneWork.READY
     states = []
@@ -136,7 +149,7 @@ def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:
         making = "Filming" if running.kind == SceneStep.Kind.FILM_SCENE else "Making the picture"
         states.append(f"{making}.")
     if given_up:
-        return [*states, given_up], _SceneWork.GIVEN_UP
+        return [*states, *saved_labels, given_up], _SceneWork.GIVEN_UP
     active = run if run is not None and run.finished_at is None else None
     if active is not None:
         attempt = (
@@ -172,6 +185,7 @@ def _scene_state(scene: Scene) -> tuple[list[str], _SceneWork]:
                     states.append(f"Try {attempt.number} failed: {_short(failure, words=12)}.")
     if not states:
         states.append("Not made.")
+    states.extend(saved_labels)
     states.append(_tries_left(active.clips if active else 0, running=running is not None))
     return states, _SceneWork.MAKING
 

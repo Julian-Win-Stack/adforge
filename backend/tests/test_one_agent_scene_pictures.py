@@ -375,3 +375,57 @@ def test_pause_cancels_a_queued_draw_and_refuses_new_work(
     assert len(steps.held) == 1
     steps.run_held()
     assert not handoffs("draw_scene_picture")
+
+
+@pytest.mark.parametrize("tool", ["edit_scene_picture", "make_end_picture"])
+@pytest.mark.parametrize("while_queued", [False, True], ids=["before", "queued"])
+def test_an_excluded_source_photo_blocks_descendant_picture_work(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, tool: str, while_queued: bool
+) -> None:
+    from jobs.library import ProductOnly
+
+    scene = Scene.objects.get(number=2)
+    scene.fact_checked = True
+    scene.save(update_fields=["fact_checked"])
+    source = next(item for item in library_of(scene.job) if item.number == 2)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond(
+        "produce", turn(calls=[draw(2, picks=[{"library_item": 2, "take": "Copy the handle."}])])
+    )
+    say("Draw the second scene.")
+    steps.run_held()
+    assert len(handoffs("draw_scene_picture")) == 1
+    paid_edits = fake_model.edits_asked.copy()
+
+    def make_derivative() -> None:
+        fake_model.respond(
+            "produce",
+            turn(calls=[(tool, {"scene": 2, "change": "Move the mug closer.", "keep": []})]),
+        )
+        say("Move the mug closer in that picture.")
+
+    if while_queued:
+        make_derivative()
+        assert steps.held
+
+    version = add_to_library(
+        scene.job,
+        file_store.save("product-only-mug.png", MUG_SIDE),
+        PictureLabel.model_validate(source.model_dump(include=set(PictureLabel.model_fields))),
+        ProductOnly(of=source.number),
+    )
+    assert version.file != source.file
+    fake_model.respond(
+        "produce", turn(calls=[("set_references", {"scene": 2, "exclude": [version.number]})])
+    )
+    say("Do not use that photo again.")
+    assert f"owner exclusions are {version.number}" in results_of("set_references")[-1]
+    if while_queued:
+        steps.run_held()
+        assert "owner excluded" in recent_results(fake_model)[-1].text.casefold()
+    else:
+        make_derivative()
+        assert "owner excluded" in results_of(tool)[-1].casefold()
+    assert not steps.held
+    assert fake_model.edits_asked == paid_edits
