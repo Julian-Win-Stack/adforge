@@ -101,3 +101,16 @@ def test_the_run_records_which_agent_received_each_first_message(
         "one": path,
         "two": path,
     }
+
+    # Resuming under the other choice still reports the paths the existing chats used.
+    read_calls = 0
+    if one_agent:
+        sys.argv.remove("--one-agent")
+    else:
+        sys.argv.append("--one-agent")
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert sessions == ["1", "2"]
+    assert json.loads((tmp_path / "run.json").read_text())["agent_paths"] == {
+        "one": path,
+        "two": path,
+    }
