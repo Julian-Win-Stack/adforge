@@ -2,8 +2,10 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEve
 import { createPortal } from "react-dom";
 import type { FixesRequest, FixVideo, SceneTime } from "./api";
 import { clock } from "./FinishedAd";
-import { CloseIcon, PlayIcon } from "./icons";
+import { CloseIcon, ImageIcon, PlayIcon } from "./icons";
 import { sceneAt, stepTime, timelineParts } from "./markFixTimeline";
+import { attachmentPreviewUrl, pastedPhotos, PHOTO_TYPES, Thumb } from "./photos";
+import { MOST_NOTE_PHOTOS } from "./sceneWork";
 
 export type MarkFixSource = {
   label: string;
@@ -14,7 +16,12 @@ export type MarkFixSource = {
   scene?: number;
 };
 
-type MarkedFix = FixesRequest["fixes"][number] & { id: number; preview: HTMLCanvasElement | null };
+type MarkFixPhoto = { file: File; url: string | null };
+type MarkedFix = FixesRequest["fixes"][number] & {
+  id: number;
+  preview: HTMLCanvasElement | null;
+  photos: MarkFixPhoto[];
+};
 const MOST_FIXES = 10;
 const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
 
@@ -27,7 +34,7 @@ export function MarkFixPanel({
   source: MarkFixSource;
   trigger: HTMLButtonElement;
   onClose: () => void;
-  onSend: (fixes: FixesRequest) => Promise<void>;
+  onSend: (fixes: FixesRequest, photos: File[], photoFixes: number[]) => Promise<void>;
 }) {
   const labelId = useId();
   const leaveId = useId();
@@ -37,6 +44,8 @@ export function MarkFixPanel({
   const keepMarking = useRef<HTMLButtonElement>(null);
   const beforeConfirm = useRef<HTMLElement | null>(null);
   const player = useRef<HTMLVideoElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const photoPreviews = useRef(new Set<string>());
   const nextId = useRef(0);
   const sendingNow = useRef(false);
   const [at, setAt] = useState(source.initialTime ?? 0);
@@ -45,12 +54,14 @@ export function MarkFixPanel({
   const [playing, setPlaying] = useState(false);
   const [seeking, setSeeking] = useState(false);
   const [words, setWords] = useState("");
+  const [draftPhotos, setDraftPhotos] = useState<MarkFixPhoto[]>([]);
   const [marked, setMarked] = useState<MarkedFix[]>([]);
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
-  const unsent = marked.length > 0 || words.trim().length > 0;
+  const unsent = marked.length > 0 || words.trim().length > 0 || draftPhotos.length > 0;
   const atLimit = marked.length >= MOST_FIXES;
+  const photosFull = draftPhotos.length >= MOST_NOTE_PHOTOS;
   const scene = source.scene ?? sceneAt(source.sceneTimes, at);
 
   useEffect(() => {
@@ -73,6 +84,14 @@ export function MarkFixPanel({
       beforeConfirm.current = null;
     }
   }, [confirming]);
+
+  useEffect(() => {
+    const urls = photoPreviews.current;
+    return () => {
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (!unsent) return;
@@ -146,9 +165,33 @@ export function MarkFixPanel({
         event.preventDefault();
         first?.focus();
       }
-    } else if (event.key === " " && !confirming && !(event.target instanceof HTMLTextAreaElement)) {
+    } else if (
+      event.key === " " &&
+      !confirming &&
+      !(event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLButtonElement)
+    ) {
       event.preventDefault();
       togglePlayback();
+    }
+  }
+
+  function addPhotos(files: File[]) {
+    if (atLimit || sendingNow.current) return;
+    const pictures = files
+      .filter((file) => PHOTO_TYPES.includes(file.type))
+      .slice(0, MOST_NOTE_PHOTOS - draftPhotos.length);
+    if (!pictures.length) return;
+    const added = pictures.map((file) => {
+      const url = attachmentPreviewUrl(file);
+      if (url) photoPreviews.current.add(url);
+      return { file, url };
+    });
+    setDraftPhotos([...draftPhotos, ...added]);
+  }
+
+  function releasePhotos(pictures: readonly MarkFixPhoto[]) {
+    for (const { url } of pictures) {
+      if (url && photoPreviews.current.delete(url)) URL.revokeObjectURL(url);
     }
   }
 
@@ -162,9 +205,11 @@ export function MarkFixPanel({
       words,
       boxes: [],
       preview: snapshot(video),
+      photos: draftPhotos,
     };
     setMarked((items) => [...items, fix].sort((left, right) => left.at - right.at));
     setWords("");
+    setDraftPhotos([]);
   }
 
   async function sendFixes() {
@@ -174,10 +219,17 @@ export function MarkFixPanel({
     setFailed(false);
     player.current?.pause();
     try {
-      await onSend({
-        video: source.video,
-        fixes: marked.map(({ at, words, boxes }) => ({ at, words, boxes })),
-      });
+      const pictures = marked.flatMap((fix, index) =>
+        fix.photos.map(({ file }) => ({ file, fix: index + 1 })),
+      );
+      await onSend(
+        {
+          video: source.video,
+          fixes: marked.map(({ at, words, boxes }) => ({ at, words, boxes })),
+        },
+        pictures.map(({ file }) => file),
+        pictures.map(({ fix }) => fix),
+      );
       onClose();
     } catch {
       sendingNow.current = false;
@@ -299,13 +351,21 @@ export function MarkFixPanel({
                           {number === null ? clock(fix.at) : `Scene ${number} · ${clock(fix.at)}`}
                         </span>
                         {fix.words}
+                        {fix.photos.length > 0 && (
+                          <span className="mark-fix-photo-count">
+                            {fix.photos.length} {fix.photos.length === 1 ? "picture" : "pictures"}
+                          </span>
+                        )}
                       </span>
                     </button>
                     <button
                       type="button"
                       className="mark-fix-remove"
                       aria-label={`Remove fix: ${fix.words}`}
-                      onClick={() => setMarked((items) => items.filter(({ id }) => id !== fix.id))}
+                      onClick={() => {
+                        releasePhotos(fix.photos);
+                        setMarked((items) => items.filter(({ id }) => id !== fix.id));
+                      }}
                       disabled={sending}
                     >
                       <CloseIcon size={12} />
@@ -332,8 +392,53 @@ export function MarkFixPanel({
                 player.current?.pause();
                 setWords(event.target.value);
               }}
+              onPaste={(event) => addPhotos(pastedPhotos(event))}
             />
+            {draftPhotos.length > 0 && (
+              <div className="mark-fix-photos">
+                {draftPhotos.map((photo, index) => (
+                  <Thumb
+                    key={index}
+                    photo={{ name: photo.file.name, file: photo.file }}
+                    previewUrl={photo.url}
+                    onRemove={
+                      sending
+                        ? null
+                        : () => {
+                            releasePhotos([photo]);
+                            setDraftPhotos((items) => items.filter((item) => item !== photo));
+                          }
+                    }
+                  />
+                ))}
+              </div>
+            )}
+            {photosFull && (
+              <p className="mark-fix-limit">Up to {MOST_NOTE_PHOTOS} pictures per fix.</p>
+            )}
             <div className="mark-fix-note-tools">
+              <input
+                ref={picker}
+                type="file"
+                accept={PHOTO_TYPES.join(",")}
+                multiple
+                hidden
+                aria-label="Pictures for this fix"
+                onChange={(event) => {
+                  addPhotos(Array.from(event.target.files ?? []));
+                  event.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="mark-fix-photo"
+                aria-label="Add a picture"
+                title="Add a picture"
+                disabled={sending || atLimit || photosFull}
+                onClick={() => picker.current?.click()}
+              >
+                <ImageIcon size={16} />
+              </button>
               <button
                 type="button"
                 className="mark-fix-add"

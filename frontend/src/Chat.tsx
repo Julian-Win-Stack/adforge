@@ -708,7 +708,7 @@ export function Chat({
           source={markFix.source}
           trigger={markFix.trigger}
           onClose={() => setMarkFix(null)}
-          onSend={(fixes) => send("", [], { fixes })}
+          onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
         />
       )}
     </RepliesProvider>

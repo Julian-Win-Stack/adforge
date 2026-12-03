@@ -23,7 +23,7 @@ export function pastedPhotos(event: ClipboardEvent): File[] {
  * couldn't use, which is on the server already. */
 export type Photo = { name: string; file: File } | { name: string; url: string };
 
-function preview(file: File) {
+export function attachmentPreviewUrl(file: File) {
   try {
     return URL.createObjectURL(file);
   } catch {
@@ -39,7 +39,7 @@ export function AttachmentPreview({ file }: { file: File }) {
   const media = useCallback(
     (node: HTMLImageElement | HTMLVideoElement | null) => {
       if (!node) return;
-      const url = preview(file);
+      const url = attachmentPreviewUrl(file);
       if (!url) {
         setFailed(file);
         return;
@@ -101,16 +101,18 @@ export function Thumb({
   photo,
   label = photo.name,
   onRemove,
+  previewUrl,
 }: {
   photo: Photo;
   label?: string;
   onRemove: (() => void) | null;
+  previewUrl?: string | null;
 }) {
   const picture = useRef<HTMLImageElement>(null);
-  const file = "file" in photo ? photo.file : null;
+  const file = previewUrl === undefined && "file" in photo ? photo.file : null;
   useEffect(() => {
     if (file === null) return;
-    const made = preview(file);
+    const made = attachmentPreviewUrl(file);
     if (made && picture.current) picture.current.src = made;
     return () => {
       if (made) URL.revokeObjectURL(made);
@@ -120,7 +122,7 @@ export function Thumb({
     <figure className="photo-thumb">
       <img
         ref={picture}
-        src={"url" in photo ? photo.url : undefined}
+        src={previewUrl ?? ("url" in photo ? photo.url : undefined)}
         alt={label}
         title={photo.name}
       />
