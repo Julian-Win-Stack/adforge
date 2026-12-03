@@ -11,7 +11,7 @@ from jobs.models import Job, ProducedItem, Scene
 
 from .loop import Refused
 from .models import ToolCall
-from .producer_common import AdTool, _a_planned_job
+from .producer_common import AdTool, _a_planned_job, _listed
 from .producer_versions import assembly_inputs
 
 
@@ -100,6 +100,16 @@ class SetCutWindows(AdTool):
             if job.words_page and job.words_page["timings"] != ad_words.timings_of(timeline):
                 reply.append(ad_words.TIMELINE_MOVED)
             reply.extend(timeline.describe())
+            if self.windows and call.session.one_agent and job.key_moment_id is not None:
+                for part, cut in zip(parts, timeline.cuts, strict=True):
+                    clip = part.clip
+                    if part.scene.pk != job.key_moment_id or clip is None or clip.seconds is None:
+                        continue
+                    if reminder := key_moment_trim(
+                        cut.scene, start=cut.clip_start, end=cut.clip_end, length=clip.seconds
+                    ):
+                        reply.append(reminder)
+                    break
             call.result = "\n".join(reply)
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
@@ -111,6 +121,22 @@ def _clearing_notes(numbers: set[int]) -> list[str]:
         f"Scene {number}'s previous cut window cleared because it has a new clip."
         for number in sorted(numbers)
     ]
+
+
+def key_moment_trim(scene: int, *, start: float, end: float, length: float) -> str:
+    """Advise from the picture actually kept, using seconds on the original clip."""
+    left_out = []
+    if start > 0:
+        left_out.append(f"0 to {start:g}")
+    # The timeline records cut ends to milliseconds, while the source duration is unrounded.
+    if end < round(length, 3):
+        left_out.append(f"{end:g} to {length:g}")
+    if not left_out:
+        return ""
+    return (
+        f"Scene {scene}'s key-moment clip keeps seconds {start:g} to {end:g} and leaves out "
+        f"{_listed(left_out)}. Is the key moment inside the kept part?"
+    )
 
 
 def _window_of(choice: WindowChoice, clip: ProducedItem) -> dict[str, float | int]:
