@@ -113,7 +113,7 @@ def test_the_one_agent_saves_the_owners_product_correction_before_checking_work(
     assert response.status_code == 201, response.json()
     (checking,) = handoffs("fact_check")
     assert corrected_size in str(checking)
-    assert MUG_CARD["real_size"] not in str(checking)
+    assert str(MUG_CARD["real_size"]) not in str(checking)
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
