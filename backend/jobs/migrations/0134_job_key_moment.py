@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("jobs", "0132_film_scene"),
+        ("jobs", "0133_end_scene_picture"),
     ]
 
     operations = [
