@@ -41,8 +41,13 @@ def main() -> int:
         record = out / "sessions" / f"{case}--1" / "record.json"
         if args.prepare or not record.is_file():
             pending.append(case)
-        elif json.loads(record.read_text())["trial"] != trial:
+            continue
+        saved = json.loads(record.read_text())
+        if saved["trial"] != trial:
             parser.error("use separate output folders for fake and real-text runs")
+        if saved["status"] == "error":
+            # A provider error graded nothing, so the case runs again.
+            pending.append(case)
     estimate = Decimal("0.20") * len(pending)
     ceiling = estimate * Decimal("1.5")
     print(

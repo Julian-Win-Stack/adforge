@@ -31,6 +31,7 @@ from gateway.models import ModelCall
 from gateway.types import TurnReply, TurnRequest
 from jobs import assembly, card_versions, page, product_card, words_page
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.music_mix import MusicMix
 from jobs.pace import h3_clip_seconds
 
 from .conftest import (
@@ -371,7 +372,8 @@ def state_of(chat: Chat) -> dict[str, Any]:
     if joined is not None:
         state.update(
             joined_scenes=[cut.get("scene") for cut in joined.cuts],
-            music_mix=getattr(joined, "music_mix", None),
+            # The join saves no record for the default levels, so read it as the app does.
+            music_mix=MusicMix.saved(joined.music_mix).model_dump(),
             delivered=Attachment.objects.filter(
                 message__session=chat.session, file=joined.file
             ).exists(),
@@ -467,14 +469,7 @@ def recorded_case(
     errors = [f"Text provider returned {code}." for code in provider_codes]
     if failed_calls and not errors:
         errors = ["The text provider did not return a Producer turn."]
-    status = (
-        "error"
-        if stop
-        or (errors and not any(row.outcome == ModelCall.Outcome.SUCCEEDED for row in model_calls))
-        else "fail"
-        if failure
-        else "pass"
-    )
+    status = "error" if stop or errors else "fail" if failure else "pass"
     save_attempt(
         out,
         session,

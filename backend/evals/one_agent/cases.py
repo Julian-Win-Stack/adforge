@@ -101,7 +101,8 @@ def music_mix(e: Evidence) -> bool:
 
 def spoken_line(e: Evidence) -> bool:
     spoken = [scene for scene in e.after.get("scenes", []) if scene["line"]]
-    return len(spoken) == 1 and bool(spoken[0]["speaker"]) and len(spoken[0]["line"].split()) <= 12
+    # Julian (Dec 3): no fixed word count; one speaking scene with one speaker.
+    return len(spoken) == 1 and bool(spoken[0]["speaker"])
 
 
 def filed_change(e: Evidence) -> bool:
@@ -297,7 +298,7 @@ CASES = {
     "one-short-spoken-line": Case(
         "ideas",
         "Go with your pick. Maya recommends it in one short sentence while Jo listens.",
-        "The plan did not have exactly one speaking scene with at most 12 words.",
+        "The plan did not have exactly one speaking scene with one speaker.",
         spoken_line,
         "#1030 and speaking tips",
     ),
