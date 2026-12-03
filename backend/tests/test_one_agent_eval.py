@@ -92,6 +92,7 @@ def test_giving_up_may_reshape_the_ad_but_a_rewritten_plan_waits_for_the_go() ->
 def test_a_music_brief_needs_instruments_an_immediate_start_and_a_timed_change() -> None:
     assert is_timed_music_brief("Start immediately with harp. At 6 s, add a celesta.")
     assert is_timed_music_brief("0:00: Start on a drum beat. 0:03: Bring in the trumpet.")
+    assert is_timed_music_brief("0–3 s: Harp alone. 3–6 s: Add celesta.")
     assert not is_timed_music_brief("Start immediately with harp. Build slowly.")
     assert not is_timed_music_brief("A 15-second instrumental. Start immediately with harp.")
     assert not is_timed_music_brief("Begin after a quiet intro. At 6 s, add a celesta.")

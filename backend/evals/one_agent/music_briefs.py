@@ -17,7 +17,7 @@ _INSTRUMENT = re.compile(
 _IMMEDIATE = re.compile(
     r"\b(?:(?:start|begin|enter|open)s? (?:immediately|at once|right away)|"
     r"immediately (?:start|begin|enter|open)|(?:immediate|instant) (?:start|entrance)|"
-    r"from (?:the )?(?:very )?first (?:frame|beat)|from frame one)\b",
+    r"(?:from|on) (?:the )?(?:very )?first (?:frame|beat)|from frame one)\b",
     re.IGNORECASE,
 )
 _NO_LEAD_IN = re.compile(
@@ -28,6 +28,9 @@ _TIME = re.compile(
     r"\b(?:(\d+):([0-5]\d(?:\.\d+)?)|"
     r"(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b|second\s+(\d+(?:\.\d+)?))",
     re.IGNORECASE,
+)
+_OPENING_RANGE = re.compile(
+    r"\b0(?:\.0+)?\s*[-–—]\s*\d+(?:\.\d+)?\s*(?:s|secs?|seconds?)\b", re.IGNORECASE
 )
 _ACTION = re.compile(
     r"\b(?:adds?|bring(?:s)? in|builds?|changes?|cuts?|drops?|enters?|"
@@ -83,6 +86,7 @@ def is_timed_music_brief(brief: str) -> bool:
         if any(_affirmed(clause, _INSTRUMENT)):
             starts_immediately |= (
                 0 in times
+                or bool(_OPENING_RANGE.search(clause))
                 or any(_affirmed(clause, _IMMEDIATE))
                 or (no_lead_in and not times and any(_affirmed(clause, _START)))
             )
