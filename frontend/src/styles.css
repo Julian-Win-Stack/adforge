@@ -1943,7 +1943,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 /* The finished ad: set apart from the clips, with a way to keep it. */
 
 /* A finished ad in the chat: a small card that opens the ads panel on it. */
-.ad-ready {
+.finished-card {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1956,11 +1956,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   text-align: left;
 }
 
-.ad-ready:hover {
+.finished-card:hover {
   background: var(--surface-2);
 }
 
-.ad-ready-picture {
+.finished-card-picture {
   flex: none;
   width: 40px;
   height: 70px;
@@ -1969,13 +1969,13 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--surface-3);
 }
 
-.ad-ready-text {
+.finished-card-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.ad-ready-text strong {
+.finished-card-text strong {
   font-weight: 500;
   font-size: var(--font-size-14);
   white-space: nowrap;
@@ -1983,7 +1983,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   text-overflow: ellipsis;
 }
 
-.ad-ready-text span {
+.finished-card-text span {
   color: var(--text-3);
   font-size: var(--font-size-13);
 }
@@ -2744,7 +2744,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--surface-2);
 }
 
-.try.in-ad {
+.try.in-final {
   border-color: var(--border-strong);
 }
 
@@ -3201,7 +3201,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 }
 
 /* The right side: this chat's ads, on the side ground, with no line beside the chat. */
-.ads-panel {
+.results-panel {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -3210,26 +3210,26 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--bg-sidebar);
 }
 
-.ads-panel-head {
+.results-panel-head {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 12px 10px 8px 16px;
 }
 
-.ads-panel-head h2 {
+.results-panel-head h2 {
   margin: 0;
   font-family: var(--font-display);
   font-size: var(--font-size-15);
   font-weight: 600;
 }
 
-.ads-panel-close {
+.results-panel-close {
   margin-left: auto;
 }
 
 /* One tab per ad, the chosen one a lighter shade. */
-.ads-panel-tabs {
+.results-panel-tabs {
   display: flex;
   gap: 2px;
   margin: 0 16px 4px;
@@ -3238,7 +3238,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--surface);
 }
 
-.ads-panel-tabs button {
+.results-panel-tabs button {
   flex: 1;
   display: inline-flex;
   align-items: center;
@@ -3250,24 +3250,24 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   font-size: var(--font-size-13);
 }
 
-.ads-panel-tabs button:hover {
+.results-panel-tabs button:hover {
   color: var(--text);
 }
 
-.ads-panel-tabs button[aria-selected="true"] {
+.results-panel-tabs button[aria-selected="true"] {
   background: var(--surface-3);
   color: var(--text);
 }
 
 /* An ad with notes waiting to be sent. */
-.ads-panel-tab-noted {
+.results-panel-tab-noted {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
 }
 
-.ads-panel-body {
+.results-panel-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -3275,14 +3275,14 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   scrollbar-color: var(--surface-3) transparent;
 }
 
-.ads-panel-ad {
+.results-panel-item {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 10px 16px 12px;
 }
 
-.ads-panel-video {
+.results-panel-video {
   display: block;
   align-self: center;
   width: auto;
@@ -3294,16 +3294,16 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   object-fit: contain;
 }
 
-.ads-panel-actions {
+.results-panel-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
 }
 
-.ads-panel-download,
-.ads-panel-earlier-button,
-.ads-panel-mark-fix {
+.results-panel-download,
+.results-panel-earlier-button,
+.results-panel-mark-fix {
   padding: 6px 14px;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-13);
@@ -3312,24 +3312,24 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 }
 
 /* The panel's main button: white with dark ink. */
-.ads-panel-download {
+.results-panel-download {
   background: var(--main-button);
   color: var(--main-button-ink);
 }
 
-.ads-panel-download:hover {
+.results-panel-download:hover {
   background: var(--main-button-hover);
 }
 
-.ads-panel-earlier-button,
-.ads-panel-mark-fix {
+.results-panel-earlier-button,
+.results-panel-mark-fix {
   background: var(--surface-2);
   color: var(--text);
 }
 
-.ads-panel-mark-fix:hover,
-.ads-panel-earlier-button:hover,
-.ads-panel-earlier-button[aria-expanded="true"] {
+.results-panel-mark-fix:hover,
+.results-panel-earlier-button:hover,
+.results-panel-earlier-button[aria-expanded="true"] {
   background: var(--surface-3);
 }
 
@@ -3791,7 +3791,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 }
 
 /* The ad's older videos, newest first, each to play and keep. */
-.ads-panel-earlier {
+.results-panel-earlier {
   list-style: none;
   margin: 0;
   padding: 4px;
@@ -3799,7 +3799,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--surface);
 }
 
-.ads-panel-earlier li {
+.results-panel-earlier li {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3809,18 +3809,18 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   color: var(--text-2);
 }
 
-.ads-panel-earlier li[aria-current="true"] {
+.results-panel-earlier li[aria-current="true"] {
   background: var(--surface-2);
   color: var(--text);
 }
 
-.ads-panel-earlier li span {
+.results-panel-earlier li span {
   flex: 1;
 }
 
-.ads-panel-earlier button,
-.ads-panel-earlier a,
-.ads-panel-earlier-on button {
+.results-panel-earlier button,
+.results-panel-earlier a,
+.results-panel-earlier-on button {
   padding: 3px 10px;
   border-radius: var(--radius-pill);
   background: var(--surface-2);
@@ -3830,13 +3830,13 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   text-decoration: none;
 }
 
-.ads-panel-earlier button:hover,
-.ads-panel-earlier a:hover,
-.ads-panel-earlier-on button:hover {
+.results-panel-earlier button:hover,
+.results-panel-earlier a:hover,
+.results-panel-earlier-on button:hover {
   background: var(--surface-3);
 }
 
-.ads-panel-earlier-on {
+.results-panel-earlier-on {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3847,7 +3847,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 }
 
 /* An ad the app asked about before it is finished: no video yet. */
-.ads-panel-making {
+.results-panel-making {
   margin: 0;
   padding: 12px;
   border-radius: var(--radius-12);
@@ -3857,7 +3857,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   text-align: center;
 }
 
-.ads-panel-hint {
+.results-panel-hint {
   margin: 0;
   color: var(--text-3);
   font-size: var(--font-size-13);
@@ -3865,7 +3865,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 }
 
 /* The top bar's way back to the panel: "Your ads · 3". */
-.ads-panel-pill {
+.results-panel-pill {
   margin-left: auto;
   flex-shrink: 0;
   padding: 4px 12px;
@@ -3877,8 +3877,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   white-space: nowrap;
 }
 
-.ads-panel-pill:hover,
-.ads-panel-pill[aria-expanded="true"] {
+.results-panel-pill:hover,
+.results-panel-pill[aria-expanded="true"] {
   background: var(--surface-3);
 }
 
@@ -4192,7 +4192,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   pointer-events: none;
 }
 
-.scene-thumb.in-ad {
+.scene-thumb.in-final {
   border-color: var(--text-3);
 }
 
@@ -4541,34 +4541,34 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 /* Not enough room beside the chat: the ads panel covers it as a full screen that slides in
    from the right, and follows a swipe back to the right. */
 @media (max-width: 1099.98px) {
-  .ads-panel {
+  .results-panel {
     position: fixed;
     inset: 0;
     z-index: 35;
     width: auto;
     background: var(--bg-sidebar);
-    transform: translateX(var(--ads-panel-drag, 0px));
-    animation: ads-panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    transform: translateX(var(--results-panel-drag, 0px));
+    animation: results-panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  .ads-panel.dragging {
+  .results-panel.dragging {
     user-select: none;
   }
 
-  .ads-panel-ad {
+  .results-panel-item {
     width: min(520px, 100%);
     margin: 0 auto;
   }
 }
 
-@keyframes ads-panel-in {
+@keyframes results-panel-in {
   from {
     transform: translateX(100%);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ads-panel {
+  .results-panel {
     animation: none;
   }
 }
@@ -4902,12 +4902,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 
 /* The scene bar under an ad's video: one numbered button per scene, in play order. The
    scene playing is lightly marked; the open one takes the brand colour; a line marks a note. */
-.ad-bar {
+.scene-bar {
   display: flex;
   gap: 4px;
 }
 
-.ad-bar-part {
+.scene-bar-part {
   position: relative;
   flex: 1 1 0;
   min-width: 22px;
@@ -4921,19 +4921,19 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   font-variant-numeric: tabular-nums;
 }
 
-.ad-bar-part:hover,
-.ad-bar-part.playing {
+.scene-bar-part:hover,
+.scene-bar-part.playing {
   background: var(--surface-3);
   color: var(--text);
 }
 
-.ad-bar-part[aria-pressed="true"] {
+.scene-bar-part[aria-pressed="true"] {
   border-bottom-color: var(--accent);
   color: var(--accent);
 }
 
 /* A scene with a note in the message box: a brand-colour line along its bottom. */
-.ad-bar-part.noted::after {
+.scene-bar-part.noted::after {
   content: "";
   position: absolute;
   right: 4px;
@@ -4945,7 +4945,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 }
 
 /* The scene the owner opened under the bar. */
-.ad-scene {
+.panel-scene {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -4953,7 +4953,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 }
 
 /* The opened scene's head: its picture, name and times, words, and mark. */
-.ad-scene-row {
+.panel-scene-row {
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr) auto;
   grid-template-areas:
@@ -4967,8 +4967,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--surface);
 }
 
-.ad-scene-row img,
-.ad-scene-row > i {
+.panel-scene-row img,
+.panel-scene-row > i {
   grid-area: picture;
   display: block;
   width: 30px;
@@ -4979,7 +4979,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   background: var(--surface-3);
 }
 
-.ad-scene-name {
+.panel-scene-name {
   grid-area: name;
   align-self: end;
   color: var(--text);
@@ -4987,7 +4987,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   font-size: var(--font-size-12);
 }
 
-.ad-scene-name small {
+.panel-scene-name small {
   margin-left: 4px;
   color: var(--text-3);
   font-weight: 500;
@@ -4995,7 +4995,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   font-variant-numeric: tabular-nums;
 }
 
-.ad-scene-says {
+.panel-scene-says {
   grid-area: says;
   align-self: start;
   min-width: 0;
@@ -5006,7 +5006,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   text-overflow: ellipsis;
 }
 
-.ad-scene-mark {
+.panel-scene-mark {
   grid-area: mark;
   padding: 3px 6px;
   color: var(--text-3);
@@ -5021,12 +5021,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   animation: none;
 }
 
-.ad-scene .scene-card.in-row {
+.panel-scene .scene-card.in-row {
   padding: 0;
 }
 
 /* A scene of an ad still being made shows its clip, kept small in the panel. */
-.ad-scene .scene-card:not(.in-row) .scene-media-block {
+.panel-scene .scene-card:not(.in-row) .scene-media-block {
   align-self: center;
   width: min(160px, 100%);
 }

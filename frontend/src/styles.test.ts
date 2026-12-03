@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "postcss";
 import { expect, test } from "vitest";
+import { readsLikeAnAdvert } from "./advertNames";
 
 const fontSizes = new Map(
   [12, 13, 14, 15, 17, 20, 32, 52].map((size) => [`--font-size-${size}`, `${size}px`]),
@@ -29,7 +30,7 @@ const circles = new Set([
   ".working-ring", // activity ring
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
-  ".ads-panel-tab-noted", // an ad with notes
+  ".results-panel-tab-noted", // an ad with notes
   ".mark-fix-play", // the video play button
   ".mark-fix-dot", // a marked moment on the timeline
   ".scene-status-ring", // clip progress
@@ -63,9 +64,9 @@ const brandMarks = new Set([
   ".prose a:hover",
   ".hero-accent",
   ".plan-card-summary-check", // the tick on a folded Ideas card
-  '.ad-bar-part[aria-pressed="true"]', // the open scene
-  ".ad-bar-part.noted::after", // a scene's note mark
-  ".ads-panel-tab-noted", // an ad's note mark
+  '.scene-bar-part[aria-pressed="true"]', // the open scene
+  ".scene-bar-part.noted::after", // a scene's note mark
+  ".results-panel-tab-noted", // an ad's note mark
   ".mark-fix-chip", // the moment being marked
   ".mark-fix-row-time", // the moment of a saved fix
   ".mark-fix-dot", // a saved fix on the timeline
@@ -321,7 +322,7 @@ test("checks every Ember value, including literals and shadows", () => {
   const rejected = [
     [".plan-card-go", "background: var(--accent-ground)"],
     [".text-button.primary", "background: var(--accent-pill)"],
-    [".ads-panel-download", "background: #ff5f3a"],
+    [".results-panel-download", "background: #ff5f3a"],
     [".page-panel-send", "background: rgb(255 122 69 / 90%)"],
     [".composer:focus-within", "outline: 2px solid var(--accent-tint-edge)"],
     [".card", "box-shadow: var(--shadow-box)"],
@@ -341,4 +342,13 @@ test("checks every Ember value, including literals and shadows", () => {
   expect(
     violations(rejected.map(([selector, rule]) => `${selector} { ${rule} }`).join("\n")),
   ).toEqual(rejected.map(([selector, rule]) => `${selector} { ${rule} }`));
+});
+
+test("no class is named like an advert, so ad blockers leave the app's pieces showing", () => {
+  const named = new Set<string>();
+  parse(readFileSync(resolve("src/styles.css"), "utf8")).walkRules((rule) => {
+    for (const [, name] of rule.selector.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) named.add(name);
+  });
+  expect(named.size).toBeGreaterThan(100);
+  expect([...named].filter(readsLikeAnAdvert)).toEqual([]);
 });

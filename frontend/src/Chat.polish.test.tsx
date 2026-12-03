@@ -1069,7 +1069,7 @@ test("an open chat refreshes remapped and retired clips while old ad cuts keep t
     );
     const ad = await screen.findByRole("region", { name: "Your ads" });
     const part = (name: string) => within(ad).getByRole("button", { name });
-    const opened = () => ad.querySelector(".ad-scene") as HTMLElement | null;
+    const opened = () => ad.querySelector(".panel-scene") as HTMLElement | null;
     fireEvent.click(part("Scene 2, 0:03 to 0:06"));
     expect(within(opened()!).getByRole("article", { name: "Scene 2" })).toBeTruthy();
     replanned = true;

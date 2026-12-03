@@ -503,7 +503,7 @@ function VersionThumb({
   return (
     <button
       type="button"
-      className={`scene-thumb${version.in_ad ? " in-ad" : ""}${old ? " old" : ""}`}
+      className={`scene-thumb${version.in_ad ? " in-final" : ""}${old ? " old" : ""}`}
       aria-pressed={previewing}
       aria-label={`${label}, ${state}`}
       title={`${version.label}: ${state}`}

@@ -22,12 +22,12 @@ export function AdReady({
   const length = adLength(attachment.scene_times);
   const said = earlier ? "Earlier version" : "Watch";
   return (
-    <button type="button" className="ad-ready" onClick={onOpen}>
+    <button type="button" className="finished-card" onClick={onOpen}>
       {picture ? (
-        <img className="ad-ready-picture" src={picture} alt="" loading="lazy" />
+        <img className="finished-card-picture" src={picture} alt="" loading="lazy" />
       ) : (
         <video
-          className="ad-ready-picture"
+          className="finished-card-picture"
           src={`${attachment.url}#t=0.1`}
           muted
           playsInline
@@ -36,7 +36,7 @@ export function AdReady({
           aria-hidden="true"
         />
       )}
-      <span className="ad-ready-text">
+      <span className="finished-card-text">
         <strong>
           {label}
           {title && ` · ${title}`}
