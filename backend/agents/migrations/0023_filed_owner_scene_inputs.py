@@ -4,8 +4,8 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("agents", "0022_page_video_watch"),
-        ("jobs", "0133_merge_20261202_2310"),
+        ("agents", "0023_hide_old_pictures"),
+        ("jobs", "0133_end_scene_picture"),
     ]
 
     operations = [
