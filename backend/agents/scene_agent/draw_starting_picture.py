@@ -18,9 +18,9 @@ from agents.scene_forms import (
     picture_prompt,
     silent_picture_prompt,
 )
-from chat import messages
+from chat import messages, picture_progress
 from chat.models import Attachment, Message
-from gateway.gateway import edit_picture
+from gateway.gateway import EDIT_SIZE, edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
@@ -268,6 +268,8 @@ def make_picture(
                 )
                 prompt = logo.add_to(prompt, keys)
                 logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
+                if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
+                    picture_progress.start(call, EDIT_SIZE, step=call.agent_fix.step)
                 key = edit_picture(
                     job=scene.job,
                     purpose="draw_scene_picture",
@@ -390,7 +392,7 @@ def keep_picture(
             starting_pictures=F("starting_pictures") + 1
         )
         if not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists():
-            messages.add(
+            posted = messages.add(
                 call.session,
                 role=Message.Role.AGENT,
                 ad=scene.job.number,
@@ -403,6 +405,7 @@ def keep_picture(
                     )
                 ],
             )
+            picture_progress.land(call, posted)
     return made
 
 

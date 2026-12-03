@@ -40,6 +40,11 @@ MAX_DISPLAY_LENGTH = 120
 _producer_copy: ContextVar[UUID | None] = ContextVar("step_line_producer_copy", default=None)
 
 
+def producer_claim() -> UUID | None:
+    """The active worker's claim, even when the Session instance predates that claim."""
+    return _producer_copy.get()
+
+
 @contextmanager
 def for_producer(copy: UUID) -> Iterator[None]:
     """Give the Producer's Step lines the same lifetime as its claim on the session."""

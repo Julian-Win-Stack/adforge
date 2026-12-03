@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field
 
-from chat import messages
+from chat import messages, picture_progress
 from chat.models import Attachment, Message, Session
 from jobs import (
     notices,
@@ -115,6 +115,7 @@ class MakePicture(Tool):
                 chat_ancestry=ancestry,
                 label=self.label.strip(),
                 paid_under=call.pk,
+                on_drawing=lambda size: picture_progress.start(call, size),
             )
         except PictureNotMade as not_made:
             post_notice_or_record(
@@ -134,7 +135,7 @@ class MakePicture(Tool):
             if standalone:
                 _notice_picture_failed(call)
             raise
-        number = _show_made_picture(call.session, made.file)
+        number = _show_made_picture(call, made.file)
         shown = f"Posted chat picture {number}: {self.label.strip()}"
         item = made.item
         if item is None:
@@ -187,10 +188,10 @@ def _notice_picture_failed(call: ToolCall) -> None:
         notices.record(call.session, notices.OWNER_PICTURE_FAILED, text, Message.Level.PROBLEM)
 
 
-def _show_made_picture(session: Session, file: str) -> int:
+def _show_made_picture(call: ToolCall, file: str) -> int:
     """Post a paid picture once, including when a worker stopped before it saved the result."""
     with transaction.atomic():
-        locked = Session.objects.select_for_update().get(pk=session.pk)
+        locked = Session.objects.select_for_update().get(pk=call.session_id)
         pictures = messages.chat_pictures(locked)
         for number, picture in pictures.items():
             if picture.file == file and picture.message.role == Message.Role.AGENT:
@@ -200,6 +201,7 @@ def _show_made_picture(session: Session, file: str) -> int:
             role=Message.Role.AGENT,
             carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, file)],
         )
+        picture_progress.land(call, posted)
         return next(
             number
             for number, picture in messages.chat_pictures(locked).items()

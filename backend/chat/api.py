@@ -30,7 +30,7 @@ from jobs.models import PlanCard, ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
-from . import messages, session_copy, waiting_messages
+from . import messages, picture_progress, session_copy, waiting_messages
 from . import sent as sent_lists
 from .models import Attachment, Folder, Message, Passage, Session
 
@@ -720,6 +720,8 @@ def _check_file_ads(ads: list[int], scenes: list[int], name: str) -> None:
 class PollSerializer(serializers.Serializer[None]):
     after = serializers.IntegerField(min_value=0, default=0)
     changed_after = serializers.IntegerField(min_value=0, required=False)
+    picture_progress = serializers.BooleanField(default=False)
+    picture_keys = serializers.CharField(default="", allow_blank=True)
 
 
 @api_view(["GET", "POST"])
@@ -786,6 +788,18 @@ def session_messages(request: Request, session_id: str) -> Response:
         parts = request.headers.get(STEP_LINE_FORMAT_HEADER) == "parts"
         poll_headers[STEP_LINE_HEADER] = json.dumps(
             {"place": line.place, "action": line.action} if parts else line.legacy
+        )
+    if poll.validated_data["picture_progress"]:
+        sequences = {message["seq"] for message in shown}
+        picture_keys = {
+            int(key)
+            for key in poll.validated_data["picture_keys"].split(",")
+            if key.isascii() and key.isdecimal() and len(key) <= 19
+        }
+        poll_headers[picture_progress.HEADER] = json.dumps(
+            picture_progress.for_poll(
+                found, sequences, after=poll.validated_data["after"], picture_keys=picture_keys
+            )
         )
     return Response(shown, headers=poll_headers)
 
