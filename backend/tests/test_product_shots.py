@@ -21,6 +21,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Turn
 from jobs import assembly, work
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
+from jobs.music_mix import MusicMix
 from jobs.pace import END_CARD_SECONDS
 
 from .conftest import (
@@ -491,10 +492,10 @@ def test_a_filmed_product_shots_ad_is_put_together_with_its_overlays_and_the_mus
     fit_the_music = assembly.music_filters
 
     def music_filters(
-        music_seconds: float, ad_seconds: float, speech: list[tuple[float, float]]
+        music_seconds: float, ad_seconds: float, speech: list[tuple[float, float]], mix: MusicMix
     ) -> str:
         spoken.append(list(speech))
-        return fit_the_music(music_seconds, ad_seconds, speech)
+        return fit_the_music(music_seconds, ad_seconds, speech, mix)
 
     monkeypatch.setattr(assembly, "music_filters", music_filters)
     producer.told("Put it together", ("assemble_ad", {}), "Here's your ad!")

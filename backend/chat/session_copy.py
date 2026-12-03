@@ -122,6 +122,8 @@ IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
 # Every other JSON field of these tables, read and found to keep no row ids: file-store keys,
 # library numbers, scene numbers, words and model answers.
 NO_IDS_IN_JSON: set[tuple[Model, str]] = {
+    (Job, "music_mix"),
+    (ProducedItem, "music_mix"),
     (PlannerQuestion, "items"),
     (ToolCall, "arguments"),
     (ToolCall, "pictures"),

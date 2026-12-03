@@ -277,6 +277,11 @@ class Job(models.Model):
     music_mood = models.TextField(
         blank=True, help_text="The mood of the ad's instrumental music, from its plan."
     )
+    music_mix = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Chosen music levels (jobs.music_mix.MusicMix). Blank uses the starting levels.",
+    )
     end_card_line = models.TextField(
         blank=True,
         help_text="The end card's line in the page's own words, from the plan (spec #401).",
@@ -1545,6 +1550,12 @@ class ProducedItem(models.Model):
         blank=True,
         help_text="For a finished ad, the words drawn along its bottom as they were spoken, "
         'a few at a time, and when each shows, in seconds: [{"text", "start", "end"}, ...].',
+    )
+    music_mix = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="For a finished ad, the music levels used in this version. Blank uses the "
+        "starting levels.",
     )
     end_card = models.JSONField(
         null=True,
