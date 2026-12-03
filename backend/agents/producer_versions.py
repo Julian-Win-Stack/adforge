@@ -54,6 +54,7 @@ from jobs.work import (
 from .ad_approvals import VERSION_RESTORED
 from .loop import Failed, Refused
 from .models import ToolCall
+from .one_agent_filming import KEPT_PREVIOUS_CLIP
 from .producer_common import AdTool, _a_planned_scene, _listed, _photos_in_use, _scenes, _the_ad
 
 _KEPT_CARD_CLIP = "kept-card-clip:v1 "
@@ -701,8 +702,11 @@ def _show(session: Session, ad: ProducedItem, made_for: str = "") -> None:
     """Show a finished ad when it differs from the last one shown for this job."""
     if _last_shown_file(session, ad.job) != ad.file:
         _post_ad(session, ad, made_for)
+    elif session.one_agent:
+        _report_give_ups(ad.job)
 
 
+@transaction.atomic
 def _post_ad(session: Session, ad: ProducedItem, made_for: str) -> None:
     messages.add(
         session,
@@ -711,6 +715,35 @@ def _post_ad(session: Session, ad: ProducedItem, made_for: str) -> None:
         text=f"Ad version {ad.version}, with {made_for}." if made_for else "",
         carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
     )
+    if session.one_agent:
+        _report_give_ups(ad.job)
+
+
+def _report_give_ups(job: Job) -> None:
+    """Tell the owner about abandoned scenes when their ad is shown or rejoined."""
+    kind = notices.SCENE_REPLACED_AFTER_GIVE_UP
+    said = {
+        warning["text"]: warning["at"]
+        for warning in job.ad_warnings
+        if warning.get("kind") == kind.name
+    }
+    calls = (
+        job.tool_calls.filter(
+            tool="give_up", agent="producer", answer="made", finished_at__isnull=False
+        )
+        .exclude(result__startswith=KEPT_PREVIOUS_CLIP)
+        .order_by("finished_at", "pk")
+    )
+    for call in calls:
+        number = call.arguments["scene"]
+        reason = call.arguments["reason"].strip().rstrip(".")
+        alternative = call.arguments["alternative"].strip().rstrip(".")
+        text = f"Scene {number} couldn't be made. {reason}.\n{alternative}."
+        assert call.finished_at is not None
+        if said.get(text, "") >= call.finished_at.isoformat():
+            continue
+        notices.post_notice(job, kind, text, Message.Level.INFO, scene=number)
+        said[text] = job.ad_warnings[-1]["at"]
 
 
 def _current_clip_in_use(scene: Scene) -> ProducedItem | None:
