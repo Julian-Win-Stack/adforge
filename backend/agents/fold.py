@@ -17,6 +17,7 @@ from django.conf import settings
 from chat.models import Session
 from gateway import catalog
 from gateway.models import ModelCall
+from jobs.models import SceneStep
 
 from . import picture_budget, producer_history
 from .models import SystemNote, ToolCall
@@ -38,7 +39,11 @@ def fold_point(purpose: str) -> int:
 
 
 def fold_if_past(
-    session: Session, agent: str, purpose: str, *, background: Sequence[SystemNote] = ()
+    session: Session,
+    agent: str,
+    purpose: str,
+    *,
+    background: Sequence[SystemNote | SceneStep] = (),
 ) -> list[ToolCall]:
     """Save the fold decision on the rows after a turn passes the fold point."""
     last = (
@@ -57,8 +62,13 @@ def fold_if_past(
     share: float = settings.FOLD_SHARE_OF_CALLS
     visual_answers = [each for each in last.handoff.get("conversation", ()) if each.get("pictures")]
     visible_calls = {each["call_id"] for each in visual_answers if each["kind"] == "tool_use"}
-    visible_notes = {each["system_note_id"] for each in visual_answers if "system_note_id" in each}
-    if hidden := _hide_old_pictures(finished, background, share, visible_calls, visible_notes):
+    visible_background = {
+        (key, each[key])
+        for each in visual_answers
+        for key in ("system_note_id", "scene_step_id")
+        if key in each
+    }
+    if hidden := _hide_old_pictures(finished, background, share, visible_calls, visible_background):
         logger.info(
             "Session %s: the %s's last turn took %s input tokens, past its fold point of %s, so "
             "pictures from its %s oldest visual answers were hidden",
@@ -108,13 +118,13 @@ def fold_if_past(
 
 def _hide_old_pictures(
     calls: Sequence[ToolCall],
-    background: Sequence[SystemNote],
+    background: Sequence[SystemNote | SceneStep],
     share: float,
     visible_calls: set[str],
-    visible_notes: set[int],
+    visible_background: set[tuple[str, int]],
 ) -> int:
     protected = {call.pk for call in picture_budget.newest_picture_answers(calls).values()}
-    old: list[tuple[datetime, ToolCall | SystemNote]] = [
+    old: list[tuple[datetime, ToolCall | SystemNote | SceneStep]] = [
         (call.created_at, call)
         for call in calls
         if call.call_id in visible_calls
@@ -123,14 +133,26 @@ def _hide_old_pictures(
         and call.pk not in protected
     ]
     evidence = sorted(
-        (note for note in background if note.pictures and not note.pictures_hidden),
+        (
+            note
+            for note in background
+            if isinstance(note, SystemNote) and note.pictures and not note.pictures_hidden
+        ),
         key=lambda note: (note.read_at is None, note.read_at or note.created_at, note.pk),
     )
-    # Keep the latest background result with pictures, and everything arriving on this turn.
+    # Keep the latest system note with pictures, plus results arriving on this turn.
     old.extend(
         (note.read_at, note)
         for note in evidence[:-1]
-        if note.read_at is not None and note.pk in visible_notes
+        if note.read_at is not None and ("system_note_id", note.pk) in visible_background
+    )
+    old.extend(
+        (step.producer_read_at, step)
+        for step in background
+        if isinstance(step, SceneStep)
+        and step.producer_read_at is not None
+        and not step.pictures_hidden
+        and ("scene_step_id", step.pk) in visible_background
     )
     hiding = sorted(old, key=lambda each: each[0])[: math.ceil(len(old) * share)]
     for _, each in hiding:

@@ -87,8 +87,10 @@ def fit(
     )
     if recovered is not None:
         # Keep a requested scene page together when older pictures compete with it.
-        others = 0 if _is_step_recovery(recovered) else sum(
-            each is not None for each in (library, look, evidence)
+        others = (
+            0
+            if _is_step_recovery(recovered)
+            else sum(each is not None for each in (library, look, evidence))
         )
         count = min(len(recovered.pictures), max(0, room - others))
         reserved[recovered.call_id] = count

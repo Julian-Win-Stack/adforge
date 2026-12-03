@@ -433,7 +433,9 @@ def _work(
             with transaction.atomic():
                 # Save the fold with the turn, while fresh background answers are still unread.
                 if agent.folds:
-                    fold.fold_if_past(session, agent.name, agent.purpose, background=notes)
+                    fold.fold_if_past(
+                        session, agent.name, agent.purpose, background=[*steps, *notes]
+                    )
                 # Only mark the steps and notes given on this turn.
                 _read(steps, notes)
                 if before_reply is not None and (not turn.calls or stopped):
@@ -1322,9 +1324,13 @@ def _as_given(
         result = happened.result
         if happened.kind == SceneStep.Kind.SCENE_AGENT:
             result = result.replace(_OLD_SCENE_RECOVERY_INSTRUCTION, "")
+        text = prefix + producer_history.step_answer(result)
+        if happened.pictures_hidden:
+            hint = picture_budget.step_recovery_hint(happened.pk)
+            text += f"\nIts pictures are no longer shown. {hint}"
         return StepFinished(
-            text=prefix + producer_history.step_answer(result),
-            pictures=[Shown(**picture) for picture in happened.pictures],
+            text=text,
+            pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             scene_step_id=happened.pk if happened.pictures else None,
         )
     if isinstance(happened, SystemNote):
