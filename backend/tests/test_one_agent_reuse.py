@@ -350,7 +350,7 @@ def test_named_cast_can_reuse_its_own_frames_and_clips_but_not_another_cast(
         assert film_request["end_picture"] == end.file
         prompt = film_request["prompt"]
         assert all(part in prompt for part in (REFERENCE_END, line, "host", "warm contralto"))
-        assert prompt.count(look) == 1
+        assert look not in prompt
 
     reuse_turn = len(handoffs("produce"))
     producer.told(

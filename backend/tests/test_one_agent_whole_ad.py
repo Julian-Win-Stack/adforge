@@ -217,7 +217,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     producer.steps.run_held()
     assert len(handoffs("check_clip_product")) == 3
     requests = handoffs("make_broll_clip")
-    assert len(requests) == 3 and all(look in request["prompt"] for request in requests)
+    assert len(requests) == 3 and all(look not in request["prompt"] for request in requests)
     second_clip = job.scenes.get(number=2).produced.get(kind=ProducedItem.Kind.CLIP)
     assert cast[0]["voice"] in (first_clip.sent or {})["voice_words"]
     assert cast[1]["voice"] in (second_clip.sent or {})["voice_words"]

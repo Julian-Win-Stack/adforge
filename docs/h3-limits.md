@@ -246,6 +246,12 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 - **Proof:** Julian's graded hidden-part fails: 3 of 14 were parts cut off by the frame, 10 were covered or turned-away parts revealed later (#706). The before-filming move check above also shows that H3 invents motion despite both pictures keeping a part hidden. Hands (#716, Nov 18, picture-only tests on the same saved plans for 17 products): with the size split and no hand covers, Julian passed 63 of 65 starting pictures on hands, including the 5 scenes whose old pictures led to failed clips; hand covers in fix steps fell from 33 to 4. The 2 fails were bulky products balanced on a flat palm; with the wrapped-fingers grip added, he passed all ([side tests](test-rounds/side-tests.md#starting-picture-hands)).
 - **Status:** Playbook advice plus the picture check for unseen product parts.
 
+## 22. It treats editing instructions as part of the shot
+
+- **What H3 does:** H3 can render lettering, introduce cuts or change locations based on words anywhere in a clip request, including an ad-wide style sentence.
+- **How we get around it:** Film requests describe the individual shot. The app sends the saved ad look only to drawn picture requests and shows it in the words-page answer. The Producer writes on-screen text on the words page. Code overlays it at the join.
+- **Status:** In code (#1139).
+
 ## How to fix a failed clip (Julian, R11)
 
 - The Producer reads the check's findings and can try a simpler action or a different picture. A changed scene still serves the same purpose (`agents/one_agent_filming.py:finished`).

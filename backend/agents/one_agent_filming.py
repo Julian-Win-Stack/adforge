@@ -37,7 +37,6 @@ from jobs.models import (
 from jobs.picture_rules import SIDE_RULE
 from jobs.recolour import recolour
 from jobs.scene_details import ScenePiece
-from jobs.scene_look import with_ad_look
 
 from . import (
     execution_boundary,
@@ -109,6 +108,28 @@ def _claim_unbilled_film_retry(call: ToolCall) -> bool:
     )
 
 
+def _prepare_unbilled_film_retry(call: ToolCall, row: AgentFixTry, look: str) -> None:
+    """Claim the retry and remove the ad look appended by an earlier worker."""
+    with transaction.atomic():
+        if not _claim_unbilled_film_retry(call):
+            raise Refused(
+                "The video request was interrupted before its receipt was saved. "
+                "It may have been billed. Repeat the request only if the owner asks for a new clip."
+            )
+        if not look:
+            return
+        # The plan cannot change while its film step is running.
+        shot_prompt = row.video_prompt.removesuffix(f"\n\n{look}")
+        if shot_prompt == row.video_prompt:
+            return
+        assert row.sent is not None and row.step is not None
+        row.video_prompt = shot_prompt
+        row.sent = row.sent | {"prompt": shot_prompt}
+        row.save(update_fields=["video_prompt", "sent"])
+        row.step.motion_prompt = shot_prompt
+        row.step.save(update_fields=["motion_prompt"])
+
+
 class FilmScene(AdTool):
     __doc__ = (
         "Film from the scene's starting picture or example library pictures in the background. "
@@ -120,7 +141,10 @@ class FilmScene(AdTool):
 
     name = "film"
     scene: int
-    description: str = Field(description="The visible action and camera in your own words.")
+    description: str = Field(
+        description="Describe only what the camera sees in this shot. Put on-screen words on "
+        "the words page, never in this description."
+    )
     sounds: str = Field(description="The quiet sounds in the scene, apart from any speech.")
     picture: int | None = Field(
         default=None,
@@ -416,7 +440,6 @@ def film(step: SceneStep) -> ProducedItem:
             has_end=last is not None,
             has_start=first is not None,
         )
-        prompt = with_ad_look(scene.job, prompt)
         colour = cut_and_send.planned_colour(scene)
         examples = tool.example_items(scene)
         if examples:
@@ -463,13 +486,8 @@ def film(step: SceneStep) -> ProducedItem:
     elif row.clip_id is None and not submitted_films().filter(tool_call_id=call.pk).exists():
         assert row.step is not None
         collected = work.collected_clip_file(row.step)
-        if (not collected or not file_store.exists(collected)) and not _claim_unbilled_film_retry(
-            call
-        ):
-            raise Refused(
-                "The video request was interrupted before its receipt was saved. "
-                "It may have been billed. Repeat the request only if the owner asks for a new clip."
-            )
+        if not collected or not file_store.exists(collected):
+            _prepare_unbilled_film_retry(call, row, step.scene.job.look)
     render_try(fixing, row, transcribe=bool(step.line), background_step=step, clip_limit=CLIP_TRIES)
     assert row.clip is not None
     return row.clip
