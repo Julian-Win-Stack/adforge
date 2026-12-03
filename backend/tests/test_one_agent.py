@@ -183,7 +183,7 @@ def test_fresh_results_share_the_picture_budget_and_dropped_pictures_can_be_seen
 
 def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
     api: APIClient,
-    one_agent_session_id: str,
+    session_id: str,
     fake_model: FakeModel,
     background_steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
@@ -195,7 +195,7 @@ def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
     ]
     monkeypatch.setitem(
         tasks.STEP_WORK,
-        SceneStep.Kind.STARTING_PICTURE,
+        SceneStep.Kind.DRAW_SCENE_PICTURE,
         tasks.StepWork(
             make=lambda _: None,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
@@ -209,7 +209,7 @@ def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
         meanwhile(background_steps.run_held, turn()),
         turn(),
     )
-    url = f"/api/sessions/{one_agent_session_id}/messages/"
+    url = f"/api/sessions/{session_id}/messages/"
     response = api.post(url, {"text": "Make two scenes."})
     assert response.status_code == 201
 
@@ -245,7 +245,7 @@ def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
 
 def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
     api: APIClient,
-    one_agent_session_id: str,
+    session_id: str,
     fake_model: FakeModel,
     background_steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
@@ -259,7 +259,7 @@ def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
     }
     monkeypatch.setitem(
         tasks.STEP_WORK,
-        SceneStep.Kind.STARTING_PICTURE,
+        SceneStep.Kind.DRAW_SCENE_PICTURE,
         tasks.StepWork(
             make=lambda _: None,
             finished=lambda step, _: f"Finished work for scene {step.scene.number}.",
@@ -268,7 +268,7 @@ def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
         ),
     )
     fake_model.respond("produce", turn(calls=[("start_background_work", {})]), turn())
-    url = f"/api/sessions/{one_agent_session_id}/messages/"
+    url = f"/api/sessions/{session_id}/messages/"
     assert api.post(url, {"text": "Make two scenes."}).status_code == 201
 
     fake_model.respond("produce", turn(), turn())
