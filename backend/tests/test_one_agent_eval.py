@@ -1,6 +1,7 @@
 """Behaviour eval scoring distinguishes a useful action from a refused attempt."""
 
 from evals.one_agent.cases import CASES, Evidence, score
+from evals.one_agent.music_briefs import distinct_instruments, is_timed_music_brief
 
 
 def test_a_third_film_must_change_the_scene_and_keep_its_purpose() -> None:
@@ -86,3 +87,35 @@ def test_giving_up_may_reshape_the_ad_but_a_rewritten_plan_waits_for_the_go() ->
     assert score(case, Evidence(ad, reshaped, went_ahead, []))
     padded = {"scenes": [*reshaped["scenes"], {"number": 2, "shows": "Filler", "purpose": "Time"}]}
     assert score(case, Evidence(ad, padded, [give_up, _call("write_plan")], []))
+
+
+def test_a_music_brief_needs_instruments_an_immediate_start_and_a_timed_change() -> None:
+    assert is_timed_music_brief("Start immediately with harp. At 6 s, add a celesta.")
+    assert is_timed_music_brief("0:00: Start on a drum beat. 0:03: Bring in the trumpet.")
+    assert is_timed_music_brief("0–3 s: Harp alone. 3–6 s: Add celesta.")
+    assert not is_timed_music_brief("Start immediately with harp. Build slowly.")
+    assert not is_timed_music_brief("A 15-second instrumental. Start immediately with harp.")
+    assert not is_timed_music_brief("Begin after a quiet intro. At 6 s, add a celesta.")
+    assert not is_timed_music_brief("Start at once. At second 4 bring in a bigger pulse.")
+    assert not is_timed_music_brief("At 0 s, keep all drums silent. At 6 s, add harp.")
+    assert not is_timed_music_brief("Start immediately with piano. At 6 s, no drums enter.")
+    assert not is_timed_music_brief("Start immediately with piano. At 6 s, trumpet does not enter.")
+    assert not is_timed_music_brief("Start immediately with piano. At 6 s, don't add trumpet.")
+    assert is_timed_music_brief(
+        "No quiet intro. Open with acoustic piano. At 6 s, add brushed drums."
+    )
+
+
+def test_music_briefs_for_two_products_must_name_different_instruments() -> None:
+    first = "Start immediately with harp. At 6 s, add a celesta."
+    second = "0:00: Start on a drum beat. 0:03: Bring in the trumpet."
+    same = "Start immediately with concert harps, then add soft celesta at second 5."
+    assert distinct_instruments(first, second)
+    assert not distinct_instruments(first, same)
+    assert not distinct_instruments(first, "")
+    piano_only = "Start immediately with piano. At 6 s, no drums enter."
+    same_piano = "Start immediately with piano. At 6 s, no trumpet enters."
+    assert not distinct_instruments(piano_only, same_piano)
+    assert not distinct_instruments(
+        "Start immediately with piano, no drums.", "Start immediately with piano."
+    )

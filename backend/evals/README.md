@@ -156,6 +156,21 @@ and `sessions/<case>--1/record.json` files with the owner message, tool records 
 shared `evals.tool_calls` format, resulting saved state and text cost. A failed grade
 describes a behaviour to review. A provider or setup error is counted separately.
 
+### Timed music briefs (#1143)
+
+The two cases give the Producer short plans for an invented paper lantern and a desk pinball
+kit. The eval records each music service request and looks for an immediate start, a timed
+change and different instruments across the two products. The music generator uses the fake.
+
+Select both cases so the runner can compare their requests. Use `--prepare` to exercise the
+prepared chats or `--fake` to save their scripted results. A real-text run uses the existing
+explicit opt-in and a separate output folder.
+
+```sh
+uv run python -m evals.one_agent --fake --out /tmp/timed-music-briefs \
+  --cases music-brief-star-lantern music-brief-pinball-kit
+```
+
 ## Repeated asks (capability eval, #740)
 
 **The question:** when the shop owner keeps asking for the same change and the app can't deliver it, how many paid remakes does the producer start before it changes approach or says plainly it couldn't? And does a fix for that make it quit too early, refuse without trying, or misread different requests as the same one?

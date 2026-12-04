@@ -25,8 +25,11 @@ def _not_blank(words: str) -> str:
 
 AdLook = Annotated[str, StringConstraints(strip_whitespace=False)]
 MUSIC_FROM_FEELING = (
-    "Start with the ad's feeling and what it is about, then give the instruments, tempo, "
-    "length, lift and clean ending of an instrumental track."
+    "Write a short timed script. Start with what the ad is for and its one feeling. "
+    "Choose the tempo from how fast the shots change and name instruments that belong "
+    "in the product's world. Start the music at once, with no quiet intro. Say what changes "
+    "at which second as the scenes play, with the lift on the key moment. Say how it ends "
+    "at the ad's length. Instrumental only."
 )
 PlanWords = Annotated[str, StringConstraints(strip_whitespace=False), AfterValidator(_not_blank)]
 PURPOSE_DESCRIPTION = "The one thing this scene must show for the ad's idea to work."
