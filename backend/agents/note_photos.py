@@ -16,7 +16,7 @@ from jobs.library import LibraryEntry, OwnerPhoto, library_of, watch_of
 from jobs.models import Job, Scene, SceneAgentRun, SceneStep
 from jobs.notices import post_notice
 
-from .loop import paused
+from .loop import on_hold, paused
 from .models import SystemNote, ToolCall
 
 # How many times code holds the producer's turn open for the same attachments before it
@@ -28,9 +28,10 @@ def hold_the_turn(session: Session) -> bool:
     """Hold the turn while a scene-note attachment still needs to reach its scene.
 
     After MOST_REMINDERS, end the turn and tell the owner which files weren't used.
-    Pausing bypasses the check because adding files to the library costs money.
+    Pausing, and the hold it puts on the work, bypass the check because adding files to the
+    library costs money.
     """
-    if paused(session):
+    if paused(session) or on_hold(session):
         return False
     waiting = _waiting(session)
     if not waiting:

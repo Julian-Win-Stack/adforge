@@ -105,6 +105,13 @@ class Session(models.Model):
         "every scene tool answers paused and starts nothing; the shop owner's next message "
         "clears it. Blank when not paused.",
     )
+    on_hold_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the shop owner last pressed Pause, while the work is on hold (spec "
+        "#1183): set by every Pause, cleared only by the producer's resume call. The owner "
+        "writing ends the pause but not the hold. Blank when not on hold.",
+    )
     cut_stamp = models.PositiveIntegerField(
         default=0,
         help_text="Goes up each time the shop owner cuts the producer's turn, as Pause does. "

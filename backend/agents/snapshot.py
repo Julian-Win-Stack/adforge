@@ -30,6 +30,12 @@ AD_AS_IT_STANDS = (
     "full, and read_earlier_call the whole answer of a folded call."
 )
 
+# Said while the work is on hold since the shop owner's Pause (spec #1183).
+ON_HOLD_STATE = (
+    "The work is on hold since the shop owner's Pause: every tool that starts work is refused "
+    "until resume succeeds with the owner's words that mean carry on."
+)
+
 
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     """Today's date, the shared page and Product card, the work kept for each ad, and in a
@@ -62,6 +68,9 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         notes.append(f"Ad {job.number}\n{note}" if multi else note)
     sections = (
         AD_AS_IT_STANDS,
+        ON_HOLD_STATE
+        if Session.objects.filter(pk=session.pk, on_hold_since__isnull=False).exists()
+        else "",
         *shared,
         *(notes or [f"Today: {date}."]),
         dropped_ads.dropped_line(session),

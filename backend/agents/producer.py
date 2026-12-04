@@ -224,6 +224,7 @@ from .producer_versions import _show as _show
 from .producer_versions import assemble_the_ad as assemble_the_ad
 from .producer_versions import assembled_again as assembled_again
 from .producer_words import WriteWordsPage
+from .resume_tool import Resume
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .see import OneAgentSee
 
@@ -323,6 +324,7 @@ PRODUCER = Agent(
         DropAd,
         BringBackAd,
         ReadTips,
+        Resume,
     ],
     reads_system_notes=True,
     keeps_read_mark=True,

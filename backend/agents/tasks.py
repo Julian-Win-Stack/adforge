@@ -310,10 +310,15 @@ def _more_to_read(session: Session, end: loop.WorkEnd) -> bool:
         call_id__startswith=AUTOMATIC_PAGE_CALL, finished_at__isnull=True
     ).exists():
         return True
-    if _a_result_wakes_it(session):
+    # On hold, only the shop owner wakes it: a step's result and the pause's note wait for
+    # their next word, and no Nudge is given (spec #1183).
+    held = session.on_hold_since is not None
+    if not held and _a_result_wakes_it(session):
         return True
     # The note of a pause pressed, or a version swapped in from a card, while it worked.
-    if loop.unread_pause_notes(session).exists() or loop.unread_swap_notes(session).exists():
+    if (not held and loop.unread_pause_notes(session).exists()) or loop.unread_swap_notes(
+        session
+    ).exists():
         return True
     if session.system_notes.filter(
         kind__in=[SystemNote.Kind.PLANNER_TIMEOUT, SystemNote.Kind.NOTE_WAITING],
@@ -521,7 +526,7 @@ def _joined_since(job: Job, since: datetime) -> bool:
 
 def _chat_is_waiting(session: Session, since: datetime) -> bool:
     """The shared conditions that can hold work in every ad."""
-    if loop.paused(session) or loop.held_by_the_step_limit(session):
+    if loop.paused(session) or loop.on_hold(session) or loop.held_by_the_step_limit(session):
         return True
     if messages.page_panel_wanted(session) or plan_card.open_card(session) is not None:
         return True
@@ -892,8 +897,7 @@ def _stop_for_the_pause(step: SceneStep, stopped: pause.StoppedByPause) -> None:
         # A dropped ad's step ends without a sound.
         return
     step_signals.say_stopped_by_pause(step, stopped.how_far)
-    if not loop.paused(step.tool_call.session):
-        _told_it_ended(step)
+    _told_it_ended(step)
 
 
 def _asked(traced: tracing.Traced, step: SceneStep, *, prompt: str) -> None:
@@ -925,6 +929,10 @@ def _prompt_given(step: SceneStep) -> str:
     return str(sent["prompt"]) if isinstance(sent, dict) else ""
 
 
+# How the result of a step that finished while the work was on hold begins, for the producer.
+FINISHED_ON_HOLD = "Finished while the work was on hold; not shown to the shop owner."
+
+
 def _finish(
     step: SceneStep,
     work: StepWork,
@@ -943,8 +951,16 @@ def _finish(
         # producer was told then, and its scene may be made again, so it is left failed.
         if not _still_running(step):
             return
-        # A dropped ad's work is saved without a sound: nothing in the chat, no wake.
-        silent = ad.dropped_at is not None
+        # A dropped ad's work is saved without a sound: nothing in the chat, no wake. So is
+        # work that finishes while the shop owner's Pause holds it (spec #1183): its result
+        # waits for the producer's next turn, which the owner starts. Looked at under the
+        # chat's lock, which resume takes to end the hold.
+        held = (
+            Session.objects.select_for_update()
+            .filter(pk=session.pk, on_hold_since__isnull=False)
+            .exists()
+        )
+        silent = ad.dropped_at is not None or held
         shown = None if silent else work.shown(step, made)
         if shown:
             posted = messages.add(
@@ -970,6 +986,8 @@ def _finish(
                 {"label": picture.label, "key": picture.key}
                 for picture in work.pictures(step, made)
             ]
+        if held:
+            step.result = f"{FINISHED_ON_HOLD} {step.result}"
         step.finished_at = timezone.now()
         step.save(update_fields=["status", "result", "pictures", "finished_at"])
         tracing.handed_back(traced, step.result)
@@ -994,8 +1012,9 @@ def _still_running(step: SceneStep) -> bool:
 
 def _told_it_ended(step: SceneStep) -> None:
     """Tell the producer, which started it, that a step failed or stopped: it is woken to read
-    it. Not for a dropped ad's step, which ends without a sound."""
-    if _dropped(step):
+    it. Not for a dropped ad's step, which ends without a sound, nor while the work is on
+    hold: the shop owner's next word starts it, and it reads the step then."""
+    if _dropped(step) or loop.on_hold(step.tool_call.session):
         return
     wake_producer(str(step.tool_call.session_id))
 
@@ -1225,6 +1244,21 @@ def carry_on_after_the_worker_starts() -> None:
         sessions.update(step.tool_call.session_id for step in stopped)
         for session in visible.filter(pk__in=sessions):
             if another_session_is_busy(session):
+                continue
+            # On hold, only an owner message it hasn't answered yet starts it again: one not
+            # read, or one its unfinished calls were made for (spec #1183).
+            if (
+                session.on_hold_since is not None
+                and not session.messages.filter(
+                    role=Message.Role.USER, seq__gt=session.producer_read_up_to
+                ).exists()
+                and not session.tool_calls.filter(
+                    agent=PRODUCER.name, finished_at__isnull=True
+                ).exists()
+            ):
+                Session.objects.filter(pk=session.pk).update(
+                    producer_running=False, producer_seen_at=None, **LET_GO
+                )
                 continue
             # Not seen since the worker stopped, so wake_producer starts it again, and no
             # copy from before holds it.

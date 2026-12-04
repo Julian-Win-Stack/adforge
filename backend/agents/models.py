@@ -155,6 +155,8 @@ class SystemNote(models.Model):
         # The message that ended the pause came with a question still open (round 7, item 4).
         STILL_OPEN = "still_open"
         PLANNER_TIMEOUT = "planner_timeout"
+        # The line given after the owner's first message on hold: it decides (spec #1183).
+        ON_HOLD = "on_hold"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"

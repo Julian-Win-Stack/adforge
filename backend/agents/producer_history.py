@@ -87,6 +87,9 @@ _OLD_SYSTEM_NOTES: dict[str, dict[str, str]] = {
         "Cancelled before a worker took them, so nothing was made or paid for: ": (
             "Cancelled before a worker took them: "
         ),
+        # Before the hold (spec #1183) the note promised the owner's next message ended the
+        # pause; what is on hold now is said by the newer notes and refusals.
+        " Tools that start new work answer paused until they write.": "",
     },
     SystemNote.Kind.NOTE_PHOTO: {
         "hand each scene its note with pass_note.": (
