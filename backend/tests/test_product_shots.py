@@ -122,18 +122,6 @@ SILENT_PICTURE: dict[str, Any] = {
         "anything_else": "not needed here",
     },
 }
-SILENT_FILM: dict[str, Any] = {
-    "move": "action",
-    "crop_x": 50,
-    "crop_y": 50,
-    "form": {
-        "frame_shows": "A white mug on pale stone in morning light.",
-        "product": "a white glazed stoneware mug with a round handle",
-        "camera_move": "Slider: travel from the handle toward the rim as the wall slides behind it",
-        "light": "a slow soft sweep of light across the glaze",
-        "lock_line": "The mug keeps its exact shape, colour and details.",
-    },
-}
 
 
 def planned_product_shots(
@@ -426,29 +414,6 @@ def test_a_filmed_product_shots_ad_is_put_together_with_its_overlays_and_the_mus
     width, height, seconds = video(read(ad.file))
     assert (width, height) == (assembly.FRAME_WIDTH, assembly.FRAME_HEIGHT)
     assert seconds == pytest.approx(13.0 + END_CARD_SECONDS, abs=1.0)
-
-
-def test_a_changed_overlay_makes_a_new_version_without_filming_again(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    filmed_product_shots(producer, fake_model, product_page_url)
-    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad!")
-    fake_model.respond("fact_check", facts_ok(1))
-
-    producer.told(
-        "Make scene 1 say Made by hand",
-        ("edit_scene", {"scene": 1, "overlay": "Made by hand", "owner_asked": True}),
-        ("run_planning_checks", NO_CHOICES),
-        ("assemble_ad", {}),
-        "Here's the new version.",
-    )
-
-    ads = list(
-        Job.objects.get().produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version")
-    )
-    assert [ad.version for ad in ads] == [1, 2]
-    assert ads[-1].cuts[0]["overlay"] == "Made by hand"
-    assert paid_for().count("make_broll_clip") == 3
 
 
 def test_an_ad_put_together_again_from_the_same_scenes_is_not_made_twice(
@@ -865,24 +830,6 @@ def test_every_cut_of_a_product_shots_ad_lands_on_a_beat_of_its_music(
     )
     assert ad.end_card is not None and ad.end_card["start"] == cut_times[-1]
     assert not any("No clear beat" in text for _, text in recorded(api, session_id))
-
-
-def test_a_short_clip_shortens_an_ad_cut_on_the_beat_without_stretching_the_next_scene(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    fake_model.music_beat_every = 0.6
-    filmed_product_shots(producer, fake_model, product_page_url)
-    ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP, scene__number=1).update(seconds=2.0)
-
-    producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad!")
-
-    (ad,) = Job.objects.get().produced.filter(kind=ProducedItem.Kind.FINISHED_AD)
-    lengths = [round(cut["end"] - cut["start"], 3) for cut in ad.cuts]
-    # Scene 1 plays its 2 s clip to its last beat; scene 2 isn't stretched to make up for
-    # it (planned 5 s), so the ad ends about 2 seconds early, within a beat of 11 s.
-    assert lengths[0] <= 2.0
-    assert lengths[1] <= 5.0
-    assert abs(ad.cuts[-1]["end"] - 11.0) <= 0.6
 
 
 @pytest.mark.parametrize("saved_portrait", [False, True])

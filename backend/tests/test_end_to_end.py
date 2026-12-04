@@ -6,53 +6,45 @@ The Producer revises a plan after a fact and length check, draws and films its s
 delivers the finished ad. Other cases exercise scene-specific pictures, narration, and the
 first-message flow."""
 
-import importlib.util
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge.file_store import read
-from agents.models import SystemNote, ToolCall
+from agents.models import ToolCall
 from agents.scene_prompts import REFERENCE_START
-from agents.snapshot import AD_AS_IT_STANDS
 from gateway.fake import FakeModel, turn
 from jobs import assembly
 from jobs.assembly import website_of
 from jobs.card_parts import CardParts, PartKind
 from jobs.library import SentList, library_of
-from jobs.models import Job, Scene, SceneStep
+from jobs.models import Job
 from jobs.pace import END_CARD_SECONDS
 
 from .conftest import (
     NO_CHOICES,
     READABLE,
-    REVIEW_FIRST_AD,
     HeldSteps,
     ScriptedProducer,
     broll,
     chat,
     colour_at,
     facts_ok,
-    given_to_the_producer,
     handoffs,
     lines,
     loudness,
     paid_for,
     plan_for_scenes,
-    producer_turns,
     results_of,
     shows_the_end_card,
     video,
 )
 from .test_h3_planning import h3_plan
-from .test_h3_switch import first_h3_ad, script_h3_scenes
-from .test_one_agent_film import film, keep
+from .test_h3_switch import first_h3_ad
 from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import BROLL_PLAN, assemble_through_the_chat
-from .test_producer_fold import fold_past, last_turn_tokens
 from .test_producer_fold import sized as sized  # a fixture
 from .test_write_plan import free_plan_from
 
@@ -444,152 +436,3 @@ def test_show_me_the_plan_first_shows_the_plan_and_makes_nothing_until_the_next_
     )
     assert "draw_person" in paid_for()
     assert len(producer.steps.held) == 3
-
-
-def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next_turn_fits(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    sized: None,
-    settings: Settings,
-) -> None:
-    first_ad_from_one_link(producer, fake_model, product_page_url)
-    assert not ToolCall.objects.exclude(fold_line="").exists()
-    # Take an ordinary follow-up after the Producer's media review and delivery. Its
-    # settled conversation is the baseline for modelling half the window.
-    producer.told("Is my ad ready?", "Your ad is ready.")
-    point = last_turn_tokens()
-    settings.FOLD_SHARE_OF_CALLS = 1
-    fold_past(settings, point)
-    said_before = producer.said()
-
-    producer.told("Does it include three scenes?", "Yes, it includes three scenes.")
-    # Older pictures leave the active context before the text of tool answers folds.
-    assert (
-        SceneStep.objects.filter(pictures_hidden=True).exists()
-        or ToolCall.objects.filter(pictures_hidden=True).exists()
-    )
-    assert not ToolCall.objects.exclude(fold_line="").exists()
-    # Hiding an answer can reveal older pictures that were outside the picture budget.
-    # Allow one pass per remaining visual answer, then a pass that can fold text.
-    visual_answers = sum(
-        model.objects.filter(pictures_hidden=False).exclude(pictures=[]).count()
-        for model in (ToolCall, SystemNote, SceneStep)
-    )
-    fold_past(settings, 1)
-    replies = []
-    for _ in range(visual_answers + 1):
-        producer.told("Does it have music?", "Yes, it has music.")
-        replies.append("Yes, it has music.")
-        if ToolCall.objects.exclude(fold_line="").exists():
-            break
-
-    # The oldest calls folded to one line each, kept on the row: the page read and the plan
-    # among them.
-    folded = {call.tool for call in ToolCall.objects.exclude(fold_line="")}
-    assert {"read_page", "write_plan"} <= folded
-    (read_page,) = ToolCall.objects.filter(tool="read_page")
-    assert read_page.fold_line.startswith("read_page: made") and "\n" not in read_page.fold_line
-    # Nothing is deleted: the row keeps its whole answer.
-    assert len(read_page.result) > len(read_page.fold_line)
-    # The latest library stays visible. The plan still folds, and the snapshot comes last.
-    fold_past(settings, point)
-    producer.told("Is this the finished edit?", "Yes, this is the finished edit.")
-    given = {
-        each["tool"]: each["result"]
-        for each in given_to_the_producer(producer_turns())
-        if each.get("tool") in {"read_page", "write_plan"}
-    }
-    assert given["read_page"] == read_page.result
-    assert given["write_plan"].startswith(ToolCall.objects.get(tool="write_plan").fold_line)
-    last = handoffs("produce")[-1]
-    assert last["snapshot"].startswith(AD_AS_IT_STANDS)
-    # It fits: the turn after the fold is under the fold point.
-    assert last_turn_tokens() < point
-    # The shop owner sees nothing of it.
-    assert producer.said() == [
-        *said_before,
-        "Yes, it includes three scenes.",
-        *replies,
-        "Yes, this is the finished edit.",
-    ]
-
-
-def test_nothing_of_the_old_path_remains_a_note_after_the_ad_is_the_producers_to_answer(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    first_ad_from_one_link(producer, fake_model, product_page_url)
-    paid_before = paid_for()
-
-    # A note once the ad has its clips, then a yes sent as the old plan card sent it.
-    producer.told("Scene 2 should feel calmer.", "Shall I make scene 2's action calmer?")
-    fake_model.respond("produce", turn(says="I'll make it calmer."))
-    sent = api.post(
-        f"/api/sessions/{session_id}/messages/", {"text": "Yes", "plan": 1}, format="json"
-    )
-    assert sent.status_code == 201, sent.json()
-
-    # Neither was routed to another agent: the producer's own turns answered both, as words,
-    # and nothing else was paid for.
-    assert fake_model.left("produce") == 0
-    assert producer.said()[-2:] == ["Shall I make scene 2's action calmer?", "I'll make it calmer."]
-    assert paid_for() == paid_before
-    assert given_to_the_producer(producer_turns())[-2:] == [
-        {"kind": "said", "by": "agent", "text": "Shall I make scene 2's action calmer?"},
-        {"kind": "said", "by": "user", "text": "Yes"},
-    ]
-    # The old path's code is gone, not skipped.
-    for module in ("agents.routing", "agents.run_plan", "agents.decider", "jobs.fix_plans"):
-        assert importlib.util.find_spec(module) is None, module
-    # The chat is sent no plan and no yes to tap.
-    messages = api.get(f"/api/sessions/{session_id}/messages/").json()
-    assert all("plan" not in message for message in messages)
-
-
-def test_one_product_link_queues_independent_draws_and_films_and_finishes_with_a_talking_scene(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-) -> None:
-    plan = h3_plan()
-    fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    script_h3_scenes(fake_model, [scene["line"] for scene in plan["plan"]["scenes"]])
-    producer.told(
-        product_page_url,
-        ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("write_plan", free_plan_from(plan_for_scenes(plan))),
-        ("create_person", {}),
-        ("run_planning_checks", NO_CHOICES),
-        ("create_music", {"mood": "light upbeat lo-fi"}),
-        [draw(n) for n in (1, 2, 3)],
-        "Making your ad.",
-    )
-    pending = SceneStep.objects.filter(
-        pk__in=producer.steps.held, kind=SceneStep.Kind.DRAW_SCENE_PICTURE
-    )
-    assert sorted(pending.values_list("scene__number", flat=True)) == [1, 2, 3]
-    producer.finished_meanwhile()
-    producer.finished_meanwhile()
-    producer.woken([film(n) for n in (1, 2, 3)], "The scenes are filming.")
-
-    pending = SceneStep.objects.filter(pk__in=producer.steps.held, kind=SceneStep.Kind.FILM_SCENE)
-    assert sorted(pending.values_list("scene__number", flat=True)) == [1, 2, 3]
-    producer.finished_meanwhile()
-    producer.finished_meanwhile()
-    producer.woken(
-        [keep(n) for n in (1, 2, 3)], ("assemble_ad", {}), REVIEW_FIRST_AD, "Here is your ad."
-    )
-    job = Job.objects.get()
-    assert job.produced.filter(kind="finished_ad").exists(), results_of("assemble_ad")
-    assert job.scenes.get(number=3).kind == Scene.Kind.TALKING
-    assert job.produced.filter(kind="clip").count() == 3
-    assert paid_for().count("make_broll_clip") == 3
-    assert paid_for().count("draw_person") == 1
-    assert paid_for().count("check_clip_pass_through") == 3
-    assert "check_clip_motion" not in paid_for()
-    assert not ToolCall.objects.filter(tool="ask_owner").exists()

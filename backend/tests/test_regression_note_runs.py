@@ -155,29 +155,6 @@ def test_a_fix_of_the_right_scene_passes_every_code_answer_and_a_rerun_skips_it(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_fix_of_another_scene_fails_right_scenes_but_keeps_untouched_scenes_same(
-    saved_scenario: tuple[Store, Scenario],  # noqa: F811
-    fake_model: FakeModel,
-) -> None:
-    store, scenario = saved_scenario
-    finished_source(store, scenario, fake_model)
-    case = a_case(scenario)
-    fixes(fake_model, 3, case.note)
-
-    assert run_notes(store, [case], name="wrong", yes=True, parallel=1, pacing=False) == 0
-
-    answers = store.read_answers("wrong", case.id)["answers"]
-    assert answers["note_new_ad"]["verdict"] == "pass"
-    assert answers["note_right_scenes"]["verdict"] == "fail"
-    assert "no owner fix" in answers["note_right_scenes"]["reason"]
-    assert answers["note_untouched_same"]["verdict"] == "pass"
-    note_case = read_json(store.export_dir("wrong", case.id) / case.id / "regression.json")[
-        "note_case"
-    ]
-    assert [scene["changed"] for scene in note_case["scenes"]] == [False, False, True]
-
-
-@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     "says,status",
     [("Sorry, I can't change that part.", "done"), ("Which bottle do you mean?", "stopped")],

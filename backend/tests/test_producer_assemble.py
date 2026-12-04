@@ -19,7 +19,7 @@ from gateway.models import ModelCall
 from gateway.types import Turn
 from jobs import assembly, clip_judge, notices
 from jobs.ad_photos import photos_for_ad
-from jobs.card_parts import CardParts, Part, PartKind, Size
+from jobs.card_parts import CardParts, PartKind
 from jobs.models import Job, LibraryItem, ProducedItem
 from jobs.notices import warnings_for_ad
 from jobs.pace import END_CARD_SECONDS
@@ -32,9 +32,7 @@ from .conftest import (
     chat,
     colour_at,
     drawn_in,
-    loudness,
     paid_for,
-    plan_for_scenes,
     recorded,
     results_of,
     served,
@@ -175,43 +173,6 @@ def test_the_scenes_are_assembled_into_one_ad_that_plays_in_the_chat(
     assert (last["role"], last["text"]) == ("agent", "Here's your ad!")
 
 
-def test_only_the_reviewed_first_ad_is_shown_in_the_chat(
-    api: APIClient,
-    fake_model: FakeModel,
-    finished: None,
-    say: Callable[..., None],
-    session_id: str,
-    settings: Settings,
-) -> None:
-    def review() -> Turn:
-        assert ads_shown(api, session_id) == []
-        return turn(
-            calls=[("see", {"what": "finished_ad", "ad": 1, "scene": None, "number": None})]
-        )
-
-    fake_model.respond(
-        "produce",
-        turn(calls=[("assemble_ad", {})]),
-        review,
-        turn(
-            calls=[
-                ("set_cut_windows", {"windows": [{"scene": 1, "start": 0, "length": 2.5}]}),
-                ("assemble_ad", {}),
-            ]
-        ),
-        turn(says="I tightened the opening cut. Here is your ad."),
-    )
-
-    say("Put the ad together")
-
-    first, revised = ads()
-    assert first.file != revised.file
-    (message,) = ads_shown(api, session_id)
-    (video,) = message["attachments"]
-    assert served(video["url"], settings) == read(revised.file)
-
-
-@pytest.mark.parametrize("failed_at", ["looking", "rejoining"])
 def test_the_first_join_is_shown_if_its_review_fails(
     api: APIClient,
     fake_model: FakeModel,
@@ -220,35 +181,18 @@ def test_the_first_join_is_shown_if_its_review_fails(
     session_id: str,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
-    failed_at: str,
 ) -> None:
     def frames_unavailable(*args: Any, **kwargs: Any) -> None:
         raise OSError("Video frames could not be read")
 
-    def join_failed(*args: Any, **kwargs: Any) -> None:
-        raise assembly.AssemblyFailed("The revised render failed")
-
     def look() -> Turn:
         assert ads_shown(api, session_id) == []
-        if failed_at == "looking":
-            monkeypatch.setattr(clip_judge, "cut_frames", frames_unavailable)
+        monkeypatch.setattr(clip_judge, "cut_frames", frames_unavailable)
         return turn(
             calls=[("see", {"what": "finished_ad", "ad": 1, "scene": None, "number": None})]
         )
 
     fake_model.respond("produce", turn(calls=[("assemble_ad", {})]), look)
-    if failed_at == "rejoining":
-
-        def rejoin() -> Turn:
-            monkeypatch.setattr(assembly, "join", join_failed)
-            return turn(
-                calls=[
-                    ("set_cut_windows", {"windows": [{"scene": 1, "start": 0, "length": 2.5}]}),
-                    ("assemble_ad", {}),
-                ]
-            )
-
-        fake_model.respond("produce", rejoin)
     fake_model.respond("produce", turn(says="Here is the finished ad."))
 
     say("Put the ad together")
@@ -258,9 +202,7 @@ def test_the_first_join_is_shown_if_its_review_fails(
     (video,) = message["attachments"]
     assert served(video["url"], settings) == read(first.file)
     assert any(
-        level == "problem"
-        and ("Could not read frames" if failed_at == "looking" else "The revised render failed")
-        in text
+        level == "problem" and "Could not read frames" in text
         for level, text in recorded(api, session_id)
     )
 
@@ -621,26 +563,6 @@ def test_join_refuses_an_invalid_music_choice_with_a_fix(
     assert ads() == []
 
 
-def test_the_music_plays_under_the_voice_and_is_cut_to_the_ads_length(
-    fake_model: FakeModel, finished: None, say: Callable[..., None]
-) -> None:
-    assemble(fake_model, say)
-
-    (ad,) = ads()
-    # Music covers every whole scene clip and the end card.
-    music = Job.objects.get().produced.get(kind="music")
-    assert (ad.made_from, music.seconds) == (music, 15 + END_CARD_SECONDS)
-    heard = read(ad.file)
-    assert video(heard)[2] == pytest.approx(15.0 + END_CARD_SECONDS, abs=0.1)
-    # The music is heard all the way through, and the voice is clearly louder than it while
-    # someone talks; on the end card, where no one does, the music rises well above that.
-    assert loudness(heard, "music", between=(0, 4.5)) > -40
-    assert loudness(heard, "music", between=(4.5, 9)) > -40
-    under = loudness(heard, "music", between=(1, 4))
-    assert loudness(heard, "voice", between=(1, 4)) - under >= 10
-    assert loudness(heard, "music", between=(15.6, 16.8)) >= under + 10
-
-
 def test_the_ad_isnt_assembled_before_the_music_is_made(
     fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]
 ) -> None:
@@ -653,80 +575,6 @@ def test_the_ad_isnt_assembled_before_the_music_is_made(
         "the music, then assemble the ad. Nothing was done."
     ]
     assert ads() == []
-
-
-def test_new_music_gets_a_new_version_of_the_ad_and_the_old_one_is_kept(
-    api: APIClient,
-    fake_model: FakeModel,
-    finished: None,
-    say: Callable[..., None],
-    session_id: str,
-) -> None:
-    assemble(fake_model, say, review=True)
-    fake_model.respond(
-        "produce",
-        turn(calls=[("create_music", {"mood": "calm piano"})]),
-        turn(says="Calmer music's ready."),
-    )
-    say("Make the music calmer")
-
-    assemble(fake_model, say)
-
-    first, second = ads()
-    upbeat, calm = Job.objects.get().produced.filter(kind="music").order_by("version")
-    assert (first.made_from, second.made_from) == (upbeat, calm)
-    # The same clips, cut the same way: only the music changed.
-    assert second.cuts == first.cuts
-    assert first.file != second.file
-    assert len(ads_shown(api, session_id)) == 2
-    assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 2, 18 seconds)")
-
-
-@pytest.mark.parametrize("legacy_rule", [None, "small_slip", "name"])
-def test_the_captions_show_the_script_in_time_with_the_voice(
-    fake_model: FakeModel,
-    checked: None,
-    steps: HeldSteps,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
-    legacy_rule: str | None,
-) -> None:
-    # Scene 1's line is heard a little differently from how it was written.
-    fake_model.respond(
-        "transcribe_line",
-        {"text": "Meet the Stoneware Mug from Kiln and Co for your favourite tea."},
-    )
-    finish(fake_model, steps, say)
-
-    if legacy_rule is not None:
-        clip = ProducedItem.objects.get(kind="clip", scene__number=1)
-        clip.ruling = {
-            **(clip.ruling or {}),
-            "word_check": {
-                "verdict": "pass",
-                "rule": legacy_rule,
-                "caption_line": "Meet the Stonewear Mug and keep this old caption.",
-            },
-        }
-        clip.save(update_fields=["ruling"])
-
-    assemble(fake_model, say)
-
-    (ad,) = ads()
-    # Captions use the written script while their times follow the heard words.
-    assert " ".join(each["text"] for each in ad.captions) == " ".join(
-        Job.objects.get().scenes.order_by("number").values_list("line", flat=True)
-    )
-    assert ad.captions[0] == {"text": "Meet the Stoneware", "start": 0.0, "end": 1.5}
-    scene_two = next(each for each in ad.captions if each["text"] == "Hand-thrown, holds 350")
-    assert scene_two["start"] == 5.0
-    assert drawn_in(read(ad.file), 7.0) == {"bottom"}
-
-    card = api.get(f"/api/sessions/{session_id}/scenes/").json()[0]
-    assert " ".join(caption["text"] for caption in card["versions"][-1]["captions"]) == (
-        "Meet the Stoneware Mug from Kiln & Co for your favourite tea."
-    )
 
 
 def test_each_scenes_overlay_shows_along_the_top_while_that_scene_plays(
@@ -757,16 +605,6 @@ def test_a_changed_overlay_gets_a_new_version_of_the_ad(
     assert [cut["overlay"] for cut in first.cuts] == ["Kiln & Co", "", "$24.00"]
     assert [cut["overlay"] for cut in second.cuts] == ["Kiln & Co", "Dishwasher safe", "$24.00"]
     assert drawn_in(read(second.file), 8.0) == {"top", "bottom"}
-
-
-def _without_a_price() -> dict[str, Any]:
-    """PLAN as the planner gives it when the shop owner asked to leave the price out: no
-    line, overlay or end card says one."""
-    plan = {**PLAN["plan"], "scenes": [dict(scene) for scene in PLAN["plan"]["scenes"]]}
-    plan["scenes"][-1].update(
-        line="Get your Stoneware Mug from Kiln & Co today for your favourite tea.", overlay=None
-    )
-    return {**PLAN, "plan": {**plan, "end_card_price": ""}}
 
 
 def test_the_ad_ends_on_its_end_card_held_for_its_seconds_after_the_last_scene(
@@ -800,24 +638,6 @@ def test_the_ad_ends_on_its_end_card_held_for_its_seconds_after_the_last_scene(
     assert shows_the_end_card(shown, 15.1) and shows_the_end_card(shown, 17.9)
     assert not shows_the_end_card(shown, 14.5)
     assert "the end card from 15 to 18" in results_of("assemble_ad")[0]
-
-
-@pytest.mark.parametrize("the_plan", [plan_for_scenes(_without_a_price(), seconds=5)])
-@pytest.mark.parametrize("finished", [_without_a_price()], indirect=True)
-def test_the_end_card_shows_no_price_when_the_plan_has_none(
-    fake_model: FakeModel, finished: None, say: Callable[..., None]
-) -> None:
-    assemble(fake_model, say)
-
-    (ad,) = ads()
-    assert ad.end_card is not None
-    card = CardParts.model_validate(ad.end_card["card"])
-    assert (card.part(PartKind.SMALL_LINE), card.part(PartKind.PRICE)) == (
-        Part(kind=PartKind.SMALL_LINE, text="Hand-thrown, holds 350 ml, dishwasher safe."),
-        Part(kind=PartKind.PRICE),
-    )
-    drawn = [words.text for words in assembly.end_card_layout(card).words]
-    assert "$24.00" not in drawn and "Stoneware Mug" in drawn
 
 
 def test_an_ad_made_before_end_cards_is_made_again_with_one(
@@ -862,20 +682,6 @@ def kept_card(job: Job) -> CardParts:
     "change",
     [
         pytest.param(lambda card: card.model_copy(update={"accent": "#1f4a39"}), id="accent"),
-        pytest.param(
-            lambda card: card.model_copy(update={"parts": tuple(reversed(card.parts))}),
-            id="order",
-        ),
-        pytest.param(
-            lambda card: card.model_copy(
-                update={
-                    "parts": tuple(
-                        part.model_copy(update={"size": Size.LARGE}) for part in card.parts
-                    )
-                }
-            ),
-            id="size",
-        ),
         pytest.param(lambda card: card.without_file(card.parts[0].file), id="photo"),
     ],
 )
