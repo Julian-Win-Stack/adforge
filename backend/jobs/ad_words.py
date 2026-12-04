@@ -19,7 +19,7 @@ from PIL import Image
 from adforge import file_store
 from chat.models import Message
 
-from . import library, notices, page_text, product_options, step_lines, words_page
+from . import library, notices, on_screen_check, page_text, product_options, step_lines, words_page
 from .models import Job
 from .plan_checks import usable_shop_photos
 
@@ -65,7 +65,7 @@ class Assets:
         )
         resources = f"Fonts: {fonts}. Named pictures: {pictures}."
         for name, reason in self.not_on_screen.items():
-            resources += f" {name} is not for on-screen use: {reason} Use it only as a reference."
+            resources += f" {name}: {on_screen_check.not_for_on_screen_use(reason)}"
         if product_colours is None:
             return f"{resources} Brand colours: {colours}."
         product = (
@@ -88,7 +88,7 @@ def assets_for(job: Job) -> Assets:
         name = _picture_name(f"picture-{entry.number}", entry.file)
         if name:
             pictures[name] = entry.file
-            if entry.on_screen == "no":
+            if entry.on_screen == on_screen_check.FAILS:
                 failing[name] = entry.on_screen_note
     product = job.product
     logo = getattr(product, "shop_logo", None) or product.selling_facts.get("shop_logo")

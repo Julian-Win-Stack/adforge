@@ -4,7 +4,8 @@ product. Code refuses a picture that fails wherever it would be seen as itself (
 the end cards, a clip's starting picture). It can still be a reference for drawing.
 
 - `check_soon(job)`: after library items are added, check every unchecked one in the background.
-- `verdicts(job, numbers)`: the answer for each item, checking one with no answer yet now.
+- `verdicts_for_files(job, files)`: the answer for each library item stored as one of `files`,
+  checking one with no answer yet now. `passing_files` / `failing_files` narrow it.
 """
 
 import logging
@@ -94,18 +95,10 @@ class Verdict:
     reason: str
 
 
-def verdicts(job: Job, numbers: Iterable[int]) -> dict[int, Verdict]:
-    """The on-screen answer for each of `job`'s library items numbered `numbers`. An item not
-    checked yet is checked now; one whose check fails counts as failing, and is not kept, so the
-    next use asks again."""
-    wanted = set(numbers)
-    items = job.product.library.filter(number__in=wanted).order_by("number")
-    return {item.number: _verdict(job, item) for item in items}
-
-
 def verdicts_for_files(job: Job, files: Iterable[str]) -> dict[str, Verdict]:
-    """As `verdicts`, for the library items stored as `files`. A file that is no library item
-    (a shop logo) has no answer."""
+    """The on-screen answer for each library item stored as one of `files`. An item not
+    checked yet is checked now; one whose check fails counts as failing, and is not kept, so
+    the next use asks again. A file that is no library item has no answer."""
     wanted = set(files)
     items = job.product.library.filter(file__in=wanted).order_by("number")
     return {item.file: _verdict(job, item) for item in items}
@@ -114,6 +107,17 @@ def verdicts_for_files(job: Job, files: Iterable[str]) -> dict[str, Verdict]:
 def failing_files(job: Job, files: Iterable[str]) -> set[str]:
     """Which of `files` are library pictures that fail the on-screen check."""
     return {file for file, verdict in verdicts_for_files(job, files).items() if not verdict.passes}
+
+
+def passing_files(job: Job, files: Iterable[str]) -> set[str]:
+    """Which of `files` are library pictures that pass the on-screen check. A file with no
+    library item, so no answer, is left out: only a picture that passed is shown."""
+    return {file for file, verdict in verdicts_for_files(job, files).items() if verdict.passes}
+
+
+def not_for_on_screen_use(reason: str) -> str:
+    """What the Producer reads about a picture that failed the check."""
+    return f"Not for on-screen use: {reason} Use it only as a reference."
 
 
 def _verdict(job: Job, item: LibraryItem) -> Verdict:
@@ -155,13 +159,26 @@ def check(job: Job, item: LibraryItem) -> Verdict | None:
         )
         return None
     reason = answer.reason.strip()
-    LibraryItem.objects.filter(pk=item.pk).update(on_screen=answer.on_screen, on_screen_note=reason)
-    return Verdict(answer.on_screen == PASSES, reason)
+    # The first answer kept wins, so a tool's refusal is never undone by a later check.
+    if LibraryItem.objects.filter(pk=item.pk, on_screen="").update(
+        on_screen=answer.on_screen, on_screen_note=reason
+    ):
+        return Verdict(answer.on_screen == PASSES, reason)
+    kept = LibraryItem.objects.get(pk=item.pk)
+    return Verdict(kept.on_screen == PASSES, kept.on_screen_note)
 
 
 def check_soon(job: Job) -> None:
-    """Check `job`'s unchecked library pictures in the background once this commits."""
-    transaction.on_commit(partial(_dispatch, str(job.pk)), robust=True)
+    """Check `job`'s unchecked library pictures in the background once this commits: one task
+    for all the items added in the same transaction, as a page read adds them."""
+    queued = partial(_dispatch, str(job.pk))
+    connection = transaction.get_connection()
+    if connection.in_atomic_block and any(
+        isinstance(waiting, partial) and waiting == queued
+        for _, waiting, _ in connection.run_on_commit
+    ):
+        return
+    transaction.on_commit(queued, robust=True)
 
 
 def _dispatch(job_id: str) -> None:
@@ -170,6 +187,15 @@ def _dispatch(job_id: str) -> None:
     except (OperationalError, OSError) as error:
         # Each use checks an unchecked picture itself, so nothing is lost but time.
         logger.warning("Job %s: on-screen checks were not queued (%s)", job_id, error)
+        job = Job.objects.select_related("product").filter(pk=job_id).first()
+        if job is not None:
+            notices.post_notice(
+                job.product,
+                notices.ON_SCREEN_CHECK_FAILED,
+                f"The background on-screen checks were not queued ({error}). Each picture is "
+                "checked when it is first shown instead.",
+                Message.Level.PROBLEM,
+            )
 
 
 @shared_task
@@ -177,5 +203,10 @@ def check_unchecked(job_id: str) -> None:
     job = Job.objects.select_related("product").filter(pk=job_id).first()
     if job is None:
         return
-    for item in job.product.library.filter(on_screen="").order_by("number"):
-        check(job, item)
+    unchecked = job.product.library.filter(on_screen="")
+    for pk in unchecked.order_by("number").values_list("pk", flat=True):
+        # Each item is claimed while it is checked, so tasks running at once never pay twice.
+        with transaction.atomic():
+            item = unchecked.filter(pk=pk).select_for_update(skip_locked=True).first()
+            if item is not None:
+                check(job, item)

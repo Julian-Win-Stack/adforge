@@ -48,7 +48,7 @@ from gateway.types import (
     UnusableReply,
 )
 
-from . import notices, photo_quality, photos, product_options
+from . import notices, on_screen_check, photo_quality, photos, product_options
 from .job_locks import LIBRARY_LOCK, one_at_a_time
 from .library import (
     FaceSwapped,
@@ -397,9 +397,9 @@ def library_line(item: LibraryEntry) -> str:
 def not_for_on_screen_use(on_screen: str, reason: str) -> str:
     """What the Producer reads about a picture that failed the on-screen check
     (jobs.on_screen_check); nothing for one that passed or isn't checked yet."""
-    if on_screen != "no":
+    if on_screen != on_screen_check.FAILS:
         return ""
-    return f" Not for on-screen use: {reason} Use it only as a reference."
+    return f" {on_screen_check.not_for_on_screen_use(reason)}"
 
 
 def came_from(source: Source) -> str:

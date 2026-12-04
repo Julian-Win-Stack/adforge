@@ -6,14 +6,18 @@ import re
 
 from chat.models import Message
 from jobs import ad_words, library, notices, on_screen_check
-from jobs.models import Job
+from jobs.models import Job, Scene
 
-from . import asked_changes
+from . import asked_changes, shop_photo_detail
 from .models import ToolCall
 
-_NAMED_PICTURE = re.compile(
-    r"\b(?:picture|photo|image|library (?:item|photo|picture))[\s-]*(?:number\s*)?#?\s*(\d+)\b"
+# "picture 4", "photos 3 and 4", "library items #2, #5": every number in a list after the word.
+_NAMED_PICTURES = re.compile(
+    r"\b(?:pictures?|photos?|images?|library (?:items?|photos?|pictures?))[\s-]*"
+    r"(?:numbers?\s*)?(#?\s*\d+(?:\s*(?:,|and|&|,\s*and)\s*#?\s*\d+)*)\b"
 )
+_SHOW = re.compile(r"\b(?:put|use|show|keep|add|place|make|want|like|go with|swap in)\b")
+_NOT = re.compile(r"\b(?:don't|dont|do not|never|not|no|without|remove|drop|instead of)\b")
 
 
 def shown_on_the_page(html: str, assets: ad_words.Assets) -> dict[str, str]:
@@ -34,7 +38,15 @@ def owner_named(call: ToolCall, quote: str | None, numbers: set[int]) -> bool:
         return False
     if quote.strip() != message.text.strip():
         return False
-    named = {int(number) for number in _NAMED_PICTURE.findall(quote.casefold())}
+    words = " ".join(quote.casefold().replace("’", "'").split())
+    # Only an ask to show them: "don't put photo 4 on the end card" names photo 4 too.
+    if not _SHOW.search(words) or _NOT.search(words):
+        return False
+    named = {
+        int(number)
+        for listed in _NAMED_PICTURES.findall(words)
+        for number in re.findall(r"\d+", listed)
+    }
     return numbers <= named
 
 
@@ -65,10 +77,14 @@ def words_page_refusal(
         )
         return None
     named = " ".join(f"{name}: {reason}" for name, reason in failing.items())
+    # Only pictures already checked are offered: the hint must not pay for more checks.
+    passed = set(
+        job.product.library.filter(on_screen=on_screen_check.PASSES).values_list("file", flat=True)
+    )
     passing = [
         name
         for name, file in assets.pictures.items()
-        if name.startswith("picture-") and name not in failing and _passed(job, file)
+        if name.startswith("picture-") and name not in failing and file in passed
     ]
     instead = (
         f"Show one that passed instead: {', '.join(passing)}."
@@ -87,20 +103,22 @@ def words_page_refusal(
 
 
 def shop_photo_refusal(
-    call: ToolCall, job: Job, item: library.LibraryEntry, quote: str | None, scene: int
+    call: ToolCall, item: library.LibraryEntry, quote: str | None, scene: Scene
 ) -> str | None:
-    """Why `item` can't be a clip's starting picture as it is, or None."""
-    verdict = on_screen_check.verdicts(job, [item.number]).get(item.number)
+    """Why `item` can't be `scene`'s starting picture as it is, or None. The shop owner's own
+    ask to start the scene with it lets it through (shop_photo_detail.owner_asked_for_shot)."""
+    job = scene.job
+    verdict = on_screen_check.verdicts_for_files(job, [item.file]).get(item.file)
     if verdict is None or verdict.passes:
         return None
-    if owner_named(call, quote, {item.number}):
+    if shop_photo_detail.owner_asked_for_shot(call, scene, item.number, quote):
         notices.post_notice(
             job,
             notices.ON_SCREEN_OWNER_OVERRIDE,
-            f"Scene {scene} starts from library photo {item.number}, which failed the "
+            f"Scene {scene.number} starts from library photo {item.number}, which failed the "
             "on-screen check, because the shop owner asked for it.",
             Message.Level.INFO,
-            scene=scene,
+            scene=scene.number,
         )
         return None
     other = next(
@@ -122,16 +140,12 @@ def shop_photo_refusal(
     notices.post_notice(
         job,
         notices.ON_SCREEN_REFUSED,
-        f"use_shop_photo, scene {scene}: {reason}",
+        f"use_shop_photo, scene {scene.number}: {reason}",
         Message.Level.INFO,
-        scene=scene,
+        scene=scene.number,
     )
     return reason
 
 
 def _number(name: str) -> int:
     return int(name.removeprefix("picture-").partition(".")[0])
-
-
-def _passed(job: Job, file: str) -> bool:
-    return job.product.library.filter(file=file, on_screen=on_screen_check.PASSES).exists()

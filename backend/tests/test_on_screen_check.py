@@ -180,6 +180,33 @@ def test_a_failing_shop_photo_cannot_start_a_scene_but_can_guide_its_drawing(
     assert reference in handoffs("draw_scene_picture")[0]["pictures"]
 
 
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_the_owners_own_ask_starts_a_scene_from_a_failing_shop_photo(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    _answered(Job.objects.get(), 1, "no", BUYER_REASON)
+    use = {"scene": 1, "library_item": 1, "method": "crop"}
+    ask = "Use photo 1 as the starting picture for scene 1."
+
+    producer.told(
+        ask,
+        ("use_shop_photo", use | {"owner_photo_quote": "Use photo 1."}),
+        ("use_shop_photo", use | {"owner_photo_quote": ask}),
+        "Fitting it.",
+    )
+
+    refused, started = results_of("use_shop_photo")
+    assert refused.startswith("Refused:")
+    assert not started.startswith("Refused:")
+    assert recorded(api, producer.session_id, kind=ON_SCREEN_OWNER_OVERRIDE.name)
+
+
 def test_the_owners_own_ask_puts_a_failing_picture_on_the_end_card(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -211,6 +238,33 @@ def test_the_owners_own_ask_puts_a_failing_picture_on_the_end_card(
     assert failing in text
 
 
+def test_the_owner_saying_no_to_a_picture_does_not_put_it_on_the_end_card_but_a_list_does(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    buyer = _buyer_photo(job)
+    _answered(job, 1, "no", "Covered by text.")
+    _answered(job, buyer.number, "no", BUYER_REASON)
+    drawn = _drawn(monkeypatch)
+    tool, arguments = _card(_name(job, 1))
+    both = arguments | {
+        "html": f'<img src="{_name(job, 1)}"><img src="{_name(job, buyer.number)}">'
+    }
+
+    no = f"Don't put picture {buyer.number} on the end card."
+    producer.told(no, (tool, both | {"owner_picture_quote": no}), "OK.")
+    assert results_of("write_words_page")[-1].startswith("Refused:")
+
+    listed = f"Put photos 1 and {buyer.number} on the end card."
+    producer.told(listed, (tool, both | {"owner_picture_quote": listed}), "Done.")
+    assert results_of("write_words_page")[-1].startswith("Stored the words page")
+    assert len(drawn) == 1
+
+
 def test_neither_end_card_picks_a_failing_photo_and_the_producer_reads_why(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
@@ -228,16 +282,34 @@ def test_neither_end_card_picks_a_failing_photo_and_the_producer_reads_why(
     card = end_card_example.working_card(job)
     assert _name(job, 1) not in card and 'class="card-photo"' in card
     entries = {item.number: item for item in library.library_of(job)}
-    assert f"Not for on-screen use: {BUYER_REASON} Use it only as a reference." in (
-        library_items.library_line(entries[1])
-    )
-    assert "on-screen" not in library_items.library_line(entries[2])
+    assert BUYER_REASON in library_items.library_line(entries[1])
+    assert BUYER_REASON not in library_items.library_line(entries[2])
     described = ad_words.assets_for(job).describe()
-    assert f"{_name(job, 1)} is not for on-screen use: {BUYER_REASON}" in described
-    assert f"{_name(job, 2)} is not" not in described
+    assert f"{_name(job, 1)}: " in described and BUYER_REASON in described
+    assert f"{_name(job, 2)}: " not in described
 
     job.product.library.update(on_screen="no", on_screen_note=BUYER_REASON)
     assert "make_picture" in end_card_example.working_card(job)
+
+
+def test_a_page_photo_that_never_entered_the_library_is_not_the_end_card_photo(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    job.product.photos.update(has_face=False)
+    job.product.library.update(on_screen="yes")
+    # A photo whose label failed, so it has no library item and was never checked.
+    unchecked = file_store.save("unlabelled.jpg", picture(1200, 1200, (200, 60, 60)))
+    job.product.photos.create(
+        position=job.product.photos.count() + 1,
+        file=unchecked,
+        has_face=False,
+        alone="yes",
+    )
+    job.product.photos.exclude(file=unchecked).update(alone="no")
+
+    chosen = end_card_photo(job, say=False)
+    assert chosen is not None and chosen.file != unchecked
 
 
 def test_a_failed_check_keeps_no_answer_and_the_picture_is_refused_as_unchecked(

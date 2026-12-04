@@ -35,7 +35,7 @@ from pydantic import (
 )
 
 from gateway.types import MOST_EXAMPLE_PICTURES, MOST_PIECE_SECONDS, PieceTrim, Word
-from jobs import cards
+from jobs import cards, on_screen_check
 from jobs.models import Job, LibraryItem, ProducedItem, Product, ProductVideo
 
 logger = logging.getLogger(__name__)
@@ -562,10 +562,7 @@ def add_to_library(
             }
         )
         product.library.create(**item.model_dump())
-    # Imported here: the check reads library rows, and this module defines their schema.
-    from .on_screen_check import check_soon
-
-    check_soon(job)
+    on_screen_check.check_soon(job)
     return item
 
 

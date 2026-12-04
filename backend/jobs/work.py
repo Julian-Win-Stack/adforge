@@ -81,6 +81,7 @@ from . import (
     library_items,
     library_sheets,
     notices,
+    on_screen_check,
     owner_parts,
     page,
     page_source,
@@ -5393,13 +5394,15 @@ def end_card_photo(job: Job, *, say: bool = True) -> EndCardPhoto | None:
     cropped to the product with the face left out (`_cropped_to_the_product`). None, with a
     developer notice saying why, when there is none: the card is drawn without a photo. Only
     photos usable for the chosen product option (jobs.product_options)."""
-    from .on_screen_check import failing_files
-
-    usable = product_options.usable_photos(
+    face_free = product_options.usable_photos(
         job, photos_for_ad(job).filter(has_face=False, from_video=None)
     )
-    # Never a picture that fails the on-screen check: it would be seen as itself.
-    usable = usable.exclude(file__in=failing_files(job, usable.values_list("file", flat=True)))
+    # Only a picture that passed the on-screen check: it is seen as itself. One that failed,
+    # or was never checked because it isn't in the library, is left out.
+    usable = face_free.filter(
+        file__in=on_screen_check.passing_files(job, face_free.values_list("file", flat=True))
+    )
+    left_out = face_free.count() - usable.count()
     photo = (
         usable.filter(shows_product_colour=True).order_by("-alone", "position").first()
         or usable.order_by("position").first()
@@ -5412,7 +5415,9 @@ def end_card_photo(job: Job, *, say: bool = True) -> EndCardPhoto | None:
     post_notice(
         job,
         notices.END_CARD_WITHOUT_PHOTO,
-        "No product photo without a stranger's face could go on the end card, and none could "
+        "No product photo without a stranger's face"
+        + (f" ({left_out} failed or missed the on-screen check)" if left_out else "")
+        + " could go on the end card, and none could "
         f"be cropped to the product without one ({'; '.join(not_cropped)}), so the ad ends on "
         "a card with the product's name, line, price and website but no photo.",
         Message.Level.PROBLEM,
@@ -5463,9 +5468,7 @@ def _cropped_to_the_product(job: Job, *, say: bool = True) -> tuple[EndCardPhoto
         ):
             not_cropped.append(f"{named}: its crop still shows a face")
             continue
-        from .on_screen_check import failing_files
-
-        if failing_files(job, [made.file]):
+        if made.file not in on_screen_check.passing_files(job, [made.file]):
             not_cropped.append(f"{named}: its crop failed the on-screen check")
             continue
         if say:
@@ -5473,8 +5476,8 @@ def _cropped_to_the_product(job: Job, *, say: bool = True) -> tuple[EndCardPhoto
             post_notice(
                 job,
                 notices.END_CARD_PHOTO_CROPPED,
-                f"Every product photo shows a stranger's face, so the end card shows {named} "
-                f"cropped to the product with no face in it{tried}.",
+                "No product photo without a stranger's face passed the on-screen check, so the "
+                f"end card shows {named} cropped to the product with no face in it{tried}.",
                 Message.Level.INFO,
             )
         return EndCardPhoto(made.file, f"A crop of {named}", photo.option), not_cropped

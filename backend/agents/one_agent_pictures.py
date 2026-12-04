@@ -97,9 +97,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                 "this shot needs that plain photo before fitting it."
             )
         one_agent_scenes.require_idle_scene(scene)
-        if not_on_screen := shop_photo_refusal(
-            call, scene.job, original, self.owner_photo_quote, scene.number
-        ):
+        if not_on_screen := shop_photo_refusal(call, original, self.owner_photo_quote, scene):
             # Returned, not raised, so its notice is kept.
             return Refused(not_on_screen)
         override = self._check_detail(call, scene, original)
