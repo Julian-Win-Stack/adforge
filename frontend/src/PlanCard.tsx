@@ -91,6 +91,9 @@ export function PlanCardView({
   const answersSummary = questions
     .map((question) => question.choices[savedChoice(question) ?? -1])
     .filter(Boolean);
+  if (typeof answer?.target_seconds === "number" && typeof answer.length !== "number") {
+    answersSummary.unshift(`${answer.target_seconds} seconds`);
+  }
 
   const steps = (plans ? 1 : 0) + questions.length;
   const last = step >= steps - 1;
@@ -432,6 +435,8 @@ function Question({
       >
         {question.choices.map((choice, index) => {
           const picked = index === chosen;
+          const recommendationId =
+            question.key === "length" && index === pick ? `${name}-pick-${index}` : undefined;
           const tradeoffId = question.key === "length" ? `${name}-tradeoff-${index}` : undefined;
           const reasonId = index === pick && why ? `${name}-reason-${index}` : undefined;
           const content = (
@@ -451,7 +456,11 @@ function Question({
                     inButton={!readOnly}
                   />
                 </span>
-                {index === pick && <span className="plan-card-pick">Agent's pick</span>}
+                {index === pick && (
+                  <span id={recommendationId} className="plan-card-pick">
+                    Agent's pick
+                  </span>
+                )}
               </span>
               {question.key === "length" && (
                 <span id={tradeoffId} className="plan-card-opens">
@@ -477,7 +486,9 @@ function Question({
               className="plan-card-row"
               data-picked={picked}
               aria-label={choice}
-              aria-describedby={[tradeoffId, reasonId].filter(Boolean).join(" ") || undefined}
+              aria-describedby={
+                [recommendationId, tradeoffId, reasonId].filter(Boolean).join(" ") || undefined
+              }
               aria-checked={picked}
               disabled={disabled}
               onClick={(event) => {

@@ -66,21 +66,27 @@ USUAL_QUESTION = {
 
 
 @pytest.mark.parametrize("empty_draft", [False, True])
-@pytest.mark.parametrize("seconds", [15, 22])
+@pytest.mark.parametrize(
+    ("message", "seconds"),
+    [
+        ("Make me a 22-second ad for {link}. Could it open over breakfast?", 22),
+        ("Make it 30 seconds for {link}. Could it open over breakfast?", 30),
+        ("Please make a short ad using our 30-second video. {link}", None),
+    ],
+)
 def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_message(
     fake_model: FakeModel,
     product_page_url: str,
     say: Callable[..., None],
     session_id: str,
     api: APIClient,
-    seconds: int,
+    message: str,
+    seconds: int | None,
     empty_draft: bool,
 ) -> None:
     if empty_draft:
         Job.start(Session.objects.get(pk=session_id))
-    owner_words = (
-        f"Make me a {seconds}-second ad for {product_page_url}. Could it open over breakfast?"
-    )
+    owner_words = message.format(link=product_page_url)
 
     def check(_: ModelRequest[Any]) -> dict[str, str]:
         assert producer_turns() == 0
@@ -103,8 +109,10 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
     assert first[2]["by"] == "agent" and first[2]["text"] == FIRST_REPLY
     card = _the_card(api, session_id)
     assert card["opening"] == CARD["opening"]
-    assert [question["key"] for question in card["questions"]] == ["plan"]
-    assert all(idea["seconds"] == seconds for idea in card["questions"][0]["choices"])
+    assert [question["key"] for question in card["questions"]] == (
+        ["plan", "length"] if seconds is None else ["plan"]
+    )
+    assert all(idea["seconds"] == (seconds or 15) for idea in card["questions"][0]["choices"])
     [handoff] = handoffs(PURPOSE)
     assert handoff["product_url"] == product_page_url
     assert handoff["owner_messages"] == [owner_words]
@@ -117,7 +125,7 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
     fake_model.respond("produce", turn(says="I’ll plan your 15-second ad."))
     chosen = _answer(api, session_id, card["id"], ideas=[0])
     assert chosen.status_code == 201, chosen.json()
-    assert Job.objects.get().target_seconds == seconds
+    assert Job.objects.get().target_seconds == (seconds or 15)
 
 
 def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_in_time(

@@ -2,12 +2,27 @@
 
 import re
 
+_AMOUNT = r"(\d{1,5})"
 _UNITS = r"[ -]*(?:seconds?|secs?|s)\b"
-_ABOUT_AD = re.compile(
-    rf"\b(\d{{1,5}}){_UNITS}\s+(?:ad|video|cut|clip)\b"
-    rf"|\b(?:ad|video|cut|clip)\s+(?:(?:should be|to be|for|of|at|lasting|lasts)\s+)?"
-    rf"(?:about\s+)?(\d{{1,5}}){_UNITS}",
-    re.IGNORECASE,
+_MEDIA = r"(?:ad|advertisement|video|cut|clip)"
+_ACTION = r"(?:make|create|shoot|record|film|produce|want|need|would like|i['’]d like|give)"
+_APPROX = r"(?:(?:about|around)\s+)?"
+_DIRECTIVE = rf"\b(?:make|keep|set)\s+(?:it|that|(?:the|this|our)\s+{_MEDIA})\s+(?:to\s+)?{_APPROX}"
+_REQUESTED = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        rf"(?<!\w){_ACTION}\s+(?:(?:me|us)\s+)?(?:an?\s+)?"
+        rf"{_APPROX}{_AMOUNT}{_UNITS}\s+{_MEDIA}\b",
+        rf"(?<!\w){_ACTION}\s+{_APPROX}{_AMOUNT}{_UNITS}\s+for\s+(?:this|the|our)\s+{_MEDIA}\b",
+        rf"\b{_MEDIA}\s+(?:(?:should|must|needs? to|has to)\s+(?:be|last|run for))\s+"
+        rf"{_APPROX}{_AMOUNT}{_UNITS}",
+        rf"(?<!\w){_ACTION}\s+(?:(?:me|us)\s+)?(?:an?|our|the|this)\s+{_MEDIA}\s+"
+        rf"(?:for\s+)?{_APPROX}{_AMOUNT}{_UNITS}",
+        rf"{_DIRECTIVE}{_AMOUNT}{_UNITS}",
+    )
+)
+_BARE_DIRECTIVE = re.compile(
+    rf"{_DIRECTIVE}{_AMOUNT}(?=\s*(?:$|,|(?:instead|please)\b))", re.IGNORECASE
 )
 _AFTER_CARD = re.compile(
     r"^\s*(?:yes[, ]+|go ahead[, ]+|please\s+)?"
@@ -17,19 +32,21 @@ _AFTER_CARD = re.compile(
     re.IGNORECASE,
 )
 _DECLINED = re.compile(r"\b(?:do not|don['’]t|not|never|no)\b", re.IGNORECASE)
-_REQUEST = re.compile(
-    r"\b(?:make|create|give|shoot|record|want|need|film|please|should be|should last)\b",
-    re.IGNORECASE,
-)
 
 
 def owner_ad_duration(text: str, *, answering_card: bool = False) -> int | None:
     """Read explicit media lengths and, on a length card, a short reply such as ‘make it 30’."""
+    clauses = [
+        clause
+        for clause in re.split(r"(?<!\d)\.|\.(?!\d)|[!?;\n]", text)
+        if not _DECLINED.search(clause)
+    ]
+    patterns = (*_REQUESTED, _BARE_DIRECTIVE) if answering_card else _REQUESTED
     durations = {
-        int(before or after)
-        for sentence in re.split(r"[.!?\n]", text)
-        if _REQUEST.search(sentence) and not _DECLINED.search(sentence)
-        for before, after in _ABOUT_AD.findall(sentence)
+        int(length)
+        for clause in clauses
+        for pattern in patterns
+        for length in pattern.findall(clause)
     }
     if answering_card and (short := _AFTER_CARD.fullmatch(text)):
         durations.add(int(short[1]))

@@ -141,6 +141,36 @@ const LINK = said("user", "Make an ad for https://shop.example/mug");
 const back = () => screen.getByRole("button", { name: "Previous question" });
 const next = () => screen.getByRole("button", { name: "Next question" });
 
+const LENGTH_QUESTION = {
+  key: "length",
+  asks: "How long should the ad be?",
+  choices: ["15 seconds", "30 seconds"],
+  seconds: [15, 30],
+  tradeoffs: [
+    "More people watch to the end, and the price shows sooner. Best for one clear moment.",
+    "The moment gets room to breathe. It takes longer to make, and more clips means more chances of a flaw.",
+  ],
+  pick: 0,
+} satisfies PlanCard["questions"][number];
+
+test("the answered card shows a length the owner typed outside the offered lengths", async () => {
+  await session([
+    LINK,
+    said("agent", "", {
+      plan_card: {
+        ...IDEAS,
+        questions: [IDEAS.questions[0], LENGTH_QUESTION],
+        state: "answered",
+        answer: { plan: 0, target_seconds: 45 },
+      },
+    }),
+  ]);
+
+  expect(
+    screen.getByRole("button", { name: /You chose Hot all morning · 45 seconds/ }),
+  ).toBeTruthy();
+});
+
 test(
   "the length step follows the first selected idea and keeps an explicit length",
   { timeout: 15_000 },
@@ -152,20 +182,7 @@ test(
     ];
     const planCard: PlanCard = {
       ...IDEAS,
-      questions: [
-        { key: "plan", asks: "Which idea?", choices, pick: 0 },
-        {
-          key: "length",
-          asks: "How long should the ad be?",
-          choices: ["15 seconds", "30 seconds"],
-          seconds: [15, 30],
-          tradeoffs: [
-            "More people watch to the end, and the price shows sooner. Best for one clear moment.",
-            "The moment gets room to breathe. It takes longer to make, and more clips means more chances of a flaw.",
-          ],
-          pick: 0,
-        },
-      ],
+      questions: [{ key: "plan", asks: "Which idea?", choices, pick: 0 }, LENGTH_QUESTION],
     };
     const posted = await session([LINK, said("agent", "", { plan_card: planCard })]);
     const card = within(screen.getByRole("form", { name: "Ideas card" }));
@@ -174,6 +191,9 @@ test(
     expect(card.queryByText(/· \d+ s/)).toBeNull();
     await userEvent.click(next());
     expect(within(short()).getByText("Agent's pick")).toBeTruthy();
+    expect(card.getByRole("radio", { name: "15 seconds", description: /Agent's pick/ })).toBe(
+      short(),
+    );
     expect(within(short()).getByText("One moment tells it.")).toBeTruthy();
     expect(within(short()).getByText(/the price shows sooner/)).toBeTruthy();
     expect(within(long()).getByText(/more chances of a flaw/)).toBeTruthy();
@@ -183,6 +203,9 @@ test(
     await userEvent.click(card.getByRole("button", { name: "A slow weekend" }));
     await userEvent.click(next());
     expect(within(long()).getByText("Agent's pick")).toBeTruthy();
+    expect(card.getByRole("radio", { name: "30 seconds", description: /Agent's pick/ })).toBe(
+      long(),
+    );
     expect(within(long()).getByText("The reaction needs a pause.")).toBeTruthy();
     expect(long().getAttribute("aria-checked")).toBe("true");
     await userEvent.click(long());

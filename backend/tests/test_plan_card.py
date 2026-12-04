@@ -569,6 +569,7 @@ def test_a_card_takes_one_answer(
     [
         ("Go with the second idea.", 2, 30, None),
         ("Make it 30", 1, 30, 1),
+        ("Make idea 2 and make it 30", 2, 30, 1),
         ("Make it 45 seconds.", 1, 45, None),
     ],
 )
@@ -600,6 +601,56 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     assert card["answer"].get("length") == length_answer
     assert Job.objects.get().target_seconds == seconds
     assert ("agent", f"I'll make “{title}”, about {seconds} seconds.") in chat(api, session_id)
+
+
+@pytest.mark.parametrize(
+    ("words", "length", "targets"),
+    [
+        ("Make the first two ideas.", None, [15, 30]),
+        ("Make the first two ideas and make it 30.", 1, [30, 30]),
+    ],
+)
+def test_a_typed_go_can_keep_more_than_one_ideas_ideal_duration(
+    words: str,
+    length: int | None,
+    targets: list[int],
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    _card_shown(
+        producer,
+        product_page_url,
+        card={**CARD, "ideas": [IDEAS[0], {**IDEAS[1], "seconds": 30}, IDEAS[2]]},
+    )
+    producer.told(
+        words,
+        (
+            "take_owners_idea",
+            {"idea": None, "idea_number": None, "idea_numbers": [1, 2], "option_named": ""},
+        ),
+        "Planning them now.",
+    )
+
+    saved = _the_card(api, session_id)["answer"]
+    assert saved["plan"] == [0, 1]
+    assert saved["ads"] == [1, 2]
+    assert saved.get("length") == length
+    assert (
+        list(
+            Job.objects.filter(session_id=session_id)
+            .order_by("number")
+            .values_list("target_seconds", flat=True)
+        )
+        == targets
+    )
+    for number, seconds in enumerate(targets, start=1):
+        title = IDEAS[number - 1]["title"]
+        assert ("agent", f"Ad {number}: I'll make “{title}”, about {seconds} seconds.") in chat(
+            api, session_id
+        )
+    assert all(f"Ad {i}:" in results_of("take_owners_idea")[0] for i in (1, 2))
 
 
 @pytest.mark.parametrize(
