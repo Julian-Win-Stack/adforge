@@ -225,6 +225,8 @@ PART_CHECK_UNCHECKED = _developer("part_check_unchecked")
 PART_TRIED_AGAIN = _developer("part_tried_again")
 PHOTO_NOT_LABELLED = _developer("photo_not_labelled", product_wide=True)
 PHOTO_NOT_MEASURED = _developer("photo_not_measured", product_wide=True)
+SHOP_PHOTO_TOO_LITTLE_DETAIL = _developer("shop_photo_too_little_detail")
+SHOP_PHOTO_DETAIL_OWNER_OVERRIDE = _developer("shop_photo_detail_owner_override", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.

@@ -8,10 +8,18 @@ from pydantic import Field
 from chat import messages
 from chat.models import Message
 from gateway.models import ModelCall
-from jobs import library, library_items, real_photo, scene_references, step_lines
+from jobs import (
+    library,
+    library_items,
+    notices,
+    photo_quality,
+    real_photo,
+    scene_references,
+    step_lines,
+)
 from jobs.models import ProducedItem, Scene, SceneStep
 
-from . import one_agent_note, one_agent_scenes, reusable_media, step_signals
+from . import one_agent_note, one_agent_scenes, reusable_media, shop_photo_detail, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -26,15 +34,30 @@ DRAW = SceneStep.Kind.DRAW_SCENE_PICTURE
 END = SceneStep.Kind.END_SCENE_PICTURE
 
 
+class ShopPhotoBelowDetailFloor(Refused):
+    def __init__(self, scene: Scene, answer: str) -> None:
+        super().__init__(answer)
+        self.scene = scene
+
+
 class UseShopPhoto(AdTool, PhotoFit):
     """Fit an original shop photo as the scene's starting picture. Crop around a focus or
-    extend the background to fit the tall frame. The shot keeps the shop's original pixels."""
+    extend the background to fit the tall frame. A photo needs 600 real pixels across the
+    fitted frame. A photo below that line can still be a reference in draw_scene_picture."""
 
     name = "use_shop_photo"
     scene: int
     library_item: int = Field(description="The number of an original shop photo in this ad.")
     method: real_photo.FitChoice = Field(
         description="Crop around the focus or extend the background."
+    )
+    owner_photo_quote: str | None = Field(
+        default=None,
+        description=(
+            "For a photo under the detail line, quote the owner's exact sentence from their "
+            "latest message asking to use this library photo as the shot. The sentence names "
+            "the photo number and, when there are several, the scene or ad number."
+        ),
     )
 
     def photo(self, scene: Scene) -> library.LibraryEntry:
@@ -56,6 +79,20 @@ class UseShopPhoto(AdTool, PhotoFit):
         return original
 
     def run(self, call: ToolCall) -> str | ToolResult:
+        try:
+            return self._run(call)
+        except ShopPhotoBelowDetailFloor as refusal:
+            # The start rolled back, so this developer notice records the refusal separately.
+            notices.post_notice(
+                refusal.scene.job,
+                notices.SHOP_PHOTO_TOO_LITTLE_DETAIL,
+                f"Scene {self.scene}, library photo {self.library_item}. {refusal}",
+                Message.Level.PROBLEM,
+                scene=self.scene,
+            )
+            raise
+
+    def _run(self, call: ToolCall) -> str | ToolResult:
         with transaction.atomic():
             existing = call.scene_steps.filter(kind=DRAW).first()
             if existing is not None:
@@ -77,6 +114,7 @@ class UseShopPhoto(AdTool, PhotoFit):
                         "this shot needs that plain photo before fitting it."
                     )
                 one_agent_scenes.require_idle_scene(scene)
+                self._require_detail(call, scene, original)
                 run, filing = one_agent_scenes.run_for_making(call, scene)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
@@ -111,6 +149,37 @@ class UseShopPhoto(AdTool, PhotoFit):
                     call.save(update_fields=["result", "answer", "pictures"])
                     return answer
         return f"Started fitting scene {self.scene}'s shop photo. You'll see the fitted picture."
+
+    def _require_detail(self, call: ToolCall, scene: Scene, original: library.LibraryEntry) -> None:
+        measurement = photo_quality.measure_file(scene.job, original.file)
+        if measurement is None:
+            return
+        detail = shop_photo_detail.real_pixels(measurement, self.method, self.focus_x, self.focus_y)
+        floor = shop_photo_detail.MIN_REAL_PIXELS
+        if detail >= floor:
+            return
+        if shop_photo_detail.owner_asked_for_shot(
+            call, scene, self.library_item, self.owner_photo_quote
+        ):
+            notices.post_notice(
+                scene.job,
+                notices.SHOP_PHOTO_DETAIL_OWNER_OVERRIDE,
+                f"Scene {scene.number} used library photo {self.library_item} with "
+                f"{int(detail)} real pixels across at the owner's request.",
+                Message.Level.INFO,
+                scene=scene.number,
+            )
+            return
+        alternative = shop_photo_detail.alternative(
+            scene, original, measurement, self.method, self.focus_x, self.focus_y
+        )
+        raise ShopPhotoBelowDetailFloor(
+            scene,
+            f"Library photo {self.library_item} would give {int(detail)} real pixels across "
+            f"the frame with the {self.method} fit. A starting picture needs "
+            f"{shop_photo_detail.MIN_REAL_PIXELS}. "
+            "Use this photo as a drawing reference with draw_scene_picture." + alternative,
+        )
 
 
 def fit_photo(step: SceneStep) -> ProducedItem:

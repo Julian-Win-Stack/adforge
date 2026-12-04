@@ -38,8 +38,11 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    product references and every visible cast member's saved picture, then reports the picture
    check. Pick each visible person who wears the product to draw even a close or cropped shot
    from their saved picture. The tool labels those references with their gender and age.
-   `use_shop_photo` fits original shop pixels. `edit_scene_picture`, `make_end_picture` and
-   `show_close_frame` handle a single change, an exact ending and a previewed crop. References
+   `use_shop_photo` fits original shop pixels. A shop photo needs at least 600 real pixels
+   across the fitted frame to start a scene, unless the owner asks for that photo as the shot.
+   Photos below the line can still be drawing references. `edit_scene_picture`,
+   `make_end_picture` and `show_close_frame` handle a single change, an exact ending and a
+   previewed crop. References
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned

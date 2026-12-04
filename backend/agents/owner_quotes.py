@@ -59,17 +59,17 @@ def is_owner_sentence(session: Session, quote: str, *, through: int) -> bool:
 
 def owner_sentence_sources(session: Session, quote: str, *, through: int) -> list[Message]:
     """The messages that contain the quote as a complete sentence of the owner's own."""
+    return [message for message in _said(session, through) if message_has_owner_sentence(message, quote)]
+
+
+def message_has_owner_sentence(message: Message, quote: str) -> bool:
+    if message.role != Message.Role.USER or message.pasted_page:
+        return False
     words = _words(quote.strip().rstrip(".!?"))
-    if not words:
-        return []
-    return [
-        message
-        for message in _said(session, through)
-        if any(
-            _words(sentence.strip().rstrip(".!?")) == words
-            for sentence in re.split(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n", message.text)
-        )
-    ]
+    return bool(words) and any(
+        _words(sentence.strip().rstrip(".!?")) == words
+        for sentence in re.split(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n", message.text)
+    )
 
 
 def checked_owner_lines(

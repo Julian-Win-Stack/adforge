@@ -213,13 +213,8 @@ def fit(
         picture = _opened(photo)
     except (OSError, PIL.Image.DecompressionBombError) as error:
         raise PhotoNotFitted("the photo file could not be opened") from error
-    width, height = picture.size
-    left, _, right, _ = box = _crop_box(picture.size, focus_x, focus_y)
-    if (
-        method == "crop"
-        or width / height <= TALL
-        or (method is None and right - left >= width * LEAST_WIDTH_KEPT)
-    ):
+    box = _fit_crop_box(picture.size, method, focus_x, focus_y)
+    if box is not None:
         return Fitted(_tall(picture.crop(box), checkpoint_key=checkpoint_key), "cropped")
     prompt = EXTEND_PROMPT
     if continues_above and continues_below:
@@ -617,6 +612,26 @@ def _start(size: int, kept: int, centre: int) -> int:
     and kept inside the photo."""
     start = round(size * min(max(centre, 0), 100) / 100 - kept / 2)
     return min(max(start, 0), size - kept)
+
+
+def source_width(size: tuple[int, int], method: FitChoice, focus_x: int, focus_y: int) -> int:
+    """How many horizontal source pixels fill the frame with this fit."""
+    crop = _fit_crop_box(size, method, focus_x, focus_y)
+    return size[0] if crop is None else crop[2] - crop[0]
+
+
+def _fit_crop_box(
+    size: tuple[int, int], method: FitChoice | None, focus_x: int, focus_y: int
+) -> Box | None:
+    width, height = size
+    left, _, right, _ = box = _crop_box(size, focus_x, focus_y)
+    if (
+        method == "crop"
+        or width / height <= TALL
+        or (method is None and right - left >= width * LEAST_WIDTH_KEPT)
+    ):
+        return box
+    return None
 
 
 def _crop_box(size: tuple[int, int], focus_x: int, focus_y: int) -> Box:

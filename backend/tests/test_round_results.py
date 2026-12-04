@@ -476,9 +476,9 @@ def test_each_ads_library_is_exported_as_a_text_list_to_read_without_the_chat(
 
     # Page photos, the portrait made by the Producer, then the two library additions.
     assert (run / AD / "library.txt").read_text() == (
-        "1. The product from the front, alone on a plain background. (400 x 300 px, soft) "
+        "1. The product from the front, alone on a plain background. (400 x 300 px) "
         "Kind side, side front, alone yes. Colour green. From the page, product photo 1.\n"
-        "2. The product from the front, alone on a plain background. (1600 x 1200 px, soft) "
+        "2. The product from the front, alone on a plain background. (1600 x 1200 px) "
         "Kind side, side front, alone yes. Colour green. From the page, product photo 2.\n"
         "3. Portrait of cast member presenter. Kind side, side none, alone no. Colour none. "
         "From made by the producer from its own words.\n"
