@@ -125,6 +125,7 @@ def eval_plan() -> dict[str, Any]:
     return {
         "idea": "One mug fits a full morning tea routine.",
         "key_moment": 1,
+        "key_moment_face": "Presenter",
         "cast": [
             {
                 "name": "Presenter",

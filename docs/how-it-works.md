@@ -22,8 +22,12 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    brief that opens with the ad’s feeling. Each scene has its own action, duration, visible
    people, speaker and starting reference. A speaker outside the visible cast is heard off camera.
    Code derives the older scene labels used by the edit and cards. The plan answer names the
-   key moment scene and repeats its purpose. A replan carries that same scene through a
-   reorder and asks for a replacement key moment if the scene is replaced.
+   key moment scene and repeats its purpose. For an approved Ideas card choice with someone
+   on screen, the plan names whose face shows the feeling at that moment. The person must be
+   in the cast and visible in the filmed scene. An idea about the product can say "no one."
+   The owner can ask for hands only, a hidden face or no people in the chat. A replan carries
+   the same scene and face through a reorder and checks the choice again if the scene or
+   visible person changes.
    Each cast member has a planned age, style, voice and whether they wear the product, with
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.

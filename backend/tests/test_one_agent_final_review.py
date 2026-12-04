@@ -42,8 +42,8 @@ def test_scene_changes_only_get_the_whole_ad_reminder_after_go(
         turn(calls=[("show_plan_card", {**CARD, "ideas": _directions()})]),
     )
     producer.told(
-        "Go ahead with your pick.",
-        ("take_owners_idea", {"idea": None, "idea_number": None, "option_named": ""}),
+        "Go ahead with the product detail idea.",
+        ("take_owners_idea", {"idea": None, "idea_number": 2, "option_named": ""}),
     )
     chosen = Job.objects.get(number=2).chosen_plan
     assert chosen and chosen["idea"]

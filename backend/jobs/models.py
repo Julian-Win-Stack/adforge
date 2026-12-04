@@ -245,6 +245,9 @@ class Job(models.Model):
         editable=False,
         help_text="The scene where the ad's feeling lands, from its plan.",
     )
+    key_moment_face = models.CharField(
+        max_length=100, blank=True, help_text="The cast member whose face shows the key moment."
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,

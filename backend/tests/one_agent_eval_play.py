@@ -224,6 +224,7 @@ class Chat:
                 plan(
                     idea=IDEA,
                     key_moment=1,
+                    key_moment_face=CAST[0]["name"] if speaking else None,
                     scenes=scenes,
                     person=None,
                     voice=None,
@@ -372,13 +373,19 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
     if state in {"page", "reference", "bad-file"}:
         return []
 
+    speaking = state in {"ready-speaking", "long-line"}
+    talking_idea = speaking or state == "ideas"
     ideas = [
         {
             **IDEAS[0],
             "title": "The host asks and the guest answers",
             "built_on": IDEA,
-            "who_is_on_screen": "Maya holds the mug and asks one question; Jo answers in one line.",
-            "spoken_lines": 2,
+            "who_is_on_screen": (
+                "Maya holds the mug and asks one question; Jo answers in one line."
+                if talking_idea
+                else "No one. Only a hand enters the product shot."
+            ),
+            "spoken_lines": 2 if talking_idea else 0,
             "feeling": "Seeing the mug in both hands makes its size feel familiar.",
         },
         *IDEAS[1:],
@@ -390,7 +397,6 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
     if state == "ideas":
         return []
 
-    speaking = state in {"ready-speaking", "long-line"}
     if state == "long-line":
         messages.add(
             chat.session, role=Message.Role.USER, text=f'My exact opening line is "{LONG_LINE}"'

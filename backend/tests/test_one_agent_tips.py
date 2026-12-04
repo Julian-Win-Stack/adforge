@@ -16,6 +16,7 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse
 from jobs.models import Job, ProducedItem, Scene
+from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import ScriptedProducer, results_of
 from .test_free_scene_plan import free_plan, free_scene
@@ -91,6 +92,7 @@ def test_the_ideas_card_delivers_scene_tips_before_the_plan(
         scene,
         person={"looks": "Long hair", "gender": "woman"},
         voice="A quiet, conversational voice" if spoken_lines else None,
+        key_moment_face=EARLIER_PRESENTER if "people" in card_books else None,
     )
     fake_model.respond(
         "produce", turn(calls=[("write_plan", plan)]), turn(says="The plan is saved.")

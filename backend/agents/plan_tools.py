@@ -19,6 +19,7 @@ from jobs.plan_form import (
     AdLook,
     AdPlanChoices,
     CastMember,
+    CastName,
     FreeScenePlan,
     PlanForm,
     PlannedCastMember,
@@ -29,7 +30,7 @@ from jobs.plan_form import (
     restoring_archived_plan,
 )
 
-from . import page_video_watch, product_shot_request
+from . import owner_face_requests, page_video_watch, product_shot_request
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET
@@ -83,6 +84,10 @@ _SAME_FIELDS = (
     ("line", "the spoken words"),
     ("start_photo", "the starting picture's library number"),
 )
+_FACE_AT_KEY_MOMENT = (
+    "Plan a scene where that person's face is seen at the key moment, or, if this is really "
+    'a product idea, show a new Ideas card with "no one" on screen.'
+)
 
 
 class _PlanTarget(AdTool):
@@ -116,6 +121,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
         idea: str,
         cast: list[CastMember],
         key_moment: int | None,
+        key_moment_face: str | None,
+        owner_no_face_quote: str | None,
     ) -> str:
         needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
             job, call.created_at
@@ -228,6 +235,17 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     )
                 )
             key_moment = self._key_moment(job, kept, checked, key_moment)
+            face = self._key_moment_face(
+                call,
+                job,
+                checked,
+                kept,
+                key_moment,
+                cast,
+                key_moment_face,
+                owner_no_face_quote,
+                old_scene_count=len(old),
+            )
             if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
             if not checked.problems:
@@ -244,6 +262,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     idea=idea,
                     cast=cast,
                     key_moment=key_moment,
+                    key_moment_face=face,
                 )
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
         if checked.length_finding:
@@ -271,6 +290,72 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 "Choose the key moment. Give the number of the scene where the ad's feeling lands."
             )
         return None
+
+    def _key_moment_face(
+        self,
+        call: ToolCall,
+        job: Job,
+        checked: CheckedPlan,
+        kept: dict[int, Scene],
+        key_moment: int | None,
+        cast: list[CastMember],
+        face: str | None,
+        owner_no_face_quote: str | None,
+        *,
+        old_scene_count: int,
+    ) -> str:
+        # The answer saves a separate snapshot of plan_card.chosen for each ad.
+        answer = job.chosen_plan or {}
+        idea = answer.get("idea")
+        if answer.get("owner_idea") or not isinstance(idea, dict):
+            return ""
+        who = idea.get("who_is_on_screen")
+        if not isinstance(who, str) or not who.strip():
+            return ""
+        if who.strip().casefold().startswith("no one"):
+            if face is not None:
+                checked.problems.append(
+                    'Leave the key-moment face empty for an idea that says "no one" on screen.'
+                )
+            return ""
+        if key_moment is None:
+            return ""
+
+        earlier = kept.get(key_moment)
+        if owner_face_requests.allows_no_face(
+            call,
+            job,
+            owner_no_face_quote,
+            key_moment=key_moment,
+            scene_count=len(self.scenes),
+            earlier=earlier,
+            old_scene_count=old_scene_count,
+        ):
+            return ""
+        scene = self.scenes[key_moment - 1]
+        people = (scene.people or []) if isinstance(scene, _StoredReplannedScene) else []
+        if (
+            face is None
+            and earlier is not None
+            and earlier.pk == job.key_moment_id
+            and job.key_moment_face in people
+        ):
+            face = job.key_moment_face
+
+        if not cast:
+            problem = "The person idea needs a named cast member."
+        elif face is None:
+            problem = "Name whose face the viewer reads at the key moment."
+        elif face not in {member.name for member in cast}:
+            problem = f"The key-moment face {face!r} is not a cast member."
+        elif scene.on_screen == "text":
+            problem = "The key-moment scene is text-only."
+        elif face not in people:
+            problem = f"The key-moment scene does not list {face!r} in its people."
+        else:
+            return face
+        checked.problems.append(f"{problem} {_FACE_AT_KEY_MOMENT}")
+        return ""
 
     def _scenes_to_keep(
         self,
@@ -394,6 +479,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         idea: str | None,
         cast: list[CastMember] | None,
         key_moment: int | None,
+        key_moment_face: str,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
         plan_edits.take_out(job, removed)
@@ -469,7 +555,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 key_scene.save(update_fields=["key_moment_seconds"])
             job.idea = idea
             job.key_moment = key_scene
-            updated.extend(("idea", "key_moment"))
+            job.key_moment_face = key_moment_face
+            updated.extend(("idea", "key_moment", "key_moment_face"))
         if cast is not None:
             job.cast = [member.model_dump(exclude_defaults=True) for member in cast]
             updated.append("cast")
@@ -541,10 +628,21 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     )
     key_moment: StrictInt | None = Field(
         default=None,
-        description="The number in this plan of the scene where the feeling lands. With people, "
-        "show someone visibly feeling it through their face or body. Otherwise choose the scene "
-        "the ad is about. Give it in a first plan or when replacing the previous key moment. "
+        description="The number in this plan of the scene where the feeling lands. Give it in a "
+        "first plan or when replacing the previous key moment. "
         "On a replan, leave it null to keep the same scene using same_as.",
+    )
+    key_moment_face: CastName | None = Field(
+        default=None,
+        description="Whose face the viewer reads at the key moment. Give the cast member's name, "
+        "or leave it null for an idea with no one on screen or when the owner asks to hide faces. "
+        "On a replan, null keeps the saved name if the same scene still lists that person.",
+    )
+    owner_no_face_quote: str | None = Field(
+        default=None,
+        description="The owner's full sentence asking for a hidden face, hands only, or no "
+        "people. Keep any ad or scene they named in the quote. Leave it null when they made no "
+        "such request.",
     )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
     cast: list[PlannedCastMember] = Field(
@@ -584,7 +682,16 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         normalized = _SavedPlan.model_validate(
-            self.model_dump(exclude={"idea", "scenes", "cast", "key_moment"})
+            self.model_dump(
+                exclude={
+                    "idea",
+                    "scenes",
+                    "cast",
+                    "key_moment",
+                    "key_moment_face",
+                    "owner_no_face_quote",
+                }
+            )
             | {
                 "scenes": [
                     scene.for_storage(
@@ -606,6 +713,8 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
             idea=self.idea,
             cast=[CastMember.model_validate(member.model_dump()) for member in self.cast],
             key_moment=self.key_moment,
+            key_moment_face=self.key_moment_face,
+            owner_no_face_quote=self.owner_no_face_quote,
         )
 
 

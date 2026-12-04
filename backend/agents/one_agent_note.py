@@ -102,7 +102,10 @@ def _accepted_idea_title(job: Job) -> str:
 
 
 def _scene_line(scene: Scene, states: Sequence[str]) -> str:
-    key = " [key moment]" if scene.pk == scene.job.key_moment_id else ""
+    key = ""
+    if scene.pk == scene.job.key_moment_id:
+        face = f", face: {scene.job.key_moment_face}" if scene.job.key_moment_face else ""
+        key = f" [key moment{face}]"
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
     distance = f" ({scene.distance})" if scene.distance else ""

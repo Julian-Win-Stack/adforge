@@ -220,8 +220,8 @@ def test_giving_up_after_two_failed_takes_requires_a_different_shot(
         "Show the ideas.", turn(calls=[("show_plan_card", {**CARD, "ideas": _directions()})])
     )
     producer.told(
-        "Go ahead with your pick.",
-        ("take_owners_idea", {"idea": None, "idea_number": None, "option_named": ""}),
+        "Go ahead with the product detail idea.",
+        ("take_owners_idea", {"idea": None, "idea_number": 2, "option_named": ""}),
     )
     producer.told("Plan that ad.", ("write_plan", _approved_plan()))
     assert "Key moment" in results_of("write_plan")[-1]

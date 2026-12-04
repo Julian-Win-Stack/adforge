@@ -41,6 +41,9 @@ from .picture_check import check
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
 SHOP_MODEL_REDRAW = "shop_model_redraw"
 DRAW_PURPOSE = "draw_scene_picture"
+KEY_MOMENT_FACE_LINE = (
+    "Keep {person}'s face in frame, in focus and easy to read, with the product in the same frame."
+)
 _SHOP_MODEL_REFUSAL = "Draw the same shot with a hand or a faceless person"
 
 
@@ -252,11 +255,18 @@ def draw_starting_picture(
                 if shop_models
                 else ""
             )
+            face = (
+                KEY_MOMENT_FACE_LINE.format(person=scene.job.key_moment_face)
+                if scene.pk == scene.job.key_moment_id and scene.job.key_moment_face
+                else ""
+            )
             prompt = (
                 edit_prompt(form, jobs)
                 if isinstance(form, PictureEdit)
                 else "\n".join(
-                    part for part in [*jobs, form.description, setting, PRODUCT_DESIGN_LINE] if part
+                    part
+                    for part in [*jobs, form.description, face, setting, PRODUCT_DESIGN_LINE]
+                    if part
                 )
             )
             keys = ([editing.file] if editing else []) + [p.file for p in photos]
