@@ -179,7 +179,10 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (LibraryItem, "cut_out"),
     (MarkedFix, "boxes"),
     (MarkedFix, "close_ups"),
-    *((ProducedItem, name) for name in ("words", "captions", "end_card", "music_beat_cuts")),
+    *(
+        (ProducedItem, name)
+        for name in ("words", "captions", "end_card", "music_beat_cuts", "music_ending")
+    ),
     (ProductPhoto, "copy_links"),
     (ProductVideo, "frames"),
     (ProductVideo, "watched"),
