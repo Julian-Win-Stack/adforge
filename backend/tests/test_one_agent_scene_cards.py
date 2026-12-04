@@ -65,7 +65,7 @@ def test_quiet_scene_work_tells_the_chat_when_the_producer_stops(
     assert reply["text"] == "Yes. You can pause after filming."
 
     producer.told("Start filming.", film(), turn())
-    fake_model.respond("produce", turn())
+    # The pause is code's to say: the producer isn't woken by it.
     assert pause(api, producer.session_id)["paused"]
     assert any("cancelled by the pause" in msg["text"] for msg in api.get(path).json()[initial:])
 

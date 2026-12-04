@@ -376,9 +376,9 @@ def test_pause_cancels_a_queued_draw_and_refuses_new_work(
     )
     say("Draw the scenes.")
 
-    first, second = results_of("draw_scene_picture")
+    # The turn in flight at the pause is cut: its draw never becomes a call.
+    [first] = results_of("draw_scene_picture")
     assert "started" in first.casefold()
-    assert "paused" in second.casefold()
     assert len(steps.held) == 1
     steps.run_held()
     assert not handoffs("draw_scene_picture")

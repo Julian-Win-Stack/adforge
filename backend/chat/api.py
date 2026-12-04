@@ -1145,17 +1145,12 @@ def _scenes_noted(
 
 @api_view(["POST"])
 def pause_session(request: Request, session_id: str) -> Response:
-    """The pause button: stop the session's producer from starting anything new until the
+    """The pause button: cut the producer's turn in flight and start nothing new until the
     shop owner writes. Steps waiting for the worker are cancelled, steps it took finish and
-    are kept, and the producer is told which (agents/pause.py). Pressing it again while paused
-    does nothing more."""
-    # Under the lock every message sent takes before it looks for another busy session: the
-    # pause still holds and cancels, but the producer only reads it once no other session
-    # works, so pausing never starts a second one.
-    with transaction.atomic():
-        hold_one_at_a_time_lock()
-        found = _session_for_view(session_id)
-        pause.pause(found, wake=not another_session_is_busy(found))
+    are kept, and the producer is told which on its next run (agents/pause.py). Pressing it
+    again while paused does nothing more."""
+    found = _session_for_view(session_id)
+    pause.pause(found)
     return Response({"paused": True})
 
 

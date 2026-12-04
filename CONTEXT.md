@@ -79,8 +79,11 @@ A shop owner's message whose number is past the session's Producer read mark. Th
 The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply or a message with marked fixes can only be removed.
 
 **Pause**:
-The shop owner's button that stops new work until they write again. Queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request; the Producer reads how far it got with its other results. The owner's next message ends the pause.
+The shop owner's button that stops the Producer at once and starts nothing until they write again. The Producer's turn in flight becomes a **Cut turn**; queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request. The chat's paused line is code's, and the Producer is not woken: it reads the pause's note and how far each step got with the owner's next message or plan card answer, which ends the pause.
 _Avoid_: Stop, hold, cancel
+
+**Cut turn**:
+A Producer turn whose reply and unstarted tool calls are thrown away because the owner pressed Pause after the turn began. Each Pause raises the session's cut stamp; a turn remembers the stamp it began under, so it stays cut even once the owner's next message has ended the pause. A developer record keeps what a turn cut before it was saved said and asked for.
 
 ### The agents
 

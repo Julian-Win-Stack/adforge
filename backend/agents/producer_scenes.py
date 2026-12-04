@@ -43,6 +43,7 @@ from jobs.work import (
 )
 
 from . import (
+    cut,
     dropped_ads,
     hard_list,
     loop,
@@ -675,6 +676,8 @@ def _start_step(
             ad = Job.with_dropped.get(pk=scene.job_id)
             if ad.dropped_at is not None:
                 raise Refused(dropped_ads.refusal(ad))
+            if cut.call_is_cut(call):
+                raise Refused(cut.NOT_RUN)
             step = SceneStep.objects.create(
                 scene=scene,
                 kind=kind,

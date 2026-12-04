@@ -156,9 +156,9 @@ def test_the_one_agent_starts_no_new_picture_after_the_owner_pauses(
     response = api.post(endpoint, {"text": "Draw the scenes."})
     assert response.status_code == 201, response.json()
 
-    queued, refused = results_of("draw_scene_picture")
+    # The turn in flight at the pause is cut: its draw never becomes a call.
+    [queued] = results_of("draw_scene_picture")
     assert "started" in queued.casefold()
-    assert "paused" in refused.casefold()
     assert len(steps.held) == 1
     steps.run_held()
     assert not handoffs("draw_scene_picture")

@@ -11,6 +11,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import tasks
+from agents.pause import paused_notice
 from gateway.fake import FakeModel, turn
 from gateway.types import EDITING_FOR
 from jobs.library_items import library_text
@@ -95,7 +96,7 @@ def test_a_draw_running_at_the_pause_keeps_its_paid_recolour_and_never_asks_for_
     assert "recoloured" in library_text(Job.objects.get())
     # The shop owner sees nothing new but the pause's own line.
     assert [said for said in chat(api, session_id) if said not in shown_before] == [
-        ("notice", "Paused. Nothing new is started until you write.")
+        ("notice", paused_notice(1))
     ]
     assert recorded(api, session_id, kind="step_stopped_by_pause")
     # While the pause holds, the stop wakes nobody: the producer reads it once the owner writes.

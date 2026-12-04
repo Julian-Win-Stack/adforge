@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
-from functools import cache
+from functools import cache, partial
 from typing import Any, ClassVar, Literal
 from urllib.parse import urlsplit
 
@@ -63,7 +63,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import ads_in_making, execution_boundary, fold, picture_budget, producer_history
+from . import ads_in_making, cut, execution_boundary, fold, picture_budget, producer_history
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -414,6 +414,10 @@ def _turns(
     # can't take another turn until every tool it asked for has handed back a result.
     interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
     for call in interrupted:
+        # One of a cut turn is not run again, unless its tool already committed its answer.
+        if call.answer != "made" and cut.is_cut(session.pk, call.turn_stamp):
+            _not_run(session, [call])
+            continue
         settle(
             agent, call, counted=not call.call_id.startswith(AUTOMATIC_PAGE_CALL), restarted=True
         )
@@ -425,6 +429,12 @@ def _turns(
                 if agent.keeps_read_mark
                 else None
             )
+            # While the shop owner's pause holds, the agent takes no turn: it reads what came
+            # meanwhile with their next message.
+            if agent.pausable and paused(session):
+                return WorkEnd(locked.producer_read_up_to if locked is not None else 0)
+            stamp = cut.stamp_now(session) if agent.pausable else None
+            read_before = locked.producer_read_up_to if locked is not None else 0
             app_call = (
                 before_turn(locked) if before_turn is not None and locked is not None else None
             )
@@ -486,22 +496,45 @@ def _turns(
         job = ads[0] if len(ads) == 1 else None
         words = presenter_words(job.person_gender if job else "")
         with tracing.agent_turn(agent.name):
-            turn = take_a_turn(
-                session=session,
-                job=job,
-                purpose=agent.purpose,
-                instructions=words.render(agent.instructions),
-                conversation=conversation,
-                tools=[words.tool(spec) for spec in agent.tool_specs()],
-                done="the work on your ad carried on",
-                snapshot=snapshot,
-            )
+            try:
+                turn = cut.ask_unless_cut(
+                    session,
+                    stamp,
+                    partial(
+                        take_a_turn,
+                        session=session,
+                        job=job,
+                        purpose=agent.purpose,
+                        instructions=words.render(agent.instructions),
+                        conversation=conversation,
+                        tools=[words.tool(spec) for spec in agent.tool_specs()],
+                        done="the work on your ad carried on",
+                        snapshot=snapshot,
+                    ),
+                )
+            except cut.TurnCut:
+                _forget_the_read(session, read_before)
+                cut.record_cut(session, says="", calls=[], why="while its model call was still out")
+                return WorkEnd(read_before)
             # A tool past the limit is refused, and the agent gets one turn to tell the user.
             # Asking for another tool instead, it is stopped.
             stopped = turn.calls and _calls_since_the_user_spoke(session) > _limit()
             # What the agent said and the tools it asked for are written down together, before
             # any tool runs, so a restart finds both or neither.
             with transaction.atomic():
+                # Looked at under the session's lock, which the pause takes too: a turn cut
+                # before it is saved leaves nothing in the chat or the agent's conversation.
+                if cut.is_cut(session.pk, stamp, lock=True):
+                    _forget_the_read(session, read_before)
+                    asked = [(each.tool, each.arguments) for each in turn.calls]
+                    cut.record_cut(
+                        session,
+                        says=turn.says or "",
+                        calls=[tool for tool, _ in asked],
+                        why="as its model answered",
+                    )
+                    cut.note_not_run(session, asked)
+                    return WorkEnd(read_before)
                 # Save the fold with the turn, while fresh background answers are still unread.
                 if agent.folds:
                     fold.fold_if_past(
@@ -538,6 +571,7 @@ def _turns(
                         session=session,
                         agent=agent.name,
                         read_up_to=read_up_to,
+                        turn_stamp=stamp,
                         tool=asked.tool,
                         call_id=asked.call_id,
                         **_why_apart(agent, asked.arguments),
@@ -548,14 +582,15 @@ def _turns(
                 if agent.holds_the_turn is not None and agent.holds_the_turn(session):
                     continue
                 return WorkEnd(read_up_to)
-            for call in calls:
-                # Read before each call, so a pause pressed meanwhile reaches the agent
-                # between its calls rather than after the whole turn.
-                held = _held_since_the_user_spoke(session)
-                if held is not None:
-                    _refuse_unrun(call, held)
-                else:
-                    settle(agent, call, new=True)
+            for number, call in enumerate(calls):
+                # Looked at before each call, so a pause pressed meanwhile cuts the turn
+                # between its calls: the one running finishes, and the rest aren't run.
+                with transaction.atomic():
+                    was_cut = cut.is_cut(session.pk, stamp, lock=True)
+                if was_cut:
+                    _not_run(session, calls[number:])
+                    break
+                settle(agent, call, new=True)
 
 
 def _decide_which_arrived_mid_work(locked: Session) -> None:
@@ -1471,14 +1506,23 @@ def _held_by_the_pause(agent: Agent, call: ToolCall, tool: type[Tool] | None) ->
     )
 
 
-def _held_since_the_user_spoke(session: Session) -> str | None:
-    """Why the calls left of the agent's turn are refused unrun, or None to run them: the
-    shop owner paused and the agent hasn't been given the pause's note yet, so it reads it
-    before anything more runs. This holds even once the shop owner's next message has ended
-    the pause: the calls were chosen before the agent knew of either."""
-    if unread_pause_notes(session).exists():
-        return PAUSED
-    return None
+def _not_run(session: Session, calls: Sequence[ToolCall]) -> None:
+    """Answer each call of a cut turn as not run, starting nothing, and add them to the
+    pause's note."""
+    for call in calls:
+        call.result = cut.NOT_RUN
+        call.answer = "cant"
+        call.finished_at = timezone.now()
+        call.save(update_fields=["result", "answer", "finished_at"])
+    cut.note_not_run(session, [(call.tool, call.arguments) for call in calls])
+
+
+def _forget_the_read(session: Session, read_before: int) -> None:
+    """Put the read mark back where it was before a cut turn: the messages that turn was
+    given were never answered, so they are waiting again."""
+    Session.objects.filter(pk=session.pk, producer_read_up_to__gt=read_before).update(
+        producer_read_up_to=read_before
+    )
 
 
 def unread_pause_notes(session: Session) -> QuerySet[SystemNote]:

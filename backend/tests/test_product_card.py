@@ -384,10 +384,14 @@ def test_a_paused_restart_reports_whether_the_correction_committed_before_the_wo
         assert checkpoint.answer == "made" and "12 cm tall" in checkpoint.result
     reply = checkpoint.result
 
-    pause.pause(Session.objects.get(pk=session_id), wake=False)
+    pause.pause(Session.objects.get(pk=session_id))
     the_producer_died(session_id)
-    fake_model.respond("produce", turn(says="I've paused."))
     restart_dead_producers()
+    # Paused, the producer isn't started again: the checkpoint waits for the owner's word.
+    checkpoint.refresh_from_db()
+    assert checkpoint.finished_at is None
+    fake_model.respond("produce", turn(says="Going on."))
+    say("Go on")
 
     checkpoint.refresh_from_db()
     assert checkpoint.finished_at is not None

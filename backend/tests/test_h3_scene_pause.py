@@ -32,11 +32,10 @@ def test_an_owner_can_pause_a_queued_draw_and_continue_with_new_words(
     calling(fake_model, say, draw(1, description=first))
     [queued] = steps.held
 
-    fake_model.respond("produce", turn(calls=[draw(1)]), turn(says="Paused."))
     assert pause(api, session_id) == {"paused": True}
     steps.run_held()
     assert SceneStep.objects.get(pk=queued).status == SceneStep.Status.CANCELLED
-    assert results_of("draw_scene_picture")[-1].startswith("Refused: paused")
+    assert len(results_of("draw_scene_picture")) == 1
     assert "draw_scene_picture" not in paid_for()
 
     current = "Keep its handle visible beside the presenter's face."

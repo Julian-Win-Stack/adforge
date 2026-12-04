@@ -384,8 +384,9 @@ export function Chat({
   const pageAsk = pagePanel(messages);
   // Something to pause: the producer working, or a scene's picture or clip being made.
   const pausable = sessionId !== null && !paused && (producerHasTheFloor || makingScene);
-  // Scene and page work can continue after the Producer's turn ends.
-  const agentWorking = stepLine !== null || producerHasTheFloor || makingScene;
+  // Scene and page work can continue after the Producer's turn ends. While paused nothing
+  // shows as working, even a step still finishing: the paused line says so.
+  const agentWorking = !paused && (stepLine !== null || producerHasTheFloor || makingScene);
   const turnStarted =
     [...messages].reverse().find((message) => message.role === "user")?.created_at ?? null;
   const pasted = lastPastedPage(messages);
@@ -680,8 +681,9 @@ export function Chat({
               onPause={
                 pausable
                   ? async () => {
-                      await pauseSession(sessionId as string);
+                      // Shown at once: the press cuts the turn whatever the request's timing.
                       setPaused(true);
+                      await pauseSession(sessionId as string);
                     }
                   : undefined
               }

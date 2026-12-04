@@ -475,17 +475,16 @@ def test_while_paused_a_photo_holds_nothing(
     api: APIClient,
     session_id: str,
 ) -> None:
-    # The shop owner presses pause while the producer reads their note.
+    # The shop owner presses pause while the producer reads their note: its turn is cut.
     fake_model.respond(
         "produce",
         meanwhile(lambda: pause(api, session_id), turn(says="I'll use it.")),
-        turn(says="Paused."),
     )
 
     sending_notes(api, session_id, NOTES, [2])
 
     assert reminders() == []
-    assert [said for said in watched.owner_saw() if said[0] == "agent"][-1] == ("agent", "Paused.")
+    assert ("agent", "I'll use it.") not in watched.owner_saw()
 
 
 def test_a_newer_photo_gets_every_reminder_of_its_own(
@@ -648,7 +647,8 @@ def test_cant_use_owner_files_tells_the_owner_and_settles_named_photos_and_video
         ]
     )
     if while_paused:
-        # The producer first reads the pause; calls decided before it are held, even free ones.
+        # Paused while the producer reads the note: that turn is cut, and nothing more runs
+        # until the owner writes again.
         fake_model.respond(
             "produce", meanwhile(lambda: pause(api, session_id), turn(says="I'll pause."))
         )
@@ -665,8 +665,12 @@ def test_cant_use_owner_files_tells_the_owner_and_settles_named_photos_and_video
         },
         format="multipart",
     )
-
     assert sent.status_code == 201, sent.json()
+    if while_paused:
+        assert ("agent", "I'll pause.") not in watched.owner_saw()
+        again = api.post(f"/api/sessions/{session_id}/messages/", {"text": "Go on"}, format="json")
+        assert again.status_code == 201, again.json()
+
     assert reason in " ".join(text for role, text in watched.owner_saw() if role == "notice")
     assert ("agent", "The presenter stays as she is.") in watched.owner_saw()
     assert reminders() == []
