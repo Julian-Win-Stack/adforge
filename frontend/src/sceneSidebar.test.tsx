@@ -316,7 +316,7 @@ test("each clip has a dedicated fullscreen button even in a narrow panel", async
   const request = vi.fn().mockResolvedValue(undefined);
   player.requestFullscreen = request;
 
-  await userEvent.click(within(card).getByRole("button", { name: "View scene 2 fullscreen" }));
+  await userEvent.click(within(card).getByRole("button", { name: "Watch scene 2 full screen" }));
 
   expect(request).toHaveBeenCalledOnce();
 });

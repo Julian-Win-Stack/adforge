@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 import type { Caption } from "./api";
-import { FullscreenIcon } from "./icons";
+import { FullscreenFrame } from "./FullscreenFrame";
 
 /** The browser owns caption timing, seeking and native fullscreen playback (including iOS). */
 export function SceneClipPlayer({
@@ -20,38 +20,16 @@ export function SceneClipPlayer({
   autoPlay: boolean;
   video: RefObject<HTMLVideoElement | null>;
 }) {
-  const player = useRef<HTMLDivElement>(null);
-  const [fullscreen, setFullscreen] = useState(false);
-  const [error, setError] = useState(false);
   const track = useMemo(() => captionTrack(captions), [captions]);
 
-  useEffect(() => {
-    const changed = () => setFullscreen(document.fullscreenElement === player.current);
-    document.addEventListener("fullscreenchange", changed);
-    return () => document.removeEventListener("fullscreenchange", changed);
-  }, []);
-
-  async function toggleFullscreen() {
-    setError(false);
-    try {
-      if (document.fullscreenElement === player.current) {
-        await document.exitFullscreen();
-      } else if (player.current?.requestFullscreen) {
-        await player.current.requestFullscreen();
-      } else {
-        // iPhone Safari opens the video itself; its native player keeps the caption track.
-        const native = video.current as
-          (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
-        if (!native?.webkitEnterFullscreen) throw new Error("Fullscreen unavailable");
-        native.webkitEnterFullscreen();
-      }
-    } catch {
-      setError(true);
-    }
-  }
-
   return (
-    <div className="scene-clip-player" ref={player}>
+    // The whole frame goes full screen so the browser keeps drawing the caption track.
+    <FullscreenFrame
+      video={video}
+      name={`Watch scene ${scene} full screen`}
+      className="scene-clip-player"
+      whole
+    >
       <video
         ref={video}
         src={poster ? url : `${url}#t=0.1`}
@@ -76,21 +54,7 @@ export function SceneClipPlayer({
           />
         )}
       </video>
-      <button
-        type="button"
-        className="scene-fullscreen"
-        onClick={toggleFullscreen}
-        aria-label={fullscreen ? "Exit fullscreen" : `View scene ${scene} fullscreen`}
-        title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-      >
-        <FullscreenIcon />
-      </button>
-      {error && (
-        <p className="scene-fullscreen-error" role="alert">
-          Couldn't open fullscreen. Try again or use another browser.
-        </p>
-      )}
-    </div>
+    </FullscreenFrame>
   );
 }
 
