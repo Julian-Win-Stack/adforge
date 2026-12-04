@@ -17,7 +17,22 @@ from jobs import notices
 from .models import ToolCall
 
 # What a call of a cut turn hands back to the agent, instead of running.
-NOT_RUN = "Not run. The shop owner pressed Pause before this call started. Nothing was done."
+CUT = "Not run. The shop owner pressed Pause before this call started."
+NOT_RUN = f"{CUT} Nothing was done."
+
+
+# The turn whose model call runs on this context, as (session id, stamp), for work inside it
+# to look whether it was cut.
+_turn: contextvars.ContextVar[tuple[object, int] | None] = contextvars.ContextVar(
+    "cut_turn", default=None
+)
+
+
+def this_turn_was_cut() -> bool:
+    """Whether the turn whose model call is running here was cut since it began: what it
+    would still tell the shop owner is thrown away with it."""
+    turn = _turn.get()
+    return turn is not None and is_cut(turn[0], turn[1])  # type: ignore[arg-type]
 
 
 class TurnCut(Exception):
@@ -64,9 +79,13 @@ def ask_unless_cut[T](session: Session, stamp: int | None, ask: Callable[[], T])
     done = threading.Event()
     context = contextvars.copy_context()
 
+    def asking_in_turn() -> T:
+        _turn.set((session.pk, stamp))
+        return ask()
+
     def asking() -> None:
         try:
-            outcome["answer"] = context.run(ask)
+            outcome["answer"] = context.run(asking_in_turn)
         except BaseException as error:  # Raised again on the waiting thread.
             outcome["error"] = error
         finally:
@@ -82,15 +101,19 @@ def ask_unless_cut[T](session: Session, stamp: int | None, ask: Callable[[], T])
     return outcome["answer"]  # type: ignore[return-value]
 
 
-def record_cut(session: Session, *, says: str, calls: list[str], why: str) -> None:
-    """Keep what a turn cut before it was saved said and asked for, for a developer."""
-    asked = ", ".join(calls) if calls else "no tools"
-    said = f'It said: "{says}".' if says else "It said nothing."
+def record_cut(session: Session, *, says: str | None, calls: list[str] | None, why: str) -> None:
+    """Keep what a turn cut before it was saved said and asked for, for a developer. No
+    `says` and `calls`: its model's answer never came."""
+    if says is None or calls is None:
+        what = "Its model's answer never came, so it is not known."
+    else:
+        said = f'It said: "{says}".' if says else "It said nothing."
+        asked = ", ".join(calls) if calls else "no tools"
+        what = f"{said} It asked for: {asked}."
     notices.record(
         session,
         notices.TURN_CUT,
-        f"The producer's turn was cut {why}, so nothing of it was shown or run. {said} "
-        f"It asked for: {asked}.",
+        f"The producer's turn was cut {why}, so nothing of it was shown or run. {what}",
         Message.Level.INFO,
     )
 

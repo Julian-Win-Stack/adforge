@@ -414,8 +414,9 @@ def _turns(
     # can't take another turn until every tool it asked for has handed back a result.
     interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
     for call in interrupted:
-        # One of a cut turn is not run again, unless its tool already committed its answer.
-        if call.answer != "made" and cut.is_cut(session.pk, call.turn_stamp):
+        # One of a cut turn that never started is not run; one that started is settled as
+        # any other, so work already paid for isn't asked for again.
+        if call.started_at is None and cut.is_cut(session.pk, call.turn_stamp):
             _not_run(session, [call])
             continue
         settle(
@@ -514,7 +515,9 @@ def _turns(
                 )
             except cut.TurnCut:
                 _forget_the_read(session, read_before)
-                cut.record_cut(session, says="", calls=[], why="while its model call was still out")
+                cut.record_cut(
+                    session, says=None, calls=None, why="while its model call was still out"
+                )
                 return WorkEnd(read_before)
             # A tool past the limit is refused, and the agent gets one turn to tell the user.
             # Asking for another tool instead, it is stopped.
@@ -583,14 +586,11 @@ def _turns(
                     continue
                 return WorkEnd(read_up_to)
             for number, call in enumerate(calls):
-                # Looked at before each call, so a pause pressed meanwhile cuts the turn
-                # between its calls: the one running finishes, and the rest aren't run.
-                with transaction.atomic():
-                    was_cut = cut.is_cut(session.pk, stamp, lock=True)
-                if was_cut:
+                # A pause pressed meanwhile cuts the turn between its calls: the one running
+                # finishes, and settle answers the rest as not run.
+                if not settle(agent, call, new=True):
                     _not_run(session, calls[number:])
                     break
-                settle(agent, call, new=True)
 
 
 def _decide_which_arrived_mid_work(locked: Session) -> None:
@@ -691,12 +691,13 @@ def take_a_turn(
         # The refusal named no picture: it may be the words, so the pictures are left out of
         # this turn only, and the next turn is given them again.
         turn = ask([])
-        post_notice_or_record(
-            session,
-            job,
-            notices.LEFT_OUT_BY_THE_FILTER,
-            f"{left_out_by_the_filter([image.label for image in shown], done)} {GIVEN_AGAIN}",
-        )
+        if not cut.this_turn_was_cut():
+            post_notice_or_record(
+                session,
+                job,
+                notices.LEFT_OUT_BY_THE_FILTER,
+                f"{left_out_by_the_filter([image.label for image in shown], done)} {GIVEN_AGAIN}",
+            )
         return turn
     if left_out:
         with transaction.atomic():
@@ -704,12 +705,13 @@ def take_a_turn(
                 RefusedPicture(session=session, purpose=purpose, label=image.label, key=image.key)
                 for image in left_out
             )
-            post_notice_or_record(
-                session,
-                job,
-                notices.LEFT_OUT_BY_THE_FILTER,
-                left_out_by_the_filter([image.label for image in left_out], done),
-            )
+            if not cut.this_turn_was_cut():
+                post_notice_or_record(
+                    session,
+                    job,
+                    notices.LEFT_OUT_BY_THE_FILTER,
+                    left_out_by_the_filter([image.label for image in left_out], done),
+                )
     return turn
 
 
@@ -815,7 +817,12 @@ def not_shown(labels: Sequence[str]) -> str:
 def _refuse_unrun(call: ToolCall, why: str) -> None:
     """Keep a call the agent asked for before its run was held as refused for `why`, without
     running it, so nothing is paid for once the run has stopped or the shop owner paused."""
-    call.result = f"{REFUSED} {why} Nothing was done."
+    _answer_unrun(call, f"{REFUSED} {why} Nothing was done.")
+
+
+def _answer_unrun(call: ToolCall, result: str) -> None:
+    """Finish a call that never ran with `result`, as a can't."""
+    call.result = result
     call.answer = "cant"
     call.finished_at = timezone.now()
     call.save(update_fields=["result", "answer", "finished_at"])
@@ -828,15 +835,23 @@ def settle(
     counted: bool = True,
     new: bool = False,
     restarted: bool = False,
-) -> None:
+) -> bool:
     """Run the tool a checkpoint asked for, unless it is past the limit, and keep what it
     handed back, as a ToolAnswer: whatever the tool does, refuses or raises, the agent is
     answered and the run goes on. A call not `counted` against the limit is code's work, as
     the fixing agent's is, not an answer to the shop owner's message. A `new` call, just
     asked for, of an agent that asks why is refused when it has no `why`, once per tool in
     the session; one `restarted`, left unfinished by a worker that stopped, is run as it was
-    asked. Either one run with no `why` is said in red."""
+    asked. Either one run with no `why` is said in red. A `new` call of a turn the shop
+    owner cut since it began is left unrun for the caller to answer, and settle gives False;
+    otherwise True."""
     from . import producer_tips
+
+    if new:
+        with transaction.atomic():
+            was_cut = cut.call_is_cut(call)
+        if was_cut:
+            return False
 
     # A tool may commit its answer with its work before the loop finishes the checkpoint.
     # A restart settles that same answer without running the tool or applying a newer pause.
@@ -854,7 +869,9 @@ def settle(
         # Kept before the tool runs, for the scene steps it starts to find. A tool run again
         # after a restart is traced again, and the steps it starts then go inside that run.
         call.trace_id, call.observation_id = traced.ids()
-        call.save(update_fields=["trace_id", "observation_id"])
+        if not committed and call.started_at is None:
+            call.started_at = timezone.now()
+        call.save(update_fields=["trace_id", "observation_id", "started_at"])
         number = _calls_since_the_user_spoke(call.session, up_to=call)
         if committed:
             answer = ToolAnswer.handed_back(
@@ -897,7 +914,7 @@ def settle(
                     ToolCall.objects.select_for_update().only("finished_at").get(pk=call.pk)
                 )
                 if checkpoint.finished_at is not None:
-                    return
+                    return True
                 if call.answer == "made":
                     producer_tips.append_to(call)
                     fields.append("tip_files")
@@ -917,6 +934,7 @@ def settle(
             _refuse_unrun(pending, "the ad stopped because its required work was blocked.")
         raise blocked
     execution_boundary.after_tool(agent, call)
+    return True
 
 
 # What an agent that asks why is told of a call made without one. Said once per tool: the
@@ -1510,10 +1528,7 @@ def _not_run(session: Session, calls: Sequence[ToolCall]) -> None:
     """Answer each call of a cut turn as not run, starting nothing, and add them to the
     pause's note."""
     for call in calls:
-        call.result = cut.NOT_RUN
-        call.answer = "cant"
-        call.finished_at = timezone.now()
-        call.save(update_fields=["result", "answer", "finished_at"])
+        _answer_unrun(call, cut.NOT_RUN)
     cut.note_not_run(session, [(call.tool, call.arguments) for call in calls])
 
 

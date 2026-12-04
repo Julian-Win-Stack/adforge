@@ -290,7 +290,7 @@ def use_clip(call: ToolCall, scene: Scene, source: ProducedItem) -> ProducedItem
     if Session.objects.select_for_update().get(pk=call.session_id).paused_at:
         raise loop.Refused(loop.PAUSED)
     if cut.call_is_cut(call):
-        raise loop.Refused(cut.NOT_RUN)
+        raise loop.Refused(cut.CUT)
     _check_clip_people(scene, source)
     source_picture = source.picture
     sent = source.sent or {}

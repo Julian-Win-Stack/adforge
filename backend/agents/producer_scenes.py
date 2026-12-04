@@ -677,7 +677,7 @@ def _start_step(
             if ad.dropped_at is not None:
                 raise Refused(dropped_ads.refusal(ad))
             if cut.call_is_cut(call):
-                raise Refused(cut.NOT_RUN)
+                raise Refused(cut.CUT)
             step = SceneStep.objects.create(
                 scene=scene,
                 kind=kind,

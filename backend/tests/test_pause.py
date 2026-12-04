@@ -16,7 +16,7 @@ from django.db.models.signals import pre_save
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from agents import cut, tasks
+from agents import cut, one_agent_scenes, producer_scenes, tasks
 from agents import pause as pause_module
 from agents.loop import MID_WORK, SYSTEM_NOTE
 from agents.models import SystemNote, ToolCall
@@ -408,7 +408,6 @@ def test_a_pause_stops_the_wait_on_a_model_call_that_never_returns(
     deadline = time.monotonic() + 10
     while producer_turns() == turns and time.monotonic() < deadline:
         time.sleep(0.1)
-    time.sleep(0.5)
     assert ("agent", "Too late.") not in chat(api, session_id)
     assert recorded(api, session_id, kind="turn_cut")
 
@@ -566,6 +565,72 @@ def test_a_cut_turns_unfinished_call_is_not_run_after_the_worker_restarts(
 
     unfinished.refresh_from_db()
     assert unfinished.result == cut.NOT_RUN
+    assert not SceneStep.objects.exists()
+    assert "draw_scene_picture" not in paid_for()
+
+
+def test_a_cut_turns_call_that_had_started_is_settled_after_the_worker_restarts(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    fake_model.respond("produce", turn(says="Ready."))
+    say("Get ready")
+    session = Session.objects.get(pk=session_id)
+    # The worker stopped while this call of the turn ran, then the owner paused: what it
+    # began isn't dropped, it is settled as any call left by a restart.
+    started = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="read_ad",
+        call_id="call-running-at-the-restart",
+        arguments={"scene": None},
+        why="To see where the ad stands.",
+        turn_stamp=session.cut_stamp,
+        started_at=timezone.now(),
+    )
+    pause(api, session_id)
+
+    fake_model.respond("produce", turn(says="What next?"))
+    say("Hold on")
+
+    started.refresh_from_db()
+    assert started.finished_at is not None
+    assert started.result != cut.NOT_RUN
+
+
+def test_a_scene_tool_of_a_cut_turn_starts_no_step_even_once_the_pause_has_ended(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tool was let run, and the owner pauses and writes again while it starts its step:
+    the pause is over, but the turn that asked for the step was cut."""
+    starting = producer_scenes._start_step
+
+    def paused_and_written_meanwhile(*args: Any, **kwargs: Any) -> SceneStep:
+        pause(api, session_id)
+        sent = api.post(f"/api/sessions/{session_id}/messages/", {"text": "Wait"}, format="json")
+        assert sent.status_code == 201, sent.json()
+        return starting(*args, **kwargs)
+
+    monkeypatch.setattr(producer_scenes, "_start_step", paused_and_written_meanwhile)
+    monkeypatch.setattr(one_agent_scenes, "_start_step", paused_and_written_meanwhile)
+    fake_model.respond(
+        "produce",
+        turn(calls=[scene_call(1, "Scene 1 opens the ad.")]),
+        turn(says="Waiting."),
+    )
+
+    say("Make scene 1")
+
+    assert results_of("draw_scene_picture") == [f"Refused: {cut.NOT_RUN}"]
     assert not SceneStep.objects.exists()
     assert "draw_scene_picture" not in paid_for()
 

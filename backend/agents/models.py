@@ -49,6 +49,12 @@ class ToolCall(models.Model):
         max_length=200, help_text="The model's id for the call, which pairs it with its result."
     )
     arguments = models.JSONField(help_text="The tool's own arguments, without its `why`.")
+    started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the tool began to run. Blank for a call not started yet, which a cut "
+        "turn's call left by a restart never is.",
+    )
     turn_stamp = models.PositiveIntegerField(
         null=True,
         blank=True,
