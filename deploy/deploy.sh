@@ -73,7 +73,8 @@ fi
 
 "${compose[@]}" build
 
-running=$("${compose[@]}" ps --status running --services 2>/dev/null || true)
+# A failed ps stops here (set -e), rather than skipping the wait and the save.
+running=$("${compose[@]}" ps --status running --services)
 if grep -qx backend <<< "$running" && [[ "${FORCE:-0}" != 1 ]]; then
   wait_until_idle
 fi

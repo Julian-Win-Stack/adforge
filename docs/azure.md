@@ -21,7 +21,7 @@ There is no SSH. Two ways in:
 cd /srv/adforge && deploy/deploy.sh <branch-or-commit>
 ```
 
-- It builds first, then waits while ads are being made (checking every 30 s, up to `DEPLOY_WAIT_MINUTES`, default 60; then it exits 1 and restarts nothing), saves the database to `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (last 5 kept), and only then restarts. A run command that starts it must allow for the build plus the wait.
+- It builds first, then waits while ads are being made (checking every 30 s, up to `DEPLOY_WAIT_MINUTES`, default 60; then it exits 1 and restarts nothing), saves the database to `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (last 5 kept), and only then restarts. A run command that starts it must allow for the build plus the wait. An agent session on the VM (whose shell commands time out after about 10 min) starts it in the background (`nohup deploy/deploy.sh main > ~/deploy.log 2>&1 &`, or its tool's background mode) and reads the log; it never uses `FORCE=1` just because the wait is long.
 - `FORCE=1` skips the wait. Check nothing is running first: a restart kills running steps.
 - With no argument it builds what is checked out, local changes included (how a local-only test patch goes on).
 - A deploy that changes keys in `deploy/.env` only takes effect after `deploy.sh` restarts the containers.
