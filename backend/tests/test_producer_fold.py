@@ -413,7 +413,10 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     _card_shown(producer, product_page_url, card=people_card if already_delivered else CARD)
     first_card = _the_card(api, session_id)
     fake_model.respond("produce", turn(says="I have your first idea."))
-    assert _answer(api, session_id, first_card["id"], choices={"plan": 0, "length": 1}).status_code == 201
+    assert (
+        _answer(api, session_id, first_card["id"], choices={"plan": 0, "length": 1}).status_code
+        == 201
+    )
     request = "Use only words in the first ad."
     first_plan = free_plan(free_scene(text_only=True, owner_text_only_quote=request))
     producer.told(request, ("write_plan", first_plan), "I saved the first plan.")

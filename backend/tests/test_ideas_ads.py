@@ -90,7 +90,9 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
             turn(calls=[("write_plan", plan(scenes=[MIXED_SCENES[0]]))]),
             turn(says="The first ad's plan is ready."),
         )
-        first_go = _answer(api, session_id, _the_card(api, session_id)["id"], choices={"plan": 0, **OWNERS_15})
+        first_go = _answer(
+            api, session_id, _the_card(api, session_id)["id"], choices={"plan": 0, **OWNERS_15}
+        )
         assert first_go.status_code == 201
         first = Job.objects.get()
         assert first.scenes.count() == 1, results_of("write_plan")
