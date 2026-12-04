@@ -80,10 +80,10 @@ def fold_if_past(
         )
         return []
 
-    whole = [each for each in finished if not each.fold_line]
-    if any(call.tip_files for call in whole):
-        from .producer_tips import fold_protection
+    from .producer_tips import fold_protection, has_advice_or_example
 
+    whole = [each for each in finished if not each.fold_line]
+    if any(has_advice_or_example(call) for call in whole):
         protected = fold_protection(session)
         whole = [call for call in whole if not protected.protects(call)]
     # The oldest share of the calls that are shorter folded: a call with a one-sentence answer

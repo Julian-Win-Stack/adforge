@@ -36,6 +36,11 @@ _NO_PHOTO_NEXT = (
 )
 
 
+def saved_card_answer(call: ToolCall) -> str:
+    """Recover the answer when the owner-visible card committed before the tool did."""
+    return _CARD_SHOWN if PlanCard.objects.filter(tool_call=call).exists() else ""
+
+
 class Idea(BaseModel):
     """One idea the shop owner can make into an ad."""
 
@@ -71,8 +76,9 @@ class OneAgentIdea(Idea):
     who_is_on_screen: str | None = Field(
         default=None,
         description="Who appears and what they do with the product, or 'no one' for a product-only "
-        "idea. Say how many spoken lines there are, including when there are none.",
+        "idea.",
     )
+    spoken_lines: int = Field(ge=0, description="How many spoken lines this idea has.")
     feeling: str | None = Field(
         default=None,
         description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
@@ -129,8 +135,8 @@ class ShowPlanCard(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        if PlanCard.objects.filter(tool_call=call).exists():
-            return _CARD_SHOWN
+        if answer := saved_card_answer(call):
+            return answer
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
@@ -354,7 +360,7 @@ def shown(card: PlanCard) -> dict[str, object]:
                         **{
                             key: value
                             for key, value in idea.items()
-                            if key not in {"who_is_on_screen", "feeling"}
+                            if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
                         },
                     }
                     for idea in question["choices"]

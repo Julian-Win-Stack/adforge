@@ -32,15 +32,17 @@ def _directions() -> list[dict[str, Any]]:
             "why": "It gives the buyer a way to imagine the product in use.",
             "length_reason": "The idea shows one change.",
             "who_is_on_screen": people,
+            "spoken_lines": lines,
             "feeling": feeling,
         }
-        for kind, title, reason, opens, people, feeling in (
+        for kind, title, reason, opens, people, lines, feeling in (
             (
                 "Gifting",
                 "Thought of you",
                 "A personal gift",
                 "One friend makes room at the table.",
                 PEOPLE,
+                0,
                 FEELING,
             ),
             (
@@ -49,6 +51,7 @@ def _directions() -> list[dict[str, Any]]:
                 "The distinctive finish",
                 "Light finds the edge.",
                 "No one. No spoken lines.",
+                0,
                 "Curiosity",
             ),
             (
@@ -57,6 +60,7 @@ def _directions() -> list[dict[str, Any]]:
                 "Easy to use daily",
                 "Two people are getting ready.",
                 "One person helps another put it on and says one short line.",
+                1,
                 "Getting ready together feels like an easy part of the day.",
             ),
         )
@@ -99,7 +103,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
             **{
                 key: value
                 for key, value in idea.items()
-                if key not in {"who_is_on_screen", "feeling"}
+                if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
             },
             "different_from_video": "",
         }
@@ -131,7 +135,7 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
         {
             key: value
             for key, value in idea.items()
-            if key not in {"who_is_on_screen", "feeling", "length_reason"}
+            if key not in {"who_is_on_screen", "spoken_lines", "feeling", "length_reason"}
         }
         for idea in _directions()
     ]

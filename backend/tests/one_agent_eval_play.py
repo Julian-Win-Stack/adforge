@@ -354,6 +354,7 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
             "title": "The host asks and the guest answers",
             "built_on": IDEA,
             "who_is_on_screen": "Maya holds the mug and asks one question; Jo answers in one line.",
+            "spoken_lines": 2,
             "feeling": "Seeing the mug in both hands makes its size feel familiar.",
         },
         *IDEAS[1:],
