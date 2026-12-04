@@ -16,9 +16,9 @@ from rest_framework.test import APIClient
 
 from agents import pause as pause_module
 from agents import tasks
-from agents.loop import SYSTEM_NOTE
+from agents.loop import MID_WORK, SYSTEM_NOTE
 from agents.models import ToolCall
-from agents.pause import PAUSED_NOTICE
+from agents.pause import PAUSE_NOTE_OPENS, PAUSED_NOTICE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.models import Job, ProducedItem, SceneStep
@@ -254,7 +254,7 @@ def test_a_pause_pressed_while_the_producer_decides_reaches_it_before_any_of_its
     assert [call.answer for call in held] == ["cant", "cant"]
     assert "make_music" not in paid_for()
     assert not SceneStep.objects.exists()
-    assert "The shop owner pressed pause" in notes_given(producer_turns())[-1]
+    assert PAUSE_NOTE_OPENS in notes_given(producer_turns())[-1]
 
 
 def test_a_pause_pressed_while_the_producer_decides_holds_even_a_free_call_until_it_reads_it(
@@ -312,7 +312,11 @@ def test_a_message_sent_right_after_the_pause_still_holds_the_turns_calls_until_
         "Refused: paused"
     ]
     assert not SceneStep.objects.exists()
-    assert "The shop owner pressed pause" in notes_given(producer_turns())[-1]
+    # Both are read on its next turn in the order they happened: the pause, then the message
+    # with the line saying it came while the agent was working.
+    *_, paused_note, line = notes_given(producer_turns())
+    assert PAUSE_NOTE_OPENS in paused_note
+    assert line == f"{SYSTEM_NOTE} {MID_WORK}"
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
 
 
@@ -363,7 +367,7 @@ def test_a_pause_pressed_during_the_producers_last_turn_is_read_on_one_more(
     say("Anything left?")
 
     assert fake_model.left("produce") == 0
-    assert "The shop owner pressed pause" in notes_given(producer_turns())[-1]
+    assert PAUSE_NOTE_OPENS in notes_given(producer_turns())[-1]
 
 
 def test_a_step_the_chat_doesnt_follow_is_cancelled_with_no_notice(

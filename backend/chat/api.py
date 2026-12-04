@@ -1532,6 +1532,8 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )
+        except plan_card.WhileMaking:
+            return Response({"detail": plan_card.WHILE_MAKING}, status=status.HTTP_409_CONFLICT)
         except plan_card.NotOpen:
             return Response(
                 {"detail": "This card was already answered."},
