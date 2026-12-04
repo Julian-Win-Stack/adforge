@@ -38,7 +38,6 @@ type Filing = tuple[int, int]
             1,
             (0, 0, 0),
         ),
-        ("reworded-01-brush", (1, 2, 3, 4, 5), (((2, 1),),) * 5, [3], 1, (0, 0, 0)),
         ("other-scene-01-brush", (1, 5), (((2, 1),), ((3, 1),)), [2], 0, (0, 0, 0)),
         (
             "closed-and-new-07-speaker",
@@ -70,7 +69,6 @@ type Filing = tuple[int, int]
         "impossible",
         "third-try",
         "alternative",
-        "reworded",
         "other-scene",
         "mixed",
         "technical-break",

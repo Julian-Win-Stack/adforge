@@ -153,6 +153,8 @@ def test_the_chat_assembles_clips_and_written_captions(
     # The relative rise from 0.2 to 0.9 survives normalization. Music rises in the pause
     # when the transcript shows the gap, and always on the end card.
     under = loudness(data, "music", between=(2, 3))
+    # The voice is clearly louder than the music under it.
+    assert loudness(data, "voice", between=(2, 3)) - under >= 10
     alone = loudness(data, "music", between=(11.6, 10.8 + END_CARD_SECONDS))
     assert alone == pytest.approx(under + 13, abs=1)
     pause = loudness(data, "music", between=(5.3, 5.7))

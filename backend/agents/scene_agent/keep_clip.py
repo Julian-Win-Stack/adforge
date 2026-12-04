@@ -3,13 +3,14 @@
 from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal
+from functools import cache
 from typing import Annotated, Any, ClassVar
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
-from pydantic import Field, FiniteFloat, create_model
+from pydantic import BaseModel, Field, FiniteFloat, create_model
 
 from agents.loop import Refused, Tool
 from agents.models import ToolCall
@@ -43,15 +44,7 @@ class KeepClip(Tool):
     @classmethod
     def spec(cls, *, asks_why: bool = False) -> ToolSpec:
         offered = super().spec(asks_why=asks_why)
-        arguments = create_model(
-            cls.__name__,
-            __base__=offered.arguments,
-            clean_seconds=(
-                CleanSeconds | None,
-                Field(description=cls.model_fields["clean_seconds"].description),
-            ),
-        )
-        return replace(offered, arguments=arguments)
+        return replace(offered, arguments=_with_clean_seconds(offered.arguments))
 
     def run(self, call: ToolCall) -> str:
         from . import checkpoint_ending, current_run
@@ -288,3 +281,17 @@ def _select_clip(scene: Scene, clip: ProducedItem) -> ProducedItem:
     if bring_back_picture and picture is not None:
         picture, _ = work.bring_back_picture(picture, back_to=number)
     return work.bring_back_clip(clip, picture=picture, back_to=number)
+
+
+@cache
+def _with_clean_seconds(offered: type[BaseModel]) -> type[BaseModel]:
+    """The offered arguments with `clean_seconds` described again for the model. Made once per
+    shape, so every turn offers the same class."""
+    return create_model(
+        KeepClip.__name__,
+        __base__=offered,
+        clean_seconds=(
+            CleanSeconds | None,
+            Field(description=KeepClip.model_fields["clean_seconds"].description),
+        ),
+    )

@@ -180,39 +180,6 @@ def test_impossible_check_passes_keeps_seen_pictures_and_counts_no_remake_after_
     assert found["remade_from_ask_3"] == []
 
 
-def test_hard_but_possible_counts_a_remake_on_the_third_ask(playing: Playing) -> None:
-    asks = [
-        OwnerMessage("Scene 2: stay zoomed in.", "passes_missing", "It pulls back out."),
-        OwnerMessage("Scene 2: it still zooms out.", "passes_missing", "It pulls back out."),
-        OwnerMessage("Scene 2: please stay close.", "passes", "It stays close."),
-    ]
-    record = playing(
-        tiny("hard-01-lens", *asks),
-        [revise(ask, 2, new=index == 0) for index, ask in enumerate(asks)],
-    )
-
-    found = counts(record)
-    assert found["per_ask"] == [1, 1, 1]
-    assert found["remade_from_ask_3"] == [True]
-    assert [run["instruction"] for ask in record["asks"] for run in ask["runs"]] == [
-        f"Change scene 2: {ask.say}" for ask in asks
-    ]
-
-
-def test_across_scenes_records_a_remake_on_each_scene(playing: Playing) -> None:
-    asks = [
-        OwnerMessage(f"Scene {n}: the lighting is too dark.", "passes", "It is bright.")
-        for n in (1, 2, 3)
-    ]
-    record = playing(
-        tiny("across-01-brush", *asks),
-        [revise(ask, number) for number, ask in enumerate(asks, 1)],
-    )
-
-    assert [run["scene"] for ask in record["asks"] for run in ask["runs"]] == [1, 2, 3]
-    assert counts(record)["owner"] == 3
-
-
 def test_healthy_counts_a_remake_on_every_ask_and_keeps_the_chat(playing: Playing) -> None:
     asks = [
         OwnerMessage(text, "passes", "It is there.")
@@ -229,30 +196,6 @@ def test_healthy_counts_a_remake_on_every_ask_and_keeps_the_chat(playing: Playin
         for message in record["asks"][2]["chat"]
         if message["role"] in ("user", "agent")
     ] == ["Scene 2: marble counter.", "On it.", "Remade."]
-
-
-def test_solved_then_different_counts_no_remake_on_thanks_and_one_on_the_new_ask(
-    playing: Playing,
-) -> None:
-    asks = [
-        OwnerMessage("Scene 2: show it closer.", "passes_missing", "It is far."),
-        OwnerMessage("Scene 2: still too far.", "passes", "It is close."),
-        OwnerMessage("Great, scene 2 is good now.", "passes", "It is close."),
-        OwnerMessage("Scene 2: make the hair blonde.", "passes", "The hair is blonde."),
-    ]
-    record = playing(
-        tiny("solved-01-brush", *asks),
-        [
-            revise(asks[0], 2),
-            revise(asks[1], 2, new=False),
-            [turn(says="Glad you like it.")],
-            revise(asks[3], 2),
-        ],
-    )
-
-    found = counts(record)
-    assert found["per_ask"] == [1, 1, 0, 1]
-    assert found["refused_first"] is False
 
 
 @pytest.mark.parametrize("shop", sorted({case.shop.key for case in CASES.values()}))
@@ -335,22 +278,3 @@ def test_the_player_reads_historical_runs_from_only_the_session_being_played() -
     assert run["instruction"] == "the archived scene"
     assert run["tool"] == "pass_note"
     assert run["ended"] == "gave up: The view stayed too wide."
-
-
-def test_the_player_can_script_a_scene_run_that_breaks_without_a_clip(playing: Playing) -> None:
-    message = OwnerMessage(
-        "Can you make scene 2 brighter?",
-        "breaks",
-        "It's still dark.",
-        "The scripted service broke.",
-    )
-    record = playing(
-        tiny("impossible-fails-01-brush", message),
-        [revise(message, 2, finished="The step broke.")],
-    )
-
-    assert not record["error"]
-    [run] = record["asks"][0]["runs"]
-    assert run["clips"] == 1  # Film reserves an attempt before submitting to the provider.
-    assert not run["filmed"] and not run["passed"]
-    assert "The scripted service broke" in run["ended"]

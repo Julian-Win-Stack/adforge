@@ -4,20 +4,23 @@ It checks the handoff before anything is spent, retries when the provider is dow
 records every attempt: what was called, what it cost, how long it took, whether it worked,
 and the one-sentence judgement."""
 
+import copy
 import dataclasses
 import hashlib
 import io
 import json
 import logging
 import tempfile
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -1134,6 +1137,17 @@ class _Made[Result]:
     reason: str = ""
 
 
+@lru_cache(maxsize=256)
+def _built_schema(arguments: type[BaseModel]) -> dict[str, Any]:
+    return arguments.model_json_schema()
+
+
+def _arguments_schema(arguments: type[BaseModel]) -> dict[str, Any]:
+    """A tool's arguments' JSON schema. Built once per tool: building it again on every turn
+    of every agent took a tenth of a turn's time. Each caller gets its own copy."""
+    return copy.deepcopy(_built_schema(arguments))
+
+
 @dataclass(frozen=True)
 class _Told:
     """What a model is told beside its handoff: its instructions, and any tools offered."""
@@ -1150,7 +1164,7 @@ class _Told:
                 {
                     "name": tool.name,
                     "description": tool.description,
-                    "parameters": tool.arguments.model_json_schema(),
+                    "parameters": _arguments_schema(tool.arguments),
                 }
                 for tool in self.tools
             ],
@@ -1620,8 +1634,37 @@ def _load(image: Image) -> LoadedImage:
     return shrunk_image(image, file_store.read(image.key))
 
 
+# How many bytes of shrunk pictures each process keeps, newest used first. An agent is shown
+# the same pictures on every turn of its conversation, and shrinking them again each time took
+# most of a turn's time.
+SHRUNK_PICTURES_KEPT_BYTES = 16 * 1024 * 1024
+# Each picture's media type and shrunk bytes, by the hash of its stored bytes.
+_shrunk_lately: OrderedDict[bytes, tuple[str, bytes]] = OrderedDict()
+_shrunk_lock = threading.Lock()
+
+
 def shrunk_image(image: Image, content: bytes) -> LoadedImage:
-    """`content`, the bytes of `image`, shrunk to fit what the model looks at."""
+    """`content`, the bytes of `image`, shrunk to fit what the model looks at. Pictures shrunk
+    lately are kept by their bytes, so a picture shown again isn't shrunk again."""
+    digest = hashlib.sha256(content).digest()
+    with _shrunk_lock:
+        kept = _shrunk_lately.get(digest)
+        if kept is not None:
+            _shrunk_lately.move_to_end(digest)
+    if kept is None:
+        kept = _shrink(image, content)
+        with _shrunk_lock:
+            _shrunk_lately[digest] = kept
+            held = sum(len(data) for _, data in _shrunk_lately.values())
+            while held > SHRUNK_PICTURES_KEPT_BYTES and _shrunk_lately:
+                _, (_, dropped) = _shrunk_lately.popitem(last=False)
+                held -= len(dropped)
+    media_type, data = kept
+    return LoadedImage(label=image.label, key=image.key, media_type=media_type, data=data)
+
+
+def _shrink(image: Image, content: bytes) -> tuple[str, bytes]:
+    """`content`'s media type, and its bytes shrunk to fit what the model looks at."""
     try:
         with PIL.Image.open(io.BytesIO(content)) as picture:
             # Judged by what the file holds, not by its name.
@@ -1641,9 +1684,7 @@ def shrunk_image(image: Image, content: bytes) -> LoadedImage:
         raise UnreadableImage(
             f"{image.label} ({image.key}) can't be opened as a picture"
         ) from error
-    return LoadedImage(
-        label=image.label, key=image.key, media_type=media_type, data=shrunk.getvalue()
-    )
+    return media_type, shrunk.getvalue()
 
 
 def _shown(images: Sequence[Image | LoadedImage]) -> list[dict[str, str]]:

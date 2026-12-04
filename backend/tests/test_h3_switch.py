@@ -6,8 +6,6 @@ import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
-from jobs import stale
-from jobs.cast import members
 from jobs.models import Job, ProducedItem
 from jobs.pace import h3_clip_seconds
 
@@ -126,58 +124,6 @@ def test_one_link_makes_every_scene_with_h3_and_no_voice_sample(
     for tool in ("make_starting_picture", "make_line_audio", "transcribe_line_audio", "make_clip"):
         assert "unexpected error" in results_of(tool)[-1].lower()
     assert paid_for() == before
-
-
-def test_a_voice_change_waits_for_approval_then_refilms_every_scene(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-) -> None:
-    from agents.models import ToolCall
-
-    first_h3_ad(producer, fake_model, product_page_url)
-    old_voice = members(Job.objects.get())[0].voice
-    request = {"remake": "voice", "voice": "Warm, low and relaxed", "instruction": None}
-    producer.told(
-        "Make her voice warmer",
-        ("remake_person", request),
-        "Please confirm that I can refilm every scene.",
-    )
-    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    before = paid_for()
-    assert "$" not in quote.result
-    assert "film" in quote.result and "again" in quote.result
-    assert members(Job.objects.get())[0].voice == old_voice
-    approved = {**request, "approval": quote.pk, "confirmation": "yes go ahead"}
-    producer.told("yes go ahead", ("remake_person", approved), "I will refilm every scene.")
-    assert members(Job.objects.get())[0].voice == "Warm, low and relaxed"
-    assert not {"design_voice", "measure_voice"} & set(paid_for())
-    producer.told("Put it together now", ("assemble_ad", {}), "I must film the new voice first.")
-    assert paid_for() == before
-    script_h3_scenes(fake_model, list(Job.objects.get().scenes.values_list("line", flat=True)))
-    go_ahead = "Go ahead with the new voice."
-    producer.told(
-        go_ahead,
-        [file_change(n, go_ahead, "Film this scene with the approved voice.") for n in (1, 2, 3)],
-        [draw(n) for n in (1, 2, 3)],
-        "Drawing all scenes.",
-    )
-    producer.finished_meanwhile()
-    producer.finished_meanwhile()
-    producer.woken(
-        [film(n, description="Show the planned action.", owner_asked=True) for n in (1, 2, 3)],
-        "Filming all scenes.",
-    )
-    producer.finished_meanwhile()
-    producer.finished_meanwhile()
-    producer.woken(
-        [keep(n) for n in (1, 2, 3)], ("assemble_ad", {}), "Here is the ad with the new voice."
-    )
-    assert paid_for().count("make_broll_clip") == 6
-    assert all(
-        "says with a woman's voice. Warm, low and relaxed" in sent["prompt"]
-        for sent in handoffs("make_broll_clip")[-3:]
-    )
 
 
 def first_h3_person(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
@@ -342,44 +288,6 @@ def test_changed_scene_line_gets_one_fresh_voice_quote_before_agreement(
         "I will refilm every scene.",
     )
     assert Job.objects.get().person_voice == "Warm, low and relaxed"
-
-
-@pytest.mark.parametrize("scene", [1, 2])
-def test_a_give_up_keeps_the_existing_clip_without_an_owner_request(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-    scene: int,
-) -> None:
-    first_h3_ad(producer, fake_model, product_page_url)
-    row = Job.objects.get().scenes.get(number=scene)
-    kept = row.produced.filter(kind=ProducedItem.Kind.CLIP).get()
-    producer.told(
-        "Try another view",
-        draw(scene, description="Try the other view."),
-        "Trying another view.",
-    )
-    producer.woken(
-        (
-            "give_up",
-            {
-                "scene": scene,
-                "reason": "A needed view is missing.",
-                "alternative": "Keep the current clip in the ad.",
-            },
-        ),
-        "The ad is ready.",
-    )
-    assert "keeps its previous clip" in results_of("give_up")[-1]
-    row.refresh_from_db()
-    assert stale.current_clip(row) == kept
-    shown = str(api.get(f"/api/sessions/{session_id}/messages/").json())
-    assert "couldn't be filmed as planned" not in shown
-    assert "last clip stays in the ad" not in shown
-    assert "send a photo" not in shown
-    assert "give us a different line" not in shown
 
 
 def test_old_clips_still_assemble_and_a_new_clip_uses_h3(

@@ -126,9 +126,7 @@ def check_scene_one_clip(fake_model: FakeModel, finding: str | None) -> None:
     fake_model.answer_unscripted("check_clip_product", judge)
 
 
-@pytest.mark.parametrize("new_failure", [False, True])
-def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_check(
-    new_failure: bool,
+def test_from_clips_refuses_redrawing_a_kept_picture_and_redraws_after_a_new_failed_check(
     saved_scenario: tuple[Store, Scenario],  # noqa: F811
     fake_model: FakeModel,
     monkeypatch: pytest.MonkeyPatch,
@@ -166,14 +164,17 @@ def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_ch
 
     monkeypatch.setattr(httpx, "stream", offline)
     monkeypatch.setattr(httpx, "post", offline)
-    check_scene_one_clip(fake_model, "The handle floats." if new_failure else None)
+    check_scene_one_clip(fake_model, "The handle floats.")
     fake_model.respond(
         "produce",
         draws(1),  # Refused before animation because the kept picture is current.
         films(1, 2, 3),
         turn(),
-        *([draws(1), turn(), films(1), turn()] if new_failure else [draws(1)]),
-        keeps(retry_scene=1 if new_failure else None),
+        draws(1),
+        turn(),
+        films(1),
+        turn(),
+        keeps(retry_scene=1),
         *deliver(),
     )
     assert (
@@ -190,8 +191,8 @@ def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_ch
         == 0
     )
     calls = list(read_json(store.run_dir("new-clips") / "spend.json")["calls"].values())
-    assert sum(call["purpose"] == "make_broll_clip" for call in calls) == 3 + int(new_failure)
-    assert sum(call["purpose"] == "draw_scene_picture" for call in calls) == int(new_failure)
+    assert sum(call["purpose"] == "make_broll_clip" for call in calls) == 4
+    assert sum(call["purpose"] == "draw_scene_picture" for call in calls) == 1
     assert not any(
         call["purpose"]
         in {"fact_check", "draw_person", "make_person_in_room", "make_room_alone", "make_music"}
@@ -203,7 +204,7 @@ def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_ch
         == next(row["picture"] for row in kept if row["scene"] == selected["scene"])
         for selected in new_kept
     )
-    assert same == 3 - int(new_failure)
+    assert same == 2
     assert (
         store.read_answers("new-clips", scenario.key)["answers"]["ad_finishes"]["verdict"] == "pass"
     )

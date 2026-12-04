@@ -75,7 +75,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     shard = os.environ.get("TEST_SHARD")
     if not shard:
         return
-    weights = shards.file_weights((_file(item), _commits(item)) for item in items)
+    weights = shards.file_weights(
+        ((_file(item), _commits(item)) for item in items), shards.measured_seconds()
+    )
     mine = shards.files_of_shard(weights, *shards.parse_shard(shard))
     kept = [item for item in items if _file(item) in mine]
     config.hook.pytest_deselected(items=[item for item in items if _file(item) not in mine])
