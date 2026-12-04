@@ -268,13 +268,14 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     assert fault in result.text
     assert "glass" in result.text and "differ from the planned line" in result.text
 
+    clean_end = spoken["seconds"] - 0.4
     producer.told(
         "Use the clean part of that clip.",
-        keep(1, still_wrong=fault, clean_seconds=[0, 2.5]),
+        keep(1, still_wrong=fault, clean_seconds=[0, clean_end]),
         "I kept the usable part.",
     )
     [kept] = results_of("keep_clip")
-    assert "Clean from 0 to 2.5 s." in kept and fault in kept
+    assert f"Clean from 0 to {clean_end:g} s." in kept and fault in kept
     [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
     [version] = card["versions"]
     assert version["in_ad"] and version["verdict"] == "fail"

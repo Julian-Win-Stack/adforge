@@ -158,20 +158,20 @@ def test_spoken_windows_keep_whole_words_and_captions_use_the_ad_clock(
 
     producer.told(
         "Keep those middle words in scene two.",
-        ("set_cut_windows", {"windows": [{"scene": 2, "start": 1, "length": 1.21}]}),
+        ("set_cut_windows", {"windows": [{"scene": 2, "start": 1, "length": 2.41}]}),
         ("assemble_ad", {}),
         "Here's the edit.",
     )
 
     result = results_of("set_cut_windows")[-1]
     assert "Scene 2's window start moved from 1 to 0.9 seconds" in result
-    assert "Scene 2's window end moved from 2.21 to 2.3 seconds" in result
+    assert "Scene 2's window end moved from 3.41 to 3.5 seconds" in result
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     cut = ad.cuts[1]
-    assert (cut["voice_clip_start"], cut["voice_clip_end"]) == (0.9, 2.3)
+    assert (cut["voice_clip_start"], cut["voice_clip_end"]) == (0.9, 3.5)
     said = [caption for caption in ad.captions if caption["start"] >= 1.75]
-    assert " ".join(caption["text"] for caption in said) == "how the morning light"
-    assert (said[0]["start"], said[-1]["end"]) == (1.75, 3.15)
+    assert " ".join(caption["text"] for caption in said) == "how the morning light moves across the"
+    assert (said[0]["start"], said[-1]["end"]) == (1.75, 4.35)
 
 
 @pytest.mark.real_ffmpeg
@@ -312,16 +312,16 @@ def test_a_saved_words_page_validates_a_window_on_its_frame_grid(
     )
     assert results_of("write_words_page")[0].startswith("Stored the words page")
 
+    # This one-frame second cut was saved before the minimum window length was introduced.
+    second = job.scenes.get(number=2)
+    kept = second.produced.get(kind=ProducedItem.Kind.CLIP)
+    second.cut_window = {"clip": kept.pk, "start": 0, "end": 0.04}
+    second.save(update_fields=["cut_window"])
     producer.told(
         "Use the opening and then the first frame of the next view.",
         (
             "set_cut_windows",
-            {
-                "windows": [
-                    {"scene": 1, "start": 0, "length": 2.06},
-                    {"scene": 2, "start": 0, "length": 0.04},
-                ]
-            },
+            {"windows": [{"scene": 1, "start": 0, "length": 2.06}]},
         ),
         "I checked the windows.",
     )
@@ -346,23 +346,23 @@ def test_a_window_needs_a_drawable_frame_at_both_source_and_output_rates(
         _finished_clip(scene, source, 5, last_word=1.8)
     _keep_music(job, music(tmp_path, seconds=18).read_bytes())
 
-    producer.told(
-        "Try two short windows.",
-        ("set_cut_windows", {"windows": [{"scene": 3, "start": 1, "length": 0.018}]}),
-        ("set_cut_windows", {"windows": [{"scene": 3, "start": 1.2, "length": 0.2}]}),
-        "Those windows are too short.",
-    )
+    # Older plans may already have short windows. A preview still checks their frames.
+    third = job.scenes.get(number=3)
+    kept = third.produced.get(kind=ProducedItem.Kind.CLIP)
+    for start, end in ((1, 1.018), (1.2, 1.4)):
+        third.cut_window = {"clip": kept.pk, "start": start, "end": end}
+        third.save(update_fields=["cut_window"])
+        producer.told("Preview the saved cuts.", ("set_cut_windows", {}))
 
     too_short, between_frames = results_of("set_cut_windows")
     assert "Scene 3's clip is 5 seconds long" in too_short
     assert "at least one frame" in too_short
     assert "Scene 3's clip is 5 seconds long" in between_frames
     assert "no video frame" in between_frames
-    assert job.scenes.get(number=3).cut_window is None
-
+    third.cut_window = {"clip": kept.pk, "start": 1.4, "end": 1.8}
+    third.save(update_fields=["cut_window"])
     producer.told(
         "Keep the frame that falls within seconds 1.4 to 1.8.",
-        ("set_cut_windows", {"windows": [{"scene": 3, "start": 1.4, "length": 0.4}]}),
         ("assemble_ad", {}),
         "Here's the edit.",
     )
@@ -394,11 +394,15 @@ def test_keeping_a_new_clip_expires_and_reports_its_window_before_the_ad_is_read
     )
     scene = job.scenes.get(number=3)
     assert scene.cut_window is not None
+    earlier = scene.produced.get(kind=ProducedItem.Kind.CLIP)
+    scene.clean_seconds = {"clip": earlier.pk, "start": 1, "end": 4}
+    scene.save(update_fields=["clean_seconds"])
     _finished_clip(scene, source, 5, last_word=1.8, version=2)
     kept = scene.produced.get(kind=ProducedItem.Kind.CLIP, version=2)
     assert work.finish_with_clip(scene, kept)
     scene.refresh_from_db()
     assert scene.cut_window == {"cleared": True}
+    assert scene.clean_seconds is None
     job.scenes.filter(number=2).update(status=Scene.Status.PLANNED)
 
     producer.told("Show the cut times.", ("set_cut_windows", {}), "I'll check the clips.")

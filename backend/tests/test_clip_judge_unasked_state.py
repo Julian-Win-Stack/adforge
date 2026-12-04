@@ -89,7 +89,7 @@ def test_only_product_can_fail_an_unrequested_state_and_requested_states_stay_op
     producer.told("Film the scene.", film(2, description=action, seconds=5), "I started the clip.")
     producer.steps_run()
     filmed = recent_results(fake_model)[-1].text
-    choice = keep(2, still_wrong=FAULT, clean_seconds=[0, 2]) if expected == "fail" else keep(2)
+    choice = keep(2, still_wrong=FAULT, clean_seconds=[0, 4.5]) if expected == "fail" else keep(2)
     producer.told("Keep the usable footage.", choice, "I kept the shot.")
     [kept] = results_of("keep_clip")
     assert kept.startswith("Kept try 1 for scene 2.")

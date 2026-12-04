@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from jobs.models import Job, ProducedItem
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, recorded
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, recorded, results_of
 from .test_assembly import clip, music
 from .test_mixed_assembly import _finished_clip
 from .test_one_agent_film import product_plan
@@ -44,7 +44,7 @@ def test_a_shown_short_scene_is_reported_once_at_that_length(
             "set_cut_windows",
             {
                 "windows": [
-                    {"scene": 1, "key_moment_seconds": {"start": 0.4, "end": 1.5}},
+                    {"scene": 1, "key_moment_seconds": [0.4, 1.5]},
                     {"scene": 2, "start": 0, "length": 2.2},
                 ]
             },
@@ -53,6 +53,7 @@ def test_a_shown_short_scene_is_reported_once_at_that_length(
         REVIEW_FIRST_AD,
         "Here is the edit.",
     )
+    assert "Scene 2 uses clip seconds 0 to 2.2" in results_of("set_cut_windows")[-1]
     assert len(ads_shown(api, producer.session_id)) == 1
     expected = [("info", "Scene 2 plays 2.2 seconds. It was planned at 4.")]
     kind = "scene_plays_short"
@@ -64,5 +65,6 @@ def test_a_shown_short_scene_is_reported_once_at_that_length(
         ("assemble_ad", {}),
         "Here is the alternate edit.",
     )
+    assert "Scene 2 uses clip seconds 0.2 to 2.4" in results_of("set_cut_windows")[-1]
     assert len(ads_shown(api, producer.session_id)) == 2
     assert recorded(api, producer.session_id, kind=kind) == expected

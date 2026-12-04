@@ -605,6 +605,11 @@ FIRST_WORD_WITHIN_SECONDS = 0.3
 OPENING_BREATH_SECONDS = 0.05
 
 
+def minimum_film_seconds(*, opening: bool) -> float:
+    """The shortest window for a filmed scene, before trimming a spoken line."""
+    return 1.5 if opening else 2.0
+
+
 def opening_silence(first_word_start: float | None, clip_seconds: float) -> float:
     """How much of the first clip's start to cut so the ad's first word comes within
     FIRST_WORD_WITHIN_SECONDS: none when it already does, or when no word time is known."""
@@ -685,6 +690,7 @@ def planned_cuts(
     last_words: Sequence[float | None] = (),
     sounded: Sequence[bool] = (),
     clip_starts: Sequence[float] = (),
+    clip_end_limits: Sequence[float | None] = (),
 ) -> list[Cut]:
     """Each scene's number, clip, duration and overlay, played with its own sound one after
     another: the first clip from `opening_cut` seconds in, and each clip up to
@@ -692,7 +698,8 @@ def planned_cuts(
     last word, None when unknown), picture and sound alike. A clip with no word time plays to
     its end. For a music-only cut the duration is already fitted to its plan, and
     `sounded` marks it for silence. `clip_starts` can move each cut into its saved clip;
-    durations and the opening trim are then measured from that point."""
+    durations and the opening trim are then measured from that point. `clip_end_limits`
+    caps the final source cut at a known clean end, including after rounding."""
     planned = []
     start = 0.0
     for number, (scene, clip, seconds, overlay) in enumerate(scenes):
@@ -705,6 +712,8 @@ def planned_cuts(
             )
         else:
             cut_from, cut_to = begin, round(begin + seconds, 3)
+        if clip_end_limits and (limit := clip_end_limits[number]) is not None:
+            cut_to = min(cut_to, limit)
         end = round(start + cut_to - cut_from, 3)
         planned.append(
             Cut(
