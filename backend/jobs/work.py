@@ -4858,6 +4858,22 @@ def clip_time_range(
     return saved["start"], saved["end"]
 
 
+def _bounded_cut(
+    window: tuple[float, float] | None, clean: tuple[float, float] | None, seconds: float
+) -> tuple[float, float]:
+    if clean is None:
+        return window if window is not None else (0.0, seconds)
+    if window is not None:
+        start, end = max(window[0], clean[0]), min(window[1], clean[1])
+        if start < end:
+            return start, end
+    return clean
+
+
+def _same_cut_window(first: tuple[float, float], second: tuple[float, float]) -> bool:
+    return all(round(a, 3) == round(b, 3) for a, b in zip(first, second, strict=True))
+
+
 def key_moment_cut_problem(job: Job, scenes: list[SceneCut], timeline: AdTimeline) -> str:
     """A join must retain the mark for the current key-moment clip."""
     for part, cut in zip(scenes, timeline.cuts, strict=True):
@@ -4936,9 +4952,11 @@ def ad_timeline(
     sounded = []
     lengths = []
     clip_starts = []
+    clip_end_limits = []
+    spoken_ends = []
     keep_ends = []
     windows = []
-    adjustments = []
+    adjustments: list[list[str]] = []
     source_frames: list[float | None] = []
     heard = []
     timed = []
@@ -4950,28 +4968,47 @@ def ad_timeline(
         held = clip.seconds if clip is not None else scene.seconds
         assert held is not None, "every clip or only-text scene has a length"
         window = clip_window(scene, clip.pk) if clip is not None else None
+        clean = clip_time_range(scene.clean_seconds, clip.pk) if clip is not None else None
         windows.append(window)
+        clip_end_limits.append(clean[1] if clean is not None else None)
         keep_end = (
-            window is None and clip is not None and bool((clip.sent or {}).get("keep_final_frame"))
+            window is None
+            and clean is None
+            and clip is not None
+            and bool((clip.sent or {}).get("keep_final_frame"))
         )
         keep_ends.append(keep_end)
-        begin, end = window if window is not None else (0.0, held)
+        begin, end = _bounded_cut(window, clean, held)
+        changes: list[str] = []
+        adjustments.append(changes)
+        if clean is not None and window is not None and not _same_cut_window(window, (begin, end)):
+            changes.append(
+                f"Scene {scene.number}'s cut stays within its clean seconds "
+                f"{clean[0]:g} to {clean[1]:g}."
+            )
         sound = clip is not None and _keeps_clip_sound(scene)
         sounded.append(sound)
         if sound:
             words = transcript.words if transcript is not None else []
             speech = timed_caption_words(transcript, line=scene.line)
             if window is not None:
-                begin, end = assembly.whole_word_window(begin, end, words, clip_seconds=held)
-                for edge, before, after in zip(("start", "end"), window, (begin, end), strict=True):
-                    if before != after:
-                        adjustments.append(
+                before_words = begin, end
+                begin, end = _bounded_cut(
+                    assembly.whole_word_window(begin, end, words, clip_seconds=held), clean, held
+                )
+                for edge, before, after in zip(
+                    ("start", "end"), before_words, (begin, end), strict=True
+                ):
+                    if round(before, 3) != round(after, 3):
+                        changes.append(
                             f"Scene {scene.number}'s window {edge} moved from {before:g} to "
                             f"{after:g} seconds to keep a whole word."
                         )
+            limited = window is not None or clean is not None
+            if limited:
                 speech = _words_in_window(speech, begin, end)
             lengths.append(end - begin)
-            spoken = _words_in_window(words, begin, end) if window is not None else words
+            spoken = _words_in_window(words, begin, end) if limited else words
             opening_words = spoken if window is not None else speech
             if not measured and opening_words:
                 first_word = opening_words[0]["start"] - begin
@@ -4989,7 +5026,7 @@ def ad_timeline(
             timed.append(speech)
         else:
             wanted = end - begin if window is not None else silent_scene_seconds(scene)
-            lengths.append(min(wanted, held))
+            lengths.append(min(wanted, end - begin if clean is not None else held))
             if held < wanted:
                 warnings.append(
                     (
@@ -5000,14 +5037,17 @@ def ad_timeline(
                 )
             words, last_word = [], None
             timed.append([])
+        spoken_ends.append(end if sound else None)
         frame = None
-        if window is not None:
+        if window is not None or clean is not None:
             assert clip is not None
             opening = assembly.opening_silence(first_word, lengths[0]) if not measured else 0.0
             frame = _first_window_frame(clip, begin + opening, end)
         source_frames.append(frame)
         clip_starts.append(begin)
-        measured.append((scene, clip.pk if clip is not None else None, held - begin))
+        measured.append(
+            (scene, clip.pk if clip is not None else None, (clean[1] if clean else held) - begin)
+        )
         heard.append(words)
         last_words.append(None if keep_end else last_word)
 
@@ -5036,8 +5076,11 @@ def ad_timeline(
             )
         else:
             playable_from = [
-                max(1 / assembly.FRAME_RATE, frame - start + 0.001) if frame is not None else 0.0
-                for frame, start in zip(source_frames, clip_starts, strict=True)
+                max(
+                    assembly.minimum_film_seconds(opening=index == 0),
+                    frame - start + 0.001 if frame is not None else 0.0,
+                )
+                for index, (frame, start) in enumerate(zip(source_frames, clip_starts, strict=True))
             ]
             beat_moment = None
             for index, (scene, clip_id, held) in enumerate(measured):
@@ -5061,6 +5104,8 @@ def ad_timeline(
                     max(0.0, held - fitted_length) if keep_ends[position] else clip_starts[position]
                 )
                 clip_end = round(begin + fitted_length, 3)
+                if (limit := clip_end_limits[position]) is not None:
+                    clip_end = min(clip_end, limit)
                 return not key_moment.window_problem(
                     scene.number,
                     beat_moment[1],
@@ -5069,7 +5114,7 @@ def ad_timeline(
                     text_on_timeline=align_with_words,
                 )
 
-            played = lengths.copy()
+            played_lengths = lengths.copy()
             for index, sound in enumerate(sounded):
                 if sound:
                     start, end = assembly.spoken_clip_bounds(
@@ -5078,9 +5123,9 @@ def ad_timeline(
                         opening if index == 0 else 0.0,
                         last_words[index],
                     )
-                    played[index] = round(end - start, 3)
+                    played_lengths[index] = round(end - start, 3)
             fitted, off_beat = on_the_beat(
-                played,
+                played_lengths,
                 held_lengths,
                 found.times,
                 playable_from,
@@ -5118,7 +5163,45 @@ def ad_timeline(
         last_words=last_words,
         sounded=sounded,
         clip_starts=clip_starts,
+        clip_end_limits=clip_end_limits,
     )
+    for index, (cut, part) in enumerate(zip(placed, scenes, strict=True)):
+        if part.clip is None:
+            continue
+        window = windows[index]
+        planned = part.scene.seconds
+        played = round(cut.end - cut.start, 3)
+        short = planned is not None and planned - played > 0.5 + 1e-9
+        moved = window is not None and not _same_cut_window((cut.clip_start, cut.clip_end), window)
+        if not (short or moved):
+            continue
+        changes = adjustments[index]
+        if index == 0 and opening > 0 and first_word is not None:
+            changes.append(
+                f"Scene {cut.scene}'s cut starts just before its first word at "
+                f"clip second {clip_starts[0] + first_word:g}."
+            )
+        spoken_end = spoken_ends[index]
+        if spoken_end is not None and round(cut.clip_end, 3) < round(spoken_end, 3):
+            changes.append(
+                f"Scene {cut.scene}'s cut ends {assembly.AFTER_LAST_WORD_SECONDS:g} seconds "
+                "after its last word."
+            )
+        if cut.scene in beat_cuts:
+            changes.append(f"Scene {cut.scene}'s cut ends on a music beat.")
+        if short and planned is not None:
+            reason = ""
+            if clip_end_limits[index] is not None and planned - measured[index][2] > 0.5 + 1e-9:
+                reason = " to stay within its clean seconds"
+            elif not changes:
+                if window is not None:
+                    reason = " because of its selected window"
+                else:
+                    reason = " because that is all the clip holds"
+            changes.append(
+                f"Scene {cut.scene} plays {played:g} seconds of its {planned:g} planned "
+                f"seconds{reason}."
+            )
     for cut, frame, part in zip(placed, source_frames, scenes, strict=True):
         if frame is None:
             continue
@@ -5139,7 +5222,7 @@ def ad_timeline(
         heard,
         warnings,
         windows,
-        adjustments,
+        [" ".join(changes) for changes in adjustments if changes],
         music_timing=music_timing,
         repeat_music=repeat_music,
         beat_cuts=beat_cuts,

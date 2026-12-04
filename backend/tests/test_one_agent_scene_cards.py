@@ -104,7 +104,15 @@ def test_card_shows_the_kept_clip_finding_and_a_give_up_alternative(
     finding = "The hand is briefly in front of the handle."
     producer.told(
         "Keep the best one.",
-        keep(1, **{"try": 2, "still_wrong": finding, "clean_seconds": [1, 3]}),
+        keep(
+            1,
+            **{
+                "try": 2,
+                "still_wrong": finding,
+                "clean_seconds": [0.3, 4.8],
+                "key_moment_seconds": [0.8, 1.8],
+            },
+        ),
         turn(),
     )
     versions = _scene_card(api, producer.session_id, 1)["versions"]

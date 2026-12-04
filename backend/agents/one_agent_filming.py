@@ -1,5 +1,7 @@
 """Film and choose the Producer's own scene clips."""
 
+from decimal import Decimal
+
 from django.db import transaction
 from django.db.models import QuerySet
 from pydantic import Field, StrictInt
@@ -677,6 +679,24 @@ def _require_different_shot(scene: Scene, run: SceneAgentRun) -> None:
     )
 
 
+def _require_enough_clean_seconds(
+    scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds
+) -> None:
+    left = CLIP_TRIES - run.clips
+    if left <= 0 or scene.seconds is None:
+        return
+    start, end = clean_seconds
+    duration = Decimal(str(end)) - Decimal(str(start))
+    if Decimal(str(scene.seconds)) - duration <= Decimal("0.5"):
+        return
+    tries = "try" if left == 1 else "tries"
+    raise Refused(
+        f"Scene {scene.number} has {duration:g} clean seconds, was planned at {scene.seconds:g} "
+        f"seconds and has {left} {tries} left. Film again and change what caused the flaw."
+        + retry_advice(scene, run.clips)
+    )
+
+
 def retry_advice(scene: Scene, number: int) -> str:
     """Advice for a failed or flawed filmed try, from the ad and scene as saved."""
     if number <= SAME_SCENE_TRIES:
@@ -800,6 +820,11 @@ class KeepSceneClip(AdTool, KeepClip):
             if words and self.clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
             marked = self._key_moment_mark(scene, clip)
+
+            def check_restored_scene(restored: Scene) -> None:
+                if self.try_number != 0 and self.clean_seconds is not None:
+                    _require_enough_clean_seconds(restored, run, self.clean_seconds)
+
             _keep(
                 run.agent_fix,
                 run,
@@ -808,6 +833,7 @@ class KeepSceneClip(AdTool, KeepClip):
                 still_wrong=words,
                 clean_seconds=self.clean_seconds,
                 reason="Kept the earlier clip" if self.try_number == 0 else "",
+                check_scene=check_restored_scene,
             )
             kept = run.agent_fix.kept
             assert kept is not None

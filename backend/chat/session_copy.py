@@ -104,6 +104,7 @@ _RULING: list[tuple[Path, Model]] = [
     (("owner_check", "message"), Message),
 ]
 IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
+    (Job, "ad_warnings"): [(("*", "scene_id"), Scene)],
     (Scene, "cut_window"): [(("clip",), ProducedItem)],
     (Scene, "clean_seconds"): [(("clip",), ProducedItem)],
     (Scene, "key_moment_seconds"): [(("clip",), ProducedItem)],
@@ -174,7 +175,6 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (PlanCard, "card"),
     (PlanCard, "answer"),
     (Job, "words_page"),
-    (Job, "ad_warnings"),
     (LibraryItem, "source"),
     (LibraryItem, "cut_out"),
     (MarkedFix, "boxes"),

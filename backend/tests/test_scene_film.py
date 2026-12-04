@@ -282,7 +282,7 @@ def test_worker_restart_collects_the_in_flight_clip_with_its_failed_picture_noti
     steps.run_held()
     assert paid_for().count("make_broll_clip") == 1
     calling(
-        fake_model, say, keep(2, still_wrong="The mug floats in one frame.", clean_seconds=[0, 2.5])
+        fake_model, say, keep(2, still_wrong="The mug floats in one frame.", clean_seconds=[0, 4.5])
     )
     assert "Kept try 1" in results_of("keep_clip")[-1]
     notices = [text for _, text in recorded(api, session_id) if "despite its failed check" in text]

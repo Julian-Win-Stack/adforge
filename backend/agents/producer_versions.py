@@ -159,7 +159,7 @@ class AssembleAd(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or (not job.planned_video_scene_count and not job.scenes.exists()):
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
-        ad, again = assemble_the_ad(
+        ad, again, timeline = assemble_the_ad(
             call.session, job, defer_first_delivery=True, music_mix=self.music_mix
         )
         shown = _last_shown_file(call.session, job) == ad.file
@@ -175,6 +175,7 @@ class AssembleAd(AdTool):
         words = (ad.end_card or {}).get("words_page")
         levels = _music_levels(ad)
         beat_report = _beat_report(ad)
+        adjustments = "".join(f"\n{line}" for line in timeline.adjustments)
         if again:
             parts = (
                 "clips, music and words page"
@@ -185,7 +186,7 @@ class AssembleAd(AdTool):
             return (
                 f"The ad was already assembled from these {parts} "
                 f"(version {ad.version}, {ad.seconds:g} seconds) and {delivery}, "
-                f"so nothing was made again. {levels}{beat_report}" + review
+                f"so nothing was made again. {levels}{beat_report}" + adjustments + review
             )
         first, *rest = ad.cuts
         first_kind = " (no clip)" if first["clip"] is None else ""
@@ -221,6 +222,7 @@ class AssembleAd(AdTool):
             f"Assembled the ad (version {ad.version}, {ad.seconds:g} seconds) from "
             f"{how}{page_or_parts}, and {delivery}. {_listed(plays)}. {levels}{beat_report}"
             + (" Tell the shop owner." if shown else "")
+            + adjustments
             + review
         )
 
@@ -519,7 +521,7 @@ def assembled_again(session: Session, job: Job | None) -> str:
     if job is None or not job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists():
         return ""
     try:
-        ad, _ = assemble_the_ad(session, job)
+        ad, _, _ = assemble_the_ad(session, job)
     except Refused as held:
         return f" The ad wasn't assembled again yet: {held} Assemble it once it can be."
     except Failed as failed:
@@ -537,10 +539,10 @@ def assemble_the_ad(
     *,
     defer_first_delivery: bool = False,
     music_mix: MusicMixChoice = None,
-) -> tuple[ProducedItem, bool]:
+) -> tuple[ProducedItem, bool, work.AdTimeline]:
     """Assemble the finished ad and show it unless the Producer is reviewing the first delivery.
     An earlier matching render can be kept as the ad again without rendering it again.
-    Gives the ad, and whether it was already assembled. Refuses, saying why, until every
+    Gives the ad, whether it was already assembled, and its timeline. Refuses until every
     scene is finished and the music is made. A fix
     plan's ad is shown labelled with what it was `made_for`, as "scene 2 v2 black toilet"."""
     try:
@@ -564,7 +566,7 @@ def _assemble_current(
     made_for: str,
     defer_first_delivery: bool,
     music_mix: MusicMixChoice,
-) -> tuple[ProducedItem, bool]:
+) -> tuple[ProducedItem, bool, work.AdTimeline]:
     try:
         with transaction.atomic():
             # Keep the choices, current version and message on the same job lock as
@@ -610,11 +612,11 @@ def _assemble_current(
                         )
                     if show_now:
                         _show(session, ad, made_for)
-                    return ad, True
+                    return ad, True, timeline
             ad = assemble_ad(job, scenes, music, timeline, music_mix=mix)
             if show_now:
                 _show(session, ad, made_for)
-            return ad, False
+            return ad, False, timeline
     except AssemblyFailed as failed:
         post_notice(
             job,
@@ -855,6 +857,46 @@ def _post_ad(session: Session, ad: ProducedItem, made_for: str) -> None:
         carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
     )
     _report_give_ups(ad.job)
+    _report_short_scenes(ad)
+
+
+def _report_short_scenes(ad: ProducedItem) -> None:
+    job = ad.job
+    kind = notices.SCENE_PLAYS_SHORT
+    said = {
+        (warning.get("scene_id"), warning.get("played_seconds"))
+        for warning in job.ad_warnings
+        if warning.get("kind") == kind.name
+    }
+    clips = job.produced.filter(
+        pk__in=[cut["clip"] for cut in ad.cuts if cut.get("clip") is not None],
+        kind=ProducedItem.Kind.CLIP,
+        scene__isnull=False,
+    )
+    filmed_for = {
+        clip_id: (scene_id, seconds)
+        for clip_id, scene_id, seconds in clips.values_list("pk", "scene_id", "scene__seconds")
+    }
+    for cut in ad.cuts:
+        if (planned := filmed_for.get(cut.get("clip"))) is None:
+            continue
+        scene_id, seconds = planned
+        played = round(cut["end"] - cut["start"], 3)
+        if scene_id is None or seconds is None or round(seconds - played, 3) <= 1:
+            continue
+        key = str(scene_id), f"{played:g}"
+        if key in said:
+            continue
+        number = cut["scene"]
+        notices.post_notice(
+            job,
+            kind,
+            f"Scene {number} plays {played:g} seconds. It was planned at {seconds:g}.",
+            Message.Level.INFO,
+            scene=number,
+            scene_playback=(scene_id, played),
+        )
+        said.add(key)
 
 
 def _report_give_ups(job: Job) -> None:

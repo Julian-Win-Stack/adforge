@@ -27,7 +27,7 @@ from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
 UNSEEN = "the mug's underside"
-FAULT = "The mug grows a second handle at 2 s; the reference shows one."
+FAULT = "The mug grows a second handle at 4.6 s; the reference shows one."
 
 
 @pytest.mark.parametrize(
@@ -67,7 +67,7 @@ def test_only_product_can_fail_an_unrequested_state_and_requested_states_stay_op
                 "compared_against": "Image 1" if product_verdict == "fail" else None,
                 "clip_shows": FAULT if product_verdict == "fail" else None,
                 "real_product_shows": "One handle." if product_verdict == "fail" else None,
-                "fault_frame_times": [2.0] if product_verdict == "fail" else [],
+                "fault_frame_times": [4.6] if product_verdict == "fail" else [],
                 "fault": FAULT if product_verdict == "fail" else None,
                 "references_never_show": UNSEEN if product_verdict == "unsure" else None,
             },
@@ -89,7 +89,7 @@ def test_only_product_can_fail_an_unrequested_state_and_requested_states_stay_op
     producer.told("Film the scene.", film(2, description=action, seconds=5), "I started the clip.")
     producer.steps_run()
     filmed = recent_results(fake_model)[-1].text
-    choice = keep(2, still_wrong=FAULT, clean_seconds=[0, 2]) if expected == "fail" else keep(2)
+    choice = keep(2, still_wrong=FAULT, clean_seconds=[0, 4.5]) if expected == "fail" else keep(2)
     producer.told("Keep the usable footage.", choice, "I kept the shot.")
     [kept] = results_of("keep_clip")
     assert kept.startswith("Kept try 1 for scene 2.")
@@ -107,7 +107,7 @@ def test_only_product_can_fail_an_unrequested_state_and_requested_states_stay_op
     if expected == "fail":
         assert "It fails." in filmed
         assert FAULT in filmed
-        assert "Clean from 0 to 2 s." in kept
+        assert "Clean from 0 to 4.5 s." in kept
     if expected == "unsure":
         assert "You may keep this clip." in filmed
         assert any("Please watch scene 2's clip" in text for _, text in chat(api, session_id))
