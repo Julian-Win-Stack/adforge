@@ -44,7 +44,7 @@ customer or gives a review.
 
 - The length is what the story needs, 15 to 30 seconds. Write each idea's shots first, each as long as its action takes at real speed; code adds the end card, and the total is the idea's length.
 - Keep only the shots the story needs: the moment the product changes something, and the after. A shot that repeats the one before makes the middle sag.
-- When someone talks, give the line its time. About 35 to 40 spoken words fit in 15 seconds.
+- When someone talks, give the line its time: about 2.8 words a second, and a moment after.
 - In an ad over 20 seconds, show and name the product early.
 - When the owner picks a length shorter than the shots need, drop the setup and keep the turn and the after. When they pick a longer one, add a shot the story needs, never a slower shot.
 - Tell the owner the length before making anything.

@@ -148,7 +148,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 job.chosen_plan = {**job.chosen_plan, OWNER_LENGTH: True}
             own_length_problem = None
             self._own_length = None
-            if job.chosen_plan is not None and not job.chosen_plan.get(OWNER_LENGTH):
+            if (job.chosen_plan or {}).get(OWNER_LENGTH) is False:
                 cuts = [scene.seconds for scene in self.scenes]
                 if cuts and all(seconds is not None for seconds in cuts):
                     total = sum(seconds for seconds in cuts if seconds is not None)

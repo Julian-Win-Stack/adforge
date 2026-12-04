@@ -68,7 +68,14 @@ class Idea(BaseModel):
 
 class Shot(BaseModel):
     shows: str = Field(description="One plain sentence: what happens in this shot.")
-    seconds: float = Field(description="How long that action takes at real speed, in seconds.")
+    spoken_words: int = Field(
+        ge=0, description="How many words are said over this shot. 0 when no one speaks."
+    )
+    seconds: float = Field(
+        description="How long this shot's action takes at real speed, in seconds: usually 4 to "
+        "8. A shot where the camera travels or someone walks takes the longer end. A spoken "
+        "line needs its words at about 2.8 a second, and a moment after."
+    )
 
 
 SHORTEST_OPENER = 1.5
@@ -81,9 +88,10 @@ OWNER_LENGTH = "length_by_owner"
 class OneAgentIdea(Idea):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
     shots: list[Shot] = Field(
-        description="The idea's shots in the order they play, before its length. Each is one "
-        "action, as long as that action takes at real speed. The end card is not a shot; the "
-        "app adds it and works out the idea's length from the shots."
+        description="Write the idea's beats first, in the order they play: each beat is one "
+        "shot, as long as its action takes at real speed. Don't start from a length: the app "
+        "adds the end card to the shots, and that total is the idea's length. The end card is "
+        "not a shot."
     )
     length_reason: str | None = Field(
         default=None,
@@ -391,6 +399,13 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
                 f"shot {number} is {shot.seconds:g} seconds; "
                 f"{'a first shot' if number == 1 else 'a shot'} needs at least {shortest:g} "
                 "seconds to read. Give it the time its action takes, or join it to the next shot."
+            )
+        if shot.seconds + 1e-6 < (
+            needed := shot.spoken_words / pace.FIXED_WORDS_PER_SECOND + pace.SECONDS_AFTER_THE_LINE
+        ):
+            return (
+                f"shot {number} is {shot.seconds:g} seconds, and its {shot.spoken_words} spoken "
+                f"words need about {needed:.1f}. Give the line its time, or shorten it."
             )
         if shot.seconds > pace.LONGEST_CLIP_SECONDS:
             return (
@@ -753,21 +768,22 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
     if card.card.get("option_named"):
         kept["product_option"] = card.card["option_named"]
     target = card.answer.get(LENGTH_TARGET, card.card.get(LENGTH_TARGET))
-    if target is not None:
+    owners_length = target is not None
+    if LENGTH_TARGET in card.card:
         kept[OWNER_LENGTH] = True
     for question in card.card["questions"]:
         key = question["key"]
         if key == LENGTH:
             index = card.answer.get(key)
+            if index is not None:
+                answers.append(_said(question, card.answer))
             if index is not None and question["seconds"][index] is not None:
                 target = question["seconds"][index]
-                answers.append(_said(question, card.answer))
-                if None in question["seconds"]:
-                    kept[OWNER_LENGTH] = True
+                owners_length = True
             elif target is None and kept["idea"] is not None:
                 target = kept["idea"]["seconds"]
-            elif target is not None and None in question["seconds"]:
-                kept[OWNER_LENGTH] = True
+            if None in question["seconds"]:
+                kept[OWNER_LENGTH] = owners_length
             continue
         index = card.answer[key]
         if key == "plan":

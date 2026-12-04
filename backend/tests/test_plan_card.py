@@ -54,7 +54,7 @@ def an_idea(title: str, *, seconds: int = 15, kind: str = "Product in use") -> d
 def _shots(seconds: int) -> list[dict[str, Any]]:
     end = 2.4 if seconds - 2.4 <= 20 - 2.4 else 3
     half = (seconds - end) / 2
-    return [{"shows": "A step.", "seconds": half}, {"shows": "The after.", "seconds": half}]
+    return [{"shows": "A step.", "spoken_words": 0, "seconds": half}, {"shows": "The after.", "spoken_words": 0, "seconds": half}]
 
 
 def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
