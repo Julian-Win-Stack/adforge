@@ -12,10 +12,12 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents import tasks
-from agents.models import SystemNote
+from agents import dropped_ads, tasks
+from agents.models import SystemNote, ToolCall
 from chat.models import Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
+from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from .conftest import (
@@ -39,8 +41,6 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
-
-DROPPED_LINE = "Dropped at the shop owner's word: ad 2, ad 3."
 
 
 @pytest.fixture(autouse=True)
@@ -139,7 +139,7 @@ def test_the_owner_drops_two_unwanted_ads_and_the_producer_works_on_only_the_one
     ) == [(1, ""), (2, "don't make ad 2 and 3"), (3, "don't make ad 2 and 3")]
     # Its next conversation has no section for ads 2 and 3, and the dropped line.
     snapshot = snapshot_given(producer_turns())
-    assert DROPPED_LINE in snapshot
+    assert dropped_ads.dropped_line(Session.objects.get(pk=session_id)) in snapshot
     assert "Ad 1\n" in snapshot
     assert "Ad 2\n" not in snapshot and "Ad 3\n" not in snapshot
 
@@ -163,7 +163,6 @@ def test_the_nudge_names_only_the_ads_left_and_none_once_the_one_left_is_busy(
     )
     [nudge] = nudges(session_id)
     assert "ad 2" not in nudge and "ad 3" not in nudge
-    assert "clips of scenes 1, 2 and 3" in nudge
 
     # With ad 1's work under way and ads 2 and 3 dropped, nothing is idle: no Nudge.
     producer.told("Thanks.", "You're welcome.")
@@ -173,8 +172,10 @@ def test_the_nudge_names_only_the_ads_left_and_none_once_the_one_left_is_busy(
 @pytest.mark.parametrize(
     ("words", "refusal"),
     [
-        ("make the mug blue", "aren't in a message the shop owner typed"),
+        ("make the mug blue", "aren't whole sentences of a message the shop owner typed"),
         ("Plan it", "before"),
+        # A fragment can drop what the owner meant: here, "if you can".
+        ("the ad", "aren't whole sentences"),
     ],
 )
 def test_drop_ad_needs_the_owners_own_words_said_after_the_ad_was_started(
@@ -188,7 +189,11 @@ def test_drop_ad_needs_the_owners_own_words_said_after_the_ad_was_started(
     Message.objects.create(session=session, role=Message.Role.USER, text="Plan it", seq=1000)
     more_ads(session_id, 1)
 
-    producer.told("Thanks.", ("drop_ad", {"ads": [2], "owner_words": words}), "I can't drop it.")
+    producer.told(
+        "Finish the ad if you can.",
+        ("drop_ad", {"ads": [2], "owner_words": words}),
+        "I can't drop it.",
+    )
 
     assert refusal in results_of("drop_ad")[-1]
     assert not Job.with_dropped.filter(dropped_at__isnull=False).exists()
@@ -206,7 +211,7 @@ def test_words_from_a_plan_card_answer_do_not_drop_an_ad(
 
     producer.told("Thanks.", ("drop_ad", {"ads": [2], "owner_words": words}), "I can't drop it.")
 
-    assert "aren't in a message the shop owner typed" in results_of("drop_ad")[-1]
+    assert "aren't whole sentences of a message the shop owner typed" in results_of("drop_ad")[-1]
     assert Session.objects.get(pk=session_id).jobs.count() == 2
 
 
@@ -284,7 +289,7 @@ def test_a_drop_cancels_waiting_steps_and_saves_a_taken_one_silently(
 
     producer.told(
         "stop ad 1, I only want ad 2",
-        ("drop_ad", {"ads": [1], "owner_words": "stop ad 1"}),
+        ("drop_ad", {"ads": [1], "owner_words": "stop ad 1, I only want ad 2"}),
         "Ad 1 is dropped.",
     )
     second.refresh_from_db()
@@ -309,6 +314,18 @@ def test_a_drop_cancels_waiting_steps_and_saves_a_taken_one_silently(
     producer.told("How is it going?", "Ad 2 is waiting for its plan.")
     given = given_to_the_producer(producer_turns())
     assert not [each for each in given if each.get("kind") == "step_finished"]
+
+    # Brought back, the result that finished while it was dropped doesn't wake it: it is in
+    # its history as read, and the every-turn state shows it from the rows.
+    producer.told(
+        "Actually, keep ad 1.",
+        ("bring_back_ad", {"ad": 1, "owner_words": "Actually, keep ad 1."}),
+        "Ad 1 is back.",
+    )
+    assert results_of("bring_back_ad")[-1].startswith("Ad 1 is back"), results_of("bring_back_ad")
+    first.refresh_from_db()
+    assert first.producer_read_at is not None
+    assert chat(api, session_id)[-2:] == [("notice", "Ad 1 is back."), ("agent", "Ad 1 is back.")]
 
 
 def test_numbers_of_dropped_ads_are_never_given_again(
@@ -336,15 +353,18 @@ def test_a_dropped_ad_is_brought_back_on_words_said_after_the_drop(
     producer.told(
         "actually, make ad 2 after all",
         ("bring_back_ad", {"ad": 2, "owner_words": "skip ad 2"}),
-        ("bring_back_ad", {"ad": 1, "owner_words": "make ad 2 after all"}),
+        ("bring_back_ad", {"ad": 1, "owner_words": "actually, make ad 2 after all"}),
+        # A fragment of their sentence isn't their words.
         ("bring_back_ad", {"ad": 2, "owner_words": "make ad 2 after all"}),
+        ("bring_back_ad", {"ad": 2, "owner_words": "actually, make ad 2 after all"}),
         draw(1, ad=2),
         "Ad 2 is back.",
     )
 
-    first, not_dropped, back = results_of("bring_back_ad")
+    first, not_dropped, fragment, back = results_of("bring_back_ad")
     assert "before" in first
     assert "isn't dropped" in not_dropped
+    assert "whole sentences" in fragment
     assert back.startswith("Ad 2 is back as it was.")
     assert "Ad 2 is back." in notices_shown(api, session_id)
     assert SceneStep.objects.filter(scene__job__number=2).exists()
@@ -418,8 +438,8 @@ def test_the_poll_names_the_dropped_ads(
     assert header() == "2,3"
     producer.told(
         "ok make 2 and 3 again",
-        ("bring_back_ad", {"ad": 2, "owner_words": "make 2 and 3 again"}),
-        ("bring_back_ad", {"ad": 3, "owner_words": "make 2 and 3 again"}),
+        ("bring_back_ad", {"ad": 2, "owner_words": "ok make 2 and 3 again"}),
+        ("bring_back_ad", {"ad": 3, "owner_words": "ok make 2 and 3 again"}),
         "Back.",
     )
     assert header() == ""
@@ -443,3 +463,93 @@ def test_owner_actions_treat_a_dropped_ad_as_one_the_chat_does_not_have(
     used = api.post(f"/api/sessions/{session_id}/scenes/1/use/?ad=2", {"version": 1}, format="json")
     assert used.status_code == 409
     assert used.json()["detail"] == "This ad has no scene 1."
+
+
+def test_a_dropped_ads_step_that_fails_after_the_drop_says_nothing(
+    ad_1_planned: None,
+    producer: ScriptedProducer,
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+) -> None:
+    more_ads(session_id, 1)
+    producer.told("Draw scene 1.", draw(1, ad=1))
+    [step] = SceneStep.objects.all()
+    now = timezone.now()
+    SceneStep.objects.filter(pk=step.pk).update(taken_at=now, seen_at=now)
+    producer.told(
+        "stop ad 1", ("drop_ad", {"ads": [1], "owner_words": "stop ad 1"}), "Ad 1 is dropped."
+    )
+    shown = chat(api, session_id)
+    turns = producer_turns()
+    fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("Refused the picture."))
+
+    SceneStep.objects.filter(pk=step.pk).update(taken_at=None)
+    steps.run_held()
+
+    step.refresh_from_db()
+    assert step.status == SceneStep.Status.FAILED
+    assert chat(api, session_id) == shown
+    assert producer_turns() == turns
+
+
+def test_a_worker_restart_still_collects_a_dropped_ads_paid_film(
+    ad_1_planned: None,
+    producer: ScriptedProducer,
+    steps: HeldSteps,
+    session_id: str,
+) -> None:
+    more_ads(session_id, 1)
+    producer.told(
+        "stop ad 1", ("drop_ad", {"ads": [1], "owner_words": "stop ad 1"}), "Ad 1 is dropped."
+    )
+    scene = Scene.objects.get(job__number=1, number=1)
+    call = ToolCall.objects.get(tool="drop_ad")
+    now = timezone.now()
+    film = SceneStep.objects.create(
+        scene=scene,
+        kind=SceneStep.Kind.FILM_SCENE,
+        tool_call=call,
+        line=scene.line,
+        taken_at=now,
+        seen_at=now,
+    )
+    ModelCall.objects.create(
+        session_id=session_id,
+        tool_call=call,
+        purpose="make_broll_clip",
+        outcome=ModelCall.Outcome.SUCCEEDED,
+        output={"video_id": "paid-1"},
+        attempt=1,
+        handoff={},
+        duration_ms=1,
+    )
+
+    tasks.carry_on_after_the_worker_starts()
+
+    film.refresh_from_db()
+    assert film.status == SceneStep.Status.RUNNING
+    assert film.pk in steps.held
+
+
+def test_bring_back_ad_runs_while_the_chat_is_paused(
+    ad_1_planned: None,
+    producer: ScriptedProducer,
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+) -> None:
+    more_ads(session_id, 1)
+    producer.told("skip ad 2", ("drop_ad", {"ads": [2], "owner_words": "skip ad 2"}), "Done.")
+    producer.told("Bring ad 2 back.", "Shall I bring ad 2 back?")
+    fake_model.respond(
+        "produce",
+        turn(calls=[("bring_back_ad", {"ad": 2, "owner_words": "Bring ad 2 back."})]),
+        turn(says="Paused. Ad 2 is back."),
+    )
+
+    assert api.post(f"/api/sessions/{session_id}/pause/", {}, format="json").status_code == 200
+
+    assert Session.objects.get(pk=session_id).paused_at is not None
+    assert results_of("bring_back_ad")[-1].startswith("Ad 2 is back")

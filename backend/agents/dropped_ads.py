@@ -5,7 +5,7 @@ of every list of the chat's ads, and every tool refuses it until it is brought b
 from datetime import datetime
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from pydantic import Field, StrictInt
 
@@ -16,6 +16,15 @@ from jobs.models import Job, SceneStep
 from . import owner_quotes
 from .loop import Refused, Tool
 from .models import ToolCall
+
+
+def cancellable() -> Q:
+    """The steps a drop (or a worker restart after one) cancels, as Pause does: a fix's step
+    queued again to carry it on has its paid clip in the ad already, so it is kept."""
+    from .one_agent_scenes import MAKING_STEPS
+
+    return Q(agent_fix__isnull=True) | Q(kind__in=MAKING_STEPS)
+
 
 DROPPED_BEFORE_TAKEN = "The shop owner dropped the ad before a worker took it."
 DROPPED_AT_RESTART = "The worker restarted after the shop owner dropped the ad."
@@ -52,23 +61,18 @@ def header(session: Session) -> str:
 def _owners_words(call: ToolCall, words: str, *, said_after: datetime, what: str) -> Message:
     """The message the owner typed, that the Producer was given, holding `words`, sent after
     `said_after`. Refuse with the reason otherwise."""
-    wanted = owner_quotes.words_of(words)
-    if not wanted:
-        raise Refused(f"give the shop owner's exact words asking to {what}.")
-    typed = call.session.messages.filter(
-        role=Message.Role.USER, pasted_page=False, answers_plan_card__isnull=True
-    )
-    if call.read_up_to is not None:
-        typed = typed.filter(seq__lte=call.read_up_to)
-    else:
-        typed = typed.filter(created_at__lte=call.created_at)
     found = [
-        message for message in typed.order_by("seq") if owner_quotes.has_words(message.text, wanted)
+        message
+        for message in owner_quotes.whole_sentence_sources(
+            call.session, words, through=call.read_up_to
+        )
+        if call.read_up_to is not None or message.created_at <= call.created_at
     ]
     if not found:
         raise Refused(
-            "those words aren't in a message the shop owner typed in this chat (a plan card "
-            "answer or a pasted page doesn't count). Quote their own words exactly."
+            "those words aren't whole sentences of a message the shop owner typed in this chat "
+            "(a plan card answer or a pasted page doesn't count). Quote their whole sentence "
+            "or sentences exactly."
         )
     recent = [message for message in found if message.created_at > said_after]
     if not recent:
@@ -100,8 +104,9 @@ class DropAd(Tool):
     def run(self, call: ToolCall) -> str:
         numbers = sorted(set(self.ads))
         with transaction.atomic():
+            # The ads, then the chat, in the order a finishing step locks them.
+            every = {job.number: job for job in _locked_ads(call)}
             session = Session.objects.select_for_update().get(pk=call.session_id)
-            every = {job.number: job for job in Job.with_dropped.filter(session=session)}
             unknown = [number for number in numbers if number not in every]
             if unknown:
                 raise Refused(f"this chat has no ad {listed_numbers(unknown)}.")
@@ -122,7 +127,9 @@ class DropAd(Tool):
             waiting = SceneStep.objects.filter(scene__job__in=jobs, status=SceneStep.Status.RUNNING)
             cancelled = [
                 pk
-                for pk in waiting.filter(taken_at__isnull=True).values_list("pk", flat=True)
+                for pk in waiting.filter(cancellable(), taken_at__isnull=True).values_list(
+                    "pk", flat=True
+                )
                 if SceneStep.objects.filter(
                     pk=pk, status=SceneStep.Status.RUNNING, taken_at__isnull=True
                 ).update(
@@ -180,8 +187,9 @@ class BringBackAd(Tool):
 
     def run(self, call: ToolCall) -> str:
         with transaction.atomic():
+            # The ads, then the chat, in the order a finishing step locks them.
+            job = next((ad for ad in _locked_ads(call) if ad.number == self.ad), None)
             session = Session.objects.select_for_update().get(pk=call.session_id)
-            job = Job.with_dropped.filter(session=session, number=self.ad).first()
             if job is None:
                 raise Refused(f"this chat has no ad {self.ad}.")
             if job.dropped_at is None:
@@ -204,6 +212,12 @@ class BringBackAd(Tool):
             f"Ad {job.number} is back as it was. Nothing the drop cancelled was started again: "
             "call again what the ad still needs."
         )
+
+
+def _locked_ads(call: ToolCall) -> list[Job]:
+    return list(
+        Job.with_dropped.select_for_update().filter(session_id=call.session_id).order_by("pk")
+    )
 
 
 def listed_numbers(numbers: list[int]) -> str:

@@ -1175,7 +1175,7 @@ def carry_on_after_the_worker_starts() -> None:
         paid_films = one_agent_filming.submitted_films().filter(
             tool_call_id=OuterRef("tool_call_id")
         )
-        running.filter(scene__job__dropped_at__isnull=False).exclude(
+        running.filter(dropped_ads.cancellable(), scene__job__dropped_at__isnull=False).exclude(
             Exists(paid_films), kind=SceneStep.Kind.FILM_SCENE
         ).update(
             status=SceneStep.Status.CANCELLED,

@@ -35,10 +35,11 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     """Today's date, the shared page and Product card, and the work kept for each ad."""
     date = timezone.localdate().isoformat()
     jobs = list(session.jobs.select_related("product").order_by("number"))
+    # Ads are named by number while the chat has had more than one, dropped ones too.
+    multi = len(jobs) > 1 or dropped_ads.dropped(session).exists()
     chat_files = chat_pictures(session, through=read_up_to)
-    pictures = _chat_picture_list(chat_files, multi=len(jobs) > 1)
+    pictures = _chat_picture_list(chat_files, multi=multi)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    multi = len(plans) > 1 or dropped_ads.dropped(session).exists()
     product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
     shared = []
     if product is not None:
