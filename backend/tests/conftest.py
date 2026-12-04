@@ -970,8 +970,10 @@ def paid_for(*, including_card: bool = True) -> list[str]:
     """The purpose of every model call the tools made, oldest first: the agents' own turns,
     the producer's, aside. A clip judge's asks are made all at once, so the
     ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first.
-    Exclude the Product card when asserting the order of the other steps of a page read."""
-    calls = ModelCall.objects.exclude(purpose="produce")
+    Exclude the Product card when asserting the order of the other steps of a page read.
+    The on-screen checks run in the background whenever a picture joins the library, so they
+    are left out too."""
+    calls = ModelCall.objects.exclude(purpose__in=("produce", "check_on_screen"))
     if not including_card:
         calls = calls.exclude(purpose=product_card.PURPOSE)
     paid = list(calls.order_by("created_at", "id").values_list("purpose", flat=True))
