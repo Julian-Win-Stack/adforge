@@ -44,6 +44,12 @@ class CantEdit(Exception):
     Says why, for the producer."""
 
 
+def remember_video_scene_count(job: Job) -> None:
+    """Save the plan's filmed-scene target while the caller holds the job lock."""
+    job.planned_video_scene_count = job.scenes.exclude(kind=Scene.Kind.TEXT).count()
+    job.save(update_fields=["planned_video_scene_count"])
+
+
 # What a scene's edit can change, each None to leave as it is. `shows` blank makes the
 # person say the line to camera; `usage`, `result` and `overlay` blank are none.
 EDITABLE = (

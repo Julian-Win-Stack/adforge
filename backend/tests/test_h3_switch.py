@@ -459,7 +459,7 @@ def test_old_clips_still_assemble_and_a_new_clip_uses_h3(
     )
     producer.told("Assemble it now", ("assemble_ad", {}), "I must film the new voice first.")
     assert job.produced.filter(kind="finished_ad").count() == 2
-    assert "finish" in results_of("assemble_ad")[-1].lower()
+    assert "0 of 3 planned scenes are filmed" in results_of("assemble_ad")[-1]
     assert (
         list(
             job.produced.filter(pk__in=[pk for pk, _ in old_sent])

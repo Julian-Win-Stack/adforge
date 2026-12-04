@@ -399,6 +399,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             job.cast = [member.model_dump() for member in cast]
             updated.append("cast")
         job.save(update_fields=updated)
+        plan_edits.remember_video_scene_count(job)
         total = sum(scene.seconds for scene in self.scenes if scene.seconds is not None)
         count = len(self.scenes)
         scenes = "scene" if count == 1 else "scenes"

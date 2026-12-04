@@ -150,7 +150,10 @@ def _tries_left(run: SceneAgentRun | None) -> int:
 
 
 def review_tries_left(scene: Scene) -> int:
-    return _tries_left(_runs(scene).first())
+    run = _runs(scene).first()
+    if run is None and scene.status == Scene.Status.PLANNED:
+        return lifecycle.DIRECT_CLIP_TRIES
+    return _tries_left(run)
 
 
 def _carry_clip_tries(scene: Scene, run: SceneAgentRun) -> None:
