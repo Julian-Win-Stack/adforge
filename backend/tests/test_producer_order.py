@@ -4,19 +4,24 @@ given or made itself, and an owner message that arrived while it was working car
 line from the app saying so (spec #1183, ticket #1185). Driven through the chat, with the
 model scripted."""
 
+import importlib
 from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.apps import apps
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from rest_framework.test import APIClient
 
+from agents import loop
 from agents.loop import MID_WORK, SYSTEM_NOTE
 from agents.models import ToolCall
+from agents.producer import PRODUCER
+from chat.models import Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
 
-from .conftest import HeldSteps, given_to_the_producer, producer_turns
+from .conftest import READABLE, HeldSteps, given_to_the_producer, producer_turns
 from .test_pause import pause, scene_call
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -230,3 +235,35 @@ def test_a_chat_from_before_the_order_rule_opens_and_takes_a_turn_with_every_ans
     assert shown[-1] == ("user", "Go on.")
     assert ("line", "") not in shown
     assert {each for each in read_before if each != ("line", "")} <= set(shown[:-1])
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_a_reply_written_before_the_rule_keeps_its_place_before_the_call_it_made(
+    fake_model: FakeModel, product_page_url: str, session_id: str
+) -> None:
+    # A worker stopped mid-tool before the rule: the owner's message read, the reply written
+    # after it was read, the call it made left without an answer, and nothing stamped.
+    session = Session.objects.get(pk=session_id)
+    Message.objects.create(session=session, seq=1, role="user", text=product_page_url)
+    Session.objects.filter(pk=session_id).update(producer_read_up_to=1)
+    Message.objects.create(session=session, seq=2, role="agent", text="Reading it now.")
+    ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="read_page",
+        call_id="call_left_by_the_stopped_worker",
+        arguments={"link": product_page_url, "target_seconds": None},
+        read_up_to=1,
+    )
+    migration = importlib.import_module("chat.migrations.0043_producer_given_order")
+    migration.keep_the_places_already_read(apps, None)
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("produce", turn(says="The page is read."))
+
+    loop.run(PRODUCER, Session.objects.get(pk=session_id))
+
+    assert as_read(given_to_the_producer(1)) == [
+        ("user", product_page_url),
+        ("agent", "Reading it now."),
+        ("tool", "read_page"),
+    ]
