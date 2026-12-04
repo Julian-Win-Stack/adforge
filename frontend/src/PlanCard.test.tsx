@@ -511,6 +511,15 @@ test("a replaced card folds to one grey line, and the newest one is open", async
   );
 });
 
+test("a card the app closed once ads started being made folds and can't be sent", async () => {
+  await session([LINK, said("agent", "", { plan_card: { ...CARD, state: "replaced" } })]);
+
+  expect(
+    screen.getByRole("button", { name: "Closed because your ads are being made" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Make this ad" })).toBeNull();
+});
+
 test("an idea typed in the box takes the place of a pick and is sent with Make this ad", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: CARD })]);
 

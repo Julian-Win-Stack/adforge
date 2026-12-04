@@ -17,6 +17,7 @@ from chat.models import Message, Session
 from jobs import notices, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 
+from .ads_in_making import NO_PHOTO, being_made, close_open_card, in_words
 from .loop import Refused, Tool
 from .models import ToolCall
 from .owner_duration import owner_ad_duration
@@ -25,7 +26,6 @@ from .producer_common import AdTool, _keep_job, _the_ad
 USE_THE_PICKS = "Use the agent's picks."
 ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
 MOST_IDEA_CHARACTERS = 2000
-NO_PHOTO = "option_without_photos"
 LENGTH = "length"
 LENGTH_OPTIONS = (15, 30)
 LENGTH_TARGET = "target_seconds"
@@ -156,6 +156,13 @@ class ShowPlanCard(Tool):
                 raise Refused(
                     "the owner answered while you were working. Read their reply before "
                     "showing the card."
+                )
+            if making := being_made(session):
+                raise Refused(
+                    f"{in_words(making)} being made. The Ideas card only starts new ads, "
+                    "so the shop owner would read it as changing what is being made. Change "
+                    "an ad being made through its plan, and talk new ideas through in chat; "
+                    "a card can start another ad once they are finished."
                 )
             card_data = self._card(job)
             if self.reference_video is not None:
@@ -410,6 +417,15 @@ class Replaced(NotOpen):
     """A newer card replaced this one."""
 
 
+class WhileMaking(NotOpen):
+    """An ad is being made, and the card would start more ads the owner reads as changes."""
+
+
+WHILE_MAKING = (
+    "Your ads are being made, so this card can't start more. Write in the chat to change them."
+)
+
+
 class NotAChoice(ValueError):
     """An answer that names a question or choice the card hasn't got."""
 
@@ -423,6 +439,11 @@ def answer(
 ) -> Message:
     """Keep the owner's answer and post the chat message that wakes the Producer."""
     owner_idea = idea.strip() if choices is not None else ""
+    # Closed in its own transaction, so the refusal below doesn't undo the closing.
+    with transaction.atomic():
+        closed = close_open_card(Session.objects.select_for_update().get(pk=card.session_id))
+    if closed is not None and closed.pk == card.pk:
+        raise WhileMaking
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=card.session_id)
         card = PlanCard.objects.select_for_update().get(pk=card.pk)
