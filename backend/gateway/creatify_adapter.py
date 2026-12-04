@@ -34,6 +34,8 @@ from .money import refuse_if_out_of_money
 from .types import ClipFailed, ClipStatus, LoadedPiece
 
 MODEL = "boreal-h3"
+# Creatify counts AdForge's use of its API by this user-agent, so every request says it.
+USER_AGENT = "adforge"
 PORTRAIT_CLIP_WIDTH = 768
 # Creatify's statuses for a task it has finished with.
 _FAILED = ("failed", "rejected")
@@ -49,6 +51,7 @@ class CreatifyProvider:
             headers={
                 "X-API-ID": settings.CREATIFY_API_ID,
                 "X-API-KEY": settings.CREATIFY_API_KEY,
+                "User-Agent": USER_AGENT,
             },
             timeout=settings.CREATIFY_TIMEOUT_SECONDS,
         )
