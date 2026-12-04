@@ -52,16 +52,21 @@ def check_session_quotes(
     return check_quotes(_said(session, through), quotes)
 
 
-def is_owner_sentence(session: Session, quote: str, *, through: int) -> bool:
+def is_owner_sentence(
+    session: Session, quote: str, *, through: int, typed_only: bool = False
+) -> bool:
     """Check a full sentence or standalone line, so a quote cannot drop a negation."""
-    return bool(owner_sentence_sources(session, quote, through=through))
+    return bool(owner_sentence_sources(session, quote, through=through, typed_only=typed_only))
 
 
-def owner_sentence_sources(session: Session, quote: str, *, through: int) -> list[Message]:
+def owner_sentence_sources(
+    session: Session, quote: str, *, through: int, typed_only: bool = False
+) -> list[Message]:
     """The messages that contain the quote as a complete sentence of the owner's own."""
-    return [
-        message for message in _said(session, through) if message_has_owner_sentence(message, quote)
-    ]
+    messages = _said(session, through)
+    if typed_only:
+        messages = messages.filter(answers_plan_card__isnull=True)
+    return [message for message in messages if message_has_owner_sentence(message, quote)]
 
 
 def message_has_owner_sentence(message: Message, quote: str) -> bool:

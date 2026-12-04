@@ -150,7 +150,7 @@ _Avoid_: Option, concept
 The Producer's way to save the ad after the owner's go. It keeps the idea, look, cast, music and product choices. The ordered scenes say what each needs to show, who appears and speaks, where its first picture comes from and how long it plays.
 
 **Key moment**:
-The scene where the ad's feeling lands, or the scene the ad is about when no people appear. The Producer names it in the plan. It follows the same scene when the plan is reordered, and the note marks it until a replan names its replacement. For a kept clip, the Producer marks the source seconds where the moment is visible. The cut must show at least one second of that mark, or all of it when the mark is shorter.
+The scene where the ad's feeling lands, or the scene a product idea is about. The Producer names it in the plan. If the chosen Ideas card idea has someone on screen, the plan names a cast member whose face is visible in the filmed scene. The shop owner can ask for hands only, a hidden face or no people. The note marks the key moment and its face, and a replan keeps them when it keeps the same scene with that person. For a kept clip, the Producer marks the source seconds where the moment is visible. The cut must show at least one second of that mark, or all of it when the mark is shorter.
 
 **Saved person**:
 A named cast member whose looks and voice words are kept for the ad. The plan says who appears in a scene and which one person speaks. A speaker outside the scene's visible people is heard off camera.

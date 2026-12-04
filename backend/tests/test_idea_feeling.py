@@ -113,7 +113,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     assert saved == ideas
 
     sentence = "A friend opens a remembered gift without speaking and feels known by its giver."
-    plan = {**a_plan(), "idea": sentence}
+    plan = {**a_plan(), "idea": sentence, "key_moment_face": "presenter"}
     producer.fake_model.respond("produce", turn(calls=[("write_plan", plan)]), turn(says="Ready."))
 
     answer = _answer(api, session_id, card["id"], choices={"plan": 0})

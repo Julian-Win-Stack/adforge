@@ -47,6 +47,20 @@ _REPLACEMENT = re.compile(
     _REQUEST_START + r"(?:replace|change|switch)\b[^.!?]*?\b(?:with|to|into) ([^.?!]+)"
 )
 _REQUESTED_MODE = re.compile(rf"\b(?:{_TEXT_ONLY}|{_NO_VIDEO})\b")
+_FACE_OR_PEOPLE = r"(?:(?:a|any|all|the|their|his|her|my|our) )?(?:faces?(?: or people)?|people)"
+_HANDS_ONLY = r"(?:hands[- ]only|(?:just|only) (?:(?:the|their|his|her|my|our) )?hands)"
+_WITHOUT_FACE = rf"(?:{_HANDS_ONLY}|(?:no|without) {_FACE_OR_PEOPLE})"
+_AD_PART = r"(?:it|(?:this|the|our|that) (?:ad|video|shot|scene|key moment))"
+_HIDE_FACE_REQUEST = re.compile(
+    _REQUEST_START + rf"(?:{_WITHOUT_FACE}|(?:show|use|film|shoot) {_WITHOUT_FACE}"
+    rf"|(?:hide|avoid|leave out|(?:don't|do not|never) (?:show|include)) {_FACE_OR_PEOPLE}"
+    rf"|(?:make|keep|film|shoot) {_AD_PART} {_WITHOUT_FACE}"
+    rf"|(?:keep|leave) {_FACE_OR_PEOPLE} "
+    r"(?:hidden|off[- ](?:camera|screen)|out of (?:the )?(?:frame|view|shot|ad))"
+    rf"|(?:(?:i|we) (?:want|need|would like)|(?:i|we)'d like) "
+    rf"(?:{_AD_PART} (?:to (?:be|show|have) )?)?{_WITHOUT_FACE})"
+    r"(?: (?:in|for|at|on|during) [^.?!;,]+)?(?:,? please)?[.!?]?$"
+)
 
 
 def _asks_for_text_only(quote: str) -> bool:
@@ -73,6 +87,18 @@ def text_only_refusal(call: ToolCall, quote: str | None) -> str | None:
     return (
         "A scene without video needs the owner's exact request for it. Put the words over "
         "a filmed shot or on the end card, where a guarantee, returns line or warranty can go."
+    )
+
+
+def owner_asks_to_hide_face(call: ToolCall, quote: str | None) -> bool:
+    """Allow a face-free key moment only for a real, complete request the Producer read."""
+    if not quote or not _HIDE_FACE_REQUEST.fullmatch(
+        " ".join(quote.casefold().replace("’", "'").split())
+    ):
+        return False
+    message = asked_changes.owner_message_for(call)
+    return message is not None and owner_quotes.is_owner_sentence(
+        call.session, quote, through=message.seq, typed_only=True
     )
 
 

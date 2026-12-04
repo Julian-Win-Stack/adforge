@@ -33,6 +33,7 @@ from gateway.types import ToolUse, TurnReply, TurnRequest
 from jobs.end_card_example import EXAMPLE_HEADING
 from jobs.library import keep_sent_list
 from jobs.models import Job, PlanCard, ProducedItem, Scene
+from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
     KEEP_PAGE_TEXT,
@@ -445,6 +446,7 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
         ad=2,
         person={"looks": "Long hair", "gender": "woman"},
         voice="A quiet, conversational voice",
+        key_moment_face=EARLIER_PRESENTER,
     )
     producer.told("Write the second plan.", ("write_plan", second_plan), "I saved the plan.")
     assert second_ad.scenes.count() == 1

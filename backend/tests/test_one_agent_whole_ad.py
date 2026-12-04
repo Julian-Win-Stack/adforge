@@ -150,6 +150,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
             plan(
                 idea=idea,
                 key_moment=2,
+                key_moment_face="Guest",
                 scenes=scenes,
                 person=None,
                 voice=None,
