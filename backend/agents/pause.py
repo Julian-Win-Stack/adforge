@@ -23,6 +23,9 @@ from .producer import PRODUCER, STEP_NAMES
 # What the chat shows as the pause takes hold, before the producer's own line.
 PAUSED_NOTICE = "Paused. Nothing new is started until you write."
 
+# How the producer's note of a pause opens.
+PAUSE_NOTE_OPENS = "The shop owner pressed pause."
+
 
 def pause(session: Session, *, wake: bool = True) -> None:
     """Pause `session`: cancel its producer's scene steps the worker hasn't taken, keep those
@@ -96,9 +99,7 @@ def clear(session: Session, message: Message) -> None:
 def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
     """The producer's note of a pause: each step cancelled, its scene and what it was for (the
     call that started it, with its instruction and its why), and each step kept running."""
-    parts = [
-        "The shop owner pressed pause. Tools that start new work answer paused until they write."
-    ]
+    parts = [f"{PAUSE_NOTE_OPENS} Tools that start new work answer paused until they write."]
     if cancelled:
         parts.append(
             "Cancelled before a worker took them: "

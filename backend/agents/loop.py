@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q, QuerySet
+from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
@@ -372,7 +373,30 @@ def _work(
         return _turns(agent, session, before_turn=before_turn, before_reply=before_reply)
     finally:
         if agent.keeps_read_mark:
-            Session.objects.filter(pk=session.pk).update(producer_idle_since=timezone.now())
+            # Only once it has gathered since it last went idle: a run that failed before its
+            # first turn leaves the last idle time standing.
+            _in_a_turn(Session.objects.filter(pk=session.pk)).update(
+                producer_idle_since=timezone.now()
+            )
+
+
+def _in_a_turn(sessions: QuerySet[Session]) -> QuerySet[Session]:
+    """Those of `sessions` whose Producer gathered its conversation since it last went idle:
+    a turn of it is in flight, or was when its worker stopped."""
+    return sessions.filter(producer_gathered_at__isnull=False).filter(
+        Q(producer_idle_since__isnull=True) | Q(producer_idle_since__lt=F("producer_gathered_at"))
+    )
+
+
+def idle_since_its_copy_stopped(sessions: QuerySet[Session]) -> None:
+    """For each of `sessions` whose Producer copy stopped mid-turn without going idle, as a
+    worker killed mid-turn leaves it: it went idle at its last heartbeat, or as it gathered if
+    it never beat after that. A message sent after that came while nothing worked."""
+    _in_a_turn(sessions).update(
+        producer_idle_since=Greatest(
+            F("producer_gathered_at"), Coalesce(F("producer_beat_at"), F("producer_gathered_at"))
+        )
+    )
 
 
 def _turns(
@@ -418,9 +442,8 @@ def _turns(
                     return WorkEnd(read_up_to, withdrawn_wake=True)
         if app_call is not None:
             # Code made the call for the messages it read: they come before it.
-            session.messages.filter(
-                seq__lte=app_call.read_up_to, producer_given_at__isnull=True
-            ).update(producer_given_at=app_call.created_at)
+            if app_call.read_up_to is not None:
+                _give(session, app_call.read_up_to, app_call.created_at)
             settle(agent, app_call, counted=False)
             worked = True
             continue
@@ -1357,40 +1380,30 @@ def _in_the_order_given(
     after that turn's reply and the answers of its calls, never before. Items given on the
     same turn come in the order they happened. So each turn's conversation begins with the
     one before, item for item."""
+    given: list[tuple[datetime, tuple[datetime, int, int], _Given]] = []
+    not_given: list[tuple[tuple[datetime, int, int], _Given]] = []
     everything: list[_Given] = [*said, *calls, *steps, *notes]
-    given: list[tuple[datetime, _Given]] = []
-    not_given: list[_Given] = []
     for each in everything:
-        at = _given_at(each)
+        at, happened = _place(each)
         if at is None:
-            not_given.append(each)
+            not_given.append((happened, each))
         else:
-            given.append((at, each))
-    given.sort(key=lambda pair: (pair[0], *_happened(pair[1])))
-    not_given.sort(key=_happened)
-    return [*(each for _, each in given), *not_given]
+            given.append((at, happened, each))
+    given.sort(key=lambda placed: (placed[0], placed[1]))
+    not_given.sort(key=lambda placed: placed[0])
+    return [*(each for _, _, each in given), *(each for _, each in not_given)]
 
 
-def _given_at(each: _Given) -> datetime | None:
-    """When the Producer was first given `each`, or made it: None until it is given."""
+def _place(each: _Given) -> tuple[datetime | None, tuple[datetime, int, int]]:
+    """When the Producer was first given `each`, or made it (None until it is given), and
+    when it happened, then which kind and row it is, so ties never change places."""
     if isinstance(each, Message):
-        return each.producer_given_at
+        return each.producer_given_at, (each.created_at, 0, each.pk)
     if isinstance(each, ToolCall):
-        return each.created_at
+        return each.created_at, (each.created_at, 1, each.pk)
     if isinstance(each, SceneStep):
-        return each.producer_read_at
-    return each.read_at
-
-
-def _happened(each: _Given) -> tuple[datetime, int, int]:
-    """When `each` happened, then which kind and row it is, so ties never change places."""
-    if isinstance(each, Message):
-        return (each.created_at, 0, each.pk)
-    if isinstance(each, ToolCall):
-        return (each.created_at, 1, each.pk)
-    if isinstance(each, SceneStep):
-        return (each.finished_at or each.started_at, 2, each.pk)
-    return (each.created_at, 3, each.pk)
+        return each.producer_read_at, (each.finished_at or each.started_at, 2, each.pk)
+    return each.read_at, (each.created_at, 3, each.pk)
 
 
 def _show_marks(session: Session, conversation: list[Happened]) -> tuple[list[Happened], set[int]]:
@@ -1496,14 +1509,19 @@ def _read(
     results as given to the agent that started them, and these system notes as given to the
     producer: all at one time, so from now on they keep the order they were given in."""
     now = timezone.now()
-    session.messages.filter(seq__lte=read_up_to, producer_given_at__isnull=True).update(
-        producer_given_at=now
-    )
+    _give(session, read_up_to, now)
     SceneStep.objects.filter(
         pk__in=[step.pk for step in steps], producer_read_at__isnull=True
     ).update(producer_read_at=now)
     SystemNote.objects.filter(pk__in=[note.pk for note in notes], read_at__isnull=True).update(
         read_at=now
+    )
+
+
+def _give(session: Session, read_up_to: int, at: datetime) -> None:
+    """Mark the messages up to `read_up_to` not given to the producer yet as given `at`."""
+    session.messages.filter(seq__lte=read_up_to, producer_given_at__isnull=True).update(
+        producer_given_at=at
     )
 
 

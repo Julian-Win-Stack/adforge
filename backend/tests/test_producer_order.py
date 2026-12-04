@@ -6,6 +6,7 @@ model scripted."""
 
 import importlib
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -17,17 +18,25 @@ from rest_framework.test import APIClient
 from agents import loop
 from agents.loop import MID_WORK, SYSTEM_NOTE
 from agents.models import ToolCall
+from agents.pause import PAUSE_NOTE_OPENS
 from agents.producer import PRODUCER
 from chat.models import Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
 
-from .conftest import READABLE, HeldSteps, given_to_the_producer, producer_turns
+from .conftest import (
+    READABLE,
+    HeldSteps,
+    a_producer_last_beat,
+    given_to_the_producer,
+    producer_turns,
+)
 from .test_pause import pause, scene_call
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
 THE_LINE = f"{SYSTEM_NOTE} {MID_WORK}"
+PAUSED = ("pause", "")
 
 
 def send(api: APIClient, session_id: str, text: str) -> None:
@@ -37,7 +46,8 @@ def send(api: APIClient, session_id: str, text: str) -> None:
 
 def as_read(given: list[dict[str, Any]]) -> list[tuple[str, str]]:
     """A turn's conversation as who said what: the owner, the Producer, a tool call (by its
-    tool), the mid-work line, or another note from the app (by its first words)."""
+    tool), the mid-work line, the pause note, or another note from the app (by its first
+    words)."""
     shown: list[tuple[str, str]] = []
     for each in given:
         if each["kind"] == "said":
@@ -46,6 +56,8 @@ def as_read(given: list[dict[str, Any]]) -> list[tuple[str, str]]:
             shown.append(("tool", each["tool"]))
         elif each["text"] == THE_LINE:
             shown.append(("line", ""))
+        elif each["text"].removeprefix(SYSTEM_NOTE).strip().startswith(PAUSE_NOTE_OPENS):
+            shown.append(PAUSED)
         else:
             shown.append(("note", each["text"].removeprefix(SYSTEM_NOTE).strip()[:40]))
     return shown
@@ -95,7 +107,7 @@ def test_a_pause_and_a_message_sent_while_the_producer_decides_come_after_its_ca
     assert after[-5:] == [
         ("user", "Make scene 1's picture"),
         ("tool", "draw_scene_picture"),
-        ("note", "The shop owner pressed pause. Tools that"),
+        PAUSED,
         ("line", ""),
         ("user", "Continue with your work."),
     ]
@@ -110,7 +122,7 @@ def test_a_pause_and_a_message_sent_while_the_producer_decides_come_after_its_ca
     assert as_read(given_to_the_producer(deciding + 2))[-7:] == [
         ("user", "Make scene 1's picture"),
         ("tool", "draw_scene_picture"),
-        ("note", "The shop owner pressed pause. Tools that"),
+        PAUSED,
         ("line", ""),
         ("user", "Continue with your work."),
         ("agent", "Carrying on with scene 1."),
@@ -194,9 +206,7 @@ def test_messages_notes_and_step_results_arriving_mid_turn_never_move_what_came_
     # Every message, note and step result given after the calls of the turn that never saw it.
     assert shown.index(("user", "Warm light, please.")) > max(calls)
     assert shown[shown.index(("user", "Warm light, please.")) - 1] == ("line", "")
-    assert shown.index(("agent", "Warm light it is.")) < shown.index(
-        ("note", "The shop owner pressed pause. Tools that")
-    )
+    assert shown.index(("agent", "Warm light it is.")) < shown.index(PAUSED)
 
 
 def test_a_chat_from_before_the_order_rule_opens_and_takes_a_turn_with_every_answer_in_place(
@@ -229,12 +239,50 @@ def test_a_chat_from_before_the_order_rule_opens_and_takes_a_turn_with_every_ans
     given_calls = {each["call_id"]: each for each in now if each["kind"] == "tool_use"}
     assert set(given_calls) == set(calls.values_list("call_id", flat=True))
     assert all(each["result"] for each in given_calls.values())
-    # Everything it read before comes before the message it hasn't read. A chat from before
-    # never said which message arrived mid-work, so its messages carry no line.
-    shown = as_read(now)
-    assert shown[-1] == ("user", "Go on.")
-    assert ("line", "") not in shown
-    assert {each for each in read_before if each != ("line", "")} <= set(shown[:-1])
+    # What it read before keeps its old place, where each message was said, and the message it
+    # hasn't read comes last. A chat from before never said which message arrived mid-work,
+    # so its messages carry no line.
+    *checked_chat, _, _, _, _ = read_before
+    assert read_before[-4:] == [
+        ("user", "What next?"),
+        ("agent", "Which scene first?"),
+        ("line", ""),
+        ("user", "Make it warm."),
+    ]
+    assert as_read(now) == [
+        *checked_chat,
+        ("user", "What next?"),
+        ("user", "Make it warm."),
+        ("agent", "Which scene first?"),
+        ("agent", "Warm it is."),
+        ("user", "Go on."),
+    ]
+
+
+def test_a_message_sent_after_the_producer_was_killed_mid_turn_carries_no_line(
+    fake_model: FakeModel, session_id: str, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn(says="What would you like an ad for?"))
+    say("Hi")
+    # A later turn's worker was killed as it worked: it gathered, beat a last time and never
+    # said it went idle.
+    a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=-1)
+    died_at = Session.objects.get(pk=session_id).producer_beat_at
+    assert died_at is not None
+    Session.objects.filter(pk=session_id).update(
+        producer_gathered_at=died_at - timedelta(seconds=1),
+        producer_idle_since=died_at - timedelta(seconds=2),
+    )
+    fake_model.respond("produce", turn(says="Blue it is."))
+
+    say("Make it blue.")
+
+    # Nothing was working when the owner wrote, so the message has no line.
+    assert as_read(given_to_the_producer(producer_turns())) == [
+        ("user", "Hi"),
+        ("agent", "What would you like an ad for?"),
+        ("user", "Make it blue."),
+    ]
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")

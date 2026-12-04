@@ -169,11 +169,12 @@ def _take_the_session(session: Session) -> UUID | None:
     once the producer has stopped since this copy was sent. The developer is told it quit."""
     copy = uuid4()
     now = timezone.now()
-    taken = (
-        Session.objects.filter(pk=session.pk, producer_running=True, deleted_at__isnull=True)
-        .filter(Q(producer_copy__isnull=True) | Q(producer_beat_at__lt=_producer_dead_since()))
-        .update(producer_copy=copy, producer_beat_at=now, producer_seen_at=now)
-    )
+    free = Session.objects.filter(
+        pk=session.pk, producer_running=True, deleted_at__isnull=True
+    ).filter(Q(producer_copy__isnull=True) | Q(producer_beat_at__lt=_producer_dead_since()))
+    # A copy that stopped mid-turn never said it went idle: it did at its last heartbeat.
+    loop.idle_since_its_copy_stopped(free)
+    taken = free.update(producer_copy=copy, producer_beat_at=now, producer_seen_at=now)
     if taken:
         return copy
     working = Session.objects.filter(pk=session.pk, producer_running=True).exists()
