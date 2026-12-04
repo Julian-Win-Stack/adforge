@@ -311,6 +311,7 @@ def write_shop_photo_plan(
 ) -> None:
     planned = product_plan()
     planned["scenes"][0]["start_photo"] = item
+    planned["product_photos"] = [item]
     write_through_chat(producer, fake_model, product_page_url, planned)
 
 
@@ -345,7 +346,7 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     job = Job.objects.get()
     job.product.product_options = ["Matte", "Gloss"]
     job.product.save(update_fields=["product_options"])
-    job.product.library.filter(number=1).update(option="Matte")
+    job.product.library.filter(number=1).update(option="Matte", alone="yes")
     job.product.library.filter(number=2).update(option="Gloss", alone="no")
     broken = add_shop_photo(job, b"Unreadable", "Matte")
     detailed = picture(1600, 1200, (143, 170, 140))
