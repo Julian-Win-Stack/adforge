@@ -16,9 +16,9 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 2. Read the product's design, material and price for clues about the user's age and gender.
 3. Look for the page's words about giving. A gift idea can show the roles of giver and receiver.
 4. Set the scene in the place and moment the product would really be used.
-5. Use the shop photos to guide the style. An ordinary outfit and setting can make the scene feel familiar to the buyer.
+5. Use the shop photos to guide the style. An everyday outfit suits an ordinary character or a result the buyer needs to trust.
 
-Use the age, gender and style in clear shop photos. To test a second audience, try a different look in an extra ad and keep the ad for the shop's audience. Use the photos for their casting cues. Get the owner's confirmation that they own the photos and want that person before copying a specific face to present someone as the brand's model.
+Use clear shop photos for age, gender and style. Cast a new person of similar age and style. To test another audience, make an extra ad and keep the one for the shop's buyers.
 
 ## Who the idea needs
 
@@ -32,7 +32,7 @@ Use these examples when they fit the idea.
 
 - **Product close-up.** Show the item alone or use one hand for scale.
 - **Gift.** Show the giver and receiver sharing the moment of giving.
-- **Creator.** Cast someone who could be the buyer's peer. The viewer should recognise the person as someone like them.
+- **Creator.** An ordinary-looking peer can make a result the buyer needs to trust feel credible.
 - **Joke.** If two people's reactions are the joke, cast two types the viewer would recognise and give them reactions that make the joke land.
 - **Before and after.** Where a comparison is appropriate, use real evidence from the person who had the problem, or show a verified result without a generated person. A made-up result is a false claim. Keep before-and-after pictures of bodies and skin out of the ad, as in the people playbook.
 
@@ -48,11 +48,9 @@ Choose the person and framing for the actual product and buyer. These are exampl
 
 ## Describe someone recognisable
 
-Vague words like “beautiful,” “smiling,” “perfect skin,” “posing” and “golden hour” tend to return a glossy face looking straight at the lens. Give an age, particular hair and clothes, natural skin, a place that shows who they are, a task and a reason to look away from the camera.
+Vague words like “beautiful,” “smiling,” “perfect skin,” “posing” and “golden hour” tend to return a glossy face looking straight at the lens. Give an age, particular hair and clothes, natural skin, a place that shows who they are and a task.
 
 **Weak example** — “A beautiful smiling model with perfect skin posing at golden hour.”
-
-**Stronger example** — “A woman in her early forties with short dark curls and a faded navy sweatshirt sits at the end of a small kitchen table in daylight. She looks down at the latch she is about to lift.”
 
 ## Common casting mistakes
 

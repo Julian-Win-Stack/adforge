@@ -422,6 +422,8 @@ def test_a_replan_keeps_the_original_talking_clip_when_earlier_choices_match(
         product_option=job.product_option or None,
         target_seconds=8,
     )
+    # This presenter was saved before the cast form asked for an age.
+    proposed["cast"][0].pop("age", None)
     broll = job.scenes.get(number=2)
     uncertain = {
         **MIXED_SCENES[1],

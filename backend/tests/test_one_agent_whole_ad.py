@@ -49,8 +49,20 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     first_line, second_line = "Want to try my mug?", "It fits in my hand."
     purposes = ["Show why the mug attracts attention.", "Show the size in a second person's hand."]
     cast = [
-        {"name": "Host", "looks": "Dark curls", "gender": "woman", "voice": "Warm contralto"},
-        {"name": "Guest", "looks": "Round glasses", "gender": "man", "voice": "Soft baritone"},
+        {
+            "name": "Host",
+            "looks": "Dark curls",
+            "gender": "woman",
+            "voice": "Warm contralto",
+            "age": "late twenties",
+        },
+        {
+            "name": "Guest",
+            "looks": "Round glasses",
+            "gender": "man",
+            "voice": "Soft baritone",
+            "age": "early forties",
+        },
     ]
     scenes = [
         {

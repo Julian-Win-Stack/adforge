@@ -136,7 +136,13 @@ def free_plan_from(arguments: Mapping[str, Any]) -> dict[str, Any]:
         supplied.setdefault(
             "cast",
             [
-                {"name": EARLIER_PRESENTER, "gender": "woman", "looks": "", "voice": voice or ""}
+                {
+                    "name": EARLIER_PRESENTER,
+                    "gender": "woman",
+                    "looks": "",
+                    "voice": voice or "",
+                    "age": "early thirties",
+                }
                 | (person or {})
             ],
         )

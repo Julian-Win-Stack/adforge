@@ -91,10 +91,12 @@ def named_in(options: Sequence[str], said: object) -> str:
     return next((each for each in options if each.casefold() == folded), "")
 
 
-def usable[Labelled: PictureLabel](job: Job, items: Sequence[Labelled]) -> list[Labelled]:
-    """The items of `items` usable for the chosen option: its own and those of no single
-    option. Every item when no option is chosen."""
-    option = chosen(job)
+def usable[Labelled: PictureLabel](
+    job: Job, items: Sequence[Labelled], *, option: str | None = None
+) -> list[Labelled]:
+    """The items usable for the current or newly resolved option, including shared items."""
+    if option is None:
+        option = chosen(job)
     return [item for item in items if not option or item.option in ("", option)]
 
 

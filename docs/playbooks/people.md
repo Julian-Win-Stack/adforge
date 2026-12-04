@@ -84,4 +84,4 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 ## Two people in one picture
 
 - Give each person a different job. Say whose hands are in view, which arm joins to each hand and which hands are out of frame. Extra hands, blended faces and duplicated objects can show up in a group picture, so start with two or three people at most and inspect the picture at full size before filming.
-- When a face appears in several scenes, start with one plain portrait in soft, even light. Use it for every scene with that person. A fresh description alone can let the face drift from one image to the next. When the face is barely seen, keep the words for hair, clothes, place and light the same between requests.
+- When a face appears in several scenes, save one plain portrait in soft, even light, or one whole-person picture when they wear the product. Use the saved picture for every scene with that person. A fresh description alone can let the face drift from one image to the next. When the face is barely seen, keep the words for hair, clothes, place and light the same between requests.

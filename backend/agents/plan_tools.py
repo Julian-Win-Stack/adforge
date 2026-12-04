@@ -7,7 +7,7 @@ from django.db import transaction
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from jobs import cast as ad_cast
-from jobs import colours, plan_edits, product_options, stale, work
+from jobs import colours, library_items, plan_edits, product_options, stale, work
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
@@ -20,9 +20,11 @@ from jobs.plan_form import (
     CastMember,
     FreeScenePlan,
     PlanForm,
+    PlannedCastMember,
     PlanWords,
     ScenePlan,
     SceneWithPurpose,
+    is_cast_age,
     restoring_archived_plan,
 )
 
@@ -134,6 +136,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             if not old and (picked := (job.chosen_plan or {}).get(LENGTH_TARGET)) is not None:
                 target = picked
             library = library_of(job)
+            by_number = {item.number: item for item in library}
             checked = check_plan(
                 self,
                 library,
@@ -147,14 +150,39 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
             if cast is not None:
                 earlier = {person.name: person for person in ad_cast.members(job)}
+                cast_references = library_items.originals_in(
+                    job, library, option=checked.product_option
+                )
                 for member in cast:
                     saved = earlier.get(member.name)
+                    previously_unspecified = saved is not None and not saved.age and not member.age
+                    legacy = member.name == EARLIER_PRESENTER and "cast" not in call.arguments
+                    if not (previously_unspecified or legacy or is_cast_age(member.age)):
+                        checked.problems.append(
+                            f'Give "{member.name}" an age in words as part of a decade.'
+                        )
+                    if member.worn_photo is not None:
+                        if not member.wears_product:
+                            checked.problems.append(
+                                f'Clear the worn photo for "{member.name}" or mark that they wear '
+                                "the product."
+                            )
+                        elif (
+                            library_items.worn_shop_photo(member.worn_photo, cast_references)
+                            is None
+                        ):
+                            checked.problems.append(
+                                f'Worn photo {member.worn_photo} for "{member.name}" must be an '
+                                "original shop photo showing someone wearing this ad's product "
+                                "option."
+                            )
                     if saved is None or saved == member:
                         continue
                     affected = ad_cast.affected_scenes(
                         job,
                         member.name,
-                        look=(saved.looks, saved.gender) != (member.looks, member.gender),
+                        look=saved.model_dump(exclude={"voice"})
+                        != member.model_dump(exclude={"voice"}),
                         voice=(saved.voice, saved.gender) != (member.voice, member.gender),
                     )
                     filmed = job.produced.filter(
@@ -164,9 +192,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                         checked.problems.append(
                             f'Use remake_person to change the saved cast member "{member.name}".'
                         )
-            kept = self._scenes_to_keep(
-                job, old, checked, {item.number: item for item in library}, cast=cast
-            )
+            kept = self._scenes_to_keep(job, old, checked, by_number, cast=cast)
             for number, scene in enumerate(self.scenes, 1):
                 if number in kept or scene.on_screen != "text":
                     continue
@@ -441,7 +467,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             job.key_moment = key_scene
             updated.extend(("idea", "key_moment"))
         if cast is not None:
-            job.cast = [member.model_dump() for member in cast]
+            job.cast = [member.model_dump(exclude_defaults=True) for member in cast]
             updated.append("cast")
         job.save(update_fields=updated)
         plan_edits.remember_video_scene_count(job)
@@ -517,7 +543,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
         "On a replan, leave it null to keep the same scene using same_as.",
     )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
-    cast: list[CastMember] = Field(default_factory=list, description="The named people in the ad.")
+    cast: list[PlannedCastMember] = Field(
+        default_factory=list, description="The named people in the ad."
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -569,7 +597,11 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
             }
         )
         return normalized.save_plan(
-            call, job, idea=self.idea, cast=self.cast, key_moment=self.key_moment
+            call,
+            job,
+            idea=self.idea,
+            cast=[CastMember.model_validate(member.model_dump()) for member in self.cast],
+            key_moment=self.key_moment,
         )
 
 

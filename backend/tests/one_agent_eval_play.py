@@ -68,8 +68,20 @@ LONG_LINE = (
     "feels calm and the broad curved handle is easy to hold while I walk across the kitchen."
 )
 CAST = [
-    {"name": "Maya", "looks": "Dark curly hair", "voice": "Warm contralto", "gender": "woman"},
-    {"name": "Jo", "looks": "Round glasses", "voice": "Soft baritone", "gender": "man"},
+    {
+        "name": "Maya",
+        "looks": "Dark curly hair",
+        "voice": "Warm contralto",
+        "gender": "woman",
+        "age": "early thirties",
+    },
+    {
+        "name": "Jo",
+        "looks": "Round glasses",
+        "voice": "Soft baritone",
+        "gender": "man",
+        "age": "mid forties",
+    },
 ]
 IDEAS = [
     {**idea, "who_is_on_screen": people, "feeling": feeling}
