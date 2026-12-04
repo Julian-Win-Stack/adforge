@@ -254,6 +254,8 @@ CLIP_SHORTER_THAN_PLANNED = _developer("clip_shorter_than_planned")
 BEATS_NOT_FOUND = _developer("beats_not_found")
 # An earlier track was too short for a music-only ad's full timeline.
 MUSIC_REPEATED_FOR_AD = _developer("music_repeated_for_ad")
+MUSIC_REFUSED = _developer("music_refused")
+MUSIC_TRIM_FAILED = _developer("music_trim_failed")
 ANSWER_BROKE_A_RULE = _developer("answer_broke_a_rule")
 FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.

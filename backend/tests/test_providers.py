@@ -51,6 +51,8 @@ from gateway.openai_adapter import OpenAIProvider
 from gateway.types import (
     BlockedBySafetyFilter,
     ClipFailed,
+    MusicDownloadFailed,
+    MusicRefused,
     NotSetUp,
     PictureQuality,
     ReferenceVideo,
@@ -63,6 +65,7 @@ from jobs.models import Job
 from jobs.notices import warnings_for_ad
 
 from .conftest import openai_turn, picture
+from .test_assembly import generate
 
 pytestmark = pytest.mark.django_db
 
@@ -430,63 +433,51 @@ def fal(httpserver: HTTPServer, settings: Settings) -> FalProvider:
     return FalProvider()
 
 
-# As fal's Sonilo sends it: AAC in an MP4 file, which only needs to be kept, not read.
-MUSIC = b"\0\0\0\x1cftypM4A music"
+@pytest.fixture
+def fal_music(tmp_path: Path) -> bytes:
+    return generate(tmp_path / "track.mp3", "sine=frequency=110", seconds=4).read_bytes()
 
 
+@pytest.mark.parametrize("file_object", [False, True])
 def test_music_is_made_through_fal_and_fetched_from_where_fal_keeps_it(
-    httpserver: HTTPServer, fal: FalProvider
+    httpserver: HTTPServer, fal: FalProvider, fal_music: bytes, file_object: bool
 ) -> None:
+    url = httpserver.url_for("/files/music.mp3")
     httpserver.expect_oneshot_request(
-        "/sonilo/v1.1/text-to-music",
+        "/fal-ai/lyria3/pro",
         method="POST",
         headers={"Authorization": "Key fal-test-key"},
-        json={"prompt": "Calm. Instrumental only.", "duration": 14, "num_samples": 1},
-    ).respond_with_json(
-        # The reply's shape, from fal's model page for Sonilo v1.1.
-        {
-            "audio": {
-                "url": httpserver.url_for("/files/music.m4a"),
-                "content_type": "audio/mp4",
-                "file_name": "music.m4a",
-                "file_size": len(MUSIC),
-            },
-            "audios": [],
-        }
-    )
+        json={"prompt": "Calm. Instrumental only."},
+    ).respond_with_json({"audio": {"url": url} if file_object else url, "lyrics": ""})
     # Fetched without the API key: the link is somewhere other than fal's API.
-    httpserver.expect_oneshot_request("/files/music.m4a", method="GET").respond_with_data(
-        MUSIC, content_type="audio/mp4"
+    httpserver.expect_oneshot_request("/files/music.mp3", method="GET").respond_with_data(
+        fal_music, content_type="audio/mpeg"
     )
 
     with use_model(fal):
-        key = make_music(
+        track = make_music(
             job=None, purpose="make_music", prompt="Calm. Instrumental only.", seconds=14
         )
 
-    assert file_store.read(key) == MUSIC
-    assert key.endswith(".m4a")
+    assert file_store.read(track.file) == fal_music
+    assert track.file.endswith(".mp3")
+    assert track.seconds == pytest.approx(4, abs=0.05)
+    assert "Authorization" not in httpserver.log[-1][0].headers
     (made,) = ModelCall.objects.all()
-    assert (made.provider, made.model, made.audio_seconds) == (
-        "fal",
-        "sonilo/v1.1/text-to-music",
-        14,
-    )
-    # $0.0025 a second of music.
-    assert made.cost_usd == Decimal("0.035")
+    assert (made.provider, made.model) == ("fal", "fal-ai/lyria3/pro")
+    assert made.audio_seconds == track.seconds
+    assert made.cost_usd == Decimal("0.08")
     httpserver.check_assertions()
 
 
 def test_fal_is_tried_again_when_it_is_down_and_every_try_is_recorded(
-    httpserver: HTTPServer, fal: FalProvider
+    httpserver: HTTPServer, fal: FalProvider, fal_music: bytes
 ) -> None:
-    httpserver.expect_ordered_request("/sonilo/v1.1/text-to-music").respond_with_data(
-        "busy", status=503
+    httpserver.expect_ordered_request("/fal-ai/lyria3/pro").respond_with_data("busy", status=503)
+    httpserver.expect_ordered_request("/fal-ai/lyria3/pro").respond_with_json(
+        {"audio": {"url": httpserver.url_for("/files/music.mp3")}}
     )
-    httpserver.expect_ordered_request("/sonilo/v1.1/text-to-music").respond_with_json(
-        {"audio": {"url": httpserver.url_for("/files/music.m4a")}}
-    )
-    httpserver.expect_ordered_request("/files/music.m4a").respond_with_data(MUSIC)
+    httpserver.expect_ordered_request("/files/music.mp3").respond_with_data(fal_music)
 
     with use_model(fal):
         make_music(job=None, purpose="make_music", prompt="Calm.", seconds=5)
@@ -497,17 +488,69 @@ def test_fal_is_tried_again_when_it_is_down_and_every_try_is_recorded(
     assert (second.attempt, second.outcome) == (2, "succeeded")
 
 
-def test_music_fal_cant_make_is_not_asked_for_again(
-    httpserver: HTTPServer, fal: FalProvider
+def test_fal_retries_fetching_the_same_music_after_a_download_outage(
+    httpserver: HTTPServer, fal: FalProvider, fal_music: bytes, slept: list[float]
 ) -> None:
-    httpserver.expect_oneshot_request("/sonilo/v1.1/text-to-music").respond_with_json(
-        {"detail": "prompt is not allowed"}, status=422
+    httpserver.expect_ordered_request("/fal-ai/lyria3/pro", method="POST").respond_with_json(
+        {"audio": httpserver.url_for("/files/music.mp3")}
+    )
+    httpserver.expect_ordered_request("/files/music.mp3", method="GET").respond_with_data(
+        "unavailable", status=503
+    )
+    httpserver.expect_ordered_request("/files/music.mp3", method="GET").respond_with_data(fal_music)
+
+    with use_model(fal):
+        track = make_music(job=None, purpose="make_music", prompt="Calm.", seconds=5)
+
+    assert file_store.read(track.file) == fal_music
+    call = ModelCall.objects.get()
+    assert (call.attempt, call.outcome, call.cost_usd) == (1, "succeeded", Decimal("0.08"))
+    assert len(slept) == 1
+    httpserver.check_assertions()
+
+
+def test_fal_accounts_for_music_when_the_paid_tracks_download_exhausts_retries(
+    httpserver: HTTPServer, fal: FalProvider, settings: Settings, slept: list[float]
+) -> None:
+    settings.RETRY_DELAYS_SECONDS = [0]
+    httpserver.expect_oneshot_request("/fal-ai/lyria3/pro", method="POST").respond_with_json(
+        {"audio": httpserver.url_for("/files/music.mp3")}
+    )
+    httpserver.expect_request("/files/music.mp3", method="GET").respond_with_data(
+        "unavailable", status=503
     )
 
-    with use_model(fal), pytest.raises(httpx.HTTPStatusError):
+    with use_model(fal), pytest.raises(MusicDownloadFailed, match="fal made the music"):
         make_music(job=None, purpose="make_music", prompt="Calm.", seconds=5)
 
-    assert ModelCall.objects.get().outcome == ModelCall.Outcome.FAILED
+    call = ModelCall.objects.get()
+    assert (call.attempt, call.outcome, call.cost_usd) == (1, "failed", Decimal("0.08"))
+    assert call.output is None
+    assert len(slept) == 1
+    assert [request.method for request, _ in httpserver.log] == ["POST", "GET", "GET"]
+
+
+@pytest.mark.parametrize(("units", "cost"), [(None, None), ("1", Decimal("0.08"))])
+def test_music_fal_refuses_under_its_policy_is_not_asked_for_again(
+    httpserver: HTTPServer,
+    fal: FalProvider,
+    slept: list[float],
+    units: str | None,
+    cost: Decimal | None,
+) -> None:
+    headers = {"X-Fal-Billable-Units": units} if units is not None else {}
+    httpserver.expect_oneshot_request("/fal-ai/lyria3/pro").respond_with_json(
+        {"detail": [{"type": "content_policy_violation", "loc": ["body", "prompt"]}]},
+        status=422,
+        headers=headers,
+    )
+
+    with use_model(fal), pytest.raises(MusicRefused):
+        make_music(job=None, purpose="make_music", prompt="Calm.", seconds=5)
+
+    call = ModelCall.objects.get()
+    assert (call.attempt, call.outcome, call.cost_usd) == (1, "failed", cost)
+    assert slept == []
 
 
 # --- Boreal-H3 on Creatify's own API ------------------------------------------------------------
@@ -1720,9 +1763,7 @@ def test_music_fal_refuses_for_money_is_not_asked_again_and_the_developer_is_tol
     httpserver: HTTPServer, fal: FalProvider, slept: list[float]
 ) -> None:
     job = Job.start(Session.objects.create())
-    httpserver.expect_request("/sonilo/v1.1/text-to-music").respond_with_json(
-        FAL_EXHAUSTED, status=403
-    )
+    httpserver.expect_request("/fal-ai/lyria3/pro").respond_with_json(FAL_EXHAUSTED, status=403)
 
     with use_model(fal), pytest.raises(RefusedForMoney):
         make_music(job=job, purpose="make_music", prompt="Calm.", seconds=5)
@@ -1778,14 +1819,12 @@ def test_elevenlabs_out_of_quota_is_out_of_money(
 def test_an_ordinary_refusal_is_not_taken_for_money(
     httpserver: HTTPServer, fal: FalProvider
 ) -> None:
-    httpserver.expect_request("/sonilo/v1.1/text-to-music").respond_with_json(
+    httpserver.expect_request("/fal-ai/lyria3/pro").respond_with_json(
         {"detail": "prompt is not allowed"}, status=422
     )
 
-    with use_model(fal), pytest.raises(Exception) as raised:
+    with use_model(fal), pytest.raises(httpx.HTTPStatusError):
         make_music(job=None, purpose="make_music", prompt="Calm.", seconds=5)
-
-    assert not isinstance(raised.value, RefusedForMoney)
 
 
 def test_the_agent_and_owner_are_told_which_work_a_service_out_of_money_stopped() -> None:

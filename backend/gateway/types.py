@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
 
 from pydantic import (
@@ -635,10 +636,26 @@ class BrollClipProvider(ClipCollector, Protocol):
 
 
 class MusicHandoff(Handoff):
-    """Background music to make: what it should sound like, and how many seconds of it."""
+    """The brief for the provider and the app's target length for the saved music."""
 
     prompt: str = Field(min_length=1)
     seconds: int = Field(ge=1, le=600)
+
+
+class MusicRequestFailed(Exception):
+    """A music attempt ended without audio the app can use."""
+
+    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
+        super().__init__(message)
+        self.billable_units = billable_units
+
+
+class MusicRefused(MusicRequestFailed):
+    """The music service rejected the prompt under its content policy."""
+
+
+class MusicDownloadFailed(MusicRequestFailed):
+    """The provider made a track but its download failed."""
 
 
 class MusicProvider(Protocol):
@@ -648,5 +665,5 @@ class MusicProvider(Protocol):
     name: str
 
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
-        """Make `seconds` of music as `prompt` describes. Returns the audio file."""
+        """Return audio made from `prompt`. `seconds` is the app's target for the track."""
         ...

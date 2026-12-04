@@ -2257,43 +2257,61 @@ def _keeps_clip_sound(scene: Scene) -> bool:
     return scene.sound != "music" if scene.sound else scene.kind != Scene.Kind.SILENT
 
 
+def _paid_music(job: Job, prompts: tuple[str, ...], seconds: int) -> QuerySet[ModelCall]:
+    return job.model_calls.filter(
+        purpose="make_music",
+        outcome=ModelCall.Outcome.SUCCEEDED,
+        handoff__prompt__in=prompts,
+        handoff__seconds__gte=seconds,
+    ).order_by("-id")
+
+
+def saved_music(job: Job, mood: str, seconds: int) -> ProducedItem | None:
+    """Find a track for this brief and edit, including one the provider returned short."""
+    prompts = music_prompts_for(mood)
+    paid_files = [
+        output["file"]
+        for output in _paid_music(job, prompts, seconds).values_list("output", flat=True)
+        if output is not None and "file" in output
+    ]
+    return (
+        job.produced.filter(kind=ProducedItem.Kind.MUSIC, text__in=prompts)
+        .filter(Q(seconds__gte=seconds) | Q(file__in=paid_files))
+        .order_by("version")
+        .last()
+    )
+
+
 def create_music(job: Job, mood: str, seconds: int) -> ProducedItem:
-    """Make at least `seconds` of music in this mood as the job's next version of its music.
+    """Make music in this mood as the job's next version, aiming to cover `seconds`.
 
     Music paid for before a worker stopped, but not kept, is kept rather than paid for
     again."""
     kept = set(job.produced.values_list("file", flat=True))
     prompts = music_prompts_for(mood)
-    paid_for = (
-        job.model_calls.filter(
-            purpose="make_music",
-            outcome=ModelCall.Outcome.SUCCEEDED,
-            handoff__prompt__in=prompts,
-            handoff__seconds__gte=seconds,
-        )
-        .order_by("-id")
-        .values_list("handoff", "output")
-    )
+    paid_for = _paid_music(job, prompts, seconds).values_list("handoff", "output")
     for handoff, output in paid_for:
         if output is not None and output["file"] not in kept:
             request = MusicHandoff.model_validate(handoff)
-            return _keep_music(job, output["file"], request.prompt, request.seconds)
+            return _keep_music(
+                job, output["file"], request.prompt, output.get("seconds", request.seconds)
+            )
     if not any(_keeps_clip_sound(scene) for scene in job.scenes.all()):
         seconds += MUSIC_BEAT_ROOM_SECONDS
     prompt = prompts[0]
     with step_lines.showing(job, step_lines.MAKING_MUSIC):
-        file = make_music(job=job, purpose="make_music", prompt=prompt, seconds=seconds)
-    return _keep_music(job, file, prompt, seconds)
+        track = make_music(job=job, purpose="make_music", prompt=prompt, seconds=seconds)
+    return _keep_music(job, track.file, prompt, track.seconds)
 
 
 def use_music_again(job: Job, music: ProducedItem) -> ProducedItem:
     """Make music made before the ad's music again, as its next version, without paying for
     it again: the ad's music is always its latest version."""
-    assert music.seconds is not None, "music is made as long as it was asked to be"
-    return _keep_music(job, music.file, music.text, round(music.seconds))
+    assert music.seconds is not None, "saved music has a measured length"
+    return _keep_music(job, music.file, music.text, music.seconds)
 
 
-def _keep_music(job: Job, file: str, prompt: str, seconds: int) -> ProducedItem:
+def _keep_music(job: Job, file: str, prompt: str, seconds: float) -> ProducedItem:
     last = job.produced.filter(kind=ProducedItem.Kind.MUSIC).aggregate(last=Max("version"))
     return ProducedItem.objects.create(
         job=job,

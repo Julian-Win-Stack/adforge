@@ -999,6 +999,11 @@ def seconds_of(media: Path) -> float:
     return float(json.loads(probed)["format"]["duration"])
 
 
+def keep_audio_start(source: Path, into: Path, seconds: int) -> None:
+    """Keep the start of an audio file, preserving its original codec."""
+    _ffmpeg("-i", str(source), "-map", "0:a:0", "-t", str(seconds), "-c:a", "copy", str(into))
+
+
 def first_frame_at_or_after(media: Path, start: float) -> float | None:
     """The first video frame at or after `start`, on the same clock as ffmpeg's trim."""
     probed = json.loads(

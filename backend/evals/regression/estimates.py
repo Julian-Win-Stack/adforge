@@ -82,7 +82,7 @@ def _clip_cost(*, music: bool = True) -> Decimal:
         * catalog.picture_cost_usd(
             catalog.MODEL_FOR_PURPOSE["draw_scene_picture"], 4_000, 3_000, 2_000
         )
-        + (catalog.music_cost_usd(catalog.MODEL_FOR_PURPOSE["make_music"], 35) if music else 0)
+        + (catalog.music_cost_usd(catalog.MODEL_FOR_PURPOSE["make_music"]) if music else 0)
         + catalog.transcription_cost_usd(catalog.MODEL_FOR_PURPOSE["transcribe_line"], 55)
     )
 

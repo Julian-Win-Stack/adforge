@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import logging
+import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from functools import cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import PIL.ExifTags
@@ -56,6 +58,7 @@ from .types import (
     ModelRequest,
     MusicHandoff,
     MusicProvider,
+    MusicRequestFailed,
     Picture,
     PictureEditHandoff,
     PictureProvider,
@@ -1054,23 +1057,54 @@ def collect_clip(
     return _recorded(job, purpose, model, provider.name, handoff, collect)
 
 
-def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> str:
-    """Have `seconds` of background music made as `prompt` describes. Returns the audio
-    file's key in the file store."""
+@dataclass(frozen=True)
+class SavedMusic:
+    file: str
+    seconds: float
+
+
+def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> SavedMusic:
+    """Make music from the brief and keep up to `seconds` of it, starting at the beginning."""
+    from chat.models import Message
+    from jobs import assembly, notices
+
     handoff = MusicHandoff(prompt=prompt, seconds=seconds)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     provider = _music()
 
-    def compose() -> _Made[str]:
+    def compose() -> _Made[SavedMusic]:
         music = provider.compose(model=model, prompt=handoff.prompt, seconds=handoff.seconds)
-        # Sonilo always sends AAC in an MP4 file.
-        key = file_store.save(f"{purpose}.m4a", music)
+        # Lyria sends MP3. The offline provider supplies WAV.
+        extension = ".wav" if music.startswith(b"RIFF") and music[8:12] == b"WAVE" else ".mp3"
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / f"track{extension}"
+            source.write_bytes(music)
+            original_seconds = assembly.seconds_of(source)
+            kept_seconds = original_seconds
+            kept = source
+            if original_seconds > handoff.seconds:
+                start = Path(folder) / f"start{extension}"
+                try:
+                    assembly.keep_audio_start(source, start, handoff.seconds)
+                    kept_seconds = assembly.seconds_of(start)
+                except assembly.AssemblyFailed as error:
+                    if job is None:
+                        raise
+                    notices.post_notice(
+                        job,
+                        notices.MUSIC_TRIM_FAILED,
+                        f"Could not shorten the made music. Kept the full track: {error}",
+                        Message.Level.PROBLEM,
+                    )
+                else:
+                    kept = start
+            key = file_store.save_file(f"{purpose}{extension}", kept)
         return _Made(
-            result=key,
-            output={"file": key},
+            result=SavedMusic(key, kept_seconds),
+            output={"file": key, "seconds": kept_seconds},
             bill=_Bill(
-                audio_seconds=handoff.seconds,
-                cost_usd=catalog.music_cost_usd(model, handoff.seconds),
+                audio_seconds=original_seconds,
+                cost_usd=catalog.music_cost_usd(model),
             ),
         )
 
@@ -1341,12 +1375,15 @@ def _recorded[Result](
                 # An unusable answer, or a turn the safety filter refused once written, was
                 # still billed, so its cost is recorded like any other.
                 billed = _billed_tokens(error)
+                cost = catalog.cost_usd(model, *billed) if billed else None
+                if isinstance(error, MusicRequestFailed) and error.billable_units is not None:
+                    cost = catalog.music_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",
                     input_tokens=billed[0] if billed else None,
                     output_tokens=billed[1] if billed else None,
-                    cost_usd=catalog.cost_usd(model, *billed) if billed else None,
+                    cost_usd=cost,
                     duration_ms=_elapsed_ms(started),
                 )
                 _send_to_trace(traced, failed_call)
