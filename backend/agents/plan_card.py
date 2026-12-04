@@ -157,6 +157,13 @@ class ShowPlanCard(Tool):
                     "the owner answered while you were working. Read their reply before "
                     "showing the card."
                 )
+            if making := _being_made(session):
+                raise Refused(
+                    f"{making} being made. The Ideas card only starts new ads, so the shop "
+                    "owner would read it as changing what is being made. Change an ad being "
+                    "made through its plan, and talk new ideas through in chat; a card can "
+                    "start another ad once every ad here is finished."
+                )
             card_data = self._card(job)
             if self.reference_video is not None:
                 reference = session.tool_calls.filter(
@@ -476,6 +483,31 @@ def _draft_ads(session: Session) -> QuerySet[Job]:
         ~Exists(ProducedItem.objects.filter(job_id=OuterRef("pk"))),
         status=Job.Status.PAGE_READ,
     ).order_by("number")
+
+
+def _being_made(session: Session) -> str:
+    """The ads of the chat being made, in words such as "ad 2 is" or "ads 1 and 3 are", or
+    an empty string when none is: each one the owner gave the go for that has a plan or
+    anything made and no finished video yet."""
+    numbers = list(
+        session.jobs.filter(chosen_plan__isnull=False)
+        .exclude(chosen_plan__has_key=NO_PHOTO)
+        .filter(
+            Q(status__in=(Job.Status.PLANNED, Job.Status.READY_TO_RENDER))
+            | Exists(Scene.with_removed.filter(job_id=OuterRef("pk")))
+            | Exists(ProducedItem.objects.filter(job_id=OuterRef("pk")))
+        )
+        .exclude(produced__kind=ProducedItem.Kind.FINISHED_AD)
+        .order_by("number")
+        .values_list("number", flat=True)
+        .distinct()
+    )
+    if not numbers:
+        return ""
+    if len(numbers) == 1:
+        return f"ad {numbers[0]} is"
+    listed = ", ".join(str(number) for number in numbers[:-1])
+    return f"ads {listed} and {numbers[-1]} are"
 
 
 def _typed_draft(session: Session, call: ToolCall, number: int | None) -> Job | None:

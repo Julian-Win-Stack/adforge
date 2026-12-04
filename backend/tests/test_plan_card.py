@@ -14,7 +14,7 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
-from jobs.models import Job, PlanCard
+from jobs.models import Job, PlanCard, ProducedItem
 from jobs.notices import warnings_for_ad
 
 from .conftest import (
@@ -481,6 +481,36 @@ def test_a_later_own_idea_is_numbered_without_replacing_the_first_choice(
     one, two = Job.objects.filter(session_id=session_id).order_by("number")
     assert one.chosen_plan and one.chosen_plan["idea"]["title"] == IDEAS[0]["title"]
     assert two.chosen_plan and two.chosen_plan["owner_idea"] == "Open on a train platform."
+
+
+def test_no_ideas_card_is_shown_while_an_ad_is_being_made(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    """The Ideas card only starts new ads. Shown while one is being made, the shop owner
+    reads it as changing that ad and starts unwanted ones, so it waits until each ad
+    started in the chat is finished."""
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    card_id = _the_card(api, session_id)["id"]
+    assert _answer(api, session_id, card_id, use_picks=True).status_code == 201
+    first = Job.objects.get(session_id=session_id)
+    first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
+
+    producer.told(
+        "Change ad 1's idea.",
+        ("show_plan_card", CARD),
+        "I'll change ad 1 in its plan instead.",
+    )
+
+    [refused] = results_of("show_plan_card")[-1:]
+    assert "being made" in refused, refused
+    assert PlanCard.objects.filter(session_id=session_id).count() == 1
+    assert _the_card(api, session_id)["state"] == "answered"
+
+    first.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="first.mp4", version=1)
+    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
+
+    assert PlanCard.objects.filter(session_id=session_id).count() == 2
 
 
 @pytest.mark.parametrize("direction", [None, an_idea("First train", seconds=15)])
