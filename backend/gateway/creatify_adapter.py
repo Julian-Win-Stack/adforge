@@ -34,6 +34,8 @@ from .money import refuse_if_out_of_money
 from .types import ClipFailed, ClipStatus, LoadedPiece
 
 MODEL = "boreal-h3"
+# Creatify counts AdForge's use of its API by this user-agent, so every request says it.
+USER_AGENT = "adforge"
 PORTRAIT_CLIP_WIDTH = 768
 # Creatify's statuses for a task it has finished with.
 _FAILED = ("failed", "rejected")
@@ -49,6 +51,7 @@ class CreatifyProvider:
             headers={
                 "X-API-ID": settings.CREATIFY_API_ID,
                 "X-API-KEY": settings.CREATIFY_API_KEY,
+                "User-Agent": USER_AGENT,
             },
             timeout=settings.CREATIFY_TIMEOUT_SECONDS,
         )
@@ -115,7 +118,13 @@ class CreatifyProvider:
         return ClipStatus(state="working")
 
     def download(self, *, url: str) -> bytes:
-        return _unkeyed("GET", url, "Creatify's clip link", follow_redirects=True).content
+        return _unkeyed(
+            "GET",
+            url,
+            "Creatify's clip link",
+            follow_redirects=True,
+            headers={"User-Agent": USER_AGENT},
+        ).content
 
     def _store(self, data: bytes, name: str, media_type: str) -> str:
         """Put a picture or a video in fal's storage, as the `media_type` it is, named `name`
