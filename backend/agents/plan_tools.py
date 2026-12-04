@@ -586,8 +586,14 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 "Keep it on screen long enough for the feeling to land."
             )
             result += (
-                "\n\nOnce the owner has given the go for this plan, run the planning checks. "
-                "When ready, start the music and any cast photos still needed. Draw starting "
+                (
+                    "\n\nOnce the owner has given the go for this plan, run the planning checks. "
+                    if old
+                    else "\n\nThe owner already gave the go on the Ideas card, so this plan "
+                    "needs no second go. Tell the owner the plan in a few lines and, in this "
+                    "same turn, run the planning checks. "
+                )
+                + "When ready, start the music and any cast photos still needed. Draw starting "
                 "pictures for independent scenes together. When a picture needs a cast photo, "
                 "start it once that photo is ready. Keep earlier work that still fits."
             )
