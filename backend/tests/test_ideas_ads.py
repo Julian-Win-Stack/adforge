@@ -66,7 +66,7 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     fake_model.respond("label_reference_ad", labelled)
     difference = "A cut to the mug replaces the split screen."
     prior = {
-        **an_idea("Follow your video", kind="Reference ad", seconds=8),
+        **an_idea("Follow your video", kind="Reference ad", seconds=15),
         "different_from_video": difference,
     }
     initial_card = {
@@ -127,7 +127,10 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         if (plan_card := message.get("plan_card")) and plan_card["state"] == "open"
     ]
     assert shown["questions"][0]["pick"] == 1
-    assert shown["questions"][0]["choices"][1] == idea
+    assert shown["questions"][0]["choices"][1] == {
+        **idea,
+        "length_reason": _card_idea(idea)["length_reason"],
+    }
     snapshot = handoffs("produce")[-1]["snapshot"]
     _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)
     assert claim in json.loads(breakdown.splitlines()[1])

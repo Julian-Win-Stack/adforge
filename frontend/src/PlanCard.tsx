@@ -43,8 +43,11 @@ export function PlanCardView({
   const questions = card.questions.filter(
     (question): question is OtherQuestion => question.key !== "plan",
   );
+  const length = questions.find((question) => question.key === "length");
   const [chosen, setChosen] = useState<Record<string, number>>(() =>
-    Object.fromEntries(questions.map(({ key, pick }) => [key, pick])),
+    Object.fromEntries(
+      questions.filter(({ key }) => key !== "length").map(({ key, pick }) => [key, pick]),
+    ),
   );
   const [idea, setIdea] = useState("");
   const modern = card.buy !== undefined;
@@ -62,6 +65,19 @@ export function PlanCardView({
       ? [savedPlan]
       : [];
   const savedIdea = typeof answer?.idea === "string" ? answer.idea : "";
+  const firstIdea = answered
+    ? typeof answer?.length_idea === "number"
+      ? answer.length_idea
+      : savedIdeas[0]
+    : selectedIdeas[0];
+  const lengthIdea = plans?.choices[firstIdea ?? plans.pick];
+  const pickedLength =
+    length?.seconds.findIndex((seconds) => seconds === lengthIdea?.seconds) ?? -1;
+  const lengthPick = pickedLength < 0 ? length?.pick : pickedLength;
+  const choices =
+    length && lengthPick !== undefined
+      ? { ...chosen, length: chosen.length ?? lengthPick }
+      : chosen;
   const savedChoice = (question: OtherQuestion) => {
     const index = answer?.[question.key];
     return typeof index === "number" ? index : undefined;
@@ -75,6 +91,9 @@ export function PlanCardView({
   const answersSummary = questions
     .map((question) => question.choices[savedChoice(question) ?? -1])
     .filter(Boolean);
+  if (typeof answer?.target_seconds === "number" && typeof answer.length !== "number") {
+    answersSummary.unshift(`${answer.target_seconds} seconds`);
+  }
 
   const steps = (plans ? 1 : 0) + questions.length;
   const last = step >= steps - 1;
@@ -108,11 +127,11 @@ export function PlanCardView({
     if (!last) {
       setStep((was) => was + 1);
     } else if (selectedIdeas.length === 0) {
-      void send({ choices: chosen, idea: idea.trim() });
+      void send({ choices, idea: idea.trim() });
     } else if (modern) {
-      void send({ choices: chosen, ideas: selectedIdeas });
+      void send({ choices, ideas: selectedIdeas });
     } else {
-      void send({ choices: { ...chosen, plan: selectedIdeas[0] } });
+      void send({ choices: { ...choices, plan: selectedIdeas[0] } });
     }
   }
 
@@ -214,6 +233,7 @@ export function PlanCardView({
                   key={index}
                   place={`${plans.key}:${index}`}
                   choice={choice}
+                  showLength={!length}
                   why={
                     index === plans.pick ? card.pick_why || ("why" in choice ? choice.why : "") : ""
                   }
@@ -250,7 +270,9 @@ export function PlanCardView({
           question && (
             <Question
               question={question}
-              chosen={answered ? savedChoice(question) : chosen[question.key]}
+              chosen={answered ? savedChoice(question) : choices[question.key]}
+              pick={question.key === "length" ? (lengthPick ?? question.pick) : question.pick}
+              why={question.key === "length" ? lengthIdea?.length_reason : undefined}
               readOnly={readOnly}
               disabled={sending}
               onChoose={(index) => setChosen((was) => ({ ...was, [question.key]: index }))}
@@ -280,6 +302,7 @@ export function PlanCardView({
 function IdeaRow({
   place,
   choice,
+  showLength,
   why,
   several,
   picked,
@@ -291,6 +314,7 @@ function IdeaRow({
   /** The row's place on the card: its question and choice. */
   place: string;
   choice: CardPlan;
+  showLength: boolean;
   /** Why the agent picked it: only on the agent's pick. */
   why: string;
   /** Whether the card takes several ideas (a square tick) or one (a round tick). */
@@ -323,8 +347,8 @@ function IdeaRow({
           </span>
         ) : (
           choice.style
-        )}{" "}
-        · {choice.seconds} s
+        )}
+        {showLength && <> · {choice.seconds} s</>}
       </span>
       <span
         className="plan-card-opens"
@@ -379,12 +403,16 @@ function IdeaRow({
 function Question({
   question,
   chosen,
+  pick,
+  why,
   readOnly,
   disabled,
   onChoose,
 }: {
   question: OtherQuestion;
   chosen: number | undefined;
+  pick: number;
+  why?: string;
   readOnly: boolean;
   disabled: boolean;
   onChoose: (index: number) => void;
@@ -407,6 +435,10 @@ function Question({
       >
         {question.choices.map((choice, index) => {
           const picked = index === chosen;
+          const recommendationId =
+            question.key === "length" && index === pick ? `${name}-pick-${index}` : undefined;
+          const tradeoffId = question.key === "length" ? `${name}-tradeoff-${index}` : undefined;
+          const reasonId = index === pick && why ? `${name}-reason-${index}` : undefined;
           const content = (
             <>
               <span className="plan-card-tick" data-shape="round" aria-hidden="true">
@@ -424,8 +456,22 @@ function Question({
                     inButton={!readOnly}
                   />
                 </span>
-                {index === question.pick && <span className="plan-card-pick">Agent's pick</span>}
+                {index === pick && (
+                  <span id={recommendationId} className="plan-card-pick">
+                    Agent's pick
+                  </span>
+                )}
               </span>
+              {question.key === "length" && (
+                <span id={tradeoffId} className="plan-card-opens">
+                  {question.tradeoffs[index]}
+                </span>
+              )}
+              {reasonId && (
+                <span id={reasonId} className="plan-card-why">
+                  {why}
+                </span>
+              )}
             </>
           );
           return readOnly ? (
@@ -440,6 +486,9 @@ function Question({
               className="plan-card-row"
               data-picked={picked}
               aria-label={choice}
+              aria-describedby={
+                [recommendationId, tradeoffId, reasonId].filter(Boolean).join(" ") || undefined
+              }
               aria-checked={picked}
               disabled={disabled}
               onClick={(event) => {

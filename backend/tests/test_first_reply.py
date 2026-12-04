@@ -66,17 +66,27 @@ USUAL_QUESTION = {
 
 
 @pytest.mark.parametrize("empty_draft", [False, True])
+@pytest.mark.parametrize(
+    ("message", "seconds"),
+    [
+        ("Make me a 22-second ad for {link}. Could it open over breakfast?", 22),
+        ("Make it 30 seconds for {link}. Could it open over breakfast?", 30),
+        ("Please make a short ad using our 30-second video. {link}", None),
+    ],
+)
 def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_message(
     fake_model: FakeModel,
     product_page_url: str,
     say: Callable[..., None],
     session_id: str,
     api: APIClient,
+    message: str,
+    seconds: int | None,
     empty_draft: bool,
 ) -> None:
     if empty_draft:
         Job.start(Session.objects.get(pk=session_id))
-    owner_words = f"Make me a 15-second ad for {product_page_url}. Could it open over breakfast?"
+    owner_words = message.format(link=product_page_url)
 
     def check(_: ModelRequest[Any]) -> dict[str, str]:
         assert producer_turns() == 0
@@ -94,10 +104,15 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
     assert first[1]["kind"] == "tool_use"
     assert first[1]["tool"] == "read_page"
     assert first[1]["arguments"]["link"] == product_page_url
+    assert first[1]["arguments"]["target_seconds"] == seconds
     assert "Kept 2 product photos" in first[1]["result"]
     assert first[2]["by"] == "agent" and first[2]["text"] == FIRST_REPLY
     card = _the_card(api, session_id)
     assert card["opening"] == CARD["opening"]
+    assert [question["key"] for question in card["questions"]] == (
+        ["plan", "length"] if seconds is None else ["plan"]
+    )
+    assert all(idea["seconds"] == (seconds or 15) for idea in card["questions"][0]["choices"])
     [handoff] = handoffs(PURPOSE)
     assert handoff["product_url"] == product_page_url
     assert handoff["owner_messages"] == [owner_words]
@@ -110,7 +125,7 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
     fake_model.respond("produce", turn(says="I’ll plan your 15-second ad."))
     chosen = _answer(api, session_id, card["id"], ideas=[0])
     assert chosen.status_code == 201, chosen.json()
-    assert Job.objects.get().target_seconds == 15
+    assert Job.objects.get().target_seconds == (seconds or 15)
 
 
 def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_in_time(
@@ -203,7 +218,10 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
     assert "X-Step-Line" not in api.get(url, headers={"X-Step-Line-Format": "parts"}).headers
     assert _the_card(api, session_id)["opening"] == revised_opening
     assert _the_card(api, session_id)["questions"][0]["key"] == "plan"
-    assert len(_the_card(api, session_id)["questions"]) == 1
+    assert [question["key"] for question in _the_card(api, session_id)["questions"]] == [
+        "plan",
+        "length",
+    ]
     assert Message.objects.filter(session_id=session_id, first_reply=True).count() == 1
 
 
@@ -241,7 +259,7 @@ def test_a_failed_optional_reply_leaves_the_questions_on_the_ideas_card(
 
     shown = api.get(f"/api/sessions/{session_id}/messages/").json()
     assert not any(message.get("first_reply") for message in shown)
-    assert _the_card(api, session_id)["questions"][1]["asks"] == USUAL_QUESTION["asks"]
+    assert _the_card(api, session_id)["questions"][2]["asks"] == USUAL_QUESTION["asks"]
     warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
     assert [warning["kind"] for warning in warnings].count("first_reply_failed") == 1
     assert len([request for request in fake_model.asked if request.purpose == PURPOSE]) == 1
@@ -701,7 +719,8 @@ def test_the_regression_runner_waits_for_the_ideas_card_before_choosing(
     assert result.job_id is not None
     job = Job.objects.get(pk=result.job_id)
     assert job.session is not None
-    [first_reply, card, choice] = job.session.messages.filter(
+    [first_reply, card, choice, receipt] = job.session.messages.filter(
         Q(first_reply=True) | Q(plan_card__isnull=False) | Q(answers_plan_card__isnull=False)
     )
     assert first_reply.first_reply and card.plan_card_id == choice.answers_plan_card_id
+    assert receipt.role == Message.Role.AGENT and receipt.answers_plan_card_id == card.plan_card_id

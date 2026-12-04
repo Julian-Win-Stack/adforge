@@ -5303,11 +5303,14 @@ def _conversation(
     conversation = []
     for message in said:
         owner = message.role == Message.Role.USER
-        if for_fact_check and owner and message.answers_plan_card is not None:
+        if for_fact_check and (card := message.answers_plan_card) is not None:
+            if not owner:
+                # A receipt repeats the Producer's proposed idea, which cannot support claims.
+                continue
             # Import here because the card uses the Producer's tools, which use work.
             from agents.plan_card import owner_answer_for_facts
 
-            text = owner_answer_for_facts(message.answers_plan_card)
+            text = owner_answer_for_facts(card)
             if not text:
                 continue
         else:

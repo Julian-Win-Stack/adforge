@@ -203,11 +203,20 @@ export type CardPlan = (
   title: string;
   built_on: string;
   opens: string;
+  length_reason?: string;
 };
 
 /** A card question and its recommended choice, indexed from 0. */
 export type CardQuestion =
   | { key: "plan"; asks: string; choices: CardPlan[]; pick: number }
+  | {
+      key: "length";
+      asks: string;
+      choices: string[];
+      seconds: number[];
+      tradeoffs: string[];
+      pick: number;
+    }
   | {
       key: "product_option" | "other" | `question_${number}`;
       asks: string;

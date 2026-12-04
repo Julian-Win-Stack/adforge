@@ -208,7 +208,7 @@ def test_a_saved_link_reaches_a_checked_plan_and_durable_outputs_before_any_pict
     assert not ModelCall.objects.filter(model__startswith="gpt-image").exists()
     assert job.session is not None
     assert not job.session.producer_running
-    assert job.session.messages.filter(answers_plan_card__isnull=False).count() == 1
+    assert job.session.messages.filter(answers_plan_card__isnull=False).count() == 2
     assert job.session.tool_calls.filter(tool="write_plan", answer="made").count() == 1
     assert len(firecrawl.requests) == calls_before
     assert store.dump_path("first", scenario.key).stat().st_size > 0
@@ -497,13 +497,14 @@ IDEAS = [
         "built_on": f"{title} is what sets it apart.",
         "opens": f"Opens on {title}.",
         "why": "The buyer can see how it fits their routine.",
+        "length_reason": "The product demonstration needs room for each step.",
         "who_is_on_screen": "A customer uses the product. No spoken lines.",
         "feeling": "The customer feels ready to try a simpler routine.",
     }
     for title, seconds, kind in (
-        ("Softer hair", 33, "Before and after"),
-        ("One wash", 35, "Routine"),
-        ("No sulphates", 34, "Ingredients"),
+        ("Softer hair", 30, "Before and after"),
+        ("One wash", 15, "Routine"),
+        ("No sulphates", 30, "Ingredients"),
     )
 ]
 CARD = {
@@ -530,7 +531,7 @@ def _run(store: Store, scenario: Scenario, **more: object) -> object:
     )
 
 
-@pytest.mark.parametrize(("pick", "seconds"), [(None, 33), (2, 35)], ids=["picks", "second"])
+@pytest.mark.parametrize(("pick", "seconds"), [(None, 30), (2, 15)], ids=["picks", "second"])
 def test_a_run_answers_the_plan_card_itself_and_reaches_the_plan(
     pick: int | None,
     seconds: int,
