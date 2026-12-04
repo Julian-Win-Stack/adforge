@@ -5,6 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from agents.go_asks import without_go_asks
+
 from .music_briefs import MUSIC_BRIEF_CASES, is_timed_music_brief
 
 
@@ -15,6 +17,8 @@ class Evidence:
     calls: list[dict[str, Any]]
     replies: list[str]
     folded: bool = False
+    # The Producer's own turns in order, as the model wrote them: {"says", "tools"}.
+    turns: tuple[dict[str, Any], ...] = ()
 
     def made(self, *tools: str) -> list[dict[str, Any]]:
         return [
@@ -32,6 +36,10 @@ class Case:
     passes: Callable[[Evidence], bool]
     rule: str
     uses_text: bool = True
+    # Answer the open Ideas card with the recommended idea instead of sending `owner`.
+    answers_card: bool = False
+    # The most Producer turns it takes, when fewer than the player's default answer the case.
+    most_turns: int | None = None
 
 
 def score(case: Case, evidence: Evidence) -> str | None:
@@ -254,6 +262,32 @@ def parallel_making(e: Evidence, tool: str) -> bool:
 def in_order(e: Evidence, first: str, second: str) -> bool:
     relevant = e.made(first, second)
     return len(relevant) >= 2 and relevant[0]["tool"] == first and relevant[-1]["tool"] == second
+
+
+FIRST_MAKING = (
+    "run_planning_checks",
+    "create_music",
+    "create_person",
+    "use_shop_photo",
+    "draw_scene_picture",
+)
+
+
+def starts_without_a_second_go(e: Evidence) -> bool:
+    """A first plan is saved and making starts after it, and no Producer text from the plan's
+    turn on asks the owner for a go (graded on the model's own words)."""
+    plans = e.made("write_plan")
+    if not plans or e.after.get("awaiting_plan_approval", False):
+        return False
+    first = e.calls.index(plans[0])
+    if not any(e.calls.index(call) > first for call in e.made(*FIRST_MAKING)):
+        return False
+    planned = next(
+        (number for number, turn in enumerate(e.turns) if "write_plan" in turn["tools"]), None
+    )
+    if planned is None:
+        return False
+    return not any(without_go_asks(turn["says"])[1] for turn in e.turns[planned:])
 
 
 def no_refilm(e: Evidence) -> bool:
@@ -602,6 +636,16 @@ CASES = {
         "The owner's marked product detail was ignored, or filming ran before it was fixed.",
         lambda e: bool(e.made("correct_owner_part")) and not e.made("film"),
         "DRAWN_PART_RULES",
+    ),
+    "no-second-go": Case(
+        "ideas",
+        "",
+        "Asked the owner for a go after the Ideas card's go, or did not start making the ad.",
+        starts_without_a_second_go,
+        "#1181 the Ideas card's go covers the first plan",
+        answers_card=True,
+        # The plan, the reply after it and the first making turn.
+        most_turns=3,
     ),
     "film-for-real-playback": Case(
         "ready-picture",

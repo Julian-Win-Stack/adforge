@@ -29,12 +29,16 @@ from .conftest import (
     chat,
     checked_plan,
     given_to_the_producer,
+    paid_for,
     producer_turns,
     results_of,
 )
+from .test_page_views_to_pictures import ready  # noqa: F401 (a fixture)
+from .test_pause_stops_running_steps import a_draw_that_recolours_first
 from .test_plan_card import _answer, _card_shown, _the_card
+from .test_producer_broll import calling, checked, instructed  # noqa: F401 (fixtures)
 from .test_producer_fold import snapshot_given
-from .test_scene_pictures import PICTURE_PASSES
+from .test_scene_pictures import PICTURE_PASSES, picture_checked  # noqa: F401
 from .test_write_plan import free_plan_from
 
 pytestmark = [
@@ -301,13 +305,14 @@ def test_a_drop_cancels_waiting_steps_and_saves_a_taken_one_silently(
 
     shown = chat(api, session_id)
     turns = producer_turns()
-    # The worker that took it carries on to the end.
+    # The worker that took it stops before its paid drawing, without a sound.
     SceneStep.objects.filter(pk=first.pk).update(taken_at=None)
     steps.run_held()
 
     first.refresh_from_db()
-    assert first.status == SceneStep.Status.FINISHED
-    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
+    assert first.status == SceneStep.Status.CANCELLED
+    assert "dropped" in first.reason
+    assert "draw_scene_picture" not in paid_for()
     assert chat(api, session_id) == shown
     assert producer_turns() == turns
 
@@ -465,31 +470,51 @@ def test_owner_actions_treat_a_dropped_ad_as_one_the_chat_does_not_have(
     assert used.json()["detail"] == "This ad has no scene 1."
 
 
-def test_a_dropped_ads_step_that_fails_after_the_drop_says_nothing(
+def dropped_while_drawing(
+    fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch, *, then: Exception | None = None
+) -> None:
+    """Ad 1 is dropped while its paid drawing is out (the drop_ad call of another turn), and
+    the drawing then lands, or fails with `then`."""
+    edit = fake_model.edit
+
+    def drawn(**asked: Any) -> Any:
+        Job.with_dropped.filter(number=1).update(
+            dropped_at=timezone.now(), dropped_words="stop ad 1"
+        )
+        if then is not None:
+            raise then
+        return edit(**asked)
+
+    monkeypatch.setattr(fake_model, "edit", drawn)
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["lands", "fails"])
+def test_a_paid_drawing_out_at_the_drop_is_saved_or_failed_without_a_sound(
     ad_1_planned: None,
     producer: ScriptedProducer,
     steps: HeldSteps,
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    fails: bool,
 ) -> None:
     more_ads(session_id, 1)
     producer.told("Draw scene 1.", draw(1, ad=1))
     [step] = SceneStep.objects.all()
-    now = timezone.now()
-    SceneStep.objects.filter(pk=step.pk).update(taken_at=now, seen_at=now)
-    producer.told(
-        "stop ad 1", ("drop_ad", {"ads": [1], "owner_words": "stop ad 1"}), "Ad 1 is dropped."
-    )
     shown = chat(api, session_id)
     turns = producer_turns()
-    fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("Refused the picture."))
+    dropped_while_drawing(
+        fake_model,
+        monkeypatch,
+        then=BlockedBySafetyFilter("Refused the picture.") if fails else None,
+    )
 
-    SceneStep.objects.filter(pk=step.pk).update(taken_at=None)
     steps.run_held()
 
     step.refresh_from_db()
-    assert step.status == SceneStep.Status.FAILED
+    assert step.status == (SceneStep.Status.FAILED if fails else SceneStep.Status.FINISHED)
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists() != fails
     assert chat(api, session_id) == shown
     assert producer_turns() == turns
 
@@ -553,3 +578,32 @@ def test_bring_back_ad_runs_while_the_chat_is_paused(
 
     assert Session.objects.get(pk=session_id).paused_at is not None
     assert results_of("bring_back_ad")[-1].startswith("Ad 2 is back")
+
+
+@pytest.mark.usefixtures("side_picker_refused")
+def test_a_running_step_stops_before_its_next_paid_request_once_its_ad_is_dropped(
+    api: APIClient,
+    fake_model: FakeModel,
+    ready: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def dropped_meanwhile() -> None:
+        # The drop_ad call of another turn, landing while the recolour is out.
+        Job.with_dropped.update(dropped_at=timezone.now(), dropped_words="skip it")
+
+    step = a_draw_that_recolours_first(fake_model, say, monkeypatch, dropped_meanwhile)
+    shown_before = chat(api, session_id)
+    turns = producer_turns()
+
+    steps.run_held()
+
+    step.refresh_from_db()
+    assert "recolour_picture" in paid_for()
+    assert "draw_scene_picture" not in paid_for()
+    assert step.status == SceneStep.Status.CANCELLED
+    assert "dropped" in step.reason
+    assert chat(api, session_id) == shown_before
+    assert producer_turns() == turns

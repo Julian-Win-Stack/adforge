@@ -668,7 +668,7 @@ def recorded_case(
     start_tool = chat.session.tool_calls.order_by("pk").last()
     model_start = chat.session.model_calls.order_by("pk").values_list("pk", flat=True).last() or 0
     start_message = chat.session.messages.order_by("seq").last()
-    allowed = MAX_MODEL_TURNS
+    allowed = case.most_turns or MAX_MODEL_TURNS
     stop = ""
     earlier_cost = Decimal(0)
     ceiling = Decimal(os.environ.get("ADFORGE_ONE_AGENT_EVAL_CEILING", "0"))
@@ -704,6 +704,24 @@ def recorded_case(
     if case.state == "paused":
         paused = chat.api.post(f"/api/sessions/{chat.session.pk}/pause/", {}, format="json")
         assert paused.status_code < 300
+    elif case.answers_card:
+        card = chat.session.plan_cards.order_by("pk").last()
+        assert card is not None
+        recommended = next(q for q in card.card["questions"] if q["key"] == "plan")["pick"]
+        answered = chat.api.post(
+            f"/api/sessions/{chat.session.pk}/plan-cards/{card.pk}/answer/",
+            {
+                "ideas": [recommended],
+                "choices": {
+                    q["key"]: q["pick"]
+                    for q in card.card["questions"]
+                    if q["key"] != "plan" and q.get("pick") is not None
+                },
+            },
+            format="json",
+        )
+        assert answered.status_code < 300, answered.content
+        owner = Message.objects.get(answers_plan_card=card, role=Message.Role.USER).text
     else:
         chat.send(owner)
     for _ in range(MAX_WORK_STEPS):
@@ -749,7 +767,14 @@ def recorded_case(
             or ""
         )
     folded = chat.session.tool_calls.exclude(fold_line="").exists()
-    failure = score(case, Evidence(before, after, calls, replies, folded))
+    turns_said = tuple(
+        {
+            "says": (row.output or {}).get("says") or "",
+            "tools": [call["tool"] for call in (row.output or {}).get("calls", [])],
+        }
+        for row in model_calls
+    )
+    failure = score(case, Evidence(before, after, calls, replies, folded, turns_said))
     failed_calls = [row for row in model_calls if row.outcome == ModelCall.Outcome.FAILED]
     provider_codes = [
         match[0]
@@ -779,6 +804,7 @@ def recorded_case(
                     "owner": owner,
                     "tool_calls": calls,
                     "replies": replies,
+                    "producer_turns": list(turns_said),
                     "folded": folded,
                     "turn_limit_reached": allowed == 0,
                     "steps_left": len(chat.steps.held),

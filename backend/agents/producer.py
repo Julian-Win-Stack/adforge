@@ -113,7 +113,7 @@ from jobs.work import why_the_checks_passed as why_the_checks_passed
 
 from . import hard_list as hard_list
 from . import loop as loop
-from . import note_photos, one_agent_guidance, playbooks, snapshot
+from . import note_photos, one_agent_guidance, playbooks, second_go, snapshot
 from . import page_for_producer as page_for_producer
 from . import step_signals as step_signals
 from . import voice_changes as voice_changes
@@ -334,5 +334,6 @@ PRODUCER = Agent(
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,
+    edits_the_reply=second_go.drop_second_go,
     tool_guidance=one_agent_guidance.TOOLS,
 )
