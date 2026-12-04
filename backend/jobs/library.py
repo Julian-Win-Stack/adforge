@@ -255,6 +255,9 @@ class LibraryEntry(PictureLabel):
     file: Key
     source: Source
     pixel_note: str = ""
+    # The on-screen check's answer and reason (jobs.on_screen_check); blank until checked.
+    on_screen: str = ""
+    on_screen_note: str = ""
 
     @property
     def display_label(self) -> str:
@@ -559,6 +562,10 @@ def add_to_library(
             }
         )
         product.library.create(**item.model_dump())
+    # Imported here: the check reads library rows, and this module defines their schema.
+    from .on_screen_check import check_soon
+
+    check_soon(job)
     return item
 
 
@@ -571,6 +578,8 @@ def entry(row: LibraryItem) -> LibraryEntry:
             **{field: getattr(row, field) for field in PictureLabel.model_fields},
             "source": row.source,
             "pixel_note": row.pixel_note,
+            "on_screen": row.on_screen,
+            "on_screen_note": row.on_screen_note,
         },
         context=_STORED,
     )

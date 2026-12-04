@@ -18,6 +18,7 @@ from jobs.models import Job
 
 from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
+from .on_screen_gate import words_page_refusal
 from .producer_common import AdTool, _a_planned_job
 from .producer_versions import assembly_inputs
 
@@ -38,7 +39,9 @@ If the edit is short, let shots play longer with set_cut_windows. Keep the end c
 chosen length.
 For a text-only cut the owner asked for, the page draws its words and background for its duration.
 The app draws spoken captions above the page. Look at the returned frames before you
-finish. Run run_planning_checks with words_page set to true to check the page's facts.\n
+finish. Run run_planning_checks with words_page set to true to check the page's facts.
+A library picture marked not for on-screen use can't be shown on the page; it can still be a
+reference for a picture you make.\n
 """
 
 
@@ -56,6 +59,11 @@ class WriteWordsPage(AdTool):
 
     html: str = Field(description="The ad's HTML and inline CSS, including the end card.")
     end_card_seconds: StrictFloat | None = Field(default=None, allow_inf_nan=False)
+    owner_picture_quote: str | None = Field(
+        default=None,
+        description="Only to show a library picture marked not for on-screen use: quote the "
+        "owner's full latest message asking to show that picture by its number.",
+    )
 
     def run(self, call: ToolCall) -> ToolResult:
         if call.answer == "made" and call.result:
@@ -76,6 +84,10 @@ class WriteWordsPage(AdTool):
             timeline = replace(timeline, end_card_seconds=seconds)
             timings = ad_words.timings_of(timeline)
             assets = ad_words.assets_for(job)
+            if refusal := words_page_refusal(
+                call, job, self.html, assets, self.owner_picture_quote
+            ):
+                raise Refused(refusal)
             with TemporaryDirectory(prefix="ad-words-") as folder:
                 with ad_words.drawing(job):
                     drafted = words_page.draw_words_draft(

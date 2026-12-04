@@ -390,7 +390,16 @@ def library_line(item: LibraryEntry) -> str:
     return (
         f"{item.number}. {item.display_label} Kind {item.kind}{target}, side {item.side}, alone "
         f"{item.alone}. Colour {item.colour}.{printed_text} From {came_from(item.source)}."
+        f"{not_for_on_screen_use(item.on_screen, item.on_screen_note)}"
     )
+
+
+def not_for_on_screen_use(on_screen: str, reason: str) -> str:
+    """What the Producer reads about a picture that failed the on-screen check
+    (jobs.on_screen_check); nothing for one that passed or isn't checked yet."""
+    if on_screen != "no":
+        return ""
+    return f" Not for on-screen use: {reason} Use it only as a reference."
 
 
 def came_from(source: Source) -> str:

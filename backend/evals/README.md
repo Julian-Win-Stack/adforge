@@ -78,6 +78,7 @@ Then every false alarm, miss and unsure case: id, his label and words, the check
 | id | The question | Earliest step where the failure shows | App check that answers it today |
 |---|---|---|---|
 | `fact_check` | Does a scene's line, or what it shows, claim something the product page, the shop owner or the product photos don't back? | The script, before any picture or clip | `jobs/work.py:_ask_fact_check` (prompt `jobs/checks.py:FACT_CHECK_INSTRUCTIONS`) |
+| `on_screen` | Would a shop show this exact library picture, as it is, full-screen or on the closing card of a paid ad? | The library, before a picture is shown | `jobs/on_screen_check.py:check` (prompt `INSTRUCTIONS`) |
 | `clip_product` | Is the product in the B-roll clip the real one (as in the reference photos), and does it behave like the real one? | The clip | The clip judge's product check (`PRODUCT_CHECK`, call purpose `check_clip_product`): `jobs/clip_judge.py:judge_clip` |
 | `presenter_real_person` | Does the presenter feel like a real person (natural voice with expression, natural face)? | Finished ad | None |
 | `hook_stops_scroll` | By 2 s can you name the product type and the problem or payoff, and does something move early? | Finished ad | None |

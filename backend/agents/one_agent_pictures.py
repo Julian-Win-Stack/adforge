@@ -22,6 +22,7 @@ from jobs.models import ProducedItem, Scene, SceneStep
 from . import one_agent_scenes, reusable_media, shop_photo_detail, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
+from .on_screen_gate import shop_photo_refusal
 from .producer_common import AdTool
 from .scene_agent import lifecycle, make_end_picture
 from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
@@ -48,9 +49,9 @@ class UseShopPhoto(AdTool, PhotoFit):
     owner_photo_quote: str | None = Field(
         default=None,
         description=(
-            "For a photo under the detail line, quote the owner's full latest message asking "
-            "to use this library photo as the shot. The request names the photo number and, "
-            "when there are several, the scene or ad number."
+            "For a photo under the detail line or marked not for on-screen use, quote the "
+            "owner's full latest message asking to use this library photo as the shot. The "
+            "request names the photo number and, when there are several, the scene or ad number."
         ),
     )
 
@@ -96,6 +97,11 @@ class UseShopPhoto(AdTool, PhotoFit):
                 "this shot needs that plain photo before fitting it."
             )
         one_agent_scenes.require_idle_scene(scene)
+        if not_on_screen := shop_photo_refusal(
+            call, scene.job, original, self.owner_photo_quote, scene.number
+        ):
+            # Returned, not raised, so its notice is kept.
+            return Refused(not_on_screen)
         override = self._check_detail(call, scene, original)
         if isinstance(override, Refused):
             return override

@@ -1,0 +1,291 @@
+"""No library picture that fails the on-screen check is shown on screen in an ad (#1182)."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pytest_django import Settings
+from rest_framework.test import APIClient
+
+from adforge import file_store
+from gateway.fake import FakeModel
+from gateway.models import ModelCall
+from gateway.types import ModelRequestFailed
+from jobs import ad_words, end_card_example, library, library_items, on_screen_check, words_page
+from jobs.models import Job, LibraryItem, ProducedItem, SceneAgentRun
+from jobs.notices import ON_SCREEN_CHECK_FAILED, ON_SCREEN_OWNER_OVERRIDE, ON_SCREEN_REFUSED
+from jobs.work import end_card_photo
+
+from .conftest import ScriptedProducer, handoffs, picture, recorded, results_of
+from .test_ad_words import _ready_ad, _stub_join
+from .test_one_agent_scene_media import write_shop_photo_plan
+from .test_one_agent_scene_pictures import draw
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+BUYER_REASON = "A buyer's dim phone snapshot with the chin cut off."
+
+
+def _buyer_photo(job: Job, *, option: str = "") -> library.LibraryEntry:
+    """A customer's review photo, kept off the page as the shop's photos are."""
+    file = file_store.save("review.jpg", picture(600, 600, (120, 100, 90)))
+    position = job.product.photos.count() + 1
+    job.product.photos.create(position=position, file=file, option=option)
+    label = library.PictureLabel(
+        kind="side",
+        side="front",
+        alone="no",
+        colour="green",
+        label="A customer wears the product at home.",
+        option=option,
+    )
+    return library.add_to_library(job, file, label, library.PagePhoto(photo=position))
+
+
+def _answered(job: Job, number: int, on_screen: str, reason: str = "") -> None:
+    job.product.library.filter(number=number).update(on_screen=on_screen, on_screen_note=reason)
+
+
+def _name(job: Job, number: int) -> str:
+    [name] = [
+        name
+        for name, file in ad_words.assets_for(job).pictures.items()
+        if name.startswith(f"picture-{number}.")
+        and file == job.product.library.get(number=number).file
+    ]
+    return name
+
+
+def _drawn(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    drawn: list[str] = []
+
+    def draw_page(html: str, *, output: Path, **_: Any) -> Any:
+        drawn.append(html)
+        output.write_bytes(b"the words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ("Shop now",)))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw_page)
+
+    def join(*arguments: str) -> None:
+        Path(arguments[-1]).write_bytes(b"the ad")
+
+    _stub_join(monkeypatch, join)
+    return drawn
+
+
+def _card(name: str) -> tuple[str, dict[str, Any]]:
+    return "write_words_page", {"ad": 1, "html": f'<p>Shop now</p><img src="{name}">'}
+
+
+def test_a_failing_picture_on_the_end_card_is_refused_before_drawing_and_a_passing_one_joins(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    buyer = _buyer_photo(job)
+    for item in job.product.library.exclude(number=buyer.number):
+        _answered(job, item.number, "yes", "A clean shop photo.")
+    _answered(job, buyer.number, "no", BUYER_REASON)
+    drawn = _drawn(monkeypatch)
+    failing, passing = _name(job, buyer.number), _name(job, 1)
+
+    producer.told(
+        "Make the end card and show me the finished ad.",
+        _card(failing),
+        _card(passing),
+        ("assemble_ad", {"ad": 1}),
+        "Here's the ad.",
+    )
+
+    refused, stored = results_of("write_words_page")
+    assert refused.startswith("Refused:")
+    assert failing in refused and BUYER_REASON in refused and passing in refused
+    assert stored.startswith("Stored the words page")
+    assert len(drawn) == 1 and passing in drawn[0]
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+    ((_, text),) = recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
+    assert failing in text
+
+
+def test_when_every_photo_fails_the_producer_is_told_to_make_a_clean_picture_and_may_show_it(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    for item in job.product.library.all():
+        _answered(job, item.number, "no", "Covered by text.")
+    _drawn(monkeypatch)
+    producer.told("Make the end card.", _card(_name(job, 1)), "I'll make a clean picture.")
+    assert "make_picture" in results_of("write_words_page")[-1]
+
+    label = library.PictureLabel(
+        kind="side", side="front", alone="yes", colour="green", label="The product, made clean."
+    )
+    made = library.add_to_library(
+        job,
+        file_store.save("made.png", picture(1080, 1080, (90, 140, 100))),
+        label,
+        library.Made(references=[1]),
+    )
+    producer.told("Show it.", _card(_name(job, made.number)), "The end card is saved.")
+
+    stored = results_of("write_words_page")[-1]
+    # The made picture was checked in the background when it entered the library.
+    assert LibraryItem.objects.get(product=job.product, number=made.number).on_screen == "yes"
+    assert stored.startswith("Stored the words page")
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_a_failing_shop_photo_cannot_start_a_scene_but_can_guide_its_drawing(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    job = Job.objects.get()
+    _answered(job, 1, "no", BUYER_REASON)
+    _answered(job, 2, "yes", "A clean shop photo.")
+
+    producer.told(
+        "Start the scene from the photo.",
+        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"}),
+        "I'll draw it instead.",
+    )
+
+    answer = results_of("use_shop_photo")[-1]
+    assert answer.startswith("Refused:") and BUYER_REASON in answer
+    assert "draw_scene_picture" in answer
+    assert not producer.steps.held
+    assert not Job.objects.get().scenes.get(number=1).steps.exists()
+    assert not SceneAgentRun.objects.filter(starting_pictures__gt=0).exists()
+    assert recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
+
+    producer.told(
+        "Go ahead and draw it.",
+        draw(picks=[{"library_item": 1, "take": "Use the shape and finish."}]),
+        "The picture is being drawn.",
+    )
+    producer.steps.run_next()
+    reference = job.product.library.get(number=1).file
+    assert reference in handoffs("draw_scene_picture")[0]["pictures"]
+
+
+def test_the_owners_own_ask_puts_a_failing_picture_on_the_end_card(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    buyer = _buyer_photo(job)
+    _answered(job, buyer.number, "no", BUYER_REASON)
+    drawn = _drawn(monkeypatch)
+    failing = _name(job, buyer.number)
+    ask = f"Put picture {buyer.number} on the end card, I like it."
+    tool, arguments = _card(failing)
+
+    producer.told(
+        ask,
+        (tool, arguments | {"owner_picture_quote": "Put picture 1 on the end card."}),
+        (tool, arguments | {"owner_picture_quote": ask}),
+        "Done.",
+    )
+
+    refused, stored = results_of("write_words_page")
+    assert refused.startswith("Refused:")
+    assert stored.startswith("Stored the words page")
+    assert len(drawn) == 1 and failing in drawn[0]
+    ((_, text),) = recorded(api, producer.session_id, kind=ON_SCREEN_OWNER_OVERRIDE.name)
+    assert failing in text
+
+
+def test_neither_end_card_picks_a_failing_photo_and_the_producer_reads_why(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    first = job.product.library.get(number=1)
+    job.product.photos.update(has_face=False)
+    _answered(job, 1, "yes")
+    assert end_card_photo(job, say=False).file == first.file  # type: ignore[union-attr]
+
+    _answered(job, 1, "no", BUYER_REASON)
+    job.product.library.exclude(number=1).update(on_screen="yes")
+
+    chosen = end_card_photo(job, say=False)
+    assert chosen is not None and chosen.file != first.file
+    card = end_card_example.working_card(job)
+    assert _name(job, 1) not in card and 'class="card-photo"' in card
+    entries = {item.number: item for item in library.library_of(job)}
+    assert f"Not for on-screen use: {BUYER_REASON} Use it only as a reference." in (
+        library_items.library_line(entries[1])
+    )
+    assert "on-screen" not in library_items.library_line(entries[2])
+    described = ad_words.assets_for(job).describe()
+    assert f"{_name(job, 1)} is not for on-screen use: {BUYER_REASON}" in described
+    assert f"{_name(job, 2)} is not" not in described
+
+    job.product.library.update(on_screen="no", on_screen_note=BUYER_REASON)
+    assert "make_picture" in end_card_example.working_card(job)
+
+
+def test_a_failed_check_keeps_no_answer_and_the_picture_is_refused_as_unchecked(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    job.product.library.update(on_screen="", on_screen_note="")
+    _drawn(monkeypatch)
+
+    def fails(**_: Any) -> Any:
+        raise ModelRequestFailed("the service refused the request")
+
+    monkeypatch.setattr(on_screen_check, "call_model", fails)
+    producer.told("Make the end card.", _card(_name(job, 1)), "I'll try again later.")
+
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Refused:") and on_screen_check.COULD_NOT_CHECK in answer
+    assert job.product.library.get(number=1).on_screen == ""
+    assert recorded(api, producer.session_id, kind=ON_SCREEN_CHECK_FAILED.name)
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_page_photos_are_checked_in_the_background_after_the_page_read(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queued: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        on_screen_check.check_unchecked,
+        "apply_async",
+        lambda args, **_: queued.append(args),
+    )
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    job = Job.objects.get()
+
+    # The page read and the plan didn't wait for a check.
+    assert queued and set(queued) == {(str(job.pk),)}
+    assert not ModelCall.objects.filter(purpose="check_on_screen").exists()
+    assert set(job.product.library.values_list("on_screen", flat=True)) == {""}
+
+    on_screen_check.check_unchecked(str(job.pk))
+    assert set(job.product.library.values_list("on_screen", flat=True)) == {"yes"}
+    calls = ModelCall.objects.filter(purpose="check_on_screen").count()
+    assert calls == job.product.library.count()

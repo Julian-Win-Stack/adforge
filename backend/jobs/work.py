@@ -5393,9 +5393,13 @@ def end_card_photo(job: Job, *, say: bool = True) -> EndCardPhoto | None:
     cropped to the product with the face left out (`_cropped_to_the_product`). None, with a
     developer notice saying why, when there is none: the card is drawn without a photo. Only
     photos usable for the chosen product option (jobs.product_options)."""
+    from .on_screen_check import failing_files
+
     usable = product_options.usable_photos(
         job, photos_for_ad(job).filter(has_face=False, from_video=None)
     )
+    # Never a picture that fails the on-screen check: it would be seen as itself.
+    usable = usable.exclude(file__in=failing_files(job, usable.values_list("file", flat=True)))
     photo = (
         usable.filter(shows_product_colour=True).order_by("-alone", "position").first()
         or usable.order_by("position").first()
@@ -5458,6 +5462,11 @@ def _cropped_to_the_product(job: Job, *, say: bool = True) -> tuple[EndCardPhoto
             job, f"{photo.source_url or photo.file} cropped to {box.model_dump()}", made.file
         ):
             not_cropped.append(f"{named}: its crop still shows a face")
+            continue
+        from .on_screen_check import failing_files
+
+        if failing_files(job, [made.file]):
+            not_cropped.append(f"{named}: its crop failed the on-screen check")
             continue
         if say:
             tried = f" ({'; '.join(not_cropped)})" if not_cropped else ""

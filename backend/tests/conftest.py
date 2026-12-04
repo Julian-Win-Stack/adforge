@@ -179,6 +179,13 @@ SHAMPOO_PICKED = shampoo_picked()
 
 # What the Face-note call answers for a photo with no stranger's face in it.
 NO_FACE: dict[str, Any] = {"has_face": False}
+# A shop's own clean photo, as the on-screen check answers for it (jobs.on_screen_check).
+ON_SCREEN: dict[str, Any] = {
+    "taken_by": "shop",
+    "problems": [],
+    "on_screen": "yes",
+    "reason": "A clean, well-lit shop photo.",
+}
 
 
 def labelled_by_the_call(count: int) -> str:
@@ -595,6 +602,7 @@ def fake_model(
     fake.answer_unscripted("pick_photos", lambda _: SHAMPOO_PICKED)
     fake.answer_unscripted("note_face", lambda _: NO_FACE)
     fake.answer_unscripted("label_photo", lambda _: LABELLED)
+    fake.answer_unscripted("check_on_screen", lambda _: ON_SCREEN)
     fake.answer_unscripted("check_starting_picture", lambda _: PICTURE_OK)
     fake.answer_unscripted(
         "describe_product_logo",

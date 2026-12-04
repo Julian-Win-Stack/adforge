@@ -653,6 +653,16 @@ class LibraryItem(models.Model):
         '{"covered": bool, "covered_part": str, "helpers": [library numbers]}. Null until it '
         "is first sent.",
     )
+    on_screen = models.CharField(
+        max_length=3,
+        blank=True,
+        default="",
+        help_text="The on-screen check's answer (jobs.on_screen_check): yes, no, or blank when "
+        "not checked yet.",
+    )
+    on_screen_note = models.TextField(
+        blank=True, default="", help_text="The on-screen check's one-sentence reason."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

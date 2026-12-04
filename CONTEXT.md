@@ -110,6 +110,10 @@ The Producer tool that shows requested pictures or time-labelled clip frames in 
 **Product**:
 The record of the one product a session is about. It holds the page, its photos and videos, the library, product facts, and notices shared by every ad.
 
+**On-screen check**:
+One vision answer per library picture: whether a shop would show that exact picture, as it is, on screen in a paid ad. A picture that fails (a buyer's casual snapshot, a text-covered graphic) is never shown as itself, but can still be a reference for drawing.
+_Avoid_: quality check, photo grade
+
 **Job**:
 One numbered ad for the session's product, with its own plan, choices, scenes, and finished video.
 _Avoid_: Ad, run, task, order
