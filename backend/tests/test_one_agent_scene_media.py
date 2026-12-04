@@ -7,7 +7,13 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
-from agents.scene_prompts import PRODUCT_STAYS_STILL, PUSH_IN, REFERENCE_END, STILL_SHOT_CAMERA
+from agents.scene_prompts import (
+    PINNED_CAMERA_PACE,
+    PRODUCT_STAYS_STILL,
+    PUSH_IN,
+    REFERENCE_END,
+    STILL_SHOT_CAMERA,
+)
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -122,7 +128,7 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)
     assert all(
         line in sent["prompt"]
-        for line in (STILL_SHOT_CAMERA[PUSH_IN], PRODUCT_STAYS_STILL, MOVEMENT)
+        for line in (STILL_SHOT_CAMERA[PUSH_IN], PINNED_CAMERA_PACE, PRODUCT_STAYS_STILL, MOVEMENT)
     )
     producer.told("Keep this shot.", keep(1), "The shot is kept.")
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
