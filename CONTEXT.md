@@ -71,7 +71,7 @@ What code tells the producer when the owner repeats an asked change. It includes
 The three choices the producer offers when a scene of a change spanning several scenes closes.
 
 **Interrupt**:
-A message that arrives while the producer is working. The producer decides what it means for work already in flight.
+A message that arrives while the producer is working. The producer decides what it means for work already in flight. It is given on the Producer's next model call, after the reply and tool call answers of the turn that never saw it, with one line from the app saying it arrived mid-work. It keeps that place and that line on every later turn.
 _Avoid_: Cancel, abort
 
 **Waiting message**:
@@ -407,7 +407,7 @@ A run to address an owner note. The previously kept clip can stay in the ad whil
 _Avoid_: Change request, edit, revision
 
 **System note**:
-A short update from the app to the Producer about a pause, a version swap, a failure or another change in state. A background step's result is a separate update and can carry pictures.
+A short update from the app to the Producer about a pause, a version swap, a failure or another change in state. A background step's result is a separate update and can carry pictures. Both come in the Producer's conversation where it was first given them: after everything it was given or made before, and among what is new on that turn in the order it happened. They keep that place on every later turn.
 _Avoid_: Producer message, event
 
 ### Machinery
