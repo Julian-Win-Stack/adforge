@@ -1,0 +1,270 @@
+"""Review what the browser actually drew on the end card."""
+
+import subprocess
+from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
+from typing import cast
+
+import pytest
+from django.conf import settings
+from PIL import Image, ImageDraw
+
+from adforge import file_store
+from agents.models import ToolCall
+from gateway.fake import FakeModel
+from jobs import ad_words, assembly, page_text
+from jobs.models import Job, ProducedItem, Product
+from jobs.words_page import Cut, inspect_words_page
+
+from .conftest import ScriptedProducer, results_of
+from .test_assembly import clip, music
+from .test_free_scene_plan import free_plan, free_scene
+from .test_mixed_assembly import _finished_clip
+from .test_write_plan import write_through_chat
+
+
+def product_picture(colour: str, size: int = 500) -> bytes:
+    with BytesIO() as stream:
+        Image.new("RGB", (size, size), colour).save(stream, format="PNG")
+        return stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"), [("Small", "18.00 USD"), ("Large", ""), ("", "From 12.00 USD")]
+)
+def test_example_price_uses_the_exact_option_or_a_multi_option_starting_price(
+    option: str, expected: str
+) -> None:
+    facts = page_text.PRICES_HEADING + "12.00 USD: Small Bundle\n18.00 USD: Small"
+    product = Product(page_text=facts, product_options=["Small", "Small Bundle", "Large"])
+    assert ad_words.display_card_price(Job(product=product, product_option=option)) == expected
+
+
+@pytest.mark.real_ffmpeg
+def test_scene_preview_selects_the_first_retained_frame_of_a_nonaligned_cut(tmp_path: Path) -> None:
+    for number, colour in enumerate(("red", "blue", "green")):
+        (tmp_path / f"frame-{number}.png").write_bytes(product_picture(colour, 32))
+    source = tmp_path / "source.mkv"
+    subprocess.run(
+        [
+            settings.FFMPEG,
+            "-v",
+            "error",
+            "-framerate",
+            "10",
+            "-i",
+            str(tmp_path / "frame-%d.png"),
+            "-threads",
+            "1",
+            "-c:v",
+            "ffv1",
+            str(source),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=25,
+    )
+    (base,) = assembly.planned_cuts([(1, 7, 0.16, "")], opening_cut=0, last_words=[None])
+    cut = replace(base, clip_start=0.04, clip_end=0.20)
+    preview = assembly.picture_at_words_time(source, cut, 0, tmp_path / "first.png")
+    with Image.open(BytesIO(preview)) as image:
+        r, g, b = cast(tuple[int, int, int], image.convert("RGB").getpixel((40, 40)))
+    assert b > 200 and max(r, g) < 20
+
+
+CARD = """<style>
+@keyframes arrive {{from {{opacity:0;transform:translateY(35px)}}to {{opacity:1;transform:none}}}}
+@keyframes held {{from {{opacity:0;transform:translateY(35px)}}
+50%,to {{opacity:1;transform:none}}}}
+#card {{position:absolute;inset:0;background:{ground};color:#29252a;font:700 66px Inter;}}
+#parts {{animation:{group};}}
+img {{position:absolute;left:280px;top:460px;width:440px;height:440px;{edge}animation:{photo};}}
+p {{position:absolute;top:940px;left:150px;margin:0;animation:{name};}}
+</style>
+<div id="card" data-start="end-card:start{ground_delay}" data-end="end-card:end">
+<div id="parts" data-start="end-card:start{content_delay}">
+<img src="picture-1.png"><p>Everyday case</p></div>
+</div>"""
+
+
+@pytest.mark.real_words_page
+@pytest.mark.parametrize(
+    "problem, finding",
+    [
+        ("", ""),
+        ("together", "same frame"),
+        ("visually together", "same frame"),
+        ("white ground", "pure white"),
+        ("black ground", "pure black"),
+        ("low contrast", "main colour"),
+        ("no edge", "no measured shadow or edge"),
+        ("transparent edge", "no measured shadow or edge"),
+        ("upscaled", "larger than its source pixels"),
+        ("upscaled background", "larger than its source pixels"),
+        ("empty opening", "more than 0.2 seconds"),
+        ("missing ground", "no full-frame ground"),
+        ("ground gap", "no full-frame ground"),
+    ],
+)
+def test_end_card_findings_follow_what_was_drawn(problem: str, finding: str) -> None:
+    together = problem == "together"
+    same_visual_time = problem == "visually together"
+    ground = {
+        "white ground": "#fff",
+        "black ground": "#000",
+        "low contrast": "#f4f1ea",
+        "missing ground": "transparent",
+        "ground gap": "radial-gradient(circle 90px,transparent 89px,#f4f1ea 90px)",
+    }.get(problem, "#f4f1ea")
+    edge = {
+        "no edge": "",
+        "transparent edge": "box-shadow:0 10px 25px transparent;border:4px solid transparent;",
+    }.get(problem, "box-shadow:0 10px 25px #0006;")
+    html = CARD.format(
+        ground=ground,
+        group="arrive .15s both" if together else "none",
+        photo="held .30s both" if same_visual_time else "none" if together else "arrive .12s both",
+        name="arrive .15s both"
+        if same_visual_time
+        else "none"
+        if together
+        else "arrive .13s .1s both",
+        edge=edge,
+        ground_delay="",
+        content_delay="+0.32" if problem == "empty opening" else "",
+    )
+    if problem == "upscaled background":
+        html = html.replace("img {", ".product-photo {").replace(
+            '<img src="picture-1.png">',
+            '<div class="product-photo" style="background:url(picture-1.png) center/cover"></div>',
+        )
+    colour = "#ffffff" if problem == "low contrast" else "#151923"
+    drawn = inspect_words_page(
+        html,
+        seconds=0.76,
+        cuts=(Cut(0, 0.04),),
+        files={"picture-1.png": product_picture(colour, 200 if "upscaled" in problem else 500)},
+    )
+    assert drawn.value is not None, drawn.problems
+    findings = drawn.value.record()["card_findings"]
+    if finding:
+        assert any(finding in line for line in findings), findings
+    else:
+        assert findings == ()
+
+
+def _case_photo() -> bytes:
+    """A made-up product photo with an opaque studio background and an obvious shape."""
+    surface = Image.new("RGB", (960, 840), "#dfe7e5")
+    draw = ImageDraw.Draw(surface)
+    draw.rounded_rectangle(
+        (122, 125, 838, 718), radius=120, fill="#ebe1f7", outline="#5d4d77", width=16
+    )
+    draw.rounded_rectangle((388, 224, 574, 303), radius=24, fill="#a7c6bc")
+    draw.line((153, 630, 801, 630), fill="#5d4d77", width=14)
+    with BytesIO() as data:
+        surface.save(data, format="PNG")
+        return data.getvalue()
+
+
+def _case_logo() -> bytes:
+    logo = Image.new("RGB", (180, 180), "white")
+    mark = ImageDraw.Draw(logo)
+    mark.line(((42, 145), (90, 32), (138, 145)), fill="#282545", width=19, joint="curve")
+    mark.line(((67, 105), (113, 105)), fill="#282545", width=15)
+    with BytesIO() as data:
+        logo.save(data, format="PNG")
+        return data.getvalue()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("producer_starts_page_read")
+@pytest.mark.real_words_page
+def test_the_editing_answer_supplies_a_drawable_card_and_words_previews(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, free_plan(free_scene(seconds=0.84)))
+    job = Job.objects.get()
+    product = job.product
+    product.product_url = "https://everyday-case.example/product"
+    product.product_name = "Aster Carry Case"
+    product.selling_facts = {"rating": "4.7/5; 23 reviews"}
+    product.shop_logo = file_store.save("aster-logo.png", _case_logo())
+    product.save(update_fields=["product_url", "product_name", "selling_facts", "shop_logo"])
+    for number, photo in ((1, product_picture("#c48d5d", 220)), (2, _case_photo())):
+        key = file_store.save(f"case-{number}.png", photo)
+        product.photos.filter(position=number).update(file=key, alone="yes", has_face=False)
+        product.library.filter(number=number).update(file=key)
+    job.end_card_price = "$32.00"
+    job.end_card_line = "Water-resistant shell"
+    job.colour_photo_positions = []
+    job.save(update_fields=["end_card_price", "end_card_line", "colour_photo_positions"])
+    source = clip(tmp_path, "carried-case", seconds=0.84, colour="blue")
+    _finished_clip(job.scenes.get(), source, 0.84, last_word=0.72)
+    job.produced.create(
+        kind=ProducedItem.Kind.MUSIC,
+        file=file_store.save("test-soundtrack.wav", music(tmp_path, seconds=3.5).read_bytes()),
+        seconds=3.5,
+    )
+    producer.told(
+        "Prepare the final edit.", ("edit_scene", {"scene": 1, "overlay": "For the daily trip"})
+    )
+    [answer] = results_of("edit_scene")
+    assert "Working end card for this ad" in answer and "discard it" in answer
+    _, _, block = answer.partition("```html\n")
+    example, _, _ = block.partition("\n```")
+    assert (
+        all(
+            text in example
+            for text in (
+                "picture-2.png",
+                "shop-logo.png",
+                "Aster Carry Case",
+                "$32.00",
+                "everyday-case.example",
+                "23 reviews",
+            )
+        )
+        and "picture-1.png" not in example
+    )
+    assert job.words_page is None
+
+    html = (
+        example
+        + """
+    <style>
+    @keyframes show {from { opacity:0 } to { opacity:1 }}
+    .scene-text {position:absolute;left:110px;top:335px;background:#f7ecaf;color:#182330;
+    font:700 70px Inter;padding:12px 26px;animation:show .12s both; margin:0}
+    </style>
+    <p class="scene-text" data-start="cut:1:start" data-end="cut:1:start+0.34">Ready to go</p>
+    <p class="scene-text" data-start="cut:1:start+0.34" data-end="cut:1:end">Made to carry</p>
+    """
+    )
+    producer.told("Save those words and the card.", ("write_words_page", {"html": html}))
+    call = ToolCall.objects.get(tool="write_words_page")
+    assert call.answer == "made", call.result
+    job.refresh_from_db()
+    assert job.words_page is not None and job.words_page["review"] is not None
+    assert not ad_words.findings_for(job, job.words_page["review"])
+
+    previews = {picture["label"]: file_store.read(picture["key"]) for picture in call.pictures}
+    for label, path in (
+        ("End card held", "held.png"),
+        ("End card first second, left to right", "first-second.png"),
+        ("End card product close-up", "product-close-up.png"),
+    ):
+        (tmp_path / path).write_bytes(previews[label])
+    with Image.open(BytesIO(previews["End card held"])) as held:
+        rgb = held.convert("RGB")
+        assert rgb.getpixel((495, 310)) == rgb.getpixel((10, 10))
+    scene_previews = [data for label, data in previews.items() if label.startswith("Scene 1 words")]
+    assert len(scene_previews) == 2 and scene_previews[0] != scene_previews[1]
+    for number, data in enumerate(scene_previews, 1):
+        (tmp_path / f"scene-text-{number}.png").write_bytes(data)
+        with Image.open(BytesIO(data)) as preview:
+            r, g, b, a = cast(
+                tuple[int, int, int, int], preview.convert("RGBA").getpixel((55, 500))
+            )
+        assert b > 200 and max(r, g) < 30 and a == 255
