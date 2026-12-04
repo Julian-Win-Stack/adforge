@@ -343,3 +343,5 @@ def test_the_owner_change_uses_one_run_from_frame_edits_to_film(
     (sent,) = handoffs("make_broll_clip")
     assert end.made_from is not None
     assert (sent["starting_picture"], sent["end_picture"]) == (end.made_from.file, end.file)
+    (owner_clip,) = scene.produced.filter(kind=ProducedItem.Kind.CLIP)
+    assert owner_clip.sent is not None and "end_picture_reason" not in owner_clip.sent

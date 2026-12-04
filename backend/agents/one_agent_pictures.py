@@ -247,11 +247,13 @@ class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             picture = one_agent_scenes.starting_picture(scene, self.picture)
-            shown = close_frame_images(scene, picture, self.crop_x, self.crop_y, self.closeness)
+            shown, pixels = close_frame_images(
+                scene, picture, self.crop_x, self.crop_y, self.closeness
+            )
             call.job = scene.job
             call.save(update_fields=["job"])
         return ToolResult(
-            f"Close frame {call.pk} previews the crop of picture {picture.pk}.", shown
+            f"Close frame {call.pk} previews the crop of picture {picture.pk}. {pixels}", shown
         )
 
 

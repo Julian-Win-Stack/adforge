@@ -333,7 +333,10 @@ def test_named_cast_can_reuse_its_own_frames_and_clips_but_not_another_cast(
     end = host.produced.get(kind=ProducedItem.Kind.END_PICTURE)
     assert end.made_from_id == picture.pk
     fake_model.respond("transcribe_line", *({"text": line} for _ in range(2)))
-    producer.told("Film the first take.", film(1, end_picture=end.pk))
+    producer.told(
+        "Film the first take.",
+        film(1, end_picture=end.pk, end_picture_reason="Match the finished pose."),
+    )
     producer.steps.run_next()
     producer.told("Keep the take.", keep(1))
     clip = stale.current_clip(host)
@@ -341,7 +344,9 @@ def test_named_cast_can_reuse_its_own_frames_and_clips_but_not_another_cast(
 
     producer.told(
         "Use the host’s exact frames to film scene two.",
-        film(2, picture=picture.pk, end_picture=end.pk),
+        film(
+            2, picture=picture.pk, end_picture=end.pk, end_picture_reason="Match the finished pose."
+        ),
     )
     assert len(producer.steps.held) == 1, results_of("film")[-1]
     producer.steps.run_next()
@@ -421,7 +426,12 @@ def test_an_exact_end_cannot_carry_a_page_view_the_destination_excluded(
         "Use the clip or film into its saved end.",
         [
             ("reuse_clip", {"scene": 2, "clip": clip.pk}),
-            film(2, picture=start.pk, end_picture=end.pk),
+            film(
+                2,
+                picture=start.pk,
+                end_picture=end.pk,
+                end_picture_reason="Match the finished pose.",
+            ),
         ],
         "That ending used a photo set aside for this scene.",
     )

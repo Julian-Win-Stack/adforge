@@ -766,7 +766,11 @@ def test_a_product_shot_keeps_its_edited_ending_in_the_default_cut(
     )
     producer.steps.run_next()
     end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
-    producer.told("Film to the end frame.", film_shot(end_picture=end.pk), turn())
+    producer.told(
+        "Film to the end frame.",
+        film_shot(end_picture=end.pk, end_picture_reason="Match the finished result."),
+        turn(),
+    )
     producer.steps.run_next()
     producer.told("Keep the edited ending.", keep(1), turn())
 

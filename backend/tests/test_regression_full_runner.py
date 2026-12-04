@@ -67,7 +67,14 @@ def films(*scenes: int, end_pictures: dict[int, int] | None = None) -> Turn:
                     "description": "The view moves towards the mug as it is used.",
                     "sounds": "Quiet room tone",
                     "product_movement": "A reflection crosses the near edge.",
-                    **({"end_picture": end_pictures[number]} if end_pictures else {}),
+                    **(
+                        {
+                            "end_picture": end_pictures[number],
+                            "end_picture_reason": "Match the finished result.",
+                        }
+                        if end_pictures
+                        else {}
+                    ),
                 },
             )
             for number in scenes

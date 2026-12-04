@@ -7,7 +7,13 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
-from agents.scene_prompts import PRODUCT_STAYS_STILL, PUSH_IN, REFERENCE_END, STILL_SHOT_CAMERA
+from agents.scene_prompts import (
+    PINNED_CAMERA_PACE,
+    PRODUCT_STAYS_STILL,
+    PUSH_IN,
+    REFERENCE_END,
+    STILL_SHOT_CAMERA,
+)
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -15,7 +21,7 @@ from gateway.types import ToolUse
 from jobs import library
 from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 
-from .conftest import ScriptedProducer, a_video, handoffs, results_of
+from .conftest import ScriptedProducer, a_video, handoffs, picture, results_of
 from .conftest import WorkerStopped as UnrecordedStepStopped
 from .test_free_scene_plan import free_scene
 from .test_one_agent_film import MOVEMENT, film, keep, product_plan, write_through_chat
@@ -33,6 +39,12 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, product_plan())
+    job = Job.objects.get()
+    source = next(item.source for item in library.library_of(job) if item.number == 2)
+    assert isinstance(source, library.PagePhoto)
+    native = file_store.save("native-shop-photo.png", picture(2400, 2800, (90, 110, 130)))
+    job.product.library.filter(number=2).update(file=native)
+    job.product.photos.filter(position=source.photo).update(file=native)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     Job.objects.get().product.library.filter(number=2).update(alone="yes")
@@ -87,9 +99,21 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
         for each in fake_model.turns_taken[-1].handoff.conversation
         if isinstance(each, ToolUse) and each.tool == "show_close_frame"
     ]
+    assert len(preview.pictures) == 2, preview.result
     [whole, close] = preview.pictures
     assert whole.key == start.key and close.key != start.key
+    assert "1200 real pixels" in preview.result and "768 pixels wide" in preview.result
+    assert "stretch" not in preview.result
     reference = int(preview.result.split()[2])
+    producer.told(
+        "How would the crop look from the top?",
+        ("show_close_frame", {"scene": 1, "crop_x": 50, "crop_y": 0, "closeness": 2}),
+        "Here's a look at the top.",
+    )
+    mixed = results_of("show_close_frame")[-1]
+    assert "1200 real pixels across the shop photo and 540 across the fitted background" in mixed
+    assert "fitted background will stretch" in mixed and "shop photo stays sharp" in mixed
+    assert "1.4 times closer, below the available crop range" in mixed
     producer.told(
         "Film the push in.",
         film(move=PUSH_IN, close_frame=reference, product_movement="A hand lifts the product."),
@@ -104,7 +128,7 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)
     assert all(
         line in sent["prompt"]
-        for line in (STILL_SHOT_CAMERA[PUSH_IN], PRODUCT_STAYS_STILL, MOVEMENT)
+        for line in (STILL_SHOT_CAMERA[PUSH_IN], PINNED_CAMERA_PACE, PRODUCT_STAYS_STILL, MOVEMENT)
     )
     producer.told("Keep this shot.", keep(1), "The shot is kept.")
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
@@ -177,7 +201,11 @@ def test_the_producer_films_the_edited_start_and_its_end_frame(
     )
     assert results_of("set_references")[-1].startswith("Refused:")
     assert Job.objects.get().scenes.get(number=1).piece is None
-    producer.told("Film that exact end.", film(end_picture=end_number), "The clip is filming.")
+    producer.told(
+        "Film that exact end.",
+        film(end_picture=end_number, end_picture_reason="Match the saved result."),
+        "The clip is filming.",
+    )
     producer.steps.run_next()
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (edited.key, last.key)

@@ -312,6 +312,8 @@ def sent_list_words(sent: library.SentList, whose: str = "the failed clip") -> s
         if each.outcome == "fell_back"
     ]
     lines.append(f"The prompt it was sent: {sent.prompt}")
+    if sent.end_picture_reason:
+        lines.append(f"Saved reason for the exact last frame: {sent.end_picture_reason}")
     return "\n".join(lines)
 
 
