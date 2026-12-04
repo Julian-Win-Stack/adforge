@@ -213,7 +213,8 @@ export type CardQuestion =
       key: "length";
       asks: string;
       choices: string[];
-      seconds: number[];
+      /** `null` is "the length the idea needs": each sent idea keeps its own `seconds`. */
+      seconds: (number | null)[];
       tradeoffs: string[];
       pick: number;
     }
