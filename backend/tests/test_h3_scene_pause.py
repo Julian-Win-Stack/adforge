@@ -9,9 +9,8 @@ from gateway.fake import FakeModel, turn
 from jobs.models import SceneStep
 
 from .conftest import HeldSteps, handoffs, paid_for, results_of
-from .test_pause import resume
 from .test_one_agent_scene_pictures import draw
-from .test_pause import pause
+from .test_pause import pause, resume
 from .test_producer_broll import calling, run
 from .test_scene_pictures import picture_checked  # noqa: F401
 from .test_scene_talking_agent import talking_ready  # noqa: F401
