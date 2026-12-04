@@ -28,7 +28,7 @@ from chat.models import Session
 from gateway import catalog
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import TurnReply, TurnRequest
+from gateway.types import ToolUse, TurnReply, TurnRequest
 from jobs.library import keep_sent_list
 from jobs.models import Job, ProducedItem, Scene
 
@@ -37,6 +37,7 @@ from .conftest import (
     LABELLED,
     NO_FACE,
     READABLE,
+    ScriptedProducer,
     a_producer_last_beat,
     chat,
     checked_plan,
@@ -47,6 +48,9 @@ from .conftest import (
     results_of,
     sent_list_in_the_store,
 )
+from .test_free_scene_plan import free_plan, free_scene
+from .test_one_agent_scene_pictures import draw
+from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _the_card
 from .test_producer_clip import clipped, pictured, ready, spoken  # noqa: F401 (fixtures)
 from .test_producer_restarts import WorkerStopped, the_worker_stops
 from .test_write_plan import free_plan_from
@@ -334,6 +338,57 @@ def test_the_page_answer_keeps_one_copy_of_each_planning_tip_until_a_plan_is_sav
     say("Make that plan.")
     assert call("write_plan").answer == "made"
     assert call("read_page").fold_line
+
+
+def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_settle(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    sized: None,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    settings.FOLD_SHARE_OF_CALLS = 1
+    fold_past(settings, 1)
+    ideas = [idea.copy() for idea in IDEAS]
+    ideas[1]["who_is_on_screen"] = "A commuter uses the mug in the car."
+    _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
+    shown = call("show_plan_card")
+    assert playbooks.read("people") in shown.result
+
+    producer.told("Why that idea?", "It shows how the mug fits a commute.")
+    assert call("show_plan_card").fold_line == ""
+
+    plan = free_plan(free_scene(), free_scene())
+    fake_model.respond("produce", turn(calls=[("write_plan", plan)]), turn(says="Plan saved."))
+    card = _the_card(api, session_id)
+    assert _answer(api, session_id, card["id"], choices={"plan": 0}).status_code == 201
+    assert call("write_plan").answer == "made"
+    for request in fake_model.turns_taken[-2:]:
+        [given] = [
+            each
+            for each in request.handoff.conversation
+            if isinstance(each, ToolUse) and each.call_id == shown.call_id
+        ]
+        assert given.result == shown.result
+
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the scenes.", [draw(), draw(2)], "The pictures are underway.")
+    producer.steps.run_held()
+    for number in (1, 2):
+        producer.told(
+            f"Finish scene {number}.",
+            (
+                "give_up",
+                {"scene": number, "reason": "The angle failed.", "alternative": "Use words."},
+            ),
+            "The scene is finished.",
+        )
+        assert results_of("give_up")[-1].startswith(f"Scene {number}'s run ended")
+        shown.refresh_from_db()
+        assert bool(shown.fold_line) == (number == 2)
 
 
 def test_a_producer_that_folded_replied_then_died_takes_no_turn_when_started_again(

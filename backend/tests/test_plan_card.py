@@ -52,7 +52,8 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
     return {
         **idea,
         "length_reason": "That gives the moment time to play at real speed.",
-        "who_is_on_screen": "No one. No spoken lines.",
+        "who_is_on_screen": "No one.",
+        "spoken_lines": 0,
         "feeling": "It feels easy to choose what fits.",
     }
 
@@ -933,7 +934,7 @@ def _option_card(
             {
                 key: value
                 for key, value in idea.items()
-                if key not in {"who_is_on_screen", "feeling"}
+                if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
             }
             for idea in card["ideas"]
         ]

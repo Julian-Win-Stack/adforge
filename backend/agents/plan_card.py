@@ -71,8 +71,9 @@ class OneAgentIdea(Idea):
     who_is_on_screen: str | None = Field(
         default=None,
         description="Who appears and what they do with the product, or 'no one' for a product-only "
-        "idea. Say how many spoken lines there are, including when there are none.",
+        "idea.",
     )
+    spoken_lines: int = Field(ge=0, description="How many spoken lines this idea has.")
     feeling: str | None = Field(
         default=None,
         description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
@@ -354,7 +355,7 @@ def shown(card: PlanCard) -> dict[str, object]:
                         **{
                             key: value
                             for key, value in idea.items()
-                            if key not in {"who_is_on_screen", "feeling"}
+                            if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
                         },
                     }
                     for idea in question["choices"]

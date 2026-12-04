@@ -261,6 +261,7 @@ def make_the_ad(
                 "why": "It shows what the product does.",
                 "length_reason": "It gives the demonstration time to read clearly.",
                 "who_is_on_screen": "A presenter shows how they use the product.",
+                "spoken_lines": sum(bool(scene["line"]) for scene in plan["scenes"]),
                 "feeling": "It feels easier to get a familiar task done.",
             }
             for kind, title, opening in (

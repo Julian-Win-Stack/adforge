@@ -9,7 +9,7 @@ from django.db.models import Q
 
 from chat.models import Attachment, Message, Session
 from jobs.end_card_example import EXAMPLE_HEADING, working_card
-from jobs.models import ProducedItem, Scene
+from jobs.models import PlanCard, ProducedItem, Scene
 
 from . import one_agent_note, playbooks
 from .models import ToolCall
@@ -17,7 +17,7 @@ from .models import ToolCall
 PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
 PLAN_TOOLS = frozenset(("write_plan", "edit_scene", "add_scene", "remove_scene"))
 SCENE_END_TOOLS = frozenset(("keep_clip", "give_up", "reuse_clip"))
-TIP_TOOLS = PAGE_TOOLS | PLAN_TOOLS | SCENE_END_TOOLS
+TIP_TOOLS = PAGE_TOOLS | PLAN_TOOLS | SCENE_END_TOOLS | {"show_plan_card"}
 _ADVICE_HEADING = "\n\nAdvice for the step starting now\n\n"
 EARLY_SCENE_ADVICE: tuple[playbooks.Playbook, ...] = ("product-shot", "setting-the-scene")
 
@@ -31,6 +31,23 @@ PAGE: tuple[playbooks.Playbook, ...] = (
 PLANNED: tuple[playbooks.Playbook, ...] = ("checking",)
 SCENE_KINDS: tuple[playbooks.Playbook, ...] = ("people", "talking-scene")
 EDITING: tuple[playbooks.Playbook, ...] = ("edit", "sound")
+
+
+def _ideas_tips(call: ToolCall) -> tuple[playbooks.Playbook, ...]:
+    card = PlanCard.objects.filter(tool_call=call).first()
+    if card is None:
+        return ()
+    ideas = next(
+        (question["choices"] for question in card.card["questions"] if question["key"] == "plan"),
+        [],
+    )
+    names: list[playbooks.Playbook] = []
+    who = [idea.get("who_is_on_screen") for idea in ideas]
+    if any(person and not person.lstrip().casefold().startswith("no one") for person in who):
+        names.append("people")
+    if any(idea.get("spoken_lines", 0) > 0 for idea in ideas):
+        names.append("talking-scene")
+    return tuple(names)
 
 
 def _plan_tips(scenes: list[Scene]) -> list[playbooks.Playbook]:
@@ -49,6 +66,8 @@ def _at_this_step(call: ToolCall) -> tuple[playbooks.Playbook, ...]:
         from .page_for_producer import PAGE_HEADING
 
         return PAGE if f"\n\n{PAGE_HEADING}" in call.result else ()
+    if call.tool == "show_plan_card":
+        return _ideas_tips(call)
     if call.job is None:
         return ()
     scenes = list(call.job.scenes.order_by("number"))
@@ -115,24 +134,30 @@ class FoldProtection:
 
     planning: bool
     making_scenes: bool
-    shown_ads: dict[UUID, datetime]
+    ads_to_show: bool
     product_shots: bool
+    shown_ads: dict[UUID, datetime]
 
     def protects(self, call: ToolCall) -> bool:
         files = set(call.tip_files)
         shown = self.shown_ads.get(call.job_id) if call.job_id is not None else None
-        editing = files.intersection(EDITING) or EXAMPLE_HEADING in call.result
+        has_pending_example = EXAMPLE_HEADING in call.result and (
+            shown is None or shown < call.created_at
+        )
         return bool(
             (self.planning and files.intersection(PAGE))
-            or (self.making_scenes and files.intersection((*PLANNED, *SCENE_KINDS)))
-            or (editing and (shown is None or shown < call.created_at))
+            or (self.making_scenes and files.intersection(PLANNED))
+            or ((self.planning or self.making_scenes) and files.intersection(SCENE_KINDS))
+            or (self.ads_to_show and files.intersection(EDITING))
+            or has_pending_example
         )
 
 
 def fold_protection(session: Session) -> FoldProtection:
     jobs = session.jobs.all()
     started = jobs.filter(~Q(idea="") | Q(scenes__removed_at__isnull=True, scenes__isnull=False))
-    filmed = list(Scene.objects.filter(job__session=session).exclude(kind=Scene.Kind.TEXT))
+    scenes = list(Scene.objects.filter(job__session=session))
+    filmed = [scene for scene in scenes if scene.kind != Scene.Kind.TEXT]
     making = any(not one_agent_note.scene_settled(scene) for scene in filmed)
     product_shots = any(one_agent_note.shows_product_only(scene) for scene in filmed)
     ads = dict(
@@ -148,4 +173,5 @@ def fold_protection(session: Session) -> FoldProtection:
         .order_by("message__created_at")
         .values_list("file", "message__created_at")
     }
-    return FoldProtection(not started.exists(), making, shown, product_shots)
+    ads_to_show = any(scene.job_id not in shown for scene in scenes)
+    return FoldProtection(not started.exists(), making, ads_to_show, product_shots, shown)

@@ -2,6 +2,7 @@
 
 import pytest
 from pytest_django import Settings
+from rest_framework.test import APIClient
 
 from agents import fold, playbooks
 from agents.loop import settle
@@ -20,6 +21,7 @@ from .conftest import ScriptedProducer, results_of
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
+from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _the_card
 from .test_write_plan import write_through_chat
 
 pytestmark = [
@@ -52,6 +54,69 @@ def books_in(answer: str) -> tuple[playbooks.Playbook, ...]:
 def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
     assert books_in(answer) == books
     assert answer.endswith("\n\n".join(playbooks.read(book) for book in books))
+
+
+@pytest.mark.parametrize(
+    ("who", "spoken_lines", "card_books", "plan_books"),
+    [
+        ("A customer reaches for the mug.", 0, ("people",), PRODUCT),
+        ("A customer reaches for the mug.", 1, ("people", "talking-scene"), PRODUCT),
+        ("NO ONE. The mug is by a window.", 0, (), (*PRODUCT, "people")),
+        ("No one. A voice speaks over the shot.", 1, ("talking-scene",), (*PRODUCT, "people")),
+    ],
+)
+def test_the_ideas_card_delivers_scene_tips_before_the_plan(
+    who: str,
+    spoken_lines: int,
+    card_books: tuple[playbooks.Playbook, ...],
+    plan_books: tuple[playbooks.Playbook, ...],
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    ideas = [idea.copy() for idea in IDEAS]
+    ideas[0].update(who_is_on_screen=who, spoken_lines=spoken_lines)
+    _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
+
+    [card_result] = results_of("show_plan_card")
+    assert card_result.startswith("The Ideas card is shown.")
+    assert_ends_with_books(card_result, *card_books)
+    card = _the_card(api, session_id)
+    assert all("spoken_lines" not in choice for choice in card["questions"][0]["choices"])
+
+    scene = free_scene(saved_person_in_shot=True, line="I reach for this." if spoken_lines else "")
+    plan = free_plan(
+        scene,
+        person={"looks": "Long hair", "gender": "woman"},
+        voice="A quiet, conversational voice" if spoken_lines else None,
+    )
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", plan)]), turn(says="The plan is saved.")
+    )
+    assert _answer(api, session_id, card["id"], choices={"plan": 0}).status_code == 201
+
+    [saved] = results_of("write_plan")
+    assert saved.startswith("Saved")
+    assert_ends_with_books(saved, *plan_books)
+
+
+def test_the_ideas_card_requires_a_spoken_line_count(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    ideas = [idea.copy() for idea in IDEAS]
+    del ideas[1]["spoken_lines"]
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
+
+    [refused] = results_of("show_plan_card")
+    assert refused.startswith("Refused:") and "spoken_lines" in refused
+    assert not Session.objects.get(pk=session_id).plan_cards.exists()
 
 
 def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
@@ -187,7 +252,34 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     assert delivered is not None and delivered.fold_line == ""
     assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
 
+    second = Job.start(job.session)
+    request = "Make the second ad a text-only screen."
+    producer.told(
+        request,
+        (
+            "write_plan",
+            free_plan(free_scene(text_only=True, owner_text_only_quote=request), ad=second.number),
+        ),
+        "The second plan is saved.",
+    )
+    assert second.scenes.count() == 1
+    assert not books_in(results_of("write_plan")[-1])
+
     ad = job.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="joined.mp4", version=1)
+    messages.add(
+        job.session,
+        role=Message.Role.AGENT,
+        carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
+    )
+    last = ModelCall.objects.filter(session=job.session, purpose="produce").last()
+    assert last is not None
+    last.input_tokens = fold.fold_point("produce") + 1
+    last.save(update_fields=["input_tokens"])
+    _ = fold.fold_if_past(job.session, "producer", "produce")
+    delivered.refresh_from_db()
+    assert delivered.fold_line == ""
+
+    ad = second.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="second.mp4", version=1)
     messages.add(
         job.session,
         role=Message.Role.AGENT,

@@ -135,16 +135,18 @@ keeps its short reminders.
 
 | Moment | Tool | Tip files |
 | --- | --- | --- |
-| The full product page is first shown | `read_page`, `use_photos` or `see_page` | Planning, starting guide, ad examples, choosing the person |
-| A plan is saved | `write_plan` | Setting the scene and checking. Product-shot tips for scenes with no visible person, people tips for visible cast, and speaking tips for a line. |
+| The full product page is first shown | `read_page`, `use_photos` or `see_page` | Planning, starting guide, ad examples, choosing the person, product shots, and setting the scene |
+| The Ideas card is shown | `show_plan_card` | People when an idea puts someone on screen, and talking scenes when an idea has spoken lines |
+| A plan is saved | `write_plan` | Checking, plus any people or talking-scene tips the chat has yet to receive for scenes with a person or a line |
 | An edit or addition introduces a new kind of scene | `edit_scene` or `add_scene` | The relevant scene tips the chat has yet to receive |
 | The last scene is kept or given up | `keep_clip` or `give_up` | Editing and sound |
 | A saved plan or edit leaves every scene ready for editing | `write_plan`, `edit_scene`, `add_scene` or `remove_scene` | Editing and sound |
 
-Replies that carry tips stay whole in the conversation while that work is active.
-Page tips stay until a plan is saved. Scene tips stay until the scenes in work are
-kept or given up. Editing and sound tips stay until the finished ad appears in the
-chat. The [tip table](../backend/agents/producer_tips.py) sets these rules.
+Replies with full page tips stay whole until a plan is saved. Product-shot and setting
+tips can stay in a folded reply during scene work. Replies carrying people or talking-scene
+tips stay whole from the Ideas card through the last filmed scene being kept or given up.
+Editing and sound stay whole until every ad with scenes has been shown to the owner.
+The [tip table](../backend/agents/producer_tips.py) sets these rules.
 
 ## Asked changes
 
