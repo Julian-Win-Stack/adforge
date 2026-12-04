@@ -1,8 +1,10 @@
+from pathlib import Path
+
 import pytest
 
-from .shards import file_weights, files_of_shard, parse_shard
+from .shards import file_weights, files_of_shard, parse_shard, seconds_from_reports
 
-WEIGHTS = {"a.py": 900, "b.py": 500, "c.py": 400, "d.py": 300, "e.py": 3, "f.py": 1}
+WEIGHTS = {"a.py": 900.0, "b.py": 500.0, "c.py": 400.0, "d.py": 300.0, "e.py": 3.0, "f.py": 1.0}
 
 
 @pytest.mark.parametrize("shards", [1, 2, 3, 4, 7])
@@ -19,10 +21,24 @@ def test_the_heaviest_files_go_to_different_shards() -> None:
     ]
 
 
-def test_a_slow_test_weighs_a_hundred_fast_ones() -> None:
-    assert file_weights([("a.py", True), ("a.py", False), ("b.py", False)]) == {
-        "a.py": 101,
-        "b.py": 1,
+def test_a_measured_file_weighs_its_seconds_scaled_to_its_tests_now() -> None:
+    # a.py had 4 tests taking 80 s and has 2 now; b.py was never measured.
+    tests = [("a.py", True), ("a.py", True), ("b.py", True), ("b.py", False)]
+
+    assert file_weights(tests, {"a.py": (80.0, 4)}) == {"a.py": 40.0, "b.py": 5.05}
+
+
+def test_a_whole_runs_reports_give_each_files_seconds_and_tests(tmp_path: Path) -> None:
+    for name, cases in {
+        "1.xml": [("tests.test_shards", 1.5), ("tests.test_shards", 2.0)],
+        "2.xml": [("tests.test_one_agent_filmed_scene_floor.TestFloor", 3.0)],
+    }.items():
+        rows = "".join(f'<testcase classname="{c}" name="t" time="{t}"/>' for c, t in cases)
+        (tmp_path / name).write_text(f"<testsuites><testsuite>{rows}</testsuite></testsuites>")
+
+    assert seconds_from_reports([tmp_path / "1.xml", tmp_path / "2.xml"]) == {
+        "tests/test_one_agent_filmed_scene_floor.py": (3.0, 1),
+        "tests/test_shards.py": (3.5, 2),
     }
 
 
