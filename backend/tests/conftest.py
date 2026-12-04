@@ -45,7 +45,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, notices, product_card
+from jobs import assembly, notices, on_screen_check, product_card
 from jobs.library import SentList
 from jobs.models import Job
 from jobs.pace import h3_clip_seconds
@@ -480,6 +480,22 @@ def plan_with(*lines: str) -> dict[str, Any]:
 
 # The planning checks' arguments when the shop owner has made no choice.
 NO_CHOICES: dict[str, Any] = {}
+
+
+@pytest.fixture
+def background_on_screen_checks() -> None:
+    """Keep the background on-screen checks a picture joining the library queues."""
+
+
+@pytest.fixture(autouse=True)
+def _no_background_on_screen_checks(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Most tests leave out the on-screen checks queued as pictures join the library, so their
+    paid calls and replies are what they script. A picture is still checked when it is first
+    shown (jobs.on_screen_check); tests of the check ask for `background_on_screen_checks`."""
+    if "background_on_screen_checks" not in request.fixturenames:
+        monkeypatch.setattr(on_screen_check, "check_soon", lambda job: None)
 
 
 @pytest.fixture(autouse=True)

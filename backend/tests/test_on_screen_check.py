@@ -21,7 +21,10 @@ from .test_ad_words import _ready_ad, _stub_join
 from .test_one_agent_scene_media import write_shop_photo_plan
 from .test_one_agent_scene_pictures import draw
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("background_on_screen_checks"),
+]
 
 BUYER_REASON = "A buyer's dim phone snapshot with the chin cut off."
 
