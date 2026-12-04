@@ -8,11 +8,11 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents.go_asks import asks_for_a_go, without_go_asks
-from agents.models import SystemNote
+from agents.models import REPLAN_GO, SystemNote, ToolCall
 from chat.models import Message
 from gateway.fake import FakeModel, turn
 
-from .conftest import ScriptedProducer, recorded, results_of
+from .conftest import ScriptedProducer, recorded
 from .test_plan_card import _answer, _card_shown, _the_card
 from .test_replan import SHOTS, _plan
 from .test_write_plan import free_plan_from, plan, write_through_chat
@@ -70,9 +70,7 @@ def test_a_go_ask_after_the_first_plan_is_removed_and_recorded(
         producer, api, product_page_url, turn(says=f"{PLAN_TEXT}\n\nCast: Maya. {ask}")
     )
 
-    (answer,) = results_of("write_plan")
-    assert "already gave the go on the Ideas card" in answer
-    assert "Once the owner has given the go for this plan" not in answer
+    assert ToolCall.objects.get(tool="write_plan").asked_about != REPLAN_GO
     texts = _agent_texts(producer.session_id)
     assert f"{PLAN_TEXT}\n\nCast: Maya." in texts
     assert not any(asks_for_a_go(text) for text in texts)
@@ -90,7 +88,8 @@ def test_a_reply_that_is_only_a_go_ask_posts_nothing(
         producer, api, product_page_url, turn(says="Say **go** to start production.")
     )
 
-    assert not any("go" in text.lower().split() for text in _agent_texts(producer.session_id))
+    # Only the card's own acknowledgement is left.
+    assert _agent_texts(producer.session_id) == ["I'll make “Hot all morning”, about 15 seconds."]
     assert len(recorded(api, producer.session_id, kind="second_go_removed")) == 1
 
 
@@ -124,12 +123,47 @@ def test_a_replan_still_asks_for_and_waits_for_the_owners_go(
         f"The shorter plan is one scene. {ask}",
     )
 
-    replan = results_of("write_plan")[-1]
-    assert "wait for the owner's go" in replan
-    assert "Once the owner has given the go for this plan" in replan
+    assert ToolCall.objects.filter(tool="write_plan").last().asked_about == REPLAN_GO  # type: ignore[union-attr]
     assert f"The shorter plan is one scene. {ask}" in _agent_texts(producer.session_id)
     assert not recorded(api, producer.session_id, kind="second_go_removed")
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
+
+
+def test_a_go_ask_in_the_turn_that_writes_the_first_plan_is_removed(
+    producer: ScriptedProducer, api: APIClient, product_page_url: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    card = _the_card(api, producer.session_id)
+    producer.fake_model.respond(
+        "produce",
+        turn(
+            says=f"{PLAN_TEXT} Say **go** to start production.",
+            calls=[("write_plan", {**free_plan_from(plan()), "why": "Plan from the card."})],
+        ),
+        turn(says="Starting now."),
+    )
+
+    assert _answer(api, producer.session_id, card["id"], choices={"plan": 0}).status_code == 201
+
+    assert PLAN_TEXT in _agent_texts(producer.session_id)
+    assert len(recorded(api, producer.session_id, kind="second_go_removed")) == 1
+
+
+def test_the_producers_own_rewrite_of_its_first_plan_needs_no_go(
+    producer: ScriptedProducer, api: APIClient, product_page_url: str
+) -> None:
+    rewrite = {**free_plan_from(plan()), "why": "A check asked for a shorter scene."}
+    _answer_the_card_then_plan(
+        producer,
+        api,
+        product_page_url,
+        turn(calls=[("write_plan", rewrite)]),
+        turn(says=f"{PLAN_TEXT} Give me the go on this plan and I'll start production."),
+    )
+
+    assert [call.asked_about for call in ToolCall.objects.filter(tool="write_plan")] == ["", ""]
+    assert PLAN_TEXT in _agent_texts(producer.session_id)
+    assert len(recorded(api, producer.session_id, kind="second_go_removed")) == 1
 
 
 @pytest.mark.parametrize("ask", LIVE_ASKS)
@@ -145,10 +179,22 @@ def test_each_live_ask_is_a_go_ask(ask: str) -> None:
         "It is the go-to gift.",
         "Would you like black or navy?",
         "Tell me if you want to go with black.",
+        "Send snacks on the go.",
+        "Tell me to go with black or navy.",
+        "Send me the voice file, or tell me to go ahead without it.",
+        'Voiceover: "Long day? Give it a go."',
+        "Give it a go today!",
     ],
 )
 def test_other_sentences_are_not_go_asks(sentence: str) -> None:
     assert not asks_for_a_go(sentence)
+
+
+def test_a_price_is_never_cut_at_its_decimal_point() -> None:
+    kept, removed = without_go_asks("It costs $24.99 today. Say go and I'll start.")
+
+    assert kept == "It costs $24.99 today."
+    assert removed == ["Say go and I'll start."]
 
 
 def test_only_the_asking_sentence_and_its_empty_line_are_removed() -> None:

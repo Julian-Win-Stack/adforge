@@ -35,6 +35,7 @@ from .loop import Refused
 from .models import REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET
 from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
+from .replan_go import owner_wrote_since_first_plan
 
 
 class ReplannedScene(ScenePlan):
@@ -566,8 +567,11 @@ class _SavedPlan(_PlanTarget, PlanForm):
         count = len(self.scenes)
         scenes = "scene" if count == 1 else "scenes"
         result = f"Saved {count} {scenes} with a total scene length of {total:g} seconds."
+        # The card's go covers the Producer's own rewrites before the owner writes again.
+        needs_go = bool(old) and owner_wrote_since_first_plan(job, call.session)
         if old:
             result += "\n" + _replan_result(kept, new_numbers, removed)
+        if needs_go:
             result += "\nShow the new plan and wait for the owner's go before making it."
             call.asked_about = REPLAN_GO
         if target is not None and (old or self.target_seconds is not None):
@@ -588,7 +592,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             result += (
                 (
                     "\n\nOnce the owner has given the go for this plan, run the planning checks. "
-                    if old
+                    if needs_go
                     else "\n\nThe owner already gave the go on the Ideas card, so this plan "
                     "needs no second go. Tell the owner the plan in a few lines and, in this "
                     "same turn, run the planning checks. "
