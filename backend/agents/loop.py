@@ -268,6 +268,10 @@ class Agent:
     # saying why: the producer's holds it while a file sent with a scene's note is unused
     # (agents/note_photos.py). None never holds it.
     holds_the_turn: Callable[[Session], bool] | None = None
+    # What code changes in its reply before the owner sees it: the producer's drops a go ask
+    # with or right after a first plan (agents/second_go.py), given the turn's tool names.
+    # None saves the reply as written.
+    edits_the_reply: Callable[[Session, str, Sequence[str]], str] | None = None
     # Additional descriptions for tools this agent shares with another agent.
     tool_guidance: Mapping[str, str] | None = None
 
@@ -464,8 +468,11 @@ def _work(
                     ).update(producer_read_at=timezone.now())
                 if before_reply is not None and (not turn.calls or stopped):
                     before_reply()
-                if turn.says:
-                    messages.add(session, role=Message.Role.AGENT, text=turn.says)
+                says = turn.says
+                if says and agent.edits_the_reply is not None:
+                    says = agent.edits_the_reply(session, says, [call.tool for call in turn.calls])
+                if says:
+                    messages.add(session, role=Message.Role.AGENT, text=says)
                 if stopped:
                     say_it_stopped(
                         session,

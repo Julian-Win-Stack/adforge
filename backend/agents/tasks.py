@@ -62,6 +62,7 @@ from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
+from .replan_go import awaiting_replan_go
 from .scene_agent.draw_starting_picture import DrawRequestInterrupted
 from .scene_agent.keep_clip import restore_edits
 
@@ -425,7 +426,7 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
         for job in jobs
         if job.pk not in waiting
         and not notices.asked_since(job.ad_warnings, since)
-        and not _awaiting_replan_go(job, session)
+        and not awaiting_replan_go(job, session)
         and (part := _left_for_ad(session, job, numbered_ads=len(jobs) > 1))
     ]
     if not left:
@@ -494,7 +495,7 @@ def _production_since(job: Job) -> datetime | None:
         return None
     replan = job.tool_calls.filter(asked_about=REPLAN_GO, answer="made").last()
     if replan is not None:
-        if _awaiting_replan_go(job, job.session):
+        if awaiting_replan_go(job, job.session):
             return None
         return replan.created_at
     return job.created_at
@@ -521,33 +522,6 @@ def _chat_is_waiting(session: Session, since: datetime) -> bool:
             notices.asked_since(product.warnings, since)
             or (product.page_text and not product.photos.filter(from_video=None).exists())
         )
-    )
-
-
-def _awaiting_replan_go(job: Job, session: Session) -> bool:
-    """Leave a saved replan with the owner until the Producer starts making it after a reply."""
-    replan = job.tool_calls.filter(asked_about=REPLAN_GO, answer="made").last()
-    if replan is None:
-        return False
-    reply = session.messages.filter(
-        role=Message.Role.USER, created_at__gt=replan.created_at
-    ).first()
-    return (
-        reply is None
-        or not job.tool_calls.filter(
-            answer="made",
-            created_at__gt=reply.created_at,
-            tool__in=[
-                "run_planning_checks",
-                "create_person",
-                "create_music",
-                "draw_scene_picture",
-                "film",
-                "start_scene_agent",
-                "pass_note",
-                "assemble_ad",
-            ],
-        ).exists()
     )
 
 

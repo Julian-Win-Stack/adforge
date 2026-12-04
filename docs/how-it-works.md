@@ -32,7 +32,10 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.
    The plan tool returns its warnings, four questions for the Producer's review and any tips
-   the chat has yet to receive. [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
+   the chat has yet to receive. A first plan needs no second go, because the Ideas card's go
+   covers it: the Producer tells the owner the plan and starts making it, and code removes a go
+   ask from that reply ([Second go](../backend/agents/second_go.py)). A replan of an approved ad
+   waits for a new go. [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
 3. **Make pictures in parallel.** The Producer uses `create_person` with each visible cast
    member's name to draw their portrait or save an owner photo. A cast member who wears the
    product gets a whole-person picture at eye level. The tool includes their age, a worn
