@@ -1247,6 +1247,16 @@ def page_read(
     return product_page_url
 
 
+def shots_for(seconds: int) -> list[dict[str, Any]]:
+    """Two silent shots that, with the end card's default, make an idea of `seconds`."""
+    end_card = 2.4 if seconds <= 20 else 3
+    half = (seconds - end_card) / 2
+    return [
+        {"shows": "A hand picks up the mug.", "spoken_words": 0, "seconds": half},
+        {"shows": "Steam rises from the coffee.", "spoken_words": 0, "seconds": half},
+    ]
+
+
 def checked_plan(**changes: Any) -> dict[str, Any]:
     """The Producer's usual test ad, written directly on the checked plan form."""
     return plan_for_scenes(PLAN, seconds=5, **changes)

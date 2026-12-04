@@ -37,7 +37,7 @@ from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
 from jobs.work import why_the_checks_havent_passed
 
-from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, shampoo_picked
+from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, shampoo_picked, shots_for
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -506,7 +506,7 @@ def test_running_the_same_name_again_resumes_an_unfinished_scenario_where_it_sto
 IDEAS = [
     {
         "kind": kind,
-        "seconds": seconds,
+        "shots": shots_for(seconds),
         "title": title,
         "built_on": f"{title} is what sets it apart.",
         "opens": f"Opens on {title}.",
@@ -561,7 +561,10 @@ def test_a_run_answers_the_plan_card_itself_and_reaches_the_plan(
 
     assert result.status == "done", result.reason  # type: ignore[attr-defined]
     job = Job.objects.get()
-    assert job.target_seconds == seconds
+    assert job.chosen_plan is not None
+    assert job.chosen_plan["idea"]["seconds"] == seconds
+    # With no length from the owner, the saved plan keeps its own length.
+    assert job.target_seconds == 19
     assert job.scenes.count() == 3
     said = capsys.readouterr().out
     assert "ideas card: 1. Softer hair, 2. One wash, 3. No sulphates" in said

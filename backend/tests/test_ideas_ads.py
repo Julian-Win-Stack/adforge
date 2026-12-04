@@ -43,6 +43,9 @@ from .test_write_plan import plan as checked_plan
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+# The owner fixes 15 seconds, so these short plans are not held to their own length.
+OWNERS_15 = {"length": 1}
+
 
 def plan(**changes: Any) -> dict[str, Any]:
     return free_plan_from(checked_plan(**changes))
@@ -87,7 +90,9 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
             turn(calls=[("write_plan", plan(scenes=[MIXED_SCENES[0]]))]),
             turn(says="The first ad's plan is ready."),
         )
-        first_go = _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
+        first_go = _answer(
+            api, session_id, _the_card(api, session_id)["id"], choices={"plan": 0, **OWNERS_15}
+        )
         assert first_go.status_code == 201
         first = Job.objects.get()
         assert first.scenes.count() == 1, results_of("write_plan")
@@ -127,9 +132,10 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         if (plan_card := message.get("plan_card")) and plan_card["state"] == "open"
     ]
     assert shown["questions"][0]["pick"] == 1
+    private = {"who_is_on_screen", "spoken_lines", "feeling"}
     assert shown["questions"][0]["choices"][1] == {
-        **idea,
-        "length_reason": _card_idea(idea)["length_reason"],
+        **{key: value for key, value in _card_idea(idea).items() if key not in private},
+        "seconds": idea["seconds"],
     }
     snapshot = handoffs("produce")[-1]["snapshot"]
     _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)
@@ -195,7 +201,7 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         turn(says="I’ll fix the price."),
     )
 
-    go = _answer(api, session_id, shown["id"], ideas=[0, 1], choices={"question_1": 1})
+    go = _answer(api, session_id, shown["id"], ideas=[0, 1], choices={"question_1": 1, **OWNERS_15})
 
     assert go.status_code == 201, go.json()
     assert Job.objects.count() == number + 1
@@ -253,7 +259,7 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
     fake_model.respond("fact_check", *(facts_ok(1) for _ in numbers))
     fake_model.respond("produce", turn(calls=calls), turn(says="I'm filming all three ads."))
 
-    answered = _answer(api, session_id, card_id, ideas=[0, 1, 2])
+    answered = _answer(api, session_id, card_id, ideas=[0, 1, 2], choices=OWNERS_15)
 
     assert answered.status_code == 201, answered.json()
     owner = Session.objects.get(pk=session_id)

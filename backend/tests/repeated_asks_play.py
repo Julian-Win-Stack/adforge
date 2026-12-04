@@ -54,6 +54,7 @@ from .conftest import (
     facts_ok,
     picture,
     plan_for_scenes,
+    shots_for,
 )
 from .test_free_scene_plan import free_from_checked
 from .test_one_agent_film import film as film_scene
@@ -255,7 +256,7 @@ def make_the_ad(
         "ideas": [
             {
                 "kind": kind,
-                "seconds": 15 if seconds < 23 else 30,
+                "shots": shots_for(15 if seconds < 23 else 30),
                 "title": title,
                 "built_on": shop.page_text,
                 "opens": opening,

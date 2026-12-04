@@ -73,8 +73,12 @@ def test_the_producer_gets_the_ad_types_guide_for_ideas_planning_and_music(
         ),
     )
 
+    # The owner fixes 15 seconds, so this one-scene plan is not held to its own length.
     answered = _answer(
-        api, producer.session_id, _the_card(api, producer.session_id)["id"], use_picks=True
+        api,
+        producer.session_id,
+        _the_card(api, producer.session_id)["id"],
+        choices={"plan": 0, "length": 1},
     )
 
     assert answered.status_code == 201, answered.json()
@@ -210,7 +214,7 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
     assert playbooks.read("edit") in kept[-1]
 
     job = Job.objects.get()
-    assert (job.chosen_plan or {})["idea"] == approved
+    assert (job.chosen_plan or {})["idea"] == {**approved, "seconds": 15}
     assert job.scenes.get(number=1).shows == approved["opens"]
     assert list(job.scenes.values_list("status", flat=True)) == [Scene.Status.FINISHED] * 3
     assert job.words_page is not None and job.words_page["html"] == html

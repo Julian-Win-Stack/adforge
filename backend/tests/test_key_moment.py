@@ -45,7 +45,10 @@ def test_the_card_plan_and_note_keep_the_named_moment_in_view(
     _card_shown(producer, product_page_url, card={**CARD, "ideas": _directions()})
     card = _the_card(api, producer.session_id)
     fake_model.respond("produce", turn(says="I will plan that idea."))
-    assert _answer(api, producer.session_id, card["id"], choices={"plan": 0}).status_code == 201
+    assert (
+        _answer(api, producer.session_id, card["id"], choices={"plan": 0, "length": 1}).status_code
+        == 201
+    )
 
     purpose = "Show their shoulders loosen as their task gets easier."
     producer.told(
