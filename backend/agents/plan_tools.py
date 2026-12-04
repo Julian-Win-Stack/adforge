@@ -150,6 +150,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
             if cast is not None:
                 earlier = {person.name: person for person in ad_cast.members(job)}
+                cast_references = library_items.originals_in(
+                    job, library, option=checked.product_option
+                )
                 for member in cast:
                     saved = earlier.get(member.name)
                     previously_unspecified = saved is not None and not saved.age and not member.age
@@ -159,11 +162,19 @@ class _SavedPlan(_PlanTarget, PlanForm):
                             f'Give "{member.name}" an age in words as part of a decade.'
                         )
                     if member.worn_photo is not None:
-                        worn = by_number.get(member.worn_photo)
-                        if worn is None or not library_items.is_original_shop_photo(worn):
+                        if not member.wears_product:
+                            checked.problems.append(
+                                f'Clear the worn photo for "{member.name}" or mark that they wear '
+                                "the product."
+                            )
+                        elif (
+                            library_items.worn_shop_photo(member.worn_photo, cast_references)
+                            is None
+                        ):
                             checked.problems.append(
                                 f'Worn photo {member.worn_photo} for "{member.name}" must be an '
-                                "original shop photo in this ad's library."
+                                "original shop photo showing someone wearing this ad's product "
+                                "option."
                             )
                     if saved is None or saved == member:
                         continue

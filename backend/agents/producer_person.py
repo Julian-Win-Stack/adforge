@@ -3,13 +3,14 @@
 from typing import Any, Literal
 
 from django.db import transaction
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, StrictInt
 
 from chat import messages
 from chat.models import Attachment, Message, Session
 from jobs import cast as ad_cast
 from jobs import (
     library,
+    library_items,
     stale,
 )
 from jobs.models import (
@@ -355,6 +356,16 @@ class RemakeCastPerson(RemakePerson):
         default=None,
         description="The new age in words as part of a decade. Null keeps it.",
     )
+    wears_product: bool | None = Field(
+        default=None,
+        description="Whether the person now wears or carries the product on their body. "
+        "False clears any worn photo. Null keeps the current choice.",
+    )
+    worn_photo: StrictInt | Literal["clear"] | None = Field(
+        default=None,
+        description="An original shop photo of someone wearing this ad's product option. "
+        'Use the library number, "clear" to remove the reference, or null to keep it.',
+    )
 
     def run(self, call: ToolCall) -> str:
         if completed := voice_changes.completed(call):
@@ -369,7 +380,10 @@ class RemakeCastPerson(RemakePerson):
         voice = self.remake in ("voice", "both")
         if look and ad_cast.portrait(job, member.name) is None:
             raise Refused(f'Use create_person to make the portrait of "{member.name}" first.')
-        if not look and any(value is not None for value in (self.looks, self.photo, self.age)):
+        if not look and any(
+            value is not None
+            for value in (self.looks, self.photo, self.age, self.wears_product, self.worn_photo)
+        ):
             raise Refused('Change the portrait with remake "look" or "both".')
         if not voice and self.voice is not None:
             raise Refused('Change the voice with remake "voice" or "both".')
@@ -383,6 +397,21 @@ class RemakeCastPerson(RemakePerson):
             proposed_voice = " ".join(
                 words for words in (proposed_voice, self.instruction.strip()) if words
             )
+        wears_product = member.wears_product if self.wears_product is None else self.wears_product
+        if isinstance(self.worn_photo, int) and not wears_product:
+            raise Refused(f'Mark that "{member.name}" wears the product to use a worn photo.')
+        worn_photo = self.worn_photo if self.worn_photo is not None else member.worn_photo
+        if self.worn_photo == "clear" or self.wears_product is False:
+            worn_photo = None
+        if (
+            look
+            and isinstance(worn_photo, int)
+            and library_items.worn_shop_photo(worn_photo, library_items.originals(job)) is None
+        ):
+            raise Refused(
+                f'Worn photo {worn_photo} for "{member.name}" must be an original shop photo '
+                "showing someone wearing this ad's product option, or clear the reference."
+            )
         updated = CastMember.model_validate(
             member.model_dump()
             | {
@@ -390,6 +419,8 @@ class RemakeCastPerson(RemakePerson):
                 "looks": self.looks if self.looks is not None else member.looks,
                 "voice": proposed_voice,
                 "age": age,
+                "wears_product": wears_product,
+                "worn_photo": worn_photo,
             }
         )
         if voice and not look and updated == member:
@@ -405,8 +436,11 @@ class RemakeCastPerson(RemakePerson):
         if refilm:
             change = "look and voice" if self.remake == "both" else self.remake
             excluded = {"ad", "approval", "confirmation", "person_name"}
-            if self.age is None:
-                excluded.add("age")
+            excluded.update(
+                name
+                for name in ("age", "wears_product", "worn_photo")
+                if getattr(self, name) is None
+            )
             proposal = self.model_dump(exclude=excluded)
             quote = voice_changes.consent(
                 job,

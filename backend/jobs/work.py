@@ -1682,16 +1682,18 @@ def remade_portrait_file(
 
 
 def _draw_worn_cast(job: Job, member: CastMember, who: str, direction: str) -> str:
-    by_number = {item.number: item for item in library_items.originals(job)}
-    worn = by_number.get(member.worn_photo) if member.worn_photo is not None else None
+    originals = library_items.originals(job)
+    by_number = {item.number: item for item in originals}
     prompt = f"{WORN_CAST_PROMPT} The person: {who}"
     pictures: list[str] = []
     if member.worn_photo is not None:
-        if worn is None or not library_items.is_original_shop_photo(worn):
+        worn = library_items.worn_shop_photo(member.worn_photo, originals)
+        if worn is None:
             from agents.loop import Refused
 
             raise Refused(
-                f'Choose an original worn shop photo for "{member.name}" or clear the worn photo.'
+                "Choose an original shop photo of someone wearing this ad's option for "
+                f'"{member.name}", or clear the worn photo.'
             )
         pictures.append(worn.file)
         prompt += (
