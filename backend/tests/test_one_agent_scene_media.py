@@ -280,9 +280,7 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
     capped: bool,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    planned = product_plan()
-    planned["scenes"][0]["start_photo"] = 1
-    write_through_chat(producer, fake_model, product_page_url, planned)
+    write_shop_photo_plan(producer, fake_model, product_page_url)
     content = picture(5000, 1332, (143, 170, 140)) if capped else _png(_detailed_photo(2000))
     replace_front_photo(content)
     producer.told(
@@ -308,12 +306,27 @@ def replace_front_photo(content: bytes) -> str:
     return file
 
 
-def add_shop_photo(job: Job, content: bytes, option: str) -> library.LibraryEntry:
+def write_shop_photo_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, *, item: int = 1
+) -> None:
+    planned = product_plan()
+    planned["scenes"][0]["start_photo"] = item
+    write_through_chat(producer, fake_model, product_page_url, planned)
+
+
+def add_shop_photo(
+    job: Job, content: bytes, option: str, *, on_plain_background: bool = False
+) -> library.LibraryEntry:
     file = file_store.save("side.png", content)
     position = job.product.photos.count() + 1
     job.product.photos.create(position=position, file=file, option=option)
     label = library.PictureLabel(
-        kind="side", side="side", alone="yes", colour="green", label="A side view.", option=option
+        kind="side",
+        side="side",
+        alone="yes" if on_plain_background else "no",
+        colour="green",
+        label="A side view.",
+        option=option,
     )
     return library.add_to_library(job, file, label, library.PagePhoto(photo=position))
 
@@ -326,16 +339,18 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     settings: Settings,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    write_shop_photo_plan(producer, fake_model, product_page_url)
     fake_model.answer_unscripted("produce", lambda _: turn())
     small = replace_front_photo(picture(500, 500, (143, 170, 140)))
     job = Job.objects.get()
     job.product.product_options = ["Matte", "Gloss"]
     job.product.save(update_fields=["product_options"])
     job.product.library.filter(number=1).update(option="Matte")
-    job.product.library.filter(number=2).update(option="Gloss")
+    job.product.library.filter(number=2).update(option="Gloss", alone="no")
     broken = add_shop_photo(job, b"Unreadable", "Matte")
-    eligible = add_shop_photo(job, picture(1600, 1200, (143, 170, 140)), "Matte")
+    detailed = picture(1600, 1200, (143, 170, 140))
+    unplanned = add_shop_photo(job, detailed, "Matte", on_plain_background=True)
+    eligible = add_shop_photo(job, detailed, "Matte")
     models_before = ModelCall.objects.exclude(purpose="produce").count()
 
     producer.told(
@@ -347,6 +362,7 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     answer = results_of("use_shop_photo")[-1]
     assert "281 real pixels" in answer and "600" in answer and "draw_scene_picture" in answer
     assert f"Library photo {eligible.number}" in answer and "Library photo 2" not in answer
+    assert f"Library photo {unplanned.number}" not in answer
     assert not producer.steps.held
     assert not Job.objects.get().scenes.get(number=1).steps.exists()
     assert not SceneAgentRun.objects.filter(starting_pictures__gt=0).exists()
@@ -381,7 +397,7 @@ def test_enlarged_shop_photo_can_pass_as_an_extension_when_its_crop_cannot(
     settings: Settings,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    write_shop_photo_plan(producer, fake_model, product_page_url)
     fake_model.answer_unscripted("produce", lambda _: turn())
     enlarged = _png(_detailed_photo(480).resize((2400, 2400), Image.Resampling.BICUBIC))
     replace_front_photo(enlarged)
@@ -422,7 +438,7 @@ def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
     settings: Settings,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    write_shop_photo_plan(producer, fake_model, product_page_url)
     replace_front_photo(picture(500, 500, (143, 170, 140)))
     quote = "Use library photo 1 as the first frame of scene 1."
     use_photo = (
@@ -446,6 +462,14 @@ def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
     producer.told(other_scene, misplaced, "I'll keep scene 1 as planned.")
     refused = notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name
     override = notices.SHOP_PHOTO_DETAIL_OWNER_OVERRIDE.name
+    Job.objects.get().product.library.filter(number=2).update(alone="yes")
+    unplanned = "Use library photo 2 as the first frame of scene 1."
+    producer.told(
+        unplanned,
+        (use_photo[0], use_photo[1] | {"library_item": 2, "owner_photo_quote": unplanned}),
+        "I'll update the plan first.",
+    )
+    assert "edit_scene" in results_of("use_shop_photo")[-1]
     assert len(recorded(api, producer.session_id, kind=refused)) == 5
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
     assert not recorded(api, producer.session_id, kind=override)
@@ -466,7 +490,7 @@ def test_an_unreadable_shop_photo_keeps_both_failure_notices(
     settings: Settings,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    write_shop_photo_plan(producer, fake_model, product_page_url)
     replace_front_photo(b"Unreadable")
 
     producer.told(
@@ -485,9 +509,7 @@ def test_an_unreadable_shop_photo_keeps_both_failure_notices(
 def test_the_worker_recovers_a_shop_photo_and_its_paid_check_without_paying_again(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    planned = product_plan()
-    planned["scenes"][0]["start_photo"] = 2
-    write_through_chat(producer, fake_model, product_page_url, planned)
+    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     producer.told(

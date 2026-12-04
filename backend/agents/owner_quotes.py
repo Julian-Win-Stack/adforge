@@ -59,7 +59,9 @@ def is_owner_sentence(session: Session, quote: str, *, through: int) -> bool:
 
 def owner_sentence_sources(session: Session, quote: str, *, through: int) -> list[Message]:
     """The messages that contain the quote as a complete sentence of the owner's own."""
-    return [message for message in _said(session, through) if message_has_owner_sentence(message, quote)]
+    return [
+        message for message in _said(session, through) if message_has_owner_sentence(message, quote)
+    ]
 
 
 def message_has_owner_sentence(message: Message, quote: str) -> bool:
