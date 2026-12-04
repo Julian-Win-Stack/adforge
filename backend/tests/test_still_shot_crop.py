@@ -6,7 +6,10 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
-from agents.scene_agent.still_shot import crop
+from agents.scene_agent.still_shot import crop, crop_with_pixels
+from jobs import real_photo
+
+from .conftest import picture
 
 SIZE = 300
 
@@ -51,3 +54,17 @@ def test_a_crop_keeps_two_fifths_of_each_side_inside_the_picture(
         got = cut.getpixel((x, y))
         assert isinstance(got, tuple)
         assert abs(got[0] - red) <= 6 and abs(got[1] - green) <= 6, (x, y, got)
+
+
+def test_the_reported_sharp_limit_uses_the_original_crops_rounded_edges() -> None:
+    original = file_store.save("photo.png", picture(1183, 1900, (40, 60, 90)))
+    fitted = file_store.save("extended.png", picture(1080, 1920, (40, 60, 90)))
+    source = real_photo.detail_source(original, "extended", 50, 50)
+    assert source is not None
+
+    stretched = crop_with_pixels(fitted, 33, 50, closeness=1.54, source=source, minimum_width=768)
+
+    assert stretched.crop_width == 767
+    assert stretched.sharp_closeness == 1.53
+    sharp = crop_with_pixels(fitted, 33, 50, closeness=stretched.sharp_closeness, source=source)
+    assert sharp.crop_width >= 768

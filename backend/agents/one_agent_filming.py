@@ -611,7 +611,7 @@ def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
     advice = retry_advice(step.scene, _scene_try(run, row)) if finding else ""
     if run is not None and _unchanged_third_try(step, row, run):
         advice += f"\n{UNCHANGED_THIRD_TRY}"
-    if finding and (row.sent or {}).get("end_picture"):
+    if finding and row.clip_id is not None and (row.sent or {}).get("end_picture"):
         advice += LAST_FRAME_RETRY
     return advice
 

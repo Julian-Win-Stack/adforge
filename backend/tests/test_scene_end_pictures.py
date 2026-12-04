@@ -235,7 +235,9 @@ def test_h3_refusal_of_an_end_picture_reaches_the_producer_and_developer(
     end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
     made(producer, film(end_picture=end.pk, end_picture_reason=EXACT_RESULT))
 
-    assert "H3 refused" in recent_results(fake_model)[-1].text
+    answer = recent_results(fake_model)[-1].text
+    assert "H3 refused" in answer and "Fix what went wrong" in answer
+    assert "one thing per try" not in answer
     assert any("H3 refused" in text for _, text in recorded(api, producer.session_id))
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP).exists()
     assert all(

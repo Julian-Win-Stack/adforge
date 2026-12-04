@@ -34,7 +34,7 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, product_plan())
     Job.objects.get().product.library.filter(number=2).update(
-        file=file_store.save("native-shop-photo.png", picture(3000, 1600, (90, 110, 130)))
+        file=file_store.save("native-shop-photo.png", picture(2400, 2800, (90, 110, 130)))
     )
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -92,9 +92,18 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     ]
     [whole, close] = preview.pictures
     assert whole.key == start.key and close.key != start.key
-    assert "1500 real pixels" in preview.result and "768 pixels wide" in preview.result
+    assert "1200 real pixels" in preview.result and "768 pixels wide" in preview.result
     assert "stretch" not in preview.result
     reference = int(preview.result.split()[2])
+    producer.told(
+        "How would the crop look from the top?",
+        ("show_close_frame", {"scene": 1, "crop_x": 50, "crop_y": 0, "closeness": 2}),
+        "Here's a look at the top.",
+    )
+    mixed = results_of("show_close_frame")[-1]
+    assert "1200 real pixels across the shop photo and 540 across the fitted background" in mixed
+    assert "fitted background will stretch" in mixed and "shop photo stays sharp" in mixed
+    assert "1.4 times closer, below the available crop range" in mixed
     producer.told(
         "Film the push in.",
         film(move=PUSH_IN, close_frame=reference, product_movement="A hand lifts the product."),

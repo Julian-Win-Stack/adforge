@@ -117,7 +117,6 @@ class DetailCrop:
     original_box: Box
     top: int
     bottom: int
-    frame_width: int
 
 
 def needs_extension(photo: str, method: FitChoice) -> bool:
@@ -158,7 +157,7 @@ def detail_crop(box: Box, source: DetailSource) -> DetailCrop | None:
             x + round(right * kept_width / FRAME_WIDTH),
             y + round(bottom * kept_height / FRAME_HEIGHT),
         )
-        return DetailCrop(original_box, top, bottom, kept_width)
+        return DetailCrop(original_box, top, bottom)
 
     shown_height = _shown_height(picture)
     shown_top = (FRAME_HEIGHT - shown_height) // 2
@@ -175,7 +174,7 @@ def detail_crop(box: Box, source: DetailSource) -> DetailCrop | None:
         round(right * picture.width / FRAME_WIDTH),
         round((photo_bottom - shown_top) * picture.height / shown_height),
     )
-    return DetailCrop(original_box, photo_top, photo_bottom, picture.width)
+    return DetailCrop(original_box, photo_top, photo_bottom)
 
 
 def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PIL.Image.Image:

@@ -117,7 +117,7 @@ def _off_camera_voice(line: str, voice_words: str) -> str:
     )
 
 
-_PINNED_CAMERA_PACE = (
+PINNED_CAMERA_PACE = (
     "The camera is already moving in the first frame. Spread the camera move evenly over "
     "the whole clip so it reaches the last frame only at the end."
 )
@@ -157,7 +157,7 @@ def prose_video_prompt(
         part
         for part in (
             description.strip(),
-            _PINNED_CAMERA_PACE if pinned else "",
+            PINNED_CAMERA_PACE if pinned else "",
             REFERENCE_END if has_end else REFERENCE_START if has_start else "",
             PRODUCT_DESIGN_LINE,
             f"Sound: {sound}",
