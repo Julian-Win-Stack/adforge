@@ -55,6 +55,10 @@ One Producer handles every chat. Saved conversations still show their cards, ver
 5. **Edit and join.** The last settled scene triggers editing and sound tips when they are
    still due. A plan made entirely of text or already-kept footage can enter editing on save.
    The Producer sets cut windows, makes or reuses the music, saves a words page and joins.
+   When it keeps the key-moment clip, it marks where the moment happens inside that clip.
+   The cut must show at least one second of the marked moment, or all of a shorter moment.
+   Beat fitting preserves that range and the join checks the final cut. If a replan names a
+   different key moment with footage already kept, the Producer marks it with `set_cut_windows`.
    At least half the planned video scenes, rounded up, must play a kept clip. The count comes
    from the saved plan and updates when the owner changes it. Text-only scenes and the end
    card are outside the count. For older ads without a saved count the join works as before.

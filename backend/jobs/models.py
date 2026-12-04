@@ -756,6 +756,16 @@ class Scene(models.Model):
         blank=True,
         help_text="The exact clip row and the part selected for the ad: {clip, start, end}.",
     )
+    clean_seconds = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The exact clip row and its clean stretch: {clip, start, end}.",
+    )
+    key_moment_seconds = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The exact clip row and the marked moment: {clip, start, end}, or {required}.",
+    )
     start_photo = models.PositiveIntegerField(
         null=True, blank=True, help_text="Library number of the planned starting shop photo."
     )

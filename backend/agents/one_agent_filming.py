@@ -14,6 +14,7 @@ from jobs import (
     colours,
     cut_and_send,
     face_swap,
+    key_moment,
     library,
     library_items,
     notices,
@@ -62,7 +63,7 @@ from .scene_agent.film import (
     render_try,
     submit_try,
 )
-from .scene_agent.keep_clip import KeepClip, _keep, _tries, restore_earlier
+from .scene_agent.keep_clip import CleanSeconds, KeepClip, _keep, _tries, restore_earlier
 from .scene_agent.reference import pieces_for, refuse_page_video
 from .scene_prompts import (
     PULL_BACK,
@@ -226,7 +227,9 @@ class FilmScene(AdTool):
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise ClipTriesUsed()
-                if one_agent_note.shows_product_only(scene) and not restoring_archived_plan():
+                if one_agent_note.shows_product_only(scene) and not (
+                    restoring_archived_plan() or key_moment.replaying_archived_clip()
+                ):
                     permission = (
                         product_shot_request.checked(
                             call,
@@ -729,6 +732,7 @@ class ReuseSceneClip(AdTool):
                         f"Clip {source.pk} was filmed for a different line. "
                         f"Choose a clip that says scene {scene.number}'s line."
                     )
+                work.require_key_moment_mark_for_replacement(scene, source)
                 reused = reusable_media.use_clip(call, scene, source)
                 if not work.says_the_line_as_it_stands(scene, reused):
                     raise Refused(work.stale_clip_reason(scene, reused))
@@ -757,6 +761,12 @@ class KeepSceneClip(AdTool, KeepClip):
     scene: int
     try_number: int = Field(
         alias="try", ge=0, description="Try from this run, or 0 for the earlier owner-asked clip."
+    )
+    key_moment_seconds: CleanSeconds | None = Field(
+        default=None,
+        description="For the key-moment scene, give the start and end in the clip where its "
+        "purpose is visible. At least 0.5 seconds, inside any clean seconds. "
+        "Null for other scenes.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -789,16 +799,22 @@ class KeepSceneClip(AdTool, KeepClip):
             note = self._clean_note(clip, words)
             if words and self.clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
+            marked = self._key_moment_mark(scene, clip)
             _keep(
                 run.agent_fix,
                 run,
                 clip,
                 snapshot=snapshot,
                 still_wrong=words,
+                clean_seconds=self.clean_seconds,
                 reason="Kept the earlier clip" if self.try_number == 0 else "",
             )
             kept = run.agent_fix.kept
             assert kept is not None
+            if marked is not None:
+                start, end = marked
+                scene.key_moment_seconds = {"clip": kept.pk, "start": start, "end": end}
+                scene.save(update_fields=["key_moment_seconds"])
             messages.add(
                 call.session,
                 role=Message.Role.AGENT,
@@ -818,6 +834,25 @@ class KeepSceneClip(AdTool, KeepClip):
             return scene_agent.checkpoint_ending(
                 call, run, f"Kept {label} for scene {scene.number}.\n{note}"
             )
+
+    def _key_moment_mark(self, scene: Scene, clip: ProducedItem) -> tuple[float, float] | None:
+        if scene.pk != scene.job.key_moment_id:
+            if self.key_moment_seconds is not None:
+                raise Refused("Give key_moment_seconds only for the key moment scene.")
+            return None
+        if key_moment.replaying_archived_clip():
+            return None
+        if self.key_moment_seconds is None:
+            raise Refused("Give key_moment_seconds for this scene's key moment before keeping it.")
+        try:
+            return key_moment.checked_mark(
+                self.key_moment_seconds,
+                clip.seconds,
+                clean_seconds=self.clean_seconds
+                or work.clip_time_range(scene.clean_seconds, clip.pk),
+            )
+        except key_moment.InvalidMark as invalid:
+            raise Refused(str(invalid)) from invalid
 
 
 class GiveUpScene(AdTool):

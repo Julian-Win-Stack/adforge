@@ -252,6 +252,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
                     "try": take,
                     "still_wrong": "",
                     "clean_seconds": None,
+                    "key_moment_seconds": [0.8, 1.4] if n == 2 else None,
                 },
             )
             for n, take in [(1, 2), (2, 1)]

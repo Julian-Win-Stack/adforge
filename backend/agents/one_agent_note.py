@@ -145,8 +145,14 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
     if (clip := reusable_media.kept_clip(scene)) is not None:
         number = _kept_try(scene, clip)
         selected = f"Kept try {number}." if number is not None else "Clip kept."
+        marked = (
+            work.clip_time_range(scene.key_moment_seconds, clip.pk)
+            if scene.pk == scene.job.key_moment_id
+            else None
+        )
         return [
             selected,
+            *([f"Key moment at clip seconds {marked[0]:g} to {marked[1]:g}."] if marked else []),
             f"Check: {_clip_finding(clip)}.",
             f"Clip {clip.pk}.",
             *([f"Picture {picture.pk}."] if picture is not None else []),

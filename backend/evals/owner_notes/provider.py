@@ -36,6 +36,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
+from jobs.key_moment import replay_archived_clip
 from jobs.plan_form import EARLIER_PRESENTER, restore_archived_plan
 
 from .saved_ads import SavedAd, as_plan_scene
@@ -108,7 +109,7 @@ class OwnerNotesProvider:
     @contextmanager
     def replay_first_version(self) -> Iterator[None]:
         """Use the saved plan and media while rebuilding the ad the owner saw."""
-        with gateway.use_model(self), restore_archived_plan():
+        with gateway.use_model(self), restore_archived_plan(), replay_archived_clip():
             yield
 
     # Text.

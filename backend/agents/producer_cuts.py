@@ -6,21 +6,31 @@ from decimal import Decimal
 from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
-from jobs import ad_words, assembly, work
+from jobs import ad_words, assembly, key_moment, work
 from jobs.models import Job, ProducedItem, Scene
 
 from .loop import Refused
 from .models import ToolCall
-from .producer_common import AdTool, _a_planned_job, _listed
+from .producer_common import AdTool, _a_planned_job
 from .producer_versions import assembly_inputs
+from .scene_agent.keep_clip import CleanSeconds
 
 
 class WindowChoice(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     scene: StrictInt = Field(description="The scene whose saved clip this range plays from.")
-    start: StrictFloat = Field(description="Where the window starts inside the clip, in seconds.")
-    length: StrictFloat = Field(description="How many seconds of the clip the window should play.")
+    start: StrictFloat | None = Field(
+        default=None, description="Where the window starts inside the clip, in seconds."
+    )
+    length: StrictFloat | None = Field(
+        default=None, description="How many seconds of the clip the window should play."
+    )
+    key_moment_seconds: CleanSeconds | None = Field(
+        default=None,
+        description="Start and end of the key moment on its kept clip. To mark it without "
+        "changing the window, leave start and length null.",
+    )
 
 
 class SetCutWindows(AdTool):
@@ -50,17 +60,46 @@ class SetCutWindows(AdTool):
                 raise Refused("\n".join([*_clearing_notes(expired), str(stopped)])) from stopped
             by_number = {part.scene.number: part for part in parts}
             requested: dict[int, dict[str, float | int]] = {}
+            key_window = None
+            marked = []
+            seen = set()
             for choice in self.windows:
-                if choice.scene in requested:
+                if choice.scene in seen:
                     raise Refused(f"give one cut window for scene {choice.scene}.")
+                seen.add(choice.scene)
                 if choice.scene not in by_number:
                     raise Refused(f"this ad has no scene {choice.scene}.")
-                clip = by_number[choice.scene].clip
+                part = by_number[choice.scene]
+                scene, clip = part.scene, part.clip
                 if clip is None:
                     raise Refused(
                         f"scene {choice.scene} has no clip. Its text cut uses the planned length."
                     )
-                requested[choice.scene] = _window_of(choice, clip)
+                if choice.key_moment_seconds is not None:
+                    if scene.pk != job.key_moment_id:
+                        raise Refused("Give key_moment_seconds only for the key moment scene.")
+                    try:
+                        start, end = key_moment.checked_mark(
+                            choice.key_moment_seconds,
+                            clip.seconds,
+                            clean_seconds=work.clip_time_range(scene.clean_seconds, clip.pk),
+                        )
+                    except key_moment.InvalidMark as invalid:
+                        raise Refused(str(invalid)) from invalid
+                    scene.key_moment_seconds = {"clip": clip.pk, "start": start, "end": end}
+                    marked.append(scene)
+                    if choice.start is None and choice.length is None:
+                        continue
+                window = _window_of(choice, clip)
+                if scene.pk == job.key_moment_id:
+                    key_window = window
+                    if (moment := work.clip_time_range(scene.key_moment_seconds, clip.pk)) and (
+                        problem := key_moment.window_problem(
+                            scene.number, moment, (window["start"], window["end"])
+                        )
+                    ):
+                        raise Refused(problem)
+                requested[choice.scene] = window
 
             changed = []
             for number, part in by_number.items():
@@ -71,15 +110,23 @@ class SetCutWindows(AdTool):
                 current = work.clip_window(scene, clip.pk)
                 if saved is not None and current is None:
                     expired.add(number)
-                window = requested.get(number, saved if current is not None else None)
-                if window != saved:
-                    scene.cut_window = window
+                final_window = requested.get(number, saved if current is not None else None)
+                if final_window != saved:
+                    scene.cut_window = final_window
                     changed.append(scene)
             try:
                 timeline = work.ad_timeline(parts, music, job=job)
             except assembly.InvalidCutWindow as invalid:
                 raise Refused("\n".join([*_clearing_notes(expired), str(invalid)])) from invalid
+            if key_window is not None and (
+                problem := work.key_moment_cut_problem(job, parts, timeline)
+            ):
+                raise Refused(
+                    f"{problem} The requested window was clip seconds "
+                    f"{key_window['start']:g} to {key_window['end']:g}."
+                )
             Scene.objects.bulk_update(changed, ["cut_window"])
+            Scene.objects.bulk_update(marked, ["key_moment_seconds"])
             reply = _clearing_notes(expired)
             ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
             if music is None:
@@ -99,16 +146,6 @@ class SetCutWindows(AdTool):
             if job.words_page and job.words_page["timings"] != ad_words.timings_of(timeline):
                 reply.append(ad_words.TIMELINE_MOVED)
             reply.extend(timeline.describe())
-            if self.windows and job.key_moment_id is not None:
-                for part, cut in zip(parts, timeline.cuts, strict=True):
-                    clip = part.clip
-                    if part.scene.pk != job.key_moment_id or clip is None or clip.seconds is None:
-                        continue
-                    if reminder := key_moment_trim(
-                        cut.scene, start=cut.clip_start, end=cut.clip_end, length=clip.seconds
-                    ):
-                        reply.append(reminder)
-                    break
             call.result = "\n".join(reply)
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
@@ -122,23 +159,9 @@ def _clearing_notes(numbers: set[int]) -> list[str]:
     ]
 
 
-def key_moment_trim(scene: int, *, start: float, end: float, length: float) -> str:
-    """Advise from the picture actually kept, using seconds on the original clip."""
-    left_out = []
-    if start > 0:
-        left_out.append(f"0 to {start:g}")
-    # The timeline records cut ends to milliseconds, while the source duration is unrounded.
-    if end < round(length, 3):
-        left_out.append(f"{end:g} to {length:g}")
-    if not left_out:
-        return ""
-    return (
-        f"Scene {scene}'s key-moment clip keeps seconds {start:g} to {end:g} and leaves out "
-        f"{_listed(left_out)}. Is the key moment inside the kept part?"
-    )
-
-
 def _window_of(choice: WindowChoice, clip: ProducedItem) -> dict[str, float | int]:
+    if choice.start is None or choice.length is None:
+        raise Refused("Give both start and length to choose a cut window.")
     seconds = clip.seconds
     if seconds is None:
         raise Refused(f"scene {choice.scene}'s clip has no measured length.")

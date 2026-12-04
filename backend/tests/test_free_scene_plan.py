@@ -443,7 +443,10 @@ def test_a_saved_presenter_from_an_earlier_plan_still_films_and_joins_with_capti
     producer.steps.run_next()
     producer.told(
         "Show me the ad.",
-        ("keep_clip", {"scene": 1, "try": 1, "still_wrong": "", "clean_seconds": None}),
+        (
+            "keep_clip",
+            {"scene": 1, "try": 1, "still_wrong": "", "key_moment_seconds": [0.8, 1.4]},
+        ),
         ("create_music", {}),
         ("assemble_ad", {}),
         REVIEW_FIRST_AD,
