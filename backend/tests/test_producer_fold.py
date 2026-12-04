@@ -425,7 +425,8 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
 
     producer.told("Give me ideas for a second ad.", turn(calls=[("show_plan_card", people_card)]))
     second = PlanCard.objects.latest("pk")
-    shown = first_shown if already_delivered else ToolCall.objects.get(pk=second.tool_call_id)
+    shown = first_shown if already_delivered else second.tool_call
+    assert shown is not None
     producer.told("What would the person do?", "They lift the mug.")
     result = _given_result(fake_model, shown)
     assert playbooks.read("people") in result and playbooks.read("talking-scene") in result
