@@ -716,6 +716,7 @@ def _keep_choice(
         selection = {**selection, product_options.OWNER_SELECTED: owner_selected}
     missing = ""
     idea = selection.get("idea")
+    seconds = idea["seconds"] if idea is not None else selection.get(LENGTH_TARGET)
     fields = ["chosen_plan"]
     if (
         option
@@ -725,8 +726,8 @@ def _keep_choice(
     ):
         missing = option
         selection = {**selection, "idea": None, NO_PHOTO: option}
-    elif (seconds := selection.get(LENGTH_TARGET)) is not None or idea:
-        job.target_seconds = seconds if seconds is not None else idea["seconds"]
+    elif seconds is not None:
+        job.target_seconds = seconds
         fields.append("target_seconds")
     if not missing:
         selection = {key: value for key, value in selection.items() if key != NO_PHOTO}
