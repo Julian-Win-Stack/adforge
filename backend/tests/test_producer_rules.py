@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.db.models import F
 from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
@@ -1024,13 +1025,15 @@ def test_making_the_person_again_hands_back_the_person_and_pays_nothing(
 
 @pytest.fixture
 def stopped_mid_tool(session_id: str, product_page_url: str) -> ToolCall:
-    """What a worker that stopped while a tool ran leaves behind: what was said, and the
-    checkpoint written before the tool ran, with no result and no finishing time."""
+    """What a worker that stopped while a tool ran leaves behind: what was said, given to the
+    producer as it was then, and the checkpoint written before the tool ran, with no result
+    and no finishing time."""
     session = Session.objects.get(pk=session_id)
     messages.add(
         session, role=Message.Role.USER, text=f"Make me a 15 second ad for {product_page_url}"
     )
     messages.add(session, role=Message.Role.AGENT, text="I'll read your product page first.")
+    session.messages.update(producer_given_at=F("created_at"))
     return ToolCall.objects.create(
         session=session,
         agent="producer",
