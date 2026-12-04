@@ -3282,6 +3282,10 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   padding: 10px 16px 12px;
 }
 
+.results-panel-video-frame {
+  align-self: center;
+}
+
 .results-panel-video {
   display: block;
   align-self: center;
@@ -3902,6 +3906,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 .scene-clip-player {
   position: relative;
   width: 100%;
+  max-width: none;
   height: 100%;
   container-type: size;
   background: black;
@@ -3919,7 +3924,14 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   object-fit: contain;
 }
 
-.scene-fullscreen {
+/* Every video's own full-screen button, top right over the picture. */
+.fullscreen-frame {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.fullscreen-button {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -3935,11 +3947,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   cursor: pointer;
 }
 
-.scene-fullscreen:hover {
+.fullscreen-button:hover {
   background: rgb(0 0 0 / 85%);
 }
 
-.scene-fullscreen-error {
+.fullscreen-error {
   position: absolute;
   inset: auto 8px 70px;
   padding: 8px;

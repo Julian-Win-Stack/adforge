@@ -5,6 +5,7 @@ import { CloseIcon } from "./icons";
 import type { MarkFixSource } from "./MarkFixPanel";
 import { SceneCardView } from "./ScenePanel";
 import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
+import { FullscreenFrame } from "./FullscreenFrame";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
  * first (none while it is still being made). `cut` says whether the newest video's scene times
@@ -219,20 +220,26 @@ function AdView({
     <div className="results-panel-item">
       {showing ? (
         <>
-          <video
-            ref={video}
-            key={showing.attachment.url}
-            className="results-panel-video"
-            controls
-            playsInline
-            src={showing.attachment.url}
-            autoPlay={!isNewest}
-            aria-label={isNewest ? `${label}'s video` : `${label}'s earlier version`}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
-            onEnded={() => setPlaying(false)}
-            onTimeUpdate={(event) => setNow(event.currentTarget.currentTime)}
-          />
+          <FullscreenFrame
+            video={video}
+            name={`Watch ${label}'s video full screen`}
+            className="results-panel-video-frame"
+          >
+            <video
+              ref={video}
+              key={showing.attachment.url}
+              className="results-panel-video"
+              controls
+              playsInline
+              src={showing.attachment.url}
+              autoPlay={!isNewest}
+              aria-label={isNewest ? `${label}'s video` : `${label}'s earlier version`}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              onEnded={() => setPlaying(false)}
+              onTimeUpdate={(event) => setNow(event.currentTarget.currentTime)}
+            />
+          </FullscreenFrame>
           {!isNewest && (
             <p className="results-panel-earlier-on" role="status">
               <span>Playing an earlier version.</span>

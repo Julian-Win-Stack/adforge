@@ -375,6 +375,17 @@ test("three finished ads make three tabs, each with its own video and versions o
   expect(openScene(1, 1).getByText("“Ad 1's version 1.”")).toBeTruthy();
 });
 
+test("the finished ad in the panel opens full screen from its own button", async () => {
+  await renderThreeAds();
+  const video = panel().getByLabelText<HTMLVideoElement>("Ad 3's video");
+  const request = vi.fn().mockResolvedValue(undefined);
+  video.requestFullscreen = request;
+
+  fireEvent.click(panel().getByRole("button", { name: "Watch Ad 3's video full screen" }));
+
+  expect(request).toHaveBeenCalledOnce();
+});
+
 test("nothing in a chat with finished ads is named the way ad blockers hide", async () => {
   await renderThreeAds();
   expect(panel().getAllByRole("tab")).toHaveLength(3);
