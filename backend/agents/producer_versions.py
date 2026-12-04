@@ -1,6 +1,6 @@
 """Make music, assemble the ad, and restore or report on earlier versions."""
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from django.db import transaction
@@ -243,6 +243,8 @@ def _beat_report(ad: ProducedItem) -> str:
     if planned:
         kept = "keeps its cut length" if len(planned) == 1 else "keep their cut lengths"
         result.append(f"{_scenes(planned).capitalize()} {kept} without a reachable beat.")
+    if ending := work.music_ending_line(ad.music_ending):
+        result.append(ending)
     return "".join(f" {sentence}" for sentence in result)
 
 
@@ -560,6 +562,11 @@ def assemble_the_ad(
         ) from failed
 
 
+def _same_ending(record: dict[str, Any] | None) -> dict[str, Any]:
+    """Filter finished ads to the ones whose music ended the same way."""
+    return {"music_ending__isnull": True} if record is None else {"music_ending": record}
+
+
 def _assemble_current(
     session: Session,
     job: Job,
@@ -590,6 +597,7 @@ def _assemble_current(
                 made_from=music,
                 audio_mastering_attempted=True,
                 music_beat_cuts=list(timeline.beat_cuts),
+                **_same_ending(timeline.ending_record()),
             ).order_by("-version"):
                 if (
                     ad.music_mix == mix_record
@@ -608,6 +616,7 @@ def _assemble_current(
                             end_card=ad.end_card,
                             music_mix=ad.music_mix,
                             music_beat_cuts=ad.music_beat_cuts,
+                            music_ending=ad.music_ending,
                             audio_mastering_attempted=True,
                         )
                     if show_now:

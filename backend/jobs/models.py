@@ -1640,6 +1640,15 @@ class ProducedItem(models.Model):
         help_text="For a finished ad, the music levels used in this version. Blank uses the "
         "starting levels.",
     )
+    music_ending = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="For music, its song's own ending (jobs.music_ending.Ending): when the final "
+        'hit starts and its last sound, in seconds of the track: {"hit", "last_sound"}, or '
+        '{"missing": why} when it has no usable one. For a finished ad, how its music ended: '
+        '{"hit", "seam", "ending_from", "on_beat"} on the ad clock when it ended on the '
+        'song\'s own final hit, or {"faded": why}. Blank when never looked for.',
+    )
     music_beat_cuts = models.JSONField(
         null=True,
         blank=True,

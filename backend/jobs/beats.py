@@ -14,6 +14,7 @@ from scipy.signal import find_peaks  # type: ignore[import-untyped]
 
 from adforge import file_store
 
+from . import music_ending
 from .models import ProducedItem
 from .music_audio import ANALYSIS_SAMPLE_RATE, MusicTiming, read_music
 
@@ -41,10 +42,20 @@ def _decode(music: bytes) -> tuple[bytes, MusicTiming]:
         return read_music(track)
 
 
-def _track_beats(pcm: bytes, timing: MusicTiming) -> list[float] | None:
+def _track_beats(
+    pcm: bytes, timing: MusicTiming, *, through: float | None = None
+) -> list[float] | None:
     if timing.seconds < SHORTEST_TRACK_SECONDS:
         return None
-    samples = np.frombuffer(pcm, dtype="<f4")[round(timing.start * ANALYSIS_SAMPLE_RATE) :]
+    first = round(timing.start * ANALYSIS_SAMPLE_RATE)
+    last = None if through is None else first + round(through * ANALYSIS_SAMPLE_RATE)
+    return track_beats(np.frombuffer(pcm, dtype="<f4")[first:last])
+
+
+def track_beats(samples: np.ndarray) -> list[float] | None:
+    """The beat times in mono `samples` at ANALYSIS_SAMPLE_RATE, from their first sample."""
+    if len(samples) < SHORTEST_TRACK_SECONDS * ANALYSIS_SAMPLE_RATE:
+        return None
     onset = librosa.onset.onset_strength(
         y=samples, sr=ANALYSIS_SAMPLE_RATE, hop_length=HOP, n_fft=512
     )
@@ -136,14 +147,14 @@ class Beats:
 
 
 def music_beats(music: ProducedItem, *, through: float | None = None) -> Beats:
-    """Beat positions on the playback clock, including repeats through `through` if given."""
+    """Beat positions on the playback clock, read only as far as `through`, if given,
+    including repeats of a shorter track through it."""
     track = file_store.read(music.file)
     try:
         pcm, timing = _decode(track)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
-        said = failed.stderr.decode(errors="replace").strip() if failed.stderr else ""
-        return Beats(None, f"ffmpeg couldn't read the music ({said or failed})")
-    times = _track_beats(pcm, timing)
+        return Beats(None, _unreadable(failed))
+    times = _track_beats(pcm, timing, through=through)
     if times is None:
         return Beats(None, "no clear beat was found in the music", timing)
     cycles = math.ceil(through / timing.seconds) if through is not None else 1
@@ -153,3 +164,32 @@ def music_beats(music: ProducedItem, *, through: float | None = None) -> Beats:
         ),
         timing=timing,
     )
+
+
+def _unreadable(failed: subprocess.CalledProcessError | subprocess.TimeoutExpired) -> str:
+    said = failed.stderr.decode(errors="replace").strip() if failed.stderr else ""
+    return f"ffmpeg couldn't read the music ({said or failed})"
+
+
+def music_join(
+    music: ProducedItem, ad: music_ending.Placement
+) -> music_ending.MusicJoin | music_ending.NoEnding | None:
+    """How the ad's music ends on its song's own final hit, or why it can't; None for a
+    track shorter than the ad, which plays as it always has. The song's ending is found once
+    and saved with the music."""
+    try:
+        pcm, timing = _decode(file_store.read(music.file))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
+        return music_ending.NoEnding(_unreadable(failed))
+    if timing.seconds < ad.ad_seconds:
+        return None
+    samples = np.frombuffer(pcm, dtype="<f4")
+    ending = music_ending.ending_of(music.music_ending)
+    if ending is None:
+        ending = music_ending.find_ending(samples, ANALYSIS_SAMPLE_RATE)
+        music.music_ending = ending.record()
+        music.save(update_fields=["music_ending"])
+    if isinstance(ending, music_ending.NoEnding):
+        return ending
+    found = music_ending.beats_near(track_beats, samples, ANALYSIS_SAMPLE_RATE, ending)
+    return music_ending.choose_join(samples, ANALYSIS_SAMPLE_RATE, timing.start, ending, found, ad)

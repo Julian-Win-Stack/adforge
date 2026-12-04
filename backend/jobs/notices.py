@@ -259,7 +259,8 @@ BEATS_NOT_FOUND = _developer("beats_not_found")
 # An earlier track was too short for a music-only ad's full timeline.
 MUSIC_REPEATED_FOR_AD = _developer("music_repeated_for_ad")
 MUSIC_REFUSED = _developer("music_refused")
-MUSIC_TRIM_FAILED = _developer("music_trim_failed")
+# The ad's music faded at its end instead of ending on its song's own final hit (#1180).
+MUSIC_ENDING_NOT_FOUND = _developer("music_ending_not_found")
 ANSWER_BROKE_A_RULE = _developer("answer_broke_a_rule")
 FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.
