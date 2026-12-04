@@ -33,7 +33,7 @@ from .archived_cards import (  # noqa: F401
     made_card_ad,
     saved_run,
 )
-from .conftest import results_of
+from .conftest import results_of, shop_owner
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 
@@ -227,7 +227,7 @@ def _without_ids(found: Any) -> Any:
 
 
 def test_copied_clip_ranges_name_the_copy_and_an_unmarked_moment_stays_pending() -> None:
-    original = Session.objects.create()
+    original = Session.objects.create(owner=shop_owner())
     job = Job.start(original)
     marked = job.scenes.create(number=1, status=Scene.Status.FINISHED)
     job.scenes.create(number=2, key_moment_seconds={"required": True})

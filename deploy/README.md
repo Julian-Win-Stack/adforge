@@ -7,7 +7,8 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
   certificate by itself, asks for the password (the lock), passes `/api` to Django, and
   serves `/media` and the built page.
 - The API is also open on the machine itself at `http://127.0.0.1:8000`, without the lock,
-  for scripts run there.
+  for scripts run there. Every call still needs an account (see Accounts): scripts send the
+  machine key.
 - Media, the database and Redis live in Docker volumes on the machine's disk.
 
 ## Files
@@ -31,6 +32,7 @@ SITE_ADDRESS=<the machine's name>.<region>.cloudapp.azure.com
 DJANGO_SECRET_KEY=<long random>
 DJANGO_DEBUG=0
 DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS>,localhost,127.0.0.1,backend
+ADFORGE_MACHINE_KEY=<long random>   scripts on the machine send it (python3 -c "import secrets; print(secrets.token_urlsafe(48))")
 # WORKER_CONCURRENCY=48          how many tasks the one worker runs at once
 # WORKER_MAX_MEMORY_KB=1500000   a worker process past this is replaced after its task
 ```
@@ -45,6 +47,26 @@ basic_auth {
 ```
 
 An empty file means no password (only if the firewall locks the machine instead).
+
+## Accounts
+
+Every `/api` call needs an account, and `/media` is served only to someone signed in (Caddy
+asks `GET /api/auth/check/` first). There is no sign-up: staff make an invite link for an
+email (the app's **Invite someone**, or `manage.py invite`), the person opens it within 14
+days and chooses a password. A new link for the same email sets a new password. A shop owner
+sees only their own chats and folders; staff see every chat, and chats from before accounts
+are staff's alone. Scripts on the machine send `Authorization: Bearer $ADFORGE_MACHINE_KEY`
+and act as the staff account `machine`; with the key unset, no script gets in.
+
+### Turning it on
+
+1. Set `ADFORGE_MACHINE_KEY` in `deploy/.env` (long random) before deploying.
+2. Deploy, then make the first staff account:
+   `docker compose -f deploy/compose.yml exec backend python manage.py invite <owner email> --staff`.
+   It prints the link (the site from `DJANGO_ALLOWED_HOSTS`' first entry, or `--site`).
+3. Once the owner has signed in, empty `deploy/gate.caddy` and reload Caddy
+   (`docker compose -f deploy/compose.yml exec web caddy reload --config /etc/caddy/Caddyfile`),
+   so the shared password is gone and accounts are the only lock.
 
 ## Running it
 

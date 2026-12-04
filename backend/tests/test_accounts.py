@@ -1,0 +1,290 @@
+"""Accounts by invite (spec #1211): signing in, invites, each shop owner seeing only their
+own chats, staff seeing all, the machine key, and the media check."""
+
+from collections.abc import Iterator
+from datetime import timedelta
+from io import StringIO
+
+import pytest
+from django.contrib.auth.models import User
+from django.core.cache import cache
+from django.core.management import call_command
+from django.utils import timezone
+from pytest_django import Settings
+from rest_framework.test import APIClient
+
+from accounts.models import Invite
+from chat.models import Session
+
+from .conftest import signed_in_client
+
+pytestmark = pytest.mark.django_db
+
+PASSWORD = "a long enough password"
+
+
+@pytest.fixture(autouse=True)
+def no_earlier_tries() -> Iterator[None]:
+    # The sign-in limit counts tries in the cache, which outlives a test.
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def account(email: str, *, staff: bool = False) -> User:
+    return User.objects.create_user(username=email, email=email, password=PASSWORD, is_staff=staff)
+
+
+def new_chat(client: APIClient) -> str:
+    made = client.post("/api/sessions/", {}, format="json")
+    assert made.status_code == 201, made.json()
+    chat: str = made.json()["id"]
+    return chat
+
+
+def token_of(link: str) -> str:
+    return link.rsplit("/invite/", 1)[1]
+
+
+def test_an_invite_link_makes_an_account_once_and_signs_the_person_in() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    made = staff.post("/api/auth/invites/", {"email": "Aryi@Shop.test"}, format="json")
+    assert made.status_code == 201
+    link = made.json()["link"]
+    assert link.startswith("http://testserver/invite/")
+    token = token_of(link)
+    assert len(token) >= 32
+
+    newcomer = APIClient()
+    assert newcomer.get(f"/api/auth/invites/{token}/").json() == {"email": "aryi@shop.test"}
+    chosen = newcomer.post(f"/api/auth/invites/{token}/", {"password": PASSWORD}, format="json")
+    assert chosen.status_code == 200
+    assert chosen.json() == {"email": "aryi@shop.test", "is_staff": False}
+    assert newcomer.get("/api/auth/me/").json() == {"email": "aryi@shop.test", "is_staff": False}
+    assert newcomer.get("/api/sessions/").status_code == 200
+
+    # Used once: the link is gone.
+    assert APIClient().get(f"/api/auth/invites/{token}/").status_code == 404
+    again = APIClient().post(f"/api/auth/invites/{token}/", {"password": "another one 123"})
+    assert again.status_code == 404
+
+    # The password chosen signs in from anywhere.
+    signing_in = APIClient().post(
+        "/api/auth/sign-in/", {"email": "ARYI@shop.test", "password": PASSWORD}, format="json"
+    )
+    assert signing_in.json() == {"email": "aryi@shop.test", "is_staff": False}
+
+
+def test_a_new_invite_for_an_account_sets_a_new_password() -> None:
+    account("aryi@shop.test")
+    invite = Invite.objects.create(email="aryi@shop.test")
+    chosen = APIClient().post(
+        f"/api/auth/invites/{invite.token}/", {"password": "a brand new password"}
+    )
+    assert chosen.status_code == 200
+    assert User.objects.get(username="aryi@shop.test").check_password("a brand new password")
+
+
+def test_an_expired_invite_is_refused() -> None:
+    invite = Invite.objects.create(
+        email="late@shop.test", made_at=timezone.now() - timedelta(days=15)
+    )
+    assert APIClient().get(f"/api/auth/invites/{invite.token}/").status_code == 404
+    refused = APIClient().post(f"/api/auth/invites/{invite.token}/", {"password": PASSWORD})
+    assert refused.status_code == 404
+    assert not User.objects.filter(username="late@shop.test").exists()
+
+
+def test_a_short_password_is_refused_and_the_invite_kept() -> None:
+    invite = Invite.objects.create(email="new@shop.test")
+    refused = APIClient().post(f"/api/auth/invites/{invite.token}/", {"password": "short"})
+    assert refused.status_code == 400
+    assert "password" in refused.json()
+    assert APIClient().get(f"/api/auth/invites/{invite.token}/").status_code == 200
+
+
+def test_only_staff_make_invites() -> None:
+    owner = signed_in_client(account("owner@shop.test"))
+    assert owner.post("/api/auth/invites/", {"email": "x@shop.test"}).status_code == 403
+
+
+def test_each_shop_owner_sees_and_changes_only_their_own_chats_and_folders() -> None:
+    first = signed_in_client(account("first@shop.test"))
+    second = signed_in_client(account("second@shop.test"))
+    mine = new_chat(first)
+    theirs = new_chat(second)
+    assert first.post("/api/folders/", {"name": "Tees"}, format="json").status_code == 201
+    # The same folder name works for each owner, but not twice for one.
+    assert second.post("/api/folders/", {"name": "tees"}, format="json").status_code == 201
+    assert first.post("/api/folders/", {"name": "TEES"}, format="json").status_code == 400
+
+    assert [chat["id"] for chat in first.get("/api/sessions/").json()] == [mine]
+    assert [folder["name"] for folder in first.get("/api/folders/").json()] == ["Tees"]
+    their_folder = second.get("/api/folders/").json()[0]["id"]
+
+    base = f"/api/sessions/{theirs}"
+    assert first.get(f"{base}/").status_code == 404
+    assert first.get(f"{base}/messages/").status_code == 404
+    assert first.post(f"{base}/messages/", {"text": "hello"}, format="json").status_code == 404
+    assert first.post(f"{base}/pause/").status_code == 404
+    assert first.post(f"{base}/copy/").status_code == 404
+    assert first.get(f"{base}/scenes/").status_code == 404
+    assert first.get(f"{base}/warnings/").status_code == 404
+    assert first.patch(f"{base}/", {"name": "Mine now"}, format="json").status_code == 404
+    assert first.delete(f"{base}/").status_code == 404
+    assert first.patch(f"/api/folders/{their_folder}/", {"name": "x"}).status_code == 404
+    assert first.delete(f"/api/folders/{their_folder}/").status_code == 404
+    # Nor can one's own chat be filed in someone else's folder.
+    filed = first.patch(f"/api/sessions/{mine}/", {"folder": their_folder}, format="json")
+    assert filed.status_code == 400
+
+    assert Session.objects.get(pk=theirs).deleted_at is None
+    assert second.get(f"{base}/").status_code == 200
+
+
+def test_staff_see_every_chat_with_whose_it_is_and_can_read_it() -> None:
+    owner = signed_in_client(account("owner@shop.test"))
+    staff_account = account("julian@adforge.test", staff=True)
+    staff = signed_in_client(staff_account)
+    theirs = new_chat(owner)
+    own = new_chat(staff)
+    old = Session.objects.create(name="Before accounts")
+
+    listed = {chat["id"]: chat["owner_email"] for chat in staff.get("/api/sessions/").json()}
+    assert listed == {theirs: "owner@shop.test", own: None, str(old.pk): None}
+    assert staff.get(f"/api/sessions/{theirs}/").status_code == 200
+    # Chats from before accounts are staff's alone.
+    assert [chat["id"] for chat in owner.get("/api/sessions/").json()] == [theirs]
+    assert owner.get(f"/api/sessions/{old.pk}/").status_code == 404
+
+
+def test_a_copy_belongs_to_whoever_made_it() -> None:
+    owner = signed_in_client(account("owner@shop.test"))
+    staff_account = account("julian@adforge.test", staff=True)
+    theirs = new_chat(owner)
+    copied = signed_in_client(staff_account).post(f"/api/sessions/{theirs}/copy/")
+    assert copied.status_code == 201
+    assert Session.objects.get(pk=copied.json()["id"]).owner == staff_account
+    assert len(owner.get("/api/sessions/").json()) == 1
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/api/sessions/"),
+        ("post", "/api/sessions/"),
+        ("get", "/api/folders/"),
+        ("get", "/api/sessions/00000000-0000-0000-0000-000000000000/"),
+        ("get", "/api/sessions/00000000-0000-0000-0000-000000000000/messages/"),
+        ("get", "/api/jobs/00000000-0000-0000-0000-000000000000/"),
+        ("post", "/api/auth/sign-out/"),
+        ("post", "/api/auth/invites/"),
+        ("get", "/api/auth/me/"),
+        ("get", "/api/auth/check/"),
+    ],
+)
+def test_without_signing_in_the_api_answers_401(method: str, path: str) -> None:
+    answer = getattr(APIClient(), method)(path)
+    assert answer.status_code == 401
+
+
+def test_the_media_check_lets_a_signed_in_person_through() -> None:
+    account("owner@shop.test")
+    browser = APIClient()
+    assert browser.get("/api/auth/check/").status_code == 401
+    signed = browser.post(
+        "/api/auth/sign-in/", {"email": "owner@shop.test", "password": PASSWORD}, format="json"
+    )
+    assert signed.status_code == 200
+    assert browser.get("/api/auth/check/").status_code == 204
+    assert browser.post("/api/auth/sign-out/").status_code == 204
+    assert browser.get("/api/auth/check/").status_code == 401
+
+
+def test_a_wrong_password_and_an_unknown_email_get_the_same_answer_and_tries_are_limited() -> None:
+    account("owner@shop.test")
+    wrong = APIClient().post(
+        "/api/auth/sign-in/", {"email": "owner@shop.test", "password": "nope"}, format="json"
+    )
+    unknown = APIClient().post(
+        "/api/auth/sign-in/", {"email": "who@shop.test", "password": "nope"}, format="json"
+    )
+    assert wrong.status_code == unknown.status_code == 400
+    assert wrong.json() == unknown.json() == {"detail": "That email and password don't match."}
+    for _ in range(8):
+        APIClient().post("/api/auth/sign-in/", {"email": "a@b.test", "password": "x"})
+    eleventh = APIClient().post(
+        "/api/auth/sign-in/", {"email": "owner@shop.test", "password": PASSWORD}
+    )
+    assert eleventh.status_code == 429
+
+
+def test_the_machine_key_acts_as_staff_and_a_wrong_or_unset_key_is_refused(
+    settings: Settings,
+) -> None:
+    owner = signed_in_client(account("owner@shop.test"))
+    theirs = new_chat(owner)
+    settings.ADFORGE_MACHINE_KEY = "the-right-key"
+    script = APIClient(HTTP_AUTHORIZATION="Bearer the-right-key")
+    assert script.get("/api/auth/me/").json() == {"email": "", "is_staff": True}
+    assert [chat["id"] for chat in script.get("/api/sessions/").json()] == [theirs]
+    assert script.get("/api/auth/check/").status_code == 204
+    assert User.objects.get(username="machine").has_usable_password() is False
+
+    wrong = APIClient(HTTP_AUTHORIZATION="Bearer not-it")
+    assert wrong.get("/api/sessions/").status_code == 401
+    settings.ADFORGE_MACHINE_KEY = ""
+    assert script.get("/api/sessions/").status_code == 401
+
+
+def test_behind_the_https_proxy_a_post_needs_the_csrf_header(settings: Settings) -> None:
+    settings.DEBUG = False
+    settings.ALLOWED_HOSTS = ["adforge.example"]
+    settings.CSRF_TRUSTED_ORIGINS = ["https://adforge.example"]
+    settings.SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    account("owner@shop.test")
+    browser = APIClient(
+        enforce_csrf_checks=True,
+        HTTP_HOST="adforge.example",
+        HTTP_X_FORWARDED_PROTO="https",
+        HTTP_ORIGIN="https://adforge.example",
+    )
+    assert browser.get("/api/auth/me/").status_code == 401
+    # Signing in is CSRF-checked too.
+    refused = browser.post(
+        "/api/auth/sign-in/", {"email": "owner@shop.test", "password": PASSWORD}, format="json"
+    )
+    assert refused.status_code == 403
+    signed = browser.post(
+        "/api/auth/sign-in/",
+        {"email": "owner@shop.test", "password": PASSWORD},
+        format="json",
+        HTTP_X_CSRFTOKEN=browser.cookies["csrftoken"].value,
+    )
+    assert signed.status_code == 200
+    # Signing in turns the token over.
+    token = browser.cookies["csrftoken"].value
+    assert browser.post("/api/sessions/", {}, format="json").status_code == 403
+    made = browser.post("/api/sessions/", {}, format="json", HTTP_X_CSRFTOKEN=token)
+    assert made.status_code == 201
+
+
+def test_the_invite_command_prints_a_link_that_makes_a_staff_account(
+    settings: Settings,
+) -> None:
+    settings.ALLOWED_HOSTS = ["adforge.example", "testserver"]
+    printed = StringIO()
+    call_command("invite", "Julian@AdForge.test", "--staff", stdout=printed)
+    link = printed.getvalue().strip()
+    assert link.startswith("https://adforge.example/invite/")
+    chosen = APIClient().post(f"/api/auth/invites/{token_of(link)}/", {"password": PASSWORD})
+    assert chosen.json() == {"email": "julian@adforge.test", "is_staff": True}
+
+
+def test_an_invite_is_open_for_fourteen_days_and_once() -> None:
+    made = timezone.now()
+    invite = Invite(email="a@b.test", made_at=made)
+    assert invite.is_open(made + timedelta(days=13, hours=23))
+    assert not invite.is_open(made + timedelta(days=14))
+    invite.used_at = made
+    assert not invite.is_open(made + timedelta(minutes=1))

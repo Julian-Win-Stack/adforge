@@ -9,8 +9,12 @@
 		reverse_proxy backend:8000
 	}
 
-	# The photos, pictures and clips the app saves, read straight from the media volume.
+	# The photos, pictures and clips the app saves, read straight from the media volume,
+	# only for someone signed in (or a script holding the machine key).
 	handle /media/* {
+		forward_auth backend:8000 {
+			uri /api/auth/check/
+		}
 		root * /srv
 		file_server
 	}

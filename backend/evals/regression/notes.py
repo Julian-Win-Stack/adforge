@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
+from accounts.auth import staff_client
+
 from . import preflight
 from .budget import PaidCalls, SpendLedger, SpendLimitReached
 from .database import dump_database, isolated_database
@@ -154,7 +156,6 @@ def run_note_case(
     execution: str,
 ) -> CaseResult:
     """Fix one case in the caller's database, already restored from the source run."""
-    from rest_framework.test import APIClient
 
     from chat import session_copy
     from chat.models import Message, Session
@@ -211,7 +212,7 @@ def run_note_case(
             use_call_observer(PaidCalls(ledger, case.id, execution)),
             held_dispatch() as dispatch,
         ):
-            api = APIClient()
+            api = staff_client()
             _send(api, str(copied.pk), case.note)
             sent_at = copied.messages.filter(role=Message.Role.USER).latest("seq").created_at
             _settle(dispatch)

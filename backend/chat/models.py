@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -10,12 +11,29 @@ class Folder(models.Model):
     Removing it keeps its sessions; they go back to having no folder."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    name = models.CharField(max_length=100, help_text="Unique, whatever the letters' case.")
+    name = models.CharField(
+        max_length=100, help_text="Unique for its owner, whatever the letters' case."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="folders",
+        help_text="Whose sidebar it is in. Blank for folders made before accounts.",
+    )
 
     class Meta:
         ordering = ["created_at"]
-        constraints = [models.UniqueConstraint(Lower("name"), name="folder_name_unique_any_case")]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                "owner",
+                name="folder_name_unique_per_owner_any_case",
+                nulls_distinct=False,
+            )
+        ]
 
     def __str__(self) -> str:
         return self.name
@@ -51,6 +69,15 @@ class Session(models.Model):
         on_delete=models.SET_NULL,
         related_name="sessions",
         help_text="Where the user filed it in the sidebar. Blank for none.",
+    )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="sessions",
+        help_text="The account that made it. Blank for sessions made before accounts: only "
+        "staff see those.",
     )
     deleted_at = models.DateTimeField(
         null=True,

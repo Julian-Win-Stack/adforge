@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
+from accounts.auth import staff_client
+
 from . import preflight
 from .budget import PaidCalls, SpendLedger, SpendLimitReached
 from .database import child_environment, dump_database, isolated_database
@@ -554,7 +556,6 @@ def run_scenario(
     one, or the one restored from `replay`'s baseline or from `resume`, this run's own save
     of the scenario, which carries on where it was. The Ideas card is answered with the
     agent's picks, or with idea number `plan` (from 1)."""
-    from rest_framework.test import APIClient
 
     from agents.execution_boundary import use_execution_boundary
     from chat.models import Message, Session
@@ -600,7 +601,7 @@ def run_scenario(
             use_call_observer(PaidCalls(ledger, scenario.key, execution)),
             held_dispatch() as dispatch,
         ):
-            api = APIClient()
+            api = staff_client()
             if resume is not None:
                 carry_on(resume.session_id)
                 result.session_id, result.resumed_from = resume.session_id, resume.label

@@ -18,7 +18,7 @@ from gateway.types import ToolUse
 from jobs.models import Job, ProducedItem, Scene
 from jobs.plan_form import EARLIER_PRESENTER
 
-from .conftest import ScriptedProducer, results_of
+from .conftest import ScriptedProducer, results_of, shop_owner
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
@@ -294,7 +294,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
 
 
 def test_settling_a_stale_checkpoint_cannot_replace_its_saved_tips() -> None:
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     call = session.tool_calls.create(
         agent="producer",
         tool="see_page",
@@ -316,7 +316,7 @@ def test_settling_a_stale_checkpoint_cannot_replace_its_saved_tips() -> None:
 
 
 def test_the_people_tips_apply_to_a_shop_model_outside_the_cast() -> None:
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     job = Job.start(session)
     job.scenes.create(
         number=1,

@@ -6,6 +6,15 @@ A chat app that turns a product page link into a finished short UGC video ad. Th
 
 ### The conversation
 
+**Account**:
+A person's sign-in: their email and a password they chose from an invite. A shop owner's account sees only the sessions and folders it made.
+
+**Staff**:
+An account that sees and can act in every session, and makes invites. Scripts on the machine act as the staff account `machine`.
+
+**Invite**:
+A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.
+
 **Session**:
 One chat thread, named and returned to. Holds the whole conversation and every ad made in it.
 _Avoid_: Chat, thread, conversation, project

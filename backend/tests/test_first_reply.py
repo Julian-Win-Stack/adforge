@@ -43,6 +43,7 @@ from .conftest import (
     photo,
     producer_turns,
     shots_for,
+    signed_in_client,
 )
 from .test_plan_card import CARD, _answer, _the_card
 from .test_producer_restarts import (
@@ -172,7 +173,7 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
 
     def post_link() -> None:
         try:
-            sent = APIClient().post(url, {"text": shampoo_page_url}, format="json")
+            sent = signed_in_client().post(url, {"text": shampoo_page_url}, format="json")
             assert sent.status_code == 201
         finally:
             close_old_connections()
@@ -388,7 +389,7 @@ def test_page_photo_work_finishes_while_the_first_reply_is_held(
 
     def send_link() -> None:
         try:
-            sent = APIClient().post(url, {"text": shampoo_page_url}, format="json")
+            sent = signed_in_client().post(url, {"text": shampoo_page_url}, format="json")
             assert sent.status_code == 201
         finally:
             connection.close()

@@ -19,7 +19,7 @@ from jobs.cut_and_send import ad_colour
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto, Scene
 
-from .conftest import ScriptedProducer, handoffs, photo, plan_for_scenes, recorded
+from .conftest import ScriptedProducer, handoffs, photo, plan_for_scenes, recorded, shop_owner
 from .library_photos import label, page_photo
 from .test_one_agent_film import film
 from .test_page_views_to_the_judge import page_draw, page_views_plan  # noqa: F401
@@ -125,7 +125,7 @@ def test_a_back_only_shown_with_a_person_reaches_all_three_models_as_its_crop(
 def test_each_ads_option_and_colour_can_use_the_shared_ranked_sides(
     fake_model: FakeModel,
 ) -> None:
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     first = Job.start(session)
     first.product.product_options = ["Small", "Large"]
     first.product.save(update_fields=["product_options"])
