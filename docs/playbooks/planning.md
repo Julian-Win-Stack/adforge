@@ -39,8 +39,8 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Imagine the shots from the idea and what sells the product. Write who or what is in each shot, what visibly happens and where. Then check the library for that exact shot.
 - Set a product shot in the place where the product is used and draw it with the shop's photos as product references. A shop photo can start the shot when it shows that place or the original pixels are the point, such as a hallmark, signature or texture.
 - Keep at least one shot where something visibly happens, such as a hand lifting the product or the product opening. A zoom on a photo cannot carry the whole ad. Normally use at most one zoom that lands on a fixed end picture.
-- A shot usually plays for two to five seconds, with two seconds as the minimum. Cut a shorter shot from a five-second source clip and choose which part plays. One longer shot can carry two beats. Follow the owner's requested number of shots, photos or length.
-- For a long ad with several beats, plan three or four shots of three to five seconds. Let one shot carry several beats when it can.
+- A shot plays as long as its action takes at real speed, usually four to eight seconds, with two seconds as the minimum. Cut a shot under five seconds from a five-second source clip and choose which part plays. Follow the owner's requested number of shots, photos or length.
+- Write the story's beats first; each beat is one shot. A story with more to show gets more beats, never slower shots.
 - Plan at least two seconds per shot, including rapid cuts.
 - Start moving in the first second, with the camera already moving or a hand coming in. Skip a held still or a fade from black.
 - End on the call to action or the product, held for at least 1.5 seconds.
