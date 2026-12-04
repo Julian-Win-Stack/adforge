@@ -79,7 +79,7 @@ A shop owner's message whose number is past the session's Producer read mark. Th
 The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply or a message with marked fixes can only be removed.
 
 **Pause**:
-The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; the app can resume from the saved checkpoints. The owner's next message ends the pause.
+The shop owner's button that stops new work until they write again. Queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request; the Producer reads how far it got with its other results. The owner's next message ends the pause.
 _Avoid_: Stop, hold, cancel
 
 ### The agents

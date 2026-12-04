@@ -65,6 +65,35 @@ def taken_by_the_worker(scene: int) -> None:
     SceneStep.objects.filter(pk=step_of(scene).pk).update(taken_at=now, seen_at=now)
 
 
+def paused_while_scene_1_draws(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker takes scene 1's step, and the owner presses Pause while its drawing's paid
+    request is out: the step keeps that picture and finishes (#1186)."""
+    pressed: list[bool] = []
+
+    def pausing_during(name: str) -> None:
+        asked_for = getattr(fake_model, name)
+
+        def during(**asked: Any) -> Any:
+            made = asked_for(**asked)
+            if step_of(1).prompt and not pressed:
+                pressed.append(True)
+                pause(api, session_id)
+            return made
+
+        monkeypatch.setattr(fake_model, name, during)
+
+    pausing_during("draw")
+    pausing_during("edit")
+    steps.run_next()
+    assert pressed
+
+
 def the_worker_carries_on(steps: HeldSteps) -> None:
     """The worker that took each step works on it to the end. Its held task stands for that
     same copy, so the claim marked by taken_by_the_worker is handed back to it first: any
@@ -451,11 +480,9 @@ def test_while_paused_every_tool_that_costs_money_answers_paused_and_a_free_one_
     three_scenes_started: None,
     steps: HeldSteps,
     session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    taken_by_the_worker(1)
     fake_model.respond("produce", turn(says="Paused. Scene 1's picture is finishing."))
-    pause(api, session_id)
-
     # Woken by the running step's result while still paused, having read the note already.
     fake_model.respond(
         "produce",
@@ -467,6 +494,7 @@ def test_while_paused_every_tool_that_costs_money_answers_paused_and_a_free_one_
             ]
         ),
     )
+    paused_while_scene_1_draws(api, session_id, fake_model, steps, monkeypatch)
     the_worker_carries_on(steps)
 
     assert [result.split(".")[0] for result in results_of("create_music")] == ["Refused: paused"]
@@ -599,10 +627,9 @@ def test_while_paused_the_tools_that_spend_nothing_still_run(
     three_scenes_started: None,
     steps: HeldSteps,
     session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    taken_by_the_worker(1)
     fake_model.respond("produce", turn(says="Paused. Scene 1's picture is finishing."))
-    pause(api, session_id)
     free: list[tuple[str, dict[str, Any]]] = [
         ("use_version", {"scene": 1, "version": 1}),
         ("keep_try", {"scene": 1, "try_number": 0}),
@@ -620,6 +647,7 @@ def test_while_paused_the_tools_that_spend_nothing_still_run(
         turn(calls=[(tool, {**arguments, "why": why}) for tool, arguments in free]),
         turn(says="Scene 1's picture is ready."),
     )
+    paused_while_scene_1_draws(api, session_id, fake_model, steps, monkeypatch)
     the_worker_carries_on(steps)
 
     for tool, _ in free:
