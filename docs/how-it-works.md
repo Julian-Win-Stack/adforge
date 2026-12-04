@@ -52,6 +52,8 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    the latest try produced a clip, giving up without an earlier clip requires a different
    starting picture or scene description on try three or four. A failed scene can prompt
    a change to the whole ad. [Filming](../backend/agents/one_agent_filming.py) · [Clip judge](../backend/jobs/clip_judge.py)
+   A flawed clip's clean stretch must be within half a second of the planned length while
+   tries remain, except when the owner asked for a remake and the Producer keeps the earlier take.
 5. **Edit and join.** The last settled scene triggers editing and sound tips when they are
    still due. A plan made entirely of text or already-kept footage can enter editing on save.
    The Producer sets cut windows, makes or reuses the music, saves a words page and joins.
@@ -64,6 +66,11 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    card are outside the count. For older ads without a saved count the join works as before.
    If the join is refused, the Producer sees the number of clips and remaining tries and can
    film replacement shots or report what could not be filmed and offer an alternative.
+   The join keeps cuts inside any saved clean stretch. A requested window and a beat-fitted
+   cut need at least two seconds, or one and a half for the opening scene. Short lines can
+   play for less. Both editing tools explain changes to a requested window or a short scene.
+   When a video is shown, the owner hears once per length if a filmed scene plays more than
+   a second shorter than planned.
    Captions use the script with timings from the words heard in the clip. The first join is
    held for the Producer's look at the whole ad against the saved idea. It can change cuts or
    words, or spend remaining scene tries and join again. The first delivery is one video. The
