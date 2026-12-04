@@ -1,10 +1,12 @@
-"""The shop owner's pause button (spec #247 point 14). Pausing is a flag on the session: code
-cancels every scene step still waiting for the worker (it cost nothing), lets the ones the
-worker took finish the paid request in flight and stop before their next one, keeping what
-they made (`stop_before_paid_work`, #1186), and leaves the producer one system note naming
-each. While the flag holds, every producer tool that spends answers paused (loop.settle, by
-`Tool.runs_while_paused`), so starting nothing is the tools' rule; the shop owner's next
-message clears it (`clear`)."""
+"""The shop owner's pause button (spec #247 point 14, spec #1183). Pausing is a flag on the
+session, and it cuts the producer's turn in flight (agents/cut.py): its reply is never shown
+and its unstarted calls never run. Code cancels every scene step still waiting for the worker
+(it cost nothing), lets the ones the worker took finish the paid request in flight and stop
+before their next one, keeping what they made (`stop_before_paid_work`, #1186), says so in
+the chat itself, and leaves the producer one system note naming each, which it reads on its
+next run. While the flag holds nothing starts the producer, and every producer tool that
+spends answers paused (loop.settle, by `Tool.runs_while_paused`); the shop owner's next
+message or plan card answer clears it (`clear`)."""
 
 import json
 from collections.abc import Callable
@@ -18,37 +20,44 @@ from chat.models import Message, Session
 from gateway.models import ModelCall
 from jobs.models import Job, SceneStep
 
-from . import page_video_watch, step_signals
+from . import cut, page_video_watch, step_signals
 from .models import SystemNote
 from .one_agent_scenes import MAKING_STEPS
 from .producer import PRODUCER, STEP_NAMES
 
-# What the chat shows as the pause takes hold, before the producer's own line.
+# What the chat shows as the pause takes hold. Code's line: the producer writes none.
 PAUSED_NOTICE = "Paused. Nothing new is started until you write."
 
 # How the producer's note of a pause opens.
 PAUSE_NOTE_OPENS = "The shop owner pressed pause."
 
 
-def pause(session: Session, *, wake: bool = True) -> None:
-    """Pause `session`: cancel its producer's scene steps the worker hasn't taken, keep those
-    it has, and tell the producer of both in one system note, then wake it to read it unless
-    not to `wake` it (another session is working: it reads the note when it next works). A
-    session paused already is left as it is.
+def paused_notice(finishing: int) -> str:
+    """The chat's line for a pause, naming how many steps are still finishing."""
+    if not finishing:
+        return PAUSED_NOTICE
+    steps = "1 step is" if finishing == 1 else f"{finishing} steps are"
+    return f"{PAUSED_NOTICE} {steps} still finishing, and what they make is saved."
+
+
+def pause(session: Session) -> None:
+    """Pause `session`: cut the producer's turn in flight, cancel its scene steps the worker
+    hasn't taken, keep those it has, say so in the chat, and tell the producer of both in one
+    system note, which it reads on its next run. The producer isn't woken. A session paused
+    already is left as it is.
 
     Under the session's lock, which a scene tool takes to start a step too, so a step is
     either started before the pause and cancelled by it, or refused. Each step is cancelled
     by one statement that only matches it while no worker has taken it, as the worker takes
     a step by one that only matches it while it runs: whichever comes first wins, and a step
     taken is kept."""
-    from .tasks import wake_producer
-
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
         if locked.paused_at is not None:
             return
         locked.paused_at = timezone.now()
         locked.save(update_fields=["paused_at"])
+        cut.raise_stamp(locked)
         running = SceneStep.objects.filter(
             tool_call__session=session,
             tool_call__agent=PRODUCER.name,
@@ -84,13 +93,14 @@ def pause(session: Session, *, wake: bool = True) -> None:
         for step in cancelled:
             step_signals.say_cancelled(step)
         messages.add(
-            session, role=Message.Role.NOTICE, level=Message.Level.INFO, text=PAUSED_NOTICE
+            session,
+            role=Message.Role.NOTICE,
+            level=Message.Level.INFO,
+            text=paused_notice(len(kept)),
         )
         SystemNote.objects.create(
             session=session, kind=SystemNote.Kind.PAUSED, text=note(cancelled, kept)
         )
-        if wake:
-            wake_producer(str(session.pk))
 
 
 class StoppedByPause(Exception):
@@ -185,9 +195,8 @@ def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
     else:
         parts.append("Still running: none.")
     parts.append(
-        "If the shop owner hasn't written since, tell them in one line that you paused and "
-        "what is still finishing, then wait. After their message, call again the tools still "
-        "needed."
+        "The chat already told the shop owner it paused, so don't say it again. After their "
+        "message, call again the tools still needed."
     )
     return " ".join(parts)
 

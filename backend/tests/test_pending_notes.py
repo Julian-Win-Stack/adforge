@@ -78,6 +78,8 @@ def test_a_note_filed_while_filming_stays_pending_through_pause(
 
     fake_model.respond("check_clip_product", note_before_the_clip_finishes)
     producer.steps.run_held()
+    # The clip finished while paused, silently: the producer reads it with the owner's next word.
+    producer.told("Where are we?", "The clip finished while we were paused.")
 
     filing = AskedChangeFiling.objects.get()
     assert filing.owner_message.text == request

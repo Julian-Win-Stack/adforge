@@ -283,30 +283,13 @@ def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: U
     `read_up_to` it was last given, sent a pasted page code hasn't looked at, or a scene
     step's result would wake it (see _a_result_wakes_it) or the shop owner paused and it
     hasn't been given that, or it is nudged to carry on with the ad it left unfinished (see
-    _nudge). Both
-    happen under the session's lock, which a message sent and a step finished take before
+    _nudge). While the shop owner's pause holds it always stops. Both happen under the
+    session's lock, which a message sent and a step finished take before
     they look for a producer, so each is either found here or starts a new producer itself."""
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=session_id)
-        if session.messages.filter(role=Message.Role.USER, seq__gt=end.read_up_to).exists():
-            return False
-        if page_panel.unlooked_at(session).exists():
-            return False
-        if session.tool_calls.filter(
-            call_id__startswith=AUTOMATIC_PAGE_CALL, finished_at__isnull=True
-        ).exists():
-            return False
-        if _a_result_wakes_it(session):
-            return False
-        # The note of a pause pressed, or a version swapped in from a card, while it worked.
-        if loop.unread_pause_notes(session).exists() or loop.unread_swap_notes(session).exists():
-            return False
-        if session.system_notes.filter(
-            kind__in=[SystemNote.Kind.PLANNER_TIMEOUT, SystemNote.Kind.NOTE_WAITING],
-            read_at__isnull=True,
-        ).exists():
-            return False
-        if not end.withdrawn_wake and _nudge(session):
+        # Paused, it reads nothing more: what came meanwhile waits for the owner's next word.
+        if session.paused_at is None and _more_to_read(session, end):
             return False
         # A copy another took over from leaves the session to it.
         if session.producer_copy != copy:
@@ -314,6 +297,30 @@ def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: U
         # Let go of the session in the same statement, so the next copy sent can take it.
         Session.objects.filter(pk=session_id).update(producer_running=False, **LET_GO)
         return True
+
+
+def _more_to_read(session: Session, end: loop.WorkEnd) -> bool:
+    """Whether something the producer hasn't read yet keeps it working (see
+    _stop_unless_theres_more_to_read)."""
+    if session.messages.filter(role=Message.Role.USER, seq__gt=end.read_up_to).exists():
+        return True
+    if page_panel.unlooked_at(session).exists():
+        return True
+    if session.tool_calls.filter(
+        call_id__startswith=AUTOMATIC_PAGE_CALL, finished_at__isnull=True
+    ).exists():
+        return True
+    if _a_result_wakes_it(session):
+        return True
+    # The note of a pause pressed, or a version swapped in from a card, while it worked.
+    if loop.unread_pause_notes(session).exists() or loop.unread_swap_notes(session).exists():
+        return True
+    if session.system_notes.filter(
+        kind__in=[SystemNote.Kind.PLANNER_TIMEOUT, SystemNote.Kind.NOTE_WAITING],
+        read_at__isnull=True,
+    ).exists():
+        return True
+    return not end.withdrawn_wake and _nudge(session)
 
 
 def _a_result_wakes_it(session: Session) -> bool:
@@ -563,10 +570,19 @@ def wake_producer(session_id: str) -> None:
     twice. A copy working is judged by its own heartbeat: one that went silent has died, and
     is started again. A copy sent but not started yet may wait in a full queue for a while,
     so it is only sent again once PRODUCER_UNSTARTED_AFTER_SECONDS pass, in case it was lost
-    (fix triage DW-bug-1)."""
+    (fix triage DW-bug-1). While the shop owner's pause holds nothing starts it: their own
+    message or plan card answer ends the pause first (spec #1183)."""
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=session_id)
         if session.deleted_at is not None or _filter_stop_waits_for_owner(session):
+            return
+        if session.paused_at is not None:
+            # A copy working or on its way stops by itself on seeing the pause.
+            if session.producer_running and not _a_copy_is_on_its_way(session):
+                session.producer_running = False
+                session.producer_copy = None
+                session.producer_beat_at = None
+                session.save(update_fields=["producer_running", *LET_GO])
             return
         if session.producer_running and _a_copy_is_on_its_way(session):
             return

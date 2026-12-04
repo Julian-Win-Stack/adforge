@@ -22,6 +22,7 @@ from agents.pause import PAUSE_NOTE_OPENS
 from agents.producer import PRODUCER
 from chat.models import Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
+from jobs.models import SceneStep
 
 from .conftest import (
     READABLE,
@@ -101,12 +102,13 @@ def test_a_pause_and_a_message_sent_while_the_producer_decides_come_after_its_ca
     say("Make scene 1's picture")
     deciding = producer_turns() - 1
 
-    # The turn that decided saw neither: on the next one, both come after its call's answer,
-    # the pause first, as it happened, and the message carries the mid-work line.
+    # The turn that decided saw neither, and the pause cut it: its call never ran. On the next
+    # turn both come after the owner's ask, the pause first, as it happened, and the message
+    # carries the mid-work line.
+    assert not SceneStep.objects.exists()
     after = as_read(given_to_the_producer(deciding + 1))
-    assert after[-5:] == [
+    assert after[-4:] == [
         ("user", "Make scene 1's picture"),
-        ("tool", "draw_scene_picture"),
         PAUSED,
         ("line", ""),
         ("user", "Continue with your work."),
@@ -119,9 +121,8 @@ def test_a_pause_and_a_message_sent_while_the_producer_decides_come_after_its_ca
     # The turn after keeps that order, and adds the owner's next message last, with no line:
     # the Producer was idle when it came.
     assert starts_with_the_turn_before(deciding + 2)
-    assert as_read(given_to_the_producer(deciding + 2))[-7:] == [
+    assert as_read(given_to_the_producer(deciding + 2))[-6:] == [
         ("user", "Make scene 1's picture"),
-        ("tool", "draw_scene_picture"),
         PAUSED,
         ("line", ""),
         ("user", "Continue with your work."),
@@ -191,11 +192,13 @@ def test_messages_notes_and_step_results_arriving_mid_turn_never_move_what_came_
         ),
         # A scene's picture finishes while it answers the message.
         meanwhile(steps.run_next, turn(says="Warm light it is.")),
-        # The owner pauses while it reads that picture.
+        # The owner pauses while it reads that picture, which cuts that turn.
         meanwhile(lambda: pause(api, session_id), turn(says="Scene 1's picture is ready.")),
-        turn(says="Paused. Scene 2 is still being drawn."),
     )
     say("Make scenes 1 and 2")
+    # Nothing follows the pause until the owner writes.
+    fake_model.respond("produce", turn(says="Going on. Scene 2 is still being drawn."))
+    say("Go on.")
     last = producer_turns()
 
     assert last - first >= 3

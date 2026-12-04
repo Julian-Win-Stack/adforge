@@ -384,18 +384,23 @@ def test_a_paused_restart_reports_whether_the_correction_committed_before_the_wo
         assert checkpoint.answer == "made" and "12 cm tall" in checkpoint.result
     reply = checkpoint.result
 
-    pause.pause(Session.objects.get(pk=session_id), wake=False)
+    pause.pause(Session.objects.get(pk=session_id))
     the_producer_died(session_id)
-    fake_model.respond("produce", turn(says="I've paused."))
     restart_dead_producers()
+    # Paused, the producer isn't started again: the checkpoint waits for the owner's word.
+    checkpoint.refresh_from_db()
+    assert checkpoint.finished_at is None
+    fake_model.respond("produce", turn(says="Going on."))
+    say("Go on")
 
     checkpoint.refresh_from_db()
     assert checkpoint.finished_at is not None
-    if before_commit:
-        assert checkpoint.answer == "cant" and "Nothing was done." in checkpoint.result
-    else:
-        assert checkpoint.result == reply and checkpoint.answer == "made"
-    assert product_card.card_of(Job.objects.get()).real_size == size
+    # The call had started before the pause, so it finishes as a running call does: run
+    # again if its answer wasn't committed, settled from what was if it was.
+    if not before_commit:
+        assert checkpoint.result == reply
+    assert checkpoint.answer == "made"
+    assert product_card.card_of(Job.objects.get()).real_size == "12 cm tall"
 
 
 def test_the_card_reader_gets_the_checked_pages_screenshot(

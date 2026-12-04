@@ -108,6 +108,9 @@ QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 
 PRODUCER_HEARTBEAT_SECONDS = 30.0
 PRODUCER_DEAD_AFTER_SECONDS = 120.0
+# How often a producer waiting on its model call looks whether the shop owner cut the turn
+# (agents/cut.py). Pause stops the wait within this many seconds.
+CUT_POLL_SECONDS = 0.5
 # How long a producer copy sent but not yet started may wait in the queue before it is taken
 # for lost and sent again. A full queue holds copies for minutes, and a copy sent again
 # meanwhile only quits as it starts.

@@ -655,9 +655,9 @@ export async function putVersionInAd(
   );
 }
 
-/** The pause button: the producer starts nothing new until the owner writes. Steps waiting
- * to start are cancelled and the running ones finish; the chat is told by a notice, and each
- * poll says the pause holds until the owner's next message. */
+/** The pause button: the producer's turn in flight is cut and nothing new starts until the
+ * owner writes. Steps waiting to start are cancelled and the running ones finish; the chat is
+ * told by a notice, and each poll says the pause holds until the owner's next message. */
 export async function pauseSession(sessionId: string): Promise<void> {
   await readJson<{ paused: boolean }>(
     await fetch(`/api/sessions/${sessionId}/pause/`, jsonRequest("POST", {})),

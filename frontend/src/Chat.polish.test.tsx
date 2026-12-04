@@ -1419,7 +1419,7 @@ test("idle with an empty box: a grey up arrow that cannot be pressed", async () 
   expect(boxButton().disabled).toBe(true);
 });
 
-test("working with an empty box: a square that pauses, and the spinner while it goes", async () => {
+test("working with an empty box: a square that pauses, and the paused look at once", async () => {
   const { state, holdRequests } = await boxSession({
     messages: [said("user", "Make an ad for my mug.")],
     stepLine: "Writing the ideas",
@@ -1430,13 +1430,14 @@ test("working with an empty box: a square that pauses, and the spinner while it 
   expect(boxButton().dataset.look).toBe("pause");
   const release = holdRequests();
   await userEvent.click(boxButton());
-  expect(boxButton().disabled).toBe(true);
-  expect(boxButton().querySelector(".spinner")).toBeTruthy();
+  // Paused at once, before the request answers: the box offers Send, and the step line goes.
+  expect(boxButton().getAttribute("aria-label")).toBe("Send");
+  expect(screen.queryByText("Writing the ideas")).toBeNull();
   await userEvent.click(boxButton());
   release();
 
-  await waitFor(() => expect(boxButton().getAttribute("aria-label")).toBe("Send"));
-  expect(state.requests).toEqual(["POST /api/sessions/session-1/pause/"]);
+  await waitFor(() => expect(state.requests).toEqual(["POST /api/sessions/session-1/pause/"]));
+  expect(boxButton().getAttribute("aria-label")).toBe("Send");
 });
 
 test("working: typing turns the square into the return arrow, which sends a dimmed message", async () => {

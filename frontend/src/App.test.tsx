@@ -2329,18 +2329,23 @@ test("the pause button stops the producer until the owner writes, and is offered
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
+  // A scene is still being made as the owner presses Pause.
+  backend.notice("Making scene 1's clip.", "info", { scene: 1, kind: "clip", state: "started" });
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByRole("group", { name: "The agent's turn" })).toBeDefined();
 
   await user.click(await screen.findByRole("button", { name: "Pause" }));
 
+  // Paused at once: no working sign, though the scene is still being made, and nothing to
+  // press again. The chat's paused line is code's; the producer says nothing of its own.
+  expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
   expect(backend.requests).toContain("POST /api/sessions/session-1/pause/");
   await act(() => vi.advanceTimersByTimeAsync(2000));
   await findSaid("Paused. Nothing new is started until you write.");
-  // Paused: nothing to press again, and the producer only says its one line.
+  expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
-  backend.agentSays("Paused. Scene 1's picture is finishing. What should change?");
-  await act(() => vi.advanceTimersByTimeAsync(2000));
-  await findSaid("Paused. Scene 1's picture is finishing. What should change?");
-  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toBeDefined();
 
   // The owner's message ends the pause: the producer works again, and can be paused again.
   await user.type(screen.getByLabelText("Message"), "Only make scene 2");

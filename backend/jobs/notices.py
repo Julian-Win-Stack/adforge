@@ -289,6 +289,9 @@ PRODUCER_NUDGED = _developer("producer_nudged")
 # already covers, so code removed that sentence from its reply (#1181).
 SECOND_GO_REMOVED = _developer("second_go_removed", failure=False)
 PRODUCER_RETRIED = _developer("producer_retried")
+# The shop owner pressed Pause while the producer's turn was out: what it said and asked for
+# was thrown away, kept here for a developer (spec #1183).
+TURN_CUT = _developer("turn_cut", failure=False)
 PRODUCER_GAVE_UP = _developer("producer_gave_up")
 # A second copy of a producer or scene step task, sent while another copy works, quit as it
 # started, so nothing ran or was paid for twice. Expected while the queue is backed up, so

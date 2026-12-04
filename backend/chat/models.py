@@ -105,6 +105,12 @@ class Session(models.Model):
         "every scene tool answers paused and starts nothing; the shop owner's next message "
         "clears it. Blank when not paused.",
     )
+    cut_stamp = models.PositiveIntegerField(
+        default=0,
+        help_text="Goes up each time the shop owner cuts the producer's turn, as Pause does. "
+        "A turn started under a lower stamp is a cut turn: its reply and unstarted calls are "
+        "thrown away (agents/cut.py).",
+    )
 
     class Meta:
         ordering = ["-created_at"]

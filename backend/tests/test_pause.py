@@ -1,8 +1,10 @@
-"""Pausing cancels queued scene work, keeps results from paid work already in flight,
-and parks before new work. The producer hears which scenes were cancelled or kept; until
-the owner writes, every tool that spends answers "paused". Driven through the chat."""
+"""Pausing cuts the producer's turn in flight, cancels queued scene work, keeps results from
+paid work already in flight, and starts nothing until the owner writes. Code says so in the
+chat; the producer hears which scenes were cancelled or kept with the owner's next message.
+Driven through the chat."""
 
 import threading
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -14,11 +16,12 @@ from django.db.models.signals import pre_save
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agents import cut, one_agent_scenes, producer_scenes, tasks
 from agents import pause as pause_module
-from agents import tasks
 from agents.loop import MID_WORK, SYSTEM_NOTE
-from agents.models import ToolCall
+from agents.models import SystemNote, ToolCall
 from agents.pause import PAUSE_NOTE_OPENS, PAUSED_NOTICE
+from agents.producer import PRODUCER
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.models import Job, ProducedItem, SceneStep
@@ -27,16 +30,15 @@ from .conftest import (
     HeldSteps,
     ScriptedProducer,
     chat,
-    checked_plan,
     given_to_the_producer,
     paid_for,
     producer_turns,
+    recorded,
     results_of,
-    scripted_turns,
 )
+from .test_producer_messages import what_the_user_said
 from .test_producer_restarts import WorkerStopped, the_worker_stops
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import free_plan_from
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -154,62 +156,29 @@ def test_pause_cancels_the_queued_steps_keeps_the_running_one_and_starts_nothing
     say: Callable[..., None],
 ) -> None:
     picture_paid_but_not_kept(fake_model)
-    fake_model.respond(
-        "produce",
-        # It tries to start one again: the tool answers paused.
-        turn(calls=[scene_call(2, "Scene 2 still needs its picture.")]),
-        turn(says="Paused. Scene 1's picture is finishing. What should change?"),
-    )
+    turns = producer_turns()
 
     assert pause(api, session_id)["paused"] is True
 
     # The queued two are cancelled, the taken one runs on.
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["running", "cancelled", "cancelled"]
-    # The producer is told which were cancelled, what each was for, and which runs on.
-    told = notes_given(producer_turns() - 1)[-1]
-    cancelled, running = told.split("Still running")
-    assert "scene 2's starting picture" in cancelled
-    assert "Scene 2 shows the mug in use." in cancelled
-    assert "scene 3's starting picture" in cancelled
-    assert "Scene 3 closes on the price." in cancelled
-    assert "scene 1's starting picture" not in cancelled
-    assert "scene 1's starting picture" in running
-    # The note is all it is told of them: no cancelled step comes as a step result of its own.
-    assert [
-        each["text"]
-        for each in given_to_the_producer(producer_turns() - 1)
-        if each["kind"] == "step_finished" and not each["text"].startswith(SYSTEM_NOTE)
-    ] == []
-    # Every scene tool answers paused, and starts nothing.
-    assert (
-        ToolCall.objects.filter(tool="draw_scene_picture")
-        .latest("id")
-        .result.startswith("Refused: paused")
-    )
-    assert SceneStep.objects.count() == 3
+    # Code says so in the chat; the producer isn't woken to say it again.
     assert chat(api, session_id)[-1] == (
-        "agent",
-        "Paused. Scene 1's picture is finishing. What should change?",
+        "notice",
+        f"{PAUSED_NOTICE} 1 step is still finishing, and what they make is saved.",
     )
+    assert producer_turns() == turns
 
-    # The running step finishes and is kept; the cancelled ones are never worked on.
-    fake_model.respond(
-        "produce",
-        turn(calls=[scene_call(3, "Scene 3 still needs its picture.")]),
-        turn(says="Scene 1's picture is ready."),
-    )
+    # The running step finishes and is kept, silently: still no producer turn.
     steps.run_held()
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["finished", "cancelled", "cancelled"]
     assert paid_for().count("draw_scene_picture") == 1
-    assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is True
     assert ProducedItem.objects.filter(kind="starting_picture", scene__number=1).count() == 1
-    assert (
-        ToolCall.objects.filter(tool="draw_scene_picture")
-        .latest("id")
-        .result.startswith("Refused: paused")
-    )
+    assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is True
+    assert producer_turns() == turns
 
-    # The owner's message clears the pause, and the producer calls again what is needed.
+    # The owner's message clears the pause. The producer reads the pause's note, which names
+    # each step and what it was for, with the finished picture, and calls what is needed.
     fake_model.respond(
         "produce",
         turn(calls=[scene_call(2, "The owner wants scene 2 after all.")]),
@@ -217,16 +186,19 @@ def test_pause_cancels_the_queued_steps_keeps_the_running_one_and_starts_nothing
     )
     say("Go on, but only scene 2")
 
+    cancelled, running = notes_given(turns + 1)[-1].split("Still running")
+    assert "scene 2's starting picture" in cancelled
+    assert "Scene 2 shows the mug in use." in cancelled
+    assert "scene 3's starting picture" in cancelled
+    assert "Scene 3 closes on the price." in cancelled
+    assert "scene 1's starting picture" not in cancelled
+    assert "scene 1's starting picture" in running
     assert step_of(2).status == "running"
-    assert (
-        ToolCall.objects.filter(tool="draw_scene_picture")
-        .latest("id")
-        .result.startswith("Started scene 2's starting picture")
-    )
+    assert results_of("draw_scene_picture")[-1].startswith("Started scene 2's starting picture")
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
 
 
-def test_a_pause_pressed_while_the_producer_decides_reaches_it_before_any_of_its_calls_run(
+def test_a_pause_pressed_during_the_model_call_throws_its_reply_and_calls_away(
     api: APIClient,
     fake_model: FakeModel,
     checked: None,
@@ -238,47 +210,39 @@ def test_a_pause_pressed_while_the_producer_decides_reaches_it_before_any_of_its
         "produce",
         meanwhile(
             lambda: pause(api, session_id),
-            turn(calls=[("create_music", {"mood": "calm"}), scene_call(1, "Scene 1 first.")]),
+            turn(
+                says="Starting the music and scene 1 now.",
+                calls=[
+                    ("create_music", {"mood": "calm"}),
+                    scene_call(1, "Scene 1 first."),
+                    ("read_ad", {"scene": None, "why": "To check."}),
+                ],
+            ),
         ),
-        turn(says="Paused. Nothing is running. What should change?"),
     )
 
+    turns = producer_turns()
     say("Make the music and scene 1's picture")
 
-    # Neither ran: the producer read the pause's note first.
-    assert [result.split(".")[0] for result in results_of("create_music")] == ["Refused: paused"]
-    assert [result.split(".")[0] for result in results_of("draw_scene_picture")] == [
-        "Refused: paused"
-    ]
-    held = ToolCall.objects.filter(tool__in=["create_music", "draw_scene_picture"])
-    assert [call.answer for call in held] == ["cant", "cant"]
+    # Nothing of the cut turn is shown or run, not even a free call, and nothing follows.
+    assert producer_turns() == turns + 1
+    assert not ToolCall.objects.filter(
+        tool__in=["create_music", "draw_scene_picture", "read_ad"]
+    ).exists()
+    assert ("agent", "Starting the music and scene 1 now.") not in chat(api, session_id)
+    assert chat(api, session_id)[-1] == ("notice", PAUSED_NOTICE)
     assert "make_music" not in paid_for()
     assert not SceneStep.objects.exists()
-    assert PAUSE_NOTE_OPENS in notes_given(producer_turns())[-1]
-
-
-def test_a_pause_pressed_while_the_producer_decides_holds_even_a_free_call_until_it_reads_it(
-    api: APIClient,
-    fake_model: FakeModel,
-    checked: None,
-    session_id: str,
-    say: Callable[..., None],
-) -> None:
-    fake_model.respond(
-        "produce",
-        meanwhile(
-            lambda: pause(api, session_id),
-            turn(calls=[("read_ad", {"scene": None, "why": "The shop owner asked."})]),
-        ),
-        turn(says="Paused. What should change?"),
+    # A developer can see what was cut.
+    [(_, cut_turn)] = recorded(api, session_id, kind="turn_cut")
+    assert "Starting the music and scene 1 now." in cut_turn
+    assert "create_music, draw_scene_picture, read_ad" in cut_turn
+    # The pause's note tells the producer what didn't run, when it next works.
+    note = SystemNote.objects.get(kind=SystemNote.Kind.PAUSED)
+    assert "Not run because of the pause: create_music; draw_scene_picture for scene 1" in (
+        note.text
     )
-
-    say("What are the scenes?")
-
-    # Refused unrun, as a can't, and ended: never run again later.
-    [held] = ToolCall.objects.filter(tool="read_ad")
-    assert held.result.startswith("Refused: paused")
-    assert (held.answer, held.finished_at is not None) == ("cant", True)
+    assert note.read_at is None
 
 
 def test_a_message_sent_right_after_the_pause_still_holds_the_turns_calls_until_both_are_read(
@@ -300,18 +264,21 @@ def test_a_message_sent_right_after_the_pause_still_holds_the_turns_calls_until_
 
     fake_model.respond(
         "produce",
-        meanwhile(paused_then_written, turn(calls=[scene_call(1, "Scene 1 opens the ad.")])),
+        meanwhile(
+            paused_then_written,
+            turn(says="Drawing scene 1.", calls=[scene_call(1, "Scene 1 opens the ad.")]),
+        ),
         turn(says="Sure. What should scene 1 show?"),
     )
 
     say("Make scene 1's picture")
 
     # The calls were chosen before the agent knew of the pause or the message that ended it,
-    # so none runs: the agent reads both first.
-    assert [result.split(".")[0] for result in results_of("draw_scene_picture")] == [
-        "Refused: paused"
-    ]
+    # so none runs and its reply isn't shown: the agent reads both first.
+    assert results_of("draw_scene_picture") == []
     assert not SceneStep.objects.exists()
+    assert ("agent", "Drawing scene 1.") not in chat(api, session_id)
+    assert chat(api, session_id)[-1] == ("agent", "Sure. What should scene 1 show?")
     # Both are read on its next turn in the order they happened: the pause, then the message
     # with the line saying it came while the agent was working.
     *_, paused_note, line = notes_given(producer_turns())
@@ -340,18 +307,112 @@ def test_after_reading_the_pause_and_a_go_on_message_the_agent_calls_again_and_i
         meanwhile(paused_then_written, turn(calls=[scene_call(1, "Scene 1 opens the ad.")])),
         turn(calls=[scene_call(1, "Scene 1 opens the ad.")]),
         turn(says="Making scene 1's picture."),
-        turn(says="Going on."),
     )
 
     say("Make scene 1's picture")
 
-    first, second = results_of("draw_scene_picture")
-    assert first.startswith("Refused: paused")
-    assert second.startswith("Started scene 1's starting picture")
+    [started] = results_of("draw_scene_picture")
+    assert started.startswith("Started scene 1's starting picture")
     assert step_of(1).status == "running"
 
 
-def test_a_pause_pressed_during_the_producers_last_turn_is_read_on_one_more(
+def test_a_pause_pressed_while_a_turns_calls_run_lets_the_running_one_finish_and_runs_no_more(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read_ad = next(tool for tool in PRODUCER.tools if tool.name == "read_ad")
+    reading = read_ad.run
+
+    def pressed_while_reading(self: Any, call: ToolCall) -> Any:
+        pause(api, session_id)
+        return reading(self, call)
+
+    monkeypatch.setattr(read_ad, "run", pressed_while_reading)
+    why = "Scene 1 opens the ad."
+    fake_model.respond(
+        "produce",
+        turn(
+            says="Reading the ad, then drawing.",
+            calls=[
+                ("read_ad", {"scene": None, "why": why}),
+                scene_call(1, why),
+                ("create_music", {"mood": "calm", "why": why}),
+            ],
+        ),
+    )
+
+    turns = producer_turns()
+    say("Read the ad and make scene 1")
+
+    # The reply was saved before the pause, so it stays; the running call finished; the
+    # rest are answered as not run and start nothing; and no turn follows.
+    assert ("agent", "Reading the ad, then drawing.") in chat(api, session_id)
+    assert not results_of("read_ad")[0].startswith(("Refused", "Not run"))
+    assert results_of("draw_scene_picture") == [cut.NOT_RUN]
+    assert results_of("create_music") == [cut.NOT_RUN]
+    assert not SceneStep.objects.exists()
+    assert "make_music" not in paid_for()
+    assert producer_turns() == turns + 1
+    note = SystemNote.objects.get(kind=SystemNote.Kind.PAUSED)
+    assert "Not run because of the pause: draw_scene_picture for scene 1; create_music" in (
+        note.text
+    )
+
+
+def test_a_pause_stops_the_wait_on_a_model_call_that_never_returns(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    session_id: str,
+) -> None:
+    asked = threading.Event()
+    released = threading.Event()
+
+    def never_answers() -> Any:
+        asked.set()
+        released.wait(30)
+        return turn(says="Too late.")
+
+    fake_model.respond("produce", never_answers)
+
+    def sending() -> None:
+        try:
+            sent = api.post(
+                f"/api/sessions/{session_id}/messages/", {"text": "Make my ad"}, format="json"
+            )
+            assert sent.status_code == 201, sent.json()
+        finally:
+            connection.close()
+
+    turns = producer_turns()
+    owner = threading.Thread(target=sending)
+    owner.start()
+    try:
+        assert asked.wait(30)
+        pressed = time.monotonic()
+        pause(api, session_id)
+        owner.join(timeout=10)
+        # The producer stopped waiting within the bound, though the model never answered.
+        assert not owner.is_alive()
+        assert time.monotonic() - pressed < settings.CUT_POLL_SECONDS + 2
+        assert Session.objects.get(pk=session_id).producer_running is False
+    finally:
+        released.set()
+        owner.join(timeout=30)
+    # The late answer is thrown away.
+    deadline = time.monotonic() + 10
+    while producer_turns() == turns and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert ("agent", "Too late.") not in chat(api, session_id)
+    assert recorded(api, session_id, kind="turn_cut")
+
+
+def test_a_pause_pressed_during_the_producers_last_turn_throws_its_reply_away(
     api: APIClient,
     fake_model: FakeModel,
     checked: None,
@@ -361,13 +422,52 @@ def test_a_pause_pressed_during_the_producers_last_turn_is_read_on_one_more(
     fake_model.respond(
         "produce",
         meanwhile(lambda: pause(api, session_id), turn(says="Nothing is left to make.")),
-        turn(says="Paused. Nothing is running."),
     )
 
+    turns = producer_turns()
+    read_before = Session.objects.get(pk=session_id).producer_read_up_to
     say("Anything left?")
 
     assert fake_model.left("produce") == 0
-    assert PAUSE_NOTE_OPENS in notes_given(producer_turns())[-1]
+    assert producer_turns() == turns + 1
+    assert ("agent", "Nothing is left to make.") not in chat(api, session_id)
+    # The owner's message is waiting again: the turn that read it was thrown away.
+    assert Session.objects.get(pk=session_id).producer_read_up_to == read_before
+
+
+def test_a_waiting_message_stays_waiting_through_the_pause_and_is_read_in_order_after(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    url = f"/api/sessions/{session_id}/messages/"
+
+    waiting: list[int] = []
+
+    def written_then_paused() -> None:
+        sent = api.post(url, {"text": "Make it warmer."}, format="json")
+        assert sent.status_code == 201, sent.json()
+        waiting.append(sent.json()["message"]["seq"])
+        pause(api, session_id)
+
+    fake_model.respond("produce", meanwhile(written_then_paused, turn(says="On it.")))
+    turns = producer_turns()
+    say("Make my ad")
+
+    # The waiting message wasn't delivered by the pause: it can still be changed.
+    assert producer_turns() == turns + 1
+    edited = api.patch(
+        f"{url}{waiting[0]}/", {"text": "Make it warmer and shorter."}, format="json"
+    )
+    assert edited.status_code == 200, edited.json()
+
+    fake_model.respond("produce", turn(says="Warmer and shorter, then."))
+    say("And keep the music")
+
+    said = [str(text) for text in what_the_user_said(given_to_the_producer(producer_turns()))]
+    assert said[-3:] == ["Make my ad", "Make it warmer and shorter.", "And keep the music"]
 
 
 def test_a_step_the_chat_doesnt_follow_is_cancelled_with_no_notice(
@@ -401,7 +501,6 @@ def test_a_step_the_chat_doesnt_follow_is_cancelled_with_no_notice(
         kind=SceneStep.Kind.LINE_AUDIO,
         **SceneStep.snapshot(scene),
     )
-    fake_model.respond("produce", turn(says="Paused."))
 
     pause(api, session_id)
 
@@ -410,7 +509,7 @@ def test_a_step_the_chat_doesnt_follow_is_cancelled_with_no_notice(
     assert not [text for _, text in chat(api, session_id) if "cancelled by the pause" in text]
 
 
-def test_steps_the_pause_cancelled_stay_cancelled_as_the_worker_starts_again(
+def test_steps_the_pause_cancelled_stay_cancelled_and_no_turn_runs_as_the_worker_starts_again(
     api: APIClient,
     fake_model: FakeModel,
     three_scenes_started: None,
@@ -418,11 +517,9 @@ def test_steps_the_pause_cancelled_stay_cancelled_as_the_worker_starts_again(
     session_id: str,
 ) -> None:
     picture_paid_but_not_kept(fake_model)
-    fake_model.respond("produce", turn(says="Paused. Scene 1's picture is finishing."))
     pause(api, session_id)
     turns = producer_turns()
 
-    fake_model.respond("produce", turn(says="Scene 1's picture stopped partway."))
     tasks.carry_on_after_the_worker_starts()
 
     # The taken draw resumes while the two waiting draws stay cancelled.
@@ -431,13 +528,111 @@ def test_steps_the_pause_cancelled_stay_cancelled_as_the_worker_starts_again(
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["finished", "cancelled", "cancelled"]
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is True
     assert paid_for().count("draw_scene_picture") == 1
-    assert producer_turns() == turns + 1
-    told = [each["text"] for each in given_to_the_producer(producer_turns())[-1:]]
-    assert "Scene 1's starting picture is ready" in told[0]
+    # Neither the restart nor the finished step started the producer while paused.
+    assert producer_turns() == turns
+    assert Session.objects.get(pk=session_id).producer_running is False
     # The chat says once that each cancelled picture wasn't made, and never that it failed.
     texts = [text for _, text in chat(api, session_id)]
     assert sum("Scene 2's starting picture" in text for text in texts) == 1
     assert sum("Scene 3's starting picture" in text for text in texts) == 1
+
+
+def test_a_cut_turns_unfinished_call_is_not_run_after_the_worker_restarts(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    fake_model.respond("produce", turn(says="Ready."))
+    say("Get ready")
+    session = Session.objects.get(pk=session_id)
+    # The worker stopped while this call of the turn ran, then the owner paused.
+    unfinished = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="draw_scene_picture",
+        call_id="call-left-by-the-worker",
+        arguments={"scene": 1, "description": "Scene 1 opens the ad."},
+        why="Scene 1 opens the ad.",
+        turn_stamp=session.cut_stamp,
+    )
+    pause(api, session_id)
+
+    fake_model.respond("produce", turn(says="What next?"))
+    say("Hold on")
+
+    unfinished.refresh_from_db()
+    assert unfinished.result == cut.NOT_RUN
+    assert not SceneStep.objects.exists()
+    assert "draw_scene_picture" not in paid_for()
+
+
+def test_a_cut_turns_call_that_had_started_is_settled_after_the_worker_restarts(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    fake_model.respond("produce", turn(says="Ready."))
+    say("Get ready")
+    session = Session.objects.get(pk=session_id)
+    # The worker stopped while this call of the turn ran, then the owner paused: what it
+    # began isn't dropped, it is settled as any call left by a restart.
+    started = ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="read_ad",
+        call_id="call-running-at-the-restart",
+        arguments={"scene": None},
+        why="To see where the ad stands.",
+        turn_stamp=session.cut_stamp,
+        started_at=timezone.now(),
+    )
+    pause(api, session_id)
+
+    fake_model.respond("produce", turn(says="What next?"))
+    say("Hold on")
+
+    started.refresh_from_db()
+    assert started.finished_at is not None
+    assert started.result != cut.NOT_RUN
+
+
+def test_a_scene_tool_of_a_cut_turn_starts_no_step_even_once_the_pause_has_ended(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tool was let run, and the owner pauses and writes again while it starts its step:
+    the pause is over, but the turn that asked for the step was cut."""
+    starting = producer_scenes._start_step
+
+    def paused_and_written_meanwhile(*args: Any, **kwargs: Any) -> SceneStep:
+        pause(api, session_id)
+        sent = api.post(f"/api/sessions/{session_id}/messages/", {"text": "Wait"}, format="json")
+        assert sent.status_code == 201, sent.json()
+        return starting(*args, **kwargs)
+
+    monkeypatch.setattr(producer_scenes, "_start_step", paused_and_written_meanwhile)
+    monkeypatch.setattr(one_agent_scenes, "_start_step", paused_and_written_meanwhile)
+    fake_model.respond(
+        "produce",
+        turn(calls=[scene_call(1, "Scene 1 opens the ad.")]),
+        turn(says="Waiting."),
+    )
+
+    say("Make scene 1")
+
+    assert results_of("draw_scene_picture") == [f"Refused: {cut.NOT_RUN}"]
+    assert not SceneStep.objects.exists()
+    assert "draw_scene_picture" not in paid_for()
 
 
 def test_the_chat_shows_the_pause_until_the_owner_writes_and_a_second_press_does_nothing_more(
@@ -448,14 +643,14 @@ def test_the_chat_shows_the_pause_until_the_owner_writes_and_a_second_press_does
     session_id: str,
     say: Callable[..., None],
 ) -> None:
-    fake_model.respond("produce", turn(says="Paused. Nothing is running."))
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
 
+    turns = producer_turns()
     pause(api, session_id)
     shown = chat(api, session_id)
-    turns = producer_turns()
-    # The chat says so once.
+    # The chat says so once, and the producer isn't woken.
     assert shown.count(("notice", PAUSED_NOTICE)) == 1
+    assert producer_turns() == turns
     assert pause(api, session_id) == {"paused": True}
 
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is True
@@ -478,36 +673,6 @@ def test_the_chat_shows_the_pause_until_the_owner_writes_and_a_second_press_does
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
 
 
-def test_while_paused_every_tool_that_costs_money_answers_paused_and_a_free_one_runs(
-    api: APIClient,
-    fake_model: FakeModel,
-    three_scenes_started: None,
-    steps: HeldSteps,
-    session_id: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_model.respond("produce", turn(says="Paused. Scene 1's picture is finishing."))
-    # Woken by the running step's result while still paused, having read the note already.
-    fake_model.respond(
-        "produce",
-        turn(
-            calls=[
-                ("create_music", {"mood": "calm"}),
-                ("write_plan", free_plan_from(checked_plan())),
-                ("read_ad", {"scene": None}),
-            ]
-        ),
-    )
-    paused_while_scene_1_draws(api, session_id, fake_model, steps, monkeypatch)
-    the_worker_carries_on(steps)
-
-    assert [result.split(".")[0] for result in results_of("create_music")] == ["Refused: paused"]
-    assert [result.split(".")[0] for result in results_of("write_plan")[-1:]] == ["Refused: paused"]
-    assert not results_of("read_ad")[-1].startswith("Refused")
-    assert "make_music" not in paid_for()
-    assert "plan_ad" not in paid_for()
-
-
 def test_a_step_started_as_the_pause_is_pressed_is_cancelled_by_it_never_paid_for(
     api: APIClient,
     fake_model: FakeModel,
@@ -527,7 +692,7 @@ def test_a_step_started_as_the_pause_is_pressed_is_cancelled_by_it_never_paid_fo
 
             def pressing() -> None:
                 try:
-                    pause_module.pause(Session.objects.get(pk=session_id), wake=False)
+                    pause_module.pause(Session.objects.get(pk=session_id))
                 finally:
                     connection.close()
 
@@ -563,7 +728,6 @@ def test_the_poll_says_whether_the_pause_holds_and_a_message_sent_while_paused_e
         return str(api.get(f"/api/sessions/{session_id}/messages/?after=0")["X-Session-Paused"])
 
     assert polled() == "false"
-    fake_model.respond("produce", turn(says="Paused."))
     pause(api, session_id)
     assert polled() == "true"
 
@@ -591,18 +755,26 @@ def test_pausing_while_another_session_works_holds_and_cancels_but_starts_no_pro
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is True
 
 
-def test_a_pause_with_nothing_waiting_or_running_tells_the_producer_so(
-    api: APIClient, fake_model: FakeModel, checked: None, session_id: str
+def test_a_pause_with_nothing_waiting_or_running_tells_the_producer_so_with_the_next_message(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    session_id: str,
+    say: Callable[..., None],
 ) -> None:
-    fake_model.respond("produce", turn(says="Paused."))
-
+    turns = producer_turns()
     pause(api, session_id)
+    assert producer_turns() == turns
+    assert chat(api, session_id)[-1] == ("notice", PAUSED_NOTICE)
+
+    fake_model.respond("produce", turn(says="What should I make?"))
+    say("What now?")
 
     told = notes_given(producer_turns())[-1]
     assert "No step was waiting, so none was cancelled." in told
     assert "Still running: none." in told
-    # And how to answer it: one line to the shop owner, then wait for them.
-    assert "tell them in one line that you paused" in told
+    # The chat said it paused, so the producer doesn't.
+    assert "don't say it again" in told
 
 
 def test_the_pause_note_names_each_step_by_its_call_and_the_running_ones_oldest_first(
@@ -610,12 +782,18 @@ def test_the_pause_note_names_each_step_by_its_call_and_the_running_ones_oldest_
     fake_model: FakeModel,
     three_scenes_started: None,
     session_id: str,
+    say: Callable[..., None],
 ) -> None:
     taken_by_the_worker(1)
     taken_by_the_worker(2)
-    fake_model.respond("produce", turn(says="Paused."))
-
     pause(api, session_id)
+    assert chat(api, session_id)[-1] == (
+        "notice",
+        f"{PAUSED_NOTICE} 2 steps are still finishing, and what they make is saved.",
+    )
+
+    fake_model.respond("produce", turn(says="What should change?"))
+    say("Wait")
 
     cancelled, running = notes_given(producer_turns())[-1].split("Still running")
     # The call that started it, with what it was asked.
@@ -625,7 +803,7 @@ def test_the_pause_note_names_each_step_by_its_call_and_the_running_ones_oldest_
     assert running.index("scene 1's starting picture") < running.index("scene 2's starting picture")
 
 
-def test_while_paused_the_tools_that_spend_nothing_still_run(
+def test_while_paused_neither_a_finished_step_nor_a_nudge_starts_the_producer(
     api: APIClient,
     fake_model: FakeModel,
     three_scenes_started: None,
@@ -633,30 +811,16 @@ def test_while_paused_the_tools_that_spend_nothing_still_run(
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    fake_model.respond("produce", turn(says="Paused. Scene 1's picture is finishing."))
-    free: list[tuple[str, dict[str, Any]]] = [
-        ("use_version", {"scene": 1, "version": 1}),
-        ("keep_try", {"scene": 1, "try_number": 0}),
-        ("assemble_ad", {}),
-        ("read_ad", {"scene": None}),
-        ("read_earlier_call", {"call_id": "call_none"}),
-        # Not a tool it has: refused as such, not as paused.
-        ("no_such_tool", {}),
-    ]
+    turns = producer_turns()
 
-    # Woken by the running step's result while still paused, having read the note already.
-    why = "To see where the ad stands."
-    fake_model.respond(
-        "produce",
-        turn(calls=[(tool, {**arguments, "why": why}) for tool, arguments in free]),
-        turn(says="Scene 1's picture is ready."),
-    )
+    # Scene 1's step finishes during the pause, which cancelled the other two.
     paused_while_scene_1_draws(api, session_id, fake_model, steps, monkeypatch)
-    the_worker_carries_on(steps)
+    tasks.restart_dead_producers()
+    tasks.wake_producer(session_id)
 
-    for tool, _ in free:
-        [answer] = results_of(tool)
-        assert not answer.startswith("Refused: paused"), (tool, answer)
+    assert [step_of(scene).status for scene in (1, 2, 3)] == ["finished", "cancelled", "cancelled"]
+    assert producer_turns() == turns
+    assert Session.objects.get(pk=session_id).producer_running is False
 
 
 # --- Whole-build check C (spec #247 Testing Decisions, ticket #266) --------------------------
@@ -680,48 +844,34 @@ def test_the_scripted_producer_paused_with_two_steps_queued_and_one_running_re_c
     )
     picture_paid_but_not_kept(fake_model)
     paid = paid_for()
+    turns = producer_turns()
 
-    # The shop owner presses pause: the producer, woken by it, tries a scene tool, which
-    # answers paused, and says one line.
-    fake_model.respond(
-        "produce",
-        *scripted_turns(
-            scene_call(2, "Scene 2 still needs its picture."),
-            "Paused. Scene 1's picture is finishing. What should change?",
-        ),
-    )
+    # The shop owner presses pause: code says so, and the producer isn't woken.
     assert pause(api, session_id)["paused"] is True
-    assert fake_model.left("produce") == 0
-
-    # Two queued steps cancelled, the running one kept; the note names each and what it was
-    # for; the scene tool answered paused and started nothing.
+    assert producer_turns() == turns
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["running", "cancelled", "cancelled"]
-    cancelled, running = notes_given(producer_turns() - 1)[-1].split("Still running")
-    for scene, why in ((2, "Scene 2 shows the mug in use."), (3, "Scene 3 closes on the price.")):
-        assert f"scene {scene}'s starting picture" in cancelled and why in cancelled
-    assert "scene 1's starting picture" in running
-    assert results_of("draw_scene_picture")[-1].startswith("Refused: paused")
-    assert SceneStep.objects.count() == 3
-    assert producer.said()[-1] == "Paused. Scene 1's picture is finishing. What should change?"
 
-    # The running step finishes and is kept; the woken producer's scene tool still answers
-    # paused; the cancelled steps are never worked on.
-    producer.woken(scene_call(3, "Scene 3 still needs its picture."), "Scene 1 is ready.")
+    # The running step finishes and is kept, silently; the cancelled steps are never worked on.
     producer.steps.run_held()
     assert [step_of(scene).status for scene in (1, 2, 3)] == ["finished", "cancelled", "cancelled"]
-    assert results_of("draw_scene_picture")[-1].startswith("Refused: paused")
+    assert producer_turns() == turns
     # The paid drawing is kept without paying again, and no clip starts while paused.
     assert paid_for() == paid
     assert paid_for().count("draw_scene_picture") == 1
     assert ProducedItem.objects.filter(kind="starting_picture", scene__number=1).count() == 1
     assert "make_broll_clip" not in paid_for()
 
-    # The shop owner writes: the pause ends, and the producer re-calls the one still needed.
+    # The shop owner writes: the pause ends, the producer reads the note, which names each
+    # step and what it was for, and re-calls the one still needed.
     producer.told(
         "Go on, but only scene 2",
         scene_call(2, "The owner wants scene 2 after all."),
         "Making scene 2's picture again.",
     )
+    cancelled, running = notes_given(turns + 1)[-1].split("Still running")
+    for scene, why in ((2, "Scene 2 shows the mug in use."), (3, "Scene 3 closes on the price.")):
+        assert f"scene {scene}'s starting picture" in cancelled and why in cancelled
+    assert "scene 1's starting picture" in running
     assert results_of("draw_scene_picture")[-1].startswith("Started scene 2's starting picture")
     assert step_of(2).status == "running"
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False

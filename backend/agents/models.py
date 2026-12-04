@@ -49,6 +49,19 @@ class ToolCall(models.Model):
         max_length=200, help_text="The model's id for the call, which pairs it with its result."
     )
     arguments = models.JSONField(help_text="The tool's own arguments, without its `why`.")
+    started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the tool began to run. Blank for a call not started yet, which a cut "
+        "turn's call left by a restart never is.",
+    )
+    turn_stamp = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="The session's cut stamp when the turn that asked for the call began. A "
+        "call whose stamp is below the session's is from a cut turn and is not run. Blank for "
+        "an agent the shop owner can't pause.",
+    )
     why = models.TextField(
         blank=True,
         help_text="The one sentence the agent wrote with the call saying why it made it (spec "
