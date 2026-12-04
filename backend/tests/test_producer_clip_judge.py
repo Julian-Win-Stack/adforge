@@ -57,21 +57,12 @@ def clip_of(
     say: Callable[..., None],
     scene: int,
     *,
-    give_up_on_fail: bool = False,
+    keep_take: bool = True,
 ) -> ProducedItem:
     """Make and check the scene's clip through the Producer."""
     queue_clip(fake_model, steps, say, scene)
     run(fake_model, steps)
-    if give_up_on_fail:
-        calling(
-            fake_model,
-            say,
-            (
-                "give_up",
-                {"scene": scene, "reason": "The clip check failed.", "alternative": "Redraw it."},
-            ),
-        )
-    else:
+    if keep_take:
         calling(fake_model, say, keep(scene))
     return ProducedItem.objects.filter(kind="clip", scene__number=scene).latest("created_at", "pk")
 
@@ -245,7 +236,7 @@ def test_an_ask_failing_for_a_reason_nobody_expected_goes_unchecked_and_the_rest
     fake_model.respond("check_clip_product", FAILING)
     fake_model.respond("check_clip_pass_through", RuntimeError("the judge broke"))
 
-    clip = clip_of(fake_model, steps, say, 2, give_up_on_fail=True)
+    clip = clip_of(fake_model, steps, say, 2, keep_take=False)
 
     assert ruling(clip)["verdict"] == "fail"
     assert ruling(clip)["checks"] == {"product": "fail", "pass_through": "unsure"}

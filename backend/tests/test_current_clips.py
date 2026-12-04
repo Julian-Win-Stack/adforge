@@ -7,6 +7,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
+from gateway.types import ClipFailed
 from jobs.models import ProducedItem, Scene, SceneStep
 
 from .conftest import HeldSteps, handoffs, paid_for, recorded, results_of
@@ -140,6 +141,11 @@ def test_a_clip_landing_after_an_external_place_change_does_not_finish_the_scene
         assert "It passes." in recent_results(fake_model)[-1].text
         calling(fake_model, say, keep(2))
         assert "place changed" in results_of("keep_clip")[-1]
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    fake_model.respond("make_clip", ClipFailed("No clip came back for the new place."))
+    calling(fake_model, say, film(2, seconds=7))
+    run(fake_model, steps)
     calling(
         fake_model,
         say,
@@ -160,6 +166,51 @@ def test_a_clip_landing_after_an_external_place_change_does_not_finish_the_scene
         for _, text in recorded(api, session_id)
     )
     assert not any("tool failed" in text for _, text in recorded(api, session_id))
+
+
+@pytest.mark.usefixtures("picture_checked")
+def test_giving_up_cannot_use_a_stale_clip_as_the_earlier_take(
+    fake_model: FakeModel,
+    checked: None,  # noqa: F811
+    steps: HeldSteps,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
+    from jobs import work
+
+    calling(fake_model, say, draw(2))
+    run(fake_model, steps)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
+    calling(fake_model, say, film(2, seconds=7))
+    run(fake_model, steps)
+    calling(fake_model, say, keep(2))
+    assert results_of("keep_clip")[-1].startswith("Kept try 1")
+
+    def move_the_scene() -> dict[str, str]:
+        work.new_scene_place(Scene.objects.get(number=2), "room", "A sunny kitchen.")
+        return {"state": "working"}
+
+    fake_model.respond("collect_clip", move_the_scene)
+    fake_model.respond("transcribe_line", {"text": Scene.objects.get(number=2).line})
+    calling(fake_model, say, film(2, seconds=7))
+    run(fake_model, steps)
+    before = recorded(api, session_id)
+    calling(
+        fake_model,
+        say,
+        (
+            "give_up",
+            {"scene": 2, "reason": "The scene moved.", "alternative": "Use the earlier clip."},
+        ),
+    )
+
+    refusal = results_of("give_up")[-1]
+    assert refusal.startswith("Refused") and "2 tries left" in refusal
+    cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
+    card = next(card for card in cards if card["scene"] == 2)
+    assert not card.get("gave_up")
+    assert recorded(api, session_id) == before
 
 
 def test_legacy_talking_snapshots_stay_usable_until_the_presenter_really_changes(

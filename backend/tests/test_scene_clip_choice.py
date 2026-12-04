@@ -13,6 +13,7 @@ from agents import pause, tasks
 from agents.models import ToolCall
 from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
+from gateway.types import ClipFailed
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .conftest import ScriptedProducer, handoffs, paid_for, results_of
@@ -109,6 +110,9 @@ def test_giving_up_requires_an_alternative_and_leaves_the_take_on_its_card(
     fake_model.respond("check_clip_product", failing(reason))
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
+    fake_model.respond("make_clip", ClipFailed("No clip came back for the second take."))
+    producer.told("Film another take.", film(2), turn())
+    producer.steps.run_next()
     producer.told(
         "Is there another way?",
         ("give_up", {"scene": 2, "reason": reason}),
@@ -135,6 +139,10 @@ def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
 ) -> None:
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
+    if tool == "give_up":
+        fake_model.respond("make_clip", ClipFailed("No clip came back for the second take."))
+        producer.told("Film another take.", film(2), turn())
+        producer.steps.run_next()
     reason = "The camera stalls at the start."
     alternative = "Film the photographed side from a lower angle."
     decision = (
@@ -152,6 +160,7 @@ def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
     assert saved.answer == "made" and not saved.finished
     result = saved.result
     clip_posts = Attachment.objects.filter(kind=Attachment.Kind.VIDEO).count()
+    film_calls = paid_for().count("make_broll_clip")
     if tool == "keep_clip":
         pause.pause(Session.objects.get(pk=producer.session_id), wake=False)
 
@@ -167,7 +176,7 @@ def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
         assert alternative in saved.result
         assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     assert Attachment.objects.filter(kind=Attachment.Kind.VIDEO).count() == clip_posts
-    assert paid_for().count("make_broll_clip") == 1
+    assert paid_for().count("make_broll_clip") == film_calls
 
 
 @pytest.mark.parametrize("choose", [True, False])
@@ -259,21 +268,31 @@ def test_the_producer_can_look_at_and_keep_the_earlier_clip_after_a_remake(
     assert selected["number"] == original["number"]
 
 
+@pytest.mark.parametrize("owner_asked", [False, True], ids=["producer-remake", "owner-remake"])
 def test_giving_up_a_replacement_film_keeps_the_owners_previous_clip(
     direct_plan: None,  # noqa: F811
     producer: ScriptedProducer,
     fake_model: FakeModel,
     api: APIClient,
+    owner_asked: bool,
 ) -> None:
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
     keep_direct_clip(producer, 2, 1)
     original = versions(api, producer)[0]
 
-    queue_direct_clip(producer, fake_model, description="The camera backs away from the table.")
-    producer.told("Stop filming the wider view. Keep the original.", turn())
+    finding = "The handle disappears while the camera moves."
+    fake_model.respond("check_clip_product", failing(finding))
+    if owner_asked:
+        ask = "Show the mug closer in the second scene."
+        producer.told(ask, file_change(ask), film(2, owner_asked=True), turn())
+        assert "Asked change #1" in results_of("file_scene_change")[-1]
+    else:
+        queue_direct_clip(producer, fake_model, description="The camera backs away from the table.")
+    producer.told("Stop filming the new view. Keep the original.", turn())
     assert SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE, status="running").exists()
     producer.steps.run_next()
+    assert finding in recent_results(fake_model)[-1].text
     producer.told(
         "Keep the original instead.",
         (

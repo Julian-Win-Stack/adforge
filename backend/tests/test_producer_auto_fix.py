@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 from agents import tasks
 from chat.models import Message
 from gateway.fake import FakeModel, turn
+from gateway.types import ClipFailed
 from jobs import notices, work
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.notices import post_notice
@@ -215,9 +216,14 @@ def test_a_talking_take_is_transcribed_and_can_be_kept_without_a_second_film(
 def test_giving_up_keeps_the_failed_take_on_its_card_without_asking_for_a_photo(
     direct_plan: None, producer: ScriptedProducer, fake_model: FakeModel, api: APIClient
 ) -> None:
+    from .test_one_agent_film import film
+
     alternative = "Draw a different view from the same photo."
     fake_model.respond("check_clip_product", failing(FLOATS))
     queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    fake_model.respond("make_clip", ClipFailed("No clip came back for the second take."))
+    producer.told("Film another take.", film(2), turn())
     producer.steps.run_next()
     producer.told(
         "Can you use another shot?",

@@ -7,10 +7,10 @@ from agents.models import ToolCall
 from agents.owner_quotes import check_session_quotes
 from chat.models import Message
 from jobs import notices, work
-from jobs.models import AgentFix, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import AgentFix, Scene, SceneAgentRun, SceneStep
 
 from . import lifecycle
-from .keep_clip import kept_before, restore_earlier
+from .keep_clip import kept_before
 
 SNAPSHOT = (*lifecycle.KEPT, "scene_pictures", "piece", "kind", "kind_why", "second_state")
 
@@ -51,21 +51,17 @@ def started(step: SceneStep) -> AgentFix:
         return fixing
 
 
-def abandon_run(
-    fixing: AgentFix, run: SceneAgentRun, reason: str, *, fallback_clip: ProducedItem | None = None
-) -> bool:
+def abandon_run(run: SceneAgentRun, scene: Scene, reason: str, *, kept_earlier: bool) -> None:
     """Close a run without a new choice while the caller holds the ad lock."""
+    fixing = run.agent_fix
     fixing.gave_up = reason
     fixing.finished_at = timezone.now()
     fixing.save(update_fields=["gave_up", "finished_at"])
-    scene = Scene.objects.get(pk=fixing.step.scene_id)
     run.reason = reason
     run.finished_at = fixing.finished_at
     run.save(update_fields=["reason", "finished_at"])
-    kept = restore_earlier(fixing, run, scene, fallback_clip=fallback_clip)
-    if not kept:
+    if not kept_earlier:
         _leave_planned(scene)
-    return kept
 
 
 def checkpoint_ending(call: ToolCall, run: SceneAgentRun, result: str) -> str:
