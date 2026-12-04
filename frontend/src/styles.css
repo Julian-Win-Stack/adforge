@@ -3282,6 +3282,10 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   padding: 10px 16px 12px;
 }
 
+.try .fullscreen-frame {
+  width: 100%;
+}
+
 .results-panel-video-frame {
   align-self: center;
 }
@@ -3903,7 +3907,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   overflow: hidden;
 }
 
-.scene-clip-player {
+.fullscreen-frame.scene-clip-player {
   position: relative;
   width: 100%;
   max-width: none;

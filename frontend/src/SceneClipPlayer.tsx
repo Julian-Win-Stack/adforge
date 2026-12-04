@@ -26,7 +26,7 @@ export function SceneClipPlayer({
     // The whole frame goes full screen so the browser keeps drawing the caption track.
     <FullscreenFrame
       video={video}
-      name={`View scene ${scene} fullscreen`}
+      name={`Watch scene ${scene} full screen`}
       className="scene-clip-player"
       whole
     >
