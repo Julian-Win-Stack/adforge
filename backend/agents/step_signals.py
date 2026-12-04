@@ -115,13 +115,7 @@ def say_stopped_by_pause(step: SceneStep, how_far: str) -> None:
     _, name = FOLLOWED.get(step.kind, (None, "step"))
     text = f"Scene {step.scene.number}'s {name} was stopped by the pause. {how_far}"
     ended = signal(step, Message.StepState.NOT_MADE)
-    if ended is None:
-        notices.post_notice(
-            step.scene.job,
-            notices.STEP_STOPPED_BY_PAUSE,
-            text,
-            Message.Level.INFO,
-            scene=step.scene.number,
-        )
-        return
-    _not_made_quietly(step, ended, notices.STEP_STOPPED_BY_PAUSE, text, Message.Level.INFO)
+    if ended is not None:
+        _not_made_quietly(step, ended, notices.STEP_STOPPED_BY_PAUSE, text, Message.Level.INFO)
+    else:
+        notices.post_notice(step.scene.job, notices.STEP_STOPPED_BY_PAUSE, text, Message.Level.INFO)

@@ -92,19 +92,12 @@ def pause(session: Session, *, wake: bool = True) -> None:
 
 class StoppedByPause(Exception):
     """A step a worker took stopped before its next paid request: the shop owner pressed
-    Pause after it started. What it already made is kept, as when a step gives up."""
+    Pause after it started. What it already made is kept, as when a step gives up.
+    `how_far` says how far it got, for the producer."""
 
-    def __init__(self, step: SceneStep, purpose: str) -> None:
-        finished = ModelCall.objects.filter(
-            tool_call=step.tool_call,
-            created_at__gte=step.taken_at or step.started_at,
-            outcome=ModelCall.Outcome.SUCCEEDED,
-        ).count()
-        self.how_far = (
-            f"It stopped before its next paid request ({purpose}), after "
-            f"{finished} finished request{'' if finished == 1 else 's'} whose results are kept."
-        )
-        super().__init__(f"The shop owner paused while it ran. {self.how_far}")
+    def __init__(self, how_far: str) -> None:
+        self.how_far = how_far
+        super().__init__(f"The shop owner paused while it ran. {how_far}")
 
 
 def stop_before_paid_work(step: SceneStep) -> Callable[[str], None]:
@@ -113,6 +106,9 @@ def stop_before_paid_work(step: SceneStep) -> Callable[[str], None]:
     started. By the pause's own note, not by the session's flag: the owner may have written
     again since, which ends the flag but not this step's stop. A request already sent is
     waited for and kept; a step started after the pause runs all its requests."""
+    # The purposes of the paid requests this step was about to send, so the ones it sent
+    # can be counted without its cheap checks.
+    paid: set[str] = set()
 
     def check(purpose: str) -> None:
         if SystemNote.objects.filter(
@@ -120,7 +116,17 @@ def stop_before_paid_work(step: SceneStep) -> Callable[[str], None]:
             kind=SystemNote.Kind.PAUSED,
             created_at__gt=step.started_at,
         ).exists():
-            raise StoppedByPause(step, purpose)
+            sent = ModelCall.objects.filter(
+                tool_call=step.tool_call,
+                created_at__gte=step.taken_at or step.started_at,
+                purpose__in=paid,
+                outcome=ModelCall.Outcome.SUCCEEDED,
+            ).count()
+            raise StoppedByPause(
+                f"It stopped before its next paid request ({purpose}), after {sent} paid "
+                f"request{'' if sent == 1 else 's'} of its own whose results are kept."
+            )
+        paid.add(purpose)
 
     return check
 

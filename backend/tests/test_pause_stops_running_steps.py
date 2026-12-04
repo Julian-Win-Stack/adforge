@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
@@ -83,6 +84,7 @@ def test_a_draw_running_at_the_pause_keeps_its_paid_recolour_and_never_asks_for_
     shown_before = chat(api, session_id)
 
     steps.run_held()
+    turns_after_the_pause = producer_turns()
 
     step.refresh_from_db()
     assert "recolour_picture" in paid_for()
@@ -95,7 +97,9 @@ def test_a_draw_running_at_the_pause_keeps_its_paid_recolour_and_never_asks_for_
     assert [said for said in chat(api, session_id) if said not in shown_before] == [
         ("notice", "Paused. Nothing new is started until you write.")
     ]
-    assert any("stopped" in text for _, text in recorded(api, session_id))
+    assert recorded(api, session_id, kind="step_stopped_by_pause")
+    # While the pause holds, the stop wakes nobody: the producer reads it once the owner writes.
+    assert producer_turns() == turns_after_the_pause
 
 
 def test_a_message_sent_after_the_pause_does_not_let_the_running_draw_pay_again(
@@ -118,6 +122,9 @@ def test_a_message_sent_after_the_pause_does_not_let_the_running_draw_pay_again(
     step.refresh_from_db()
     assert "draw_scene_picture" not in paid_for()
     assert step.status == SceneStep.Status.CANCELLED
+    # The owner has written since the pause, so the stop wakes the producer to read it.
+    told = [each.get("text", "") for each in given_to_the_producer(producer_turns())]
+    assert any(step.result in text for text in told)
 
 
 def test_the_producer_is_told_how_far_the_stopped_draw_got_and_the_worker_never_restarts_it(
@@ -140,10 +147,10 @@ def test_the_producer_is_told_how_far_the_stopped_draw_got_and_the_worker_never_
     fake_model.respond("produce", turn(says="I'll draw scene 2 again."))
     say("Carry on")
     told = [each.get("text", "") for each in given_to_the_producer(producer_turns())]
-    [result] = [text for text in told if "stopped by the shop owner's pause" in text]
-    assert "scene 2's starting picture" in result
-    assert "paid request" in result
-    assert "draw_scene_picture" in result
+    assert any(step.result in text for text in told)
+    # It names the step and the paid request it stopped before.
+    assert "scene 2's starting picture" in step.result
+    assert "draw_scene_picture" in step.result
 
 
 def test_a_draw_with_no_pause_after_it_started_pays_for_every_call(
@@ -193,3 +200,33 @@ def test_a_film_already_asked_for_at_the_pause_is_collected_and_saved_and_nothin
     step = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE)
     assert step.status == SceneStep.Status.FINISHED
     assert step.scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
+
+
+def test_a_film_step_paused_before_it_asked_for_its_clip_asks_for_none_and_keeps_its_tries(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the opening.", draw(), "The picture is underway.")
+    producer.steps.run_next()
+    producer.told("Film the opening.", film(), "The clip is underway.")
+    step = SceneStep.objects.get(kind=SceneStep.Kind.FILM_SCENE)
+    # A worker took it before the pause, so the pause keeps it running.
+    SceneStep.objects.filter(pk=step.pk).update(taken_at=timezone.now())
+    pause(api, producer.session_id)
+    SceneStep.objects.filter(pk=step.pk).update(taken_at=None)
+
+    producer.steps.run_next()
+
+    step.refresh_from_db()
+    assert step.status == SceneStep.Status.CANCELLED
+    assert not handoffs("make_broll_clip")
+    run = step.tool_call.scene_run
+    assert run is not None
+    run.refresh_from_db()
+    assert run.clips == 0

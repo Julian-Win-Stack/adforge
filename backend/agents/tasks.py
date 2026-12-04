@@ -893,9 +893,11 @@ def _stop_for_the_pause(step: SceneStep, stopped: pause.StoppedByPause) -> None:
         f"Background step stopped by the shop owner's pause: {_step_name(step)}. "
         f"{stopped.how_far} Nothing more was asked for. {_ended_partway_ways_on(step)}"
     ).strip()
+    if (run := step.tool_call.scene_run) is not None:
+        step.result += one_agent_changes.result(run, step)
     step.save(update_fields=["status", "reason", "result", "finished_at"])
     step_signals.say_stopped_by_pause(step, stopped.how_far)
-    if not Session.objects.filter(pk=step.tool_call.session_id, paused_at__isnull=False).exists():
+    if not loop.paused(step.tool_call.session):
         _told_it_ended(step)
 
 
