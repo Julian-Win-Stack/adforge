@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from chat.models import Attachment, Message
 
-from . import product_options, stale
+from . import pace, product_options, stale
 from .cast import members
 from .library import library_of
 from .models import (
@@ -391,6 +391,7 @@ def _check_form(
         product_colour=job.product_colour or None,
         product_photos=job.product_photos,
     )
+    target, own_length_problem = _length_after_edit(job, scenes)
     library = library_of(job)
     checked = check_plan(
         candidate,
@@ -399,10 +400,12 @@ def _check_form(
         owner_option=product_options.owner_choice(job),
         suggested_option=(job.chosen_plan or {}).get("product_option"),
         listed_colours=job.product.colours,
-        target_seconds=job.target_seconds,
+        target_seconds=target,
         cast=members(job),
         motion_warnings_for=() if motion_warning_for is None else (motion_warning_for,),
     )
+    if own_length_problem:
+        checked.problems.append(own_length_problem)
     if product_checks:
         checked.problems.extend(
             product_shot_problems(scenes, library, checking=product_checks, reused=reused)
@@ -415,7 +418,25 @@ def _check_form(
         )
     if checked.problems:
         raise CantEdit("the plan has problems:\n- " + "\n- ".join(checked.problems))
+    if target != job.target_seconds:
+        job.target_seconds = target
+        job.save(update_fields=["target_seconds"])
     return checked
+
+
+def _length_after_edit(job: Job, scenes: Sequence[ScenePlan]) -> tuple[int | None, str | None]:
+    """The ad's target after an edit: an ad the owner gave no length keeps its own length."""
+    cuts = [scene.seconds for scene in scenes]
+    if (
+        (job.chosen_plan or {}).get(pace.OWNER_LENGTH) is not False
+        or any(seconds is None for seconds in cuts)
+        or not cuts
+    ):
+        return job.target_seconds, None
+    own = pace.own_ad_seconds(sum(seconds for seconds in cuts if seconds is not None))
+    if problem := pace.length_problem(own, "The scenes and end card add up to"):
+        return job.target_seconds, problem
+    return own, None
 
 
 def _save_form_choices(job: Job, person: SavedPerson | None, voice: str | None) -> None:

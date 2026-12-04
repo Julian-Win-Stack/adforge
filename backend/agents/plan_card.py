@@ -4,7 +4,6 @@ The Session owns the card and the owner can answer it once. Stored Plan cards st
 this endpoint and can be shown or answered using their original choices.
 """
 
-import math
 from collections.abc import Sequence
 from typing import Any
 
@@ -59,9 +58,10 @@ class Idea(BaseModel):
 
     @field_validator("seconds")
     @classmethod
-    def fits_the_ad_record(cls, value: int) -> int:
-        # Job.target_seconds is a PositiveSmallIntegerField.
-        if not 0 < value <= 32767:
+    def fits_the_ad_record(cls, value: int | None) -> int | None:
+        # Job.target_seconds is a PositiveSmallIntegerField. The app works out the one-agent
+        # idea's length, so it may arrive empty.
+        if value is not None and not 0 < value <= 32767:
             raise ValueError("the ad length must be positive and fit in the ad record")
         return value
 
@@ -74,18 +74,14 @@ class Shot(BaseModel):
     seconds: float = Field(
         description="How long this shot's action takes at real speed, in seconds: usually 4 to "
         "8. A shot where the camera travels or someone walks takes the longer end. A spoken "
-        "line needs its words at about 2.8 a second, and a moment after."
+        f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
+        "after."
     )
 
 
 SHORTEST_OPENER = 1.5
 SHORTEST_SHOT = 2
-SHORTEST_AD = 15
-LONGEST_AD = 30
-# In a job's saved choice: True when the owner set the ad's length, False when the length
-# is what the idea's plan needs. Absent on choices saved before the length step had that
-# first choice; their length stays fixed.
-OWNER_LENGTH = "length_by_owner"
+OWNER_LENGTH = pace.OWNER_LENGTH
 
 
 class OneAgentIdea(Idea):
@@ -353,9 +349,7 @@ def _shots_total(idea: OneAgentIdea) -> float:
 
 def idea_seconds(idea: OneAgentIdea) -> int:
     """The idea's length: its shots and the end card's default, in whole seconds."""
-    total = _shots_total(idea)
-    end_card, _ = pace.end_card_limits(None, total)
-    return math.floor(total + end_card + 0.5)
+    return pace.own_ad_seconds(_shots_total(idea))
 
 
 def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
@@ -393,22 +387,7 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
                 "seconds of it."
             )
         return None
-    return length_problem(idea_seconds(idea), "its shots and end card add up to")
-
-
-def length_problem(seconds: float, said: str) -> str | None:
-    """What to change when an ad the owner gave no length for is outside 15 to 30 seconds."""
-    if seconds < SHORTEST_AD:
-        return (
-            f"{said} {seconds:g} seconds, under {SHORTEST_AD}. "
-            "Add a shot the story needs, not a slower one."
-        )
-    if seconds > LONGEST_AD:
-        return (
-            f"{said} {seconds:g} seconds, over {LONGEST_AD}. "
-            "Drop a shot that repeats another, or join two."
-        )
-    return None
+    return pace.length_problem(idea_seconds(idea), "its shots and end card add up to")
 
 
 def _page_length(job: Job) -> int | None:
@@ -545,7 +524,13 @@ def answer(
         )
         _save_answer(card, picked, option)
         said = "\n".join(
-            _said(question, picked, seconds=first_pick.get(LENGTH_TARGET))
+            _said(
+                question,
+                picked,
+                seconds=None
+                if first_pick.get(OWNER_LENGTH) is False
+                else first_pick.get(LENGTH_TARGET),
+            )
             for question in card.card["questions"]
             if question["key"] in picked
         )

@@ -657,3 +657,21 @@ test("a rejected answer keeps the card open and can be sent again", async () => 
   expect(posted).toHaveLength(2);
   expect(posted[1].body).toEqual(posted[0].body);
 });
+
+test("a tapped 15 seconds shows as the idea's own length when the idea needs 15", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: neededCard() })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  await userEvent.click(next());
+  await userEvent.click(card.getByRole("radio", { name: "15 seconds" }));
+  await userEvent.click(back());
+  await userEvent.click(card.getByRole("button", { name: "The first harvest" }));
+  await userEvent.click(card.getByRole("button", { name: "A packed lunch" }));
+  await userEvent.click(next());
+  expect(card.queryByRole("radio", { name: "15 seconds" })).toBeNull();
+  expect(card.getByRole("radio", { name: "About 15 seconds" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+
+  await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
+  await waitFor(() => expect(posted[0]?.body).toEqual({ choices: { length: 1 }, ideas: [2] }));
+});

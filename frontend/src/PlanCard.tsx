@@ -89,10 +89,12 @@ export function PlanCardView({
             : choice,
         )
       : undefined;
-  const lengthHidden = (shown: number | undefined) =>
+  // A choice the same length as the idea's own is hidden, so no length shows twice; a tap
+  // on it shows as the idea's own length, which is the same number of seconds.
+  const lengthHidden =
     length && needed
       ? length.seconds.flatMap((seconds, index) =>
-          seconds !== null && seconds === lengthIdea?.seconds && index !== shown ? [index] : [],
+          seconds !== null && seconds === lengthIdea?.seconds ? [index] : [],
         )
       : [];
   const savedChoice = (question: OtherQuestion) => {
@@ -126,12 +128,12 @@ export function PlanCardView({
   const onIdeas = plans !== undefined && step === 0;
   const question = questions[plans ? step - 1 : step];
   const ready = !plans || selectedIdeas.length > 0 || idea.trim() !== "";
-  const shownChoice =
-    question === undefined
-      ? undefined
-      : answered
-        ? (savedChoice(question) ?? (question.key === "length" && needed ? 0 : undefined))
-        : (choices[question.key] ?? (question.key === "length" && needed ? 0 : undefined));
+  const shownChoice = (() => {
+    if (question === undefined) return undefined;
+    const saved = answered ? savedChoice(question) : choices[question.key];
+    if (question.key !== "length" || !needed) return saved;
+    return saved === undefined || lengthHidden.includes(saved) ? 0 : saved;
+  })();
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
 
   function chooseIdea(index: number) {
@@ -306,7 +308,7 @@ export function PlanCardView({
               pick={question.key === "length" ? (lengthPick ?? question.pick) : question.pick}
               why={question.key === "length" ? lengthIdea?.length_reason : undefined}
               labels={question.key === "length" ? lengthLabels : undefined}
-              hidden={question.key === "length" ? lengthHidden(shownChoice) : undefined}
+              hidden={question.key === "length" ? lengthHidden : undefined}
               readOnly={readOnly}
               disabled={sending}
               onChoose={(index) => setChosen((was) => ({ ...was, [question.key]: index }))}

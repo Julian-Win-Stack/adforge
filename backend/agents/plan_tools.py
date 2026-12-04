@@ -1,6 +1,5 @@
 """The Producer's tool for saving a checked plan."""
 
-import math
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
@@ -34,7 +33,7 @@ from jobs.plan_form import (
 from . import owner_face_requests, page_video_watch, product_shot_request
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
-from .plan_card import LENGTH_TARGET, OWNER_LENGTH, length_problem
+from .plan_card import LENGTH_TARGET, OWNER_LENGTH
 from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
 
 
@@ -111,9 +110,7 @@ def _plan_seconds(scenes: Sequence[ReplannedScene]) -> int | None:
     cuts = [scene.seconds for scene in scenes]
     if not cuts or any(seconds is None for seconds in cuts):
         return None
-    total = sum(seconds for seconds in cuts if seconds is not None)
-    end_card, _ = pace.end_card_limits(None, total)
-    return math.floor(total + end_card + 0.5)
+    return pace.own_ad_seconds(sum(seconds for seconds in cuts if seconds is not None))
 
 
 class _SavedPlan(_PlanTarget, PlanForm):
@@ -152,11 +149,18 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 raise Refused(
                     f"scene {running} is still being made. Plan the ad again when it is ready."
                 )
+            chosen = job.chosen_plan or {}
             current = job.target_seconds
-            if not old and (picked := (job.chosen_plan or {}).get(LENGTH_TARGET)) is not None:
+            if not old and (picked := chosen.get(LENGTH_TARGET)) is not None:
                 current = picked
-            # Repeating the length the ad already has is not the owner asking for one.
-            asked = self.target_seconds if self.target_seconds != current else None
+            # Repeating a length the ad already has, or its idea's, is not the owner asking.
+            idea_length = (chosen.get("idea") or {}).get("seconds")
+            repeated = {current} | (
+                {chosen.get(LENGTH_TARGET), idea_length}
+                if chosen.get(OWNER_LENGTH) is False
+                else set()
+            )
+            asked = self.target_seconds if self.target_seconds not in repeated else None
             target = asked if asked is not None else current
             if asked is not None and job.chosen_plan is not None:
                 job.chosen_plan = {**job.chosen_plan, OWNER_LENGTH: True}
@@ -165,7 +169,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
             if (job.chosen_plan or {}).get(OWNER_LENGTH) is False and (
                 own := _plan_seconds(self.scenes)
             ) is not None:
-                own_length_problem = length_problem(own, "The plan's scenes and end card add up to")
+                own_length_problem = pace.length_problem(
+                    own, "The plan's scenes and end card add up to"
+                )
                 if own_length_problem is None:
                     target = self._own_length = own
             library = library_of(job)

@@ -22,7 +22,7 @@ that feeling, with a short spoken line if it helps. Explain your pick when anoth
 suits the ad better. Give the other ideas their own reasons to buy.
 
 | Ad type | What it does | Use it when |
-|---|---|
+|---|---|---|
 | Product hero | Close shots of the product, the camera moving in on its detail | The design is the selling point |
 | Meaning or identity | Says what the product stands for and who it is for | The product is symbolic (faith, cause, fandom, a milestone) |
 | Gift moment | The product being given or received | It is a natural gift, more so near a gift season |

@@ -375,7 +375,7 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
                     *IDEAS[1:],
                 ]
             },
-            "shot 2 is 1.9 seconds; a shot needs at least 2 seconds",
+            "shot 2 is 1.9 seconds",
         ),
         (
             {
@@ -387,7 +387,7 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
                     *IDEAS[1:],
                 ]
             },
-            "shot 2 is 15.5 seconds; a shot is at most 15 seconds",
+            "shot 2 is 15.5 seconds",
         ),
         (
             {
@@ -399,16 +399,15 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
                     *IDEAS[1:],
                 ]
             },
-            "its 20 spoken words need about 7.7",
+            "20 spoken words need about 7.7",
         ),
         (
             {"ideas": [at_length(IDEAS[0], 12), *IDEAS[1:]]},
-            "add up to 12 seconds, under 15. Add a shot the story needs, not a slower one.",
+            "idea 1, 'Hot all morning', its shots and end card add up to 12 seconds, under 15",
         ),
         (
             {"ideas": [*IDEAS[:2], at_length(IDEAS[2], 33)]},
-            "idea 3, 'Ten-year guarantee', its shots and end card add up to 33 seconds, over 30. "
-            "Drop a shot that repeats another, or join two.",
+            "idea 3, 'Ten-year guarantee', its shots and end card add up to 33 seconds, over 30",
         ),
         (
             {"ideas": [{**IDEAS[0], "length_reason": "  "}, *IDEAS[1:]]},
@@ -1615,17 +1614,33 @@ def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
     assert job.target_seconds == 24
     assert "The ad runs 24 seconds, including the end card." in results_of("write_plan")[0]
 
-    # 33 and 12 seconds are refused and change nothing; a 19-second replan is kept.
-    producer.told("Change the plan.", _plan_of(10), _plan_of(3.2), _plan_of(5.5), "Replanned.")
+    # 33 and 12 seconds are refused and change nothing; a 19-second replan is kept, even
+    # when the Producer repeats the idea's 15 seconds as its target.
+    producer.told(
+        "Change the plan.",
+        _plan_of(10),
+        _plan_of(3.2),
+        _plan_of(5.5, target_seconds=15),
+        "Replanned.",
+    )
 
     over, under, kept = results_of("write_plan")[1:]
-    assert "add up to 33 seconds, over 30. Drop a shot that repeats another, or join two." in over
-    assert "add up to 12 seconds, under 15. Add a shot the story needs, not a slower one." in under
-    assert "The ad runs 19 seconds, including the end card." in kept
+    assert "33 seconds, over 30" in over
+    assert "12 seconds, under 15" in under
+    assert "The ad runs 19 seconds" in kept
     job.refresh_from_db()
     assert job.target_seconds == 19
     assert job.chosen_plan is not None
     assert job.chosen_plan["length_by_owner"] is False
+
+    # A scene edit keeps the ad at its own length: 5.5 + 9 + 5.5 seconds and a 3-second end card.
+    from .test_write_plan import free_scene_from
+
+    longer = free_scene_from(plan_for_scenes(PLAN, seconds=5.5)["scenes"][1]) | {"seconds": 9}
+    producer.told("Hold scene 2 longer.", ("edit_scene", {"scene": 2, "scene_plan": longer}), "Ok.")
+    job.refresh_from_db()
+    assert job.target_seconds == 23
+    assert "over the" not in results_of("edit_scene")[-1]
 
     # A length the owner asks for later stays fixed through the next replan.
     producer.told("Make it 25 seconds.", _plan_of(7, target_seconds=25), "Done.")
@@ -1670,7 +1685,8 @@ def test_the_owners_first_length_fixes_every_ideas_length(
     )
 
     [refused] = results_of("show_plan_card")[:1]
-    assert "has shots and end card adding up to 23.4 seconds, and the owner asked for 20" in refused
+    assert "23.4 seconds" in refused
+    assert "asked for 20" in refused
     card = _the_card(api, session_id)
     assert [question["key"] for question in card["questions"]] == ["plan"]
     assert [idea["seconds"] for idea in card["questions"][0]["choices"]] == [20, 20, 20]
@@ -1680,3 +1696,67 @@ def test_the_owners_first_length_fixes_every_ideas_length(
     assert job.target_seconds == 20
     assert job.chosen_plan is not None
     assert job.chosen_plan["length_by_owner"] is True
+
+
+def test_ideas_sent_with_the_length_they_need_each_keep_their_own_length(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(
+        producer,
+        product_page_url,
+        card={**CARD, "ideas": [IDEAS[0], at_length(IDEAS[1], 27), IDEAS[2]]},
+    )
+    card_id = _the_card(api, session_id)["id"]
+    producer.fake_model.respond("produce", turn(says="On it."))
+
+    answered = _answer(api, session_id, card_id, ideas=[0, 1], choices={"length": 0})
+
+    assert answered.status_code == 201, answered.json()
+    said = answered.json()["message"]["text"]
+    assert "“Hot all morning” (Product in use, 15 s)" in said
+    assert "“Fits the cup holder” (Daily routine, 27 s)" in said
+    ads = Job.objects.filter(session_id=session_id).order_by("number")
+    assert [ad.target_seconds for ad in ads] == [15, 27]
+
+
+def test_a_card_saved_with_the_15_or_30_step_shows_and_answers_as_before(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    card = PlanCard.objects.get()
+    legacy = card.card
+    legacy["questions"][1] = {
+        "key": "length",
+        "asks": "How long should the ad be?",
+        "choices": ["15 seconds", "30 seconds"],
+        "seconds": [15, 30],
+        "tradeoffs": ["Shorter.", "Longer."],
+        "pick": 0,
+    }
+    card.card = legacy
+    card.save(update_fields=["card"])
+    assert _the_card(api, session_id)["questions"][1]["seconds"] == [15, 30]
+    producer.fake_model.respond("produce", turn(says="On it."))
+
+    answered = _answer(api, session_id, card.pk, choices={"plan": 0, "length": 1})
+
+    assert answered.status_code == 201, answered.json()
+    assert answered.json()["message"]["text"].endswith("How long should the ad be? 30 seconds")
+    job = Job.objects.get()
+    assert job.target_seconds == 30
+    assert job.chosen_plan is not None
+    assert "length_by_owner" not in job.chosen_plan
+
+
+def test_a_plan_with_a_scene_of_unknown_length_has_no_own_length() -> None:
+    from agents.plan_tools import _plan_seconds
+
+    timed = _SceneSeconds(5), _SceneSeconds(6.5)
+    assert _plan_seconds(cast(Any, timed)) == 14  # 11.5 + 2.4 end card, rounded
+    assert _plan_seconds(cast(Any, (*timed, _SceneSeconds(None)))) is None
+    assert _plan_seconds(()) is None
+
+
+class _SceneSeconds:
+    def __init__(self, seconds: float | None) -> None:
+        self.seconds = seconds
