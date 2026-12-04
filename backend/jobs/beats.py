@@ -8,24 +8,18 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-import librosa
 import numpy as np
-from scipy.signal import find_peaks  # type: ignore[import-untyped]
 
 from adforge import file_store
 
 from . import music_ending
 from .assembly import seconds_of
+from .beat_tracking import SHORTEST_TRACK_SECONDS, track_beats
 from .models import ProducedItem
 from .music_audio import ANALYSIS_SAMPLE_RATE, MusicTiming, read_music
 
-HOP = 256  # About 12 ms per onset frame.
-MIN_ONSET_PROMINENCE_DB = 1.0
-SHORTEST_TRACK_SECONDS = 2.0
 # Music is read this far past what the ad needs.
 READ_PAST_SECONDS = 2.0
-MIN_BEATS = 3
-MIN_TEMPO_CORRELATION = 0.10
 # A scene lasts at least one beat: this share of the music's usual gap between beats, so a
 # beat a little early still counts.
 ONE_BEAT_SHARE = 0.9
@@ -53,44 +47,6 @@ def _track_beats(
     first = round(timing.start * ANALYSIS_SAMPLE_RATE)
     last = None if through is None else first + round(through * ANALYSIS_SAMPLE_RATE)
     return track_beats(np.frombuffer(pcm, dtype="<f4")[first:last])
-
-
-def track_beats(samples: np.ndarray) -> list[float] | None:
-    """The beat times in mono `samples` at ANALYSIS_SAMPLE_RATE, from their first sample."""
-    if len(samples) < SHORTEST_TRACK_SECONDS * ANALYSIS_SAMPLE_RATE:
-        return None
-    onset = librosa.onset.onset_strength(
-        y=samples, sr=ANALYSIS_SAMPLE_RATE, hop_length=HOP, n_fft=512
-    )
-    peaks, _ = find_peaks(onset, prominence=MIN_ONSET_PROMINENCE_DB, distance=2)
-    if len(peaks) < MIN_BEATS:
-        return None
-    # Spectral onsets detect changes a volume envelope misses. Compress their strengths
-    # so a regular quieter pulse can carry more weight than a few loud accents.
-    envelope = np.sqrt(onset)
-    _, frames = librosa.beat.beat_track(
-        onset_envelope=envelope, sr=ANALYSIS_SAMPLE_RATE, hop_length=HOP, trim=False
-    )
-    if len(frames) < MIN_BEATS:
-        return None
-    # Even noise can supply peaks near a guessed beat. Check that the onset envelope
-    # actually repeats at the fitted tempo, allowing a couple of frames of variation.
-    lag = round(float(np.median(np.diff(frames))))
-    correlation = librosa.autocorrelate(envelope - envelope.mean(), max_size=lag + 3)
-    if correlation[max(1, lag - 2) :].max() < MIN_TEMPO_CORRELATION * correlation[0]:
-        return None
-    # The tracker can extrapolate through silence and between hits. Use the nearest
-    # audible onset within one cut's tolerance and place it at the start of its rise.
-    nearest = librosa.util.match_events(frames, peaks)
-    matched = [
-        int(peaks[index])
-        for frame, index in zip(frames, nearest, strict=True)
-        if abs(frame - peaks[index]) * HOP / ANALYSIS_SAMPLE_RATE <= 0.08
-    ]
-    if len(matched) < MIN_BEATS or len(matched) < 2 / 3 * len(frames):
-        return None
-    starts = librosa.onset.onset_backtrack(np.asarray(matched), onset)
-    return sorted({float(frame) * HOP / ANALYSIS_SAMPLE_RATE for frame in starts})
 
 
 def on_the_beat(
