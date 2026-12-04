@@ -165,7 +165,7 @@ def fold_protection(session: Session) -> FoldProtection:
             job__session=session, kind=ProducedItem.Kind.FINISHED_AD
         ).values_list("file", "job_id")
     )
-    shown = {
+    shown_ads = {
         ads[file]: at
         for file, at in Attachment.objects.filter(
             message__session=session, message__role=Message.Role.AGENT, file__in=ads
@@ -173,5 +173,5 @@ def fold_protection(session: Session) -> FoldProtection:
         .order_by("message__created_at")
         .values_list("file", "message__created_at")
     }
-    ads_to_show = any(scene.job_id not in shown for scene in scenes)
-    return FoldProtection(not started.exists(), making, ads_to_show, product_shots, shown)
+    ads_to_show = any(scene.job_id not in shown_ads for scene in scenes)
+    return FoldProtection(not started.exists(), making, ads_to_show, product_shots, shown_ads)
