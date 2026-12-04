@@ -92,6 +92,7 @@ def keeps(*, retry_scene: int | None = None) -> Turn:
                     "try": 2 if scene == retry_scene else 1,
                     "still_wrong": "",
                     "clean_seconds": None,
+                    "key_moment_seconds": [0.8, 1.4] if scene == 1 else None,
                 },
             )
             for scene in (1, 2, 3)

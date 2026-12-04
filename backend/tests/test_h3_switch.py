@@ -534,7 +534,10 @@ def test_restoring_a_free_h3_version_keeps_its_captions_without_transcribing_aga
     producer.told(
         "Use scene one's first take",
         ("use_version", {"scene": 1, "version": 1}),
+        ("set_cut_windows", {"windows": [{"scene": 1, "key_moment_seconds": [0.8, 1.4]}]}),
+        ("assemble_ad", {}),
         "The first take is back in the ad.",
     )
     assert paid_for() == before
+    assert results_of("assemble_ad")[-1].startswith(("Assembled", "The ad was already assembled"))
     assert job.produced.filter(kind="finished_ad").latest("version").captions == original_captions

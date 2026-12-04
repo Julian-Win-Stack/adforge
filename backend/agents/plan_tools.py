@@ -8,6 +8,7 @@ from pydantic import Field, StrictInt, field_validator, model_validator
 
 from jobs import cast as ad_cast
 from jobs import colours, library_items, plan_edits, product_options, stale, work
+from jobs.key_moment import replaying_archived_clip
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
@@ -214,7 +215,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     or stale.current_clip(scene) is not None
                 )
             }
-            if not restoring_archived_plan():
+            if not (restoring_archived_plan() or replaying_archived_clip()):
                 checked.problems.extend(
                     product_shot_problems(
                         [
@@ -463,6 +464,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
         if idea is not None:
             assert key_moment is not None
             key_scene = by_position[key_moment]
+            if old and key_scene.pk != job.key_moment_id and key_scene.kind != Scene.Kind.TEXT:
+                key_scene.key_moment_seconds = {"required": True}
+                key_scene.save(update_fields=["key_moment_seconds"])
             job.idea = idea
             job.key_moment = key_scene
             updated.extend(("idea", "key_moment"))

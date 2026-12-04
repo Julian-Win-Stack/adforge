@@ -62,6 +62,16 @@ def film(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
 
 
 def keep(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
+    if "key_moment_seconds" not in details:
+        jobs = Job.objects.all()
+        if (ad := details.get("ad")) is not None:
+            jobs = jobs.filter(number=ad)
+        job = jobs.select_related("key_moment").first()
+        if job is not None and job.key_moment is not None and job.key_moment.number == scene:
+            # These fixtures hold the action near the start of the clip.
+            clean = details.get("clean_seconds")
+            start = max(0.8, clean[0]) if clean else 0.8
+            details["key_moment_seconds"] = [start, round(start + 0.6, 6)]
     return "keep_clip", {
         "scene": scene,
         "try": 1,

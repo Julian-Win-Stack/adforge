@@ -271,9 +271,21 @@ class Chat:
             self.steps.run_held()
 
     def keep(self, number: int, take: int = 1) -> None:
+        scene = self.job.scenes.get(number=number)
         self.producer.told(
             "Keep the usable footage.",
-            ("keep_clip", {"scene": number, "try": take, "still_wrong": "", "clean_seconds": None}),
+            (
+                "keep_clip",
+                {
+                    "scene": number,
+                    "try": take,
+                    "still_wrong": "",
+                    "clean_seconds": None,
+                    "key_moment_seconds": [0.8, 1.4]
+                    if scene.pk == self.job.key_moment_id
+                    else None,
+                },
+            ),
         )
         assert results_of("keep_clip")[-1].startswith("Kept")
 

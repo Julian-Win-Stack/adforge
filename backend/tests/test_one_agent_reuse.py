@@ -127,7 +127,14 @@ def test_a_kept_clip_finishes_other_scenes_and_ads_with_its_own_window(
             ("reuse_clip", {"ad": 1, "scene": 1, "clip": source.pk}),
             ("reuse_clip", {"ad": 2, "scene": 1, "clip": source.pk}),
         ],
-        ("set_cut_windows", {"ad": 2, "windows": [{"scene": 1, "start": 0.5, "length": 2.0}]}),
+        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "key_moment_seconds": [1, 2]}]}),
+        (
+            "set_cut_windows",
+            {
+                "ad": 2,
+                "windows": [{"scene": 1, "start": 0.5, "length": 2, "key_moment_seconds": [1, 2]}],
+            },
+        ),
         [("create_music", {"ad": 1}), ("create_music", {"ad": 2})],
         [("assemble_ad", {"ad": 1}), ("assemble_ad", {"ad": 2})],
         [REVIEW_FIRST_AD, ("see", {"what": "finished_ad", "ad": 2, "scene": None, "number": None})],

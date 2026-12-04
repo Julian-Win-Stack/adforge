@@ -4,7 +4,7 @@ import itertools
 import math
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,6 +86,7 @@ def on_the_beat(
     playable_from: Sequence[float] = (),
     *,
     fixed: Sequence[bool] = (),
+    allows_cut: Callable[[int, float, float], bool] | None = None,
 ) -> tuple[list[float], list[int]]:
     """Each scene's length so its cut lands on a beat, and the scenes (by position, from 0)
     whose cut couldn't. A cut goes on the beat nearest its planned place, at least a beat
@@ -94,7 +95,8 @@ def on_the_beat(
     lengths and the ad is that much shorter. A scene with no such beat (past the music's last
     beat) keeps its planned length, or its clip's if shorter. A clip can need longer than
     a beat to reach the first frame of its selected window. A fixed text stretch keeps
-    its planned length without looking for a beat.
+    its planned length without looking for a beat. An optional check can rule out a cut
+    on the ad clock before the nearest beat is chosen.
     """
     gaps = sorted(later - earlier for earlier, later in itertools.pairwise(beats))
     shortest = ONE_BEAT_SHARE * gaps[len(gaps) // 2] if gaps else 0.0
@@ -108,7 +110,12 @@ def on_the_beat(
             length = want
         else:
             minimum = max(shortest, playable_from[position]) if playable_from else shortest
-            fits = [beat for beat in beats if start + minimum <= beat <= start + most]
+            fits = [
+                beat
+                for beat in beats
+                if start + minimum <= beat <= start + most
+                and (allows_cut is None or allows_cut(position, start, beat))
+            ]
             if fits:
                 length = min(fits, key=lambda beat: abs(beat - planned_cut)) - start
             else:

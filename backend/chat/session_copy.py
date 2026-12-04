@@ -105,6 +105,8 @@ _RULING: list[tuple[Path, Model]] = [
 ]
 IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
     (Scene, "cut_window"): [(("clip",), ProducedItem)],
+    (Scene, "clean_seconds"): [(("clip",), ProducedItem)],
+    (Scene, "key_moment_seconds"): [(("clip",), ProducedItem)],
     (ProducedItem, "cuts"): [(("*", "clip"), ProducedItem)],
     (ProducedItem, "sent"): _SENT,
     (ProducedItem, "ruling"): _RULING,

@@ -171,7 +171,7 @@ class AssembleAd(AdTool):
             ).exists()
         ):
             review = _first_review(job)
-        review += _join_questions(job, ad)
+        review += _join_questions()
         words = (ad.end_card or {}).get("words_page")
         levels = _music_levels(ad)
         beat_report = _beat_report(ad)
@@ -323,37 +323,13 @@ def _first_review(job: Job) -> str:
     return "\n\n" + "\n".join(filter(None, review))
 
 
-def _join_questions(job: Job, ad: ProducedItem) -> str:
-    """Use the finished cut's ad clock, which can differ from the planned scene lengths."""
-    review = [
-        "Look at frames on both sides of each cut. If something feels off, re-join with other "
-        "trims before you refilm one scene."
-    ]
-    if job.key_moment_id is not None:
-        scene = job.scenes.filter(pk=job.key_moment_id).first()
-        if scene is not None:
-            clip_ids = [each["clip"] for each in ad.cuts if each["clip"] is not None]
-            from_scene = set(scene.produced.filter(pk__in=clip_ids).values_list("pk", flat=True))
-            cut = next(
-                (
-                    each
-                    for each in ad.cuts
-                    if each["clip"] in from_scene
-                    or (each["clip"] is None and each["scene"] == scene.number)
-                ),
-                None,
-            )
-            if cut is not None:
-                review.append(
-                    f"Scene {cut['scene']} is the key moment (“{scene.purpose}”), from "
-                    f"{cut['start']:g} to {cut['end']:g} seconds. Is it on screen long enough, "
-                    "or is it trimmed, rushed or hidden under text?"
-                )
-    review.append(
+def _join_questions() -> str:
+    return (
+        "\n\nLook at frames on both sides of each cut. If something feels off, re-join with other "
+        "trims before you refilm one scene.\n"
         "Does the ad feel like one world across the cuts, with the same place, light and people "
         "unless the idea changes them on purpose, and does movement carry from shot to shot?"
     )
-    return "\n\n" + "\n".join(review)
 
 
 class UseVersion(AdTool):
@@ -598,6 +574,8 @@ def _assemble_current(
             scenes, music = assembly_inputs(job, require_filmed_floor=True)
             assert music is not None
             timeline = work.ad_timeline(scenes, music, job=job)
+            if problem := work.key_moment_cut_problem(job, scenes, timeline):
+                raise Refused(problem)
             mix = _mix_for_join(job, timeline.seconds, music_mix)
             mix_record = mix.record()
             layer = ad_words.layer_of(job.words_page)

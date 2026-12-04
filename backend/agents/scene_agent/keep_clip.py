@@ -239,6 +239,7 @@ def _keep(
     *,
     snapshot: dict[str, Any],
     still_wrong: str,
+    clean_seconds: CleanSeconds | None = None,
     reason: str = "",
 ) -> None:
     scene = Scene.objects.select_for_update().get(pk=fixing.step.scene_id)
@@ -247,6 +248,10 @@ def _keep(
         raise Refused(work.stale_clip_reason(scene, clip))
 
     kept = _select_clip(scene, clip)
+    if clean_seconds is not None:
+        start, end = clean_seconds
+        scene.clean_seconds = {"clip": kept.pk, "start": start, "end": end}
+        scene.save(update_fields=["clean_seconds"])
     window.kept = clip
     window.still_wrong = still_wrong
     window.reason = reason

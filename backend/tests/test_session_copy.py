@@ -226,6 +226,31 @@ def _without_ids(found: Any) -> Any:
     return found
 
 
+def test_copied_clip_ranges_name_the_copy_and_an_unmarked_moment_stays_pending() -> None:
+    original = Session.objects.create()
+    job = Job.start(original)
+    marked = job.scenes.create(number=1, status=Scene.Status.FINISHED)
+    job.scenes.create(number=2, key_moment_seconds={"required": True})
+    clip = job.produced.create(
+        kind=ProducedItem.Kind.CLIP, scene=marked, file="saved-clip.mp4", seconds=5
+    )
+    marked.key_moment_seconds = {"clip": clip.pk, "start": 1, "end": 2}
+    marked.clean_seconds = {"clip": clip.pk, "start": 0.5, "end": 4.5}
+    marked.save(update_fields=["key_moment_seconds", "clean_seconds"])
+    job.key_moment = marked
+    job.save(update_fields=["key_moment"])
+
+    copied_job = session_copy.copy(original).jobs.get()
+    copied_clip = copied_job.produced.get(kind=ProducedItem.Kind.CLIP)
+    copied_scene = copied_job.scenes.get(number=1)
+
+    assert copied_clip.pk != clip.pk
+    assert copied_clip.scene == copied_job.key_moment == copied_scene
+    assert copied_scene.key_moment_seconds == {"clip": copied_clip.pk, "start": 1, "end": 2}
+    assert copied_scene.clean_seconds == {"clip": copied_clip.pk, "start": 0.5, "end": 4.5}
+    assert copied_job.scenes.get(number=2).key_moment_seconds == {"required": True}
+
+
 @pytest.mark.parametrize("running", ["producer", "scene step"])
 def test_a_session_still_working_is_not_copied(
     made_card_ad: ProducedItem,  # noqa: F811
