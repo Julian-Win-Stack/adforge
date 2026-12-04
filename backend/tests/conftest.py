@@ -45,7 +45,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, notices, product_card
+from jobs import assembly, beat_tracking, notices, product_card
 from jobs.library import SentList
 from jobs.models import Job
 from jobs.pace import h3_clip_seconds
@@ -473,6 +473,13 @@ def plan_with(*lines: str) -> dict[str, Any]:
 
 # The planning checks' arguments when the shop owner has made no choice.
 NO_CHOICES: dict[str, Any] = {}
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Parallel test workers would each compile librosa's beat tracking at once and can write
+    # a broken cache; compile it once first, in the process that starts them.
+    if not hasattr(config, "workerinput"):
+        beat_tracking.warm_up()
 
 
 @pytest.fixture(autouse=True)
