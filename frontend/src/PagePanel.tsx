@@ -6,7 +6,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
-import { ApiError, type Message } from "./api";
+import { ApiError, apiFetch, type Message } from "./api";
 import { ChevronIcon, ImageIcon } from "./icons";
 import type { PagePanelState } from "./pagePanelState";
 import { PHOTO_TYPES, Thumb, pastedPhotos, type Photo } from "./photos";
@@ -21,7 +21,7 @@ function shownName(url: string) {
 /** The file a photo is sent as: a photo already on the server is fetched back. */
 async function asFile(photo: Photo): Promise<File> {
   if ("file" in photo) return photo.file;
-  const response = await fetch(photo.url);
+  const response = await apiFetch(photo.url);
   if (!response.ok) throw new Error(`The server answered ${response.status}.`);
   const type = response.headers.get("Content-Type") ?? "";
   return new File([await response.arrayBuffer()], photo.name, { type });

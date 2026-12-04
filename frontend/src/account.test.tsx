@@ -1,0 +1,337 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "./App";
+import type { Session } from "./api";
+
+const NOW = "2026-09-20T10:00:00Z";
+const CSRF = "csrf-from-cookie";
+
+type Account = { email: string; password: string; is_staff: boolean };
+type Stored = Session & { owner: string };
+
+/** Stands in for Django's /api/auth/ endpoints and the sessions they guard, as the accounts
+ * spec writes them: every /api/ call needs a signed-in person (401 otherwise), a shop owner
+ * sees only their own chats, and staff see every chat with `owner_email` on the others. */
+function fakeBackend() {
+  const accounts: Account[] = [];
+  const sessions: Stored[] = [];
+  const invites = new Map<string, { email: string; used: boolean }>();
+  const requests: { method: string; url: string; headers: Record<string, string> }[] = [];
+  let signedIn: Account | null = null;
+
+  const me = (account: Account) => ({ email: account.email, is_staff: account.is_staff });
+  const json = (init?: RequestInit) => JSON.parse(String(init?.body ?? "{}"));
+
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const headers = { ...((init?.headers ?? {}) as Record<string, string>) };
+    requests.push({ method, url, headers });
+    const path = new URL(url, "http://app.example").pathname;
+
+    if (path === "/api/auth/me/") {
+      return signedIn ? Response.json(me(signedIn)) : Response.json({}, { status: 401 });
+    }
+    if (path === "/api/auth/sign-in/" && method === "POST") {
+      const { email, password } = json(init);
+      const account = accounts.find(
+        (one) => one.email === String(email).toLowerCase() && one.password === password,
+      );
+      if (!account) {
+        return Response.json({ detail: "That email and password don't match." }, { status: 400 });
+      }
+      signedIn = account;
+      return Response.json(me(account));
+    }
+    if (path === "/api/auth/sign-out/" && method === "POST") {
+      signedIn = null;
+      return new Response(null, { status: 204 });
+    }
+    const invite = path.match(/^\/api\/auth\/invites\/([\w-]+)\/$/);
+    if (invite) {
+      const found = invites.get(invite[1]);
+      if (!found || found.used) return Response.json({ detail: "Not found." }, { status: 404 });
+      if (method === "GET") return Response.json({ email: found.email });
+      const account = { email: found.email, password: json(init).password, is_staff: false };
+      accounts.push(account);
+      found.used = true;
+      signedIn = account;
+      return Response.json(me(account));
+    }
+    if (path === "/api/auth/invites/" && method === "POST") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      invites.set("new-token", { email: json(init).email, used: false });
+      return Response.json({ link: "https://app.example/invite/new-token" }, { status: 201 });
+    }
+
+    if (signedIn === null) return Response.json({ detail: "Sign in." }, { status: 401 });
+    const viewer = signedIn;
+    const visible = sessions.filter((one) => viewer.is_staff || one.owner === viewer.email);
+    if (path === "/api/sessions/" && method === "GET") {
+      return Response.json(
+        visible.map(({ owner, ...session }) => ({
+          ...session,
+          ...(viewer.is_staff && { owner_email: owner === viewer.email ? null : owner }),
+        })),
+      );
+    }
+    if (path === "/api/folders/" && method === "GET") return Response.json([]);
+    const poll = path.match(/^\/api\/sessions\/([\w-]+)\/messages\/$/);
+    if (poll) {
+      const session = visible.find((one) => one.id === poll[1]);
+      if (!session) return Response.json({ detail: "Not found." }, { status: 404 });
+      return Response.json([], {
+        headers: { "X-Session-Name": encodeURIComponent(session.name) },
+      });
+    }
+    if (path.match(/^\/api\/sessions\/[\w-]+\/scenes\/$/)) return Response.json([]);
+    if (path.match(/^\/api\/sessions\/[\w-]+\/$/) && method === "PATCH") {
+      const id = path.split("/")[3];
+      const session = visible.find((one) => one.id === id)!;
+      session.name = json(init).name;
+      return Response.json(session);
+    }
+    throw new Error(`Unexpected request: ${method} ${url}`);
+  });
+
+  return {
+    requests,
+    account(email: string, password: string, is_staff = false) {
+      accounts.push({ email, password, is_staff });
+    },
+    signIn(email: string) {
+      signedIn = accounts.find((one) => one.email === email)!;
+    },
+    /** The session ends on the server, as when it runs out. */
+    endSession() {
+      signedIn = null;
+    },
+    invite(token: string, email: string, used = false) {
+      invites.set(token, { email, used });
+    },
+    session(name: string, owner: string) {
+      sessions.unshift({ id: `session-${sessions.length + 1}`, name, created_at: NOW, owner });
+    },
+  };
+}
+
+function setup() {
+  return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+}
+
+async function shownSidebar() {
+  return within(await screen.findByRole("navigation", { name: "Chats" }));
+}
+
+function sidebar() {
+  return within(screen.getByRole("navigation", { name: "Chats" }));
+}
+
+/** The open chat's title in the top bar. */
+function chatTitle() {
+  return document.querySelector(".chat-title")?.textContent ?? null;
+}
+
+async function signInWith(user: ReturnType<typeof setup>, email: string, password: string) {
+  await user.type(await screen.findByLabelText("Email"), email);
+  await user.type(screen.getByLabelText("Password"), password);
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date(NOW));
+  localStorage.clear();
+  document.cookie = `csrftoken=${CSRF}; path=/`;
+  window.history.replaceState(null, "", "/");
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  document.cookie = "csrftoken=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+});
+
+test("signed out, only the sign-in page shows; the right password opens the app", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.session("Pearl studs", "aryi@shop.example");
+  const user = setup();
+  render(<App />);
+
+  expect(await screen.findByRole("heading", { name: "AdForge" })).toBeTruthy();
+  expect(screen.getByText("Turn your product page into a video ad.")).toBeTruthy();
+  expect(screen.getByText("Forgot your password? Ask for a new invite link.")).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
+  expect(backend.requests.some((r) => r.url === "/api/sessions/")).toBe(false);
+
+  await signInWith(user, "Aryi@shop.example", "pearls-forever");
+
+  expect(await (await shownSidebar()).findByRole("button", { name: "Pearl studs" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+});
+
+test("a wrong password shows the server's words and keeps the sign-in page", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  const user = setup();
+  render(<App />);
+
+  await signInWith(user, "aryi@shop.example", "wrong-one");
+
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "That email and password don't match.",
+  );
+  expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
+});
+
+test("an invite link shows its email, and choosing a password opens the app", async () => {
+  const backend = fakeBackend();
+  backend.invite("tok-123", "hilla@shop.example");
+  window.history.replaceState(null, "", "/invite/tok-123");
+  const user = setup();
+  render(<App />);
+
+  expect(await screen.findByRole("heading", { name: "Welcome to AdForge" })).toBeTruthy();
+  expect(screen.getByText("Choose a password for hilla@shop.example.")).toBeTruthy();
+  await user.type(screen.getByLabelText("Password"), "a-long-password");
+  await user.click(screen.getByRole("button", { name: "Start" }));
+
+  expect(await screen.findByRole("navigation", { name: "Chats" })).toBeTruthy();
+  expect(window.location.pathname).toBe("/");
+  const accepted = backend.requests.find(
+    (r) => r.method === "POST" && r.url === "/api/auth/invites/tok-123/",
+  );
+  expect(accepted?.headers["X-CSRFToken"]).toBe(CSRF);
+});
+
+test("an expired or used invite link says so", async () => {
+  const backend = fakeBackend();
+  backend.invite("old", "hilla@shop.example", true);
+  window.history.replaceState(null, "", "/invite/old");
+  render(<App />);
+
+  expect(
+    await screen.findByText("This invite link has expired or was already used. Ask for a new one."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+});
+
+test("a 401 while using the app brings back sign-in, then the same chat", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.session("Pearl studs", "aryi@shop.example");
+  backend.session("Gold hoops", "aryi@shop.example");
+  backend.signIn("aryi@shop.example");
+  const user = setup();
+  render(<App />);
+
+  await user.click(await (await shownSidebar()).findByRole("button", { name: "Pearl studs" }));
+  await waitFor(() => expect(chatTitle()).toBe("Pearl studs"));
+
+  backend.endSession();
+  // The chat asks for new messages every few seconds; that call meets the 401.
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+
+  await signInWith(user, "aryi@shop.example", "pearls-forever");
+  await waitFor(() => expect(chatTitle()).toBe("Pearl studs"));
+});
+
+test("every unsafe call carries the CSRF token from the cookie", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.session("Pearl studs", "aryi@shop.example");
+  const user = setup();
+  render(<App />);
+
+  await signInWith(user, "aryi@shop.example", "pearls-forever");
+  const chats = await shownSidebar();
+  const row = (await chats.findByRole("button", { name: "Pearl studs" })).closest("li")!;
+  await user.click(within(row).getByRole("button", { name: "Chat options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+  const box = sidebar().getByLabelText("Chat name");
+  await user.clear(box);
+  await user.type(box, "Studs{Enter}");
+  await (await shownSidebar()).findByRole("button", { name: "Studs" });
+
+  const unsafe = backend.requests.filter((r) => r.method !== "GET");
+  expect(unsafe.map((r) => `${r.method} ${r.url}`)).toEqual([
+    "POST /api/auth/sign-in/",
+    "PATCH /api/sessions/session-1/",
+  ]);
+  for (const request of unsafe) expect(request.headers["X-CSRFToken"]).toBe(CSRF);
+  const safe = backend.requests.filter((r) => r.method === "GET");
+  for (const request of safe) expect(request.headers["X-CSRFToken"]).toBeUndefined();
+});
+
+test("staff can invite someone and see other owners' chats under their email", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.session("Aryi's pearls", "aryi@shop.example");
+  backend.session("Hilla's ring", "hilla@shop.example");
+  backend.session("My test chat", "julian@adforge.example");
+  backend.signIn("julian@adforge.example");
+  const user = setup();
+  render(<App />);
+
+  const own = await screen.findByRole("region", { name: "Not in a folder" });
+  expect(within(own).getByRole("button", { name: "My test chat" })).toBeTruthy();
+  expect(within(own).queryByRole("button", { name: "Aryi's pearls" })).toBeNull();
+  const aryi = sidebar().getByRole("region", { name: "aryi@shop.example" });
+  expect(within(aryi).getByRole("button", { name: "Aryi's pearls" })).toBeTruthy();
+  const hilla = sidebar().getByRole("region", { name: "hilla@shop.example" });
+  expect(within(hilla).getByRole("button", { name: "Hilla's ring" })).toBeTruthy();
+
+  await user.click(sidebar().getByRole("button", { name: "Account options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Invite someone" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Invite someone" }));
+  await user.type(dialog.getByLabelText("Email"), "new@shop.example");
+  await user.click(dialog.getByRole("button", { name: "Make link" }));
+  const link = await dialog.findByLabelText("Invite link");
+  expect((link as HTMLInputElement).value).toBe("https://app.example/invite/new-token");
+  await user.click(dialog.getByRole("button", { name: "Copy" }));
+  expect(await navigator.clipboard.readText()).toBe("https://app.example/invite/new-token");
+  expect(await dialog.findByRole("button", { name: "Copied" })).toBeTruthy();
+});
+
+test("a shop owner sees neither Invite someone nor anyone else's chats", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.session("Aryi's pearls", "aryi@shop.example");
+  backend.session("Hilla's ring", "hilla@shop.example");
+  backend.signIn("aryi@shop.example");
+  const user = setup();
+  render(<App />);
+
+  expect(await (await shownSidebar()).findByRole("button", { name: "Aryi's pearls" })).toBeTruthy();
+  expect(sidebar().queryByRole("button", { name: "Hilla's ring" })).toBeNull();
+  await user.click(sidebar().getByRole("button", { name: "Account options" }));
+  expect(screen.queryByRole("menuitem", { name: "Invite someone" })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeTruthy();
+});
+
+test("Sign out goes back to the sign-in page", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.signIn("aryi@shop.example");
+  const user = setup();
+  render(<App />);
+
+  await user.click(await (await shownSidebar()).findByRole("button", { name: "Account options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
+  expect(backend.requests.some((r) => r.url === "/api/auth/sign-out/")).toBe(true);
+});
+
+test("the account's email shows in the sidebar", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.signIn("aryi@shop.example");
+  render(<App />);
+
+  expect(await (await shownSidebar()).findByText("aryi@shop.example")).toBeTruthy();
+});
