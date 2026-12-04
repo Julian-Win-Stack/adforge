@@ -30,17 +30,11 @@ from jobs.plan_form import (
     restoring_archived_plan,
 )
 
-from . import page_video_watch, product_shot_request
+from . import owner_face_requests, page_video_watch, product_shot_request
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET
-from .producer_common import (
-    AdTool,
-    _with_its_page,
-    owner_asks_to_hide_face,
-    text_only_refusal,
-    whole_ad_reminder,
-)
+from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
 
 
 class ReplannedScene(ScenePlan):
@@ -242,7 +236,15 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 )
             key_moment = self._key_moment(job, kept, checked, key_moment)
             face = self._key_moment_face(
-                call, job, checked, kept, key_moment, cast, key_moment_face, owner_no_face_quote
+                call,
+                job,
+                checked,
+                kept,
+                key_moment,
+                cast,
+                key_moment_face,
+                owner_no_face_quote,
+                old_scene_count=len(old),
             )
             if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
@@ -299,6 +301,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
         cast: list[CastMember],
         face: str | None,
         owner_no_face_quote: str | None,
+        *,
+        old_scene_count: int,
     ) -> str:
         # The answer saves a separate snapshot of plan_card.chosen for each ad.
         answer = job.chosen_plan or {}
@@ -314,12 +318,22 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     'Leave the key-moment face empty for an idea that says "no one" on screen.'
                 )
             return ""
-        if key_moment is None or owner_asks_to_hide_face(call, owner_no_face_quote):
+        if key_moment is None:
             return ""
 
+        earlier = kept.get(key_moment)
+        if owner_face_requests.allows_no_face(
+            call,
+            job,
+            owner_no_face_quote,
+            key_moment=key_moment,
+            scene_count=len(self.scenes),
+            earlier=earlier,
+            old_scene_count=old_scene_count,
+        ):
+            return ""
         scene = self.scenes[key_moment - 1]
         people = (scene.people or []) if isinstance(scene, _StoredReplannedScene) else []
-        earlier = kept.get(key_moment)
         if (
             face is None
             and earlier is not None
@@ -627,7 +641,8 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     owner_no_face_quote: str | None = Field(
         default=None,
         description="The owner's full sentence asking for a hidden face, hands only, or no "
-        "people. Leave it null when they made no such request.",
+        "people. Keep any ad or scene they named in the quote. Leave it null when they made no "
+        "such request.",
     )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
     cast: list[PlannedCastMember] = Field(

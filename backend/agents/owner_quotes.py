@@ -1,7 +1,7 @@
 """Check the producer's quotes against the owner's own chat, keeping their sources."""
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 from django.db.models import QuerySet
@@ -52,30 +52,38 @@ def check_session_quotes(
     return check_quotes(_said(session, through), quotes)
 
 
-def is_owner_sentence(
-    session: Session, quote: str, *, through: int, typed_only: bool = False
-) -> bool:
+def is_owner_sentence(session: Session, quote: str, *, through: int) -> bool:
     """Check a full sentence or standalone line, so a quote cannot drop a negation."""
-    return bool(owner_sentence_sources(session, quote, through=through, typed_only=typed_only))
+    return next(owner_sentence_sources(session, quote, through=through), None) is not None
 
 
 def owner_sentence_sources(
     session: Session, quote: str, *, through: int, typed_only: bool = False
-) -> list[Message]:
-    """The messages that contain the quote as a complete sentence of the owner's own."""
+) -> Iterator[Message]:
+    """Find messages with the whole quoted sentence so callers can check their context."""
+    words = _words(quote.strip().rstrip(".!?"))
+    if not words:
+        return
     messages = _said(session, through)
     if typed_only:
         messages = messages.filter(answers_plan_card__isnull=True)
-    return [message for message in messages if message_has_owner_sentence(message, quote)]
+    for message in messages:
+        if _contains_sentence(message.text, words):
+            yield message
 
 
 def message_has_owner_sentence(message: Message, quote: str) -> bool:
+    """Check the complete quoted sentence against one owner message."""
     if message.role != Message.Role.USER or message.pasted_page:
         return False
     words = _words(quote.strip().rstrip(".!?"))
-    return bool(words) and any(
+    return bool(words) and _contains_sentence(message.text, words)
+
+
+def _contains_sentence(text: str, words: list[str]) -> bool:
+    return any(
         _words(sentence.strip().rstrip(".!?")) == words
-        for sentence in re.split(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n", message.text)
+        for sentence in re.split(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n", text)
     )
 
 
