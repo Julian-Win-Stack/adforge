@@ -86,6 +86,18 @@ class Session(models.Model):
         help_text="The working producer copy's own heartbeat. Once it is older than "
         "PRODUCER_DEAD_AFTER_SECONDS that copy has died, and another may take its place.",
     )
+    producer_gathered_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the Producer last gathered its conversation for a turn, as it moved "
+        "its read mark. Blank when it never has.",
+    )
+    producer_idle_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the Producer last stopped working and went idle. Earlier than "
+        "producer_gathered_at while it works on.",
+    )
     paused_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -330,6 +342,20 @@ class Message(models.Model):
         blank=True,
         help_text="The Langfuse trace of the agent's work on the user's message, which each "
         "time it works on it adds to. Blank when not traced.",
+    )
+    producer_given_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the Producer was first given the message: it keeps its place in the "
+        "Producer's conversation from then on. The Producer's own replies are given as they "
+        "are written. Blank until it is given.",
+    )
+    arrived_mid_work = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="An owner message that arrived while a Producer turn was in flight, decided "
+        "once as the Producer first gathers it: the Producer is told its last turn didn't "
+        "see it.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 

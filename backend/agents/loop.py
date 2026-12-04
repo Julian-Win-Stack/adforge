@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
@@ -366,6 +366,22 @@ def _work(
     before_turn: Callable[[Session], ToolCall | None] | None = None,
     before_reply: Callable[[], None] | None = None,
 ) -> WorkEnd:
+    """Let `agent` work, and, for the Producer, record when it stops: a message sent from
+    then on arrived while it was idle, not while a turn was in flight."""
+    try:
+        return _turns(agent, session, before_turn=before_turn, before_reply=before_reply)
+    finally:
+        if agent.keeps_read_mark:
+            Session.objects.filter(pk=session.pk).update(producer_idle_since=timezone.now())
+
+
+def _turns(
+    agent: Agent,
+    session: Session,
+    *,
+    before_turn: Callable[[Session], ToolCall | None] | None = None,
+    before_reply: Callable[[], None] | None = None,
+) -> WorkEnd:
     # A tool that was running when the last worker stopped runs again first: the agent
     # can't take another turn until every tool it asked for has handed back a result.
     interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
@@ -385,6 +401,8 @@ def _work(
                 before_turn(locked) if before_turn is not None and locked is not None else None
             )
             if app_call is None:
+                if locked is not None:
+                    _decide_which_arrived_mid_work(locked)
                 conversation, read_up_to, steps, notes = _conversation(agent, session)
                 withdrawn_wake = (
                     locked is not None
@@ -392,12 +410,17 @@ def _work(
                     and _only_withdrawn(locked, agent, conversation, steps, notes)
                 )
                 # Message writes take the same lock, so the mark and conversation agree.
-                if locked is not None and read_up_to > locked.producer_read_up_to:
-                    locked.producer_read_up_to = read_up_to
-                    locked.save(update_fields=["producer_read_up_to"])
+                if locked is not None:
+                    locked.producer_read_up_to = max(read_up_to, locked.producer_read_up_to)
+                    locked.producer_gathered_at = timezone.now()
+                    locked.save(update_fields=["producer_read_up_to", "producer_gathered_at"])
                 if withdrawn_wake:
                     return WorkEnd(read_up_to, withdrawn_wake=True)
         if app_call is not None:
+            # Code made the call for the messages it read: they come before it.
+            session.messages.filter(
+                seq__lte=app_call.read_up_to, producer_given_at__isnull=True
+            ).update(producer_given_at=app_call.created_at)
             settle(agent, app_call, counted=False)
             worked = True
             continue
@@ -405,7 +428,12 @@ def _work(
         # pictures were added may already have answered this same owner message.
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
             # A passive page video note still belongs in its next Producer turn.
-            _read(steps, [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS])
+            _read(
+                session,
+                read_up_to,
+                steps,
+                [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS],
+            )
             if before_reply is not None:
                 before_reply()
             return WorkEnd(read_up_to)
@@ -452,8 +480,8 @@ def _work(
                     fold.fold_if_past(
                         session, agent.name, agent.purpose, background=[*steps, *notes]
                     )
-                # Only mark the steps and notes given on this turn.
-                _read(steps, notes)
+                # Only mark the messages, steps and notes given on this turn.
+                _read(session, read_up_to, steps, notes)
                 if fresh_marks:
                     # Fresh marked pictures get the same budget on replay until this
                     # turn's reply and tool calls are kept with their read mark.
@@ -465,7 +493,9 @@ def _work(
                 if before_reply is not None and (not turn.calls or stopped):
                     before_reply()
                 if turn.says:
-                    messages.add(session, role=Message.Role.AGENT, text=turn.says)
+                    reply = messages.add(session, role=Message.Role.AGENT, text=turn.says)
+                    # Its own reply is given as it is written, before anything said since.
+                    Message.objects.filter(pk=reply.pk).update(producer_given_at=F("created_at"))
                 if stopped:
                     say_it_stopped(
                         session,
@@ -496,6 +526,23 @@ def _work(
                     _refuse_unrun(call, held)
                 else:
                     settle(agent, call, new=True)
+
+
+def _decide_which_arrived_mid_work(locked: Session) -> None:
+    """Decide, once, for each owner message the Producer is about to gather for the first
+    time, whether it arrived while a Producer turn was in flight: after the Producer last
+    gathered its conversation and before it went idle after that. One sent while it was idle
+    arrived after it went idle, and gets no line (`MID_WORK`)."""
+    gathered = locked.producer_gathered_at
+    if gathered is None:
+        return
+    arrived = Q(created_at__gt=gathered)
+    idle = locked.producer_idle_since
+    if idle is not None and idle >= gathered:
+        arrived &= Q(created_at__lt=idle)
+    locked.messages.filter(
+        arrived, seq__gt=locked.producer_read_up_to, role=Message.Role.USER
+    ).update(arrived_mid_work=True)
 
 
 def _why_apart(agent: Agent, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -1194,12 +1241,11 @@ def _conversation(
 ) -> tuple[list[Happened], int, list[SceneStep], list[SystemNote]]:
     """Everything said in the session, every tool the agent called, every scene step its
     tools started that has finished, and, for an agent that reads them, every system note,
-    in the order they happened. With it, the number of the last message in it, and the
-    scene steps and system notes in it.
+    in the order they happened to the agent (`_in_the_order_given`). With it, the number of
+    the last message in it, and the scene steps and system notes in it.
 
-    A step comes where the agent was first given it, not when it finished, and one not
-    given yet comes last. A step that finished while a turn was being taken is given on the
-    next, so it never lands behind a reply that hadn't seen it.
+    An owner message that arrived while a turn was in flight comes with a line saying its
+    last turn didn't see it (`MID_WORK`), decided once as it is first gathered.
 
     A message with no words from the agent's side is left out: the app posts one to show
     the shop owner a file, and the tool or step that made the file already tells the agent
@@ -1207,9 +1253,7 @@ def _conversation(
     picture on it. A notice is left out too: it is code telling the shop owner about a
     fallback, which the tool's result already told the agent, and given as the agent's own
     words it would read as something it said. So is the page panel's message: code keeps
-    its pasted page as the page, and a system note tells the agent so.
-
-    A system note comes where the agent was first given it, as a step does."""
+    its pasted page as the page, and a system note tells the agent so."""
     from . import producer_tips
 
     said = list(
@@ -1230,23 +1274,18 @@ def _conversation(
         if agent.reads_system_notes
         else []
     )
-    happened: list[tuple[datetime, Message | ToolCall | SceneStep | SystemNote]] = [
-        *(
-            (message.created_at, message)
+    in_order = _in_the_order_given(
+        [
+            message
             for message in said
             if message.role != Message.Role.NOTICE
             and not message.pasted_page
             and (message.text or message.role == Message.Role.USER)
-        ),
-        *((call.created_at, call) for call in session.tool_calls.filter(agent=agent.name)),
-        *((step.producer_read_at, step) for step in read if step.producer_read_at),
-        *((note.read_at, note) for note in notes if note.read_at),
-    ]
-    in_order: list[Message | ToolCall | SceneStep | SystemNote] = [
-        *(each for _, each in sorted(happened, key=lambda each: each[0])),
-        *unread,
-        *(note for note in notes if note.read_at is None),
-    ]
+        ],
+        list(session.tool_calls.filter(agent=agent.name)),
+        read + unread,
+        notes,
+    )
     newest = (
         picture_budget.newest_picture_answers(
             each for each in in_order if isinstance(each, ToolCall)
@@ -1282,6 +1321,8 @@ def _conversation(
                     text=f"{SYSTEM_NOTE} The following owner message is for ad {each.step_ad}."
                 )
             )
+        if isinstance(each, Message) and each.role == Message.Role.USER and each.arrived_mid_work:
+            conversation.append(StepFinished(text=f"{SYSTEM_NOTE} {MID_WORK}"))
         conversation.append(
             _as_given(
                 each,
@@ -1301,6 +1342,55 @@ def _conversation(
             )
         )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
+
+
+type _Given = Message | ToolCall | SceneStep | SystemNote
+
+
+def _in_the_order_given(
+    said: list[Message], calls: list[ToolCall], steps: list[SceneStep], notes: list[SystemNote]
+) -> list[_Given]:
+    """Everything in the order it happened to the Producer (ticket #1185). What it was given
+    keeps the place where it was first given it, and what it made itself (its tool calls,
+    its replies) comes where it made it. What it hasn't been given yet comes after all of
+    that, so a message, a note or a step's result that came while a turn was in flight sits
+    after that turn's reply and the answers of its calls, never before. Items given on the
+    same turn come in the order they happened. So each turn's conversation begins with the
+    one before, item for item."""
+    everything: list[_Given] = [*said, *calls, *steps, *notes]
+    given: list[tuple[datetime, _Given]] = []
+    not_given: list[_Given] = []
+    for each in everything:
+        at = _given_at(each)
+        if at is None:
+            not_given.append(each)
+        else:
+            given.append((at, each))
+    given.sort(key=lambda pair: (pair[0], *_happened(pair[1])))
+    not_given.sort(key=_happened)
+    return [*(each for _, each in given), *not_given]
+
+
+def _given_at(each: _Given) -> datetime | None:
+    """When the Producer was first given `each`, or made it: None until it is given."""
+    if isinstance(each, Message):
+        return each.producer_given_at
+    if isinstance(each, ToolCall):
+        return each.created_at
+    if isinstance(each, SceneStep):
+        return each.producer_read_at
+    return each.read_at
+
+
+def _happened(each: _Given) -> tuple[datetime, int, int]:
+    """When `each` happened, then which kind and row it is, so ties never change places."""
+    if isinstance(each, Message):
+        return (each.created_at, 0, each.pk)
+    if isinstance(each, ToolCall):
+        return (each.created_at, 1, each.pk)
+    if isinstance(each, SceneStep):
+        return (each.finished_at or each.started_at, 2, each.pk)
+    return (each.created_at, 3, each.pk)
 
 
 def _show_marks(session: Session, conversation: list[Happened]) -> tuple[list[Happened], set[int]]:
@@ -1398,10 +1488,16 @@ def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
     )
 
 
-def _read(steps: list[SceneStep], notes: list[SystemNote]) -> None:
-    """Mark these scene steps' results as given to the agent that started them, and these
-    system notes as given to the producer."""
+def _read(
+    session: Session, read_up_to: int, steps: list[SceneStep], notes: list[SystemNote]
+) -> None:
+    """Mark the messages up to `read_up_to` as given to the producer, these scene steps'
+    results as given to the agent that started them, and these system notes as given to the
+    producer: all at one time, so from now on they keep the order they were given in."""
     now = timezone.now()
+    session.messages.filter(seq__lte=read_up_to, producer_given_at__isnull=True).update(
+        producer_given_at=now
+    )
     SceneStep.objects.filter(
         pk__in=[step.pk for step in steps], producer_read_at__isnull=True
     ).update(producer_read_at=now)
@@ -1412,6 +1508,14 @@ def _read(steps: list[SceneStep], notes: list[SystemNote]) -> None:
 
 # How a system note begins, so the agent reads it as the app's and not the shop owner's.
 SYSTEM_NOTE = "From the app, not the shop owner:"
+
+# The line given directly before an owner message that arrived while the Producer was
+# working (ticket #1185): its last turn never saw the message.
+MID_WORK = (
+    "The shop owner sent the next message while you were working. Your last turn did not "
+    "see it. Answer it, apply it to work that has not started, say in one line what it "
+    "means for work already being made, and carry on with what is still wanted."
+)
 
 
 def _as_given(
