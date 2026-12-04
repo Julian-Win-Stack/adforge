@@ -58,6 +58,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
             "shows": shows,
             "seconds": 5,
             "text_only": False,
+            "product_motion": "moved",
             "people": [person["name"]],
             "speaker": person["name"],
             "line": line,

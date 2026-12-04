@@ -13,7 +13,8 @@ import fcntl
 import json
 import os
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
@@ -35,7 +36,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs.plan_form import EARLIER_PRESENTER
+from jobs.plan_form import EARLIER_PRESENTER, restore_archived_plan
 
 from .saved_ads import SavedAd, as_plan_scene
 
@@ -103,6 +104,12 @@ class OwnerNotesProvider:
         `words_per_second`, as round 4's real voice did."""
         self.phase = "notes"
         self.fake.words_per_second = words_per_second
+
+    @contextmanager
+    def replay_first_version(self) -> Iterator[None]:
+        """Use the saved plan and media while rebuilding the ad the owner saw."""
+        with gateway.use_model(self), restore_archived_plan():
+            yield
 
     # Text.
 

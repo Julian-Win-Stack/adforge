@@ -67,6 +67,7 @@ Kind = Annotated[
 ]
 Side = Annotated[Literal["front", "back", "side", "top", "none"], Fixed]
 Alone = Annotated[Literal["yes", "no"], Fixed]
+PrintedText = Annotated[Literal["none", "a few large words", "many words or small print"], Fixed]
 
 # The video API's limits on one clip's call (#210 point 13). Its limit on pieces is the
 # gateway's, where the call is checked.
@@ -132,6 +133,7 @@ class PictureLabel(_Shape):
     side: Side
     alone: Alone = Field(description="yes: the product alone on a plain background.")
     colour: Colour = Field(description="The product's colour in the picture, one short word.")
+    printed_text: PrintedText | Literal[""] = ""
     target: str = Field(
         default="", description="For a line-up, the product's position in it; else empty."
     )

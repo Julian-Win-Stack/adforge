@@ -18,15 +18,19 @@ from jobs.models import Job, ProductPhoto
 from jobs.notices import warnings_for_ad
 
 from .conftest import (
+    LABELLED,
     MISSING_SHOP_LOGO,
     READABLE,
     SHAMPOO_PHOTO_PATH,
     SHAMPOO_PICKED,
     FakeFirecrawl,
+    ScriptedProducer,
+    given_to_the_producer,
     labelled_by_the_call,
     paid_for,
     photo,
     picture,
+    producer_turns,
     recorded,
 )
 
@@ -163,6 +167,30 @@ def kept(job: Job) -> list[dict[str, Any]]:
 def notices(api: APIClient, session_id: str) -> list[tuple[str, str]]:
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     return [(m["level"], m["text"]) for m in messages if m["role"] == "notice"]
+
+
+@pytest.mark.parametrize("printed_text", ["none", "a few large words", "many words or small print"])
+def test_labelled_product_print_is_readable_in_the_library(
+    printed_text: str,
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    fake_model.answer_unscripted(
+        "label_photo", lambda _: {**LABELLED, "printed_text": printed_text}
+    )
+
+    producer.told(
+        f"Look at the product on {product_page_url}.",
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        "I have the product photos.",
+    )
+
+    [page] = [
+        item for item in given_to_the_producer(producer_turns()) if item.get("tool") == "read_page"
+    ]
+    assert f"Printed text: {printed_text}." in page["result"]
 
 
 def test_every_kept_page_photo_carries_the_pickers_fixed_fields_and_one_label(

@@ -39,9 +39,11 @@ from .plan_checks import (
     CheckedPlan,
     check_plan,
     new_scene,
+    product_motion_warning,
     product_shot_problems,
     scene_fields,
     speech_problem,
+    usable_shop_photos,
 )
 from .plan_form import PlanForm, SavedPerson, ScenePlan, SceneWithPurpose
 from .work import _estimated_scene_seconds, person_shown_for
@@ -170,12 +172,17 @@ def edit_form_scene(
                 voice=voice,
                 product_checks=() if legacy_view or replacement is None else (number,),
                 reused=reused,
+                motion_warning_for=index + 1,
             )
             warnings = checked.warnings
             if replacement is not None:
                 fields.update(scene_fields(replacement, checked.paths[index]))
                 if changed_view:
                     fields["reused_product_view"] = False
+        elif overlay is not None and scene.product_motion == "moved":
+            photos = usable_shop_photos(library_of(job), product_options.chosen(job))
+            if warning := product_motion_warning(old_plan, photos):
+                warnings.append(f"Scene {number}: {warning}")
         if overlay is not None:
             fields["overlay"] = " ".join(overlay.split())
         changed = [name for name in fields if getattr(scene, name) != fields[name]]
@@ -183,6 +190,7 @@ def edit_form_scene(
             "plain_photo_reason",
             "owner_shot_quote",
             "owner_shot_permissions",
+            "product_motion",
             "reused_product_view",
         }
         filmed = set(changed) - {"overlay", "purpose", *metadata}
@@ -269,7 +277,13 @@ def add_form_scene(
             if scene.reused_product_view
         )
         checked = _check_form(
-            job, candidate, person=person, voice=voice, product_checks=(at,), reused=reused
+            job,
+            candidate,
+            person=person,
+            voice=voice,
+            product_checks=(at,),
+            reused=reused,
+            motion_warning_for=at,
         )
         added = new_scene(
             job,
@@ -316,6 +330,7 @@ def scene_plan(scene: Scene) -> ScenePlan:
         "saved_person_in_shot": scene.saved_person_in_shot,
         "line": scene.line or None,
         "start_photo": scene.start_photo,
+        "product_motion": scene.product_motion or None,
     }
     if not scene.on_screen:
         retained = scene.silent or {}
@@ -359,6 +374,7 @@ def _check_form(
     voice: str | None = None,
     product_checks: tuple[int, ...] = (),
     reused: tuple[int, ...] = (),
+    motion_warning_for: int | None = None,
 ) -> CheckedPlan:
     saved_person = (
         SavedPerson(looks=job.person_looks, gender="man" if job.person_gender == "man" else "woman")
@@ -385,6 +401,7 @@ def _check_form(
         listed_colours=job.product.colours,
         target_seconds=job.target_seconds,
         cast=members(job),
+        motion_warnings_for=() if motion_warning_for is None else (motion_warning_for,),
     )
     if product_checks:
         checked.problems.extend(

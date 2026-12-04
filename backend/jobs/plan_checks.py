@@ -73,6 +73,7 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
     return {
         **fields,
         "line": scene.line or "",
+        "product_motion": scene.product_motion or "",
         "kind": path.kind,
         "person_shown": path.person_shown,
         "silent": (
@@ -148,6 +149,19 @@ def product_shot_problems(
     return problems
 
 
+def product_motion_warning(scene: ScenePlan, option_photos: Sequence[LibraryEntry]) -> str:
+    if scene.on_screen == "text" or scene.product_motion != "moved":
+        return ""
+    if not any(photo.printed_text == "many words or small print" for photo in option_photos):
+        return ""
+    return (
+        "Small print can waver when the product moves because the video model redraws "
+        "the label in every frame. Keep the product still and let the camera or nearby "
+        "hands move. Or keep the action, show the product smaller with the label partly "
+        "turned away, and put the words on screen in the edit."
+    )
+
+
 def check_plan(
     plan: PlanForm,
     library: Sequence[LibraryEntry],
@@ -159,6 +173,7 @@ def check_plan(
     target_seconds: int | None = None,
     cast: Sequence[CastMember] | None = None,
     require_photographed_option: bool = False,
+    motion_warnings_for: Collection[int] | None = None,
 ) -> CheckedPlan:
     """Collect every problem without changing the plan. The paths are complete on success."""
     by_number = {item.number: item for item in library}
@@ -197,9 +212,8 @@ def check_plan(
     option = product_options.named_in(listed_options, selected)
     shop_photos = usable_shop_photos(library)
     shown_options = list(dict.fromkeys(photo.option for photo in shop_photos if photo.option))
-    missing = any(scene.on_screen != "text" for scene in plan.scenes) and not any(
-        not option or item.option in ("", option) for item in shop_photos
-    )
+    option_photos = usable_shop_photos(shop_photos, option)
+    missing = any(scene.on_screen != "text" for scene in plan.scenes) and not option_photos
     needs_product_photo = missing and (not shop_photos or bool(chosen))
     if require_photographed_option and option and shown_options and option not in shown_options:
         findings.append(
@@ -250,6 +264,10 @@ def check_plan(
             owner_chose=bool(chosen),
             named_cast=cast is not None,
         )
+        if (motion_warnings_for is None or number in motion_warnings_for) and (
+            warning := product_motion_warning(scene, option_photos)
+        ):
+            scene_findings.append(_Finding(warning))
         findings.extend(finding.with_prefix(f"Scene {number}: ") for finding in scene_findings)
     cuts = [scene.seconds for scene in plan.scenes]
     duration = ad_seconds(cuts)

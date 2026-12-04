@@ -113,6 +113,7 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
         "seconds": scene.get("seconds"),
         "start_photo": scene.get("start_photo"),
         "text_only": text_only,
+        "product_motion": None if text_only else scene.get("product_motion") or "still",
         "people": [EARLIER_PRESENTER] if scene.get("saved_person_in_shot") else [],
         "speaker": EARLIER_PRESENTER if line and not text_only else None,
         "line": line,

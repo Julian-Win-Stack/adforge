@@ -58,10 +58,12 @@ def test_the_first_version_writes_round_4s_scenes_on_the_current_plan_form(tmp_p
         tools=(),
     )
 
-    [call] = provider.take_turn(request).turn.calls
-    written = OneAgentWritePlan.model_validate(call.arguments)
+    with provider.replay_first_version():
+        [call] = provider.take_turn(request).turn.calls
+        written = OneAgentWritePlan.model_validate(call.arguments)
     assert [scene.line for scene in written.scenes] == ["Rings again?", "It fights rings."]
     first, second = written.scenes
+    assert first.product_motion is None and second.product_motion is None
     [presenter] = written.cast
     assert (first.people, first.speaker) == ([presenter.name], presenter.name)
     assert (second.people, second.speaker, second.shows) == ([], presenter.name, ad.scenes[1].shows)

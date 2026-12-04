@@ -139,6 +139,7 @@ def eval_plan() -> dict[str, Any]:
                 "speaker": "Presenter",
                 "line": DIALOGUE[number - 1],
                 "text_only": False,
+                "product_motion": "still" if number == 2 else "moved",
                 "seconds": h3_clip_seconds(len(DIALOGUE[number - 1].split())),
             }
             for number, (shows, purpose) in enumerate(

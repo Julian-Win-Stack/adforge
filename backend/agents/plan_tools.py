@@ -1,7 +1,7 @@
 """The Producer's tool for saving a checked plan."""
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, ClassVar
 
 from django.db import transaction
 from pydantic import Field, StrictInt, field_validator, model_validator
@@ -23,6 +23,7 @@ from jobs.plan_form import (
     PlanWords,
     ScenePlan,
     SceneWithPurpose,
+    restoring_archived_plan,
 )
 
 from . import page_video_watch, product_shot_request
@@ -48,6 +49,8 @@ class _StoredReplannedScene(ReplannedScene, SceneWithPurpose):
 
 
 class OneAgentReplannedScene(FreeScenePlan):
+    _reads_archived_motion: ClassVar[bool] = True
+
     same_as: int | None = Field(
         default=None,
         description="The earlier scene number to keep if its plan is unchanged.",
@@ -185,17 +188,18 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     or stale.current_clip(scene) is not None
                 )
             }
-            checked.problems.extend(
-                product_shot_problems(
-                    [
-                        plan_edits.scene_plan(kept[number]) if number in kept else scene
-                        for number, scene in enumerate(self.scenes, 1)
-                    ],
-                    library,
-                    checking=new,
-                    reused=reused_views,
+            if not restoring_archived_plan():
+                checked.problems.extend(
+                    product_shot_problems(
+                        [
+                            plan_edits.scene_plan(kept[number]) if number in kept else scene
+                            for number, scene in enumerate(self.scenes, 1)
+                        ],
+                        library,
+                        checking=new,
+                        reused=reused_views,
+                    )
                 )
-            )
             key_moment = self._key_moment(job, kept, checked, key_moment)
             if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
@@ -385,6 +389,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             # on its own, so the legacy length rewrite won't run on the checked new plan.
             legacy = []
             new_purposes = []
+            revised_product_motion = []
             for number, scene in kept.items():
                 planned = self.scenes[number - 1]
                 if scene.seconds is None:
@@ -397,8 +402,12 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 ):
                     scene.purpose = planned.purpose
                     new_purposes.append(scene)
+                if scene.product_motion != (planned.product_motion or ""):
+                    scene.product_motion = planned.product_motion or ""
+                    revised_product_motion.append(scene)
             Scene.objects.bulk_update(legacy, ["seconds"])
             Scene.objects.bulk_update(new_purposes, ["purpose"])
+            Scene.objects.bulk_update(revised_product_motion, ["product_motion"])
         if cast is None:
             job.person_gender = self.person.gender if self.person else ""
             job.person_looks = self.person.looks if self.person else ""
