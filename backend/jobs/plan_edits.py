@@ -138,6 +138,9 @@ def edit_form_scene(
         warnings: list[str] = []
         old_plan = scene_plan(scene)
         changed_view = replacement is not None and _changed_product_view(old_plan, replacement)
+        legacy_view = not changed_view and not (
+            scene.product_setting or scene.distance or scene.owner_shot_permissions
+        )
         if replacement is not None or person is not None or voice is not None:
             if (
                 isinstance(old_plan, SceneWithPurpose)
@@ -161,7 +164,12 @@ def edit_form_scene(
                 if each.reused_product_view and (each != scene or not changed_view)
             )
             checked = _check_form(
-                job, candidate, person=person, voice=voice, product_checks=(number,), reused=reused
+                job,
+                candidate,
+                person=person,
+                voice=voice,
+                product_checks=() if legacy_view or replacement is None else (number,),
+                reused=reused,
             )
             warnings = checked.warnings
             if replacement is not None:
@@ -291,7 +299,10 @@ def _scene_index(scenes: Sequence[Scene], number: int) -> int:
 
 def _changed_product_view(before: ScenePlan, after: ScenePlan) -> bool:
     fields = ("on_screen", "shows", "start_photo", "saved_person_in_shot", *PRODUCT_FRAME_CHOICES)
-    return any(getattr(before, field, None) != getattr(after, field, None) for field in fields)
+    return any(
+        (getattr(before, field, None) or None) != (getattr(after, field, None) or None)
+        for field in fields
+    )
 
 
 def scene_plan(scene: Scene) -> ScenePlan:

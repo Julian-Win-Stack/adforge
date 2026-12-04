@@ -101,6 +101,22 @@ def test_a_plain_photo_can_be_kept_for_detail_or_replaced_with_a_photo_in_a_plac
     )
     assert "Scene 2 starts from a plain shop photo" in results_of("add_scene")[-1]
 
+    # A plan saved before these fields existed is still editable without reframing its shot.
+    job.scenes.update(product_setting="", distance="")
+    earlier = product_scene(start_photo=2, product_setting="", distance=None)
+    producer.told(
+        "Shorten the saved shot and try a different action.",
+        ("edit_scene", {"scene": 1, "scene_plan": earlier | {"seconds": 4}}),
+        (
+            "edit_scene",
+            {"scene": 1, "scene_plan": earlier | {"shows": "An open box waits behind it."}},
+        ),
+        "The shot is shorter. A new shot needs a setting.",
+    )
+    shortened, changed_view = results_of("edit_scene")[-2:]
+    assert shortened.startswith("Changed the plan")
+    assert "Fill product_setting" in changed_view
+
 
 def test_a_product_shot_cannot_repeat_the_same_photo_and_distance(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
