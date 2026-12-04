@@ -1098,9 +1098,9 @@ class SavedMusic:
 
 
 def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> SavedMusic:
-    """Make music from the brief and keep up to `seconds` of it, starting at the beginning."""
-    from chat.models import Message
-    from jobs import assembly, notices
+    """Make music from the brief and keep the whole track: the music model writes a whole
+    song whatever length is asked, and the ad ends on that song's own ending (#1180)."""
+    from jobs import assembly
 
     handoff = MusicHandoff(prompt=prompt, seconds=seconds)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
@@ -1113,31 +1113,13 @@ def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> S
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / f"track{extension}"
             source.write_bytes(music)
-            original_seconds = assembly.seconds_of(source)
-            kept_seconds = original_seconds
-            kept = source
-            if original_seconds > handoff.seconds:
-                start = Path(folder) / f"start{extension}"
-                try:
-                    assembly.keep_audio_start(source, start, handoff.seconds)
-                    kept_seconds = assembly.seconds_of(start)
-                except assembly.AssemblyFailed as error:
-                    if job is None:
-                        raise
-                    notices.post_notice(
-                        job,
-                        notices.MUSIC_TRIM_FAILED,
-                        f"Could not shorten the made music. Kept the full track: {error}",
-                        Message.Level.PROBLEM,
-                    )
-                else:
-                    kept = start
-            key = file_store.save_file(f"{purpose}{extension}", kept)
+            track_seconds = assembly.seconds_of(source)
+            key = file_store.save_file(f"{purpose}{extension}", source)
         return _Made(
-            result=SavedMusic(key, kept_seconds),
-            output={"file": key, "seconds": kept_seconds},
+            result=SavedMusic(key, track_seconds),
+            output={"file": key, "seconds": track_seconds},
             bill=_Bill(
-                audio_seconds=original_seconds,
+                audio_seconds=track_seconds,
                 cost_usd=catalog.music_cost_usd(model),
             ),
         )

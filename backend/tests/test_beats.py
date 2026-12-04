@@ -11,8 +11,10 @@ import wave
 import numpy as np
 import pytest
 
+from adforge import file_store
 from gateway.fake import _tone_frames, _with_knocks
-from jobs.beats import find_beats, on_the_beat
+from jobs.beats import find_beats, music_beats, on_the_beat
+from jobs.models import ProducedItem
 
 RATE = 8000
 
@@ -130,3 +132,15 @@ def test_music_ffmpeg_cant_read_has_no_beats_and_says_why() -> None:
     found = music_beats(music)  # type: ignore[arg-type]
 
     assert found.times is None and "ffmpeg couldn't read the music" in found.missing
+
+
+@pytest.mark.parametrize(("repeat", "last_beat"), [(False, 7.8), (True, 15.8)])
+def test_a_short_track_has_beats_past_its_end_only_when_the_ad_repeats_it(
+    repeat: bool, last_beat: float
+) -> None:
+    music = ProducedItem(file=file_store.save("short-track.wav", track(8, 0.5)))
+
+    found = music_beats(music, through=16, repeat=repeat)
+
+    assert found.times is not None
+    assert max(found.times) == pytest.approx(last_beat, abs=1 / 30)

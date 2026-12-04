@@ -139,6 +139,7 @@ class SetCutWindows(AdTool):
                 or ad.made_from_id != music.pk
                 or not timeline.matches(ad.cuts)
                 or ad.music_beat_cuts != list(timeline.beat_cuts)
+                or not work.same_music_ending(ad.music_ending, timeline.ending_record())
                 or (ad.end_card or {}).get("words_page") != ad_words.layer_of(job.words_page)
             ):
                 reply.append("The ad needs a new join. Call assemble_ad to show it.")

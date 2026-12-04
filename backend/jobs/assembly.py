@@ -20,7 +20,7 @@ import PIL.ImageDraw
 import PIL.ImageFont
 from django.conf import settings
 
-from jobs import audio_loudness
+from jobs import audio_loudness, music_ending
 from jobs.card_parts import (
     PICTURES,
     CardParts,
@@ -33,6 +33,7 @@ from jobs.card_parts import (
     sale_end_words,
 )
 from jobs.music_audio import MusicTiming, read_music
+from jobs.music_ending import MusicJoin
 from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 
 # The music rises only in a pause of at least this long: not between words, at a breath, or
@@ -51,6 +52,8 @@ MIX_PEAK = 0.89
 # Music that runs out before the ad ends fades out over this long rather than stopping dead.
 MUSIC_FADE_SECONDS = 2
 MUSIC_END_FADE_SECONDS = 1.2
+# A repeat of the track shorter than this, at the ad's end, plays on without a fade.
+REPEAT_SLIVER_SECONDS = 0.25
 MUSIC_PLAYBACK_RATE = 48000
 
 # How many words a caption shows at once, at most: few enough to read at a glance.
@@ -1008,11 +1011,6 @@ def seconds_of(media: Path) -> float:
     return float(json.loads(probed)["format"]["duration"])
 
 
-def keep_audio_start(source: Path, into: Path, seconds: int) -> None:
-    """Keep the start of an audio file, preserving its original codec."""
-    _ffmpeg("-i", str(source), "-map", "0:a:0", "-t", str(seconds), "-c:a", "copy", str(into))
-
-
 def first_frame_at_or_after(media: Path, start: float) -> float | None:
     """The first video frame at or after `start`, on the same clock as ffmpeg's trim."""
     probed = json.loads(
@@ -1148,14 +1146,21 @@ def music_filters(
     ad_seconds: float,
     speech: Sequence[tuple[float, float]],
     mix: MusicMix = DEFAULT_MUSIC_MIX,
+    ending: MusicJoin | None = None,
 ) -> str:
     """How the music is fitted under the ad: turned down under the voice and up where no one
-    talks, as music_level says. A long track fades to the end of the ad. A track that runs
-    out during the ad fades over its own ending."""
+    talks, as music_level says. Music that ends on its song's own final hit (`ending`) fades
+    only a ring-out still sounding at the ad's end, over its last second. Otherwise a longer
+    track (`music_seconds`, counting its repeats) fades to the end of the ad, and a track
+    that runs out during the ad fades over its own ending."""
     # The level is worked out for each 256 samples, a few milliseconds, so it changes
     # smoothly rather than in steps as long as ffmpeg's usual blocks of sound.
     fitted = ["asetnsamples=n=256", f"volume='{music_level(speech, mix)}':eval=frame"]
-    if music_seconds > ad_seconds:
+    if ending is not None:
+        if ending.fade_tail:
+            fade = min(ad_seconds, music_ending.TAIL_FADE_SECONDS)
+            fitted.append(f"afade=t=out:st={round(ad_seconds - fade, 3)}:d={fade}")
+    elif music_seconds > ad_seconds:
         fade = min(ad_seconds, MUSIC_END_FADE_SECONDS)
         fade_from = round(ad_seconds - fade, 3)
         fitted.append(f"afade=t=out:st={fade_from}:d={fade}")
@@ -1178,6 +1183,33 @@ def _music_playback(timing: MusicTiming, repeats: int) -> str:
         samples = round(timing.seconds * MUSIC_PLAYBACK_RATE)
         playback += f",aloop=loop={repeats}:size={samples}"
     return playback
+
+
+def music_graph(
+    source: str,
+    timing: MusicTiming,
+    repeats: int,
+    fitted: str,
+    ending: MusicJoin | None = None,
+) -> str:
+    """The filters that make the ad's music from the track at `source`, labelled [music]:
+    the track from its first sound, repeated `repeats` times, or its opening up to the seam
+    and then its ending (music_ending.MusicJoin), crossfaded on the seam; then `fitted`."""
+    if ending is None:
+        return f"{source}{_music_playback(timing, repeats)},{fitted}[music]"
+    rate = MUSIC_PLAYBACK_RATE
+    half = ending.crossfade / 2
+    opening_from = round(ending.lead * rate)
+    opening_to = round((ending.lead + ending.seam + half) * rate)
+    ending_from = round((ending.ending_from - half) * rate)
+    return (
+        f"{source}aresample={rate},asplit=2[opening][ending];"
+        f"[opening]atrim=start_sample={opening_from}:end_sample={opening_to},"
+        "asetpts=N/SR/TB[opened];"
+        f"[ending]atrim=start_sample={ending_from},asetpts=N/SR/TB[ended];"
+        f"[opened][ended]acrossfade=ns={round(ending.crossfade * rate)}:c1=tri:c2=tri,"
+        f"{fitted}[music]"
+    )
 
 
 @dataclass(frozen=True)
@@ -1232,6 +1264,7 @@ def join(
     words_layer: WordsLayer | None = None,
     music_mix: MusicMix = DEFAULT_MUSIC_MIX,
     music_timing: MusicTiming | None = None,
+    music_ending: MusicJoin | None = None,
     loudness_problem: Callable[[str], None] | None = None,
 ) -> float | None:
     """Cut each clip file to its part's picture and voice, join the pictures, in order, and
@@ -1243,7 +1276,8 @@ def join(
     the music alone. The ad lasts as long as its picture. If a music-only timeline runs
     longer than its track, repeat the track and return its original duration. A words
     layer goes above the clips, plain text-only stretches and the plain end-card stretch,
-    below the captions. With a words layer, the music repeats even when some clips speak."""
+    below the captions. With a words layer, the music repeats even when some clips speak.
+    Given a `music_ending`, the music is the song's opening joined to its own ending."""
     align_with_words = words_layer is not None or any(clip is None for clip, _ in parts)
 
     inputs: list[str] = []
@@ -1337,15 +1371,20 @@ def join(
     repeat_music = music_can_repeat(
         has_words_layer=words_layer is not None, has_speech=any(cut.sounded for cut in cuts)
     )
-    if 0 < music_seconds < ad_seconds and repeat_music:
+    if music_ending is None and 0 < music_seconds < ad_seconds and repeat_music:
         repeats = math.ceil(ad_seconds / music_seconds) - 1
     inputs += ["-i", str(music)]
     speech = speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
-    playback = _music_playback(music_timing, repeats)
-    music_for_ad = music_filters(
-        ad_seconds if repeats else music_seconds, ad_seconds, speech, music_mix
+    played = music_seconds
+    if repeats:
+        # A repeated track fades to the ad's end rather than stop with its intro starting
+        # again under the end card; only a sliver of a repeat plays on unfaded.
+        last_play = ad_seconds - music_seconds * repeats
+        played = ad_seconds + 1.0 if last_play > REPEAT_SLIVER_SECONDS else ad_seconds
+    music_for_ad = music_filters(played, ad_seconds, speech, music_mix, music_ending)
+    filters.append(
+        music_graph(f"[{music_input}:a]", music_timing, repeats, music_for_ad, music_ending)
     )
-    filters.append(f"[{music_input}:a]{playback},{music_for_ad}[music]")
     # A picture that plays on past the last line plays over the music only. The voice is
     # padded without end and the mix cut at the ad's end: amix drops the voice it still holds
     # when the voice, its first input, ends while the longer music lags behind, which cut the
