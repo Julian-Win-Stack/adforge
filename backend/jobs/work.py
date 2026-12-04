@@ -1314,6 +1314,7 @@ def _prepare_photo(
         target=picked_as.target if picked_as else "",
         option=picked_as.option if picked_as else "",
         label=picked_as.label if picked_as else "",
+        printed_text=picked_as.printed_text if picked_as else "",
         copy_links=list(copy_links),
         seen_small=seen_small,
     )

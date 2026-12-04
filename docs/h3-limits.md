@@ -133,6 +133,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
   - The scene playbooks advise keeping the product design and warn about props with garbled writing.
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
   - The planner and talking-scene playbook suggest bringing the label closer for a show-only shot (`jobs/picture_rules.py:LABEL_RULE`).
+  - A plan that moves a product whose photos show small print gets a warning before filming. The Producer can hold the product still or make the label less prominent and put the essential words on screen (#1146).
   - Open-state rule: the product is shown opened only if a page photo shows it open; otherwise the action mustn't need opening (`jobs/picture_rules.py:PLAN_OPEN_RULE`). The picture check fails a product not ready for its action, or an open part no photo shows.
 - **Proof:** R8 n12 clip 3506, R11 p08 clips 4198 and 4250.
 - **Status:** Playbook and planner guidance on labels. The picture check still asks whether a photo shows the product open.

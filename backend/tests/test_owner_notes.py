@@ -243,12 +243,14 @@ def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
         turn(calls=[REVIEW_FIRST_AD]),
         turn(says="Here is your ad."),
     )
-    with use_model(OwnerNotesProvider(ad, real=fake_model, fake=fake_model)):
+    provider = OwnerNotesProvider(ad, real=fake_model, fake=fake_model)
+    with provider.replay_first_version():
         make_first_version(Chat(), ad, most_rounds=3)
 
     assert ToolCall.objects.get(tool="write_plan").answer == "made"
     job = Job.objects.get()
     assert job.scenes.get().line == line
+    assert job.scenes.get().product_motion == ""
     assert job.cast and job.cast[0]["looks"] and job.cast[0]["voice"]
     assert read(job.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE).file) == saved.picture
     assert read(job.produced.get(kind=ProducedItem.Kind.CLIP).file) == saved.clip
@@ -272,11 +274,13 @@ def test_round_4_can_replay_a_visible_presenter_with_off_camera_speech(
         "cast": [{"name": "Nina", "looks": "Dark curls", "gender": "woman", "voice": "Soft"}],
     }
 
-    written = OneAgentWritePlan.model_validate(provider._replay_plan(proposed))
+    with provider.replay_first_version():
+        written = OneAgentWritePlan.model_validate(provider._replay_plan(proposed))
 
     [shot] = written.scenes
     [presenter, narrator] = written.cast
     assert shot.shows == scene.shows and shot.line == scene.line
+    assert shot.product_motion is None
     assert presenter.name == "Nina"
     assert shot.people == [presenter.name] and shot.speaker == narrator.name
     assert (presenter.looks, narrator.voice) == ("Dark curls", "Soft")

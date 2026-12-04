@@ -189,6 +189,7 @@ class Chat:
                 else "Show the handle's shape.",
                 "seconds": h3_clip_seconds(len(line.split())) if speaking and number == 1 else 5,
                 "text_only": False,
+                "product_motion": "still",
                 "people": [CAST[number - 1]["name"]] if speaking else [],
                 "speaker": CAST[number - 1]["name"] if speaking else None,
                 "line": (line if number == 1 else LINE) if speaking else None,

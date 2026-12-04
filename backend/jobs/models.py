@@ -507,6 +507,7 @@ class ProductPhoto(models.Model):
         blank=True,
         help_text="One sentence saying what it shows, for prompts and the planner to read.",
     )
+    printed_text = models.CharField(max_length=25, blank=True, default="")
     copy_links = models.JSONField(
         default=list,
         blank=True,
@@ -634,6 +635,7 @@ class LibraryItem(models.Model):
     label = models.TextField(
         help_text="One free sentence for prompts and the planner. Code never parses it."
     )
+    printed_text = models.CharField(max_length=25, blank=True, default="")
     pixel_note = models.TextField(
         blank=True, default="", help_text="Pixel dimensions and sharpness, when measured."
     )
@@ -786,6 +788,7 @@ class Scene(models.Model):
     )
     owner_shot_permissions = models.PositiveSmallIntegerField(default=0, db_default=0)
     reused_product_view = models.BooleanField(default=False, db_default=False)
+    product_motion = models.CharField(max_length=9, blank=True, default="")
     silent = models.JSONField(
         null=True,
         blank=True,

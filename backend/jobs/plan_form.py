@@ -1,8 +1,10 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from enum import IntFlag
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -17,12 +19,30 @@ type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
 type Sound = Literal["speaking", "voice_over", "music"]
 type ShotDistance = Literal["wide", "close", "detail"]
+type ProductMotion = Literal["not shown", "still", "moved"]
 
 
 class ShotPermission(IntFlag):
     SETTING = 1
     REPEAT_VIEW = 2
     STILL_MOTION = 4
+
+
+_restoring_archived_plan: ContextVar[bool] = ContextVar("restoring_archived_plan", default=False)
+
+
+def restoring_archived_plan() -> bool:
+    return _restoring_archived_plan.get()
+
+
+@contextmanager
+def restore_archived_plan() -> Iterator[None]:
+    """Let the owner-notes replay use the choices captured in a saved ad."""
+    token = _restoring_archived_plan.set(True)
+    try:
+        yield
+    finally:
+        _restoring_archived_plan.reset(token)
 
 
 def _not_blank(words: str) -> str:
@@ -77,6 +97,7 @@ class ScenePlan(BaseModel):
     start_photo: int | None = Field(
         default=None, description="The starting shop photo's library number, or null when drawn."
     )
+    product_motion: ProductMotion | None = None
 
 
 class ProductShotChoices(BaseModel):
@@ -112,6 +133,7 @@ class SceneWithPurpose(ScenePlan, ProductShotChoices):
 
 class FreeScenePlan(ProductShotChoices):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+    _reads_archived_motion: ClassVar[bool] = False
 
     purpose: PlanWords | None = Field(
         default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
@@ -136,6 +158,13 @@ class FreeScenePlan(ProductShotChoices):
         default=None,
         description="When making a scene text-only, quote the owner's full sentence asking for it.",
     )
+    product_motion: ProductMotion | None = Field(
+        default=None,
+        description='Required for a filmed scene. "not shown" when the product is absent. '
+        '"still" when the product stays still even if the camera or hands next to it move. '
+        '"moved" when the product is carried, turned, opened or otherwise moves, including '
+        "when worn on a body that moves. Null for a words-page scene with no clip.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -148,6 +177,15 @@ class FreeScenePlan(ProductShotChoices):
             if value.get("line"):
                 value.setdefault("speaker", EARLIER_PRESENTER)
         return value
+
+    @model_validator(mode="after")
+    def _filmed_scene_names_product_motion(self) -> Self:
+        archived = self._reads_archived_motion and restoring_archived_plan()
+        if not archived and not self.text_only and self.product_motion is None:
+            raise ValueError(
+                "choose product_motion for this filmed scene: not shown, still or moved"
+            )
+        return self
 
     def for_storage(self, *, owner_shot_permissions: int = 0) -> SceneWithPurpose:
         """Give the existing card, clip and caption code the choices it reads."""
@@ -177,6 +215,7 @@ class FreeScenePlan(ProductShotChoices):
             plain_photo_reason=self.plain_photo_reason,
             owner_shot_quote=self.owner_shot_quote if owner_shot_permissions else "",
             owner_shot_permissions=owner_shot_permissions,
+            product_motion=None if self.text_only else self.product_motion,
         )
 
 

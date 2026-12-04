@@ -62,8 +62,6 @@ def first(ad_key: str, database: str, out: Path) -> None:
     _setup(database)
     from django.core.management import call_command
 
-    from gateway.gateway import use_model
-
     from .chat import Chat, make_first_version
     from .provider import OwnerNotesProvider
     from .saved_ads import saved_ads
@@ -71,7 +69,7 @@ def first(ad_key: str, database: str, out: Path) -> None:
     call_command("migrate", verbosity=0)
     ad = saved_ads()[ad_key]
     provider = OwnerNotesProvider(ad)
-    with use_model(provider):
+    with provider.replay_first_version():
         chat = Chat()
         make_first_version(chat, ad)
     out.mkdir(parents=True, exist_ok=True)

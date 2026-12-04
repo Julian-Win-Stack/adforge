@@ -219,6 +219,7 @@ def test_the_chat_keeps_a_removed_scenes_failed_tries(
                     "text_only": False,
                     "product_setting": "On a table in side light, with a shelf behind.",
                     "distance": "close",
+                    "product_motion": "moved",
                 },
             },
         ),

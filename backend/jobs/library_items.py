@@ -365,9 +365,10 @@ def library_text(job: Job) -> str:
 def library_line(item: LibraryEntry) -> str:
     """One library item as a line of the text list."""
     target = f" ({item.target})" if item.target else ""
+    printed_text = f" Printed text: {item.printed_text}." if item.printed_text else ""
     return (
         f"{item.number}. {item.display_label} Kind {item.kind}{target}, side {item.side}, alone "
-        f"{item.alone}. Colour {item.colour}. From {came_from(item.source)}."
+        f"{item.alone}. Colour {item.colour}.{printed_text} From {came_from(item.source)}."
     )
 
 

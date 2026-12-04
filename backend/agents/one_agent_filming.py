@@ -35,7 +35,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.picture_rules import SIDE_RULE
-from jobs.plan_form import ShotPermission
+from jobs.plan_form import ShotPermission, restoring_archived_plan
 from jobs.recolour import recolour
 from jobs.scene_details import ScenePiece
 
@@ -214,7 +214,7 @@ class FilmScene(AdTool):
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise ClipTriesUsed()
-                if one_agent_note.shows_product_only(scene):
+                if one_agent_note.shows_product_only(scene) and not restoring_archived_plan():
                     permission = (
                         product_shot_request.checked(
                             call,
