@@ -4870,6 +4870,10 @@ def _bounded_cut(
     return clean
 
 
+def _same_cut_window(first: tuple[float, float], second: tuple[float, float]) -> bool:
+    return all(round(a, 3) == round(b, 3) for a, b in zip(first, second, strict=True))
+
+
 def key_moment_cut_problem(job: Job, scenes: list[SceneCut], timeline: AdTimeline) -> str:
     """A join must retain the mark for the current key-moment clip."""
     for part, cut in zip(scenes, timeline.cuts, strict=True):
@@ -4977,7 +4981,7 @@ def ad_timeline(
         begin, end = _bounded_cut(window, clean, held)
         changes: list[str] = []
         adjustments.append(changes)
-        if clean is not None and window is not None and window != (begin, end):
+        if clean is not None and window is not None and not _same_cut_window(window, (begin, end)):
             changes.append(
                 f"Scene {scene.number}'s cut stays within its clean seconds "
                 f"{clean[0]:g} to {clean[1]:g}."
@@ -4995,7 +4999,7 @@ def ad_timeline(
                 for edge, before, after in zip(
                     ("start", "end"), before_words, (begin, end), strict=True
                 ):
-                    if before != after:
+                    if round(before, 3) != round(after, 3):
                         changes.append(
                             f"Scene {scene.number}'s window {edge} moved from {before:g} to "
                             f"{after:g} seconds to keep a whole word."
@@ -5168,7 +5172,7 @@ def ad_timeline(
         planned = part.scene.seconds
         played = round(cut.end - cut.start, 3)
         short = planned is not None and planned - played > 0.5 + 1e-9
-        moved = window is not None and (cut.clip_start, cut.clip_end) != window
+        moved = window is not None and not _same_cut_window((cut.clip_start, cut.clip_end), window)
         if not (short or moved):
             continue
         changes = adjustments[index]
@@ -5178,7 +5182,7 @@ def ad_timeline(
                 f"clip second {clip_starts[0] + first_word:g}."
             )
         spoken_end = spoken_ends[index]
-        if spoken_end is not None and cut.clip_end < spoken_end - 1e-9:
+        if spoken_end is not None and round(cut.clip_end, 3) < round(spoken_end, 3):
             changes.append(
                 f"Scene {cut.scene}'s cut ends {assembly.AFTER_LAST_WORD_SECONDS:g} seconds "
                 "after its last word."

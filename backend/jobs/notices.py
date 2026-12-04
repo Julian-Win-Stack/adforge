@@ -337,6 +337,7 @@ def post_notice(
     scene: int | None = None,
     shown_as: Message.Level | None = None,
     photo_source: str | None = None,
+    scene_playback: tuple[int, float] | None = None,
 ) -> Message | None:
     """Record that something fell back or failed, or tell the shop owner what they can act
     on, as the notice's `kind` says. `text` says what happened: for the developer, what
@@ -345,7 +346,8 @@ def post_notice(
     Product, and a failure is sent to Sentry, tagged with its `scene` (or
     its `step`'s). No model is ever given a notice: the producer learns of a failure from
     the tool's result. A page photo's `photo_source` lets a restarted read reuse its recorded
-    fallback before the photo itself was saved.
+    fallback before the photo itself was saved. `scene_playback` records the stable scene ID
+    and its shown length so a reordered ad can recognize a notice already posted.
 
     Only a notice for the owner is posted in the chat, with what it carries: a notice about a
     scene's starting picture or clip carries its `step`, and one may suggest a note on a
@@ -365,6 +367,10 @@ def post_notice(
     warning = {"level": level, "text": text, "at": timezone.now().isoformat(), "kind": kind.name}
     if photo_source is not None:
         warning["photo_source"] = photo_source
+    if scene_playback is not None:
+        scene_id, seconds = scene_playback
+        warning["scene_id"] = str(scene_id)
+        warning["played_seconds"] = f"{seconds:g}"
     # Lock the row the warning belongs to so another worker's notice is kept too.
     session = source.session
     job = source if isinstance(source, Job) else None

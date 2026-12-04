@@ -820,8 +820,11 @@ class KeepSceneClip(AdTool, KeepClip):
             if words and self.clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
             marked = self._key_moment_mark(scene, clip)
-            if self.try_number != 0 and self.clean_seconds is not None:
-                _require_enough_clean_seconds(scene, run, self.clean_seconds)
+
+            def check_restored_scene(restored: Scene) -> None:
+                if self.try_number != 0 and self.clean_seconds is not None:
+                    _require_enough_clean_seconds(restored, run, self.clean_seconds)
+
             _keep(
                 run.agent_fix,
                 run,
@@ -830,6 +833,7 @@ class KeepSceneClip(AdTool, KeepClip):
                 still_wrong=words,
                 clean_seconds=self.clean_seconds,
                 reason="Kept the earlier clip" if self.try_number == 0 else "",
+                check_scene=check_restored_scene,
             )
             kept = run.agent_fix.kept
             assert kept is not None

@@ -18,13 +18,19 @@ from .test_producer_assemble import ads_shown
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _four_second_scenes() -> dict[str, Any]:
+def _scenes_of_different_lengths() -> dict[str, Any]:
     plan = product_plan()
-    return {**plan, "scenes": [{**scene, "seconds": 4} for scene in plan["scenes"]]}
+    return {
+        **plan,
+        "scenes": [
+            {**scene, "seconds": seconds}
+            for scene, seconds in zip(plan["scenes"], (5, 4), strict=True)
+        ],
+    }
 
 
 @pytest.mark.real_ffmpeg
-@pytest.mark.parametrize("the_plan", [_four_second_scenes()], indirect=True)
+@pytest.mark.parametrize("the_plan", [_scenes_of_different_lengths()], indirect=True)
 def test_a_shown_short_scene_is_reported_once_at_that_length(
     planned: None, producer: ScriptedProducer, api: APIClient, tmp_path: Path
 ) -> None:
@@ -68,3 +74,18 @@ def test_a_shown_short_scene_is_reported_once_at_that_length(
     assert "Scene 2 uses clip seconds 0.2 to 2.4" in results_of("set_cut_windows")[-1]
     assert len(ads_shown(api, producer.session_id)) == 2
     assert recorded(api, producer.session_id, kind=kind) == expected
+
+    producer.told(
+        "Swap the scenes and shorten the new second scene to the same length.",
+        ("reorder_scenes", {"order": [2, 1]}),
+        ("set_cut_windows", {"windows": [{"scene": 2, "start": 0, "length": 2.2}]}),
+        ("assemble_ad", {}),
+        "Here is the reordered edit.",
+    )
+    assert results_of("reorder_scenes")[-1].startswith("Changed the plan")
+    assert "Scene 2 uses clip seconds 0 to 2.2" in results_of("set_cut_windows")[-1]
+    assert len(ads_shown(api, producer.session_id)) == 3
+    assert recorded(api, producer.session_id, kind=kind) == [
+        *expected,
+        ("info", "Scene 2 plays 2.2 seconds. It was planned at 5."),
+    ]

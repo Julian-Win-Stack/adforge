@@ -863,23 +863,40 @@ def _post_ad(session: Session, ad: ProducedItem, made_for: str) -> None:
 def _report_short_scenes(ad: ProducedItem) -> None:
     job = ad.job
     kind = notices.SCENE_PLAYS_SHORT
-    said = {warning["text"] for warning in job.ad_warnings if warning.get("kind") == kind.name}
-    planned = dict(job.scenes.values_list("number", "seconds"))
+    said = {
+        (warning.get("scene_id"), warning.get("played_seconds"))
+        for warning in job.ad_warnings
+        if warning.get("kind") == kind.name
+    }
+    clips = job.produced.filter(
+        pk__in=[cut["clip"] for cut in ad.cuts if cut.get("clip") is not None],
+        kind=ProducedItem.Kind.CLIP,
+        scene__isnull=False,
+    )
+    filmed_for = {
+        clip_id: (scene_id, seconds)
+        for clip_id, scene_id, seconds in clips.values_list("pk", "scene_id", "scene__seconds")
+    }
     for cut in ad.cuts:
-        number = cut["scene"]
-        seconds = planned.get(number)
-        played = round(cut["end"] - cut["start"], 3)
-        if cut.get("clip") is None or seconds is None or round(seconds - played, 3) <= 1:
+        if (planned := filmed_for.get(cut.get("clip"))) is None:
             continue
-        shown = f"Scene {number} plays {played:g} seconds."
-        if not any(text.startswith(shown) for text in said):
-            notices.post_notice(
-                job,
-                kind,
-                f"{shown} It was planned at {seconds:g}.",
-                Message.Level.INFO,
-                scene=number,
-            )
+        scene_id, seconds = planned
+        played = round(cut["end"] - cut["start"], 3)
+        if scene_id is None or seconds is None or round(seconds - played, 3) <= 1:
+            continue
+        key = str(scene_id), f"{played:g}"
+        if key in said:
+            continue
+        number = cut["scene"]
+        notices.post_notice(
+            job,
+            kind,
+            f"Scene {number} plays {played:g} seconds. It was planned at {seconds:g}.",
+            Message.Level.INFO,
+            scene=number,
+            scene_playback=(scene_id, played),
+        )
+        said.add(key)
 
 
 def _report_give_ups(job: Job) -> None:
