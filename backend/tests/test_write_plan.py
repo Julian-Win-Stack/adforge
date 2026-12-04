@@ -498,7 +498,7 @@ def test_an_unknown_option_cannot_override_the_owners_choice(
             "write_plan",
             free_plan_from(
                 plan(
-                    scenes=[{**drawn, "start_photo": None}],
+                    scenes=[{**drawn, "start_photo": None, "seconds": 7}] * 2,
                     person=None,
                     voice=None,
                     product_option=None,

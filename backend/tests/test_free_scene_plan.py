@@ -228,7 +228,7 @@ def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owne
     assert 'does not show the chosen option, "Jade"' in first and "findings are advice" in first
     card = _the_card(api, producer.session_id)
     fake_model.respond("produce", turn(says="I will use Jade."))
-    choices = {"plan": 0}
+    choices = {"plan": 0, "length": 1}
     if explicit:
         choices["question_1"] = 0
     picked = _answer(api, producer.session_id, card["id"], choices=choices)

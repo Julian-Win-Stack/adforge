@@ -97,7 +97,7 @@ def test_the_ideas_card_delivers_scene_tips_before_the_plan(
     fake_model.respond(
         "produce", turn(calls=[("write_plan", plan)]), turn(says="The plan is saved.")
     )
-    assert _answer(api, session_id, card["id"], choices={"plan": 0}).status_code == 201
+    assert _answer(api, session_id, card["id"], choices={"plan": 0, "length": 1}).status_code == 201
 
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved")

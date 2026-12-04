@@ -106,11 +106,12 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
                 if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
             },
             "different_from_video": "",
+            "seconds": 15,
         }
         for idea in ideas
     ]
     saved = PlanCard.objects.get(session_id=session_id).card["questions"][0]["choices"]
-    assert saved == ideas
+    assert saved == [{**idea, "seconds": 15} for idea in ideas]
 
     sentence = "A friend opens a remembered gift without speaking and feels known by its giver."
     plan = {**a_plan(), "idea": sentence, "key_moment_face": "presenter"}
@@ -120,7 +121,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
 
     assert answer.status_code == 201, answer.json()
     job = Job.objects.get(session_id=session_id)
-    assert job.chosen_plan and job.chosen_plan["idea"] == ideas[0]
+    assert job.chosen_plan and job.chosen_plan["idea"] == {**ideas[0], "seconds": 15}
     assert job.idea == sentence and job.scenes.count() == 3
     assert sentence in handoffs("produce")[-1]["snapshot"]
     accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
@@ -133,9 +134,12 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
 ) -> None:
     plain_ideas = [
         {
-            key: value
-            for key, value in idea.items()
-            if key not in {"who_is_on_screen", "spoken_lines", "feeling", "length_reason"}
+            **{
+                key: value
+                for key, value in idea.items()
+                if key not in {"who_is_on_screen", "spoken_lines", "feeling", "length_reason"}
+            },
+            "seconds": 15,
         }
         for idea in _directions()
     ]

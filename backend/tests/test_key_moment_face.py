@@ -25,6 +25,8 @@ pytestmark = [
 
 PERSON_IDEA = "A shopper takes out a card and hands it to a cashier."
 ELI = CAST[0] | {"name": "Eli"}
+# The owner fixes 15 seconds, so these short plans are not held to their own length.
+OWNERS_15 = 1
 
 
 def _offer_ideas(producer: ScriptedProducer, link: str, who: str, **options: Any) -> None:
@@ -41,7 +43,7 @@ def _pick_idea(
     _offer_ideas(producer, link, who, **options)
     card = _the_card(api, producer.session_id)
     producer.fake_model.respond("produce", turn(says="I'll plan your choice."))
-    response = _answer(api, producer.session_id, card["id"], choices={"plan": 0})
+    response = _answer(api, producer.session_id, card["id"], choices={"plan": 0, "length": OWNERS_15})
     assert response.status_code == 201, response.content
 
 
@@ -272,7 +274,7 @@ def test_only_an_owner_request_for_this_ad_can_waive_its_face(
     _offer_ideas(producer, product_page_url, PERSON_IDEA)
     card = _the_card(api, producer.session_id)
     producer.fake_model.respond("produce", turn())
-    response = _answer(api, producer.session_id, card["id"], ideas=[0, 1])
+    response = _answer(api, producer.session_id, card["id"], ideas=[0, 1], choices={"length": OWNERS_15})
     assert response.status_code == 201, response.content
 
     for words, quote in (
@@ -331,18 +333,27 @@ def test_a_custom_idea_typed_in_chat_can_still_be_planned_without_a_face(
 ) -> None:
     _offer_ideas(producer, product_page_url, PERSON_IDEA)
     own_idea = {
-        key: value
-        for key, value in _directions()[0].items()
-        if key not in {"who_is_on_screen", "feeling"}
+        **{
+            key: value
+            for key, value in _directions()[0].items()
+            if key not in {"who_is_on_screen", "feeling", "shots"}
+        },
+        "seconds": 15,
     }
     producer.told(
         "My idea is a shopkeeper's hands wrapping a gift.",
         ("take_owners_idea", {"idea": own_idea, "idea_number": None, "option_named": ""}),
-        ("write_plan", free_plan(free_scene())),
+        (
+            "write_plan",
+            free_plan(
+                free_scene(seconds=7),
+                free_scene(seconds=7, shows="The product is on the counter."),
+            ),
+        ),
         "I planned your idea.",
     )
 
-    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
     job = Job.objects.get()
     assert (job.chosen_plan or {}).get(
         "owner_idea"
@@ -356,7 +367,7 @@ def test_each_ad_follows_its_own_idea_when_the_owner_picks_several(
     _offer_ideas(producer, product_page_url, PERSON_IDEA)
     card = _the_card(api, producer.session_id)
     producer.fake_model.respond("produce", turn())
-    response = _answer(api, producer.session_id, card["id"], ideas=[0, 1])
+    response = _answer(api, producer.session_id, card["id"], ideas=[0, 1], choices={"length": OWNERS_15})
     assert response.status_code == 201, response.content
     producer.told(
         "Plan both choices.",
