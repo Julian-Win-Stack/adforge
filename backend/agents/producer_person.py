@@ -206,7 +206,9 @@ class RemakePerson(AdTool):
                 raise Refused(
                     "describe the new voice in full, or give the instruction that changes it."
                 )
-            proposal = self.model_dump(exclude={"ad", "approval", "confirmation"})
+            proposal = self.model_dump(
+                exclude={"ad", "approval", "confirmation", "age", "wears_product", "worn_photo"}
+            )
             quote = voice_changes.consent(
                 job,
                 call,
