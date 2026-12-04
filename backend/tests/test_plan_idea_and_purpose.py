@@ -78,7 +78,11 @@ def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_on
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, a_plan())
-    new_scene = {**FREE_SCENES[2], "shows": "Hands set the mug on a folded cloth."}
+    new_scene = {
+        **FREE_SCENES[2],
+        "shows": "Hands set the mug on a folded cloth.",
+        "distance": "detail",
+    }
     del new_scene["purpose"]
     new_purpose = "Let the viewer see the scale against a familiar object."
     changed_showing = "The presenter leans towards the light."
