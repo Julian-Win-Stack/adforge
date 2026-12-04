@@ -125,9 +125,22 @@ def eval_plan() -> dict[str, Any]:
     return {
         "idea": "One mug fits a full morning tea routine.",
         "key_moment": 1,
+        "key_moment_face": "Presenter",
         "cast": [
-            {"name": "Presenter", "looks": "Dark curls", "gender": "woman", "voice": "Warm"},
-            {"name": "Guest", "looks": "Round glasses", "gender": "man", "voice": "Quiet"},
+            {
+                "name": "Presenter",
+                "looks": "Dark curls",
+                "gender": "woman",
+                "voice": "Warm",
+                "age": "early thirties",
+            },
+            {
+                "name": "Guest",
+                "looks": "Round glasses",
+                "gender": "man",
+                "voice": "Quiet",
+                "age": "late forties",
+            },
         ],
         "music_mood": "Light acoustic music",
         "product_photos": [1],
@@ -139,6 +152,7 @@ def eval_plan() -> dict[str, Any]:
                 "speaker": "Presenter",
                 "line": DIALOGUE[number - 1],
                 "text_only": False,
+                "product_motion": "still" if number == 2 else "moved",
                 "seconds": h3_clip_seconds(len(DIALOGUE[number - 1].split())),
             }
             for number, (shows, purpose) in enumerate(
@@ -499,6 +513,7 @@ IDEAS = [
         "why": "The buyer can see how it fits their routine.",
         "length_reason": "The product demonstration needs room for each step.",
         "who_is_on_screen": "A customer uses the product. No spoken lines.",
+        "spoken_lines": 0,
         "feeling": "The customer feels ready to try a simpler routine.",
     }
     for title, seconds, kind in (

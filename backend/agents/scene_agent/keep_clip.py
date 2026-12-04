@@ -1,5 +1,6 @@
 """End a scene run with the clip chosen from its finished work."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal
 from functools import cache
@@ -232,14 +233,22 @@ def _keep(
     *,
     snapshot: dict[str, Any],
     still_wrong: str,
+    clean_seconds: CleanSeconds | None = None,
     reason: str = "",
+    check_scene: Callable[[Scene], None] | None = None,
 ) -> None:
     scene = Scene.objects.select_for_update().get(pk=fixing.step.scene_id)
     restore_edits(scene, fixing.scene_runs.all(), snapshot)
     if not work.says_the_line_as_it_stands(scene, clip):
         raise Refused(work.stale_clip_reason(scene, clip))
+    if check_scene is not None:
+        check_scene(scene)
 
     kept = _select_clip(scene, clip)
+    if clean_seconds is not None:
+        start, end = clean_seconds
+        scene.clean_seconds = {"clip": kept.pk, "start": start, "end": end}
+        scene.save(update_fields=["clean_seconds"])
     window.kept = clip
     window.still_wrong = still_wrong
     window.reason = reason

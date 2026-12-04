@@ -56,6 +56,7 @@ def test_the_card_plan_and_note_keep_the_named_moment_in_view(
                 free_scene(),
                 free_scene(purpose=purpose, line="That helps.", saved_person_in_shot=True),
                 key_moment=2,
+                key_moment_face="presenter",
                 person={"looks": "A person in a dark shirt", "gender": "woman"},
             ),
         ),
@@ -74,7 +75,7 @@ def test_the_card_plan_and_note_keep_the_named_moment_in_view(
 
 def _marked_scene(note: str) -> int:
     scenes = note.split("\nSCENES\n", 1)[1]
-    (marked,) = [line for line in scenes.splitlines() if "[key moment]" in line]
+    (marked,) = [line for line in scenes.splitlines() if "[key moment" in line]
     return int(marked.split(maxsplit=1)[0])
 
 

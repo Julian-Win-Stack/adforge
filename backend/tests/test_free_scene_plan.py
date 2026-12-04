@@ -11,10 +11,10 @@ from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_planned_clip_seconds
 
-from .conftest import READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
+from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
 from .test_picker_labels import labelled_page  # noqa: F401
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
-from .test_write_plan import plan, write_through_chat
+from .test_write_plan import PRODUCT_SHOT, plan, write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -23,12 +23,21 @@ pytestmark = [
 
 
 def free_scene(**changes: Any) -> dict[str, Any]:
+    product = (
+        PRODUCT_SHOT
+        if not any(
+            changes.get(key) for key in ("text_only", "people", "saved_person_in_shot", "same_as")
+        )
+        else {}
+    )
     return {
         "purpose": "Show how the product fits in a daily routine.",
         "shows": "The product is used by a window in morning light.",
         "seconds": 5,
         "saved_person_in_shot": False,
         "text_only": False,
+        **product,
+        "product_motion": None if changes.get("text_only") else "still",
         **changes,
     }
 
@@ -56,6 +65,71 @@ def free_from_checked(scene: Mapping[str, Any]) -> dict[str, Any]:
         start_photo=scene["start_photo"],
         text_only=scene["on_screen"] == "text",
     )
+
+
+def test_a_moving_product_with_small_print_warns_without_refusing_the_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    fake_model.answer_unscripted(
+        "label_photo", lambda _: {**LABELLED, "printed_text": "many words or small print"}
+    )
+    shot = free_scene(
+        shows="A hand turns the product so its printed side faces the camera.",
+        product_motion="moved",
+    )
+    write_through_chat(producer, fake_model, product_page_url, free_plan(shot))
+
+    [answer] = results_of("write_plan")
+    assert answer.startswith("Saved 1 scene")
+    assert answer.casefold().count("small print can waver") == 1
+    assert "Scene 1:" in answer and "findings are advice" in answer
+    assert "keep the product still" in answer.casefold() and "put the words on screen" in answer
+    assert Job.objects.get().scenes.get().product_motion == "moved"
+
+
+def test_adding_and_changing_a_moving_scene_warns_about_small_print(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    fake_model.answer_unscripted(
+        "label_photo", lambda _: {**LABELLED, "printed_text": "many words or small print"}
+    )
+    still = free_scene()
+    moved = free_scene(shows="A hand tilts the product towards the light.", product_motion="moved")
+    write_through_chat(producer, fake_model, product_page_url, free_plan(still))
+    assert "small print can waver" not in results_of("write_plan")[-1].casefold()
+
+    producer.told(
+        "Try a different action and add one more shot.",
+        ("edit_scene", {"scene": 1, "scene_plan": moved}),
+        ("add_scene", {"at": 2, "scene_plan": moved}),
+        "I changed the plan.",
+    )
+
+    for tool, number in (("edit_scene", 1), ("add_scene", 2)):
+        [answer] = results_of(tool)
+        assert answer.startswith("Changed the plan:")
+        assert f"scene {number}: small print can waver" in answer.casefold()
+        assert answer.casefold().count("small print can waver") == 1
+    assert list(Job.objects.get().scenes.values_list("product_motion", flat=True)) == [
+        "moved",
+        "moved",
+    ]
+
+    producer.told(
+        "Put a caption on the new shot, add a still shot, and swap the first two shots.",
+        ("edit_scene", {"scene": 2, "overlay": "A closer look"}),
+        ("add_scene", {"at": 3, "scene_plan": still}),
+        ("reorder_scenes", {"order": [2, 1, 3]}),
+        ("remove_scene", {"scene": 3}),
+        "I updated the plan.",
+    )
+
+    overlay = results_of("edit_scene")[-1].casefold()
+    assert "scene 2: small print can waver" in overlay
+    assert overlay.count("small print can waver") == 1
+    for tool in ("add_scene", "reorder_scenes", "remove_scene"):
+        assert results_of(tool)[-1].startswith("Changed the plan:")
+        assert "small print can waver" not in results_of(tool)[-1].casefold()
 
 
 def test_scene_choices_are_derived_from_the_free_plan(
@@ -109,6 +183,8 @@ def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
 ) -> None:
     no_purpose = free_scene()
     del no_purpose["purpose"]
+    no_motion = free_scene()
+    del no_motion["product_motion"]
     fake_model.respond("check_page", READABLE)
     producer.told(
         f"Plan an ad for {product_page_url}.",
@@ -117,6 +193,7 @@ def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
         ("write_plan", free_plan(free_scene(seconds=16))),
         ("write_plan", free_plan(free_scene(line="Write " * 18))),
         ("write_plan", free_plan(free_scene(start_photo=999))),
+        ("write_plan", free_plan(no_motion)),
         "The plan needs a few fixes.",
     )
 
@@ -126,6 +203,7 @@ def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
     assert "Choose a cut above zero and at most 15 seconds" in answers[1]
     assert "At most 14 words fit" in answers[2] and "Shorten the line" in answers[2]
     assert "no picture 999" in answers[3] and "Use an existing library number" in answers[3]
+    assert "arguments it can't use" in answers[4] and "product_motion" in answers[4]
     assert not Job.objects.get().scenes.exists()
 
 
@@ -365,7 +443,10 @@ def test_a_saved_presenter_from_an_earlier_plan_still_films_and_joins_with_capti
     producer.steps.run_next()
     producer.told(
         "Show me the ad.",
-        ("keep_clip", {"scene": 1, "try": 1, "still_wrong": "", "clean_seconds": None}),
+        (
+            "keep_clip",
+            {"scene": 1, "try": 1, "still_wrong": "", "key_moment_seconds": [0.8, 1.4]},
+        ),
         ("create_music", {}),
         ("assemble_ad", {}),
         REVIEW_FIRST_AD,

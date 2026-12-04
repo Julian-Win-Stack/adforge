@@ -125,6 +125,7 @@ SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
 # The Producer asked to film a scene whose four clip tries are used (ticket #1130).
 SCENE_CLIP_TRIES_USED = _developer("scene_clip_tries_used")
 SCENE_REPLACED_AFTER_GIVE_UP = _owner("scene_replaced_after_give_up", failure=False)
+SCENE_PLAYS_SHORT = _owner("scene_plays_short", failure=False)
 CLIP_KEPT_WITH_FINDINGS = _developer("clip_kept_with_findings")
 CLIP_KEPT_WITHOUT_CHOICE = _developer("clip_kept_without_choice")
 SCENE_AGENT_GAVE_UP = _developer("scene_agent_gave_up")
@@ -225,6 +226,8 @@ PART_CHECK_UNCHECKED = _developer("part_check_unchecked")
 PART_TRIED_AGAIN = _developer("part_tried_again")
 PHOTO_NOT_LABELLED = _developer("photo_not_labelled", product_wide=True)
 PHOTO_NOT_MEASURED = _developer("photo_not_measured", product_wide=True)
+SHOP_PHOTO_TOO_LITTLE_DETAIL = _developer("shop_photo_too_little_detail")
+SHOP_PHOTO_DETAIL_OWNER_OVERRIDE = _developer("shop_photo_detail_owner_override", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
 # labelling failed, so the picker's guess stands.
@@ -261,12 +264,14 @@ ANSWER_BROKE_A_RULE = _developer("answer_broke_a_rule")
 FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.
 END_CARD_WITHOUT_PHOTO = _developer("end_card_without_photo")
+END_CARD_EXAMPLE_FALLBACK = _developer("end_card_example_fallback", failure=False)
 FINISHED_AD_FRAMES_UNAVAILABLE = _developer("finished_ad_frames_unavailable")
 MARKED_FIX_PICTURES_UNAVAILABLE = _developer("marked_fix_pictures_unavailable")
 MARKED_FIX_OWNER_PHOTO_UNREADABLE = _developer("marked_fix_owner_photo_unreadable")
 WORDS_PAGE_MISSING = _developer("words_page_missing")
 WORDS_PAGE_LAYER_MISSING = _developer("words_page_layer_missing")
 WORDS_PAGE_DRAW_FAILED = _developer("words_page_draw_failed")
+WORDS_PAGE_PREVIEW_FAILED = _developer("words_page_preview_failed")
 WORDS_PAGE_CHECK_FAILED = _developer("words_page_check_failed")
 WORDS_PAGE_FINDINGS = _developer("words_page_findings")
 WORDS_PAGE_PRODUCT_COLOURS_UNAVAILABLE = _developer("words_page_product_colours_unavailable")
@@ -334,6 +339,7 @@ def post_notice(
     scene: int | None = None,
     shown_as: Message.Level | None = None,
     photo_source: str | None = None,
+    scene_playback: tuple[int, float] | None = None,
 ) -> Message | None:
     """Record that something fell back or failed, or tell the shop owner what they can act
     on, as the notice's `kind` says. `text` says what happened: for the developer, what
@@ -342,7 +348,8 @@ def post_notice(
     Product, and a failure is sent to Sentry, tagged with its `scene` (or
     its `step`'s). No model is ever given a notice: the producer learns of a failure from
     the tool's result. A page photo's `photo_source` lets a restarted read reuse its recorded
-    fallback before the photo itself was saved.
+    fallback before the photo itself was saved. `scene_playback` records the stable scene ID
+    and its shown length so a reordered ad can recognize a notice already posted.
 
     Only a notice for the owner is posted in the chat, with what it carries: a notice about a
     scene's starting picture or clip carries its `step`, and one may suggest a note on a
@@ -362,6 +369,10 @@ def post_notice(
     warning = {"level": level, "text": text, "at": timezone.now().isoformat(), "kind": kind.name}
     if photo_source is not None:
         warning["photo_source"] = photo_source
+    if scene_playback is not None:
+        scene_id, seconds = scene_playback
+        warning["scene_id"] = str(scene_id)
+        warning["played_seconds"] = f"{seconds:g}"
     # Lock the row the warning belongs to so another worker's notice is kept too.
     session = source.session
     job = source if isinstance(source, Job) else None

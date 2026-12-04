@@ -180,10 +180,12 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
         + """
     <p class="entry" data-start="cut:2:start" data-end="cut:2:end">Find your new favourite</p>
     <p class="entry" data-start="cut:3:start" data-end="cut:3:end">Made for the everyday</p>
-    <div data-start="end-card:start">
-      <div style="background-image:url(picture-2.png);width:100px;height:100px"></div>
-      <p class="entry">Shop now</p>
-      <p class="entry"><span>From</span> <span>24.00</span></p>
+    <div data-start="end-card:start"
+         style="position:absolute;inset:0;background:#42455a;color:white">
+      <div style="background:url(picture-2.png) center/contain no-repeat;width:100px;
+                  height:100px;box-shadow:0 7px 12px #0008"></div>
+      <p class="entry" style="animation-delay:.08s">Shop now</p>
+      <p class="entry" style="animation-delay:.16s"><span>From</span> <span>24.00</span></p>
     </div>
     """
     )
@@ -232,11 +234,15 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     assert "has no text over its filmed shot" not in answer
     assert notices_of_findings() == []
 
-    # A layer saved before reviews existed is inspected when used for its next join.
+    # A layer saved with a prior review format is inspected once for its next join.
     job.refresh_from_db()
     assert job.words_page is not None and "$24.00" not in job.words_page["text"]
     original = job.words_page.copy()
-    job.words_page.pop("review", None)
+    saved_review = job.words_page["review"]
+    assert saved_review is not None
+    legacy_review = saved_review.copy()
+    legacy_review.pop("card_findings")
+    job.words_page["review"] = legacy_review
     job.save(update_fields=["words_page"])
 
     producer.told("Join the video.", ("assemble_ad", {"ad": 1}), "Here it is.")
@@ -260,6 +266,36 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     assert "Findings" not in results_of("write_words_page")[-1]
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 2
     assert notices_of_findings() == [notice]
+
+
+def test_words_page_refuses_a_source_clip_swap_with_unchanged_cut_times(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path, ad_plan=_direct_plan())
+
+    def draw(html: str, *, output: Path, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        clip = job.produced.get(kind=ProducedItem.Kind.CLIP, scene__number=1)
+        job.produced.create(
+            kind=clip.kind,
+            scene=clip.scene,
+            step=clip.step,
+            file=clip.file,
+            sent=clip.sent,
+            seconds=clip.seconds,
+            version=clip.version + 1,
+        )
+        output.write_bytes(b"the outdated words layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ()))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    producer.told("Save these words.", ("write_words_page", {"html": "<p>New text</p>"}))
+    assert "ad changed while the words page was drawing" in results_of("write_words_page")[-1]
+    job.refresh_from_db()
+    assert job.words_page is None
 
 
 @pytest.mark.parametrize(
@@ -597,7 +633,7 @@ def test_moved_cuts_and_new_words_need_new_joins_without_more_filming(
         "Show me a first edit, then move the cut and change the words.",
         ("write_words_page", {"ad": 1, "html": first}),
         ("assemble_ad", {"ad": 1}),
-        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.3}]}),
+        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.6}]}),
         ("assemble_ad", {"ad": 1}),
         ("write_words_page", {"ad": 1, "html": next_page}),
         ("set_cut_windows", {"ad": 1}),
@@ -869,7 +905,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
         "Move the cut and check the page which plays there now.",
         ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 2.5}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
-        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.3}]}),
+        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.6}]}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
         ("assemble_ad", {"ad": 1}),

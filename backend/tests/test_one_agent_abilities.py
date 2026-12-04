@@ -284,7 +284,15 @@ def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
         free_plan(
             scene,
             named,
-            cast=[{"name": "Nora", "looks": "Dark curls", "gender": "woman", "voice": ""}],
+            cast=[
+                {
+                    "name": "Nora",
+                    "looks": "Dark curls",
+                    "gender": "woman",
+                    "voice": "",
+                    "age": "early thirties",
+                }
+            ],
         ),
     )
     fake_model.answer_unscripted("produce", lambda _: turn())

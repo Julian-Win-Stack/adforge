@@ -44,6 +44,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 - **What H3 does:** It copies more than the product's look: a leg, the background, props, another product, a stranger's face. Prompt words didn't stop it.
 - **How we get around it:**
   - When filming from a start picture, the Producer draws and checks it or fits an original shop photo. A watched reference video uses example pictures (`agents/one_agent_scenes.py:DrawScenePicture`, `agents/one_agent_pictures.py:UseShopPhoto`, `agents/one_agent_filming.py:FilmScene`).
+  - A shop photo can start a scene if its crop or extension gives at least 600 real pixels across the frame. Photos below the line can still guide a drawing. The owner can explicitly ask to use one as the shot (`jobs/photo_quality.py`, `agents/one_agent_pictures.py:UseShopPhoto`).
   - When a scene calls for a saved person, eligible picture references can be prepared with that person. Using an original shop photo as the starting picture keeps its pixels (`jobs/face_swap.py`, `agents/one_agent_pictures.py:fit_photo`).
   - Only the target product is sent, cut out (`jobs/cut_out.py`).
   - For product references that need a cutout, one AI call per ad boxes the product in every page photo. The image model, the picture check and the clip judge get a crop from the photo's real pixels (`jobs/side_photos.py:for_a_pick`, #524). The video model's reference pictures and the Producer's made pictures get the redrawn cutout (`jobs/product_only.py`), as do the scene picks when the crop call fails. A planned redraw of the shop's model uses the original whole photo for the person, clothes, setting and product. If the image model refuses that reference, the Producer can draw the action with a hand or a faceless person using other product references and report the substitution (#945).
@@ -92,7 +93,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 - **What H3 does:** Gel thickens on its own, a stain vanishes where nothing touched it, a scoop refills, a toilet flushes before the button. It makes up what contents look like and how they change (melting, softening, soaking in or dissolving) whenever a movement works them, even with starting and end pictures. Baseline-2 Jones Road Miracle Balm scene 2 showed fingers massaging balm until it softened and melted; Julian passed the ad but said only a real owner could tell whether that behaviour was real (#653).
 - **How we get around it:**
   - Rule: a result shows only where the product touched.
-  - A clip starts from one picture by default. The Producer can make an edited end picture when the last frame needs to be exact, or preview a close crop for a pinned zoom at its chosen centre and 1.5 to 2.5 times closer (`agents/one_agent_pictures.py:MakeSceneEndPicture`, `ShowSceneCloseFrame`). If H3 refuses a clip with its end picture, a developer notice is posted (`END_PICTURE_CLIP_REFUSED`).
+  - A clip starts from one picture by default. An edited end picture on an action needs a reason the last frame must be exact, unless the owner asked for it. An action must end as shown without undoing movement. To hold the product still, preview a close crop at the chosen centre and 1.5 to 2.5 times closer, then film a pinned move. Its request starts the camera moving in the first frame and spreads the move across the clip until the last frame. The preview reports native crop pixels and flags soft detail. If a clip with a last frame comes back with a finding, the Producer gets advice for a jump, hold or bend. If H3 refuses a clip with its end picture, a developer notice is posted (`END_PICTURE_CLIP_REFUSED`).
   - Starting and end pictures each get six tries per run, stored on the run (`SceneAgentRun`). The picture check reports its findings to the Producer. If it films a picture that failed its check, the clip is recorded in a developer notice (`FAILED_STARTING_PICTURE_FILMED` or `FAILED_END_PICTURE_FILMED`).
   - The Producer has up to four filmed tries in one run (`agents/one_agent_filming.py:FilmScene`). An owner's remake starts a new run with its own picture and clip budgets.
   - The scene playbooks suggest describing the result as a finished state backed by a short "no X".
@@ -133,6 +134,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
   - The scene playbooks advise keeping the product design and warn about props with garbled writing.
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
   - The planner and talking-scene playbook suggest bringing the label closer for a show-only shot (`jobs/picture_rules.py:LABEL_RULE`).
+  - A plan that moves a product whose photos show small print gets a warning before filming. The Producer can hold the product still or make the label less prominent and put the essential words on screen (#1146).
   - Open-state rule: the product is shown opened only if a page photo shows it open; otherwise the action mustn't need opening (`jobs/picture_rules.py:PLAN_OPEN_RULE`). The picture check fails a product not ready for its action, or an open part no photo shows.
 - **Proof:** R8 n12 clip 3506, R11 p08 clips 4198 and 4250.
 - **Status:** Playbook and planner guidance on labels. The picture check still asks whether a photo shows the product open.
@@ -256,7 +258,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 
 - The Producer reads the check's findings and can try a simpler action or a different picture. A changed scene still serves the same purpose (`agents/one_agent_filming.py:finished`).
 - The picture and film results report the current run's budgets (`agents/scene_agent/lifecycle.py:tries_used`). An owner note opens a new run with fresh tries.
-- **End picture cases:** a result where the product touched; a push-in onto the real label; a clip that drifts or must stop at a set point.
+- **End picture cases:** use an edited picture for an exact ending the idea calls for, such as a page-backed result where the product touched. To hold the product still or land on a readable label, use a previewed crop for a pinned move. For drift during action, try a bigger product, a shorter clip or a still product with a moving camera.
 - After each failed clip, the agent gets that try's starting picture back with its frames.
 
 Evidence (R11 p03, p05 clip 4301, p09 clip 4239): the same picture retried failed 5 of 6 times; a new picture fixed 4 of 6.

@@ -110,6 +110,15 @@ class DetailSource:
     feather: int | None = None
 
 
+@dataclass(frozen=True)
+class DetailCrop:
+    """Native photo coordinates and the rows they replace within the fitted frame."""
+
+    original_box: Box
+    top: int
+    bottom: int
+
+
 def needs_extension(photo: str, method: FitChoice) -> bool:
     """Whether an explicit fit choice will ask the picture model to add any pixels."""
     if method == "crop":
@@ -135,12 +144,8 @@ def detail_source(
     return DetailSource(original, how, focus_x, focus_y, feather)
 
 
-def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PIL.Image.Image:
-    """Map the selected box in the fitted frame back to its original photo pixels.
-
-    For an extended photo, keep the pixels from the fitted frame in the drawn bands and
-    at their feathered seams. Only the strictly photographic area uses the sharper source.
-    """
+def detail_crop(box: Box, source: DetailSource) -> DetailCrop | None:
+    """Map the fitted crop to the original pixels we can paste back into it."""
     picture = source.picture
     left, top, right, bottom = box
     if source.how == "cropped":
@@ -152,7 +157,7 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
             x + round(right * kept_width / FRAME_WIDTH),
             y + round(bottom * kept_height / FRAME_HEIGHT),
         )
-        return picture.crop(original_box).resize(close.size, PIL.Image.Resampling.LANCZOS)
+        return DetailCrop(original_box, top, bottom)
 
     shown_height = _shown_height(picture)
     shown_top = (FRAME_HEIGHT - shown_height) // 2
@@ -161,7 +166,7 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
     photo_top = max(top, shown_top + feather)
     photo_bottom = min(bottom, shown_top + shown_height - feather)
     if photo_top >= photo_bottom:
-        return close
+        return None
 
     original_box = (
         round(left * picture.width / FRAME_WIDTH),
@@ -169,9 +174,18 @@ def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PI
         round(right * picture.width / FRAME_WIDTH),
         round((photo_bottom - shown_top) * picture.height / shown_height),
     )
-    out_top = round((photo_top - top) * close.height / (bottom - top))
-    out_bottom = round((photo_bottom - top) * close.height / (bottom - top))
-    sharp = picture.crop(original_box).resize(
+    return DetailCrop(original_box, photo_top, photo_bottom)
+
+
+def sharpen_detail(close: PIL.Image.Image, box: Box, source: DetailSource) -> PIL.Image.Image:
+    """Restore original photo pixels, leaving drawn bands and their feathered seams intact."""
+    details = detail_crop(box, source)
+    if details is None:
+        return close
+    _, top, _, bottom = box
+    out_top = round((details.top - top) * close.height / (bottom - top))
+    out_bottom = round((details.bottom - top) * close.height / (bottom - top))
+    sharp = source.picture.crop(details.original_box).resize(
         (close.width, out_bottom - out_top), PIL.Image.Resampling.LANCZOS
     )
     close.paste(sharp, (0, out_top))
@@ -199,13 +213,8 @@ def fit(
         picture = _opened(photo)
     except (OSError, PIL.Image.DecompressionBombError) as error:
         raise PhotoNotFitted("the photo file could not be opened") from error
-    width, height = picture.size
-    left, _, right, _ = box = _crop_box(picture.size, focus_x, focus_y)
-    if (
-        method == "crop"
-        or width / height <= TALL
-        or (method is None and right - left >= width * LEAST_WIDTH_KEPT)
-    ):
+    box = _fit_crop_box(picture.size, method, focus_x, focus_y)
+    if box is not None:
         return Fitted(_tall(picture.crop(box), checkpoint_key=checkpoint_key), "cropped")
     prompt = EXTEND_PROMPT
     if continues_above and continues_below:
@@ -603,6 +612,26 @@ def _start(size: int, kept: int, centre: int) -> int:
     and kept inside the photo."""
     start = round(size * min(max(centre, 0), 100) / 100 - kept / 2)
     return min(max(start, 0), size - kept)
+
+
+def source_width(size: tuple[int, int], method: FitChoice, focus_x: int, focus_y: int) -> int:
+    """How many horizontal source pixels fill the frame with this fit."""
+    crop = _fit_crop_box(size, method, focus_x, focus_y)
+    return size[0] if crop is None else crop[2] - crop[0]
+
+
+def _fit_crop_box(
+    size: tuple[int, int], method: FitChoice | None, focus_x: int, focus_y: int
+) -> Box | None:
+    width, height = size
+    left, _, right, _ = box = _crop_box(size, focus_x, focus_y)
+    if (
+        method == "crop"
+        or width / height <= TALL
+        or (method is None and right - left >= width * LEAST_WIDTH_KEPT)
+    ):
+        return box
+    return None
 
 
 def _crop_box(size: tuple[int, int], focus_x: int, focus_y: int) -> Box:

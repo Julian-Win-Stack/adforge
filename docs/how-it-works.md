@@ -22,16 +22,31 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    brief that opens with the ad’s feeling. Each scene has its own action, duration, visible
    people, speaker and starting reference. A speaker outside the visible cast is heard off camera.
    Code derives the older scene labels used by the edit and cards. The plan answer names the
-   key moment scene and repeats its purpose. A replan carries that same scene through a
-   reorder and asks for a replacement key moment if the scene is replaced.
+   key moment scene and repeats its purpose. For an approved Ideas card choice with someone
+   on screen, the plan names whose face shows the feeling at that moment. The person must be
+   in the cast and visible in the filmed scene. An idea about the product can say "no one."
+   The owner can ask for hands only, a hidden face or no people in the chat. A replan carries
+   the same scene and face through a reorder and checks the choice again if the scene or
+   visible person changes.
+   Each cast member has a planned age, style, voice and whether they wear the product, with
+   an original shop photo as a worn reference when available. When showing the plan, the
+   Producer names each cast member's gender, age and style.
    The plan tool returns its warnings, four questions for the Producer's review and any tips
    the chat has yet to receive. [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
 3. **Make pictures in parallel.** The Producer uses `create_person` with each visible cast
-   member's name to draw their portrait or save an owner photo. It calls `draw_scene_picture`
+   member's name to draw their portrait or save an owner photo. A cast member who wears the
+   product gets a whole-person picture at eye level. The tool includes their age, a worn
+   shop photo when selected for fit, and product photos for design. The Producer calls
+   `draw_scene_picture`
    with the scene, its own description and any specific references. The tool adds saved
-   product references and every visible cast member's portrait, then reports the picture check.
-   `use_shop_photo` fits original shop pixels. `edit_scene_picture`, `make_end_picture` and
-   `show_close_frame` handle a single change, an exact ending and a previewed crop. References
+   product references and every visible cast member's saved picture, then reports the picture
+   check. Pick each visible person who wears the product to draw even a close or cropped shot
+   from their saved picture. The tool labels those references with their gender and age.
+   `use_shop_photo` fits original shop pixels. A shop photo needs at least 600 real pixels
+   across the fitted frame to start a scene, unless the owner asks for that photo as the shot.
+   Photos below the line can still be drawing references. `edit_scene_picture`,
+   `make_end_picture` and `show_close_frame` handle a single change, an exact ending and a
+   previewed crop. References
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned
@@ -44,14 +59,25 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    the latest try produced a clip, giving up without an earlier clip requires a different
    starting picture or scene description on try three or four. A failed scene can prompt
    a change to the whole ad. [Filming](../backend/agents/one_agent_filming.py) · [Clip judge](../backend/jobs/clip_judge.py)
+   A flawed clip's clean stretch must be within half a second of the planned length while
+   tries remain, except when the owner asked for a remake and the Producer keeps the earlier take.
 5. **Edit and join.** The last settled scene triggers editing and sound tips when they are
    still due. A plan made entirely of text or already-kept footage can enter editing on save.
    The Producer sets cut windows, makes or reuses the music, saves a words page and joins.
+   When it keeps the key-moment clip, it marks where the moment happens inside that clip.
+   The cut must show at least one second of the marked moment, or all of a shorter moment.
+   Beat fitting preserves that range and the join checks the final cut. If a replan names a
+   different key moment with footage already kept, the Producer marks it with `set_cut_windows`.
    At least half the planned video scenes, rounded up, must play a kept clip. The count comes
    from the saved plan and updates when the owner changes it. Text-only scenes and the end
    card are outside the count. For older ads without a saved count the join works as before.
    If the join is refused, the Producer sees the number of clips and remaining tries and can
    film replacement shots or report what could not be filmed and offer an alternative.
+   The join keeps cuts inside any saved clean stretch. A requested window and a beat-fitted
+   cut need at least two seconds, or one and a half for the opening scene. Short lines can
+   play for less. Both editing tools explain changes to a requested window or a short scene.
+   When a video is shown, the owner hears once per length if a filmed scene plays more than
+   a second shorter than planned.
    Captions use the script with timings from the words heard in the clip. The first join is
    held for the Producer's look at the whole ad against the saved idea. It can change cuts or
    words, or spend remaining scene tries and join again. The first delivery is one video. The
@@ -112,7 +138,7 @@ Producer the scene state, findings and current work without repeating the full p
 - **Shared limits.** Calls to the picture model, Firecrawl and transcription wait in one line across workers, under each account's limits (`backend/gateway/service_limits.py`).
 - **Cut windows.** `set_cut_windows` saves the start and length to use from a scene's current clip. It returns the source seconds, where each cut lands in the ad, and when the end card starts. Speech keeps whole words and the usual silence trims inside the window. In an all-music ad the start stays fixed and the end follows the closest beat that fits inside the clip. A replacement clip uses the usual cut and the Producer is told its old window cleared. Only joining the ad renders the choices (`backend/agents/producer_cuts.py`, `backend/jobs/work.py:ad_timeline`).
 - **Words page.** After the scene clips and music are ready, the Producer sets any cut windows and saves one HTML page per ad with `write_words_page`. It names the library's images, shipped fonts, and any retained shop logo and brand colours. The sandboxed Chromium renderer has access to those assets and refuses scripts and outside requests. It renders a transparent layer on the cut timeline and returns sample frames. Timing can name cut boundaries or the final end-card stretch. Changing a cut moves anything tied to it. A new page needs a new join. The fact check reads the page's visible DOM text on the current cut timeline and reports claims that lack support, leaving edits to the Producer (`backend/agents/producer_words.py`, `backend/jobs/ad_words.py`, `backend/jobs/words_page.py`).
-- **Words and end-card review.** The Producer can leave a filmed shot without words or speech. Its words-page answer shows the saved idea and look, then names colours read from a product photo visible on the end card or, if needed, a product photo selected on the same ad’s plan. It ignores near-white studio backgrounds. The shop website colours follow and are the fallback if the product colours cannot be read. The edit playbook keeps words and end-card parts between 285 and 1540 pixels from the top. The words-page tool checks visible text, entrance animation, the end card's library product photo and its price when the plan or shop record gives one. At the next join, older saved layers receive these checks on their existing timeline while the media and saved readable text stay the same. Findings still present at the join appear in the developer record. The end card defaults to 2.4 seconds for ads planned at 20 seconds or less and accepts 2 to 2.5 seconds. Longer ads default to 3 seconds and accept 2 to 4. Adjust cut windows if the edit needs more time.
+- **Words and end-card review.** The Producer can leave a filmed shot without words or speech. Its words-page answer shows the saved idea and look, then names colours read from a product photo visible on the end card or, if needed, a product photo selected on the same ad’s plan. It ignores near-white studio backgrounds. The shop website colours follow and are the fallback if the product colours cannot be read. The edit playbook keeps words and end-card parts between 285 and 1540 pixels from the top. Editing starts with an editable HTML example filled from the ad's product photo, colours, name, price, and shop record. The Producer can edit or discard it. The words-page tool returns the held end card, a first-second strip, a product close-up, and previews of text as it lands over the source clip frames. It checks visible text, entrance animation, the end card's library product photo and its price when the plan or shop record gives one. The browser also measures parts arriving together, the ground and its contrast with the product, the product picture's edge and scale, and a missing ground or blank opening. At the next join, older saved layers receive these checks on their existing timeline while the media and saved readable text stay the same. Findings still present at the join appear in the developer record. The end card defaults to 2.4 seconds for ads planned at 20 seconds or less and accepts 2 to 2.5 seconds. Longer ads default to 3 seconds and accept 2 to 4. Adjust cut windows if the edit needs more time.
 - **Only-text scenes.** The Producer can make a new scene without video when the owner asks for one, using their request from the chat. Otherwise it puts words over footage or on the end card. Saved text-only scenes can still be edited and joined. The plan sets the cut's length, and the timeline reports it as having no clip. At the join FFmpeg provides a plain backdrop, the words page draws the text and any background, and the instrumental music continues. Changing the text saves an updated words page and runs the join again (`backend/jobs/work.py:ad_timeline`, `backend/jobs/assembly.py:join`).
 - **Assembly.** Each speaking or voice-over cut keeps its clip's sound, is cut half a second after its last word, and gets captions timed from its transcript. Music-only cuts mute their clips and use the planned lengths. If every cut is music-only, the clips follow the beats closest to those lengths (`backend/jobs/work.py:ad_timeline`). The ad's planned mood gives the instrumental music its direction. A new track covers the plan and end card, with room for beat cuts in music-only ads. When an existing track is too short for a music-only edit or a words page, it repeats through the end and the developer is told. FFmpeg joins clips, adds a plain end-card stretch, then puts the transparent words-page layer below the spoken captions. On ads without a page, code draws scene overlays and the 3-second end card: its parts (`backend/jobs/card_parts.py`: product photo, headline, price with any old price and "% off" badge, sale end date, small line, shop line, extra line, second photo, logo), each shown or hidden, sized and ordered as the job's record says, laid out inside the safe area by `assembly.end_card_layout`, in the accent colour and the Inter font kept in `backend/jobs/fonts/`, each part of words popping in. Until something sets the record, the card is the product's name, the plan's price and line, and the link's website (`work.end_card_parts`). Music starts at 0.2 while someone talks and 0.9 wherever no one does for half a second or more, including between lines and on the end card. The join tool (`assemble_ad`) can set and save both levels for the ad or choose another level for a stretch of the finished timeline. Later joins keep the saved mix, and a reset restores the starting levels. Every join answer gives the levels used. The music transitions over 0.2 s just before the voice and over 0.5 s after it, timed from the words heard in each clip (`assembly.py:speech_times`, `music_level`). A scene with sound and no timed words uses the speaking level throughout. The photo is a page photo with no stranger's face; when every photo shows one, a page photo cropped to the product at the side picker's box, with no face in the crop (`backend/jobs/work.py:end_card_photo`).
 - **Loudness.** FFmpeg measures the audio kept from each speaking clip and brings the voices to the median level of those clips, with up to 12 dB of gain for a quiet clip. After mixing speech and music at the selected levels, it measures the whole soundtrack and normalizes it to -14 LUFS integrated. The limiter targets -1.5 dBTP before AAC encoding. FFmpeg checks the finished file for loudness and the -1 dBTP peak ceiling, and measures any corrected encode again. If it cannot get both levels, it keeps the closest measured mix within the peak ceiling or falls back to the original mix, with a developer notice. A join renders versions saved before mastering once with the new audio steps (`backend/jobs/assembly.py`, `backend/jobs/audio_loudness.py`).
@@ -135,16 +161,20 @@ keeps its short reminders.
 
 | Moment | Tool | Tip files |
 | --- | --- | --- |
-| The full product page is first shown | `read_page`, `use_photos` or `see_page` | Planning, starting guide, ad examples, choosing the person |
-| A plan is saved | `write_plan` | Setting the scene and checking. Product-shot tips for scenes with no visible person, people tips for visible cast, and speaking tips for a line. |
+| The full product page is first shown | `read_page`, `use_photos` or `see_page` | Planning, starting guide, ad examples, choosing the person, product shots, and setting the scene |
+| The Ideas card is shown | `show_plan_card` | People when an idea puts someone on screen, and talking scenes when an idea has spoken lines |
+| A plan is saved | `write_plan` | Checking, plus any people or talking-scene tips the chat has yet to receive for scenes with a person or a line |
 | An edit or addition introduces a new kind of scene | `edit_scene` or `add_scene` | The relevant scene tips the chat has yet to receive |
 | The last scene is kept or given up | `keep_clip` or `give_up` | Editing and sound |
 | A saved plan or edit leaves every scene ready for editing | `write_plan`, `edit_scene`, `add_scene` or `remove_scene` | Editing and sound |
 
-Replies that carry tips stay whole in the conversation while that work is active.
-Page tips stay until a plan is saved. Scene tips stay until the scenes in work are
-kept or given up. Editing and sound tips stay until the finished ad appears in the
-chat. The [tip table](../backend/agents/producer_tips.py) sets these rules.
+Replies with full page tips stay whole until a plan is saved. Product-shot and setting
+tips can stay in a folded reply during scene work. Checking stays whole during scene work.
+Replies carrying people or talking-scene tips stay whole from the Ideas card through the
+last filmed scene being kept or given up. Editing and sound stay whole until every ad with
+scenes has been shown to the owner. If the owner starts another ad later, the relevant tips
+can return in the folded reply while the new ad needs them.
+The [tip table](../backend/agents/producer_tips.py) sets these rules.
 
 ## Asked changes
 

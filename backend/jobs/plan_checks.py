@@ -1,7 +1,7 @@
 """Check whether the Producer's plan can be made and report all problems together."""
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,7 +20,14 @@ from .pace import (
     h3_planned_clip_seconds,
     target_length_finding,
 )
-from .plan_form import CastMember, PlanForm, ScenePlan
+from .plan_form import (
+    CastMember,
+    PlanForm,
+    ScenePlan,
+    SceneWithPurpose,
+    ShotDistance,
+    ShotPermission,
+)
 from .scene_paths import ScenePath, free_scene_path
 
 
@@ -61,9 +68,12 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
     fields = scene.model_dump()
     if fields.get("purpose") is None:
         fields.pop("purpose", None)
+    if "distance" in fields:
+        fields["distance"] = fields["distance"] or ""
     return {
         **fields,
         "line": scene.line or "",
+        "product_motion": scene.product_motion or "",
         "kind": path.kind,
         "person_shown": path.person_shown,
         "silent": (
@@ -89,6 +99,69 @@ def new_scene(
     )
 
 
+def product_shot_problems(
+    scenes: Sequence[ScenePlan],
+    library: Sequence[LibraryEntry],
+    *,
+    checking: Collection[int],
+    reused: Collection[int] = (),
+) -> list[str]:
+    """Check new product shots and repeated views involving a changed scene."""
+    photos = {photo.number: photo for photo in library}
+    views: dict[tuple[int, ShotDistance], int] = {}
+    problems = []
+    for number, scene in enumerate(scenes, 1):
+        if (
+            not isinstance(scene, SceneWithPurpose)
+            or scene.on_screen != "product"
+            or scene.saved_person_in_shot
+            or number in reused
+        ):
+            continue
+        permission = ShotPermission(scene.owner_shot_permissions)
+        if number in checking and not permission & ShotPermission.SETTING:
+            if scene.distance is None:
+                problems.append(f"Scene {number}: Choose a distance: wide, close or detail.")
+            photo = photos.get(scene.start_photo) if scene.start_photo is not None else None
+            if photo is not None and photo.alone == "yes" and not scene.plain_photo_reason:
+                problems.append(
+                    f"Scene {number} starts from a plain shop photo. Choose another shop photo "
+                    "showing the product in a place, draw the shot and fill product_setting, "
+                    "or keep the plain photo and fill plain_photo_reason with what this shot needs."
+                )
+            if not scene.product_setting:
+                problems.append(
+                    f"Scene {number}: Fill product_setting with the place, surface, light "
+                    "and depth."
+                )
+        if (
+            scene.start_photo is not None
+            and scene.distance is not None
+            and not permission & ShotPermission.REPEAT_VIEW
+        ):
+            view = (scene.start_photo, scene.distance)
+            earlier = views.setdefault(view, number)
+            if earlier != number and (earlier in checking or number in checking):
+                problems.append(
+                    f"Scenes {earlier} and {number} start from the same shop photo at the same "
+                    "distance. Choose another photo or distance for one of them."
+                )
+    return problems
+
+
+def product_motion_warning(scene: ScenePlan, option_photos: Sequence[LibraryEntry]) -> str:
+    if scene.on_screen == "text" or scene.product_motion != "moved":
+        return ""
+    if not any(photo.printed_text == "many words or small print" for photo in option_photos):
+        return ""
+    return (
+        "Small print can waver when the product moves because the video model redraws "
+        "the label in every frame. Keep the product still and let the camera or nearby "
+        "hands move. Or keep the action, show the product smaller with the label partly "
+        "turned away, and put the words on screen in the edit."
+    )
+
+
 def check_plan(
     plan: PlanForm,
     library: Sequence[LibraryEntry],
@@ -100,6 +173,7 @@ def check_plan(
     target_seconds: int | None = None,
     cast: Sequence[CastMember] | None = None,
     require_photographed_option: bool = False,
+    motion_warnings_for: Collection[int] | None = None,
 ) -> CheckedPlan:
     """Collect every problem without changing the plan. The paths are complete on success."""
     by_number = {item.number: item for item in library}
@@ -138,9 +212,8 @@ def check_plan(
     option = product_options.named_in(listed_options, selected)
     shop_photos = usable_shop_photos(library)
     shown_options = list(dict.fromkeys(photo.option for photo in shop_photos if photo.option))
-    missing = any(scene.on_screen != "text" for scene in plan.scenes) and not any(
-        not option or item.option in ("", option) for item in shop_photos
-    )
+    option_photos = usable_shop_photos(shop_photos, option)
+    missing = any(scene.on_screen != "text" for scene in plan.scenes) and not option_photos
     needs_product_photo = missing and (not shop_photos or bool(chosen))
     if require_photographed_option and option and shown_options and option not in shown_options:
         findings.append(
@@ -191,6 +264,10 @@ def check_plan(
             owner_chose=bool(chosen),
             named_cast=cast is not None,
         )
+        if (motion_warnings_for is None or number in motion_warnings_for) and (
+            warning := product_motion_warning(scene, option_photos)
+        ):
+            scene_findings.append(_Finding(warning))
         findings.extend(finding.with_prefix(f"Scene {number}: ") for finding in scene_findings)
     cuts = [scene.seconds for scene in plan.scenes]
     duration = ad_seconds(cuts)

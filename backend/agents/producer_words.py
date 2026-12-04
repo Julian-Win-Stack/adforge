@@ -1,11 +1,13 @@
 """Write the Producer's HTML words page over the joined ad."""
 
 from dataclasses import replace
+from io import BytesIO
 from math import fsum
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.db import transaction
+from PIL import Image as Picture
 from pydantic import Field, StrictFloat
 
 from adforge import file_store
@@ -92,12 +94,15 @@ class WriteWordsPage(AdTool):
                         )
                         raise Failed(detail)
                     raise Refused(detail)
+                draft = drafted.value
+                extra_pictures = _preview_pictures(job, draft, clips, timeline, Path(folder))
                 with transaction.atomic():
                     current = Job.objects.select_for_update().get(pk=job.pk)
                     newest_clips, newest_music = assembly_inputs(current)
                     newest = work.ad_timeline(newest_clips, newest_music, job=current)
                     if (
                         timings != ad_words.timings_of(newest)
+                        or _source_windows(timeline) != _source_windows(newest)
                         or ad_words.layer_of(current.words_page)
                         != ad_words.layer_of(job.words_page)
                         or _card_limits(current, newest_clips, newest) != limits
@@ -106,7 +111,6 @@ class WriteWordsPage(AdTool):
                             "the ad changed while the words page was drawing. Read its current "
                             "state and try again."
                         )
-                    draft = drafted.value
                     review = draft.review.record() if draft.review is not None else None
                     findings = ad_words.findings_for(current, review)
                     page: ad_words.Page = {
@@ -126,6 +130,10 @@ class WriteWordsPage(AdTool):
                         )
                         for second, frame in draft.frames.items()
                     ]
+                    pictures.extend(
+                        Image(label, file_store.save("words-preview.png", frame))
+                        for label, frame in extra_pictures
+                    )
                     reply = ["Stored the words page. The ad needs a new join."]
                     if job.words_page and job.words_page["timings"] != timings:
                         reply.append(ad_words.TIMELINE_MOVED)
@@ -148,6 +156,46 @@ class WriteWordsPage(AdTool):
             detail = "The words page drawing could not be saved."
             notices.post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM)
             raise Failed(detail) from error
+
+
+def _source_windows(timeline: work.AdTimeline) -> list[tuple[int | None, float, float]]:
+    return [(cut.clip, cut.clip_start, cut.clip_end) for cut in timeline.cuts]
+
+
+def _preview_pictures(
+    job: Job,
+    draft: words_page.Draft,
+    parts: list[work.SceneCut],
+    timeline: work.AdTimeline,
+    folder: Path,
+) -> list[tuple[str, bytes]]:
+    previews = list(draft.card_previews)
+    cuts = {cut.scene: (cut, part.clip) for cut, part in zip(timeline.cuts, parts, strict=True)}
+    for scene, second, overlay in draft.scene_previews:
+        cut, clip = cuts[scene]
+        if clip is not None:
+            try:
+                source = folder / f"scene-{scene}.mp4"
+                if not source.exists():
+                    file_store.copy_to(clip.file, source)
+                still = assembly.picture_at_words_time(source, cut, second, folder / "preview.png")
+                with Picture.open(BytesIO(still)) as frame, Picture.open(BytesIO(overlay)) as words:
+                    composite = frame.convert("RGBA").resize(words.size, Picture.Resampling.LANCZOS)
+                    composite.alpha_composite(words.convert("RGBA"))
+                    with BytesIO() as saved:
+                        composite.save(saved, format="PNG", compress_level=1)
+                        overlay = saved.getvalue()
+            except (assembly.AssemblyFailed, OSError, ValueError) as failed:
+                notices.post_notice(
+                    job,
+                    notices.WORDS_PAGE_PREVIEW_FAILED,
+                    f"Scene {scene}'s clip could not be shown under the words preview "
+                    f"at {second:g}s: {failed}",
+                    Message.Level.PROBLEM,
+                    scene=scene,
+                )
+        previews.append((f"Scene {scene} words at {second:g} seconds", overlay))
+    return previews
 
 
 def _direct_words_advice(

@@ -87,10 +87,24 @@ def plan(**changes: Any) -> dict[str, Any]:
     }
 
 
+PRODUCT_SHOT = {
+    "product_setting": "On a table in side light, with a shelf behind it.",
+    "distance": "close",
+    "plain_photo_reason": "The original pixels preserve the small details.",
+}
+
+
 def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
     """Give old fixture shots their equivalent free-scene choices."""
     if "on_screen" not in scene:
-        return dict(scene)
+        defaults = (
+            PRODUCT_SHOT
+            if not any(
+                scene.get(key) for key in ("text_only", "people", "saved_person_in_shot", "same_as")
+            )
+            else {}
+        )
+        return defaults | dict(scene)
     text_only = scene["on_screen"] == "text"
     line = scene.get("line")
     choices = {
@@ -99,6 +113,7 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
         "seconds": scene.get("seconds"),
         "start_photo": scene.get("start_photo"),
         "text_only": text_only,
+        "product_motion": None if text_only else scene.get("product_motion") or "still",
         "people": [EARLIER_PRESENTER] if scene.get("saved_person_in_shot") else [],
         "speaker": EARLIER_PRESENTER if line and not text_only else None,
         "line": line,
@@ -107,6 +122,8 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
         choices["same_as"] = scene["same_as"]
     if "owner_text_only_quote" in scene:
         choices["owner_text_only_quote"] = scene["owner_text_only_quote"]
+    if not text_only and not scene.get("saved_person_in_shot") and not scene.get("same_as"):
+        choices.update(PRODUCT_SHOT)
     return choices
 
 
@@ -119,7 +136,13 @@ def free_plan_from(arguments: Mapping[str, Any]) -> dict[str, Any]:
         supplied.setdefault(
             "cast",
             [
-                {"name": EARLIER_PRESENTER, "gender": "woman", "looks": "", "voice": voice or ""}
+                {
+                    "name": EARLIER_PRESENTER,
+                    "gender": "woman",
+                    "looks": "",
+                    "voice": voice or "",
+                    "age": "early thirties",
+                }
                 | (person or {})
             ],
         )

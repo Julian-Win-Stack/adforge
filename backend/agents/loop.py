@@ -728,7 +728,11 @@ def settle(
 
     # A tool may commit its answer with its work before the loop finishes the checkpoint.
     # A restart settles that same answer without running the tool or applying a newer pause.
-    committed = restarted and call.answer == "made" and bool(call.result)
+    committed = call.result if restarted and call.answer == "made" else ""
+    if restarted and not committed and call.tool == "show_plan_card":
+        from .plan_card import saved_card_answer
+
+        committed = saved_card_answer(call)
     boundary_refusal = None if committed else execution_boundary.before_tool(agent, call)
     tool = (
         None if committed else next((tool for tool in agent.tools if tool.name == call.tool), None)
@@ -742,7 +746,7 @@ def settle(
         number = _calls_since_the_user_spoke(call.session, up_to=call)
         if committed:
             answer = ToolAnswer.handed_back(
-                ToolResult(call.result, [Image(**picture) for picture in call.pictures])
+                ToolResult(committed, [Image(**picture) for picture in call.pictures])
             )
         elif boundary_refusal is not None:
             answer = ToolAnswer.cant(f"{REFUSED} {boundary_refusal} Nothing was done.")
@@ -1206,6 +1210,8 @@ def _conversation(
     its pasted page as the page, and a system note tells the agent so.
 
     A system note comes where the agent was first given it, as a step does."""
+    from . import producer_tips
+
     said = list(
         session.messages.select_related("answers_plan_card", "marked_video").prefetch_related(
             "attachments", "passages__source"
@@ -1253,6 +1259,16 @@ def _conversation(
         message.role == Message.Role.USER and message.step_ad is not None for message in said
     )
     numbered_ads = has_ad_context and session.jobs.count() > 1
+    work = (
+        producer_tips.fold_protection(session)
+        if any(
+            isinstance(each, ToolCall)
+            and each.fold_line
+            and producer_tips.has_restorable_advice(each)
+            for each in in_order
+        )
+        else None
+    )
     conversation: list[Happened] = []
     for each in in_order:
         if (
@@ -1269,8 +1285,19 @@ def _conversation(
         conversation.append(
             _as_given(
                 each,
-                still_shown=isinstance(each, ToolCall) and each.pk in still_shown,
+                still_shown=isinstance(each, ToolCall)
+                and each.pk in still_shown
+                and not (
+                    work is not None
+                    and work.product_shots
+                    and each.fold_line
+                    and each.tool in producer_tips.PAGE_TOOLS
+                    and producer_tips.has_early_scene_advice(each)
+                ),
                 numbered_ads=numbered_ads,
+                folded_advice=work.restore(each)
+                if work is not None and isinstance(each, ToolCall) and each.fold_line
+                else "",
             )
         )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
@@ -1392,6 +1419,7 @@ def _as_given(
     *,
     still_shown: bool = False,
     numbered_ads: bool = False,
+    folded_advice: str = "",
 ) -> Happened:
     if isinstance(happened, SceneStep):
         prefix = (
@@ -1424,6 +1452,8 @@ def _as_given(
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
         # As one line: its tool, scene, outcome and the call's why, as it was made.
         result = fold.as_folded(happened)
+        if folded_advice:
+            result += "\n\n" + folded_advice
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,

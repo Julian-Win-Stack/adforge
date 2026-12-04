@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -58,7 +58,7 @@ from tinycss2 import (  # type: ignore[import-untyped]
 from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH, frames_before
 from jobs.assembly import Cut as AssemblyCut
 
-from . import page_browser
+from . import page_browser, words_card
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ _FONT_SIZES = {
 }
 
 _VISIBLE_CONTENT = r"""
-(onCard) => {
+async (onCard) => {
     const elements = [document.body, ...document.body.querySelectorAll("*")];
     // Hit-test paint even when an author disabled interaction on a foreground layer.
     const restored = elements.filter(element => getComputedStyle(element).pointerEvents === "none")
@@ -182,7 +182,7 @@ _VISIBLE_CONTENT = r"""
         if (!paint.has(element)) paint.set(element, checkOpaque(element));
         return paint.get(element);
     };
-    const onScreen = (rect, element, ancestor) => {
+    const onScreen = (rect, element, ancestor, fully = false) => {
         let left = Math.max(rect.left, 0), right = Math.min(rect.right, innerWidth);
         let top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, innerHeight);
         for (let parent = ancestor; parent; parent = parent.parentElement) {
@@ -200,7 +200,10 @@ _VISIBLE_CONTENT = r"""
             }
         }
         if (right <= left || bottom <= top) return false;
-        return [0.1, 0.5, 0.9].some(x => [0.1, 0.5, 0.9].some(y => {
+        if (fully && (right - left) * (bottom - top) < rect.width * rect.height * .98) {
+            return false;
+        }
+        const checks = [0.1, 0.5, 0.9].flatMap(x => [0.1, 0.5, 0.9].map(y => {
             const stack = document.elementsFromPoint(
                 left + (right - left) * x, top + (bottom - top) * y
             );
@@ -210,6 +213,7 @@ _VISIBLE_CONTENT = r"""
             }
             return true;
         }));
+        return fully ? checks.every(value => value) : checks.some(value => value);
     };
     const clean = value => value.trim().replace(/\s+/g, " ");
     const generated = source => {
@@ -219,10 +223,32 @@ _VISIBLE_CONTENT = r"""
                 hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10FFFF)) : escaped)
         ).join(""));
     };
-    const text = [], withoutEntrance = [];
+    const text = [], withoutEntrance = [], landed = [], photos = [];
+    const nearOpaque = (element, pseudo = "") => {
+        let opacity = pseudo ? Number(getComputedStyle(element, pseudo).opacity) : 1;
+        for (let node = element; node; node = node.parentElement) {
+            opacity *= Number(getComputedStyle(node).opacity);
+        }
+        return opacity >= .025;
+    };
+    let hasGraphic = false;
+    let hasPaintedText = false;
     const seen = window.wordsSeenText ??= new WeakMap();
-    const noteText = (words, element, identity, pseudo = "") => {
+    const landmarks = window.wordsLandmarks ??= {next: 0, ids: new WeakMap()};
+    const partLanded = (element, identity, name, pseudo = "", rects = null) => {
+        const boxes = rects ?? [element.getBoundingClientRect()];
+        if (!nearOpaque(element, pseudo) || !window.wordsLanded(element, pseudo) ||
+            !boxes.every(rect => onScreen(rect, element, element.parentElement, true))) return;
+        if (!landmarks.ids.has(identity)) landmarks.ids.set(identity, landmarks.next++);
+        landed.push(`${landmarks.ids.get(identity)}:${pseudo}:${name}`);
+    };
+    const noteText = (words, element, identity, pseudo = "", rects = null) => {
         text.push(words);
+        const style = getComputedStyle(element, pseudo || null);
+        if (nearOpaque(element, pseudo) && style.color !== "rgba(0, 0, 0, 0)") {
+            hasPaintedText = true;
+            partLanded(element, identity, words, pseudo, rects);
+        }
         if (!seen.has(identity)) seen.set(identity, new Set());
         const appearances = seen.get(identity);
         const key = pseudo + words;
@@ -233,16 +259,75 @@ _VISIBLE_CONTENT = r"""
     };
     const productPictures = new Set();
     const notePicture = address => {
-        if (!address) return;
+        if (!address) return null;
         const url = new URL(address, location.href);
-        if (url.origin === location.origin && /^\/picture-\d+\.[a-z]+$/i.test(url.pathname)) {
-            productPictures.add(url.pathname.slice(1));
+        if (url.origin !== location.origin || !/^\/picture-\d+\.[a-z]+$/i.test(url.pathname)) {
+            return null;
         }
+        const name = url.pathname.slice(1);
+        productPictures.add(name);
+        return name;
     };
     const noteStylePictures = style => {
         for (const value of [style.backgroundImage, style.content]) {
             for (const [, url] of value.matchAll(/url\("([^"]+)"\)/g)) notePicture(url);
         }
+    };
+    const dimensions = window.wordsImageDimensions ??= new Map();
+    const sizeOf = async name => {
+        if (!dimensions.has(name)) {
+            const image = new Image();
+            image.src = new URL(name, location.href);
+            dimensions.set(name, image.decode().then(
+                () => [image.naturalWidth, image.naturalHeight], () => [0, 0]
+            ));
+        }
+        return dimensions.get(name);
+    };
+    const paintedColour = value => {
+        const colours = value.match(/(?:rgba?|hsla?|color)\([^()]*\)/g) ?? [];
+        return colours.some(colour => {
+            const parts = colour.slice(0, -1);
+            if (parts.includes("/")) return parseFloat(parts.split("/").at(-1)) > 0;
+            if (parts.startsWith("rgba(") || parts.startsWith("hsla(")) {
+                return parseFloat(parts.split(",").at(-1)) > 0;
+            }
+            return true;
+        });
+    };
+    const decorations = (element, rect) => {
+        const boxes = [];
+        for (let box = element; box; box = box.parentElement) {
+            const bounds = box.getBoundingClientRect();
+            if (bounds.width > rect.width + 40 || bounds.height > rect.height + 40) break;
+            if (bounds.left < rect.left - 16 || bounds.right > rect.right + 16 ||
+                bounds.top < rect.top - 16 || bounds.bottom > rect.bottom + 16) break;
+            const style = getComputedStyle(box);
+            const hasBorder = ["Top", "Right", "Bottom", "Left"].some(side =>
+                parseFloat(style[`border${side}Width`]) > 0 &&
+                paintedColour(style[`border${side}Color`]));
+            const hasOutline = style.outlineStyle !== "none" && paintedColour(style.outlineColor);
+            const filters = style.filter.match(/drop-shadow\((?:[^()]|\([^()]*\))*\)/g) ?? [];
+            if (paintedColour(style.boxShadow) || hasOutline || hasBorder ||
+                filters.some(paintedColour)) boxes.push(elements.indexOf(box));
+        }
+        return boxes;
+    };
+    const measurePhoto = (element, name, naturalWidth, naturalHeight, fit) => {
+        if (!naturalWidth || !naturalHeight) return;
+        const rect = element.getBoundingClientRect();
+        const aspect = naturalWidth / naturalHeight;
+        const match = fit === "cover" ? Math.max : Math.min;
+        const scales = ["contain", "cover", "scale-down"].includes(fit);
+        let width = scales ? match(rect.width, rect.height * aspect) : rect.width;
+        let height = scales ? match(rect.height, rect.width / aspect) : rect.height;
+        if (fit === "scale-down") {
+            width = Math.min(width, naturalWidth);
+            height = Math.min(height, naturalHeight);
+        }
+        if (fit === "none" || fit === "auto") [width, height] = [naturalWidth, naturalHeight];
+        photos.push({name, box: [rect.left, rect.top, rect.right, rect.bottom], width,
+            height, naturalWidth, naturalHeight, decorations: decorations(element, rect)});
     };
     const range = document.createRange();
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -251,10 +336,11 @@ _VISIBLE_CONTENT = r"""
         const text = clean(node.textContent || "");
         if (!text || !visible(node.parentElement)) continue;
         range.selectNodeContents(node);
-        if ([...range.getClientRects()].some(
+        const rects = [...range.getClientRects()];
+        if (rects.some(
             rect => onScreen(rect, node.parentElement, node.parentElement)
         )) {
-            noteText(text, node.parentElement, node);
+            noteText(text, node.parentElement, node, "", rects);
         }
     }
     for (const element of elements) {
@@ -263,9 +349,34 @@ _VISIBLE_CONTENT = r"""
         const parent = getComputedStyle(element);
         if (onCard) {
             noteStylePictures(parent);
-            if (element instanceof HTMLImageElement && element.complete &&
-                element.naturalWidth > 0) notePicture(element.currentSrc);
-            if (element instanceof SVGImageElement) notePicture(element.href.baseVal);
+            if (element instanceof HTMLImageElement && element.complete && element.naturalWidth) {
+                hasGraphic ||= nearOpaque(element);
+                const name = notePicture(element.currentSrc);
+                partLanded(element, element, element.currentSrc);
+                if (name) {
+                    measurePhoto(element, name, element.naturalWidth, element.naturalHeight,
+                        parent.objectFit);
+                }
+            }
+            const backgrounds = [...parent.backgroundImage.matchAll(/url\("([^"]+)"\)/g)];
+            for (const [, url] of backgrounds) {
+                const name = notePicture(url);
+                if (!name) continue;
+                hasGraphic ||= nearOpaque(element);
+                const [width, height] = await sizeOf(name);
+                partLanded(element, element, url);
+                const fit = parent.backgroundSize.split(",")[0].trim();
+                measurePhoto(element, name, width, height, fit === "auto auto" ? "auto" : fit);
+            }
+            if (element instanceof SVGImageElement) {
+                const name = notePicture(element.href.baseVal);
+                if (name) {
+                    hasGraphic ||= nearOpaque(element);
+                    const [width, height] = await sizeOf(name);
+                    partLanded(element, element, name);
+                    measurePhoto(element, name, width, height, "contain");
+                }
+            }
         }
         for (const pseudo of ["::before", "::after", "::marker"]) {
             const style = getComputedStyle(element, pseudo);
@@ -291,7 +402,37 @@ _VISIBLE_CONTENT = r"""
         if (style === null) element.removeAttribute("style");
         else element.setAttribute("style", style);
     }
-    return {text, withoutEntrance, productPictures: [...productPictures]};
+    return {text, withoutEntrance, productPictures: [...productPictures], landed, photos,
+        hasGraphic, hasPaintedText};
+}
+"""
+
+_HIDE_PHOTO_EDGES = r"""
+(indices) => {
+    const elements = [document.body, ...document.body.querySelectorAll("*")];
+    // The comparison changes paint only, preserving the picture's size and position.
+    const styles = indices.map(index => [index, elements[index].getAttribute("style")]);
+    for (const index of indices) {
+        const element = elements[index];
+        const filter = getComputedStyle(element).filter.replace(
+            /drop-shadow\((?:[^()]|\([^()]*\))*\)\s*/g, ""
+        ).trim();
+        for (const [name, value] of Object.entries({"box-shadow": "none",
+            "outline-color": "transparent", "border-color": "transparent",
+            "filter": filter || "none"})) element.style.setProperty(name, value, "important");
+    }
+    return styles;
+}
+"""
+
+_RESTORE_PHOTO_EDGES = """
+(styles) => {
+    const elements = [document.body, ...document.body.querySelectorAll("*")];
+    for (const [index, style] of styles) {
+        const element = elements[index];
+        if (style === null) element.removeAttribute("style");
+        else element.setAttribute("style", style);
+    }
 }
 """
 
@@ -413,7 +554,10 @@ _SETUP_CLOCK = r"""
         if (element && !exits && timing.duration > 0 && timing.iterations === 1 &&
             moves.some(property => new Set(keyframes.map(frame => frame[property])).size > 1)) {
             const events = entrances.get(element) ?? [];
-            events.push([animation, effect.pseudoElement ?? "", timing.delay, timing.duration]);
+            const properties = moves.filter(property =>
+                new Set(keyframes.map(frame => frame[property])).size > 1);
+            events.push([animation, effect.pseudoElement ?? "", timing.delay, timing.duration,
+                properties, []]);
             entrances.set(element, events);
         }
         return [animation, bounds(element)[0]];
@@ -435,6 +579,46 @@ _SETUP_CLOCK = r"""
             )) return true;
         }
         return false;
+    };
+    // Measure the actual final painted values of each entrance. An animation can
+    // visually finish before its nominal duration, including an explicit hold.
+    for (const [, events] of entrances) {
+        for (const [animation, , delay, duration] of events) {
+            animation.currentTime = delay + duration - Math.min(.001, duration / 2);
+        }
+    }
+    for (const [element, events] of entrances) {
+        for (const [, target, , , properties, final] of events) {
+            const style = getComputedStyle(element, target || null);
+            final.push(...properties.map(property => style[property]));
+        }
+    }
+    const matchesPaint = (property, painted, final) => {
+        if (painted === final) return true;
+        if (property === "opacity") return Math.abs(Number(painted) - Number(final)) <= .01;
+        if (property === "transform") {
+            const before = new DOMMatrixReadOnly(painted === "none" ? undefined : painted);
+            const after = new DOMMatrixReadOnly(final === "none" ? undefined : final);
+            return [...before.toFloat64Array()].every((value, index) =>
+                Math.abs(value - after.toFloat64Array()[index]) <= (index >= 12 ? 1 : .01));
+        }
+        if (painted.endsWith("px") && final.endsWith("px")) {
+            return Math.abs(parseFloat(painted) - parseFloat(final)) <= 1;
+        }
+        return false;
+    };
+    window.wordsLanded = (element, pseudo) => {
+        for (let current = element; current; current = current.parentElement) {
+            for (const [animation, target, delay, duration, properties, final]
+                of entrances.get(current) ?? []) {
+                if (target !== "" && (current !== element || target !== pseudo)) continue;
+                if (animation.currentTime >= delay + duration) continue;
+                const painted = getComputedStyle(current, target || null);
+                if (properties.some((property, index) =>
+                    !matchesPaint(property, painted[property], final[index]))) return false;
+            }
+        }
+        return true;
     };
     const authorOpacity = new Map();
     for (const element of timed.keys()) {
@@ -499,6 +683,8 @@ class Draft:
     frames: dict[float, bytes]
     text: tuple[str, ...]
     review: Review | None = None
+    card_previews: tuple[tuple[str, bytes], ...] = ()
+    scene_previews: tuple[tuple[int, float, bytes], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -510,6 +696,7 @@ class Review:
     scenes_without_text: tuple[int, ...]
     text_without_entrance: tuple[str, ...]
     product_photo_names: tuple[str, ...] = ()
+    card_findings: tuple[str, ...] = ()
 
     def record(self) -> ReviewRecord:
         return {
@@ -517,6 +704,7 @@ class Review:
             "card_text": self.card_text,
             "scenes_without_text": self.scenes_without_text,
             "text_without_entrance": self.text_without_entrance,
+            "card_findings": self.card_findings,
         }
 
 
@@ -525,26 +713,49 @@ class ReviewRecord(TypedDict):
     card_text: Sequence[str]
     scenes_without_text: Sequence[int]
     text_without_entrance: Sequence[str]
+    card_findings: NotRequired[Sequence[str]]
 
 
 class _Content(TypedDict):
     text: list[str]
     withoutEntrance: list[str]
     productPictures: list[str]
+    landed: list[str]
+    photos: list[words_card.Photo]
+    hasGraphic: bool
+    hasPaintedText: bool
 
 
 @dataclass
 class _Inspection:
     card_start: float
+    last_frame: int
     silent_cuts: dict[int, tuple[float, float]]
+    cut_times: tuple[tuple[int, float, float], ...]
+    preview: bool = False
     text: dict[str, None] = field(default_factory=dict)
     card_text: dict[str, None] = field(default_factory=dict)
     without_entrance: dict[str, None] = field(default_factory=dict)
     product_pictures: dict[str, None] = field(default_factory=dict)
+    card: words_card.CardReview = field(init=False)
+    strip: list[bytes] = field(default_factory=list)
+    held: bytes | None = None
+    scene_frames: list[tuple[int, float, bytes]] = field(default_factory=list)
+    scene_words: set[tuple[int, str]] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        self.card = words_card.CardReview(self.card_start)
 
     def note(self, second: float, content: _Content) -> None:
         self.without_entrance.update(dict.fromkeys(content["withoutEntrance"]))
         texts = content["text"]
+        if second >= self.card_start:
+            self.card.note(
+                second,
+                content["hasPaintedText"] or content["hasGraphic"],
+                content["landed"],
+                content["photos"],
+            )
         if not texts and not content["productPictures"]:
             return
         self.text.update(dict.fromkeys(texts))
@@ -557,6 +768,61 @@ class _Inspection:
                 if start <= second < end:
                     del self.silent_cuts[scene]
 
+    def sample(
+        self, number: int, second: float, content: _Content
+    ) -> tuple[bool, bool, int | None]:
+        if second >= self.card_start:
+            first = not self.card.saw_first_frame
+            strip = (
+                self.preview
+                and len(self.strip) < 6
+                and second - self.card_start + 1e-8 >= len(self.strip) * 0.2
+            )
+            return first or number == self.last_frame, strip, None
+        if not self.preview or len(self.scene_frames) >= 8:
+            return False, False, None
+        scene = next((scene for scene, start, end in self.cut_times if start <= second < end), None)
+        if scene is not None:
+            words = {(scene, text) for text in content["landed"]}
+            if words - self.scene_words:
+                self.scene_words.update(words)
+                return False, False, scene
+        return False, False, None
+
+    def capture(
+        self,
+        number: int,
+        second: float,
+        frame: bytes,
+        *,
+        ground: bool,
+        strip: bool,
+        scene: int | None,
+    ) -> None:
+        if ground:
+            if not self.card.saw_first_frame:
+                self.card.set_ground(frame, first=True)
+            if number == self.last_frame:
+                self.card.set_ground(frame, first=False)
+                if self.preview:
+                    self.held = frame
+        if strip:
+            self.strip.append(frame)
+        if scene is not None:
+            self.scene_frames.append((scene, second, frame))
+
+    def card_previews(self) -> tuple[tuple[str, bytes], ...]:
+        pictures = []
+        if self.held is not None:
+            pictures.append(("End card held", self.held))
+        if self.strip:
+            pictures.append(("End card first second, left to right", words_card.strip(self.strip)))
+        if self.held is not None and self.card.photo is not None:
+            pictures.append(
+                ("End card product close-up", words_card.close_up(self.held, self.card.photo))
+            )
+        return tuple(pictures)
+
     def review(self) -> Review:
         return Review(
             bool(self.product_pictures),
@@ -564,6 +830,7 @@ class _Inspection:
             tuple(self.silent_cuts),
             tuple(self.without_entrance),
             tuple(self.product_pictures),
+            self.card.findings(),
         )
 
 
@@ -888,14 +1155,16 @@ def _files(
     return assets, "\n".join(font_rules)
 
 
-def _checked_image(name: str, data: bytes) -> str | None:
+def static_picture_size(name: str, data: bytes) -> tuple[tuple[int, int] | None, str | None]:
+    """Read the dimensions of an intact static image the renderer can use."""
     try:
         with Image.open(io.BytesIO(data)) as picture:
             if getattr(picture, "is_animated", False):
-                return f'The words page picture "{name}" must be static.'
-    except OSError, Image.DecompressionBombError:
-        return f'The words page picture "{name}" could not be opened.'
-    return None
+                return None, f'The words page picture "{name}" must be static.'
+            picture.load()
+            return picture.size, None
+    except OSError, Image.DecompressionBombError, ValueError:
+        return None, f'The words page picture "{name}" could not be opened.'
 
 
 class _PageLoadFailed(Exception):
@@ -956,7 +1225,8 @@ async def _draw(
                     return
                 if route.request.resource_type == "image":
                     name = unquote(urlsplit(url).path[1:])
-                    if error := _checked_image(name, data):
+                    _, error = static_picture_size(name, data)
+                    if error:
                         problems.append(error)
                         await route.abort()
                         return
@@ -995,6 +1265,14 @@ async def _draw(
                 "Emulation.setDefaultBackgroundColorOverride",
                 {"color": {"r": 0, "g": 0, "b": 0, "a": 0}},
             )
+
+            async def screenshot() -> bytes:
+                picture = await compositor.send(
+                    "Page.captureScreenshot",
+                    {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
+                )
+                return b64decode(picture["data"])
+
             frame = None
             last_visibility = None
             last_recovery = None
@@ -1020,23 +1298,42 @@ async def _draw(
                         return None
                     recovered_words[active.scene].update(recovery_content["words"])
                 last_recovery = active
+                ground, strip, scene = False, False, None
                 if inspection is not None:
                     on_card = second >= inspection.card_start
                     if content is None or changed or on_card != inspected_card:
                         content = cast(_Content, await page.evaluate(_VISIBLE_CONTENT, on_card))
                         inspected_card = on_card
                     inspection.note(second, content)
-                    if write_frame is None:
+                    ground, strip, scene = inspection.sample(number, second, content)
+                    if write_frame is None and not ground:
                         continue
-                if frame is None or changed:
-                    picture = await compositor.send(
-                        "Page.captureScreenshot",
-                        {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
+                if frame is None or changed or (write_frame is None and ground):
+                    frame = await screenshot()
+                if inspection is not None and (ground or strip or scene is not None):
+                    inspection.capture(
+                        number, second, frame, ground=ground, strip=strip, scene=scene
                     )
-                    frame = b64decode(picture["data"])
+                    if number == inspection.last_frame and content is not None:
+                        photo = words_card.largest(content["photos"])
+                        if photo is not None and photo["decorations"]:
+                            styles = await page.evaluate(_HIDE_PHOTO_EDGES, photo["decorations"])
+                            try:
+                                plain = await screenshot()
+                            finally:
+                                await page.evaluate(_RESTORE_PHOTO_EDGES, styles)
+                            inspection.card.edge_visible = words_card.visible_edge(
+                                frame, plain, photo
+                            )
                 if write_frame is None:
-                    return _rgba_png(frame)
-                await write_frame(number, frame)
+                    if inspection is None:
+                        return _rgba_png(frame)
+                else:
+                    await write_frame(number, frame)
+            if inspection is not None and (photo := inspection.card.photo) is not None:
+                if data := loaded.get(f"{_ORIGIN}/{photo['name']}"):
+                    with suppress(ValueError):
+                        inspection.card.colour = words_card.main_colour(data)
             for cut in recoveries:
                 seen = recovered_words[cut.scene]
                 readable_line = " ".join(seen[position] for position in sorted(seen))
@@ -1188,14 +1485,23 @@ def inspect_words_page(
     return _render(source, review)
 
 
-def _inspection_for(cuts: Sequence[TimelineCut], seconds: float) -> _Inspection:
+def _inspection_for(
+    cuts: Sequence[TimelineCut], seconds: float, *, preview: bool = False
+) -> _Inspection:
     return _Inspection(
         cuts[-1].end if cuts else seconds,
+        frame_count(seconds, FRAME_RATE) - 1,
         {
             cut.scene: (cut.start, cut.end)
             for cut in cuts
             if isinstance(cut, AssemblyCut) and cut.clip is not None and cut.start < cut.end
         },
+        tuple(
+            (cut.scene, cut.start, cut.end)
+            for cut in cuts
+            if isinstance(cut, AssemblyCut) and cut.start < cut.end
+        ),
+        preview,
     )
 
 
@@ -1227,7 +1533,9 @@ def _draw_movie(
             async def draw_movie(
                 problems: list[str], codec: Literal["qtrle", "copy"]
             ) -> Draft | None:
-                inspection = _inspection_for(cuts, seconds) if inspect else None
+                inspection = (
+                    _inspection_for(cuts, seconds, preview=sample_frames) if inspect else None
+                )
                 frames: dict[float, bytes] = {}
                 sample_indices = (
                     {0, count // 3, 2 * count // 3, count - 1} if sample_frames else set()
@@ -1285,6 +1593,8 @@ def _draw_movie(
                     frames,
                     tuple(inspection.text) if inspection else (),
                     inspection.review() if inspection else None,
+                    inspection.card_previews() if inspection else (),
+                    tuple(inspection.scene_frames) if inspection else (),
                 )
 
             async def draw(problems: list[str]) -> Draft | None:

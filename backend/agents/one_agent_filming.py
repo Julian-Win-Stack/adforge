@@ -1,5 +1,7 @@
 """Film and choose the Producer's own scene clips."""
 
+from decimal import Decimal
+
 from django.db import transaction
 from django.db.models import QuerySet
 from pydantic import Field, StrictInt
@@ -14,6 +16,7 @@ from jobs import (
     colours,
     cut_and_send,
     face_swap,
+    key_moment,
     library,
     library_items,
     notices,
@@ -35,6 +38,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.picture_rules import SIDE_RULE
+from jobs.plan_form import ShotPermission, restoring_archived_plan
 from jobs.recolour import recolour
 from jobs.scene_details import ScenePiece
 
@@ -42,8 +46,10 @@ from . import (
     execution_boundary,
     hard_list,
     one_agent_changes,
+    one_agent_note,
     one_agent_pictures,
     one_agent_scenes,
+    product_shot_request,
     reusable_media,
     scene_agent,
     step_signals,
@@ -59,9 +65,15 @@ from .scene_agent.film import (
     render_try,
     submit_try,
 )
-from .scene_agent.keep_clip import KeepClip, _keep, _tries, restore_earlier
+from .scene_agent.keep_clip import CleanSeconds, KeepClip, _keep, _tries, restore_earlier
 from .scene_agent.reference import pieces_for, refuse_page_video
-from .scene_prompts import PULL_BACK, ClipMove, prose_video_prompt
+from .scene_prompts import (
+    PULL_BACK,
+    ClipMove,
+    pinned_product_motion,
+    product_clip_direction,
+    prose_video_prompt,
+)
 
 SAME_SCENE_TRIES = 2
 CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
@@ -69,6 +81,14 @@ KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
 UNCHANGED_THIRD_TRY = (
     "This third try used the same planned action as try 2. Change the angle, framing or "
     "action for the next try and carry the same purpose."
+)
+LAST_FRAME_RETRY = (
+    "\nIf the move jumps or rushes near the end, go less close or film a longer clip."
+    "\nIf the picture holds still or arrives early, name a motion that continues to the end."
+    "\nIf it bends or warps near the end, the two frames disagree. Remove anything that must "
+    "undo itself before the last frame, such as a moving hand, product or light, or go less "
+    "close. If only the last moments bend, use keep_clip for the clean seconds before them."
+    "\nChange one thing per try so you can tell what helped."
 )
 KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
 
@@ -146,6 +166,16 @@ class FilmScene(AdTool):
         "the words page, never in this description."
     )
     sounds: str = Field(description="The quiet sounds in the scene, apart from any speech.")
+    product_movement: str = Field(
+        default="",
+        description="For a product shot, name what visibly moves besides the camera while the "
+        "product stays still. In a pinned push in or pull back, describe only movement in the "
+        "light or background.",
+    )
+    owner_shot_quote: str = Field(
+        default="",
+        description="Quote the owner's exact instruction if they requested this specific shot.",
+    )
     picture: int | None = Field(
         default=None,
         description="Starting picture number in this chat. Null uses this scene's last draw.",
@@ -161,6 +191,10 @@ class FilmScene(AdTool):
     )
     end_picture: int | None = Field(
         default=None, description="End picture number made from this starting picture, if needed."
+    )
+    end_picture_reason: str | None = Field(
+        default=None,
+        description="For an action with an end picture, say why the last frame must be exact.",
     )
     move: ClipMove = Field(
         default="action", description="Use a previewed frame for a push in or pull back."
@@ -195,6 +229,29 @@ class FilmScene(AdTool):
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise ClipTriesUsed()
+                if one_agent_note.shows_product_only(scene) and not (
+                    restoring_archived_plan() or key_moment.replaying_archived_clip()
+                ):
+                    permission = (
+                        product_shot_request.checked(
+                            call,
+                            self.owner_shot_quote,
+                            job=scene.job,
+                            scene=scene.number,
+                            photo=scene.start_photo,
+                        )
+                        | scene.owner_shot_permissions
+                    )
+                    movement = self.product_movement.strip()
+                    if not movement and not permission & ShotPermission.STILL_MOTION:
+                        raise Refused(
+                            "Fill product_movement with what visibly moves besides the camera."
+                        )
+                    if movement and self.move != "action" and not pinned_product_motion(movement):
+                        raise Refused(
+                            "For a pinned move, put movement in the light or background. "
+                            "Use an action shot if anything in the foreground moves."
+                        )
                 if scene.people is not None and scene.line and speaker(scene) is None:
                     raise Refused(
                         "Name the one speaker for this line with edit_scene before filming."
@@ -210,6 +267,20 @@ class FilmScene(AdTool):
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
                     )
+                    if (
+                        end is not None
+                        and not self.owner_asked
+                        and not (self.end_picture_reason or "").strip()
+                    ):
+                        raise Refused(
+                            f"Scene {self.scene}'s end picture makes the clip land on that exact "
+                            "picture. Everything that moves must end as shown without undoing "
+                            "itself. Film from the starting picture alone. To hold the product's "
+                            "look after drift, keep it still, use show_close_frame, then choose "
+                            "push in or pull back. Or keep the end picture and fill "
+                            "end_picture_reason with why it must be exact, such as a page-backed "
+                            "result where the product touched."
+                        )
                     if picture.scene_id != scene.pk:
                         source = picture
                         reusable_media.check_picture_presenter(scene, source)
@@ -421,6 +492,10 @@ def film(step: SceneStep) -> ProducedItem:
         execution_boundary.before_film(call, fixing, picture, end)
         pieces = pieces_for(scene)
         description = tool.description
+        if one_agent_note.shows_product_only(scene) and (
+            tool.product_movement.strip() or tool.move != "action"
+        ):
+            description += f" {product_clip_direction(tool.move, tool.product_movement)}"
         session_id = scene.job.session_id
         if pieces and session_id is not None:
             video = scene.job.product.videos.get(position=pieces[0].video)
@@ -439,6 +514,7 @@ def film(step: SceneStep) -> ProducedItem:
             speaker_description=speaking_person,
             has_end=last is not None,
             has_start=first is not None,
+            pinned=tool.move != "action",
         )
         colour = cut_and_send.planned_colour(scene)
         examples = tool.example_items(scene)
@@ -458,6 +534,7 @@ def film(step: SceneStep) -> ProducedItem:
             mode="reference" if references else "start_frame",
             starting_picture=library.StartingPicture(file=first) if first else None,
             end_picture=library.StartingPicture(file=last) if last else None,
+            end_picture_reason=(tool.end_picture_reason or "").strip() if end is not None else "",
             keep_final_frame=last is not None,
             failed_end_picture_id=(
                 end.pk if end and (end.ruling or {}).get("status") == "failed" else None
@@ -539,6 +616,8 @@ def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
     advice = retry_advice(step.scene, _scene_try(run, row)) if finding else ""
     if run is not None and _unchanged_third_try(step, row, run):
         advice += f"\n{UNCHANGED_THIRD_TRY}"
+    if finding and row.clip_id is not None and (row.sent or {}).get("end_picture"):
+        advice += LAST_FRAME_RETRY
     return advice
 
 
@@ -600,6 +679,24 @@ def _require_different_shot(scene: Scene, run: SceneAgentRun) -> None:
     )
 
 
+def _require_enough_clean_seconds(
+    scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds
+) -> None:
+    left = CLIP_TRIES - run.clips
+    if left <= 0 or scene.seconds is None:
+        return
+    start, end = clean_seconds
+    duration = Decimal(str(end)) - Decimal(str(start))
+    if Decimal(str(scene.seconds)) - duration <= Decimal("0.5"):
+        return
+    tries = "try" if left == 1 else "tries"
+    raise Refused(
+        f"Scene {scene.number} has {duration:g} clean seconds, was planned at {scene.seconds:g} "
+        f"seconds and has {left} {tries} left. Film again and change what caused the flaw."
+        + retry_advice(scene, run.clips)
+    )
+
+
 def retry_advice(scene: Scene, number: int) -> str:
     """Advice for a failed or flawed filmed try, from the ad and scene as saved."""
     if number <= SAME_SCENE_TRIES:
@@ -655,6 +752,7 @@ class ReuseSceneClip(AdTool):
                         f"Clip {source.pk} was filmed for a different line. "
                         f"Choose a clip that says scene {scene.number}'s line."
                     )
+                work.require_key_moment_mark_for_replacement(scene, source)
                 reused = reusable_media.use_clip(call, scene, source)
                 if not work.says_the_line_as_it_stands(scene, reused):
                     raise Refused(work.stale_clip_reason(scene, reused))
@@ -683,6 +781,12 @@ class KeepSceneClip(AdTool, KeepClip):
     scene: int
     try_number: int = Field(
         alias="try", ge=0, description="Try from this run, or 0 for the earlier owner-asked clip."
+    )
+    key_moment_seconds: CleanSeconds | None = Field(
+        default=None,
+        description="For the key-moment scene, give the start and end in the clip where its "
+        "purpose is visible. At least 0.5 seconds, inside any clean seconds. "
+        "Null for other scenes.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -715,16 +819,28 @@ class KeepSceneClip(AdTool, KeepClip):
             note = self._clean_note(clip, words)
             if words and self.clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
+            marked = self._key_moment_mark(scene, clip)
+
+            def check_restored_scene(restored: Scene) -> None:
+                if self.try_number != 0 and self.clean_seconds is not None:
+                    _require_enough_clean_seconds(restored, run, self.clean_seconds)
+
             _keep(
                 run.agent_fix,
                 run,
                 clip,
                 snapshot=snapshot,
                 still_wrong=words,
+                clean_seconds=self.clean_seconds,
                 reason="Kept the earlier clip" if self.try_number == 0 else "",
+                check_scene=check_restored_scene,
             )
             kept = run.agent_fix.kept
             assert kept is not None
+            if marked is not None:
+                start, end = marked
+                scene.key_moment_seconds = {"clip": kept.pk, "start": start, "end": end}
+                scene.save(update_fields=["key_moment_seconds"])
             messages.add(
                 call.session,
                 role=Message.Role.AGENT,
@@ -744,6 +860,25 @@ class KeepSceneClip(AdTool, KeepClip):
             return scene_agent.checkpoint_ending(
                 call, run, f"Kept {label} for scene {scene.number}.\n{note}"
             )
+
+    def _key_moment_mark(self, scene: Scene, clip: ProducedItem) -> tuple[float, float] | None:
+        if scene.pk != scene.job.key_moment_id:
+            if self.key_moment_seconds is not None:
+                raise Refused("Give key_moment_seconds only for the key moment scene.")
+            return None
+        if key_moment.replaying_archived_clip():
+            return None
+        if self.key_moment_seconds is None:
+            raise Refused("Give key_moment_seconds for this scene's key moment before keeping it.")
+        try:
+            return key_moment.checked_mark(
+                self.key_moment_seconds,
+                clip.seconds,
+                clean_seconds=self.clean_seconds
+                or work.clip_time_range(scene.clean_seconds, clip.pk),
+            )
+        except key_moment.InvalidMark as invalid:
+            raise Refused(str(invalid)) from invalid
 
 
 class GiveUpScene(AdTool):

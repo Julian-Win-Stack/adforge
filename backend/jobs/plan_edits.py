@@ -21,6 +21,7 @@ from .library import library_of
 from .models import (
     BROLL_FIELDS,
     PLANNED_FOR_THE_ACTION,
+    PRODUCT_FRAME_CHOICES,
     QUALITY_FIELDS,
     AgentFix,
     Job,
@@ -34,7 +35,16 @@ from .owner_direction import (
     tell_line_change,
     words_to_keep,
 )
-from .plan_checks import CheckedPlan, check_plan, new_scene, scene_fields, speech_problem
+from .plan_checks import (
+    CheckedPlan,
+    check_plan,
+    new_scene,
+    product_motion_warning,
+    product_shot_problems,
+    scene_fields,
+    speech_problem,
+    usable_shop_photos,
+)
 from .plan_form import PlanForm, SavedPerson, ScenePlan, SceneWithPurpose
 from .work import _estimated_scene_seconds, person_shown_for
 
@@ -128,19 +138,62 @@ def edit_form_scene(
         scene = scenes[index]
         fields: dict[str, Any] = {}
         warnings: list[str] = []
+        old_plan = scene_plan(scene)
+        changed_view = replacement is not None and _changed_product_view(old_plan, replacement)
+        legacy_view = not changed_view and not (
+            scene.product_setting or scene.distance or scene.owner_shot_permissions
+        )
         if replacement is not None or person is not None or voice is not None:
+            if (
+                isinstance(old_plan, SceneWithPurpose)
+                and isinstance(replacement, SceneWithPurpose)
+                and not changed_view
+                and not replacement.owner_shot_permissions
+            ):
+                replacement = replacement.model_copy(
+                    update={
+                        "owner_shot_quote": old_plan.owner_shot_quote,
+                        "owner_shot_permissions": old_plan.owner_shot_permissions,
+                    }
+                )
             candidate = [
                 replacement if each == scene and replacement is not None else scene_plan(each)
                 for each in scenes
             ]
-            checked = _check_form(job, candidate, person=person, voice=voice)
+            reused = tuple(
+                each.number
+                for each in scenes
+                if each.reused_product_view and (each != scene or not changed_view)
+            )
+            checked = _check_form(
+                job,
+                candidate,
+                person=person,
+                voice=voice,
+                product_checks=() if legacy_view or replacement is None else (number,),
+                reused=reused,
+                motion_warning_for=index + 1,
+            )
             warnings = checked.warnings
             if replacement is not None:
                 fields.update(scene_fields(replacement, checked.paths[index]))
+                if changed_view:
+                    fields["reused_product_view"] = False
+        elif overlay is not None and scene.product_motion == "moved":
+            photos = usable_shop_photos(library_of(job), product_options.chosen(job))
+            if warning := product_motion_warning(old_plan, photos):
+                warnings.append(f"Scene {number}: {warning}")
         if overlay is not None:
             fields["overlay"] = " ".join(overlay.split())
         changed = [name for name in fields if getattr(scene, name) != fields[name]]
-        filmed = set(changed) - {"overlay", "purpose"}
+        metadata = {
+            "plain_photo_reason",
+            "owner_shot_quote",
+            "owner_shot_permissions",
+            "product_motion",
+            "reused_product_view",
+        }
+        filmed = set(changed) - {"overlay", "purpose", *metadata}
         if filmed and scene.steps.filter(status=SceneStep.Status.RUNNING).exists():
             raise CantEdit(
                 f"scene {number} is still being made. File a requested change or edit it when done."
@@ -195,7 +248,7 @@ def edit_form_scene(
                 scene, old_line, new_line or None, line_change_reason.strip(), checked_words
             )
         edited = Edited(changed={number: changed} if changed else {}, warnings=warnings)
-        if set(changed) - {"purpose"} and not text_only:
+        if set(changed) - {"purpose", *metadata} and not text_only:
             _told(edited, scene)
         return edited
 
@@ -218,7 +271,20 @@ def add_form_scene(
             raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
         candidate = [scene_plan(scene) for scene in scenes]
         candidate.insert(at - 1, new)
-        checked = _check_form(job, candidate, person=person, voice=voice)
+        reused = tuple(
+            index + (index >= at)
+            for index, scene in enumerate(scenes, 1)
+            if scene.reused_product_view
+        )
+        checked = _check_form(
+            job,
+            candidate,
+            person=person,
+            voice=voice,
+            product_checks=(at,),
+            reused=reused,
+            motion_warning_for=at,
+        )
         added = new_scene(
             job,
             len(scenes) + 1,
@@ -245,6 +311,14 @@ def _scene_index(scenes: Sequence[Scene], number: int) -> int:
     raise CantEdit(f"the ad has no scene {number}: its scenes are 1 to {len(scenes)}.")
 
 
+def _changed_product_view(before: ScenePlan, after: ScenePlan) -> bool:
+    fields = ("on_screen", "shows", "start_photo", "saved_person_in_shot", *PRODUCT_FRAME_CHOICES)
+    return any(
+        (getattr(before, field, None) or None) != (getattr(after, field, None) or None)
+        for field in fields
+    )
+
+
 def scene_plan(scene: Scene) -> ScenePlan:
     """Read a plan without altering the saved inputs of unchanged scenes."""
     fields = {
@@ -256,6 +330,7 @@ def scene_plan(scene: Scene) -> ScenePlan:
         "saved_person_in_shot": scene.saved_person_in_shot,
         "line": scene.line or None,
         "start_photo": scene.start_photo,
+        "product_motion": scene.product_motion or None,
     }
     if not scene.on_screen:
         retained = scene.silent or {}
@@ -277,7 +352,16 @@ def scene_plan(scene: Scene) -> ScenePlan:
         )
     if scene.people is not None:
         return SceneWithPurpose.model_validate(
-            fields | {"people": scene.people, "speaker": scene.speaker}
+            fields
+            | {
+                "people": scene.people,
+                "speaker": scene.speaker,
+                "product_setting": scene.product_setting,
+                "distance": scene.distance or None,
+                "plain_photo_reason": scene.plain_photo_reason,
+                "owner_shot_quote": scene.owner_shot_quote,
+                "owner_shot_permissions": scene.owner_shot_permissions,
+            }
         )
     return ScenePlan.model_validate(fields)
 
@@ -288,6 +372,9 @@ def _check_form(
     *,
     person: SavedPerson | None = None,
     voice: str | None = None,
+    product_checks: tuple[int, ...] = (),
+    reused: tuple[int, ...] = (),
+    motion_warning_for: int | None = None,
 ) -> CheckedPlan:
     saved_person = (
         SavedPerson(looks=job.person_looks, gender="man" if job.person_gender == "man" else "woman")
@@ -304,16 +391,22 @@ def _check_form(
         product_colour=job.product_colour or None,
         product_photos=job.product_photos,
     )
+    library = library_of(job)
     checked = check_plan(
         candidate,
-        library_of(job),
+        library,
         listed_options=job.product.product_options,
         owner_option=product_options.owner_choice(job),
         suggested_option=(job.chosen_plan or {}).get("product_option"),
         listed_colours=job.product.colours,
         target_seconds=job.target_seconds,
         cast=members(job),
+        motion_warnings_for=() if motion_warning_for is None else (motion_warning_for,),
     )
+    if product_checks:
+        checked.problems.extend(
+            product_shot_problems(scenes, library, checking=product_checks, reused=reused)
+        )
     if person is not None and saved_person is not None and saved_person != person:
         checked.warnings.append("The ad already has a saved person. Change it with remake_person.")
     if voice and saved_voice and voice.strip() != saved_voice:
@@ -452,7 +545,8 @@ def take_out(job: Job, scenes: Sequence[Scene]) -> None:
     Scene.objects.filter(pk__in=removed, job=job).update(removed_at=timezone.now())
     if job.key_moment_id in removed:
         job.key_moment_id = None
-        job.save(update_fields=["key_moment"])
+        job.key_moment_face = ""
+        job.save(update_fields=["key_moment", "key_moment_face"])
     _move_chat_scenes(job, dict.fromkeys(scene.number for scene in scenes))
 
 

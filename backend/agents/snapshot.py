@@ -306,14 +306,17 @@ def _cast_words(job: Job) -> str:
             if portrait is not None
             else None
         )
+        picture = "whole-person picture" if member.wears_product else "portrait"
         state = (
-            f"library portrait {number}"
+            f"library {picture} {number}"
             if number is not None
-            else ("portrait made" if portrait is not None else "portrait to make")
+            else (f"{picture} made" if portrait is not None else f"{picture} to make")
         )
+        age = f", {member.age}" if member.age else ""
+        wears = " Wears the product." if member.wears_product else ""
         lines.append(
-            f"{member.name} ({member.gender}, {state}): {member.looks} "
-            f"Voice: {member.voice or 'silent'}."
+            f"{member.name} ({member.gender}{age}, {state}): {member.looks} "
+            f"Voice: {member.voice or 'silent'}.{wears}"
         )
     return "Cast:\n" + "\n".join(f"- {line}" for line in lines) if lines else ""
 

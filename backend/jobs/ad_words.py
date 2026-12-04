@@ -113,7 +113,7 @@ def product_photo_colours(job: Job, *, card_pictures: Sequence[str] = ()) -> lis
         if key not in eligible:
             continue
         try:
-            colours = _photo_colours(file_store.read(key))
+            colours = photo_colours(file_store.read(key))
         except OSError, Image.DecompressionBombError:
             continue
         if colours:
@@ -121,7 +121,7 @@ def product_photo_colours(job: Job, *, card_pictures: Sequence[str] = ()) -> lis
     return []
 
 
-def _photo_colours(data: bytes) -> list[str]:
+def photo_colours(data: bytes) -> list[str]:
     with Image.open(BytesIO(data)) as photo:
         limit = Image.MAX_IMAGE_PIXELS
         if limit is not None and photo.width * photo.height > limit:
@@ -218,9 +218,10 @@ def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
         file_store.copy_to(saved["layer"], path)
     except OSError as error:
         raise _RedrawNeeded(job, timeline, unreadable=True) from error
-    if "review" not in saved:
+    review = saved.get("review")
+    if "review" not in saved or (review is not None and "card_findings" not in review):
         raise _RedrawNeeded(job, timeline, inspect_only=True)
-    if findings := findings_for(job, saved["review"]):
+    if findings := findings_for(job, review):
         notices.post_notice(
             job,
             notices.WORDS_PAGE_FINDINGS,
@@ -372,6 +373,33 @@ def _product_prices(job: Job) -> tuple[set[Decimal], set[Decimal]]:
     return known, without_currency
 
 
+def display_card_price(job: Job) -> str:
+    """Use the plan's price or a price the shared shop record actually gives."""
+    if job.end_card_price:
+        return job.end_card_price
+    source = job.product.page_text.partition(page_text.PRICES_HEADING)[2].split("\n\n", 1)[0]
+    known = [(line, match) for line in source.splitlines() if (match := _SOURCE_PRICE.match(line))]
+    if not known:
+        return ""
+    picked = product_options.chosen(job).casefold()
+    if picked:
+        matching = {
+            match[0]
+            for line, match in known
+            if picked in {option.strip().casefold() for option in line.partition(":")[2].split(";")}
+        }
+        if len(matching) == 1:
+            return matching.pop()
+        return known[0][1][0] if len(known) == 1 and ":" not in known[0][0] else ""
+    if len({match[2] for _, match in known}) > 1:
+        return ""
+    _, lowest = min(known, key=lambda entry: _amount(entry[1][1]))
+    different_amounts = len({_amount(match[1]) for _, match in known}) > 1
+    if different_amounts and not product_options.offered(job):
+        return ""
+    return f"From {lowest[0]}" if different_amounts else lowest[0]
+
+
 def _standard_currency(text: str) -> str:
     return "".join("$" if unicodedata.category(char) == "Sc" else char for char in text)
 
@@ -400,4 +428,5 @@ def findings_for(job: Job, review: words_page.ReviewRecord | None) -> list[str]:
     findings.extend(
         f"“{text[:120]}” has no entrance animation." for text in review["text_without_entrance"]
     )
+    findings.extend(review.get("card_findings", ()))
     return findings

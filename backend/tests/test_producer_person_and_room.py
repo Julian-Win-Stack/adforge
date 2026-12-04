@@ -632,7 +632,12 @@ def test_a_scene_can_show_only_the_mug_in_its_edited_room(
     scene = Scene.objects.get(number=3)
     edited = scene.produced.get(kind=ProducedItem.Kind.SCENE_ROOM)
     new_row = edit_scene_fields(
-        scene, shows="A hand holds the mug in a close-up.", people=[], speaker="presenter"
+        scene,
+        shows="A hand holds the mug in a close-up.",
+        people=[],
+        speaker="presenter",
+        distance="close",
+        product_setting="Bright kitchen light crosses the table, with the shelves behind it.",
     )
     owner_says(
         fake_model, say, "Hide her face.", ("edit_scene", {"scene": 3, "scene_plan": new_row})

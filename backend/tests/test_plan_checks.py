@@ -22,6 +22,45 @@ def photo(number: int, colour: str) -> LibraryEntry:
     )
 
 
+@pytest.mark.parametrize(
+    ("print_on_photo", "motion", "photo_option", "warns"),
+    [
+        ("many words or small print", "moved", "Small", True),
+        ("many words or small print", "moved", "", True),
+        ("many words or small print", "moved", "Large", False),
+        ("many words or small print", "still", "Small", False),
+        ("many words or small print", "not shown", "Small", False),
+        ("many words or small print", None, "Small", False),
+        ("a few large words", "moved", "Small", False),
+        ("none", "moved", "Small", False),
+        (None, "moved", "Small", False),
+    ],
+)
+def test_only_moving_a_product_with_small_print_on_a_usable_photo_warns(
+    print_on_photo: str | None, motion: str | None, photo_option: str, warns: bool
+) -> None:
+    library = [
+        photo(1, "green").model_copy(update={"option": "Small"}),
+        photo(2, "green").model_copy(
+            update={"option": photo_option, "printed_text": print_on_photo}
+        ),
+    ]
+    form = PlanForm.model_validate(
+        plan(
+            scenes=[{**MIXED_SCENES[0], "product_motion": motion}],
+            product_option="Small",
+            product_photos=[1],
+        )
+    )
+
+    checked = check_plan(form, library, listed_options=["Small", "Large"])
+
+    assert not checked.problems
+    assert (
+        any("small print can waver" in warning.casefold() for warning in checked.warnings) == warns
+    )
+
+
 def test_colours_come_from_the_list_and_a_real_photo_keeps_its_colour() -> None:
     library = [photo(1, "green"), photo(2, "sage-green")]
     plans = [

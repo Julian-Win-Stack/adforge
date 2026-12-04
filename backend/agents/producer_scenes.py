@@ -45,6 +45,7 @@ from jobs.work import (
 from . import (
     hard_list,
     loop,
+    product_shot_request,
     snapshot,
     step_signals,
 )
@@ -293,7 +294,17 @@ class OneAgentEditScene(_FreeSceneChanges):
             edited = plan_edits.edit_form_scene(
                 job,
                 self.scene,
-                proposed.for_storage() if proposed is not None else None,
+                proposed.for_storage(
+                    owner_shot_permissions=product_shot_request.checked(
+                        call,
+                        proposed.owner_shot_quote,
+                        job=job,
+                        scene=current.number,
+                        photo=proposed.start_photo,
+                    )
+                )
+                if proposed is not None
+                else None,
                 self.overlay,
                 line_change_reason=self.line_change_reason,
                 person=self.person,
@@ -355,7 +366,15 @@ class OneAgentAddScene(_FreeSceneChanges):
             lambda: plan_edits.add_form_scene(
                 job,
                 self.at,
-                self.scene_plan.for_storage(),
+                self.scene_plan.for_storage(
+                    owner_shot_permissions=product_shot_request.checked(
+                        call,
+                        self.scene_plan.owner_shot_quote,
+                        job=job,
+                        scene=self.at,
+                        photo=self.scene_plan.start_photo,
+                    )
+                ),
                 self.overlay,
                 person=self.person,
                 voice=self.voice,

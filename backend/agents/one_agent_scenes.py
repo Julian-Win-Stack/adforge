@@ -13,7 +13,15 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import cast as ad_cast
 from jobs import library_items, owner_parts, scene_pictures, scene_references, work
-from jobs.models import PLAN_CHOICES, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import (
+    PLAN_CHOICES,
+    PRODUCT_FRAME_CHOICES,
+    Job,
+    ProducedItem,
+    Scene,
+    SceneAgentRun,
+    SceneStep,
+)
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 from jobs.plan_form import CastName
 from jobs.scene_paths import can_redraw_shop_model
@@ -128,7 +136,10 @@ def _runs(scene: Scene) -> QuerySet[SceneAgentRun]:
 
 
 def run_inputs(scene: Scene) -> dict[str, Any]:
-    return {**lifecycle._row(scene), **{field: getattr(scene, field) for field in PLAN_CHOICES}}
+    return {
+        **lifecycle._row(scene),
+        **{field: getattr(scene, field) for field in (*PLAN_CHOICES, *PRODUCT_FRAME_CHOICES)},
+    }
 
 
 def record_run_edit(
@@ -258,8 +269,10 @@ class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
         "picture and its check findings. Send draws for independent scenes in the same turn. "
-        "Code adds the ad's product photos and labels the references. Give the picture in your "
-        f"own words, including what's visible at the start. {SIDE_RULE} {OPEN_RULE}"
+        "Code adds the ad's product photos and labels the references. Pick each cast member who "
+        "wears the product in this scene so a close or cropped shot comes from their saved "
+        "whole-person picture. Give the picture in your own words, including what's visible "
+        f"at the start. {SIDE_RULE} {OPEN_RULE}"
     )
 
     name = DRAW_PURPOSE
@@ -380,15 +393,21 @@ class DrawScenePicture(AdTool):
             and not execution_boundary.defer_owner_parts(scene.job)
         )
         portraits = ad_cast.scene_portraits(scene)
-        cast_names = {member.name for member in ad_cast.members(scene.job)}
+        cast = {member.name: member for member in ad_cast.members(scene.job)}
         directions = {pick.person: pick.take for pick in cast_picks}
-        if unknown := directions.keys() - cast_names:
+        if unknown := directions.keys() - cast.keys():
             names = ", ".join(sorted(unknown))
             raise Refused(f"No cast members named {names}. Choose names from the plan.")
         for name in directions.keys() - portraits.keys():
             if portrait := ad_cast.portrait(scene.job, name):
                 portraits[name] = portrait
         required = set(ad_cast.visible(scene)) if scene.people is not None else set()
+        wearing = {name for name in required & cast.keys() if cast[name].wears_product}
+        if omitted := wearing - directions.keys():
+            names = ", ".join(sorted(omitted))
+            raise Refused(
+                f"Pick the saved cast member wearing the product for this scene: {names}."
+            )
         missing_people = (required | directions.keys()) - portraits.keys()
         if missing_people:
             names = ", ".join(sorted(missing_people))
@@ -396,13 +415,11 @@ class DrawScenePicture(AdTool):
                 f"Use create_person before drawing this scene. Missing portraits: {names}."
             )
         carried = [(by_number[pick.picture], pick.take) for pick in earlier_picks]
-        carried.extend(
-            (
-                item,
-                f"Match the face and appearance of cast member {name}. " + directions.get(name, ""),
-            )
-            for name, item in portraits.items()
-        )
+        for name, item in portraits.items():
+            member = cast.get(name)
+            identity = f" ({member.identity()})" if member is not None else ""
+            label = f"Match the face and appearance of cast member {name}{identity}. "
+            carried.append((item, label + directions.get(name, "")))
         if len(picks) + len(carried) + part_slot > page_views.MOST_PICTURES:
             raise Refused(
                 f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
@@ -426,9 +443,14 @@ def draw(step: SceneStep) -> ProducedItem:
     tool.references(step.scene)
     prepare_owner_part(step.scene)
     picks, earlier = tool.references(step.scene)
+    description = tool.description
+    if step.scene.product_setting:
+        description += f"\nProduct setting: {step.scene.product_setting}"
+    if step.scene.distance:
+        description += f"\nShot distance: {step.scene.distance}."
     return draw_starting_picture(
         step.tool_call,
-        ProsePicture(description=tool.description),
+        ProsePicture(description=description),
         picks,
         step=step,
         earlier=earlier,

@@ -1,0 +1,100 @@
+"""Check how much original detail a fitted shop photo can give the scene."""
+
+import re
+
+from jobs import library_items, photo_quality, real_photo, scene_references
+from jobs.library import LibraryEntry
+from jobs.models import Scene
+
+from . import asked_changes, one_agent_note
+from .models import ToolCall
+
+MIN_REAL_PIXELS = 600
+
+_PHOTO_NUMBER = r"(?:library (?:item |photo )?|photo(?: number)? )#?\s*(\d+)\b"
+_AD_NUMBER = r"ad (?:number )?#?\s*(\d+)\b"
+_SCENE_NUMBER = r"(?:scene|shot) (?:number )?#?\s*(\d+)\b"
+_PHOTO = re.compile(rf"\b{_PHOTO_NUMBER}")
+_AD = re.compile(rf"\b{_AD_NUMBER}")
+_SCENE = re.compile(rf"\b{_SCENE_NUMBER}")
+_PICTURE = rf"(?:the )?(?:shop )?{_PHOTO_NUMBER}"
+_FRAME = r"(?:(?:first|starting|opening) frame|(?:starting|opening) (?:picture|photo)|shot)"
+_SCOPE = rf"(?:(?:,)? (?:for |of |in |on )?(?:the )?(?:{_AD_NUMBER}|{_SCENE_NUMBER}))*"
+_USE_AS_SHOT = re.compile(
+    r"(?:(?:please|(?:can|could|would) you|i (?:want you to|want to|would like you to)"
+    r"|i'd like you to) )*"
+    rf"(?:use {_PICTURE} (?:as |for )(?:the |this )?{_FRAME}"
+    rf"|make {_PICTURE} (?:the )?{_FRAME}"
+    rf"|start (?:the scene|the shot|{_SCENE_NUMBER}){_SCOPE} with {_PICTURE}){_SCOPE}"
+    r"(?:, please)?[.!?]?"
+)
+
+
+def allowed_by_plan(scene: Scene, item: LibraryEntry) -> bool:
+    """A new product shot can use a plain shop photo it already planned to start from."""
+    return not (
+        item.alone == "yes"
+        and item.number != scene.start_photo
+        and (scene.distance or scene.product_setting or scene.owner_shot_permissions)
+        and one_agent_note.shows_product_only(scene)
+    )
+
+
+def real_pixels(
+    measurement: photo_quality.PhotoMeasure, method: real_photo.FitChoice, x: int, y: int
+) -> float:
+    width = real_photo.source_width(
+        (measurement.measured_width, measurement.measured_height), method, x, y
+    )
+    return width / measurement.enlargement
+
+
+def alternative(
+    scene: Scene,
+    selected: LibraryEntry,
+    measurement: photo_quality.PhotoMeasure,
+    method: real_photo.FitChoice,
+    x: int,
+    y: int,
+) -> str:
+    other: real_photo.FitChoice = "extend" if method == "crop" else "crop"
+    if real_pixels(measurement, other, x, y) >= MIN_REAL_PIXELS:
+        return f" This photo has enough detail with the {other} fit."
+
+    excluded = scene_references.excluded(scene) | {selected.number}
+    for item in library_items.originals(scene.job):
+        if (
+            item.number in excluded
+            or not library_items.is_original_shop_photo(item)
+            or (selected.option and item.option not in ("", selected.option))
+            or not allowed_by_plan(scene, item)
+        ):
+            continue
+        candidate = photo_quality.measure_file(scene.job, item.file)
+        if candidate is None:
+            continue
+        for fit in (method, other):
+            if real_pixels(candidate, fit, x, y) >= MIN_REAL_PIXELS:
+                return f" Library photo {item.number} has enough detail with the {fit} fit."
+    return ""
+
+
+def owner_asked_for_shot(
+    call: ToolCall, scene: Scene, library_item: int, quote: str | None
+) -> bool:
+    if not quote or (message := asked_changes.owner_message_for(call)) is None:
+        return False
+    if quote.strip() != message.text.strip():
+        return False
+
+    words = " ".join(quote.casefold().replace("’", "'").split())
+    if not _USE_AS_SHOT.fullmatch(words):
+        return False
+    if _PHOTO.findall(words) != [str(library_item)]:
+        return False
+
+    ads = _AD.findall(words)
+    if ads != [str(scene.job.number)] and (ads or call.session.jobs.count() > 1):
+        return False
+    scenes = _SCENE.findall(words)
+    return scenes == [str(scene.number)] or (not scenes and scene.job.scenes.count() == 1)

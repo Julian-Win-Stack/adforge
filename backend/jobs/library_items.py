@@ -29,6 +29,7 @@ take their place (#221). An owner part's picture enters as an OwnerPart item (#2
 here."""
 
 import logging
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
@@ -321,8 +322,28 @@ def originals(job: Job) -> list[LibraryEntry]:
     or FaceSwapped), by number: what a sender chooses among, before jobs.product_only maps
     each to the item that goes. Only the items usable for the product option the shop owner
     chose (jobs.product_options)."""
-    items = product_options.usable(job, library_of(job))
-    return [item for item in items if not isinstance(item.source, Version)]
+    return originals_in(job, library_of(job))
+
+
+def originals_in(
+    job: Job, items: Sequence[LibraryEntry], *, option: str | None = None
+) -> list[LibraryEntry]:
+    return [
+        item
+        for item in product_options.usable(job, items, option=option)
+        if not isinstance(item.source, Version)
+    ]
+
+
+def worn_shop_photo(number: int, originals: Sequence[LibraryEntry]) -> LibraryEntry | None:
+    return next(
+        (
+            item
+            for item in originals
+            if item.number == number and item.alone != "yes" and is_original_shop_photo(item)
+        ),
+        None,
+    )
 
 
 def version_of(job: Job, item: LibraryEntry) -> LibraryEntry:
@@ -365,9 +386,10 @@ def library_text(job: Job) -> str:
 def library_line(item: LibraryEntry) -> str:
     """One library item as a line of the text list."""
     target = f" ({item.target})" if item.target else ""
+    printed_text = f" Printed text: {item.printed_text}." if item.printed_text else ""
     return (
         f"{item.number}. {item.display_label} Kind {item.kind}{target}, side {item.side}, alone "
-        f"{item.alone}. Colour {item.colour}. From {came_from(item.source)}."
+        f"{item.alone}. Colour {item.colour}.{printed_text} From {came_from(item.source)}."
     )
 
 

@@ -7,6 +7,7 @@ from pydantic import Field
 from agents.loop import Tool
 from agents.models import ToolCall
 from chat.models import Message
+from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.models import ModelCall
 from gateway.types import Image
 from jobs import notices, real_photo
@@ -14,7 +15,7 @@ from jobs.models import ProducedItem, Scene, SceneAgentRun
 
 from . import lifecycle
 from .photos import SelectedPhoto, evidence_photos
-from .still_shot import crop
+from .still_shot import MAX_CLOSENESS, MIN_CLOSENESS, ClosePixels, crop_with_pixels
 
 
 class ShowCloseFrame(Tool):
@@ -29,19 +30,56 @@ class ShowCloseFrame(Tool):
     crop_x: int = Field(default=50, ge=0, le=100, description="Crop centre from the left, in %.")
     crop_y: int = Field(default=50, ge=0, le=100, description="Crop centre from the top, in %.")
     closeness: float = Field(
-        ge=1.5, le=2.5, description="How many times closer than the whole frame."
+        ge=MIN_CLOSENESS,
+        le=MAX_CLOSENESS,
+        description="How many times closer than the whole frame.",
     )
 
 
 def close_frame_images(
     scene: Scene, picture: ProducedItem, x: int, y: int, closeness: float
-) -> list[Image]:
+) -> tuple[list[Image], str]:
     source = _detail_source(scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture))
-    cut = crop(picture.file, x, y, closeness=closeness, source=source)
-    return [
+    cut = crop_with_pixels(
+        picture.file, x, y, closeness=closeness, source=source, minimum_width=PORTRAIT_CLIP_WIDTH
+    )
+    images = [
         Image(label=f"Whole starting picture {picture.pk}", key=picture.file),
-        Image(label=_label(picture, x, y, closeness), key=cut),
+        Image(label=_label(picture, x, y, closeness), key=cut.file),
     ]
+    return images, _pixel_advice(cut)
+
+
+def _pixel_advice(cut: ClosePixels) -> str:
+    across = f"The crop uses {cut.crop_width} real pixels across"
+    if cut.fitted_crop_width is not None:
+        across += f" the shop photo and {cut.fitted_crop_width} across the fitted background"
+    advice = f"{across}. The clip is {PORTRAIT_CLIP_WIDTH} pixels wide."
+    main_stretches = cut.crop_width < PORTRAIT_CLIP_WIDTH
+    background_stretches = (
+        cut.fitted_crop_width is not None and cut.fitted_crop_width < PORTRAIT_CLIP_WIDTH
+    )
+    if not (main_stretches or background_stretches):
+        return advice
+    if background_stretches and not main_stretches:
+        advice += " The fitted background will stretch in the clip. The shop photo stays sharp."
+    else:
+        subject = (
+            "The shop photo"
+            if cut.fitted_crop_width is not None and not background_stretches
+            else "The crop"
+        )
+        advice += (
+            f" {subject} will stretch in the clip, so small print and fine detail may be soft "
+            "at that end of the move."
+        )
+    closest = cut.sharp_closeness
+    if closest is None:
+        return advice + " Even the whole picture is too narrow to stay sharp at the clip's width."
+    limit = f" The closest this picture stays sharp is {closest:g} times closer"
+    if closest < MIN_CLOSENESS:
+        limit += ", below the available crop range"
+    return advice + limit + "."
 
 
 def _label(picture: ProducedItem, x: int, y: int, closeness: float) -> str:

@@ -28,6 +28,7 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 # #964 tells the owner when their reference ad could not be used.
 # An interrupted draw needs the owner to approve a new paid request.
 # A scene replacement is shown so the owner can review the change to the whole ad.
+# A delivered scene that plays substantially shorter than planned is shown as information.
 # Check failures and outages remain developer-only.
 FOR_THE_OWNER = {
     "page_unreadable",
@@ -45,6 +46,7 @@ FOR_THE_OWNER = {
     "owner_picture_failed",
     "scene_draw_interrupted",
     "scene_replaced_after_give_up",
+    "scene_plays_short",
     "owner_line_changed",
     "owner_video_failure",
     "reference_ad_failed",

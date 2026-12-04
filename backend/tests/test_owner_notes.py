@@ -202,11 +202,12 @@ def test_the_first_version_is_made_from_round_4s_pictures_and_clips(
     assert colour_at(read(made.get(kind=ProducedItem.Kind.CLIP).file), 1.0) == "yellow"
 
 
+@pytest.mark.parametrize("shows", ["", "The product rests on the counter."])
 def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
-    fake_model: FakeModel, shampoo_page_url: str, steps: HeldSteps, tmp_path: Path
+    fake_model: FakeModel, shampoo_page_url: str, steps: HeldSteps, tmp_path: Path, shows: str
 ) -> None:
     line = "Rings again?"
-    saved = SavedScene(1, line, folder=tmp_path)
+    saved = SavedScene(1, line, shows=shows, folder=tmp_path)
     (tmp_path / "start-picture.png").write_bytes(picture(720, 1280, (223, 22, 99)))
     (tmp_path / "clip.mp4").write_bytes(a_video(160, 284, sound=True, seconds=5))
     ad = SavedAd("8", tmp_path, "Round 4 product", shampoo_page_url, [], [saved])
@@ -237,19 +238,24 @@ def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
         turn(calls=[("create_music", {"mood": "Light acoustic guitar"})]),
         turn(calls=[draw()]),
         turn(says="I'm making the scene."),
-        turn(calls=[film(seconds=5)]),
+        turn(calls=[film(seconds=5, product_movement="")]),
         turn(says="I'm filming the scene."),
-        turn(calls=[keep(1), ("assemble_ad", {})]),
+        turn(calls=[keep(1, key_moment_seconds=None), ("assemble_ad", {})]),
         turn(calls=[REVIEW_FIRST_AD]),
         turn(says="Here is your ad."),
     )
-    with use_model(OwnerNotesProvider(ad, real=fake_model, fake=fake_model)):
+    provider = OwnerNotesProvider(ad, real=fake_model, fake=fake_model)
+    with provider.replay_first_version():
         make_first_version(Chat(), ad, most_rounds=3)
 
     assert ToolCall.objects.get(tool="write_plan").answer == "made"
     job = Job.objects.get()
-    assert job.scenes.get().line == line
-    assert job.cast and job.cast[0]["looks"] and job.cast[0]["voice"]
+    scene = job.scenes.get()
+    assert scene.line == line
+    assert scene.key_moment_seconds is None
+    assert scene.product_setting == scene.distance == scene.product_motion == ""
+    assert job.cast and job.cast[0]["voice"]
+    assert bool(job.cast[0]["looks"]) is saved.talking
     assert read(job.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE).file) == saved.picture
     assert read(job.produced.get(kind=ProducedItem.Kind.CLIP).file) == saved.clip
     filmed = job.model_calls.get(purpose="make_broll_clip")
@@ -272,11 +278,13 @@ def test_round_4_can_replay_a_visible_presenter_with_off_camera_speech(
         "cast": [{"name": "Nina", "looks": "Dark curls", "gender": "woman", "voice": "Soft"}],
     }
 
-    written = OneAgentWritePlan.model_validate(provider._replay_plan(proposed))
+    with provider.replay_first_version():
+        written = OneAgentWritePlan.model_validate(provider._replay_plan(proposed))
 
     [shot] = written.scenes
     [presenter, narrator] = written.cast
     assert shot.shows == scene.shows and shot.line == scene.line
+    assert shot.product_motion is None
     assert presenter.name == "Nina"
     assert shot.people == [presenter.name] and shot.speaker == narrator.name
     assert (presenter.looks, narrator.voice) == ("Dark curls", "Soft")

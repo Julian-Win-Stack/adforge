@@ -16,16 +16,20 @@ from urllib.parse import urlparse
 
 from PIL import Image, ImageOps, ImageStat
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from gateway.gateway import IMAGE_TYPES
 from gateway.types import Handoff
 
 from . import colours, product_options
 from .colours import NONE, entries, entry
-from .library import Alone, Kind, PictureLabel, Side
+from .library import Alone, Kind, PictureLabel, PrintedText, Side
 from .models import Job
 from .photo_urls import full_size as full_size
 from .photo_urls import same_key as same_key
+
+# Old saved answers can omit this field. New calls offer the model the three categories.
+type PrintedTextAnswer = PrintedText | SkipJsonSchema[None]
 
 # The picker's label rules for one picture's fixed fields (jobs.library.PictureLabel): the
 # picker's own, and the labelling call's for a photo the picker never saw.
@@ -44,6 +48,10 @@ picture.
 - colour: the product's colour in the picture: one of the product's colours, as the answer \
 lists them; none when the product's own body isn't in the picture, such as what it holds, a \
 result on skin, a chart, a how-to with no product body or a face.
+- printed_text: how much text is printed on the product itself in this picture. Choose \
+"none", "a few large words" (such as a large name or short slogan), or \
+"many words or small print" (several lines, badges, claims, or words a buyer would need to \
+come close to read). Ignore words around the product.
 - target: for a line-up, where this product stands among the others, so it can be told apart \
 from them; empty for every other kind.
 - label: one sentence saying what the picture shows, as you would tell someone who can't see \
@@ -208,6 +216,7 @@ class PickedPicture(BaseModel):
         "other kind."
     )
     label: str = Field(description="One sentence saying what the picture shows.")
+    printed_text: PrintedTextAnswer = None
     # The picker discovers the names in this same call. label_of checks its option against
     # the list it returned.
     option: str = Field(
@@ -235,6 +244,7 @@ class PickedPicture(BaseModel):
             target=self.target,
             option=option,
             label=self.label,
+            printed_text=self.printed_text or "",
         )
 
 
@@ -316,6 +326,7 @@ class PhotoLabel(BaseModel):
         "other kind."
     )
     label: str = Field(description="One sentence saying what the picture shows.")
+    printed_text: PrintedTextAnswer = None
 
     # The label's rules (jobs.library.PictureLabel) as validators, which OpenAI's strict
     # schema leaves out: an answer that breaks one is a failed call, asked again, never kept.
@@ -344,6 +355,7 @@ class PhotoLabel(BaseModel):
             target=self.target,
             option=product_options.kept_as(answered, options or []),
             label=self.label,
+            printed_text=self.printed_text or "",
         )
 
 

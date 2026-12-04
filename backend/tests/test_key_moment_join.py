@@ -1,4 +1,4 @@
-"""The Producer's advice about the planned key moment when it cuts and joins."""
+"""The Producer keeps the marked key moment through cuts and joins."""
 
 from pathlib import Path
 from typing import Any
@@ -7,40 +7,20 @@ import pytest
 from pytest_django import Settings
 
 from adforge import file_store
-from agents.producer_cuts import key_moment_trim
-from gateway.fake import FakeModel
-from jobs import assembly
+from gateway.fake import FakeModel, turn
+from jobs import assembly, work
+from jobs.beats import Beats
 from jobs.models import Job, ProducedItem
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, results_of
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, results_of
 from .test_assembly import clip
 from .test_free_scene_plan import free_from_checked
 from .test_mixed_assembly import _finished_clip
-from .test_one_agent_film import product_plan
+from .test_one_agent_asked_changes import file_change
+from .test_one_agent_film import film, keep, product_plan
+from .test_one_agent_scene_pictures import draw
 
 PURPOSE = "Show where the clasp catches and how the movement settles."
-
-
-@pytest.mark.parametrize(
-    ("start", "end", "kept", "left_out"),
-    [
-        (1.25, 4.75, "1.25 to 4.75", ("0 to 1.25", "4.75 to 6")),
-        (0, 4.75, "0 to 4.75", ("4.75 to 6",)),
-        (1.25, 6, "1.25 to 6", ("0 to 1.25",)),
-    ],
-)
-def test_the_trim_advice_names_the_kept_and_left_out_clip_seconds(
-    start: float, end: float, kept: str, left_out: tuple[str, ...]
-) -> None:
-    advice = key_moment_trim(2, start=start, end=end, length=6)
-    assert "Scene 2" in advice and kept in advice
-    assert all(part in advice for part in left_out)
-    assert "key moment" in advice and "?" in advice
-
-
-@pytest.mark.parametrize(("end", "length"), [(6, 6), (5.083, 5.083333)])
-def test_a_full_clip_has_no_trim_advice(end: float, length: float) -> None:
-    assert not key_moment_trim(2, start=0, end=end, length=length)
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +68,68 @@ def _beat_track(job: Job, fake_model: FakeModel) -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_chat_reviews_the_actual_cut_and_reports_the_effective_trim(
+def test_keep_checks_when_the_key_moment_can_be_seen(
+    planned: None, producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Prepare the shots.", [draw(1), draw(2)])
+    producer.steps.run_held()
+    producer.told("Film both.", [film(1), film(2)])
+    producer.steps.run_held()
+    producer.told(
+        "Choose the footage.",
+        ("keep_clip", {"scene": 2, "try": 1, "still_wrong": "", "clean_seconds": None}),
+        keep(2, key_moment_seconds=[0, 30]),
+        keep(2, key_moment_seconds=[1, 1.4]),
+        keep(2, clean_seconds=[1, 4], still_wrong="The edge flickers.", key_moment_seconds=[0, 2]),
+        keep(1, key_moment_seconds=[1, 2]),
+        keep(
+            2, clean_seconds=[0.5, 5], still_wrong="The edge flickers.", key_moment_seconds=[1, 2]
+        ),
+        keep(1),
+    )
+
+    missing, outside, too_short, flawed, other_scene, kept, other_kept = results_of("keep_clip")
+    assert "key_moment_seconds" in missing and "key moment" in missing
+    assert "within the clip" in outside
+    assert "0.5" in too_short
+    assert "within the clean seconds" in flawed
+    assert "only" in other_scene and "key moment" in other_scene
+    assert kept.startswith("Kept try 1 for scene 2")
+    assert other_kept.startswith("Kept try 1 for scene 1")
+    note = handoffs("produce")[-1]["snapshot"]
+    [key_scene] = [line for line in note.splitlines() if line.startswith("2 [key moment]")]
+    assert "clip seconds 1 to 2" in key_scene
+    producer.told(
+        "Mark the start of the clip instead.",
+        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [0, 1]}]}),
+    )
+    assert "within the clean seconds" in results_of("set_cut_windows")[-1]
+
+    scene = Job.objects.get().scenes.get(number=2)
+    old_mark = scene.key_moment_seconds
+    assert old_mark is not None
+    change = "Show the action from a different angle."
+    producer.told(
+        change,
+        file_change(change, instruction="Show the action from a different angle."),
+        film(2, owner_asked=True, description="The camera slides across the opposite side."),
+    )
+    producer.steps.run_held()
+    producer.told("Keep that angle.", keep(2, key_moment_seconds=[2, 3]))
+
+    assert results_of("keep_clip")[-1].startswith("Kept try 1 for scene 2")
+    scene.refresh_from_db()
+    new_mark = scene.key_moment_seconds
+    assert new_mark is not None and new_mark["clip"] != old_mark["clip"]
+    assert scene.clean_seconds is None
+    note = handoffs("produce")[-1]["snapshot"]
+    [key_scene] = [line for line in note.splitlines() if line.startswith("2 [key moment]")]
+    assert "clip seconds 2 to 3" in key_scene and "clip seconds 1 to 2" not in key_scene
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_chat_rejects_a_short_window_and_fits_to_the_next_beat(
     planned: None,
     producer: ScriptedProducer,
     tmp_path: Path,
@@ -98,9 +139,12 @@ def test_the_chat_reviews_the_actual_cut_and_reports_the_effective_trim(
     job = Job.objects.get()
     _footage(job, tmp_path, monkeypatch)
     _beat_track(job, fake_model)
+    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([2.5, 5, 7.8, 8.5]))
     producer.told(
-        "Use only the middle of the second shot, then join.",
-        ("set_cut_windows", {"windows": [{"scene": 2, "start": 1.2, "length": 2.4}]}),
+        "Mark the moment and choose a cut.",
+        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [3, 4.5]}]}),
+        ("set_cut_windows", {"windows": [{"scene": 2, "start": 1, "length": 2.8}]}),
+        ("set_cut_windows", {"windows": [{"scene": 2, "start": 1, "length": 3}]}),
         ("assemble_ad", {}),
         REVIEW_FIRST_AD,
         "Here is the edit.",
@@ -108,21 +152,18 @@ def test_the_chat_reviews_the_actual_cut_and_reports_the_effective_trim(
 
     made = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     cut = next(cut for cut in made.cuts if cut["scene"] == 2)
-    assert cut["clip_start"] == 1.2 and cut["clip_end"] != 3.6  # It moves to the beat.
-    assert cut["start"] != cut["clip_start"]
-    trimming = results_of("set_cut_windows")[-1]
-    kept = f"{cut['clip_start']:g} to {cut['clip_end']:g}"
-    left_out = f"{cut['clip_end']:g} to 5"
-    assert any(
-        "key moment" in line and kept in line and "0 to 1.2" in line and left_out in line
-        for line in trimming.splitlines()
+    assert (cut["clip_start"], cut["clip_end"], cut["end"]) == (1, 4.5, 8.5)
+    marked, refused, allowed = results_of("set_cut_windows")
+    assert "End card starts" in marked
+    assert refused.startswith("Refused") and all(
+        part in refused for part in ("Scene 2", "3 to 4.5", "1 to 3.8")
     )
+    assert "Scene 2 uses clip seconds 1 to 4.5" in allowed
+    assert "Is the key moment" not in allowed
 
     joined = results_of("assemble_ad")[-1]
-    guidance, key_moment, one_world = joined.splitlines()[-3:]
-    assert PURPOSE in key_moment and "Scene 2" in key_moment
-    assert f"{cut['start']:g} to {cut['end']:g}" in key_moment
-    assert "screen" in key_moment and "text" in key_moment and key_moment.endswith("?")
+    guidance, one_world = joined.splitlines()[-2:]
+    assert "trimmed, rushed or hidden" not in joined
     assert all(word in one_world for word in ["place", "light", "people", "movement"])
     assert one_world.endswith("?")
     assert "frames" in guidance and "cut" in guidance
@@ -131,7 +172,188 @@ def test_the_chat_reviews_the_actual_cut_and_reports_the_effective_trim(
     producer.told("Check that same version.", ("assemble_ad", {}))
     reused = results_of("assemble_ad")[-1]
     assert reused.startswith("The ad was already assembled")
-    assert reused.splitlines()[-2:] == [key_moment, one_world]
+    assert reused.splitlines()[-2:] == [guidance, one_world]
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_speech_trim_can_make_an_explicit_key_moment_window_too_short(
+    planned: None, producer: ScriptedProducer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = Job.objects.get()
+    job.scenes.filter(number=2).update(sound="voice_over", line="The clasp clicks shut.")
+    _footage(job, tmp_path, monkeypatch)
+    producer.told(
+        "Mark the late action and choose the clip's first three seconds.",
+        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [2, 3.5]}]}),
+        ("set_cut_windows", {"windows": [{"scene": 2, "start": 0, "length": 3}]}),
+    )
+
+    marked, refused = results_of("set_cut_windows")
+    assert "End card starts" in marked
+    assert refused.startswith("Refused") and all(
+        text in refused for text in ("2 to 3.5", "0 to 2.3", "requested window", "0 to 3")
+    )
+    assert job.scenes.get(number=2).cut_window is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_beat_fitting_skips_a_nominal_second_that_only_renders_24_frames(
+    planned: None,
+    producer: ScriptedProducer,
+    tmp_path: Path,
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = Job.objects.get()
+    _footage(job, tmp_path, monkeypatch)
+    _beat_track(job, fake_model)
+    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1, 2.02, 4.02, 4.04]))
+    producer.told(
+        "Keep the last part of the action and follow the beats.",
+        (
+            "set_cut_windows",
+            {
+                "windows": [
+                    {"scene": 1, "start": 0, "length": 2.02},
+                    {"scene": 2, "start": 0, "length": 2, "key_moment_seconds": [1, 2.25]},
+                ],
+            },
+        ),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+    )
+
+    ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert assembly.output_frames(3.02, 4.02) == 24
+    cut = ad.cuts[1]
+    assert (cut["start"], cut["end"], cut["clip_end"]) == (2.02, 4.04, 2.02)
+    assert assembly.output_frames(3.02, cut["end"]) == 25
+
+    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1, 2.02, 4.02]))
+    producer.told(
+        "Try the same edit with no later beat.",
+        ("set_cut_windows", {"windows": [{"scene": 2, "start": 0, "length": 2.04}]}),
+    )
+    off_beat = results_of("set_cut_windows")[-1]
+    assert "Scene 2 uses clip seconds 0 to 2.04" in off_beat and "off the beat" in off_beat
+
+    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1, 2, 4.2]))
+    producer.told(
+        "Try another cut that puts exactly one second of the action on screen.",
+        (
+            "set_cut_windows",
+            {
+                "windows": [
+                    {"scene": 1, "start": 0, "length": 2},
+                    {"scene": 2, "start": 2, "length": 2.2, "key_moment_seconds": [3.02, 4.02]},
+                ],
+            },
+        ),
+    )
+    refused = results_of("set_cut_windows")[-1]
+    assert refused.startswith("Refused") and "24 frames" in refused
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("tool", ["reuse_clip", "use_version"])
+def test_replacing_an_unmarked_historical_key_clip_requires_a_new_mark(
+    tool: str,
+    planned: None,
+    producer: ScriptedProducer,
+    tmp_path: Path,
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = Job.objects.get()
+    _footage(job, tmp_path, monkeypatch)
+    _beat_track(job, fake_model)
+    scene = job.scenes.get(number=2)
+    blue = clip(tmp_path, "alternate", seconds=5, colour="blue")
+    _finished_clip(scene, blue, 5, last_word=1.8, version=2)
+    source: dict[str, int]
+    if tool == "use_version":
+        source = {"version": 1}
+    else:
+        first = job.scenes.get(number=1)
+        source = {"clip": first.produced.get(kind=ProducedItem.Kind.CLIP).pk}
+
+    producer.told(
+        "Use the different footage for the moment, then join.",
+        (tool, {"scene": 2, **source}),
+        ("assemble_ad", {}),
+    )
+
+    assert results_of(tool)[-1].startswith(("Kept clip", "Scene 2 uses"))
+    answer = results_of("assemble_ad")[-1]
+    assert answer.startswith("Refused") and "key_moment_seconds" in answer and "Scene 2" in answer
+    assert not job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_join_refuses_a_cut_saved_before_the_moment_was_marked(
+    planned: None,
+    producer: ScriptedProducer,
+    tmp_path: Path,
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = Job.objects.get()
+    _footage(job, tmp_path, monkeypatch)
+    _beat_track(job, fake_model)
+    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats(None, "no clear beat"))
+    producer.told(
+        "Save an early cut, then mark the late moment and try joining.",
+        ("set_cut_windows", {"windows": [{"scene": 2, "start": 0, "length": 2}]}),
+        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [3.25, 4]}]}),
+        ("assemble_ad", {}),
+    )
+
+    answer = results_of("assemble_ad")[-1]
+    assert answer.startswith("Refused") and all(
+        part in answer for part in ("Scene 2", "3.25 to 4", "0 to 2", "all")
+    )
+    assert not job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_replanning_to_a_kept_clip_requires_marking_the_new_key_moment(
+    planned: None,
+    the_plan: dict[str, Any],
+    producer: ScriptedProducer,
+    tmp_path: Path,
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = Job.objects.get()
+    _footage(job, tmp_path, monkeypatch)
+    _beat_track(job, fake_model)
+    producer.told(
+        "Make the first shot the main moment, keeping both clips.",
+        (
+            "write_plan",
+            the_plan
+            | {
+                "key_moment": 1,
+                "scenes": [scene | {"same_as": n} for n, scene in enumerate(the_plan["scenes"], 1)],
+            },
+        ),
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+    producer.told("Yes, join that plan.", ("assemble_ad", {}))
+    refused = results_of("assemble_ad")[-1]
+    assert refused.startswith("Refused") and all(
+        part in refused for part in ("Scene 1", "key_moment_seconds", "set_cut_windows")
+    )
+    assert not job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
+
+    producer.told(
+        "Mark the first scene's moment and join.",
+        ("set_cut_windows", {"windows": [{"scene": 1, "key_moment_seconds": [1, 1.75]}]}),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+    )
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad")
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
 
 
@@ -144,8 +366,8 @@ def test_an_older_plan_can_still_join(
 ) -> None:
     job = Job.objects.get()
     _footage(job, tmp_path, monkeypatch)
-    # Older plans could save scene purposes before they could identify a key moment.
-    Job.objects.filter(pk=job.pk).update(key_moment=None)
+    # This clip was already kept when marks were introduced.
+    assert job.key_moment_id is not None
     start, length = 1, 3
     producer.told(
         "Save the window for the second shot.",

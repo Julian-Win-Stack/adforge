@@ -245,6 +245,9 @@ class Job(models.Model):
         editable=False,
         help_text="The scene where the ad's feeling lands, from its plan.",
     )
+    key_moment_face = models.CharField(
+        max_length=100, blank=True, help_text="The cast member whose face shows the key moment."
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -507,6 +510,7 @@ class ProductPhoto(models.Model):
         blank=True,
         help_text="One sentence saying what it shows, for prompts and the planner to read.",
     )
+    printed_text = models.CharField(max_length=25, blank=True, default="")
     copy_links = models.JSONField(
         default=list,
         blank=True,
@@ -634,6 +638,7 @@ class LibraryItem(models.Model):
     label = models.TextField(
         help_text="One free sentence for prompts and the planner. Code never parses it."
     )
+    printed_text = models.CharField(max_length=25, blank=True, default="")
     pixel_note = models.TextField(
         blank=True, default="", help_text="Pixel dimensions and sharpness, when measured."
     )
@@ -708,6 +713,7 @@ PLAN_CHOICES = (
     "silent",
 )
 PICTURE_PLAN_CHOICES = ("on_screen", "starts_from", "start_photo", "saved_person_in_shot")
+PRODUCT_FRAME_CHOICES = ("product_setting", "distance")
 
 
 class Scene(models.Model):
@@ -753,6 +759,16 @@ class Scene(models.Model):
         blank=True,
         help_text="The exact clip row and the part selected for the ad: {clip, start, end}.",
     )
+    clean_seconds = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The exact clip row and its clean stretch: {clip, start, end}.",
+    )
+    key_moment_seconds = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="The exact clip row and the marked moment: {clip, start, end}, or {required}.",
+    )
     start_photo = models.PositiveIntegerField(
         null=True, blank=True, help_text="Library number of the planned starting shop photo."
     )
@@ -775,6 +791,17 @@ class Scene(models.Model):
     purpose = models.TextField(
         blank=True, help_text="What this scene must show for the ad's idea to work."
     )
+    product_setting = models.TextField(blank=True, help_text="Place and light for a product shot.")
+    distance = models.CharField(
+        max_length=6, blank=True, help_text="Product shot framing: wide, close or detail."
+    )
+    plain_photo_reason = models.TextField(blank=True)
+    owner_shot_quote = models.TextField(
+        blank=True, help_text="Verified owner request for this shot."
+    )
+    owner_shot_permissions = models.PositiveSmallIntegerField(default=0, db_default=0)
+    reused_product_view = models.BooleanField(default=False, db_default=False)
+    product_motion = models.CharField(max_length=9, blank=True, default="")
     silent = models.JSONField(
         null=True,
         blank=True,
@@ -1063,6 +1090,9 @@ class Scene(models.Model):
     def plan_choices(self) -> dict[str, Any]:
         """The checked form's inputs, separate from the old style's filming fields."""
         choices = {field: getattr(self, field) for field in PLAN_CHOICES} if self.on_screen else {}
+        choices.update(
+            {field: value for field in PRODUCT_FRAME_CHOICES if (value := getattr(self, field))}
+        )
         if self.people is not None:
             from .cast import portrait_keys
 
@@ -1463,6 +1493,12 @@ class SceneStep(models.Model):
                     for field in PICTURE_PLAN_CHOICES
                 }
             )
+            for field in PRODUCT_FRAME_CHOICES:
+                key = f"{through}plan_choices__{field}"
+                if field in choices:
+                    made_for[key] = choices[field]
+                else:
+                    made_for[f"{key}__isnull"] = True
         # No owner part or piece is SQL NULL, which an exact None doesn't match in a JSON
         # field.
         for field in ("owner_part", "piece"):

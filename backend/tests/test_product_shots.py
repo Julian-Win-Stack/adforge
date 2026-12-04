@@ -731,7 +731,11 @@ def test_a_product_shot_keeps_its_edited_ending_in_the_default_cut(
     )
     producer.steps.run_next()
     end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
-    producer.told("Film to the end frame.", film_shot(end_picture=end.pk), turn())
+    producer.told(
+        "Film to the end frame.",
+        film_shot(end_picture=end.pk, end_picture_reason="Match the finished result."),
+        turn(),
+    )
     producer.steps.run_next()
     producer.told("Keep the edited ending.", keep(1), turn())
 
@@ -768,11 +772,21 @@ def test_a_product_shot_cannot_edit_an_end_from_an_outdated_starting_picture(
     assert "make_end_picture" not in paid_for()
 
 
-def test_the_planned_small_photo_can_remain_the_real_starting_frame(
+def test_the_owners_requested_small_photo_can_remain_the_real_starting_frame(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     planned_product_shots(producer, fake_model, product_page_url, [REAL_PHOTO_SCENE | {"photo": 1}])
-    fit_photo(producer, library_item=1, method="crop")
+    request = "Use library photo 1 as the first frame for scene 1."
+    producer.told(
+        request,
+        (
+            "use_shop_photo",
+            {"scene": 1, "library_item": 1, "method": "crop", "owner_photo_quote": request},
+        ),
+        turn(),
+    )
+    assert not results_of("use_shop_photo")[-1].startswith("Refused")
+    producer.steps.run_held()
     producer.told("Film from the original photo.", film_shot(), turn())
     producer.steps.run_next()
 

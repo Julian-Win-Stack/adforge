@@ -605,6 +605,11 @@ FIRST_WORD_WITHIN_SECONDS = 0.3
 OPENING_BREATH_SECONDS = 0.05
 
 
+def minimum_film_seconds(*, opening: bool) -> float:
+    """The shortest window for a filmed scene, before trimming a spoken line."""
+    return 1.5 if opening else 2.0
+
+
 def opening_silence(first_word_start: float | None, clip_seconds: float) -> float:
     """How much of the first clip's start to cut so the ad's first word comes within
     FIRST_WORD_WITHIN_SECONDS: none when it already does, or when no word time is known."""
@@ -685,6 +690,7 @@ def planned_cuts(
     last_words: Sequence[float | None] = (),
     sounded: Sequence[bool] = (),
     clip_starts: Sequence[float] = (),
+    clip_end_limits: Sequence[float | None] = (),
 ) -> list[Cut]:
     """Each scene's number, clip, duration and overlay, played with its own sound one after
     another: the first clip from `opening_cut` seconds in, and each clip up to
@@ -692,7 +698,8 @@ def planned_cuts(
     last word, None when unknown), picture and sound alike. A clip with no word time plays to
     its end. For a music-only cut the duration is already fitted to its plan, and
     `sounded` marks it for silence. `clip_starts` can move each cut into its saved clip;
-    durations and the opening trim are then measured from that point."""
+    durations and the opening trim are then measured from that point. `clip_end_limits`
+    caps the final source cut at a known clean end, including after rounding."""
     planned = []
     start = 0.0
     for number, (scene, clip, seconds, overlay) in enumerate(scenes):
@@ -705,6 +712,8 @@ def planned_cuts(
             )
         else:
             cut_from, cut_to = begin, round(begin + seconds, 3)
+        if clip_end_limits and (limit := clip_end_limits[number]) is not None:
+            cut_to = min(cut_to, limit)
         end = round(start + cut_to - cut_from, 3)
         planned.append(
             Cut(
@@ -1256,21 +1265,7 @@ def join(
             if clip is None:
                 filters.append(_plain_frames(frames, f"v{number}"))
             else:
-                filters.append(
-                    f"[{input_number}:v]trim=start={cut.clip_start}:end={cut.clip_end},"
-                    f"setpts=PTS-STARTPTS,"
-                    # Pixels are made square after the scale: clips a few pixels apart in size
-                    # would each be left a different hair off square, and concat refuses to join
-                    # pictures whose pixel shapes differ (fix triage AC2).
-                    # Preserve a reachable final frame when a sparse source ends before
-                    # the next output timestamp. The bounded pad can then hold that frame.
-                    f"scale={FRAME_WIDTH}:{FRAME_HEIGHT},setsar=1,fps={FRAME_RATE}:eof_action=pass,"
-                    # Enough even for a window with just one frame. The trim only keeps what
-                    # the cut needs, and the bounded pad lets concat advance without draining
-                    # an endless source.
-                    f"tpad=stop_mode=clone:stop={frames - 1},"
-                    f"trim=end_frame={frames}[v{number}]"
-                )
+                filters.append(f"[{input_number}:v]{_retained_picture(cut, frames)}[v{number}]")
             pictures.append(f"[v{number}]")
         # A voice whose clip's sound runs out early is made up with silence, so the voices
         # after it still start on time; a clip with no sound at all plays silence for its
@@ -1460,6 +1455,38 @@ def _mux(raw: Path, into: Path, normalization: str) -> None:
 def frames_before(seconds: float, frame_rate: int = FRAME_RATE) -> int:
     """Count the frame starts strictly before a time on the ad's clock."""
     return int((Decimal(str(seconds)) * frame_rate).to_integral_value(rounding=ROUND_CEILING))
+
+
+def _retained_picture(cut: Cut, frames: int) -> str:
+    """Trim the source, normalize its shape and rate and hold a sparse clip's last frame."""
+    return (
+        f"trim=start={cut.clip_start}:end={cut.clip_end},setpts=PTS-STARTPTS,"
+        f"scale={FRAME_WIDTH}:{FRAME_HEIGHT},setsar=1,fps={FRAME_RATE}:eof_action=pass,"
+        f"tpad=stop_mode=clone:stop={frames - 1},trim=end_frame={frames}"
+    )
+
+
+def picture_at_words_time(media: Path, cut: Cut, second: float, output: Path) -> bytes:
+    """Draw the same retained source frame the join plays under this words-layer frame."""
+    length = output_frames(cut.start, cut.end, text_on_timeline=True)
+    number = frames_before(second) - frames_before(cut.start)
+    if not 0 <= number < length:
+        raise ValueError("The words preview is outside its kept cut.")
+    _ffmpeg(
+        "-nostdin",
+        "-y",
+        "-i",
+        str(media),
+        "-an",
+        "-vf",
+        f"{_retained_picture(cut, length)},select=eq(n\\,{number})",
+        "-frames:v",
+        "1",
+        "-threads",
+        "1",
+        str(output),
+    )
+    return output.read_bytes()
 
 
 def _plain_frames(frames: int, label: str) -> str:

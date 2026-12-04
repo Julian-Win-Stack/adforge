@@ -102,10 +102,17 @@ def _accepted_idea_title(job: Job) -> str:
 
 
 def _scene_line(scene: Scene, states: Sequence[str]) -> str:
-    key = " [key moment]" if scene.pk == scene.job.key_moment_id else ""
+    key = ""
+    if scene.pk == scene.job.key_moment_id:
+        face = f", face: {scene.job.key_moment_face}" if scene.job.key_moment_face else ""
+        key = f" [key moment{face}]"
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
-    return f"{scene.number}{key}{purpose}{shown} {' '.join(states)}"
+    distance = f" ({scene.distance})" if scene.distance else ""
+    setting = (
+        f" Setting{distance}: {scene.product_setting.rstrip('.')}." if scene.product_setting else ""
+    )
+    return f"{scene.number}{key}{purpose}{shown}{setting} {' '.join(states)}"
 
 
 def latest_run(scene: Scene) -> SceneAgentRun | None:
@@ -141,8 +148,14 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
     if (clip := reusable_media.kept_clip(scene)) is not None:
         number = _kept_try(scene, clip)
         selected = f"Kept try {number}." if number is not None else "Clip kept."
+        marked = (
+            work.clip_time_range(scene.key_moment_seconds, clip.pk)
+            if scene.pk == scene.job.key_moment_id
+            else None
+        )
         return [
             selected,
+            *([f"Key moment at clip seconds {marked[0]:g} to {marked[1]:g}."] if marked else []),
             f"Check: {_clip_finding(clip)}.",
             f"Clip {clip.pk}.",
             *([f"Picture {picture.pk}."] if picture is not None else []),
@@ -338,6 +351,10 @@ def shows_person(scene: Scene) -> bool:
         or scene.person_shown == Scene.PersonShown.HAS_FACE
         or scene.kind == Scene.Kind.TALKING
     )
+
+
+def shows_product_only(scene: Scene) -> bool:
+    return scene.kind != Scene.Kind.TEXT and not shows_person(scene)
 
 
 def _short(value: str, *, words: int) -> str:

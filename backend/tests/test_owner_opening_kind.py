@@ -34,7 +34,12 @@ def choose_product_opening(producer: ScriptedProducer) -> None:
             {
                 "scene": 1,
                 "scene_plan": edit_scene_fields(
-                    opening, shows=PLANNED, people=[], speaker="presenter"
+                    opening,
+                    shows=PLANNED,
+                    people=[],
+                    speaker="presenter",
+                    distance="close",
+                    product_setting="Sunlight on the painted sill, with the room behind it.",
                 ),
                 "owner_asked": True,
             },
@@ -50,7 +55,17 @@ def adjust_the_action(producer: ScriptedProducer) -> Scene:
     assert opening.shows == PLANNED
     producer.told(
         "Carry on.",
-        ("edit_scene", {"scene": 1, "scene_plan": edit_scene_fields(opening, shows=AUTOMATIC)}),
+        (
+            "edit_scene",
+            {
+                "scene": 1,
+                "scene_plan": edit_scene_fields(
+                    opening,
+                    shows=AUTOMATIC,
+                    product_setting="Light from the window falls on a cloth on the kitchen table.",
+                ),
+            },
+        ),
         "I'll show the mug on a cloth.",
     )
     assert answer_of("edit_scene").startswith("Changed the plan")

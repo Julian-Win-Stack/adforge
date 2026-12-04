@@ -49,8 +49,20 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     first_line, second_line = "Want to try my mug?", "It fits in my hand."
     purposes = ["Show why the mug attracts attention.", "Show the size in a second person's hand."]
     cast = [
-        {"name": "Host", "looks": "Dark curls", "gender": "woman", "voice": "Warm contralto"},
-        {"name": "Guest", "looks": "Round glasses", "gender": "man", "voice": "Soft baritone"},
+        {
+            "name": "Host",
+            "looks": "Dark curls",
+            "gender": "woman",
+            "voice": "Warm contralto",
+            "age": "late twenties",
+        },
+        {
+            "name": "Guest",
+            "looks": "Round glasses",
+            "gender": "man",
+            "voice": "Soft baritone",
+            "age": "early forties",
+        },
     ]
     scenes = [
         {
@@ -58,6 +70,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
             "shows": shows,
             "seconds": 5,
             "text_only": False,
+            "product_motion": "moved",
             "people": [person["name"]],
             "speaker": person["name"],
             "line": line,
@@ -77,6 +90,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         "built_on": idea,
         "opens": scenes[0]["shows"],
         "who_is_on_screen": "The host offers the mug to the guest. Each says one line.",
+        "spoken_lines": 2,
         "feeling": "Sharing a familiar mug makes the morning feel a little warmer.",
     }
     other_ideas = [
@@ -136,6 +150,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
             plan(
                 idea=idea,
                 key_moment=2,
+                key_moment_face="Guest",
                 scenes=scenes,
                 person=None,
                 voice=None,
@@ -238,6 +253,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
                     "try": take,
                     "still_wrong": "",
                     "clean_seconds": None,
+                    "key_moment_seconds": [0.8, 1.4] if n == 2 else None,
                 },
             )
             for n, take in [(1, 2), (2, 1)]

@@ -1,13 +1,18 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
-from collections.abc import Sequence
-from typing import Annotated, Any, Literal
+import re
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from enum import IntFlag
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 from pydantic import (
     AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
+    StrictInt,
     StringConstraints,
     model_validator,
 )
@@ -15,6 +20,31 @@ from pydantic import (
 type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
 type Sound = Literal["speaking", "voice_over", "music"]
+type ShotDistance = Literal["wide", "close", "detail"]
+type ProductMotion = Literal["not shown", "still", "moved"]
+
+
+class ShotPermission(IntFlag):
+    SETTING = 1
+    REPEAT_VIEW = 2
+    STILL_MOTION = 4
+
+
+_restoring_archived_plan: ContextVar[bool] = ContextVar("restoring_archived_plan", default=False)
+
+
+def restoring_archived_plan() -> bool:
+    return _restoring_archived_plan.get()
+
+
+@contextmanager
+def restore_archived_plan() -> Iterator[None]:
+    """Let the owner-notes replay use the choices captured in a saved ad."""
+    token = _restoring_archived_plan.set(True)
+    try:
+        yield
+    finally:
+        _restoring_archived_plan.reset(token)
 
 
 def _not_blank(words: str) -> str:
@@ -35,6 +65,21 @@ PlanWords = Annotated[str, StringConstraints(strip_whitespace=False), AfterValid
 PURPOSE_DESCRIPTION = "The one thing this scene must show for the ad's idea to work."
 CastName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 EARLIER_PRESENTER = "presenter"
+CAST_AGE_DESCRIPTION = (
+    "Give the age in words as part of a decade. Use the age suggested by the shop's photos, "
+    "or by the buyer this product and idea speak to. An unspecified age comes back random "
+    "from the picture model. When only the owner knows the buyers, use an Ideas card question "
+    "with your pick marked."
+)
+_CAST_AGE = re.compile(
+    r"(?:early|mid|late)[ -]"
+    r"(?:teens|twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties)",
+    re.IGNORECASE,
+)
+
+
+def is_cast_age(age: str) -> bool:
+    return _CAST_AGE.fullmatch(age.strip()) is not None
 
 
 class ScenePlan(BaseModel):
@@ -69,18 +114,43 @@ class ScenePlan(BaseModel):
     start_photo: int | None = Field(
         default=None, description="The starting shop photo's library number, or null when drawn."
     )
+    product_motion: ProductMotion | None = None
 
 
-class SceneWithPurpose(ScenePlan):
+class ProductShotChoices(BaseModel):
+    product_setting: str = Field(
+        default="",
+        description="For a product shot, where it happens, what surface the product sits on, "
+        "where its light comes from and what is nearer and farther away.",
+    )
+    distance: ShotDistance | None = Field(
+        default=None,
+        description="For a product shot, wide shows it in its setting, close fills the frame with "
+        "the product, and detail fills the frame with one part.",
+    )
+    plain_photo_reason: str = Field(
+        default="",
+        description="Why the shot needs a plain shop photo: the studio look is the idea, "
+        "the original pixels preserve fine detail or lettering, or buyers must see it as shipped.",
+    )
+    owner_shot_quote: str = Field(
+        default="",
+        description="If the owner requested this specific shot, quote their exact instruction.",
+    )
+
+
+class SceneWithPurpose(ScenePlan, ProductShotChoices):
     purpose: PlanWords | None = Field(
         default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
     )
     people: list[str] | None = None
     speaker: str = ""
+    owner_shot_permissions: int = 0
 
 
-class FreeScenePlan(BaseModel):
+class FreeScenePlan(ProductShotChoices):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+    _reads_archived_motion: ClassVar[bool] = False
 
     purpose: PlanWords | None = Field(
         default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
@@ -105,6 +175,13 @@ class FreeScenePlan(BaseModel):
         default=None,
         description="When making a scene text-only, quote the owner's full sentence asking for it.",
     )
+    product_motion: ProductMotion | None = Field(
+        default=None,
+        description='Required for a filmed scene. "not shown" when the product is absent. '
+        '"still" when the product stays still even if the camera or hands next to it move. '
+        '"moved" when the product is carried, turned, opened or otherwise moves, including '
+        "when worn on a body that moves. Null for a words-page scene with no clip.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -118,7 +195,16 @@ class FreeScenePlan(BaseModel):
                 value.setdefault("speaker", EARLIER_PRESENTER)
         return value
 
-    def for_storage(self) -> SceneWithPurpose:
+    @model_validator(mode="after")
+    def _filmed_scene_names_product_motion(self) -> Self:
+        archived = self._reads_archived_motion and restoring_archived_plan()
+        if not archived and not self.text_only and self.product_motion is None:
+            raise ValueError(
+                "choose product_motion for this filmed scene: not shown, still or moved"
+            )
+        return self
+
+    def for_storage(self, *, owner_shot_permissions: int = 0) -> SceneWithPurpose:
         """Give the existing card, clip and caption code the choices it reads."""
         starts: StartsFrom = "real_photo" if self.start_photo is not None else "drawn"
         if self.text_only:
@@ -141,6 +227,12 @@ class FreeScenePlan(BaseModel):
             on_screen=on_screen,
             starts_from=starts,
             sound=sound,
+            product_setting=self.product_setting,
+            distance=self.distance,
+            plain_photo_reason=self.plain_photo_reason,
+            owner_shot_quote=self.owner_shot_quote if owner_shot_permissions else "",
+            owner_shot_permissions=owner_shot_permissions,
+            product_motion=None if self.text_only else self.product_motion,
         )
 
 
@@ -159,9 +251,42 @@ class CastMember(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
     name: CastName = Field(description="A short name used when this person appears or speaks.")
-    looks: str = Field(description="What the person's face, hair and usual clothing look like.")
+    looks: str = Field(
+        description="Describe hair, grooming, clothes and small accessories that fit the brand. "
+        "Cast a good-looking, well-styled person the buyer might know, or an ordinary-looking "
+        "person when the idea needs one or the product sells a result the viewer needs to trust. "
+        "Get the look from styling, grooming, posture and natural light. Leave out body "
+        "descriptions and praise of the face, which distort proportions and make faces glossy."
+    )
     gender: Literal["man", "woman"] = Field(description="How the person presents.")
     voice: str = Field(description="How the voice sounds, or empty for a person who never speaks.")
+    age: str = Field(default="", description=CAST_AGE_DESCRIPTION)
+    wears_product: bool = Field(
+        default=False,
+        description="True when this person wears or carries the product on their body.",
+    )
+    worn_photo: StrictInt | None = Field(
+        default=None,
+        description="An original shop photo's library number showing the product worn on a person, "
+        "or null if there is none. A real photo gives the model a more reliable reference for "
+        "build, fit and how the product hangs than a description.",
+    )
+
+    def identity(self) -> str:
+        age = f" in their {self.age}" if self.age else ""
+        return f"a {self.gender}{age}"
+
+
+class PlannedCastMember(CastMember):
+    age: str = Field(description=CAST_AGE_DESCRIPTION)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _age_for_plan_checks(cls, value: Any) -> Any:
+        # The plan check can name the person and recognise an earlier saved cast member.
+        if isinstance(value, dict) and value.get("age") is None:
+            return value | {"age": ""}
+        return value
 
 
 class _SinglePresenter(BaseModel):

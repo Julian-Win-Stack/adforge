@@ -6,7 +6,14 @@ from django.db.models import Q
 
 from . import cut_and_send, library_items
 from .library import PagePhoto
-from .models import HISTORICAL_SCENE_WORK, PICTURE_PLAN_CHOICES, ProducedItem, Scene, SceneStep
+from .models import (
+    HISTORICAL_SCENE_WORK,
+    PICTURE_PLAN_CHOICES,
+    PRODUCT_FRAME_CHOICES,
+    ProducedItem,
+    Scene,
+    SceneStep,
+)
 
 type PictureKind = Literal["starting_picture", "end_picture"]
 DRAWING_STEPS = (
@@ -61,6 +68,10 @@ def matches(picture: ProducedItem, scene: Scene) -> bool:
         or any(
             picture.step.plan_choices.get(field) != getattr(scene, field)
             for field in PICTURE_PLAN_CHOICES
+        )
+        or any(
+            (picture.step.plan_choices.get(field) or None) != (getattr(scene, field) or None)
+            for field in PRODUCT_FRAME_CHOICES
         )
     ):
         return False

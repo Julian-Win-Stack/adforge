@@ -61,6 +61,7 @@ from .test_producer_person_and_room import PLACES, ROOMS, ROOMS_PLAN
 from .test_producer_plan_edits import SHOWS_1, SHOWS_3
 from .test_product_only import failing
 from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import PRODUCT_SHOT
 
 LINE_1 = "Meet the Stoneware Mug, hand-thrown by Kiln and Co today every single day."
 # The last line keeps saying the brand (Julian, Nov 8 2026).
@@ -223,11 +224,19 @@ def test_make_every_legacy_scene_broll_accepts_the_opening_and_the_end(
             {
                 "scene": scene.number,
                 "scene_plan": edit_scene_fields(
-                    scene, shows=show, line=line, people=[], speaker="presenter"
+                    scene,
+                    **(PRODUCT_SHOT | {"distance": distance}),
+                    shows=show,
+                    line=line,
+                    people=[],
+                    speaker="presenter",
                 ),
             },
         )
-        for scene, show, line in ((first, SHOWS_1, LINE_1), (last, SHOWS_3, last.line))
+        for scene, show, line, distance in (
+            (first, SHOWS_1, LINE_1, "wide"),
+            (last, SHOWS_3, last.line, "detail"),
+        )
     ]
     producer.told(request, edits, "The opening and the last scene will show the product.")
     assert [call.answer for call in calls_of("edit_scene")] == ["made", "made"], [

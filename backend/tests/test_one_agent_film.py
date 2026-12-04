@@ -48,13 +48,30 @@ pytestmark = [
 
 ACTION = "The camera arcs slowly while the light crosses the handle."
 SOUNDS = "Quiet room ambience and a soft tap on the table"
+MOVEMENT = "Light moves along its near edge."
 
 
 def film(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
-    return "film", {"scene": scene, "description": ACTION, "sounds": SOUNDS, **details}
+    return "film", {
+        "scene": scene,
+        "description": ACTION,
+        "sounds": SOUNDS,
+        "product_movement": MOVEMENT,
+        **details,
+    }
 
 
 def keep(scene: int, **details: Any) -> tuple[str, dict[str, Any]]:
+    if "key_moment_seconds" not in details:
+        jobs = Job.objects.all()
+        if (ad := details.get("ad")) is not None:
+            jobs = jobs.filter(number=ad)
+        job = jobs.select_related("key_moment").first()
+        if job is not None and job.key_moment is not None and job.key_moment.number == scene:
+            # These fixtures hold the action near the start of the clip.
+            clean = details.get("clean_seconds")
+            start = max(0.8, clean[0]) if clean else 0.8
+            details["key_moment_seconds"] = [start, round(start + 0.6, 6)]
     return "keep_clip", {
         "scene": scene,
         "try": 1,
@@ -203,7 +220,8 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     line = "I reach for the same cup before I open the curtains in the morning."
-    spoken = {**MIXED_SCENES[0], "line": line, "seconds": h3_clip_seconds(len(line.split()))}
+    planned = h3_clip_seconds(len(line.split()))
+    spoken = {**MIXED_SCENES[0], "line": line, "seconds": planned}
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
@@ -251,13 +269,14 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     assert fault in result.text
     assert "glass" in result.text and "differ from the planned line" in result.text
 
+    clean_end = planned - 0.4
     producer.told(
         "Use the clean part of that clip.",
-        keep(1, still_wrong=fault, clean_seconds=[0, 2.5]),
+        keep(1, still_wrong=fault, clean_seconds=[0, clean_end]),
         "I kept the usable part.",
     )
     [kept] = results_of("keep_clip")
-    assert "Clean from 0 to 2.5 s." in kept and fault in kept
+    assert f"Clean from 0 to {clean_end:g} s." in kept and fault in kept
     [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
     [version] = card["versions"]
     assert version["in_ad"] and version["verdict"] == "fail"
