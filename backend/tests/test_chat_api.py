@@ -111,6 +111,7 @@ def test_a_new_session_is_named_from_the_users_first_message(
         "answers_plan_card": None,
         "question": None,
         "watch": None,
+        "sending_now": False,
     }
 
 
