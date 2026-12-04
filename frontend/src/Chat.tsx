@@ -10,7 +10,7 @@ import {
   startSession,
   type Attachment,
   type Message,
-  type PlanCard,
+  type CardState,
   type PlanCardAnswer,
   type SendAs,
   type Sent,
@@ -724,8 +724,9 @@ export function Chat({
 
 /** How each plan card stands, by its id, from the whole chat rather than from when its
  * message was read: answered once the owner's answer to it is in the chat, replaced once a
- * newer card is, open otherwise. */
-export function planCardStates(messages: Message[]): Map<number, PlanCard["state"]> {
+ * newer card is, closed when the app closed the newest one because ads are being made
+ * (backend agents/ads_in_making.py:close_open_card), open otherwise. */
+export function planCardStates(messages: Message[]): Map<number, CardState> {
   const answered = new Set(messages.map((message) => message.answers_plan_card).filter(Boolean));
   const cards = messages.flatMap((message) => (message.plan_card ? [message.plan_card] : []));
   return new Map(
@@ -733,9 +734,11 @@ export function planCardStates(messages: Message[]): Map<number, PlanCard["state
       card.id,
       answered.has(card.id) || card.state === "answered"
         ? "answered"
-        : index < cards.length - 1 || card.state === "replaced"
+        : index < cards.length - 1
           ? "replaced"
-          : "open",
+          : card.state === "replaced"
+            ? "closed"
+            : "open",
     ]),
   );
 }

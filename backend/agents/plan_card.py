@@ -17,6 +17,7 @@ from chat.models import Message, Session
 from jobs import notices, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 
+from .ads_in_making import NO_PHOTO, being_made, close_open_card, in_words
 from .loop import Refused, Tool
 from .models import ToolCall
 from .owner_duration import owner_ad_duration
@@ -25,7 +26,6 @@ from .producer_common import AdTool, _keep_job, _the_ad
 USE_THE_PICKS = "Use the agent's picks."
 ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
 MOST_IDEA_CHARACTERS = 2000
-NO_PHOTO = "option_without_photos"
 LENGTH = "length"
 LENGTH_OPTIONS = (15, 30)
 LENGTH_TARGET = "target_seconds"
@@ -157,12 +157,12 @@ class ShowPlanCard(Tool):
                     "the owner answered while you were working. Read their reply before "
                     "showing the card."
                 )
-            if making := _being_made(session):
+            if making := being_made(session):
                 raise Refused(
-                    f"{making} being made. The Ideas card only starts new ads, so the shop "
-                    "owner would read it as changing what is being made. Change an ad being "
-                    "made through its plan, and talk new ideas through in chat; a card can "
-                    "start another ad once every ad here is finished."
+                    f"{in_words(making)} being made. The Ideas card only starts new ads, "
+                    "so the shop owner would read it as changing what is being made. Change "
+                    "an ad being made through its plan, and talk new ideas through in chat; "
+                    "a card can start another ad once they are finished."
                 )
             card_data = self._card(job)
             if self.reference_video is not None:
@@ -417,6 +417,15 @@ class Replaced(NotOpen):
     """A newer card replaced this one."""
 
 
+class WhileMaking(NotOpen):
+    """An ad is being made, and the card would start more ads the owner reads as changes."""
+
+
+WHILE_MAKING = (
+    "Your ads are being made, so this card can't start more. Write in the chat to change them."
+)
+
+
 class NotAChoice(ValueError):
     """An answer that names a question or choice the card hasn't got."""
 
@@ -430,6 +439,11 @@ def answer(
 ) -> Message:
     """Keep the owner's answer and post the chat message that wakes the Producer."""
     owner_idea = idea.strip() if choices is not None else ""
+    # Closed in its own transaction, so the refusal below doesn't undo the closing.
+    with transaction.atomic():
+        closed = close_open_card(Session.objects.select_for_update().get(pk=card.session_id))
+    if closed is not None and closed.pk == card.pk:
+        raise WhileMaking
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=card.session_id)
         card = PlanCard.objects.select_for_update().get(pk=card.pk)
@@ -483,31 +497,6 @@ def _draft_ads(session: Session) -> QuerySet[Job]:
         ~Exists(ProducedItem.objects.filter(job_id=OuterRef("pk"))),
         status=Job.Status.PAGE_READ,
     ).order_by("number")
-
-
-def _being_made(session: Session) -> str:
-    """The ads of the chat being made, in words such as "ad 2 is" or "ads 1 and 3 are", or
-    an empty string when none is: each one the owner gave the go for that has a plan or
-    anything made and no finished video yet."""
-    numbers = list(
-        session.jobs.filter(chosen_plan__isnull=False)
-        .exclude(chosen_plan__has_key=NO_PHOTO)
-        .filter(
-            Q(status__in=(Job.Status.PLANNED, Job.Status.READY_TO_RENDER))
-            | Exists(Scene.with_removed.filter(job_id=OuterRef("pk")))
-            | Exists(ProducedItem.objects.filter(job_id=OuterRef("pk")))
-        )
-        .exclude(produced__kind=ProducedItem.Kind.FINISHED_AD)
-        .order_by("number")
-        .values_list("number", flat=True)
-        .distinct()
-    )
-    if not numbers:
-        return ""
-    if len(numbers) == 1:
-        return f"ad {numbers[0]} is"
-    listed = ", ".join(str(number) for number in numbers[:-1])
-    return f"ads {listed} and {numbers[-1]} are"
 
 
 def _typed_draft(session: Session, call: ToolCall, number: int | None) -> Job | None:

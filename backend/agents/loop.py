@@ -62,7 +62,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import execution_boundary, fold, picture_budget, producer_history
+from . import ads_in_making, execution_boundary, fold, picture_budget, producer_history
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -791,6 +791,13 @@ def settle(
                     fields.append("tip_files")
             call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
+    if agent.name == "producer":
+        # A tool that starts making an ad closes the open Ideas card, which only starts new
+        # ones (agents/ads_in_making.py).
+        with transaction.atomic():
+            ads_in_making.close_open_card(
+                Session.objects.select_for_update().get(pk=call.session_id)
+            )
     if blocked is not None:
         # Checkpoint the failure before ending the run, so a later owner message doesn't
         # replay this tool. The other tools this turn asked for must spend nothing too.

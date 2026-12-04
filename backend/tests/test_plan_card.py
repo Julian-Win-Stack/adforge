@@ -1,5 +1,6 @@
 """Ideas and go through the chat, with a scripted Producer and model services faked."""
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -508,6 +509,66 @@ def test_no_ideas_card_is_shown_while_an_ad_is_being_made(
     assert _the_card(api, session_id)["state"] == "answered"
 
     first.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="first.mp4", version=1)
+    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
+
+    assert PlanCard.objects.filter(session_id=session_id).count() == 2
+
+
+def test_an_open_card_closes_once_an_ad_is_being_made_and_takes_no_answer(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    first_card = _the_card(api, session_id)["id"]
+    assert _answer(api, session_id, first_card, use_picks=True).status_code == 201
+    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
+    newer = PlanCard.objects.filter(session_id=session_id).latest("pk")
+    seen = _messages(api, session_id)
+    change = max(message.get("change", 0) for message in seen)
+    # Ad 1 starts being made while the newer card is open.
+    first = Job.objects.get(session_id=session_id, number=1)
+    first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
+
+    refused = _answer(api, session_id, newer.pk, use_picks=True)
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == plan_card.WHILE_MAKING
+    assert Job.objects.filter(session_id=session_id).count() == 1
+    polled = api.get(
+        f"/api/sessions/{session_id}/messages/?after={seen[-1]['seq']}&changed_after={change}"
+    ).json()
+    assert [message["plan_card"]["state"] for message in polled if message["plan_card"]] == [
+        "replaced"
+    ]
+
+
+def test_a_card_waiting_on_a_making_tool_closes_after_that_tool(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
+    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
+    first = Job.objects.get(session_id=session_id, number=1)
+    first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
+
+    producer.told("Carry on with ad 1.", ("show_plan_card", CARD), "I'm on ad 1.")
+
+    assert [card["state"] for card in _cards(api, session_id)] == ["answered", "replaced"]
+
+
+def test_an_ad_with_no_work_for_half_an_hour_no_longer_holds_the_card(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
+    first = Job.objects.get(session_id=session_id)
+    music = first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
+    long_ago = timezone.now() - timedelta(minutes=31)
+    ProducedItem.objects.filter(pk=music.pk).update(created_at=long_ago)
+    ToolCall.objects.filter(job=first).update(finished_at=long_ago)
+
     producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
 
     assert PlanCard.objects.filter(session_id=session_id).count() == 2

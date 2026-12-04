@@ -238,6 +238,10 @@ export type PlanCard = {
   answer: Record<string, number | number[] | string | null> | null;
 };
 
+/** How a card stands in the chat: its own state, or closed when the app closed the newest
+ * card because ads are being made. */
+export type CardState = PlanCard["state"] | "closed";
+
 /** What the plan card sends: every pick at once, or the choice in each question by key. */
 export type PlanCardAnswer =
   { use_picks: true } | { choices: Record<string, number>; ideas?: number[]; idea?: string };
