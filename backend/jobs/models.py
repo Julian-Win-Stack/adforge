@@ -186,6 +186,14 @@ class Product(models.Model):
         return self.product_url
 
 
+class InTheChat(models.Manager["Job"]):
+    """The chat's ads: a dropped ad (the shop owner said not to make it) is kept with what was
+    made and paid for it, out of every list of the chat's ads."""
+
+    def get_queryset(self) -> models.QuerySet[Job]:
+        return super().get_queryset().filter(dropped_at__isnull=True)
+
+
 class Job(models.Model):
     class Status(models.TextChoices):
         QUEUED = "queued"
@@ -358,10 +366,26 @@ class Job(models.Model):
         help_text="Every notice posted while making this ad, each {level, text, at}, so an "
         "ad made with a fallback can be found after the chat has scrolled away.",
     )
+    dropped_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the shop owner said not to make this ad. Blank while it is in the chat. "
+        "A dropped ad keeps everything made for it and its number, out of every list of the "
+        "chat's ads.",
+    )
+    dropped_words = models.TextField(
+        blank=True, help_text="The shop owner's own words that dropped the ad."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    # The first manager is the default, which `session.jobs` and `product.jobs` use too: only
+    # the ads in the chat. Foreign keys reach a dropped ad through the base manager.
+    objects = InTheChat()
+    with_dropped = models.Manager()  # noqa: DJ012 (a manager, read as a field)
 
     class Meta:
         ordering = ["-created_at"]
+        base_manager_name = "with_dropped"
         constraints = [
             models.UniqueConstraint(fields=["product", "number"], name="one_ad_per_product_number"),
         ]
@@ -378,7 +402,10 @@ class Job(models.Model):
             product, _ = Product.objects.select_for_update().get_or_create(
                 session=session, defaults={"product_url": product_url}
             )
-            last = product.jobs.aggregate(last=Max("number"))["last"] or 0
+            # A dropped ad's number is never given to another ad.
+            last = (
+                cls.with_dropped.filter(product=product).aggregate(last=Max("number"))["last"] or 0
+            )
             # A chat-wide notice may have created the Product before the first ad.
             if last == 0 and product_url and not product.product_url:
                 product.product_url = product_url

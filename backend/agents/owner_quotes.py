@@ -115,3 +115,16 @@ def _words(text: str) -> list[str]:
     unquoted = normalized.translate(str.maketrans("", "", '"“”«»„‟‹›'))
     unquoted = re.sub(r"(?<!\w)'|'(?!\w)", "", unquoted)
     return re.findall(r"\w+(?:'\w+)*|[^\w\s]", unquoted.casefold())
+
+
+def words_of(text: str) -> list[str]:
+    """`text` as the quote checks compare it: case and quotation marks left out."""
+    return _words(text)
+
+
+def has_words(text: str, words: list[str]) -> bool:
+    """Whether `text` holds `words` in a row."""
+    said = _words(text)
+    return bool(words) and any(
+        said[start : start + len(words)] == words for start in range(len(said))
+    )

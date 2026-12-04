@@ -42,6 +42,7 @@ from jobs.reference_photos import ReferencePhotoUnusable
 from . import (
     asked_changes,
     card_picks,
+    dropped_ads,
     loop,
     one_agent_changes,
     one_agent_filming,
@@ -850,7 +851,7 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
         tracing.flush()
         with transaction.atomic():
             if step.kind in one_agent_scenes.MAKING_STEPS:
-                Job.objects.select_for_update().get(pk=step.scene.job_id)
+                Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
             if not _still_running(step):
                 return
             _fail(
@@ -912,13 +913,15 @@ def _finish(
     with transaction.atomic():
         # The job, then the chat, as every writer of a plan locks them: a notice said
         # here locks the job after the chat's message, so the job is locked first.
-        Job.objects.select_for_update().get(pk=step.scene.job_id)
+        ad = Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
         step.scene.refresh_from_db(fields=["number"])
         # Failed as dead while it worked, as when its heartbeat stopped for a while: the
         # producer was told then, and its scene may be made again, so it is left failed.
         if not _still_running(step):
             return
-        shown = work.shown(step, made)
+        # A dropped ad's work is saved without a sound: nothing in the chat, no wake.
+        silent = ad.dropped_at is not None
+        shown = None if silent else work.shown(step, made)
         if shown:
             posted = messages.add(
                 session,
@@ -947,7 +950,8 @@ def _finish(
         step.save(update_fields=["status", "result", "pictures", "finished_at"])
         tracing.handed_back(traced, step.result)
         # The producer wake commits with FINISHED so an interrupted dispatch can resume it.
-        wake_producer(str(session.pk))
+        if not silent:
+            wake_producer(str(session.pk))
 
 
 def _still_running(step: SceneStep) -> bool:
@@ -955,7 +959,7 @@ def _still_running(step: SceneStep) -> bool:
     can't be failed as dead while it finishes, nor finished once it was."""
     if step.kind == HISTORICAL_SCENE_WORK:
         # Closing a historical attempt can restore scene fields, so take the ad lock first.
-        Job.objects.select_for_update().get(pk=step.scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
     running = SceneStep.objects.select_for_update().filter(
         pk=step.pk, status=SceneStep.Status.RUNNING
     )
@@ -966,8 +970,14 @@ def _still_running(step: SceneStep) -> bool:
 
 def _told_it_ended(step: SceneStep) -> None:
     """Tell the producer, which started it, that a step failed or stopped: it is woken to read
-    it."""
+    it. Not for a dropped ad's step, which ends without a sound."""
+    if _dropped(step):
+        return
     wake_producer(str(step.tool_call.session_id))
+
+
+def _dropped(step: SceneStep) -> bool:
+    return Job.with_dropped.filter(pk=step.scene.job_id, dropped_at__isnull=False).exists()
 
 
 # The producer's tool that makes each kind of scene step.
@@ -1003,7 +1013,7 @@ def _fail(
     if step.kind == HISTORICAL_SCENE_WORK:
         _close_historical_step(step)
     step.save(update_fields=["status", "reason", "result", "finished_at"])
-    if plainly is not None:
+    if plainly is not None and not _dropped(step):
         step_signals.say_not_made(step, plainly, owner_can_help=owner_can_help)
 
 
@@ -1159,6 +1169,18 @@ def carry_on_after_the_worker_starts() -> None:
         )
         running.filter(pk__in=_scene_agent_children().values("pk")).update(
             status=SceneStep.Status.FINISHED
+        )
+        # A dropped ad's steps end as the drop cancels them, but a film already paid for,
+        # which is still collected and saved without a sound.
+        paid_films = one_agent_filming.submitted_films().filter(
+            tool_call_id=OuterRef("tool_call_id")
+        )
+        running.filter(scene__job__dropped_at__isnull=False).exclude(
+            Exists(paid_films), kind=SceneStep.Kind.FILM_SCENE
+        ).update(
+            status=SceneStep.Status.CANCELLED,
+            reason=dropped_ads.DROPPED_AT_RESTART,
+            finished_at=timezone.now(),
         )
         resumable_kinds = one_agent_scenes.MAKING_STEPS
         resumable = running.filter(kind__in=resumable_kinds)

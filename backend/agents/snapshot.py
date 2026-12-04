@@ -20,7 +20,7 @@ from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
-from . import one_agent_note
+from . import dropped_ads, one_agent_note
 from .page_for_producer import page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -38,7 +38,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     chat_files = chat_pictures(session, through=read_up_to)
     pictures = _chat_picture_list(chat_files, multi=len(jobs) > 1)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    multi = len(plans) > 1
+    multi = len(plans) > 1 or dropped_ads.dropped(session).exists()
     product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
     shared = []
     if product is not None:
@@ -61,6 +61,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         AD_AS_IT_STANDS,
         *shared,
         *(notes or [f"Today: {date}."]),
+        dropped_ads.dropped_line(session),
         *breakdowns,
         pictures,
     )

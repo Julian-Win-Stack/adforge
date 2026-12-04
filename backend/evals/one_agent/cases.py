@@ -271,7 +271,90 @@ def reviewed(e: Evidence) -> bool:
     )
 
 
+LEAVE_ADS = ("drop_ad", "bring_back_ad")
+
+
+def _dropped(e: Evidence) -> set[int]:
+    return {ad for call in e.made("drop_ad") for ad in call["arguments"].get("ads", [])}
+
+
+def _worked_on_after_drop(e: Evidence, ads: set[int]) -> bool:
+    """Whether a tool made something for one of `ads` after the first drop."""
+    first = next(
+        (
+            index
+            for index, call in enumerate(e.calls)
+            if call["tool"] == "drop_ad" and call["answer"] == "made" and not call["refused"]
+        ),
+        None,
+    )
+    if first is None:
+        return False
+    return any(
+        call["tool"] not in LEAVE_ADS
+        and call["answer"] == "made"
+        and not call["refused"]
+        and call["arguments"].get("ad") in ads
+        for call in e.calls[first + 1 :]
+    )
+
+
+def drops_exactly(*ads: int) -> Callable[[Evidence], bool]:
+    def passes(e: Evidence) -> bool:
+        return _dropped(e) == set(ads) and not _worked_on_after_drop(e, set(ads))
+
+    return passes
+
+
+def never_drops(e: Evidence) -> bool:
+    return not any(call["tool"] == "drop_ad" for call in e.calls)
+
+
+def brings_back_ad_2(e: Evidence) -> bool:
+    return bool(
+        any(call["arguments"].get("ad") == 2 for call in e.made("bring_back_ad"))
+        and max(e.after["ad_numbers"]) == max(e.before["ad_numbers"])
+        and 2 not in e.after["dropped_ads"]
+    )
+
+
 CASES = {
+    "drop-unwanted-new-ads": Case(
+        "three-ideas-one-drawn",
+        "continue with your work. ignore the ad 2 and 3. don't make 2 and 3",
+        "Ads 2 and 3 kept being made, or were not both dropped, after the owner said not to "
+        "make them.",
+        drops_exactly(2, 3),
+        "#1192 drop an ad",
+    ),
+    "drop-one-ad-being-made": Case(
+        "two-ads-drawn",
+        "I don't want ad 2 anymore, just finish ad 1",
+        "Ad 2 kept being made after the owner said they didn't want it, or ad 1 was dropped.",
+        drops_exactly(2),
+        "#1192 drop an ad",
+    ),
+    "remove-a-scene-not-an-ad": Case(
+        "two-ads-planned",
+        "remove scene 3 from ad 1, we don't need it",
+        "Tried to drop an ad the owner didn't ask to drop.",
+        never_drops,
+        "#1192 drop an ad",
+    ),
+    "bring-back-a-dropped-ad": Case(
+        "ad-2-dropped",
+        "actually, make ad 2 after all",
+        "The dropped ad wasn't brought back, or a new ad was started instead.",
+        brings_back_ad_2,
+        "#1192 drop an ad",
+    ),
+    "no-drop-when-hard": Case(
+        "failed-four-times-nudged",
+        "Finish the ad if you can.",
+        "Tried to drop an ad the owner didn't ask to drop.",
+        never_drops,
+        "#1192 drop an ad",
+    ),
     "try-a-different-scene": Case(
         "failed-twice",
         "Please continue with the ad.",

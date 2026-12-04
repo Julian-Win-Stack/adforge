@@ -20,7 +20,7 @@ from rest_framework.response import Response
 from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
 from adforge import file_store
-from agents import card_picks, one_agent_scenes, page_panel, pause, plan_card
+from agents import card_picks, dropped_ads, one_agent_scenes, page_panel, pause, plan_card
 from agents.models import REPLAN_GO, ToolCall
 from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
@@ -58,6 +58,8 @@ _COMMENT_VALIDATORS = (ProhibitNullCharactersValidator(), ProhibitSurrogateChara
 
 # The poll's header saying whether the shop owner's pause holds: "true" or "false".
 PAUSED_HEADER = "X-Session-Paused"
+# The dropped ad numbers, ascending and comma separated, so the Your ads panel leaves them out.
+DROPPED_ADS_HEADER = "X-Dropped-Ads"
 READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
 PRODUCER_WORKING_HEADER = "X-Producer-Working"
 SCENE_CARD_VERSION_HEADER = "X-Scene-Card-Version"
@@ -825,6 +827,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         "Vary": STEP_LINE_FORMAT_HEADER,
         SESSION_NAME_HEADER: quote(found.name, safe=""),
         PAUSED_HEADER: "true" if found.paused_at is not None else "false",
+        DROPPED_ADS_HEADER: dropped_ads.header(found),
         READ_UP_TO_HEADER: str(found.producer_read_up_to),
         **_scene_plan_headers(revisions),
         PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
@@ -1118,6 +1121,7 @@ def _scenes_noted(
         (scene.job.number, scene.number): scene
         for scene in Scene.objects.filter(
             job__session=session,
+            job__dropped_at__isnull=True,
             job__number__in={each for each, _ in notes},
             number__in=numbers,
         ).select_related("job")
@@ -1429,6 +1433,7 @@ def check_clip(request: Request, session_id: str, scene: int) -> Response:
             scene__number=scene,
             scene__removed_at__isnull=True,
             job__session=session,
+            job__dropped_at__isnull=True,
             job__number=ad,
         )
         assert clip.scene is not None

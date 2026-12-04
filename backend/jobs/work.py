@@ -308,7 +308,7 @@ def _check_page_while_others_arrive(
 ) -> _CheckedDownload:
     # The collector alone writes the saved Firecrawl responses. This thread has its own
     # Job and only returns what should be done with the full-page response after the check.
-    job = Job.objects.select_related("product", "session").get(pk=job_id)
+    job = Job.with_dropped.select_related("product", "session").get(pk=job_id)
     checked = _check_firecrawl_page(job, link, answer)
     if checked.check.decision == "readable" and on_usable is not None:
         on_usable(checked.product_page)
@@ -1354,7 +1354,7 @@ def note_face(job: Job, source: str, key: str, *, remember_failure: bool = False
     source on the notice so a restart can use the safe result before the photo has been saved."""
     if (
         remember_failure
-        and Job.objects.filter(
+        and Job.with_dropped.filter(
             pk=job.pk,
             ad_warnings__contains=[{"kind": notices.FACE_NOT_NOTED.name, "photo_source": source}],
         ).exists()
@@ -1846,7 +1846,7 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
         # Keep the paid receipt outside this transaction. If saving stops halfway, the same
         # full batch is still pending and replays that receipt. A concurrent edit is left alone.
         with transaction.atomic():
-            current = Job.objects.select_for_update().get(pk=job.pk)
+            current = Job.with_dropped.select_for_update().get(pk=job.pk)
             scenes = list(current.scenes.select_for_update().order_by("number"))
             for scene in scenes:
                 asked = pending.get(scene.pk)
@@ -3327,7 +3327,7 @@ def _ended(step: SceneStep) -> AgentFix:
     scene keeps its last try, all at once. A give-up kept already is left as it is, so it can
     be kept again whenever it may not have been."""
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=step.scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
         ended = AgentFix.objects.select_for_update().get(step=step)
         if ended.passed_id is not None or ended.said_to_camera or ended.kept_id is not None:
             return ended
@@ -3778,7 +3778,7 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
     scene = clip.scene
     assert step is not None and scene is not None, "a kept clip is a scene step's"
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.select_for_update().get(pk=scene.pk)
         if scene.steps.filter(
             kind__in=[
@@ -3940,7 +3940,7 @@ def _make_clip(
         seconds = assembly.seconds_of(made)
     with transaction.atomic():
         # PassNote uses this same lock to count a saved clip and replace a running note.
-        Job.objects.select_for_update().get(pk=job.pk)
+        Job.with_dropped.select_for_update().get(pk=job.pk)
         clip = ProducedItem.objects.create(
             job=job,
             scene=scene,
@@ -4016,7 +4016,7 @@ def bring_back_clip(
     scene = clip.scene
     assert scene is not None, "a clip belongs to a scene"
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         again = ProducedItem.objects.create(
             job=clip.job,
             scene=scene,
@@ -4333,7 +4333,7 @@ def go_back(scene: Scene, number: int, *, show: bool = True) -> GoneBack:
     attachments but still post the restoration notice. Refuses while the scene is busy.
     """
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         Scene.objects.select_for_update().get(pk=scene.pk)
         # Whether the clip still says the line is read from the scene as it now stands.
         scene.refresh_from_db()
@@ -4606,7 +4606,7 @@ def stale_clip_reason(scene: Scene, clip: ProducedItem) -> str:
 def finish_with_clip(scene: Scene, clip: ProducedItem | None) -> bool:
     """Only a clip made for the live scene may mark it finished."""
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene.refresh_from_db()
         if clip is not None and says_the_line_as_it_stands(scene, clip):
             _keep_clip(scene, clip)

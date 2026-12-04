@@ -97,7 +97,7 @@ class WriteWordsPage(AdTool):
                 draft = drafted.value
                 extra_pictures = _preview_pictures(job, draft, clips, timeline, Path(folder))
                 with transaction.atomic():
-                    current = Job.objects.select_for_update().get(pk=job.pk)
+                    current = Job.with_dropped.select_for_update().get(pk=job.pk)
                     newest_clips, newest_music = assembly_inputs(current)
                     newest = work.ad_timeline(newest_clips, newest_music, job=current)
                     if (

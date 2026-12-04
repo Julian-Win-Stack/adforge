@@ -313,7 +313,7 @@ def _inspect_saved(job: Job, page: Page, timeline: AdTimeline) -> None:
 def _save_render(job: Job, page: Page, updated: Page) -> None:
     # A new source saved while the old one was drawing owns the page from then on.
     # The render and readable text describe the same cut times even if the edit moves again.
-    if Job.objects.filter(pk=job.pk, words_page=page).update(words_page=updated):
+    if Job.with_dropped.filter(pk=job.pk, words_page=page).update(words_page=updated):
         job.words_page = updated
 
 

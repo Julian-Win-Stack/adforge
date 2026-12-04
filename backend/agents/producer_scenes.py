@@ -43,6 +43,7 @@ from jobs.work import (
 )
 
 from . import (
+    dropped_ads,
     hard_list,
     loop,
     product_shot_request,
@@ -160,7 +161,7 @@ def _current_words_page(job: Job) -> tuple[Job, list[str]]:
     from .producer_versions import assembly_inputs
 
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=job.pk)
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
         if job.words_page is None:
             raise Refused("this ad has no words page yet. Call write_words_page first.")
         clips, music = assembly_inputs(job)
@@ -281,7 +282,7 @@ class OneAgentEditScene(_FreeSceneChanges):
         def edit() -> plan_edits.Edited:
             from . import one_agent_changes, one_agent_scenes
 
-            job = Job.objects.select_for_update().get(pk=scene.job_id)
+            job = Job.with_dropped.select_for_update().get(pk=scene.job_id)
             current = job.scenes.filter(number=self.scene).first()
             if current is None or current.pk != scene.pk:
                 raise Refused("The scene changed. Read the current plan and choose its scene.")
@@ -670,6 +671,10 @@ def _start_step(
         with transaction.atomic():
             if Session.objects.select_for_update().get(pk=call.session_id).paused_at:
                 raise Refused(loop.PAUSED)
+            # A drop since the tool began is looked for again under the same lock.
+            ad = Job.with_dropped.get(pk=scene.job_id)
+            if ad.dropped_at is not None:
+                raise Refused(dropped_ads.refusal(ad))
             step = SceneStep.objects.create(
                 scene=scene,
                 kind=kind,

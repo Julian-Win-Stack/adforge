@@ -48,7 +48,7 @@ class SetCutWindows(AdTool):
             return call.result
         job = _a_planned_job(call, ad=self.ad)
         with transaction.atomic():
-            job = Job.objects.select_for_update().get(pk=job.pk)
+            job = Job.with_dropped.select_for_update().get(pk=job.pk)
             expired = set(
                 job.scenes.filter(cut_window__cleared=True).values_list("number", flat=True)
             )

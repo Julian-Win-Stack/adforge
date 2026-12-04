@@ -387,7 +387,7 @@ def post_notice(
             shared.warnings = product.warnings
         else:
             assert job is not None
-            locked = Job.objects.select_for_update().get(pk=job.pk)
+            locked = Job.with_dropped.select_for_update().get(pk=job.pk)
             locked.ad_warnings.append(warning)
             locked.save(update_fields=["ad_warnings"])
             job.ad_warnings = locked.ad_warnings
