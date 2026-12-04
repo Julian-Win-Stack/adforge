@@ -20,7 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -1137,15 +1137,15 @@ class _Made[Result]:
     reason: str = ""
 
 
-@cache
-def _schema_of(arguments: type[BaseModel]) -> dict[str, Any]:
+@lru_cache(maxsize=256)
+def _built_schema(arguments: type[BaseModel]) -> dict[str, Any]:
     return arguments.model_json_schema()
 
 
 def _arguments_schema(arguments: type[BaseModel]) -> dict[str, Any]:
     """A tool's arguments' JSON schema. Built once per tool: building it again on every turn
     of every agent took a tenth of a turn's time. Each caller gets its own copy."""
-    return copy.deepcopy(_schema_of(arguments))
+    return copy.deepcopy(_built_schema(arguments))
 
 
 @dataclass(frozen=True)
@@ -1637,7 +1637,7 @@ def _load(image: Image) -> LoadedImage:
 # How many bytes of shrunk pictures each process keeps, newest used first. An agent is shown
 # the same pictures on every turn of its conversation, and shrinking them again each time took
 # most of a turn's time.
-SHRUNK_PICTURES_KEPT_BYTES = 64 * 1024 * 1024
+SHRUNK_PICTURES_KEPT_BYTES = 16 * 1024 * 1024
 # Each picture's media type and shrunk bytes, by the hash of its stored bytes.
 _shrunk_lately: OrderedDict[bytes, tuple[str, bytes]] = OrderedDict()
 _shrunk_lock = threading.Lock()

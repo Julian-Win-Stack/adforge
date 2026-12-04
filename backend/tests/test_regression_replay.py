@@ -126,7 +126,7 @@ def check_scene_one_clip(fake_model: FakeModel, finding: str | None) -> None:
     fake_model.answer_unscripted("check_clip_product", judge)
 
 
-def test_from_clips_films_the_kept_redraw_and_only_redraws_after_a_new_failed_check(
+def test_from_clips_refuses_redrawing_a_kept_picture_and_redraws_after_a_new_failed_check(
     saved_scenario: tuple[Store, Scenario],  # noqa: F811
     fake_model: FakeModel,
     monkeypatch: pytest.MonkeyPatch,

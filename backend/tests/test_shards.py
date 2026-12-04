@@ -2,7 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from .shards import file_weights, files_of_shard, parse_shard, seconds_from_reports
+from .shards import (
+    file_weights,
+    files_of_shard,
+    measured_seconds,
+    parse_shard,
+    seconds_from_reports,
+    write_seconds,
+)
 
 WEIGHTS = {"a.py": 900.0, "b.py": 500.0, "c.py": 400.0, "d.py": 300.0, "e.py": 3.0, "f.py": 1.0}
 
@@ -40,6 +47,17 @@ def test_a_whole_runs_reports_give_each_files_seconds_and_tests(tmp_path: Path) 
         "tests/test_one_agent_filmed_scene_floor.py": (3.0, 1),
         "tests/test_shards.py": (3.5, 2),
     }
+
+
+def test_kept_seconds_are_read_back_as_written_and_none_kept_reads_as_none(
+    tmp_path: Path,
+) -> None:
+    kept = tmp_path / "test_seconds.json"
+    assert measured_seconds(kept) == {}
+
+    write_seconds({"tests/test_a.py": (12.5, 3)}, kept)
+
+    assert measured_seconds(kept) == {"tests/test_a.py": (12.5, 3)}
 
 
 def test_a_shard_is_counted_from_one() -> None:

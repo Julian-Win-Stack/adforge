@@ -2,7 +2,7 @@
 turn, and shrinking them again took most of each turn's time."""
 
 import io
-import os
+from collections import OrderedDict
 
 import PIL.Image
 import pytest
@@ -11,12 +11,16 @@ from gateway import gateway
 from gateway.types import Image
 
 
-def _photo() -> bytes:
-    """A picture of a colour of its own, so no other test can have shrunk it already."""
-    red, green, blue = os.urandom(3)
+def _photo(colour: tuple[int, int, int]) -> bytes:
     file = io.BytesIO()
-    PIL.Image.new("RGB", (64, 48), (red, green, blue)).save(file, format="PNG")
+    PIL.Image.new("RGB", (64, 48), colour).save(file, format="PNG")
     return file.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def _nothing_shrunk_yet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each test starts with no picture kept, whatever earlier tests in this process shrank."""
+    monkeypatch.setattr(gateway, "_shrunk_lately", OrderedDict())
 
 
 @pytest.fixture
@@ -36,7 +40,7 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 def test_a_picture_shown_again_is_not_shrunk_again_and_keeps_its_new_name(
     opened: list[int],
 ) -> None:
-    photo = _photo()
+    photo = _photo((10, 200, 30))
 
     first = gateway.shrunk_image(Image(label="Photo 1", key="photos/a.png"), photo)
     again = gateway.shrunk_image(Image(label="Scene 2 picture", key="scenes/b.png"), photo)
@@ -50,7 +54,7 @@ def test_the_pictures_kept_never_pass_their_budget_and_a_dropped_one_is_shrunk_a
     opened: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     red, green = Image(label="Red", key="red.png"), Image(label="Green", key="green.png")
-    photos = {red: _photo(), green: _photo()}
+    photos = {red: _photo((200, 0, 0)), green: _photo((0, 200, 0))}
     # Room for either shrunk picture alone, never both: keeping the green one drops the red.
     both = sum(len(gateway._shrink(image, photo)[1]) for image, photo in photos.items())
     monkeypatch.setattr(gateway, "SHRUNK_PICTURES_KEPT_BYTES", both - 1)

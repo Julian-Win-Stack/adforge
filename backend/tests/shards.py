@@ -99,9 +99,15 @@ def _file_of(classname: str) -> str:
 _BACKEND = Path(__file__).parent.parent
 
 
+def write_seconds(found: Mapping[str, tuple[float, int]], path: Path = SECONDS_FILE) -> None:
+    """Keep each file's seconds and test count where `measured_seconds` reads them."""
+    rows = (f"{json.dumps(file)}: [{seconds}, {tests}]" for file, (seconds, tests) in found.items())
+    path.write_text("{\n" + ",\n".join(rows) + "\n}\n")
+
+
 if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        raise SystemExit("Give the JUnit reports of a whole run: python -m tests.shards a.xml ...")
     found = seconds_from_reports(Path(report) for report in sys.argv[1:])
-    SECONDS_FILE.write_text(
-        json.dumps({file: list(value) for file, value in found.items()}, indent=0) + "\n"
-    )
+    write_seconds(found)
     print(f"Wrote {len(found)} files' seconds to {SECONDS_FILE}")

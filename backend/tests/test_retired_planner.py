@@ -1,3 +1,5 @@
+import importlib.util
+
 import pytest
 
 from agents.loop import settle
@@ -13,6 +15,13 @@ RETIRED = {"plan_ad", "choose_ad_style", "plan_product_shots", "make_up_a_person
 def test_producer_has_no_old_planner_tools_or_model() -> None:
     assert RETIRED.isdisjoint(tool.name for tool in PRODUCER.tools)
     assert "plan_ad" not in MODEL_FOR_PURPOSE
+
+
+@pytest.mark.parametrize(
+    "module", ["agents.routing", "agents.run_plan", "agents.decider", "jobs.fix_plans"]
+)
+def test_the_old_paths_code_is_gone_not_skipped(module: str) -> None:
+    assert importlib.util.find_spec(module) is None
 
 
 @pytest.mark.django_db
