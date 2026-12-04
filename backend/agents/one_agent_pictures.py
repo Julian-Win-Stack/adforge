@@ -11,7 +11,7 @@ from gateway.models import ModelCall
 from jobs import library, library_items, real_photo, scene_references, step_lines
 from jobs.models import ProducedItem, Scene, SceneStep
 
-from . import one_agent_scenes, reusable_media, step_signals
+from . import one_agent_note, one_agent_scenes, reusable_media, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .producer_common import AdTool
@@ -66,6 +66,16 @@ class UseShopPhoto(AdTool, PhotoFit):
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
                 original = self.photo(scene)
+                if (
+                    one_agent_note.shows_product_only(scene)
+                    and (scene.distance or scene.product_setting or scene.owner_shot_permissions)
+                    and original.alone == "yes"
+                    and original.number != scene.start_photo
+                ):
+                    raise Refused(
+                        "Choose a shop photo in a place, or use edit_scene to save the reason "
+                        "this shot needs that plain photo before fitting it."
+                    )
                 one_agent_scenes.require_idle_scene(scene)
                 run, filing = one_agent_scenes.run_for_making(call, scene)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:

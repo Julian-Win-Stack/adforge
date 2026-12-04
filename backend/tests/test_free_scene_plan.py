@@ -14,7 +14,7 @@ from jobs.pace import h3_planned_clip_seconds
 from .conftest import READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
 from .test_picker_labels import labelled_page  # noqa: F401
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
-from .test_write_plan import plan, write_through_chat
+from .test_write_plan import PRODUCT_SHOT, plan, write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -23,12 +23,20 @@ pytestmark = [
 
 
 def free_scene(**changes: Any) -> dict[str, Any]:
+    product = (
+        PRODUCT_SHOT
+        if not any(
+            changes.get(key) for key in ("text_only", "people", "saved_person_in_shot", "same_as")
+        )
+        else {}
+    )
     return {
         "purpose": "Show how the product fits in a daily routine.",
         "shows": "The product is used by a window in morning light.",
         "seconds": 5,
         "saved_person_in_shot": False,
         "text_only": False,
+        **product,
         **changes,
     }
 

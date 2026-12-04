@@ -1,7 +1,7 @@
 """Check whether the Producer's plan can be made and report all problems together."""
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,7 +20,14 @@ from .pace import (
     h3_planned_clip_seconds,
     target_length_finding,
 )
-from .plan_form import CastMember, PlanForm, ScenePlan
+from .plan_form import (
+    CastMember,
+    PlanForm,
+    ScenePlan,
+    SceneWithPurpose,
+    ShotDistance,
+    ShotPermission,
+)
 from .scene_paths import ScenePath, free_scene_path
 
 
@@ -61,6 +68,8 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
     fields = scene.model_dump()
     if fields.get("purpose") is None:
         fields.pop("purpose", None)
+    if "distance" in fields:
+        fields["distance"] = fields["distance"] or ""
     return {
         **fields,
         "line": scene.line or "",
@@ -87,6 +96,56 @@ def new_scene(
         fact_checked=text_only,
         **scene_fields(scene, path),
     )
+
+
+def product_shot_problems(
+    scenes: Sequence[ScenePlan],
+    library: Sequence[LibraryEntry],
+    *,
+    checking: Collection[int],
+    reused: Collection[int] = (),
+) -> list[str]:
+    """Check new product shots and repeated views involving a changed scene."""
+    photos = {photo.number: photo for photo in library}
+    views: dict[tuple[int, ShotDistance], int] = {}
+    problems = []
+    for number, scene in enumerate(scenes, 1):
+        if (
+            not isinstance(scene, SceneWithPurpose)
+            or scene.on_screen != "product"
+            or scene.saved_person_in_shot
+            or number in reused
+        ):
+            continue
+        permission = ShotPermission(scene.owner_shot_permissions)
+        if number in checking and not permission & ShotPermission.SETTING:
+            if scene.distance is None:
+                problems.append(f"Scene {number}: Choose a distance: wide, close or detail.")
+            photo = photos.get(scene.start_photo) if scene.start_photo is not None else None
+            if photo is not None and photo.alone == "yes" and not scene.plain_photo_reason:
+                problems.append(
+                    f"Scene {number} starts from a plain shop photo. Choose another shop photo "
+                    "showing the product in a place, draw the shot and fill product_setting, "
+                    "or keep the plain photo and fill plain_photo_reason with what this shot needs."
+                )
+            if not scene.product_setting:
+                problems.append(
+                    f"Scene {number}: Fill product_setting with the place, surface, light "
+                    "and depth."
+                )
+        if (
+            scene.start_photo is not None
+            and scene.distance is not None
+            and not permission & ShotPermission.REPEAT_VIEW
+        ):
+            view = (scene.start_photo, scene.distance)
+            earlier = views.setdefault(view, number)
+            if earlier != number and (earlier in checking or number in checking):
+                problems.append(
+                    f"Scenes {earlier} and {number} start from the same shop photo at the same "
+                    "distance. Choose another photo or distance for one of them."
+                )
+    return problems
 
 
 def check_plan(

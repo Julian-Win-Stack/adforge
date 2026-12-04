@@ -1206,6 +1206,8 @@ def _conversation(
     its pasted page as the page, and a system note tells the agent so.
 
     A system note comes where the agent was first given it, as a step does."""
+    from . import producer_tips
+
     said = list(
         session.messages.select_related("answers_plan_card", "marked_video").prefetch_related(
             "attachments", "passages__source"
@@ -1253,6 +1255,15 @@ def _conversation(
         message.role == Message.Role.USER and message.step_ad is not None for message in said
     )
     numbered_ads = has_ad_context and session.jobs.count() > 1
+    keep_scene_advice = False
+    compact_product_page = False
+    if any(
+        isinstance(each, ToolCall) and each.fold_line and producer_tips.has_early_scene_advice(each)
+        for each in in_order
+    ):
+        work = producer_tips.fold_protection(session)
+        keep_scene_advice = work.planning or work.making_scenes
+        compact_product_page = work.product_shots
     conversation: list[Happened] = []
     for each in in_order:
         if (
@@ -1269,8 +1280,21 @@ def _conversation(
         conversation.append(
             _as_given(
                 each,
-                still_shown=isinstance(each, ToolCall) and each.pk in still_shown,
+                still_shown=isinstance(each, ToolCall)
+                and each.pk in still_shown
+                and not (
+                    compact_product_page
+                    and each.fold_line
+                    and each.tool in producer_tips.PAGE_TOOLS
+                    and producer_tips.has_early_scene_advice(each)
+                ),
                 numbered_ads=numbered_ads,
+                folded_advice=producer_tips.early_scene_advice(each)
+                if keep_scene_advice
+                and isinstance(each, ToolCall)
+                and each.fold_line
+                and producer_tips.has_early_scene_advice(each)
+                else "",
             )
         )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
@@ -1392,6 +1416,7 @@ def _as_given(
     *,
     still_shown: bool = False,
     numbered_ads: bool = False,
+    folded_advice: str = "",
 ) -> Happened:
     if isinstance(happened, SceneStep):
         prefix = (
@@ -1424,6 +1449,8 @@ def _as_given(
     if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
         # As one line: its tool, scene, outcome and the call's why, as it was made.
         result = fold.as_folded(happened)
+        if folded_advice:
+            result += "\n\n" + folded_advice
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,

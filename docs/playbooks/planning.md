@@ -6,7 +6,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Build the shots from the idea and what sells the product.
 - Use claims and prices from the page or the owner.
-- Use a shop photo when it already gives you the shot.
+- Set a product shot where the product is used. Start from a shop photo that shows that place or preserves a detail that matters.
 - Have something visibly move in the first second.
 - Confirm the plan with the owner before paid work.
 
@@ -37,7 +37,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 - Choose one look before making pictures so the ad shares one light, colour and camera feel. Pick a look that suits any shop photos the ad uses.
 - Imagine the shots from the idea and what sells the product. Write who or what is in each shot, what visibly happens and where. Then check the library for that exact shot.
-- Start from a shop photo when the product is clear, the setting fits and the photo already contains everything the shot needs, or when the real pixels matter, such as a hallmark, signature or texture. Draw everything else with the shop's photos as product references.
+- Set a product shot in the place where the product is used and draw it with the shop's photos as product references. A shop photo can start the shot when it shows that place or the original pixels are the point, such as a hallmark, signature or texture.
 - Keep at least one shot where something visibly happens, such as a hand lifting the product or the product opening. A zoom on a photo cannot carry the whole ad. Normally use at most one zoom that lands on a fixed end picture.
 - A shot usually plays for two to five seconds, with two seconds as the minimum. Cut a shorter shot from a five-second source clip and choose which part plays. One longer shot can carry two beats. Follow the owner's requested number of shots, photos or length.
 - For a long ad with several beats, plan three or four shots of three to five seconds. Let one shot carry several beats when it can.

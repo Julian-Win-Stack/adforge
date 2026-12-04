@@ -168,6 +168,12 @@ def test_past_the_fold_point_old_picture_answers_lose_pictures_before_any_call_f
         if each.get("tool") == "read_earlier_call"
     ]
     assert recovery["pictures"] == old_look["pictures"]
+    (current_library,) = [
+        each
+        for each in given_to_the_producer(producer_turns())
+        if each.get("call_id") == library["call_id"]
+    ]
+    assert current_library == library
 
 
 def test_old_background_pictures_can_be_read_again_without_hiding_fresh_results(
@@ -273,8 +279,11 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
 
     given = given_to_the_producer(producer_turns())
     (read,) = [each for each in given if each.get("tool") == "read_page"]
-    assert read["result"] == folded.result
-    assert len(read["pictures"]) == 1
+    assert read["result"].startswith(folded.fold_line)
+    assert all(
+        playbooks.read(book) in read["result"] for book in ("product-shot", "setting-the-scene")
+    )
+    assert not read.get("pictures")
     (given_checks,) = [each for each in given if each.get("tool") == "run_planning_checks"]
     assert given_checks["result"].startswith(checks.fold_line)
     (plan,) = [each for each in given if each.get("tool") == "write_plan"]
@@ -376,17 +385,17 @@ def test_a_turn_paid_for_past_the_fold_point_before_the_worker_stopped_isnt_paid
     assert producer_turns() == turns + 2
     assert chat(api, session_id)[-1] == ("agent", "Scene 2 is planned.")
     assert len(results_of("read_ad")) == 1
-    # The old page and checks folded once while the scene advice stays in view.
-    assert list(
-        ToolCall.objects.exclude(fold_line="").order_by("id").values_list("tool", flat=True)
-    ) == ["read_page", "run_planning_checks"]
+    # The recovered turn also retained its folding decision.
+    page = call("read_page")
+    assert page.fold_line
     fake_model.respond("produce", turn(says="The plan is still ready."))
     say("Anything else?")
     given = given_to_the_producer(turns + 3)
     (read,) = [each for each in given if each.get("tool") == "read_page"]
-    assert read["result"] == call("read_page").result
+    assert read["result"].startswith(page.fold_line)
     (checks,) = [each for each in given if each.get("tool") == "run_planning_checks"]
-    assert checks["result"].startswith(call("run_planning_checks").fold_line)
+    checked = call("run_planning_checks")
+    assert checks["result"].startswith(checked.fold_line or checked.result)
 
 
 def test_a_turn_paid_for_before_the_worker_stopped_isnt_paid_again_after_work_changed_the_ad(

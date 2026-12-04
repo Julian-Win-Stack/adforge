@@ -13,7 +13,15 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import cast as ad_cast
 from jobs import library_items, owner_parts, scene_pictures, scene_references, work
-from jobs.models import PLAN_CHOICES, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import (
+    PLAN_CHOICES,
+    PRODUCT_FRAME_CHOICES,
+    Job,
+    ProducedItem,
+    Scene,
+    SceneAgentRun,
+    SceneStep,
+)
 from jobs.picture_rules import OPEN_RULE, SIDE_RULE
 from jobs.plan_form import CastName
 from jobs.scene_paths import can_redraw_shop_model
@@ -128,7 +136,10 @@ def _runs(scene: Scene) -> QuerySet[SceneAgentRun]:
 
 
 def run_inputs(scene: Scene) -> dict[str, Any]:
-    return {**lifecycle._row(scene), **{field: getattr(scene, field) for field in PLAN_CHOICES}}
+    return {
+        **lifecycle._row(scene),
+        **{field: getattr(scene, field) for field in (*PLAN_CHOICES, *PRODUCT_FRAME_CHOICES)},
+    }
 
 
 def record_run_edit(
@@ -426,9 +437,14 @@ def draw(step: SceneStep) -> ProducedItem:
     tool.references(step.scene)
     prepare_owner_part(step.scene)
     picks, earlier = tool.references(step.scene)
+    description = tool.description
+    if step.scene.product_setting:
+        description += f"\nProduct setting: {step.scene.product_setting}"
+    if step.scene.distance:
+        description += f"\nShot distance: {step.scene.distance}."
     return draw_starting_picture(
         step.tool_call,
-        ProsePicture(description=tool.description),
+        ProsePicture(description=description),
         picks,
         step=step,
         earlier=earlier,
