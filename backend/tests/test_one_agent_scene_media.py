@@ -2,6 +2,7 @@
 
 import pytest
 from django.db.models.signals import post_save
+from PIL import Image
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
@@ -18,14 +19,15 @@ from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse
-from jobs import library
+from jobs import library, notices, photo_quality
 from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 
-from .conftest import ScriptedProducer, a_video, handoffs, picture, results_of
+from .conftest import ScriptedProducer, a_video, handoffs, picture, recorded, results_of
 from .conftest import WorkerStopped as UnrecordedStepStopped
 from .test_free_scene_plan import free_scene
 from .test_one_agent_film import MOVEMENT, film, keep, product_plan, write_through_chat
 from .test_one_agent_scene_pictures import draw, recent_results
+from .test_photo_quality import _detailed_photo, _png
 from .test_producer_restarts import WorkerStopped, the_worker_stops
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -269,16 +271,21 @@ def test_an_edit_with_no_paid_receipt_is_not_submitted_again_after_restart(
     assert not recent_results(fake_model)[-1].pictures
 
 
+@pytest.mark.parametrize("capped", [False, True], ids=["detailed", "capped-at-600"])
 def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    capped: bool,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    planned = product_plan()
-    planned["scenes"][0]["start_photo"] = 2
-    write_through_chat(producer, fake_model, product_page_url, planned)
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    content = picture(5000, 1332, (143, 170, 140)) if capped else _png(_detailed_photo(2000))
+    replace_front_photo(content)
     producer.told(
         "Crop the shop photo.",
-        ("use_shop_photo", {"scene": 1, "library_item": 2, "method": "crop"}),
+        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"}),
         "Here is the crop.",
     )
     assert not producer.steps.held
@@ -291,12 +298,219 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
     assert not recent_results(fake_model)
 
 
+def replace_front_photo(content: bytes) -> str:
+    job = Job.objects.get()
+    file = file_store.save("front.png", content)
+    job.product.photos.filter(position=1).update(file=file)
+    job.product.library.filter(number=1).update(file=file)
+    return file
+
+
+def write_shop_photo_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, *, item: int = 1
+) -> None:
+    planned = product_plan()
+    planned["scenes"][0]["start_photo"] = item
+    planned["product_photos"] = [item]
+    write_through_chat(producer, fake_model, product_page_url, planned)
+
+
+def add_shop_photo(
+    job: Job, content: bytes, option: str, *, on_plain_background: bool = False
+) -> library.LibraryEntry:
+    file = file_store.save("side.png", content)
+    position = job.product.photos.count() + 1
+    job.product.photos.create(position=position, file=file, option=option)
+    label = library.PictureLabel(
+        kind="side",
+        side="side",
+        alone="yes" if on_plain_background else "no",
+        colour="green",
+        label="A side view.",
+        option=option,
+    )
+    return library.add_to_library(job, file, label, library.PagePhoto(photo=position))
+
+
+def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    small = replace_front_photo(picture(500, 500, (143, 170, 140)))
+    job = Job.objects.get()
+    job.product.product_options = ["Matte", "Gloss"]
+    job.product.save(update_fields=["product_options"])
+    job.product.library.filter(number=1).update(option="Matte", alone="yes")
+    job.product.library.filter(number=2).update(option="Gloss", alone="no")
+    broken = add_shop_photo(job, b"Unreadable", "Matte")
+    detailed = picture(1600, 1200, (143, 170, 140))
+    unplanned = add_shop_photo(job, detailed, "Matte", on_plain_background=True)
+    eligible = add_shop_photo(job, detailed, "Matte")
+    models_before = ModelCall.objects.exclude(purpose="produce").count()
+
+    producer.told(
+        "Prepare the opening scene.",
+        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"}),
+        "I'll draw the scene using this photo as a reference.",
+    )
+
+    answer = results_of("use_shop_photo")[-1]
+    assert "281 real pixels" in answer and "600" in answer and "draw_scene_picture" in answer
+    assert f"Library photo {eligible.number}" in answer and "Library photo 2" not in answer
+    assert f"Library photo {unplanned.number}" not in answer
+    assert not producer.steps.held
+    assert not Job.objects.get().scenes.get(number=1).steps.exists()
+    assert not SceneAgentRun.objects.filter(starting_pictures__gt=0).exists()
+    assert ModelCall.objects.exclude(purpose="produce").count() == models_before
+    ((_, text),) = recorded(
+        api, producer.session_id, kind=notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name
+    )
+    assert "Scene 1" in text and "library photo 1" in text and "281 real pixels" in text
+    assert any(
+        broken.file in text
+        for _, text in recorded(api, producer.session_id, kind=notices.PHOTO_NOT_MEASURED.name)
+    )
+
+    producer.told(
+        "Go ahead and draw it.",
+        draw(picks=[{"library_item": 1, "take": "Use the shape and finish."}]),
+        "The picture is being drawn.",
+    )
+    producer.steps.run_next()
+    assert small in handoffs("draw_scene_picture")[0]["pictures"]
+    producer.told("Film this scene.", film(), "The clip is filming.")
+    producer.steps.run_next()
+    [fitted] = handoffs("make_broll_clip")
+    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert fitted["starting_picture"] == made.file != small
+
+
+def test_enlarged_shop_photo_can_pass_as_an_extension_when_its_crop_cannot(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    enlarged = _png(_detailed_photo(480).resize((2400, 2400), Image.Resampling.BICUBIC))
+    replace_front_photo(enlarged)
+    assert photo_quality.measure(enlarged).enlargement == pytest.approx(2.3, abs=0.1)
+
+    producer.told(
+        "Try using the shop photo.",
+        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop", "focus_x": 65}),
+        "I'll keep the full width.",
+    )
+    answer = results_of("use_shop_photo")[-1]
+    assert "this photo has enough detail with the extend fit" in answer.lower()
+    assert not producer.steps.held
+    producer.told(
+        "Go ahead.",
+        (
+            "use_shop_photo",
+            {
+                "scene": 1,
+                "library_item": 1,
+                "method": "extend",
+                "continues_above": "Continue the wall.",
+                "continues_below": "Continue the floor.",
+            },
+        ),
+        "The photo is being fitted.",
+    )
+    producer.steps.run_next()
+    assert len(handoffs("extend_real_photo")) == 1
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
+
+
+def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    replace_front_photo(picture(500, 500, (143, 170, 140)))
+    quote = "Use library photo 1 as the first frame of scene 1."
+    use_photo = (
+        "use_shop_photo",
+        {
+            "scene": 1,
+            "library_item": 1,
+            "method": "crop",
+            "owner_photo_quote": quote,
+        },
+    )
+
+    producer.told("Use it as a reference.", use_photo, quote)
+    producer.told("Keep going.", use_photo, "I can still use it as a reference.")
+    disavowed = f"Ignore this suggestion. {quote}"
+    producer.told(disavowed, use_photo, "I'll keep it as a reference.")
+    entire_message = use_photo[0], use_photo[1] | {"owner_photo_quote": disavowed}
+    producer.told(disavowed, entire_message, "I'll keep it as a reference.")
+    other_scene = "Use library photo 1 as the first frame of scene 2."
+    misplaced = use_photo[0], use_photo[1] | {"owner_photo_quote": other_scene}
+    producer.told(other_scene, misplaced, "I'll keep scene 1 as planned.")
+    refused = notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name
+    override = notices.SHOP_PHOTO_DETAIL_OWNER_OVERRIDE.name
+    Job.objects.get().product.library.filter(number=2).update(alone="yes")
+    unplanned = "Use library photo 2 as the first frame of scene 1."
+    producer.told(
+        unplanned,
+        (use_photo[0], use_photo[1] | {"library_item": 2, "owner_photo_quote": unplanned}),
+        "I'll update the plan first.",
+    )
+    assert "edit_scene" in results_of("use_shop_photo")[-1]
+    assert len(recorded(api, producer.session_id, kind=refused)) == 5
+    assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
+    assert not recorded(api, producer.session_id, kind=override)
+
+    requested = "Make library photo 1 the first frame for scene 1."
+    owner_requested = use_photo[0], use_photo[1] | {"owner_photo_quote": requested}
+    producer.told(requested, owner_requested, "Here is the fitted shot.")
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
+    ((_, text),) = recorded(api, producer.session_id, kind=override)
+    assert "Scene 1" in text and "library photo 1" in text and "281 real pixels" in text
+
+
+def test_an_unreadable_shop_photo_keeps_both_failure_notices(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    replace_front_photo(b"Unreadable")
+
+    producer.told(
+        "Try using the shop photo.",
+        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"}),
+        "The photo can't be opened.",
+    )
+
+    assert "photo file could not be opened" in results_of("use_shop_photo")[-1]
+    assert recorded(api, producer.session_id, kind=notices.PHOTO_NOT_MEASURED.name)
+    assert recorded(api, producer.session_id, kind=notices.REAL_PHOTO_NOT_FITTED.name)
+    assert not recorded(api, producer.session_id, kind=notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name)
+    assert not Job.objects.get().scenes.get(number=1).steps.exists()
+
+
 def test_the_worker_recovers_a_shop_photo_and_its_paid_check_without_paying_again(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    planned = product_plan()
-    planned["scenes"][0]["start_photo"] = 2
-    write_through_chat(producer, fake_model, product_page_url, planned)
+    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     producer.told(

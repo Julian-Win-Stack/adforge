@@ -21,12 +21,27 @@ from jobs import (
     step_lines,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
-from jobs.models import ProducedItem, SceneAgentRun, SceneStep
+from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
 from .picture_check import check
+
+
+class PhotoFitRefused(Refused):
+    def __init__(self, scene: Scene, reason: str) -> None:
+        super().__init__(reason)
+        self.scene = scene
+
+    def record(self) -> None:
+        notices.post_notice(
+            self.scene.job,
+            notices.REAL_PHOTO_NOT_FITTED,
+            f"Scene {self.scene.number}. {self}",
+            Message.Level.PROBLEM,
+            scene=self.scene.number,
+        )
 
 
 class PhotoFit(BaseModel):
@@ -93,14 +108,7 @@ class PhotoFit(BaseModel):
                 )
             except real_photo.PhotoNotFitted as error:
                 reason = f"Library item {number} can't start the scene because {error}."
-                notices.post_notice(
-                    scene.job,
-                    notices.REAL_PHOTO_NOT_FITTED,
-                    f"Scene {scene.number}. {reason}",
-                    Message.Level.PROBLEM,
-                    scene=scene.number,
-                )
-                raise Refused(reason) from error
+                raise PhotoFitRefused(scene, reason) from error
             except BlockedBySafetyFilter as error:
                 notices.post_refused_by_the_filter(
                     scene.job, f"library item {number}", "its background wasn't extended"

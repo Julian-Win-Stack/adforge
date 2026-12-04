@@ -16,9 +16,11 @@ from .conftest import (
     handoffs,
     loudness,
     paid_for,
+    picture,
     results_of,
 )
 from .test_one_agent_film import film, keep
+from .test_one_agent_scene_media import replace_front_photo
 from .test_one_agent_scene_pictures import draw
 from .test_scene_pictures import PICTURE_PASSES
 from .test_write_plan import MIXED_SCENES, free_scene_from, plan, write_through_chat
@@ -47,32 +49,37 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
     assert results_of("write_plan")[-1].startswith(
         "Saved 1 scene with a total scene length of 5 seconds."
     )
+    if source == "real_photo":
+        # Keep enough native pixels for both the starting fit and the close frame.
+        replace_front_photo(picture(2400, 2800, (143, 170, 140)))
 
     move = "push in" if source == "real_photo" else "pull back"
     description = (
         "The camera tracks along the rim. Sunlight travels across the glaze. "
         "A curtain moves behind the mug."
     )
-    picture = (
+    starting_picture = (
         ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"})
         if source == "real_photo"
         else draw()
     )
     fake_model.respond("fact_check", facts_ok(1))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fake_model.respond("transcribe_line", {"text": LINE})
     producer.told(
         "Film the mug with the voice over.",
         ("run_planning_checks", NO_CHOICES),
         ("create_music", {}),
-        picture,
+        starting_picture,
         "I chose the starting frame.",
     )
+    started = results_of(starting_picture[0])[-1]
+    assert started.startswith("Started"), started
     producer.steps_run()
     producer.told("Look at the closer frame.", ("show_close_frame", {"scene": 1, "closeness": 2}))
     preview = results_of("show_close_frame")[-1]
     assert preview.startswith("Close frame "), preview
     frame = int(preview.split()[2])
+    fake_model.respond("transcribe_line", {"text": LINE})
     producer.told(
         "Film it.",
         film(1, move=move, close_frame=frame, seconds=6, description=description),

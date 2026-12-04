@@ -4,7 +4,6 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from PIL import ImageFilter
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
@@ -37,7 +36,7 @@ pytestmark = [
 ]
 
 
-def test_a_small_soft_photo_is_described_and_still_used_in_a_scene(
+def test_a_small_photo_is_described_and_still_used_as_a_reference(
     httpserver: HTTPServer,
     fake_model: FakeModel,
     producer: ScriptedProducer,
@@ -61,13 +60,16 @@ def test_a_small_soft_photo_is_described_and_still_used_in_a_scene(
     fake_model.respond("check_page", READABLE)
     producer.told(link, ("read_page", {"link": link, "target_seconds": None}), "Page read.")
     (page,) = given_tool("read_page")
-    assert "160 x 200 px, soft" in page["result"]
-    front, side_item = library_of(Job.objects.get())
+    assert "160 x 200 px" in page["result"]
+    job = Job.objects.get()
+    front, side_item = library_of(job)
     assert tile_text(front).startswith("1.")
-    assert "160 x 200 px, soft" in tile_text(front)
-    assert " px, " in tile_text(side_item)
+    assert front.pixel_note == "160 x 200 px"
+    assert "160 x 200 px" in tile_text(front)
+    assert "1600 x 1200 px" in tile_text(side_item)
     assert len(page["pictures"]) == 1
 
+    job.product.library.filter(number=front.number).update(pixel_note="160 x 200 px, soft")
     plan = free_plan_from(plan_for_scenes(BROLL_PLAN))
     producer.told("Plan it.", ("write_plan", plan), "Planned.")
     fake_model.respond("fact_check", FACTS_OK)
@@ -90,10 +92,10 @@ def test_an_unmeasurable_owner_photo_keeps_its_ordinary_label_and_notifies_the_d
     sentry_events: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def kernel_failed(*args: object) -> None:
-        raise OSError("The greyscale sample could not be filtered")
+    def measurement_failed(content: bytes) -> None:
+        raise OSError("The photo could not be decoded for measurement")
 
-    monkeypatch.setattr(ImageFilter.Kernel, "filter", kernel_failed)
+    monkeypatch.setattr("jobs.photo_quality.measure", measurement_failed)
     producer.told(
         "Use this one too.",
         ("use_photos", {"photos": [{"photo": 1, "shows": "the product"}]}),
@@ -106,5 +108,5 @@ def test_an_unmeasurable_owner_photo_keeps_its_ordinary_label_and_notifies_the_d
     labelled = next(item for item in library_of(job) if item.file == owner.file)
     assert labelled.label
     assert labelled.display_label == labelled.label and owner.pixel_note == ""
-    assert any("kept without a pixel note" in text for _, text in recorded(api, session_id))
+    assert recorded(api, session_id, kind="photo_not_measured")
     assert ["notice", "photo_not_measured"] in [event["fingerprint"] for event in sentry_events]
