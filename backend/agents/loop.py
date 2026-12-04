@@ -13,7 +13,7 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache, partial
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -1416,7 +1416,9 @@ def _conversation(
             # A message sent now that cut a turn has its own line, which says it all.
             if each.send_now_cut is not None:
                 conversation.append(
-                    StepFinished(text=f"{SYSTEM_NOTE} {send_now.line(each.send_now_cut)}")
+                    StepFinished(
+                        text=f"{SYSTEM_NOTE} {send_now.line(cast(Any, each.send_now_cut))}"
+                    )
                 )
             elif each.arrived_mid_work:
                 conversation.append(StepFinished(text=f"{SYSTEM_NOTE} {MID_WORK}"))
@@ -1532,10 +1534,11 @@ def _held_by_the_pause(agent: Agent, call: ToolCall, tool: type[Tool] | None) ->
 
 
 def _not_run(session: Session, calls: Sequence[ToolCall]) -> None:
-    """Answer each call of a cut turn as not run, starting nothing, and add them to the
-    pause's note."""
+    """Answer each call of a cut turn as not run, starting nothing, and add them to what the
+    agent reads next of the cut: the pause's note, or the line of the message sent now."""
+    not_run = cut.not_run(session.pk)
     for call in calls:
-        _answer_unrun(call, cut.not_run(session.pk))
+        _answer_unrun(call, not_run)
     cut.note_not_run(session, [(call.tool, call.arguments) for call in calls])
 
 

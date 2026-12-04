@@ -22,7 +22,12 @@ from rest_framework.validators import ProhibitSurrogateCharactersValidator
 from adforge import file_store
 from agents import card_picks, dropped_ads, one_agent_scenes, page_panel, pause, plan_card, send_now
 from agents.models import REPLAN_GO, ToolCall
-from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
+from agents.tasks import (
+    another_session_is_busy,
+    hold_one_at_a_time_lock,
+    waits_for_a_new_message,
+    wake_producer,
+)
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, scene_pictures, stale, step_lines, work
 from jobs.job_locks import PRODUCT_CARD_LOCK, try_one_at_a_time
@@ -927,6 +932,12 @@ def session_message(request: Request, session_id: str, seq: int) -> Response:
         return Response(MessageSerializer(message).data)
 
 
+# Send now refused because the agent stopped on a safety block: only a new message starts it.
+SEND_A_NEW_MESSAGE = (
+    "The agent stopped and waits for a new message from you. Send a new message to carry on."
+)
+
+
 @api_view(["POST"])
 def send_message_now(request: Request, session_id: str, seq: int) -> Response:
     """Send now on a waiting message: the producer reads it at once (agents/send_now.py).
@@ -943,6 +954,8 @@ def send_message_now(request: Request, session_id: str, seq: int) -> Response:
             )
         if another_session_is_busy(locked):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
+        if waits_for_a_new_message(locked):
+            return Response({"detail": SEND_A_NEW_MESSAGE}, status=status.HTTP_409_CONFLICT)
         send_now.send_now(locked, message)
         pause.clear(locked, message)
         wake_producer(str(locked.pk))

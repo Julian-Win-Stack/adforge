@@ -6,7 +6,7 @@ usual, nothing is cancelled, and the chat is not paused. The Producer then start
 and reads every waiting message in the order typed, with one line from the app directly
 before the message sent now (`line`). With no turn in flight it is an ordinary send."""
 
-from typing import Any
+from typing import TypedDict
 
 from django.db.models import QuerySet
 from django.utils import timezone
@@ -18,8 +18,21 @@ from jobs.models import SceneStep
 from . import cut
 from .producer import PRODUCER, STEP_NAMES
 
-# How the app's line before a message sent now opens.
-SEND_NOW_OPENS = "The shop owner used Send now on the next message, which cut off your turn."
+# How the app's line before a message sent now opens. True whether the cut turn had asked
+# for anything or not: a turn cut while its model call was out never asked for anything.
+SEND_NOW_OPENS = (
+    "The shop owner used Send now on the next message, so you read it now, before anything "
+    "your last turn hadn't started."
+)
+SEND_NOW_ASKS = "Answer this message first, then carry on with what is still wanted."
+
+
+class SendNowCut(TypedDict):
+    """What the app's line before a message sent now names: the calls of the cut turn that
+    weren't run, and the steps still being made as it was sent."""
+
+    not_run: list[str]
+    making: list[str]
 
 
 def is_waiting(message: Message, locked: Session) -> bool:
@@ -43,8 +56,14 @@ def send_now(locked: Session, message: Message) -> None:
     message.sent_now_at = timezone.now()
     message.change = next_change(locked)
     fields = ["sent_now_at", "change"]
-    if turn_in_flight(locked):
-        message.send_now_cut = {"not_run": [], "making": _being_made(locked)}
+    # A message sent now that hasn't been gathered yet already cut the turn: this one is read
+    # in the same new turn, so it cuts nothing more.
+    already_cut = locked.messages.filter(
+        send_now_cut__isnull=False, producer_given_at__isnull=True
+    ).exists()
+    if turn_in_flight(locked) and not already_cut:
+        cut_turn: SendNowCut = {"not_run": [], "making": _being_made(locked)}
+        message.send_now_cut = cut_turn
         fields.append("send_now_cut")
         cut.raise_stamp(locked, by=Session.CutBy.SEND_NOW)
     message.save(update_fields=fields)
@@ -63,14 +82,15 @@ def turn_in_flight(locked: Session) -> bool:
     )
 
 
-def line(cut_turn: dict[str, Any]) -> str:
+def line(cut_turn: SendNowCut) -> str:
     """The app's line given directly before a message sent now that cut a turn."""
-    not_run = "; ".join(cut_turn.get("not_run") or []) or "nothing"
+    parts = [SEND_NOW_OPENS]
+    if not_run := cut_turn.get("not_run"):
+        parts.append(f"Not run from your last turn: {'; '.join(not_run)}.")
     making = "; ".join(cut_turn.get("making") or []) or "nothing"
-    return (
-        f"{SEND_NOW_OPENS} Not run from that turn: {not_run}. Still being made: {making}. "
-        "Answer this message first, then carry on with what is still wanted."
-    )
+    parts.append(f"Still being made: {making}.")
+    parts.append(SEND_NOW_ASKS)
+    return " ".join(parts)
 
 
 def _being_made(session: Session) -> list[str]:

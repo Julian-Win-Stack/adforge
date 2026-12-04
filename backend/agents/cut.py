@@ -177,12 +177,12 @@ def _note_not_run_for_send_now(session: Session, calls: Sequence[tuple[str, obje
         )
         if message is None:
             return
-        cut = dict(message.send_now_cut or {})
-        cut["not_run"] = [
-            *cut.get("not_run", []),
+        cut_turn = dict(message.send_now_cut or {})
+        cut_turn["not_run"] = [
+            *cut_turn.get("not_run", []),
             *(_named(tool, arguments) for tool, arguments in calls),
         ]
-        message.send_now_cut = cut
+        message.send_now_cut = cut_turn
         message.save(update_fields=["send_now_cut"])
 
 

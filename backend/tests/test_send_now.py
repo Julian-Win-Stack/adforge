@@ -10,18 +10,25 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from rest_framework.test import APIClient
 
+from agents import cut, one_agent_scenes, producer_scenes
 from agents.loop import MID_WORK, SYSTEM_NOTE
 from agents.models import SystemNote, ToolCall
 from agents.producer import PRODUCER
-from agents.send_now import SEND_NOW_OPENS
+from agents.send_now import SEND_NOW_ASKS, SEND_NOW_OPENS
+from chat import messages
+from chat.api import SEND_A_NEW_MESSAGE
 from chat.models import Message, Session
+from chat.waiting_messages import ALREADY_READ as READ
 from gateway.fake import FakeModel, meanwhile, turn
+from jobs import notices
 from jobs.models import SceneStep
 
 from .conftest import (
+    MUG_FRONT,
     HeldSteps,
     chat,
     given_to_the_producer,
@@ -34,8 +41,6 @@ from .test_producer_messages import what_the_user_said
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
-
-READ = "The agent has already read this message. Send a new message."
 
 
 def write(api: APIClient, session_id: str, text: str) -> int:
@@ -107,7 +112,7 @@ def test_send_now_during_the_model_call_throws_the_turn_away_and_reads_the_messa
     assert what_the_user_said(given)[-2:] == ["Make scene 1's picture", "Make it warmer first."]
     line = the_send_now_line(given, "Make it warmer first.")
     assert line.startswith(f"{SYSTEM_NOTE} {SEND_NOW_OPENS}")
-    assert "Answer this message first" in line
+    assert line.endswith(SEND_NOW_ASKS)
     # Its line says it all: no second line that it came mid-work.
     assert f"{SYSTEM_NOTE} {MID_WORK}" not in lines_before(given, "Make it warmer first.")
     # Nothing paused: no pause, no paused line, no pause note.
@@ -212,14 +217,13 @@ def test_send_now_while_a_turns_calls_run_lets_the_running_one_finish_and_answer
     assert not results_of("read_ad")[0].startswith(("Refused", "Not run"))
     [not_drawn] = results_of("draw_scene_picture")
     [no_music] = results_of("create_music")
-    assert not_drawn.startswith("Not run.") and "Send now" in not_drawn
-    assert no_music == not_drawn
-    assert "Pause" not in not_drawn
+    assert not_drawn == no_music == cut.SEND_NOW_NOT_RUN
     assert not SceneStep.objects.exists()
     # The next turn reads the message, told which calls weren't run.
     assert chat(api, session_id)[-1] == ("agent", "A calmer song, then.")
     line = the_send_now_line(given_to_the_producer(producer_turns()), "Use a calmer song.")
-    assert "Not run from that turn: draw_scene_picture for scene 1; create_music." in line
+    assert "draw_scene_picture for scene 1; create_music" in line
+    assert "read_ad" not in line
 
 
 def test_steps_being_made_keep_running_and_report_as_usual_after_send_now(
@@ -252,7 +256,7 @@ def test_steps_being_made_keep_running_and_report_as_usual_after_send_now(
     # Scene 1's step still runs and was named to the Producer as still being made.
     assert step_of(1).status == "running"
     line = the_send_now_line(given_to_the_producer(producer_turns()), "Also make the music.")
-    assert "Still being made: scene 1's starting picture" in line
+    assert "scene 1's starting picture" in line
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
 
     # It finishes, posts and wakes the Producer as usual.
@@ -410,3 +414,88 @@ def test_send_now_on_a_message_already_read_is_refused(
 
     assert pressed.status_code == 409
     assert pressed.json()["detail"] == READ
+
+
+def test_a_scene_tool_of_a_turn_cut_by_send_now_starts_no_step(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The tool was let run, and the owner uses Send now while it starts its step."""
+    starting = producer_scenes._start_step
+
+    def sent_now_meanwhile(*args: Any, **kwargs: Any) -> SceneStep:
+        send_now(api, session_id, write(api, session_id, "Wait, not that one."))
+        return starting(*args, **kwargs)
+
+    monkeypatch.setattr(producer_scenes, "_start_step", sent_now_meanwhile)
+    monkeypatch.setattr(one_agent_scenes, "_start_step", sent_now_meanwhile)
+    fake_model.respond(
+        "produce", turn(calls=[scene_call(1, "Scene 1 opens the ad.")]), turn(says="Waiting.")
+    )
+
+    say("Make scene 1")
+
+    assert results_of("draw_scene_picture") == [f"Refused: {cut.SEND_NOW_NOT_RUN}"]
+    assert not SceneStep.objects.exists()
+    assert chat(api, session_id)[-1] == ("agent", "Waiting.")
+
+
+def test_a_pasted_page_sent_with_send_now_is_a_plain_paste(
+    api: APIClient, fake_model: FakeModel, checked: None, session_id: str
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    asked = messages.add(session, role=Message.Role.NOTICE, text="Paste the page, please.")
+    Message.objects.filter(pk=asked.pk).update(wants_pasted_page=True)
+    stamp = session.cut_stamp
+    sent = api.post(
+        f"/api/sessions/{session_id}/messages/",
+        {
+            "text": "A product page. " * 20,
+            "pasted_page": True,
+            "send_now": True,
+            "photos": [SimpleUploadedFile("front.png", MUG_FRONT, content_type="image/png")],
+        },
+        format="multipart",
+    )
+
+    assert sent.status_code == 201, sent.json()
+    assert sent.json()["message"]["sending_now"] is False
+    assert Session.objects.get(pk=session_id).cut_stamp == stamp
+
+
+def test_send_now_after_a_safety_block_asks_for_a_new_message(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    waiting: list[int] = []
+
+    def written_then_paused() -> None:
+        waiting.append(write(api, session_id, "Make it warmer."))
+        pause(api, session_id)
+
+    fake_model.respond("produce", meanwhile(written_then_paused, turn(says="On it.")))
+    say("Make my ad")
+    session = Session.objects.get(pk=session_id)
+    notices.record(
+        session,
+        notices.AD_BLOCKED_BY_FILTER,
+        "The safety filter blocked it.",
+        Message.Level.PROBLEM,
+    )
+
+    pressed = api.post(
+        f"/api/sessions/{session_id}/messages/{waiting[0]}/send-now/", {}, format="json"
+    )
+
+    assert pressed.status_code == 409
+    assert pressed.json()["detail"] == SEND_A_NEW_MESSAGE
+    # Still waiting, and still the owner's to change.
+    assert Message.objects.get(seq=waiting[0], session=session).sent_now_at is None
