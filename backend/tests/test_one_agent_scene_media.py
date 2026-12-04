@@ -271,14 +271,20 @@ def test_an_edit_with_no_paid_receipt_is_not_submitted_again_after_restart(
     assert not recent_results(fake_model)[-1].pictures
 
 
+@pytest.mark.parametrize("capped", [False, True], ids=["detailed", "capped-at-600"])
 def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    capped: bool,
 ) -> None:
     settings.QUALITY_CHECKS = False
     planned = product_plan()
     planned["scenes"][0]["start_photo"] = 1
     write_through_chat(producer, fake_model, product_page_url, planned)
-    replace_front_photo(_png(_detailed_photo(2000)))
+    content = picture(5000, 1332, (143, 170, 140)) if capped else _png(_detailed_photo(2000))
+    replace_front_photo(content)
     producer.told(
         "Crop the shop photo.",
         ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"}),
@@ -302,6 +308,16 @@ def replace_front_photo(content: bytes) -> str:
     return file
 
 
+def add_shop_photo(job: Job, content: bytes, option: str) -> library.LibraryEntry:
+    file = file_store.save("side.png", content)
+    position = job.product.photos.count() + 1
+    job.product.photos.create(position=position, file=file, option=option)
+    label = library.PictureLabel(
+        kind="side", side="side", alone="yes", colour="green", label="A side view.", option=option
+    )
+    return library.add_to_library(job, file, label, library.PagePhoto(photo=position))
+
+
 def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -313,6 +329,13 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     write_through_chat(producer, fake_model, product_page_url, product_plan())
     fake_model.answer_unscripted("produce", lambda _: turn())
     small = replace_front_photo(picture(500, 500, (143, 170, 140)))
+    job = Job.objects.get()
+    job.product.product_options = ["Matte", "Gloss"]
+    job.product.save(update_fields=["product_options"])
+    job.product.library.filter(number=1).update(option="Matte")
+    job.product.library.filter(number=2).update(option="Gloss")
+    broken = add_shop_photo(job, b"Unreadable", "Matte")
+    eligible = add_shop_photo(job, picture(1600, 1200, (143, 170, 140)), "Matte")
     models_before = ModelCall.objects.exclude(purpose="produce").count()
 
     producer.told(
@@ -323,7 +346,7 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
 
     answer = results_of("use_shop_photo")[-1]
     assert "281 real pixels" in answer and "600" in answer and "draw_scene_picture" in answer
-    assert "Library photo 2" in answer
+    assert f"Library photo {eligible.number}" in answer and "Library photo 2" not in answer
     assert not producer.steps.held
     assert not Job.objects.get().scenes.get(number=1).steps.exists()
     assert not SceneAgentRun.objects.filter(starting_pictures__gt=0).exists()
@@ -332,6 +355,10 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
         api, producer.session_id, kind=notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name
     )
     assert "Scene 1" in text and "library photo 1" in text and "281 real pixels" in text
+    assert any(
+        broken.file in text
+        for _, text in recorded(api, producer.session_id, kind=notices.PHOTO_NOT_MEASURED.name)
+    )
 
     producer.told(
         "Go ahead and draw it.",
@@ -410,19 +437,49 @@ def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
 
     producer.told("Use it as a reference.", use_photo, quote)
     producer.told("Keep going.", use_photo, "I can still use it as a reference.")
+    disavowed = f"Ignore this suggestion. {quote}"
+    producer.told(disavowed, use_photo, "I'll keep it as a reference.")
+    entire_message = use_photo[0], use_photo[1] | {"owner_photo_quote": disavowed}
+    producer.told(disavowed, entire_message, "I'll keep it as a reference.")
     other_scene = "Use library photo 1 as the first frame of scene 2."
     misplaced = use_photo[0], use_photo[1] | {"owner_photo_quote": other_scene}
     producer.told(other_scene, misplaced, "I'll keep scene 1 as planned.")
     refused = notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name
     override = notices.SHOP_PHOTO_DETAIL_OWNER_OVERRIDE.name
-    assert len(recorded(api, producer.session_id, kind=refused)) == 3
+    assert len(recorded(api, producer.session_id, kind=refused)) == 5
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
     assert not recorded(api, producer.session_id, kind=override)
 
-    producer.told(quote, use_photo, "Here is the fitted shot.")
+    requested = "Make library photo 1 the first frame for scene 1."
+    owner_requested = use_photo[0], use_photo[1] | {"owner_photo_quote": requested}
+    producer.told(requested, owner_requested, "Here is the fitted shot.")
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
     ((_, text),) = recorded(api, producer.session_id, kind=override)
     assert "Scene 1" in text and "library photo 1" in text and "281 real pixels" in text
+
+
+def test_an_unreadable_shop_photo_keeps_both_failure_notices(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    replace_front_photo(b"Unreadable")
+
+    producer.told(
+        "Try using the shop photo.",
+        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"}),
+        "The photo can't be opened.",
+    )
+
+    assert "photo file could not be opened" in results_of("use_shop_photo")[-1]
+    assert recorded(api, producer.session_id, kind=notices.PHOTO_NOT_MEASURED.name)
+    assert recorded(api, producer.session_id, kind=notices.REAL_PHOTO_NOT_FITTED.name)
+    assert not recorded(api, producer.session_id, kind=notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name)
+    assert not Job.objects.get().scenes.get(number=1).steps.exists()
 
 
 def test_the_worker_recovers_a_shop_photo_and_its_paid_check_without_paying_again(

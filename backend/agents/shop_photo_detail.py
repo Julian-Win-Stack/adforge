@@ -6,31 +6,47 @@ from jobs import library_items, photo_quality, real_photo, scene_references
 from jobs.library import LibraryEntry
 from jobs.models import Scene
 
-from . import asked_changes, owner_quotes
+from . import asked_changes, one_agent_note
 from .models import ToolCall
 
 MIN_REAL_PIXELS = 600
 
 _PHOTO_NUMBER = r"(?:library (?:item |photo )?|photo(?: number)? )#?\s*(\d+)\b"
+_AD_NUMBER = r"ad (?:number )?#?\s*(\d+)\b"
+_SCENE_NUMBER = r"(?:scene|shot) (?:number )?#?\s*(\d+)\b"
 _PHOTO = re.compile(rf"\b{_PHOTO_NUMBER}")
-_AD = re.compile(r"\bad (?:number )?#?\s*(\d+)\b")
-_SCENE = re.compile(r"\b(?:scene|shot) (?:number )?#?\s*(\d+)\b")
+_AD = re.compile(rf"\b{_AD_NUMBER}")
+_SCENE = re.compile(rf"\b{_SCENE_NUMBER}")
+_PICTURE = rf"(?:the )?(?:shop )?{_PHOTO_NUMBER}"
+_FRAME = r"(?:(?:first|starting|opening) frame|(?:starting|opening) (?:picture|photo)|shot)"
+_SCOPE = rf"(?:(?:,)? (?:for |of |in |on )?(?:the )?(?:{_AD_NUMBER}|{_SCENE_NUMBER}))*"
 _USE_AS_SHOT = re.compile(
-    r"^(?:(?:please|(?:can|could|would) you|i (?:want you to|want to|'d like you to)) +)*"
-    rf"(?:use (?:the )?(?:shop )?{_PHOTO_NUMBER}.+\b(?:as|for)\b.+"
-    r"\b(?:first frame|start(?:ing)? (?:picture|photo|frame)|shot)\b"
-    rf"|start\b.+\bwith (?:the )?(?:shop )?{_PHOTO_NUMBER})"
+    r"(?:(?:please|(?:can|could|would) you|i (?:want you to|want to|would like you to)"
+    r"|i'd like you to) )*"
+    rf"(?:use {_PICTURE} (?:as |for )(?:the |this )?{_FRAME}"
+    rf"|make {_PICTURE} (?:the )?{_FRAME}"
+    rf"|start (?:the scene|the shot|{_SCENE_NUMBER}){_SCOPE} with {_PICTURE}){_SCOPE}"
+    r"(?:, please)?[.!?]?"
 )
-_OTHER_INTENT = re.compile(
-    r"\b(?:not|never|avoid|unless|no|don't|reference|inspiration|hint|instead of|rather than)\b"
-)
+
+
+def allowed_by_plan(scene: Scene, item: LibraryEntry) -> bool:
+    """A new product shot can use a plain shop photo it already planned to start from."""
+    return not (
+        item.alone == "yes"
+        and item.number != scene.start_photo
+        and (scene.distance or scene.product_setting or scene.owner_shot_permissions)
+        and one_agent_note.shows_product_only(scene)
+    )
 
 
 def real_pixels(
     measurement: photo_quality.PhotoMeasure, method: real_photo.FitChoice, x: int, y: int
 ) -> float:
-    width = real_photo.source_width((measurement.width, measurement.height), method, x, y)
-    return width * measurement.measured_width / measurement.width / measurement.enlargement
+    width = real_photo.source_width(
+        (measurement.measured_width, measurement.measured_height), method, x, y
+    )
+    return width / measurement.enlargement
 
 
 def alternative(
@@ -47,7 +63,12 @@ def alternative(
 
     excluded = scene_references.excluded(scene) | {selected.number}
     for item in library_items.originals(scene.job):
-        if item.number in excluded or not library_items.is_original_shop_photo(item):
+        if (
+            item.number in excluded
+            or not library_items.is_original_shop_photo(item)
+            or (selected.option and item.option not in ("", selected.option))
+            or not allowed_by_plan(scene, item)
+        ):
             continue
         candidate = photo_quality.measure_file(scene.job, item.file)
         if candidate is None:
@@ -63,11 +84,11 @@ def owner_asked_for_shot(
 ) -> bool:
     if not quote or (message := asked_changes.owner_message_for(call)) is None:
         return False
-    if not owner_quotes.message_has_owner_sentence(message, quote):
+    if quote.strip() != message.text.strip():
         return False
 
     words = " ".join(quote.casefold().replace("’", "'").split())
-    if _OTHER_INTENT.search(words) or not _USE_AS_SHOT.search(words):
+    if not _USE_AS_SHOT.fullmatch(words):
         return False
     if _PHOTO.findall(words) != [str(library_item)]:
         return False

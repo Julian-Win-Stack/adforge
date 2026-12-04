@@ -100,9 +100,10 @@ def _enlargement(grey: Image.Image) -> float:
 def _gradient(image: NDArray[np.uint8]) -> NDArray[np.float32]:
     pixels = image.astype(np.float32)
     height, width = pixels.shape
-    dx = np.gradient(pixels, axis=1) if width > 1 else np.zeros_like(pixels)
+    dx: NDArray[np.float32] = np.gradient(pixels, axis=1) if width > 1 else np.zeros_like(pixels)
     dy = np.gradient(pixels, axis=0) if height > 1 else np.zeros_like(pixels)
-    return np.hypot(dx, dy, out=dx)
+    np.hypot(dx, dy, out=dx)
+    return dx
 
 
 def _edge_strength(pixels: NDArray[np.uint8], y: NDArray[np.intp], x: NDArray[np.intp]) -> float:
