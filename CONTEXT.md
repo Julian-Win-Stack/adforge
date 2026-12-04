@@ -76,14 +76,18 @@ _Avoid_: Cancel, abort
 
 **Waiting message**:
 A shop owner's message whose number is past the session's Producer read mark. The chat shows “waiting” until the Producer has gathered it for its next model call. A pasted page waits until the page panel records its check result.
-The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply or a message with marked fixes can only be removed.
+The owner can edit its text or remove it and its files until the Producer or another reader has taken it, or until they use **Send now** on it. A passage reply or a message with marked fixes can only be removed. Send now shows on it while it waits; once used, the mark says it is sending now until the Producer gathers it.
 
 **Pause**:
 The shop owner's button that stops the Producer at once and starts nothing until they write again. The Producer's turn in flight becomes a **Cut turn**; queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request. The chat's paused line is code's, and the Producer is not woken: it reads the pause's note and how far each step got with the owner's next message or plan card answer, which ends the pause.
 _Avoid_: Stop, hold, cancel
 
 **Cut turn**:
-A Producer turn whose reply and unstarted tool calls are thrown away because the owner pressed Pause after the turn began. Each Pause raises the session's cut stamp; a turn remembers the stamp it began under, so it stays cut even once the owner's next message has ended the pause. A developer record keeps what a turn cut before it was saved said and asked for.
+A Producer turn whose reply and unstarted tool calls are thrown away because the owner pressed Pause or used Send now after the turn began. Each Pause, and each Send now with a turn in flight, raises the session's cut stamp; a turn remembers the stamp it began under, so it stays cut even once the owner's next message has ended the pause. A developer record keeps what a turn cut before it was saved said and asked for.
+
+**Send now**:
+The shop owner's action that makes the Producer read a waiting message at once: a "Send now" on the waiting message, or Cmd/Ctrl+Enter in the message box while the Producer works. With a turn in flight it becomes a **Cut turn**, and the Producer starts a new turn that reads every waiting message in the order typed, with one line from the app before the message sent now naming the calls not run and the steps still being made. Nothing else stops: steps keep running, nothing is cancelled, the chat is not paused. With no turn in flight it is an ordinary send; during a Pause it lets the Producer run and read it.
+_Avoid_: Force send, interrupt
 
 ### The agents
 
