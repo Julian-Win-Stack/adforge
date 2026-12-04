@@ -1,6 +1,6 @@
 """Ideas and go through the chat, with a scripted Producer and model services faked."""
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.db.models.signals import post_save
@@ -19,6 +19,7 @@ from jobs.notices import warnings_for_ad
 
 from .conftest import (
     LABELLED,
+    PLAN,
     READABLE,
     FakeFirecrawl,
     ScriptedProducer,
@@ -27,8 +28,10 @@ from .conftest import (
     given_to_the_producer,
     handoffs,
     paid_for,
+    plan_for_scenes,
     results_of,
     shampoo_picked,
+    shots_for,
 )
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
 from .test_producer_page_media import mark, marks_of
@@ -51,9 +54,16 @@ def an_idea(title: str, *, seconds: int = 15, kind: str = "Product in use") -> d
     }
 
 
+def at_length(idea: dict[str, Any], seconds: int) -> dict[str, Any]:
+    return {**idea, "shots": shots_for(seconds)}
+
+
 def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
+    """The Producer's idea: its length comes from its shots, not from a number it writes."""
+    seconds = idea["seconds"]
     return {
-        **idea,
+        **{key: value for key, value in idea.items() if key != "seconds"},
+        "shots": shots_for(seconds),
         "length_reason": "That gives the moment time to play at real speed.",
         "who_is_on_screen": "No one.",
         "spoken_lines": 0,
@@ -87,8 +97,7 @@ def test_the_ideas_card_saves_the_length_step_before_the_agents_questions(
         card={
             **CARD,
             "ideas": [
-                {**idea, "seconds": seconds}
-                for idea, seconds in zip(IDEAS, [15, 30, 15], strict=True)
+                at_length(idea, seconds) for idea, seconds in zip(IDEAS, [18, 22, 27], strict=True)
             ],
             "ideas_pick": 2,
             "questions": [
@@ -106,17 +115,24 @@ def test_the_ideas_card_saves_the_length_step_before_the_agents_questions(
     expected = {
         "key": "length",
         "asks": "How long should the ad be?",
-        "choices": ["15 seconds", "30 seconds"],
-        "seconds": [15, 30],
+        "choices": ["The length the idea needs", "15 seconds", "30 seconds"],
+        "seconds": [None, 15, 30],
         "tradeoffs": [
+            "",
             "More people watch to the end, and the price shows sooner. Best for one clear moment.",
             "The moment gets room to breathe. It takes longer to make, "
             "and more clips means more chances of a flaw.",
         ],
-        "pick": 1,
+        "pick": 0,
     }
     assert shown["questions"][1] == expected
-    assert PlanCard.objects.get(pk=shown["id"]).card["questions"][1] == expected
+    saved = PlanCard.objects.get(pk=shown["id"]).card["questions"]
+    assert saved[1] == expected
+    # Each idea's length is its shots plus the end card's default, worked out by the app.
+    assert [idea["seconds"] for idea in saved[0]["choices"]] == [18, 22, 27]
+    assert [idea["shots"] for idea in saved[0]["choices"]] == [
+        shots_for(seconds) for seconds in (18, 22, 27)
+    ]
 
 
 def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
@@ -187,7 +203,12 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
         "asks": "Which idea?",
         "pick": 1,
         "choices": [
-            {**idea, "length_reason": _card_idea(idea)["length_reason"], "different_from_video": ""}
+            {
+                **idea,
+                "shots": shots_for(cast(int, idea["seconds"])),
+                "length_reason": _card_idea(idea)["length_reason"],
+                "different_from_video": "",
+            }
             for idea in ideas
         ],
     }
@@ -328,8 +349,66 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
         ({"ideas": IDEAS[:2]}, "it has 2 ideas, and a card has exactly 3"),
         ({"ideas_pick": 4}, "the ideas' pick is 4"),
         (
-            {"ideas": [{**IDEAS[0], "seconds": 20}, *IDEAS[1:]]},
-            "must be 15 or 30 seconds",
+            {"ideas": [{**IDEAS[0], "shots": shots_for(15)[:1]}, *IDEAS[1:]]},
+            "idea 1, 'Hot all morning', needs at least two shots",
+        ),
+        (
+            {
+                "ideas": [
+                    {**IDEAS[0], "shots": [{**shots_for(15)[0], "shows": " "}, shots_for(15)[1]]},
+                    *IDEAS[1:],
+                ]
+            },
+            "idea 1, 'Hot all morning', shot 1 needs what it shows",
+        ),
+        (
+            {
+                "ideas": [
+                    {
+                        **IDEAS[0],
+                        "shots": [
+                            shots_for(15)[0],
+                            {**shots_for(15)[1], "seconds": 1.9},
+                            shots_for(15)[1],
+                        ],
+                    },
+                    *IDEAS[1:],
+                ]
+            },
+            "shot 2 is 1.9 seconds; a shot needs at least 2 seconds",
+        ),
+        (
+            {
+                "ideas": [
+                    {
+                        **IDEAS[0],
+                        "shots": [shots_for(15)[0], {**shots_for(15)[1], "seconds": 15.5}],
+                    },
+                    *IDEAS[1:],
+                ]
+            },
+            "shot 2 is 15.5 seconds; a shot is at most 15 seconds",
+        ),
+        (
+            {
+                "ideas": [
+                    {
+                        **IDEAS[0],
+                        "shots": [{**shots_for(15)[0], "spoken_words": 20}, shots_for(15)[1]],
+                    },
+                    *IDEAS[1:],
+                ]
+            },
+            "its 20 spoken words need about 7.7",
+        ),
+        (
+            {"ideas": [at_length(IDEAS[0], 12), *IDEAS[1:]]},
+            "add up to 12 seconds, under 15. Add a shot the story needs, not a slower one.",
+        ),
+        (
+            {"ideas": [*IDEAS[:2], at_length(IDEAS[2], 33)]},
+            "idea 3, 'Ten-year guarantee', its shots and end card add up to 33 seconds, over 30. "
+            "Drop a shot that repeats another, or join two.",
         ),
         (
             {"ideas": [{**IDEAS[0], "length_reason": "  "}, *IDEAS[1:]]},
@@ -352,7 +431,13 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
     ids=[
         "two ideas",
         "pick out of range",
-        "length outside 15 or 30",
+        "one shot",
+        "blank shot",
+        "short shot",
+        "long shot",
+        "line without its time",
+        "under 15 seconds",
+        "over 30 seconds",
         "blank length reason",
         "one choice",
     ],
@@ -406,7 +491,7 @@ def test_do_all_three_creates_a_separate_numbered_ad_per_idea(
     producer.fake_model.respond("produce", turn(says="I'll make all three."))
 
     answered = _answer(
-        api, session_id, card_id, ideas=[0, 1, 2], choices={"length": 1, "question_1": 0}
+        api, session_id, card_id, ideas=[0, 1, 2], choices={"length": 2, "question_1": 0}
     )
 
     assert answered.status_code == 201, answered.json()
@@ -513,7 +598,10 @@ def test_typed_go_on_a_later_open_card_creates_another_ad(
     assert first.chosen_plan == before
     second = Job.objects.get(session_id=session_id, number=2)
     assert second.product_id == first.product_id
-    assert second.chosen_plan and second.chosen_plan["idea"] == (direction or IDEAS[0])
+    # The Ideas card saved the idea's length, worked out from its shots.
+    assert second.chosen_plan and second.chosen_plan["idea"] == (
+        direction or {**IDEAS[0], "seconds": 15}
+    )
     if direction:
         assert second.chosen_plan["owner_idea"] == words
     [receipt] = [m for m in _messages(api, session_id) if m["answers_plan_card"] == card_id]
@@ -526,30 +614,44 @@ def test_typed_go_on_a_later_open_card_creates_another_ad(
 
 
 @pytest.mark.parametrize(
-    ("sent", "title", "seconds", "says"),
+    ("sent", "title", "card_seconds", "says", "planned_seconds", "plan_says"),
     [
         (
             {"use_picks": True},
             "Hot all morning",
             15,
-            "Use the agent's picks.\nWhich idea? “Hot all morning” (Product in use, 15 s)"
-            "\nHow long should the ad be? 15 seconds",
+            "Use the agent's picks.\nWhich idea? “Hot all morning” (Product in use, 15 s)",
+            17,
+            "The ad runs 17 seconds, including the end card.",
         ),
         (
             {"choices": {"plan": 2, "length": 0}},
             "Ten-year guarantee",
+            30,
+            "Which idea? “Ten-year guarantee” (Comparison, 30 s)"
+            "\nHow long should the ad be? The length the idea needs",
+            17,
+            "The ad runs 17 seconds, including the end card.",
+        ),
+        (
+            {"choices": {"plan": 2, "length": 1}},
+            "Ten-year guarantee",
             15,
             "Which idea? “Ten-year guarantee” (Comparison, 15 s)"
             "\nHow long should the ad be? 15 seconds",
+            15,
+            "",
         ),
     ],
-    ids=["the agent's picks", "override the idea's length"],
+    ids=["the agent's picks", "the length the idea needs", "the owner taps 15 seconds"],
 )
 def test_a_card_answer_plans_at_the_chosen_ideas_length(
     sent: dict[str, Any],
     title: str,
-    seconds: int,
+    card_seconds: int,
     says: str,
+    planned_seconds: int,
+    plan_says: str,
     producer: ScriptedProducer,
     product_page_url: str,
     api: APIClient,
@@ -564,29 +666,30 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     }
     _card_shown(producer, product_page_url, card=card)
     card_id = _the_card(api, session_id)["id"]
+    # The plan's three 5-second scenes and the end card run 17 seconds.
     producer.fake_model.respond(
-        "produce",
-        turn(calls=[_write_plan(target_seconds=30)]),
-        turn(says="Here's the plan."),
+        "produce", turn(calls=[_write_plan()]), turn(says="Here's the plan.")
     )
 
     answered = _answer(api, session_id, card_id, **sent)
 
     assert answered.status_code == 201, answered.json()
     assert answered.json()["message"]["text"] == says
-    assert ("agent", f"I'll make “{title}”, about {seconds} seconds.") in chat(api, session_id)
+    assert ("agent", f"I'll make “{title}”, about {card_seconds} seconds.") in chat(api, session_id)
     job = Job.objects.get()
     assert _chosen()["idea"]["title"] == title
     assert _chosen()["idea"]["why"]
-    assert job.target_seconds == seconds
+    assert job.target_seconds == planned_seconds
     assert job.scenes.count() == 3
     shown = _the_card(api, session_id)
     assert shown["state"] == "answered"
     # The producer reads the whole chosen plan with the owner's answer.
     told = str(given_to_the_producer(3))
     assert f"built on: What makes {title} different." in told
-    assert f"{seconds} seconds" in told
-    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
+    assert f"{card_seconds} seconds" in told
+    [saved] = results_of("write_plan")
+    assert saved.startswith("Saved 3 scenes")
+    assert (plan_says in saved) if plan_says else ("The ad runs" not in saved)
 
 
 def test_a_card_takes_one_answer(
@@ -604,12 +707,13 @@ def test_a_card_takes_one_answer(
 
 
 @pytest.mark.parametrize(
-    ("words", "idea_number", "seconds", "length_answer"),
+    ("words", "idea_number", "seconds", "length_answer", "planned"),
     [
-        ("Go with the second idea.", 2, 30, None),
-        ("Make it 30", 1, 30, 1),
-        ("Make idea 2 and make it 30", 2, 30, 1),
-        ("Make it 45 seconds.", 1, 45, None),
+        ("Go with the second idea.", 2, 30, None, 17),
+        ("Make it 30", 1, 30, 2, 30),
+        ("Make idea 2 and make it 30", 2, 30, 2, 30),
+        ("Make it 45 seconds.", 1, 45, None, 45),
+        ("Make it 20.", 1, 20, None, 20),
     ],
 )
 def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
@@ -617,6 +721,7 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     idea_number: int,
     seconds: int,
     length_answer: int | None,
+    planned: int,
     producer: ScriptedProducer,
     product_page_url: str,
     api: APIClient,
@@ -625,12 +730,12 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     _card_shown(
         producer,
         product_page_url,
-        card={**CARD, "ideas": [IDEAS[0], {**IDEAS[1], "seconds": 30}, IDEAS[2]]},
+        card={**CARD, "ideas": [IDEAS[0], at_length(IDEAS[1], 30), IDEAS[2]]},
     )
     producer.told(
         words,
         ("take_owners_idea", {"idea": None, "idea_number": idea_number, "option_named": ""}),
-        _write_plan(target_seconds=15),
+        _write_plan(),
         "Planned.",
     )
 
@@ -638,15 +743,19 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     card = _the_card(api, session_id)
     assert card["state"] == "answered"
     assert card["answer"].get("length") == length_answer
-    assert Job.objects.get().target_seconds == seconds
     assert ("agent", f"I'll make “{title}”, about {seconds} seconds.") in chat(api, session_id)
+    # A length the owner typed stays; otherwise the 17-second plan keeps its own length.
+    job = Job.objects.get()
+    assert job.target_seconds == planned
+    assert job.chosen_plan is not None
+    assert job.chosen_plan["length_by_owner"] is (planned != 17)
 
 
 @pytest.mark.parametrize(
     ("words", "length", "targets"),
     [
         ("Make the first two ideas.", None, [15, 30]),
-        ("Make the first two ideas and make it 30.", 1, [30, 30]),
+        ("Make the first two ideas and make it 30.", 2, [30, 30]),
     ],
 )
 def test_a_typed_go_can_keep_more_than_one_ideas_ideal_duration(
@@ -661,7 +770,7 @@ def test_a_typed_go_can_keep_more_than_one_ideas_ideal_duration(
     _card_shown(
         producer,
         product_page_url,
-        card={**CARD, "ideas": [IDEAS[0], {**IDEAS[1], "seconds": 30}, IDEAS[2]]},
+        card={**CARD, "ideas": [IDEAS[0], at_length(IDEAS[1], 30), IDEAS[2]]},
     )
     producer.told(
         words,
@@ -843,7 +952,7 @@ def test_a_changed_plan_replaces_the_card_and_only_the_newest_takes_an_answer(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)
-    longer = {**CARD, "ideas": [{**idea, "seconds": 30} for idea in IDEAS]}
+    longer = {**CARD, "ideas": [at_length(idea, 30) for idea in IDEAS]}
     producer.told(
         "Make them 30 seconds",
         turn(calls=[("show_plan_card", {**longer, "why": "They want 30 seconds."})]),
@@ -892,7 +1001,7 @@ def test_an_idea_typed_on_the_card_is_used_for_the_ad(
         api,
         session_id,
         card_id,
-        choices={"length": 1},
+        choices={"length": 2},
         idea="Someone drinking it on the morning train",
     )
 
@@ -1139,8 +1248,7 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
 
     assert answered.status_code == 201, answered.json()
     assert answered.json()["message"]["text"] == (
-        "Which idea? “Hot all morning” (Product in use, 15 s)"
-        "\nHow long should the ad be? 15 seconds\nWhich stone? Jade"
+        "Which idea? “Hot all morning” (Product in use, 15 s)\nWhich stone? Jade"
     )
     job.refresh_from_db()
     assert _chosen()["product_option"] == "Jade"
@@ -1483,3 +1591,92 @@ def test_a_historical_plan_card_can_still_be_read_and_answered(
     assert _answer(api, session_id, card["id"], use_picks=True).status_code == 201
     assert _chosen()["idea"]["title"] == "Mug details"
     assert _chosen()["idea"]["style"] == "product_shots"
+
+
+def _plan_of(seconds_each: float, **changes: Any) -> tuple[str, dict[str, Any]]:
+    """The usual three-scene plan with every scene `seconds_each` long."""
+    from .test_write_plan import free_plan_from
+
+    return "write_plan", free_plan_from(plan_for_scenes(PLAN, seconds=seconds_each, **changes))
+
+
+def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    card_id = _the_card(api, session_id)["id"]
+    # Three 7-second scenes and the 3-second end card of an ad over 20 seconds: 24 seconds.
+    # Repeating the idea's 15 seconds as the target is not the owner asking for a length.
+    producer.fake_model.respond(
+        "produce", turn(calls=[_plan_of(7, target_seconds=15)]), turn(says="Planned.")
+    )
+    assert _answer(api, session_id, card_id, use_picks=True).status_code == 201
+    job = Job.objects.get()
+    assert job.target_seconds == 24
+    assert "The ad runs 24 seconds, including the end card." in results_of("write_plan")[0]
+
+    # 33 and 12 seconds are refused and change nothing; a 19-second replan is kept.
+    producer.told("Change the plan.", _plan_of(10), _plan_of(3.2), _plan_of(5.5), "Replanned.")
+
+    over, under, kept = results_of("write_plan")[1:]
+    assert "add up to 33 seconds, over 30. Drop a shot that repeats another, or join two." in over
+    assert "add up to 12 seconds, under 15. Add a shot the story needs, not a slower one." in under
+    assert "The ad runs 19 seconds, including the end card." in kept
+    job.refresh_from_db()
+    assert job.target_seconds == 19
+    assert job.chosen_plan is not None
+    assert job.chosen_plan["length_by_owner"] is False
+
+    # A length the owner asks for later stays fixed through the next replan.
+    producer.told("Make it 25 seconds.", _plan_of(7, target_seconds=25), "Done.")
+    producer.told("Change scene 2.", _plan_of(5), "Done.")
+    job.refresh_from_db()
+    assert job.target_seconds == 25
+    assert job.chosen_plan is not None
+    assert job.chosen_plan["length_by_owner"] is True
+    assert "The ad runs" not in results_of("write_plan")[-1]
+
+
+def test_a_first_shot_of_a_second_and_a_half_opens_the_idea(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    opener = [
+        {"shows": "A quick flash of steam.", "spoken_words": 0, "seconds": 1.5},
+        *shots_for(15),
+    ]
+    _card_shown(
+        producer,
+        product_page_url,
+        card={**CARD, "ideas": [{**IDEAS[0], "shots": opener}, *IDEAS[1:]]},
+    )
+
+    assert _the_card(api, session_id)["questions"][0]["choices"][0]["seconds"] == 17
+
+
+def test_the_owners_first_length_fixes_every_ideas_length(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    def shown(ideas: list[dict[str, Any]]) -> Any:
+        return turn(
+            calls=[("show_plan_card", {**CARD, "ideas": ideas, "why": "The page is read."})]
+        )
+
+    producer.fake_model.respond("check_page", READABLE)
+    producer.told(
+        f"Make a 20-second ad for {product_page_url}",
+        ("read_page", {"link": product_page_url, "target_seconds": 20, "why": "To start."}),
+        shown([at_length(IDEAS[0], 24), *IDEAS[1:]]),
+        shown([at_length(idea, 21) for idea in IDEAS]),
+    )
+
+    [refused] = results_of("show_plan_card")[:1]
+    assert "has shots and end card adding up to 23.4 seconds, and the owner asked for 20" in refused
+    card = _the_card(api, session_id)
+    assert [question["key"] for question in card["questions"]] == ["plan"]
+    assert [idea["seconds"] for idea in card["questions"][0]["choices"]] == [20, 20, 20]
+    producer.fake_model.respond("produce", turn(calls=[_plan_of(7)]), turn(says="Planned."))
+    assert _answer(api, session_id, card["id"], use_picks=True).status_code == 201
+    job = Job.objects.get()
+    assert job.target_seconds == 20
+    assert job.chosen_plan is not None
+    assert job.chosen_plan["length_by_owner"] is True

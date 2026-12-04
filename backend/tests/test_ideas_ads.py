@@ -128,8 +128,9 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     ]
     assert shown["questions"][0]["pick"] == 1
     assert shown["questions"][0]["choices"][1] == {
-        **idea,
-        "length_reason": _card_idea(idea)["length_reason"],
+        **_card_idea(idea),
+        "seconds": idea["seconds"],
+        "different_from_video": "",
     }
     snapshot = handoffs("produce")[-1]["snapshot"]
     _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)

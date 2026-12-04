@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
-from .conftest import ScriptedProducer, given_to_the_producer, handoffs, results_of
+from .conftest import ScriptedProducer, given_to_the_producer, handoffs, results_of, shots_for
 from .test_plan_card import CARD, _answer, _card_shown, _messages, _the_card
 from .test_plan_idea_and_purpose import a_plan
 
@@ -25,7 +25,7 @@ def _directions() -> list[dict[str, Any]]:
     return [
         {
             "kind": kind,
-            "seconds": 15,
+            "shots": shots_for(15),
             "title": title,
             "built_on": reason,
             "opens": opens,
