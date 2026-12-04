@@ -15,7 +15,7 @@ from gateway.models import ModelCall
 from jobs import assembly
 from jobs.models import Job, ProducedItem
 from jobs.pace import END_CARD_SECONDS
-from jobs.plan_edits import renumber
+from jobs.plan_edits import remember_video_scene_count, renumber
 
 from .conftest import (
     NO_CHOICES,
@@ -53,8 +53,10 @@ def trim_ready(fake_model: FakeModel, product_page_url: str, say: Callable[..., 
 def only_scene(job: Job, number: int) -> None:
     """Keep only the filmed scene to isolate its caption and close timing."""
     with transaction.atomic():
+        job = Job.objects.select_for_update().get(pk=job.pk)
         job.scenes.exclude(number=number).update(removed_at=timezone.now())
         renumber(job, list(job.scenes.order_by("number")))
+        remember_video_scene_count(job)
 
 
 def film_trimmed_line(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> None:
