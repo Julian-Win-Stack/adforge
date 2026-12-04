@@ -176,8 +176,14 @@ def test_a_shorter_plan_keeps_two_scene_versions_and_films_only_the_new_scene(
         "The shortened plan is checked.",
     )
     _make_shots(producer, fake_model, {3: edited})
-    producer.told("Show the shorter ad.", ("assemble_ad", {}), "Here's the shorter ad.")
+    producer.told(
+        "Show the shorter ad.",
+        ("set_cut_windows", {"windows": [{"scene": 1, "key_moment_seconds": [0.8, 1.4]}]}),
+        ("assemble_ad", {}),
+        "Here's the shorter ad.",
+    )
 
+    assert results_of("assemble_ad")[-1].startswith("Assembled"), results_of("assemble_ad")[-1]
     current_ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD, version=2)
     assert [cut["clip"] for cut in current_ad.cuts[:2]] == [
         first_ad.cuts[3]["clip"],
