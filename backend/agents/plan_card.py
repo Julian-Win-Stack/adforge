@@ -1036,12 +1036,12 @@ def _taken(session: Session, card: PlanCard | None, ads: list[Job], *, acknowled
     """Acknowledge the ad lengths and give the Producer the saved direction for each ad."""
     numbered = len(ads) > 1 or session.jobs.exclude(pk=ads[0].pk).exists()
     lines = []
-    for index, ad in enumerate(ads):
+    for ad in ads:
         saved = ad.chosen_plan or {}
         option = saved.get("product_option")
         which = f" for {option}" if option and option != "all" else ""
         if acknowledge:
-            _acknowledge(session, card, ad, answered_on_card=index > 0)
+            _acknowledge(session, card, ad)
         target = f"ad {ad.number}" if numbered else "the ad"
         prefix = f"Ad {ad.number}: " if len(ads) > 1 else ""
         line = f"{prefix}I kept {_idea_detail(saved['idea'])}{which}. Plan {target} from it now."
