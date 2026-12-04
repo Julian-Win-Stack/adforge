@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import type { Attachment, Message, MessageTries, OwnerCheck, TryClip } from "./api";
 import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { attachmentAd, messageAd } from "./scenes";
+import { FullscreenFrame } from "./FullscreenFrame";
 
 /** A notice's own row: its text, which may open the clip it is about, and what it carries. */
 export function NoticeRow({
@@ -84,15 +85,17 @@ function TryView({
   const title = clipFixTitle(clipFixName(scene, adLabel), attempt.version);
   return (
     <li className="try" aria-label={attempt.name}>
-      <video
-        ref={player}
-        className="video"
-        controls
-        playsInline
-        preload="metadata"
-        src={attempt.url}
-        aria-label={`Scene ${scene}, ${attempt.name}`}
-      />
+      <FullscreenFrame video={player} name={`Watch Scene ${scene}, ${attempt.name} full screen`}>
+        <video
+          ref={player}
+          className="video"
+          controls
+          playsInline
+          preload="metadata"
+          src={attempt.url}
+          aria-label={`Scene ${scene}, ${attempt.name}`}
+        />
+      </FullscreenFrame>
       <MarkClipFix
         player={player}
         action={{

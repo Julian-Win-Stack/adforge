@@ -281,7 +281,42 @@ def test_a_pause_pressed_while_the_producer_decides_holds_even_a_free_call_until
     assert (held.answer, held.finished_at is not None) == ("cant", True)
 
 
-def test_a_message_sent_right_after_the_pause_lets_the_turns_calls_run(
+def test_a_message_sent_right_after_the_pause_still_holds_the_turns_calls_until_both_are_read(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    def paused_then_written() -> None:
+        pause(api, session_id)
+        sent = api.post(
+            f"/api/sessions/{session_id}/messages/",
+            {"text": "Discuss the scenes with me first"},
+            format="json",
+        )
+        assert sent.status_code == 201, sent.json()
+
+    fake_model.respond(
+        "produce",
+        meanwhile(paused_then_written, turn(calls=[scene_call(1, "Scene 1 opens the ad.")])),
+        turn(says="Sure. What should scene 1 show?"),
+    )
+
+    say("Make scene 1's picture")
+
+    # The calls were chosen before the agent knew of the pause or the message that ended it,
+    # so none runs: the agent reads both first.
+    assert [result.split(".")[0] for result in results_of("draw_scene_picture")] == [
+        "Refused: paused"
+    ]
+    assert not SceneStep.objects.exists()
+    assert "The shop owner pressed pause" in notes_given(producer_turns())[-1]
+    assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
+
+
+def test_after_reading_the_pause_and_a_go_on_message_the_agent_calls_again_and_it_runs(
     api: APIClient,
     fake_model: FakeModel,
     checked: None,
@@ -299,14 +334,16 @@ def test_a_message_sent_right_after_the_pause_lets_the_turns_calls_run(
     fake_model.respond(
         "produce",
         meanwhile(paused_then_written, turn(calls=[scene_call(1, "Scene 1 opens the ad.")])),
+        turn(calls=[scene_call(1, "Scene 1 opens the ad.")]),
         turn(says="Making scene 1's picture."),
         turn(says="Going on."),
     )
 
     say("Make scene 1's picture")
 
-    # The pause ended before the call ran, so it started its step.
-    assert results_of("draw_scene_picture")[0].startswith("Started scene 1's starting picture")
+    first, second = results_of("draw_scene_picture")
+    assert first.startswith("Refused: paused")
+    assert second.startswith("Started scene 1's starting picture")
     assert step_of(1).status == "running"
 
 
