@@ -377,26 +377,24 @@ def test_a_dropped_ad_is_brought_back_on_words_said_after_the_drop(
     assert "Dropped at the shop owner's word" not in snapshot_given(producer_turns())
 
 
-def test_both_tools_run_while_the_chat_is_paused(
+def test_the_owners_word_after_a_pause_drops_the_ad(
     ad_1_planned: None,
     producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
-    fake_model: FakeModel,
 ) -> None:
     more_ads(session_id, 1)
-    producer.told("drop ad 2", "Shall I drop ad 2?")
-    # Woken by the pause, it reads the owner's words and drops the ad, then brings it back.
-    fake_model.respond(
-        "produce",
-        turn(calls=[("drop_ad", {"ads": [2], "owner_words": "drop ad 2"})]),
-        turn(says="Paused. Ad 2 is dropped."),
-    )
-
     pressed = api.post(f"/api/sessions/{session_id}/pause/", {}, format="json")
-
     assert pressed.status_code == 200
     assert Session.objects.get(pk=session_id).paused_at is not None
+
+    # The pause wakes nobody; the owner's next words do, and the drop runs on them.
+    producer.told(
+        "drop ad 2",
+        ("drop_ad", {"ads": [2], "owner_words": "drop ad 2"}),
+        "Ad 2 is dropped.",
+    )
+
     assert results_of("drop_ad")[-1].startswith("Dropped ad 2.")
 
 
@@ -558,25 +556,23 @@ def test_a_worker_restart_still_collects_a_dropped_ads_paid_film(
     assert film.pk in steps.held
 
 
-def test_bring_back_ad_runs_while_the_chat_is_paused(
+def test_the_owners_word_after_a_pause_brings_the_ad_back(
     ad_1_planned: None,
     producer: ScriptedProducer,
     api: APIClient,
     session_id: str,
-    fake_model: FakeModel,
 ) -> None:
     more_ads(session_id, 1)
     producer.told("skip ad 2", ("drop_ad", {"ads": [2], "owner_words": "skip ad 2"}), "Done.")
-    producer.told("Bring ad 2 back.", "Shall I bring ad 2 back?")
-    fake_model.respond(
-        "produce",
-        turn(calls=[("bring_back_ad", {"ad": 2, "owner_words": "Bring ad 2 back."})]),
-        turn(says="Paused. Ad 2 is back."),
+    assert api.post(f"/api/sessions/{session_id}/pause/", {}, format="json").status_code == 200
+    assert Session.objects.get(pk=session_id).paused_at is not None
+
+    producer.told(
+        "Bring ad 2 back.",
+        ("bring_back_ad", {"ad": 2, "owner_words": "Bring ad 2 back."}),
+        "Ad 2 is back.",
     )
 
-    assert api.post(f"/api/sessions/{session_id}/pause/", {}, format="json").status_code == 200
-
-    assert Session.objects.get(pk=session_id).paused_at is not None
     assert results_of("bring_back_ad")[-1].startswith("Ad 2 is back")
 
 
