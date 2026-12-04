@@ -11,6 +11,7 @@ import {
 import { ArrivingPicture } from "./PictureProgress";
 import { attachmentAd } from "./scenes";
 import { SoundIcon } from "./icons";
+import { FullscreenFrame } from "./FullscreenFrame";
 
 /** What a picture or clip is shown as: its scene and what it is ("Scene 3 picture", "Scene 3
  * clip"), never its version label, which can hold the instruction it was made from; or, for the old and new version a failed fix check shows side by side, which is which. The
@@ -118,16 +119,18 @@ export function AttachmentView({
   }
   if (finished !== null) return <AdReady attachment={attachment} {...finished} />;
   const clip = labelled(
-    <video
-      ref={player}
-      className="video"
-      controls
-      playsInline
-      preload="metadata"
-      poster={cover}
-      src={attachment.url}
-      aria-label="Video the agent made"
-    />,
+    <FullscreenFrame video={player} name={`Watch ${label ?? "this video"} full screen`}>
+      <video
+        ref={player}
+        className="video"
+        controls
+        playsInline
+        preload="metadata"
+        poster={cover}
+        src={attachment.url}
+        aria-label="Video the agent made"
+      />
+    </FullscreenFrame>,
   );
   return markFix ? (
     <div className="clip-with-mark">
