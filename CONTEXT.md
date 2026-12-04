@@ -79,7 +79,7 @@ A shop owner's message whose number is past the session's Producer read mark. Th
 The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply or a message with marked fixes can only be removed.
 
 **Pause**:
-The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; the app can resume from the saved checkpoints. The owner's next message ends the pause.
+The shop owner's button that stops new work until they write again. Queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request; the Producer reads how far it got with its other results. The owner's next message ends the pause.
 _Avoid_: Stop, hold, cancel
 
 ### The agents
@@ -270,6 +270,10 @@ The Producer's HTML and inline CSS for one ad's readable words, graphics and end
 **End card**:
 The final stretch of a finished ad after its last cut, with music alone for 3 seconds by default. A words page draws its background, words and graphics and sets its duration. The legacy card is made of parts in an order, each shown or hidden and in one of three sizes: product photo, headline, price (with the old price crossed out and a "% off" badge on a sale), the sale's end date, one small line in the page's own words, the shop line, and what the shop owner added (an extra line, a second photo, a logo). Its words pop in one part after another. Counts toward the ad's length. Not the call to action the person says.
 _Avoid_: CTA, outro, closing frame
+
+**Music ending**:
+How the ad's music finishes: the song's own final hit (its last chord or hit that rings out to silence) lands as the end card starts, joined onto the song's opening on a beat. Music editors call this capping a track. A song with no usable ending fades out instead.
+_Avoid_: Outro, fade-out (that is the fallback)
 
 **Accent colour**:
 The one colour an ad's end card headline, price and badge are drawn in, readable on white. Near-black until something sets it. Not the product colour, which stays the colour option the ad is for.

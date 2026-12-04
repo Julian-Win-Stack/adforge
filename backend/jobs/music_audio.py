@@ -19,15 +19,22 @@ class MusicTiming:
     seconds: float
 
 
-def read_music(track: Path) -> tuple[bytes, MusicTiming]:
-    """Decode mono float PCM for analysis, measuring silence before the stereo downmix."""
+def read_music(
+    track: Path, *, start: float = 0.0, seconds: float | None = None
+) -> tuple[bytes, MusicTiming]:
+    """Decode mono float PCM for analysis, measuring silence before the stereo downmix: the
+    whole track, or only `seconds` of it from `start`. The timing is of what was read."""
+    window = ["-ss", f"{start:.3f}"] if start > 0 else []
+    length = ["-t", f"{seconds:.3f}"] if seconds is not None else []
     decoded = subprocess.run(
         [
             settings.FFMPEG,
             "-hide_banner",
             "-nostats",
+            *window,
             "-i",
             str(track),
+            *length,
             "-map",
             "0:a:0",
             "-af",

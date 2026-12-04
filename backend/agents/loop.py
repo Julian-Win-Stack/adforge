@@ -269,6 +269,10 @@ class Agent:
     # saying why: the producer's holds it while a file sent with a scene's note is unused
     # (agents/note_photos.py). None never holds it.
     holds_the_turn: Callable[[Session], bool] | None = None
+    # What code changes in its reply before the owner sees it: the producer's drops a go ask
+    # with or right after a first plan (agents/second_go.py), given the turn's tool names.
+    # None saves the reply as written.
+    edits_the_reply: Callable[[Session, str, Sequence[str]], str] | None = None
     # Additional descriptions for tools this agent shares with another agent.
     tool_guidance: Mapping[str, str] | None = None
 
@@ -515,8 +519,11 @@ def _turns(
                     ).update(producer_read_at=timezone.now())
                 if before_reply is not None and (not turn.calls or stopped):
                     before_reply()
-                if turn.says:
-                    reply = messages.add(session, role=Message.Role.AGENT, text=turn.says)
+                says = turn.says
+                if says and agent.edits_the_reply is not None:
+                    says = agent.edits_the_reply(session, says, [call.tool for call in turn.calls])
+                if says:
+                    reply = messages.add(session, role=Message.Role.AGENT, text=says)
                     # Its own reply is given as it is written, before anything said since.
                     Message.objects.filter(pk=reply.pk).update(producer_given_at=F("created_at"))
                 if stopped:
@@ -1486,13 +1493,14 @@ def unread_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
 
 def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
     """The scene steps `agent` started in the session that have ended, but those the shop
-    owner's pause cancelled. Its note tells the agent which steps stopped. Inline crops
+    owner's pause cancelled before a worker took them: its note tells the agent of those.
+    A step the pause stopped while it ran has a result saying how far it got. Inline crops
     come back as the tool's own answer."""
     return (
         SceneStep.objects.filter(
             tool_call__session=session, tool_call__agent=agent.name, finished_at__isnull=False
         )
-        .exclude(status=SceneStep.Status.CANCELLED)
+        .exclude(status=SceneStep.Status.CANCELLED, result="")
         .exclude(
             kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.TRANSCRIPT],
             tool_call__scene_steps__kind=SceneStep.Kind.FILM_SCENE,

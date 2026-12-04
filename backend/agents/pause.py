@@ -1,11 +1,13 @@
 """The shop owner's pause button (spec #247 point 14). Pausing is a flag on the session: code
 cancels every scene step still waiting for the worker (it cost nothing), lets the ones the
-worker took finish and keeps them, and leaves the producer one system note naming each. While
-the flag holds, every producer tool that spends answers paused (loop.settle, by
+worker took finish the paid request in flight and stop before their next one, keeping what
+they made (`stop_before_paid_work`, #1186), and leaves the producer one system note naming
+each. While the flag holds, every producer tool that spends answers paused (loop.settle, by
 `Tool.runs_while_paused`), so starting nothing is the tools' rule; the shop owner's next
 message clears it (`clear`)."""
 
 import json
+from collections.abc import Callable
 
 from django.db import transaction
 from django.db.models import Q
@@ -13,6 +15,7 @@ from django.utils import timezone
 
 from chat import messages
 from chat.models import Message, Session
+from gateway.models import ModelCall
 from jobs.models import SceneStep
 
 from . import page_video_watch, step_signals
@@ -90,6 +93,47 @@ def pause(session: Session, *, wake: bool = True) -> None:
             wake_producer(str(session.pk))
 
 
+class StoppedByPause(Exception):
+    """A step a worker took stopped before its next paid request: the shop owner pressed
+    Pause after it started. What it already made is kept, as when a step gives up.
+    `how_far` says how far it got, for the producer."""
+
+    def __init__(self, how_far: str) -> None:
+        self.how_far = how_far
+        super().__init__(f"The shop owner paused while it ran. {how_far}")
+
+
+def stop_before_paid_work(step: SceneStep) -> Callable[[str], None]:
+    """What a running step checks before each paid request (gateway.checked_before_paid_work):
+    it stops, raising StoppedByPause, once the shop owner pressed Pause after the step
+    started. By the pause's own note, not by the session's flag: the owner may have written
+    again since, which ends the flag but not this step's stop. A request already sent is
+    waited for and kept; a step started after the pause runs all its requests."""
+    # The purposes of the paid requests this step was about to send, so the ones it sent
+    # can be counted without its cheap checks.
+    paid: set[str] = set()
+
+    def check(purpose: str) -> None:
+        if SystemNote.objects.filter(
+            session_id=step.tool_call.session_id,
+            kind=SystemNote.Kind.PAUSED,
+            created_at__gt=step.started_at,
+        ).exists():
+            sent = ModelCall.objects.filter(
+                tool_call=step.tool_call,
+                created_at__gte=step.taken_at or step.started_at,
+                purpose__in=paid,
+                outcome=ModelCall.Outcome.SUCCEEDED,
+            ).count()
+            raise StoppedByPause(
+                f"It stopped before its next paid request ({purpose}), after {sent} paid "
+                f"request{'' if sent == 1 else 's'} of its own whose results are kept."
+            )
+        paid.add(purpose)
+
+    return check
+
+
 def clear(session: Session, message: Message) -> None:
     """End the pause on the owner's next message; continue without repeating old asks."""
     if Session.objects.filter(pk=session.pk, paused_at__isnull=False).update(paused_at=None):
@@ -110,7 +154,8 @@ def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
         parts.append("No step was waiting, so none was cancelled.")
     if running:
         parts.append(
-            "Still running, and kept when they finish (you'll be told): "
+            "Still running, each finishing the paid request it sent, keeping what it made and "
+            "starting no further one (you'll be told how far it got): "
             + "; ".join(_what_it_was_for(step) for step in running)
             + "."
         )

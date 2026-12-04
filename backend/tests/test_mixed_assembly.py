@@ -300,8 +300,8 @@ def test_music_only_plan_requests_enough_music_to_cut_on_beats(
 
 
 @pytest.mark.real_ffmpeg
-@pytest.mark.parametrize(("returned_seconds", "saved_seconds"), [(130, 14), (4, 4)])
-def test_lyria_music_is_kept_at_its_actual_length_and_joins(
+@pytest.mark.parametrize(("returned_seconds", "saved_seconds"), [(130, 130), (4, 4)])
+def test_lyria_music_is_kept_whole_and_joins(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -339,10 +339,7 @@ def test_lyria_music_is_kept_at_its_actual_length_and_joins(
     kept = tmp_path / "kept.mp3"
     file_store.copy_to(made.file, kept)
     assert made.seconds == seconds_of(kept) == pytest.approx(saved_seconds, abs=0.08)
-    if returned_seconds == saved_seconds:
-        assert kept.read_bytes() == original.read_bytes()
-    else:
-        assert kept.stat().st_size < original.stat().st_size
+    assert kept.read_bytes() == original.read_bytes()
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
     httpserver.check_assertions()
 
