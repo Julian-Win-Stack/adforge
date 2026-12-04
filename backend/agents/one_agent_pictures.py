@@ -97,12 +97,13 @@ class UseShopPhoto(AdTool, PhotoFit):
                 "this shot needs that plain photo before fitting it."
             )
         one_agent_scenes.require_idle_scene(scene)
-        if not_on_screen := shop_photo_refusal(call, original, self.owner_photo_quote, scene):
-            # Returned, not raised, so its notice is kept.
-            return Refused(not_on_screen)
         override = self._check_detail(call, scene, original)
         if isinstance(override, Refused):
             return override
+        # After the detail check, so a photo too small or unreadable is refused for that.
+        if not_on_screen := shop_photo_refusal(call, original, self.owner_photo_quote, scene):
+            # Returned, not raised, so its notice is kept.
+            return Refused(not_on_screen)
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():

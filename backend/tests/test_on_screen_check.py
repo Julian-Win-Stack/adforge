@@ -154,14 +154,14 @@ def test_a_failing_shop_photo_cannot_start_a_scene_but_can_guide_its_drawing(
     settings: Settings,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    write_shop_photo_plan(producer, fake_model, product_page_url)
+    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
     job = Job.objects.get()
-    _answered(job, 1, "no", BUYER_REASON)
-    _answered(job, 2, "yes", "A clean shop photo.")
+    _answered(job, 1, "yes", "A clean shop photo.")
+    _answered(job, 2, "no", BUYER_REASON)
 
     producer.told(
         "Start the scene from the photo.",
-        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"}),
+        ("use_shop_photo", {"scene": 1, "library_item": 2, "method": "extend"}),
         "I'll draw it instead.",
     )
 
@@ -175,11 +175,11 @@ def test_a_failing_shop_photo_cannot_start_a_scene_but_can_guide_its_drawing(
 
     producer.told(
         "Go ahead and draw it.",
-        draw(picks=[{"library_item": 1, "take": "Use the shape and finish."}]),
+        draw(picks=[{"library_item": 2, "take": "Use the shape and finish."}]),
         "The picture is being drawn.",
     )
     producer.steps.run_next()
-    reference = job.product.library.get(number=1).file
+    reference = job.product.library.get(number=2).file
     assert reference in handoffs("draw_scene_picture")[0]["pictures"]
 
 
@@ -192,14 +192,14 @@ def test_the_owners_own_ask_starts_a_scene_from_a_failing_shop_photo(
     settings: Settings,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    write_shop_photo_plan(producer, fake_model, product_page_url)
-    _answered(Job.objects.get(), 1, "no", BUYER_REASON)
-    use = {"scene": 1, "library_item": 1, "method": "crop"}
-    ask = "Use photo 1 as the starting picture for scene 1."
+    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
+    _answered(Job.objects.get(), 2, "no", BUYER_REASON)
+    use = {"scene": 1, "library_item": 2, "method": "extend"}
+    ask = "Use photo 2 as the starting picture for scene 1."
 
     producer.told(
         ask,
-        ("use_shop_photo", use | {"owner_photo_quote": "Use photo 1."}),
+        ("use_shop_photo", use | {"owner_photo_quote": "Use photo 2."}),
         ("use_shop_photo", use | {"owner_photo_quote": ask}),
         "Fitting it.",
     )
@@ -352,7 +352,7 @@ def test_page_photos_are_checked_in_the_background_after_the_page_read(
         "apply_async",
         lambda args, **_: queued.append(args),
     )
-    write_shop_photo_plan(producer, fake_model, product_page_url)
+    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
     job = Job.objects.get()
 
     # The page read and the plan didn't wait for a check.

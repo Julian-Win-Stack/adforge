@@ -492,6 +492,8 @@ def test_an_unreadable_shop_photo_keeps_both_failure_notices(
 ) -> None:
     settings.QUALITY_CHECKS = False
     write_shop_photo_plan(producer, fake_model, product_page_url)
+    # Checked for on-screen use while it could still be opened.
+    Job.objects.get().product.library.filter(number=1).update(on_screen="yes")
     replace_front_photo(b"Unreadable")
 
     producer.told(
