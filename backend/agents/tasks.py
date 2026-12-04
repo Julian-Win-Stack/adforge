@@ -20,7 +20,7 @@ from adforge import monitoring, tracing
 from adforge.retry import OutsideServiceDown
 from chat import messages, picture_progress
 from chat.models import Message, Session
-from gateway.gateway import asking_again, charged_to
+from gateway.gateway import asking_again, charged_to, checked_before_paid_work
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Image, Shown, UnusableReply
 from jobs import notices, product_card, step_lines
@@ -49,6 +49,7 @@ from . import (
     one_agent_scenes,
     page_panel,
     page_video_watch,
+    pause,
     plan_card,
     producer_page,
     step_signals,
@@ -837,11 +838,19 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                     ).exists()
                 ):
                     raise DrawRequestInterrupted
-                made = work.make(step)
+                with checked_before_paid_work(pause.stop_before_paid_work(step)):
+                    made = work.make(step)
             # Again once the work has written the prompt its model was given.
             _asked(traced, step, prompt=_prompt_given(step))
             _finish(step, work, made, session, traced)
         tracing.flush()
+    except pause.StoppedByPause as stopped:
+        tracing.flush()
+        with transaction.atomic():
+            Job.objects.select_for_update().get(pk=step.scene.job_id)
+            if not _still_running(step):
+                return
+            _stop_for_the_pause(step, stopped)
     # Whatever stops the step, it isn't left running: the producer is told why.
     except Exception as error:
         refused = isinstance(error, loop.Refused) and step.kind in one_agent_scenes.MAKING_STEPS
@@ -869,6 +878,25 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                     scene=step.scene.number,
                 )
             _told_it_ended(step)
+
+
+def _stop_for_the_pause(step: SceneStep, stopped: pause.StoppedByPause) -> None:
+    """End a running step the shop owner's pause stopped before its next paid request
+    (#1186): cancelled, as the pause cancels a step no worker took, with what it already
+    made kept, and a result telling the producer how far it got, which it reads with its
+    other results. The producer is woken only once the owner has written since: while the
+    pause holds, nothing new is said."""
+    step.status = SceneStep.Status.CANCELLED
+    step.reason = str(stopped)
+    step.finished_at = timezone.now()
+    step.result = (
+        f"Background step stopped by the shop owner's pause: {_step_name(step)}. "
+        f"{stopped.how_far} Nothing more was asked for. {_ended_partway_ways_on(step)}"
+    ).strip()
+    step.save(update_fields=["status", "reason", "result", "finished_at"])
+    step_signals.say_stopped_by_pause(step, stopped.how_far)
+    if not Session.objects.filter(pk=step.tool_call.session_id, paused_at__isnull=False).exists():
+        _told_it_ended(step)
 
 
 def _asked(traced: tracing.Traced, step: SceneStep, *, prompt: str) -> None:

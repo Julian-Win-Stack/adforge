@@ -106,3 +106,22 @@ def say_cancelled(step: SceneStep) -> None:
         text=f"Scene {ended.scene}'s {name} was cancelled by the pause before it started.",
         step=ended,
     )
+
+
+def say_stopped_by_pause(step: SceneStep, how_far: str) -> None:
+    """Record that the shop owner's pause stopped the running step before its next paid
+    request, and tell the scene's card in a notice with no words: the chat's own "Paused"
+    line already told the owner, so nothing new is said to them."""
+    _, name = FOLLOWED.get(step.kind, (None, "step"))
+    text = f"Scene {step.scene.number}'s {name} was stopped by the pause. {how_far}"
+    ended = signal(step, Message.StepState.NOT_MADE)
+    if ended is None:
+        notices.post_notice(
+            step.scene.job,
+            notices.STEP_STOPPED_BY_PAUSE,
+            text,
+            Message.Level.INFO,
+            scene=step.scene.number,
+        )
+        return
+    _not_made_quietly(step, ended, notices.STEP_STOPPED_BY_PAUSE, text, Message.Level.INFO)
