@@ -124,7 +124,7 @@ def test_the_first_message_builds_a_library_of_every_page_photo_and_the_owners_p
         colour="amber",
         target="",
         label="The amber bottle on a bathroom shelf, cap off.",
-        pixel_note="320 x 400 px, sharp",
+        pixel_note="320 x 400 px",
     )
 
 

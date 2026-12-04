@@ -8,6 +8,7 @@ chat from the shop owner's link, with the picker's picked players set by the tes
 watcher faked at the gateway; ffmpeg real on tiny files."""
 
 import io
+import re
 import subprocess
 import threading
 from collections.abc import Callable
@@ -724,9 +725,9 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     ]
     assert [picture_of(item.file).size for item in frames] == [(64, 96), (96, 64)]
     first, second = (item.pixel_note for item in frames)
-    assert first.startswith("64 x 96 px, ")
-    assert second.startswith("96 x 64 px, ")
-    assert all(note.endswith(("sharp", "soft")) for note in (first, second))
+    detail_note = r"(?:, real detail of about \d+ px)?"
+    assert re.fullmatch(rf"64 x 96 px{detail_note}", first), first
+    assert re.fullmatch(rf"96 x 64 px{detail_note}", second), second
     # The frame at the look frame's own second, not the video's opening.
     pulled = file_store.read(frames[0].file)
     assert [pulled] == product_videos.frames_of(demo, [0.5])
