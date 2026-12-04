@@ -79,7 +79,7 @@ A shop owner's message whose number is past the session's Producer read mark. Th
 The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply or a message with marked fixes can only be removed.
 
 **Pause**:
-The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; the app can resume from the saved checkpoints. The owner's next message ends the pause.
+The shop owner's button that stops new work until they write again. Queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request; the Producer reads how far it got with its other results. The owner's next message ends the pause.
 _Avoid_: Stop, hold, cancel
 
 ### The agents
@@ -101,6 +101,9 @@ A file of advice for one kind of scene or one step in making the ad.
 
 **Tips**
 The playbook advice the Producer receives once per chat with the answer for the step when it applies. It can ask to read a file again. The owner's words take precedence.
+
+**Gift season**:
+The days each year when people buy presents (Christmas: November 1 to December 24). In one, the Producer is told on every turn to put a gift-moment idea on its Ideas card and to make it its pick when the product is a common present (`backend/agents/gift_season.py`).
 
 **See**:
 The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, a scene card's numbered starting or end picture, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.

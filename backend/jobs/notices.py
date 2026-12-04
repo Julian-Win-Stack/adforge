@@ -119,6 +119,8 @@ PLACE_NOT_DRAWN = _developer("place_not_drawn")
 FAILED_STARTING_PICTURE_FILMED = _developer("failed_starting_picture_filmed")
 STEP_NOT_MADE = _developer("step_not_made")
 STEP_NOT_WRAPPED_UP = _developer("step_not_wrapped_up")
+# The shop owner's pause stopped a running step before its next paid request (#1186).
+STEP_STOPPED_BY_PAUSE = _developer("step_stopped_by_pause", failure=False)
 # A completion or restore had no clip made for the live scene, so it awaits filming.
 SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
 SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
@@ -282,6 +284,9 @@ END_CARD_PHOTO_CROPPED = _developer("end_card_photo_cropped", failure=False)
 # end, any silence after the line kept (#442).
 CLOSING_SILENCE_NOT_CUT = _developer("closing_silence_not_cut")
 PRODUCER_NUDGED = _developer("producer_nudged")
+# The Producer asked the owner for a go right after a first plan, which the Ideas card's go
+# already covers, so code removed that sentence from its reply (#1181).
+SECOND_GO_REMOVED = _developer("second_go_removed", failure=False)
 PRODUCER_RETRIED = _developer("producer_retried")
 PRODUCER_GAVE_UP = _developer("producer_gave_up")
 # A second copy of a producer or scene step task, sent while another copy works, quit as it

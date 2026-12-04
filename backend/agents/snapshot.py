@@ -20,7 +20,7 @@ from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
-from . import one_agent_note
+from . import gift_season, one_agent_note
 from .page_for_producer import page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -32,8 +32,10 @@ AD_AS_IT_STANDS = (
 
 
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
-    """Today's date, the shared page and Product card, and the work kept for each ad."""
-    date = timezone.localdate().isoformat()
+    """Today's date, the shared page and Product card, the work kept for each ad, and in a
+    gift season the gift-idea note."""
+    today = timezone.localdate()
+    date = today.isoformat()
     jobs = list(session.jobs.select_related("product").order_by("number"))
     chat_files = chat_pictures(session, through=read_up_to)
     pictures = _chat_picture_list(chat_files, multi=len(jobs) > 1)
@@ -61,6 +63,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         AD_AS_IT_STANDS,
         *shared,
         *(notes or [f"Today: {date}."]),
+        gift_season.note_for(today),
         *breakdowns,
         pictures,
     )
