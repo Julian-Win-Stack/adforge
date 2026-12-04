@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("jobs", "0140_finished_ad_music_beat_cuts"),
+        ("jobs", "0141_planned_video_scene_count"),
     ]
 
     operations = [
