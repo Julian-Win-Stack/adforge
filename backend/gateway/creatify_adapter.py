@@ -118,7 +118,13 @@ class CreatifyProvider:
         return ClipStatus(state="working")
 
     def download(self, *, url: str) -> bytes:
-        return _unkeyed("GET", url, "Creatify's clip link", follow_redirects=True).content
+        return _unkeyed(
+            "GET",
+            url,
+            "Creatify's clip link",
+            follow_redirects=True,
+            headers={"User-Agent": USER_AGENT},
+        ).content
 
     def _store(self, data: bytes, name: str, media_type: str) -> str:
         """Put a picture or a video in fal's storage, as the `media_type` it is, named `name`
