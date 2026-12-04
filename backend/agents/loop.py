@@ -1364,8 +1364,9 @@ def _held_by_the_pause(agent: Agent, call: ToolCall, tool: type[Tool] | None) ->
 def _held_since_the_user_spoke(session: Session) -> str | None:
     """Why the calls left of the agent's turn are refused unrun, or None to run them: the
     shop owner paused and the agent hasn't been given the pause's note yet, so it reads it
-    before anything more runs."""
-    if paused(session) and unread_pause_notes(session).exists():
+    before anything more runs. This holds even once the shop owner's next message has ended
+    the pause: the calls were chosen before the agent knew of either."""
+    if unread_pause_notes(session).exists():
         return PAUSED
     return None
 
