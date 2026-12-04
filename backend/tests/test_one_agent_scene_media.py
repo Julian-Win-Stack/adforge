@@ -33,9 +33,12 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, product_plan())
-    Job.objects.get().product.library.filter(number=2).update(
-        file=file_store.save("native-shop-photo.png", picture(2400, 2800, (90, 110, 130)))
-    )
+    job = Job.objects.get()
+    source = next(item.source for item in library.library_of(job) if item.number == 2)
+    assert isinstance(source, library.PagePhoto)
+    native = file_store.save("native-shop-photo.png", picture(2400, 2800, (90, 110, 130)))
+    job.product.library.filter(number=2).update(file=native)
+    job.product.photos.filter(position=source.photo).update(file=native)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     Job.objects.get().product.library.filter(number=2).update(alone="yes")
@@ -90,6 +93,7 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
         for each in fake_model.turns_taken[-1].handoff.conversation
         if isinstance(each, ToolUse) and each.tool == "show_close_frame"
     ]
+    assert len(preview.pictures) == 2, preview.result
     [whole, close] = preview.pictures
     assert whole.key == start.key and close.key != start.key
     assert "1200 real pixels" in preview.result and "768 pixels wide" in preview.result
