@@ -5,6 +5,7 @@ import subprocess
 import wave
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -34,7 +35,7 @@ from .conftest import (
     video,
 )
 from .test_assembly import clip, generate, music
-from .test_write_plan import MIXED_SCENES, plan, write_through_chat
+from .test_write_plan import MIXED_SCENES, free_scene_from, plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -159,7 +160,7 @@ def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
     spoken = MIXED_SCENES[0]
-    shots = [{**MIXED_SCENES[2], "seconds": seconds} for seconds in (3.3, 3.8)]
+    shots = _two_product_views(3.3, 3.8)
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken, *shots]))
     job = Job.objects.get()
     for scene, colour in zip(job.scenes.order_by("number"), ("red", "lime", "blue"), strict=True):
@@ -261,10 +262,21 @@ def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
     assert track.seconds == 18
 
 
+def _two_product_views(close_seconds: float, detail_seconds: float) -> list[dict[str, Any]]:
+    close = {**free_scene_from(MIXED_SCENES[2]), "seconds": close_seconds}
+    detail = {
+        **close,
+        "shows": "A close detail of a thumb moving over the glaze.",
+        "distance": "detail",
+        "seconds": detail_seconds,
+    }
+    return [close, detail]
+
+
 def _music_only_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> Job:
-    shots = [{**MIXED_SCENES[2], "seconds": seconds} for seconds in (3.5, 4.5)]
+    shots = _two_product_views(3.5, 4.5)
     write_through_chat(
         producer, fake_model, product_page_url, plan(scenes=shots, person=None, voice=None)
     )

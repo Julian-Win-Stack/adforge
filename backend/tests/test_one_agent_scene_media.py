@@ -245,7 +245,9 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
 ) -> None:
     settings.QUALITY_CHECKS = False
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    planned = product_plan()
+    planned["scenes"][0]["start_photo"] = 2
+    write_through_chat(producer, fake_model, product_page_url, planned)
     producer.told(
         "Crop the shop photo.",
         ("use_shop_photo", {"scene": 1, "library_item": 2, "method": "crop"}),
@@ -264,7 +266,9 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
 def test_the_worker_recovers_a_shop_photo_and_its_paid_check_without_paying_again(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    planned = product_plan()
+    planned["scenes"][0]["start_photo"] = 2
+    write_through_chat(producer, fake_model, product_page_url, planned)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     producer.told(

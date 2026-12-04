@@ -492,7 +492,7 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
     assert read_page.fold_line.startswith("read_page: made") and "\n" not in read_page.fold_line
     # Nothing is deleted: the row keeps its whole answer.
     assert len(read_page.result) > len(read_page.fold_line)
-    # The latest library stays visible. The plan still folds, and the snapshot comes last.
+    # The early scene advice has served its purpose and its page answer stays folded.
     fold_past(settings, point)
     producer.told("Is this the finished edit?", "Yes, this is the finished edit.")
     given = {
@@ -500,7 +500,8 @@ def test_past_half_the_window_a_long_session_folds_its_oldest_calls_and_the_next
         for each in given_to_the_producer(producer_turns())
         if each.get("tool") in {"read_page", "write_plan"}
     }
-    assert given["read_page"] == read_page.result
+    assert given["read_page"].startswith(read_page.fold_line)
+    assert "Advice for the step starting now" not in given["read_page"]
     assert given["write_plan"].startswith(ToolCall.objects.get(tool="write_plan").fold_line)
     last = handoffs("produce")[-1]
     assert last["snapshot"].startswith(AD_AS_IT_STANDS)

@@ -30,7 +30,14 @@ from .test_edit_plan_form import filming_receipt
 from .test_mixed_assembly import _finished_clip
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
-from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan, write_through_chat
+from .test_write_plan import (
+    MIXED_SCENES,
+    PRODUCT_SHOT,
+    free_plan_from,
+    free_scene_from,
+    plan,
+    write_through_chat,
+)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -298,7 +305,8 @@ def test_a_replan_treats_changed_scenes_as_new_despite_the_same_as_request(
                         "same_as": 1,
                         "line": "I take this mug to the open window and watch the quiet street.",
                     },
-                    {**MIXED_SCENES[2], "same_as": 3, "starts_from": "drawn", "start_photo": None},
+                    free_scene_from({**MIXED_SCENES[2], "same_as": 3, "start_photo": None})
+                    | PRODUCT_SHOT,
                 ],
                 target_seconds=16,
             ),
@@ -306,11 +314,11 @@ def test_a_replan_treats_changed_scenes_as_new_despite_the_same_as_request(
         "I'll correct the plan before making anything.",
     )
 
-    refused = results_of("write_plan")[-1]
-    assert "Scene 1" in refused and "spoken words" in refused
-    assert "Scene 2" in refused and "starting picture" in refused
+    answer = results_of("write_plan")[-1]
+    assert "Scene 1" in answer and "spoken words" in answer
+    assert "Scene 2" in answer and "starting picture" in answer
     job.refresh_from_db()
-    assert "Saved as a new scene" in refused
+    assert "Saved as a new scene" in answer
     assert job.target_seconds == 16
     assert not set(job.scenes.values_list("pk", flat=True)) & {row[0] for row in original}
 
@@ -427,7 +435,10 @@ def test_a_replan_keeps_the_original_talking_clip_when_earlier_choices_match(
         (
             "write_plan",
             proposed
-            | {"scenes": [free_scene_from(kept), free_scene_from(uncertain)], "target_seconds": 18},
+            | {
+                "scenes": [free_scene_from(kept), free_scene_from(uncertain) | PRODUCT_SHOT],
+                "target_seconds": 18,
+            },
         ),
         "The old plan does not say enough about that close-up.",
     )
