@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from jobs.beats import track_beats
+from jobs.beat_tracking import track_beats
 from jobs.music_ending import (
     BEAT_CROSSFADE_SECONDS,
     FREE_CROSSFADE_SECONDS,
