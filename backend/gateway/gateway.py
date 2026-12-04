@@ -121,6 +121,32 @@ def text_step(*, if_unset: bool = False) -> Iterator[None]:
         _text_routes.reset(token)
 
 
+# What a background step checks before each paid request that makes something: it raises
+# to stop the step there (the shop owner's pause, agents/pause.py:stop_before_paid_work).
+_before_paid_work: ContextVar[Callable[[str], None] | None] = ContextVar(
+    "before_paid_work", default=None
+)
+
+
+@contextmanager
+def checked_before_paid_work(check: Callable[[str], None]) -> Iterator[None]:
+    """Inside this block, `check` runs before every paid request that draws, edits or films
+    something, given the request's purpose, and may raise to stop the work before it. A
+    request already sent is never stopped, nor a cheap look at something already made."""
+    token = _before_paid_work.set(check)
+    try:
+        yield
+    finally:
+        _before_paid_work.reset(token)
+
+
+def before_paying(purpose: str) -> None:
+    """Run the check `checked_before_paid_work` set, if any, before a paid request."""
+    check = _before_paid_work.get()
+    if check is not None:
+        check(purpose)
+
+
 def running_tool() -> ToolCall | None:
     """The tool call whose work is running now, if any."""
     return _running_tool.get()
@@ -668,6 +694,7 @@ def draw_picture(
     *, job: Job | None, purpose: str, prompt: str, quality: PictureQuality | None = None
 ) -> str:
     """Have a model draw a picture. Returns its key in the file store."""
+    before_paying(purpose)
     handoff = PortraitHandoff(prompt=prompt, quality=quality)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
 
@@ -695,6 +722,7 @@ def edit_picture(
     picture's shape (catalog.edit_size): a cut-out or a paint of a photo (#273 point 1).
     Returns the new picture's key in the file store. `details` are kept on its model call
     record for the caller."""
+    before_paying(purpose)
     handoff = PictureEditHandoff(
         prompt=prompt, pictures=list(pictures), details=details or {}, quality=quality
     )
@@ -776,6 +804,7 @@ def _picture_made(
                 lambda: _limited_picture(job, purpose, model, provider, make),
                 session=session,
                 save_intent=_save_picture_intent.get(),
+                paid_work=True,
             )
         except RefusedForMoney as refused:
             if not azure_set_up:
@@ -796,6 +825,7 @@ def _picture_made(
             lambda: _kept(purpose, model, make(provider, True)),
             session=session,
             save_intent=_save_picture_intent.get(),
+            paid_work=True,
         )
 
 
@@ -973,6 +1003,7 @@ def submit_broll_clip(
     from a starting picture, its first frame, or from example pictures, never both, each given
     by its key in the file store. This is what is paid for: every second of it. Returns the
     clip's id, to collect it with once it's made."""
+    before_paying(purpose)
     handoff = BrollClipHandoff(
         starting_picture=starting_picture_key,
         end_picture=end_picture_key,
@@ -1018,7 +1049,7 @@ def submit_broll_clip(
             ),
         )
 
-    return _recorded(job, purpose, model, provider.name, handoff, submit)
+    return _recorded(job, purpose, model, provider.name, handoff, submit, paid_work=True)
 
 
 def collect_clip(
@@ -1067,9 +1098,9 @@ class SavedMusic:
 
 
 def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> SavedMusic:
-    """Make music from the brief and keep up to `seconds` of it, starting at the beginning."""
-    from chat.models import Message
-    from jobs import assembly, notices
+    """Make music from the brief and keep the whole track: the music model writes a whole
+    song whatever length is asked, and the ad ends on that song's own ending (#1180)."""
+    from jobs import assembly
 
     handoff = MusicHandoff(prompt=prompt, seconds=seconds)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
@@ -1082,31 +1113,13 @@ def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> S
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / f"track{extension}"
             source.write_bytes(music)
-            original_seconds = assembly.seconds_of(source)
-            kept_seconds = original_seconds
-            kept = source
-            if original_seconds > handoff.seconds:
-                start = Path(folder) / f"start{extension}"
-                try:
-                    assembly.keep_audio_start(source, start, handoff.seconds)
-                    kept_seconds = assembly.seconds_of(start)
-                except assembly.AssemblyFailed as error:
-                    if job is None:
-                        raise
-                    notices.post_notice(
-                        job,
-                        notices.MUSIC_TRIM_FAILED,
-                        f"Could not shorten the made music. Kept the full track: {error}",
-                        Message.Level.PROBLEM,
-                    )
-                else:
-                    kept = start
-            key = file_store.save_file(f"{purpose}{extension}", kept)
+            track_seconds = assembly.seconds_of(source)
+            key = file_store.save_file(f"{purpose}{extension}", source)
         return _Made(
-            result=SavedMusic(key, kept_seconds),
-            output={"file": key, "seconds": kept_seconds},
+            result=SavedMusic(key, track_seconds),
+            output={"file": key, "seconds": track_seconds},
             bill=_Bill(
-                audio_seconds=original_seconds,
+                audio_seconds=track_seconds,
                 cost_usd=catalog.music_cost_usd(model),
             ),
         )
@@ -1328,6 +1341,7 @@ def _recorded[Result](
     remake: bool = True,
     retry: bool = True,
     save_intent: bool = False,
+    paid_work: bool = False,
 ) -> Result:
     """Run `make` with retries, recording every attempt: what was called, what it cost, how
     long it took, whether it worked, and any judgement, and what the model was `told` beside
@@ -1427,7 +1441,12 @@ def _recorded[Result](
         return with_retries(attempt) if retry else attempt()
 
     try:
-        return _remade_past_the_filter(make_attempt) if remake else make_attempt()
+        if not remake:
+            return make_attempt()
+        # A new picture or clip made past the filter is a new paid request.
+        return _remade_past_the_filter(
+            make_attempt, (lambda: before_paying(purpose)) if paid_work else lambda: None
+        )
     except OutsideServiceDown as error:
         raise OutsideServiceDown(
             f"The model provider was still down after {attempts} tries: {error}"
@@ -1439,16 +1458,20 @@ def _recorded[Result](
 REMAKES_AFTER_A_REFUSAL = 2
 
 
-def _remade_past_the_filter[Result](make: Callable[[], Result]) -> Result:
+def _remade_past_the_filter[Result](
+    make: Callable[[], Result], before_remaking: Callable[[], None] = lambda: None
+) -> Result:
     """What `make` makes, made again up to REMAKES_AFTER_A_REFUSAL more times while the
-    safety filter refuses what the model made, as each new try makes something new. A
-    refusal of what was sent comes again each time, so it goes straight up."""
+    safety filter refuses what the model made, as each new try makes something new, each
+    after `before_remaking` lets it. A refusal of what was sent comes again each time, so
+    it goes straight up."""
     for _ in range(REMAKES_AFTER_A_REFUSAL):
         try:
             return make()
         except BlockedBySafetyFilter as refused:
             if not refused.of_what_was_made:
                 raise
+        before_remaking()
     return make()
 
 

@@ -8,7 +8,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Use claims and prices from the page or the owner.
 - Set a product shot where the product is used. Start from a shop photo that shows that place or preserves a detail that matters.
 - Have something visibly move in the first second.
-- Confirm the plan with the owner before paid work.
+- The Ideas card's go covers the plan: start making the ad without asking again.
 
 ## Planning the ad
 
@@ -31,7 +31,6 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Choose what the page already answers and name the choice in one line.
 - When the owner already answered or says "just make it", use what they told you or make an assumption and say what it was.
 - Ask for an input you cannot guess, such as a missing voice file, in one plain sentence.
-- Confirm the plan with the owner before making anything paid.
 
 ## The plan
 

@@ -1050,3 +1050,22 @@ def test_the_mix_never_clips_when_the_music_swells_as_a_loud_voice_ends(tmp_path
     ).stderr
     levels = [float(row.rsplit(" ", 1)[-1]) for row in peak.splitlines() if "Peak level dB" in row]
     assert levels and max(levels) < 0
+
+
+def test_a_repeated_track_fades_to_the_ad_end_instead_of_restarting_under_it(
+    tmp_path: Path,
+) -> None:
+    silent = generate(tmp_path / "scene.mp4", "color=c=red:s=72x128:r=25", seconds=10)
+    ad = tmp_path / "ad.mp4"
+
+    repeated_from = assembly.join(
+        [(silent, replace(one_scene(10.0), sounded=False))],
+        ad,
+        music=music(tmp_path, seconds=4),
+        drawn=[],
+    )
+
+    assert repeated_from == pytest.approx(4, abs=0.01)
+    heard = ad.read_bytes()
+    playing = loudness(heard, "music", between=(8.0, 8.5))
+    assert loudness(heard, "music", between=(9.85, 10)) < playing - 10

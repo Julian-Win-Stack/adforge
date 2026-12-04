@@ -94,7 +94,7 @@ from . import (
     side_photos,
     step_lines,
 )
-from .beats import music_beats, on_the_beat
+from .beats import music_beats, music_join, on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
     FACT_CHECK_INSTRUCTIONS,
@@ -131,6 +131,7 @@ from .models import (
     SceneStep,
 )
 from .music_audio import MusicTiming
+from .music_ending import MusicJoin, NoEnding, Placement
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
 from .owner_direction import (
     keeps_exact_line,
@@ -4798,6 +4799,19 @@ class AdTimeline:
     repeat_music: bool = False
     beat_cuts: tuple[int, ...] = ()
     end_card_seconds: float = END_CARD_SECONDS
+    ending: MusicJoin | NoEnding | None = None
+
+    @property
+    def music_join(self) -> MusicJoin | None:
+        return self.ending if isinstance(self.ending, MusicJoin) else None
+
+    def ending_record(self) -> dict[str, Any] | None:
+        """How the music ends, as saved on the finished ad (ProducedItem.music_ending)."""
+        if isinstance(self.ending, MusicJoin):
+            return self.ending.record()
+        if isinstance(self.ending, NoEnding):
+            return {"faded": self.ending.why}
+        return None
 
     @property
     def end_card_start(self) -> float:
@@ -4827,6 +4841,8 @@ class AdTimeline:
         result.append(
             f"End card starts at {self.end_card_start:g}. The ad is {self.seconds:g} seconds long."
         )
+        if line := music_ending_line(self.ending_record()):
+            result.append(line)
         return result
 
     def records(self) -> list[dict[str, Any]]:
@@ -4930,6 +4946,28 @@ def _first_window_frame(clip: ProducedItem, start: float, end: float) -> float:
             f"{length} There is no video frame in that window. Choose a wider window."
         )
     return frame
+
+
+def same_music_ending(saved: dict[str, Any] | None, record: dict[str, Any] | None) -> bool:
+    """Whether a finished ad's music ended as `record` says: a fade is how ads joined before
+    music endings were recorded (`saved` blank) ended too."""
+    return saved == record or (saved is None and (record is None or "faded" in record))
+
+
+def music_ending_line(record: dict[str, Any] | None) -> str:
+    """One line on how the ad's music ends, from its saved record (ProducedItem.music_ending)."""
+    if not record:
+        return ""
+    if "faded" in record:
+        return (
+            "The music fades out at the end instead of ending on its own last chord: "
+            f"{record['faded']}."
+        )
+    joined = "on a beat" if record["on_beat"] else "at a quiet matching moment"
+    return (
+        f"The music ends on its song's own last chord at {record['hit']:g} seconds, joined to "
+        f"the song's ending {joined} at {record['seam']:g} seconds."
+    )
 
 
 def ad_timeline(
@@ -5059,12 +5097,16 @@ def ad_timeline(
     opening = assembly.opening_silence(first_word, lengths[0])
     end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
     repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
+    # Beats are read only as far as the ad can reach, never the whole song.
+    beat_room = 0.0 if repeat_music else MUSIC_BEAT_ROOM_SECONDS
+    opening_beats: list[float] | None = None
     if music is not None and not all(fixed):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
         found = music_beats(
             music,
-            through=sum(held_lengths) + end_card_seconds if repeat_music else None,
+            through=sum(held_lengths) + end_card_seconds + beat_room,
+            repeat=repeat_music,
         )
         music_timing = found.timing
         if found.times is None:
@@ -5075,6 +5117,7 @@ def ad_timeline(
                 )
             )
         else:
+            opening_beats = found.times
             playable_from = [
                 max(
                     assembly.minimum_film_seconds(opening=index == 0),
@@ -5216,9 +5259,37 @@ def ad_timeline(
             raise assembly.InvalidCutWindow(
                 f"{length} There is no video frame in that cut. Choose a wider window."
             )
+    captions = assembly.captions(placed, timed)
+    ending: MusicJoin | NoEnding | None = None
+    if music is not None:
+        if all(fixed):
+            opening_beats = music_beats(
+                music,
+                through=sum(row[2] for row in measured) + end_card_seconds + beat_room,
+                repeat=repeat_music,
+            ).times
+        card_start = placed[-1].end
+        ending = music_join(
+            music,
+            Placement(
+                card_start=card_start,
+                ad_seconds=round(card_start + end_card_seconds, 3),
+                opening_beats=opening_beats,
+                cuts=[cut.start for cut in placed[1:]],
+                speech=assembly.speech_times(placed, captions, sounded=sounded, heard=heard),
+            ),
+        )
+        if isinstance(ending, NoEnding):
+            warnings.append(
+                (
+                    notices.MUSIC_ENDING_NOT_FOUND,
+                    "The music fades out at the ad's end instead of ending on its song's own "
+                    f"final hit: {ending.why}.",
+                )
+            )
     return AdTimeline(
         placed,
-        assembly.captions(placed, timed),
+        captions,
         heard,
         warnings,
         windows,
@@ -5227,6 +5298,7 @@ def ad_timeline(
         repeat_music=repeat_music,
         beat_cuts=beat_cuts,
         end_card_seconds=end_card_seconds,
+        ending=ending,
     )
 
 
@@ -5287,6 +5359,7 @@ def assemble_ad(
             words_layer=layer,
             music_mix=music_mix,
             music_timing=timeline.music_timing,
+            music_ending=timeline.music_join,
             loudness_problem=loudness_problems.append,
         )
         for problem in loudness_problems:
@@ -5305,6 +5378,7 @@ def assemble_ad(
         end_card=card_record,
         music_mix=music_mix.record(),
         music_beat_cuts=list(timeline.beat_cuts),
+        music_ending=timeline.ending_record(),
         audio_mastering_attempted=True,
     )
     if page is None and job.scenes.exclude(on_screen="").exists():

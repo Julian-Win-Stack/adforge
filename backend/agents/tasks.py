@@ -20,7 +20,7 @@ from adforge import monitoring, tracing
 from adforge.retry import OutsideServiceDown
 from chat import messages, picture_progress
 from chat.models import Message, Session
-from gateway.gateway import asking_again, charged_to
+from gateway.gateway import asking_again, charged_to, checked_before_paid_work
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Image, Shown, UnusableReply
 from jobs import notices, product_card, step_lines
@@ -49,6 +49,7 @@ from . import (
     one_agent_scenes,
     page_panel,
     page_video_watch,
+    pause,
     plan_card,
     producer_page,
     step_signals,
@@ -62,6 +63,7 @@ from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
+from .replan_go import awaiting_replan_go
 from .scene_agent.draw_starting_picture import DrawRequestInterrupted
 from .scene_agent.keep_clip import restore_edits
 
@@ -425,7 +427,7 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
         for job in jobs
         if job.pk not in waiting
         and not notices.asked_since(job.ad_warnings, since)
-        and not _awaiting_replan_go(job, session)
+        and not awaiting_replan_go(job, session)
         and (part := _left_for_ad(session, job, numbered_ads=len(jobs) > 1))
     ]
     if not left:
@@ -494,7 +496,7 @@ def _production_since(job: Job) -> datetime | None:
         return None
     replan = job.tool_calls.filter(asked_about=REPLAN_GO, answer="made").last()
     if replan is not None:
-        if _awaiting_replan_go(job, job.session):
+        if awaiting_replan_go(job, job.session):
             return None
         return replan.created_at
     return job.created_at
@@ -521,33 +523,6 @@ def _chat_is_waiting(session: Session, since: datetime) -> bool:
             notices.asked_since(product.warnings, since)
             or (product.page_text and not product.photos.filter(from_video=None).exists())
         )
-    )
-
-
-def _awaiting_replan_go(job: Job, session: Session) -> bool:
-    """Leave a saved replan with the owner until the Producer starts making it after a reply."""
-    replan = job.tool_calls.filter(asked_about=REPLAN_GO, answer="made").last()
-    if replan is None:
-        return False
-    reply = session.messages.filter(
-        role=Message.Role.USER, created_at__gt=replan.created_at
-    ).first()
-    return (
-        reply is None
-        or not job.tool_calls.filter(
-            answer="made",
-            created_at__gt=reply.created_at,
-            tool__in=[
-                "run_planning_checks",
-                "create_person",
-                "create_music",
-                "draw_scene_picture",
-                "film",
-                "start_scene_agent",
-                "pass_note",
-                "assemble_ad",
-            ],
-        ).exists()
     )
 
 
@@ -837,11 +812,19 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                     ).exists()
                 ):
                     raise DrawRequestInterrupted
-                made = work.make(step)
+                with checked_before_paid_work(pause.stop_before_paid_work(step)):
+                    made = work.make(step)
             # Again once the work has written the prompt its model was given.
             _asked(traced, step, prompt=_prompt_given(step))
             _finish(step, work, made, session, traced)
         tracing.flush()
+    except pause.StoppedByPause as stopped:
+        tracing.flush()
+        with transaction.atomic():
+            Job.objects.select_for_update().get(pk=step.scene.job_id)
+            if not _still_running(step):
+                return
+            _stop_for_the_pause(step, stopped)
     # Whatever stops the step, it isn't left running: the producer is told why.
     except Exception as error:
         refused = isinstance(error, loop.Refused) and step.kind in one_agent_scenes.MAKING_STEPS
@@ -869,6 +852,27 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                     scene=step.scene.number,
                 )
             _told_it_ended(step)
+
+
+def _stop_for_the_pause(step: SceneStep, stopped: pause.StoppedByPause) -> None:
+    """End a running step the shop owner's pause stopped before its next paid request
+    (#1186): cancelled, as the pause cancels a step no worker took, with what it already
+    made kept, and a result telling the producer how far it got, which it reads with its
+    other results. The producer is woken only once the owner has written since: while the
+    pause holds, nothing new is said."""
+    step.status = SceneStep.Status.CANCELLED
+    step.reason = str(stopped)
+    step.finished_at = timezone.now()
+    step.result = (
+        f"Background step stopped by the shop owner's pause: {_step_name(step)}. "
+        f"{stopped.how_far} Nothing more was asked for. {_ended_partway_ways_on(step)}"
+    ).strip()
+    if (run := step.tool_call.scene_run) is not None:
+        step.result += one_agent_changes.result(run, step)
+    step.save(update_fields=["status", "reason", "result", "finished_at"])
+    step_signals.say_stopped_by_pause(step, stopped.how_far)
+    if not loop.paused(step.tool_call.session):
+        _told_it_ended(step)
 
 
 def _asked(traced: tracing.Traced, step: SceneStep, *, prompt: str) -> None:
