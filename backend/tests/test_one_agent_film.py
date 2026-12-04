@@ -220,7 +220,8 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     line = "I reach for the same cup before I open the curtains in the morning."
-    spoken = {**MIXED_SCENES[0], "line": line, "seconds": h3_clip_seconds(len(line.split()))}
+    planned = h3_clip_seconds(len(line.split()))
+    spoken = {**MIXED_SCENES[0], "line": line, "seconds": planned}
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
@@ -268,7 +269,7 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     assert fault in result.text
     assert "glass" in result.text and "differ from the planned line" in result.text
 
-    clean_end = spoken["seconds"] - 0.4
+    clean_end = planned - 0.4
     producer.told(
         "Use the clean part of that clip.",
         keep(1, still_wrong=fault, clean_seconds=[0, clean_end]),

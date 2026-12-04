@@ -5114,7 +5114,7 @@ def ad_timeline(
                     text_on_timeline=align_with_words,
                 )
 
-            played = lengths.copy()
+            played_lengths = lengths.copy()
             for index, sound in enumerate(sounded):
                 if sound:
                     start, end = assembly.spoken_clip_bounds(
@@ -5123,9 +5123,9 @@ def ad_timeline(
                         opening if index == 0 else 0.0,
                         last_words[index],
                     )
-                    played[index] = round(end - start, 3)
+                    played_lengths[index] = round(end - start, 3)
             fitted, off_beat = on_the_beat(
-                played,
+                played_lengths,
                 held_lengths,
                 found.times,
                 playable_from,

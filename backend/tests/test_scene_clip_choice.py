@@ -19,7 +19,7 @@ from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneSt
 from .archived_cards import edit_scene_fields
 from .conftest import ScriptedProducer, handoffs, paid_for, results_of
 from .test_one_agent_asked_changes import file_change
-from .test_one_agent_film import film, keep, product_plan, write_through_chat
+from .test_one_agent_film import film, keep, product_plan
 from .test_one_agent_scene_pictures import recent_results
 from .test_producer_auto_fix import (
     FLOATS,
@@ -29,6 +29,7 @@ from .test_producer_auto_fix import (
     queue_direct_clip,
 )
 from .test_producer_restarts import WorkerStopped, the_worker_stops
+from .test_write_plan import write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -142,11 +143,12 @@ def test_an_earlier_try_is_kept_against_its_restored_planned_seconds(
     proposed = product_plan()
     proposed["scenes"][1]["seconds"] = 4
     write_through_chat(producer, fake_model, product_page_url, proposed)
+    scene = Scene.objects.get(number=2)
+    assert scene.seconds == 4
     fake_model.answer_unscripted("produce", lambda _: turn())
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
 
-    scene = Scene.objects.get(number=2)
     producer.told(
         "Try a tighter version of the shot.",
         ("edit_scene", {"scene": 2, "scene_plan": edit_scene_fields(scene, seconds=2.5)}),
