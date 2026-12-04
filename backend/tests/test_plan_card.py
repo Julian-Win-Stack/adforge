@@ -3,11 +3,13 @@
 from typing import Any
 
 import pytest
+from django.db.models.signals import post_save
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agents import plan_card
-from agents.models import SystemNote
+from agents.models import SystemNote, ToolCall
+from agents.tasks import restart_dead_producers
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
@@ -30,6 +32,7 @@ from .conftest import (
 )
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
 from .test_producer_page_media import mark, marks_of
+from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -216,6 +219,41 @@ def _the_card(api: APIClient, session_id: str) -> dict[str, Any]:
     [card] = [m["plan_card"] for m in _messages(api, session_id) if m.get("plan_card")]
     shown: dict[str, Any] = card
     return shown
+
+
+def test_a_worker_resumes_a_card_saved_before_the_spoken_line_count_was_required(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    with (
+        pytest.raises(WorkerStopped),
+        the_worker_stops(
+            post_save,
+            Message,
+            when=lambda message: message.plan_card_id is not None,
+            after_commit=True,
+        ),
+    ):
+        _card_shown(producer, product_page_url)
+
+    checkpoint = ToolCall.objects.get(tool="show_plan_card")
+    saved = PlanCard.objects.get(tool_call=checkpoint)
+    assert not checkpoint.finished and _the_card(api, session_id)["id"] == saved.pk
+    for idea in checkpoint.arguments["ideas"]:
+        del idea["spoken_lines"]
+    checkpoint.save(update_fields=["arguments"])
+    for idea in saved.card["questions"][0]["choices"]:
+        del idea["spoken_lines"]
+    saved.save(update_fields=["card"])
+
+    the_producer_died(session_id)
+    producer.fake_model.answer_unscripted("produce", lambda _: turn())
+    restart_dead_producers()
+
+    checkpoint.refresh_from_db()
+    assert checkpoint.finished and checkpoint.answer == "made"
+    assert checkpoint.result.startswith("The Ideas card is shown.")
+    assert _the_card(api, session_id)["id"] == saved.pk
+    assert PlanCard.objects.filter(session_id=session_id).count() == 1
 
 
 def test_a_reference_ideas_difference_is_kept_and_returned_with_that_idea(

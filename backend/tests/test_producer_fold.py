@@ -24,13 +24,15 @@ from agents import playbooks
 from agents.fold import fold_if_past, fold_point
 from agents.models import SystemNote, ToolCall
 from agents.tasks import restart_dead_producers
-from chat.models import Session
+from chat import messages
+from chat.models import Attachment, Message, Session
 from gateway import catalog
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse, TurnReply, TurnRequest
+from jobs.end_card_example import EXAMPLE_HEADING
 from jobs.library import keep_sent_list
-from jobs.models import Job, ProducedItem, Scene
+from jobs.models import Job, PlanCard, ProducedItem, Scene
 
 from .conftest import (
     KEEP_PAGE_TEXT,
@@ -53,7 +55,7 @@ from .test_one_agent_scene_pictures import draw
 from .test_plan_card import CARD, IDEAS, _answer, _card_shown, _the_card
 from .test_producer_clip import clipped, pictured, ready, spoken  # noqa: F401 (fixtures)
 from .test_producer_restarts import WorkerStopped, the_worker_stops
-from .test_write_plan import free_plan_from
+from .test_write_plan import free_plan_from, write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -389,6 +391,152 @@ def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_
         assert results_of("give_up")[-1].startswith(f"Scene {number}'s run ended")
         shown.refresh_from_db()
         assert bool(shown.fold_line) == (number == 2)
+
+
+@pytest.mark.parametrize("already_delivered", [False, True])
+def test_a_later_ideas_card_uses_people_tips_before_its_plan(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    sized: None,
+    settings: Settings,
+    already_delivered: bool,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    settings.FOLD_SHARE_OF_CALLS = 1
+    fold_past(settings, 1)
+    people = {**IDEAS[1], "who_is_on_screen": "A customer raises the mug.", "spoken_lines": 1}
+    people_card = {**CARD, "ideas": [IDEAS[0], people, IDEAS[2]]}
+    _card_shown(producer, product_page_url, card=people_card if already_delivered else CARD)
+    first_card = _the_card(api, session_id)
+    fake_model.respond("produce", turn(says="I have your first idea."))
+    assert _answer(api, session_id, first_card["id"], choices={"plan": 0}).status_code == 201
+    request = "Use only words in the first ad."
+    first_plan = free_plan(free_scene(text_only=True, owner_text_only_quote=request))
+    producer.told(request, ("write_plan", first_plan), "I saved the first plan.")
+    first = Job.objects.get(session_id=session_id)
+    assert first.scenes.get().kind == Scene.Kind.TEXT
+    _show_finished_ad(first)
+    first_shown = call("show_plan_card")
+    if already_delivered:
+        assert first_shown.fold_line
+
+    producer.told("Give me ideas for a second ad.", turn(calls=[("show_plan_card", people_card)]))
+    second = PlanCard.objects.latest("pk")
+    shown = first_shown if already_delivered else ToolCall.objects.get(pk=second.tool_call_id)
+    producer.told("What would the person do?", "They lift the mug.")
+    result = _given_result(fake_model, shown)
+    assert playbooks.read("people") in result and playbooks.read("talking-scene") in result
+    shown.refresh_from_db()
+    assert bool(shown.fold_line) == already_delivered
+
+    fake_model.respond("produce", turn(says="I have your second idea."))
+    assert _answer(api, session_id, second.pk, choices={"plan": 1}).status_code == 201
+    second_ad = Job.objects.get(session_id=session_id, number=2)
+    assert not second_ad.scenes.exists()
+    producer.told("What will the second ad show?", "A customer uses the mug.")
+    assert _given_result(fake_model, shown) == result
+
+    second_plan = free_plan(
+        free_scene(saved_person_in_shot=True, line="I reach for this."),
+        ad=2,
+        person={"looks": "Long hair", "gender": "woman"},
+        voice="A quiet, conversational voice",
+    )
+    producer.told("Write the second plan.", ("write_plan", second_plan), "I saved the plan.")
+    assert second_ad.scenes.count() == 1
+    assert _given_result(fake_model, shown) == result
+    assert playbooks.read("people") not in results_of("write_plan")[-1]
+    assert playbooks.read("talking-scene") not in results_of("write_plan")[-1]
+
+
+def test_folded_editing_tips_return_for_an_ad_planned_after_delivery(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    sized: None,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    settings.FOLD_SHARE_OF_CALLS = 1
+    fold_past(settings, 1)
+    request = "Use only words in the first ad."
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(free_scene(text_only=True, owner_text_only_quote=request)),
+        owner_request=request,
+    )
+    first = Job.objects.get()
+    delivered_tips = call("write_plan")
+    assert all(playbooks.read(book) in delivered_tips.result for book in ("edit", "sound"))
+    assert playbooks.read("checking") in delivered_tips.result
+    assert EXAMPLE_HEADING in delivered_tips.result
+    _show_finished_ad(first)
+
+    producer.told("Thanks for the first ad.", "Glad it is ready.")
+    delivered_tips.refresh_from_db()
+    assert delivered_tips.fold_line
+    producer.told("I want another one.", "I can save a second plan.")
+    folded = _given_result(fake_model, delivered_tips)
+    assert playbooks.read("edit") not in folded
+
+    producer.told("Give me ideas for a second ad.", turn(calls=[("show_plan_card", CARD)]))
+    card = _the_card(api, session_id)
+    fake_model.respond("produce", turn(says="I have your second idea."))
+    assert _answer(api, session_id, card["id"], choices={"plan": 0}).status_code == 201
+    second = Job.objects.get(session_id=session_id, number=2)
+    request = "Use only words in the second ad."
+    second_plan = free_plan(
+        free_scene(text_only=True, owner_text_only_quote=request), ad=second.number
+    )
+    producer.told(request, ("write_plan", second_plan), "The second plan is ready to edit.")
+    assert second.scenes.get().kind == Scene.Kind.TEXT
+    restored = _given_result(fake_model, delivered_tips)
+    assert restored.startswith(delivered_tips.fold_line)
+    assert restored.endswith(f"{playbooks.read('edit')}\n\n{playbooks.read('sound')}")
+    assert playbooks.read("checking") not in restored
+    assert EXAMPLE_HEADING not in restored
+
+    second_example = ToolCall.objects.get(tool="write_plan", job=second)
+    assert EXAMPLE_HEADING in second_example.result
+    assert playbooks.read("edit") not in second_example.result
+    producer.told("What is left to edit?", "The end card is ready to use.")
+    second_example.refresh_from_db()
+    assert not second_example.fold_line
+    assert EXAMPLE_HEADING in _given_result(fake_model, second_example)
+
+    _show_finished_ad(second)
+    producer.told("Is the second ad ready?", "Both ads are ready.")
+    assert _given_result(fake_model, delivered_tips) == folded
+    second_example.refresh_from_db()
+    assert second_example.fold_line
+
+
+def _given_result(fake_model: FakeModel, tool: ToolCall) -> str:
+    [given] = [
+        each
+        for each in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(each, ToolUse) and each.call_id == tool.call_id
+    ]
+    return given.result
+
+
+def _show_finished_ad(job: Job) -> None:
+    assert job.session is not None
+    ad = job.produced.create(
+        kind=ProducedItem.Kind.FINISHED_AD, file=f"ad-{job.number}.mp4", version=1
+    )
+    messages.add(
+        job.session,
+        role=Message.Role.AGENT,
+        carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
+    )
 
 
 def test_a_producer_that_folded_replied_then_died_takes_no_turn_when_started_again(

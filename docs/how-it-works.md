@@ -146,7 +146,8 @@ Replies with full page tips stay whole until a plan is saved. Product-shot and s
 tips can stay in a folded reply during scene work. Checking stays whole during scene work.
 Replies carrying people or talking-scene tips stay whole from the Ideas card through the
 last filmed scene being kept or given up. Editing and sound stay whole until every ad with
-scenes has been shown to the owner.
+scenes has been shown to the owner. If the owner starts another ad later, the relevant tips
+can return in the folded reply while the new ad needs them.
 The [tip table](../backend/agents/producer_tips.py) sets these rules.
 
 ## Asked changes

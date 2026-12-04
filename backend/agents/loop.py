@@ -728,7 +728,11 @@ def settle(
 
     # A tool may commit its answer with its work before the loop finishes the checkpoint.
     # A restart settles that same answer without running the tool or applying a newer pause.
-    committed = restarted and call.answer == "made" and bool(call.result)
+    committed = call.result if restarted and call.answer == "made" else ""
+    if restarted and not committed and call.tool == "show_plan_card":
+        from .plan_card import saved_card_answer
+
+        committed = saved_card_answer(call)
     boundary_refusal = None if committed else execution_boundary.before_tool(agent, call)
     tool = (
         None if committed else next((tool for tool in agent.tools if tool.name == call.tool), None)
@@ -742,7 +746,7 @@ def settle(
         number = _calls_since_the_user_spoke(call.session, up_to=call)
         if committed:
             answer = ToolAnswer.handed_back(
-                ToolResult(call.result, [Image(**picture) for picture in call.pictures])
+                ToolResult(committed, [Image(**picture) for picture in call.pictures])
             )
         elif boundary_refusal is not None:
             answer = ToolAnswer.cant(f"{REFUSED} {boundary_refusal} Nothing was done.")
@@ -1255,15 +1259,16 @@ def _conversation(
         message.role == Message.Role.USER and message.step_ad is not None for message in said
     )
     numbered_ads = has_ad_context and session.jobs.count() > 1
-    keep_scene_advice = False
-    compact_product_page = False
-    if any(
-        isinstance(each, ToolCall) and each.fold_line and producer_tips.has_early_scene_advice(each)
-        for each in in_order
-    ):
-        work = producer_tips.fold_protection(session)
-        keep_scene_advice = work.planning or work.making_scenes
-        compact_product_page = work.product_shots
+    work = (
+        producer_tips.fold_protection(session)
+        if any(
+            isinstance(each, ToolCall)
+            and each.fold_line
+            and producer_tips.has_restorable_advice(each)
+            for each in in_order
+        )
+        else None
+    )
     conversation: list[Happened] = []
     for each in in_order:
         if (
@@ -1283,17 +1288,15 @@ def _conversation(
                 still_shown=isinstance(each, ToolCall)
                 and each.pk in still_shown
                 and not (
-                    compact_product_page
+                    work is not None
+                    and work.product_shots
                     and each.fold_line
                     and each.tool in producer_tips.PAGE_TOOLS
                     and producer_tips.has_early_scene_advice(each)
                 ),
                 numbered_ads=numbered_ads,
-                folded_advice=producer_tips.early_scene_advice(each)
-                if keep_scene_advice
-                and isinstance(each, ToolCall)
-                and each.fold_line
-                and producer_tips.has_early_scene_advice(each)
+                folded_advice=work.restore(each)
+                if work is not None and isinstance(each, ToolCall) and each.fold_line
                 else "",
             )
         )

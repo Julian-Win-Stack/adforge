@@ -36,6 +36,11 @@ _NO_PHOTO_NEXT = (
 )
 
 
+def saved_card_answer(call: ToolCall) -> str:
+    """Recover the answer when the owner-visible card committed before the tool did."""
+    return _CARD_SHOWN if PlanCard.objects.filter(tool_call=call).exists() else ""
+
+
 class Idea(BaseModel):
     """One idea the shop owner can make into an ad."""
 
@@ -130,8 +135,8 @@ class ShowPlanCard(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        if PlanCard.objects.filter(tool_call=call).exists():
-            return _CARD_SHOWN
+        if answer := saved_card_answer(call):
+            return answer
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")

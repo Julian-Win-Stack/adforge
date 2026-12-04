@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from django.db.models import Q
@@ -31,16 +32,20 @@ PAGE: tuple[playbooks.Playbook, ...] = (
 PLANNED: tuple[playbooks.Playbook, ...] = ("checking",)
 SCENE_KINDS: tuple[playbooks.Playbook, ...] = ("people", "talking-scene")
 EDITING: tuple[playbooks.Playbook, ...] = ("edit", "sound")
+_RESTORABLE = frozenset((*EARLY_SCENE_ADVICE, *SCENE_KINDS, *EDITING))
 
 
-def _ideas_tips(call: ToolCall) -> tuple[playbooks.Playbook, ...]:
-    card = PlanCard.objects.filter(tool_call=call).first()
+def _card_ideas(card: PlanCard | None) -> list[dict[str, Any]]:
     if card is None:
-        return ()
-    ideas = next(
+        return []
+    ideas: list[dict[str, Any]] = next(
         (question["choices"] for question in card.card["questions"] if question["key"] == "plan"),
         [],
     )
+    return ideas
+
+
+def _ideas_tips(ideas: list[dict[str, Any]]) -> tuple[playbooks.Playbook, ...]:
     names: list[playbooks.Playbook] = []
     who = [idea.get("who_is_on_screen") for idea in ideas]
     if any(person and not person.lstrip().casefold().startswith("no one") for person in who):
@@ -67,7 +72,7 @@ def _at_this_step(call: ToolCall) -> tuple[playbooks.Playbook, ...]:
 
         return PAGE if f"\n\n{PAGE_HEADING}" in call.result else ()
     if call.tool == "show_plan_card":
-        return _ideas_tips(call)
+        return _ideas_tips(_card_ideas(PlanCard.objects.filter(tool_call=call).first()))
     if call.job is None:
         return ()
     scenes = list(call.job.scenes.order_by("number"))
@@ -115,8 +120,16 @@ def has_early_scene_advice(call: ToolCall) -> bool:
     return any(name in EARLY_SCENE_ADVICE for name in call.tip_files)
 
 
-def early_scene_advice(call: ToolCall) -> str:
-    """Keep only these original files in a folded answer while the scene work needs them."""
+def has_advice_or_example(call: ToolCall) -> bool:
+    return bool(call.tip_files) or EXAMPLE_HEADING in call.result
+
+
+def has_restorable_advice(call: ToolCall) -> bool:
+    return not _RESTORABLE.isdisjoint(call.tip_files)
+
+
+def _saved_advice(call: ToolCall, names: frozenset[playbooks.Playbook]) -> str:
+    """Keep only the original files that the current ad work needs in a folded answer."""
     _, separator, appendix = call.result.rpartition(_ADVICE_HEADING)
     if not separator:
         return ""
@@ -124,7 +137,7 @@ def early_scene_advice(call: ToolCall) -> str:
     if len(books) != len(call.tip_files):
         return ""
     return "\n\n".join(
-        book for name, book in zip(call.tip_files, books, strict=True) if name in EARLY_SCENE_ADVICE
+        book for name, book in zip(call.tip_files, books, strict=True) if name in names
     )
 
 
@@ -134,6 +147,7 @@ class FoldProtection:
 
     planning: bool
     making_scenes: bool
+    scene_advice: frozenset[playbooks.Playbook]
     ads_to_show: bool
     product_shots: bool
     shown_ads: dict[UUID, datetime]
@@ -147,18 +161,39 @@ class FoldProtection:
         return bool(
             (self.planning and files.intersection(PAGE))
             or (self.making_scenes and files.intersection(PLANNED))
-            or ((self.planning or self.making_scenes) and files.intersection(SCENE_KINDS))
+            or files.intersection(self.scene_advice)
             or (self.ads_to_show and files.intersection(EDITING))
             or has_pending_example
         )
 
+    def restore(self, call: ToolCall) -> str:
+        names = self.scene_advice
+        if self.planning or self.making_scenes:
+            names = names.union(EARLY_SCENE_ADVICE)
+        if self.ads_to_show:
+            names = names.union(EDITING)
+        return "" if names.isdisjoint(call.tip_files) else _saved_advice(call, names)
+
 
 def fold_protection(session: Session) -> FoldProtection:
+    from .plan_card import open_card
+
     jobs = session.jobs.all()
     started = jobs.filter(~Q(idea="") | Q(scenes__removed_at__isnull=True, scenes__isnull=False))
+    planning = not started.exists()
     scenes = list(Scene.objects.filter(job__session=session))
     filmed = [scene for scene in scenes if scene.kind != Scene.Kind.TEXT]
     making = any(not one_agent_note.scene_settled(scene) for scene in filmed)
+    if planning or making:
+        scene_advice = frozenset(SCENE_KINDS)
+    else:
+        selected = (
+            jobs.filter(idea="", chosen_plan__isnull=False)
+            .exclude(id__in={scene.job_id for scene in scenes})
+            .values_list("chosen_plan__idea", flat=True)
+        )
+        ideas = [*_card_ideas(open_card(session)), *(idea for idea in selected if idea)]
+        scene_advice = frozenset(_ideas_tips(ideas))
     product_shots = any(one_agent_note.shows_product_only(scene) for scene in filmed)
     ads = dict(
         ProducedItem.objects.filter(
@@ -174,4 +209,11 @@ def fold_protection(session: Session) -> FoldProtection:
         .values_list("file", "message__created_at")
     }
     ads_to_show = any(scene.job_id not in shown_ads for scene in scenes)
-    return FoldProtection(not started.exists(), making, ads_to_show, product_shots, shown_ads)
+    return FoldProtection(
+        planning=planning,
+        making_scenes=making,
+        scene_advice=scene_advice,
+        ads_to_show=ads_to_show,
+        product_shots=product_shots,
+        shown_ads=shown_ads,
+    )
