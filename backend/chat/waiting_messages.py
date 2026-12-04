@@ -26,6 +26,7 @@ def can_change(message: Message, locked: Session) -> bool:
     )
     if (
         not waiting
+        or message.sent_now_at is not None
         or message.taken_by_code
         or message.answers_plan_card_id is not None
         or message.chosen_clip_id is not None

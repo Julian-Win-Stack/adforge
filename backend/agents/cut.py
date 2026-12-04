@@ -1,7 +1,8 @@
-"""Cut turns (spec #1183). The session's cut stamp only goes up: each press of Pause raises it.
-A producer turn remembers the stamp it began under. Once the session's stamp is higher, the
-turn is a cut turn, whatever happened to the pause since: its reply is never shown, and a
-call of it that hasn't started is not run."""
+"""Cut turns (spec #1183). The session's cut stamp only goes up: each press of Pause raises it,
+and so does Send now while a turn is in flight (agents/send_now.py). A producer turn
+remembers the stamp it began under. Once the session's stamp is higher, the turn is a cut
+turn, whatever happened to the pause since: its reply is never shown, and a call of it that
+hasn't started is not run."""
 
 import contextvars
 import threading
@@ -16,9 +17,30 @@ from jobs import notices
 
 from .models import ToolCall
 
-# What a call of a cut turn hands back to the agent, instead of running.
+# What a call of a cut turn hands back to the agent, instead of running: by a Pause, or by
+# Send now.
 CUT = "Not run. The shop owner pressed Pause before this call started."
 NOT_RUN = f"{CUT} Nothing was done."
+SEND_NOW_CUT = (
+    "Not run. The shop owner used Send now on a message before this call started, so you "
+    "read it first."
+)
+SEND_NOW_NOT_RUN = f"{SEND_NOW_CUT} Nothing was done."
+
+
+def cut_by_send_now(session_id: UUID | str) -> bool:
+    """Whether the shop owner's latest cut in the session was Send now, not Pause."""
+    return bool(Session.objects.filter(pk=session_id, cut_by=Session.CutBy.SEND_NOW).exists())
+
+
+def not_started(session_id: UUID | str) -> str:
+    """What a call of a cut turn hands back, refused as it starts."""
+    return SEND_NOW_CUT if cut_by_send_now(session_id) else CUT
+
+
+def not_run(session_id: UUID | str) -> str:
+    """What a call of a cut turn hands back, answered without running."""
+    return SEND_NOW_NOT_RUN if cut_by_send_now(session_id) else NOT_RUN
 
 
 # The turn whose model call runs on this context, as (session id, stamp), for work inside it
@@ -39,11 +61,12 @@ class TurnCut(Exception):
     """The turn in flight was cut while its model call was still out."""
 
 
-def raise_stamp(locked: Session) -> None:
+def raise_stamp(locked: Session, by: str = Session.CutBy.PAUSE) -> None:
     """Cut the producer's turn in flight in `locked`, a session row the caller holds the lock
-    of. Pause calls this; so can any other action that cuts the turn."""
+    of, `by` Pause or Send now."""
     locked.cut_stamp += 1
-    locked.save(update_fields=["cut_stamp"])
+    locked.cut_by = by
+    locked.save(update_fields=["cut_stamp", "cut_by"])
 
 
 def stamp_now(session: Session) -> int:
@@ -119,11 +142,14 @@ def record_cut(session: Session, *, says: str | None, calls: list[str] | None, w
 
 
 def note_not_run(session: Session, calls: Sequence[tuple[str, object]]) -> None:
-    """Add the calls of a cut turn that were not run to the latest note of the pause, so the
-    producer knows on its next run."""
+    """Add the calls of a cut turn that were not run to what the producer reads next of the
+    cut: the latest note of the pause, or the line of the message sent now."""
     from .models import SystemNote
 
     if not calls:
+        return
+    if cut_by_send_now(session.pk):
+        _note_not_run_for_send_now(session, calls)
         return
     with transaction.atomic():
         note = (
@@ -137,6 +163,27 @@ def note_not_run(session: Session, calls: Sequence[tuple[str, object]]) -> None:
         named = "; ".join(_named(tool, arguments) for tool, arguments in calls)
         note.text += f" Not run because of the pause: {named}."
         note.save(update_fields=["text"])
+
+
+def _note_not_run_for_send_now(session: Session, calls: Sequence[tuple[str, object]]) -> None:
+    """Add the calls not run to the newest message sent now that the producer hasn't been
+    given yet."""
+    with transaction.atomic():
+        Session.objects.select_for_update().get(pk=session.pk)
+        message = (
+            session.messages.filter(send_now_cut__isnull=False, producer_given_at__isnull=True)
+            .order_by("-seq")
+            .first()
+        )
+        if message is None:
+            return
+        cut = dict(message.send_now_cut or {})
+        cut["not_run"] = [
+            *cut.get("not_run", []),
+            *(_named(tool, arguments) for tool, arguments in calls),
+        ]
+        message.send_now_cut = cut
+        message.save(update_fields=["send_now_cut"])
 
 
 def _named(tool: str, arguments: object) -> str:
