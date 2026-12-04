@@ -231,3 +231,40 @@ def test_music_saved_before_whole_songs_were_kept_ends_as_before_and_is_not_paid
     }
     assert recorded(api, producer.session_id, kind=MUSIC_ENDING_NOT_FOUND.name)
     assert not handoffs("make_music")
+
+
+@pytest.mark.real_ffmpeg
+def test_a_short_ring_out_moves_the_final_hit_to_a_later_beat_and_ends_in_silence(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_through_chat(
+        producer, fake_model, product_page_url, plan(scenes=_three_shots(), person=None, voice=None)
+    )
+    job = Job.objects.get()
+    job.scenes.update(fact_checked=True)
+    for scene in job.scenes.order_by("number"):
+        _finished_clip(scene, clip(tmp_path, f"made-{scene.number}", seconds=5), 5, last_word=0.9)
+    _whole_song(fake_model)
+    monkeypatch.setattr(FakeModel, "SONG_RING_SECONDS", 1.5)
+
+    ad = _make_and_join(producer)
+
+    card = _card_start(ad)
+    hit = _ending(ad)["hit"]
+    assert ad.seconds is not None
+    # The ring-out is too short to fill the card: the hit waits for a later beat, so no
+    # more than half a second of silence ends the ad.
+    assert card < hit <= ad.seconds - 0.5
+    assert (hit - card) % BEAT == pytest.approx(0, abs=0.04) or (hit - card) % BEAT == (
+        pytest.approx(BEAT, abs=0.04)
+    )
+    rendered = file_store.read(ad.file)
+    assert _hit_heard(rendered, tmp_path) == pytest.approx(hit, abs=0.04)
+    sound = _heard(rendered, tmp_path, "anull")
+    usual = float(np.sqrt(np.mean(sound[round(2 * RATE) : round(4 * RATE)] ** 2)))
+    ending = float(np.sqrt(np.mean(sound[-round(0.25 * RATE) :] ** 2)))
+    assert ending < usual / 4  # At least 12 dB under the music's usual level.

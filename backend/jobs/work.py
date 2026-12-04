@@ -4948,6 +4948,12 @@ def _first_window_frame(clip: ProducedItem, start: float, end: float) -> float:
     return frame
 
 
+def same_music_ending(saved: dict[str, Any] | None, record: dict[str, Any] | None) -> bool:
+    """Whether a finished ad's music ended as `record` says: a fade is how ads joined before
+    music endings were recorded (`saved` blank) ended too."""
+    return saved == record or (saved is None and (record is None or "faded" in record))
+
+
 def music_ending_line(record: dict[str, Any] | None) -> str:
     """One line on how the ad's music ends, from its saved record (ProducedItem.music_ending)."""
     if not record:
@@ -5097,7 +5103,11 @@ def ad_timeline(
     if music is not None and not all(fixed):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
-        found = music_beats(music, through=sum(held_lengths) + end_card_seconds + beat_room)
+        found = music_beats(
+            music,
+            through=sum(held_lengths) + end_card_seconds + beat_room,
+            repeat=repeat_music,
+        )
         music_timing = found.timing
         if found.times is None:
             warnings.append(
@@ -5254,7 +5264,9 @@ def ad_timeline(
     if music is not None:
         if all(fixed):
             opening_beats = music_beats(
-                music, through=sum(row[2] for row in measured) + end_card_seconds + beat_room
+                music,
+                through=sum(row[2] for row in measured) + end_card_seconds + beat_room,
+                repeat=repeat_music,
             ).times
         card_start = placed[-1].end
         ending = music_join(

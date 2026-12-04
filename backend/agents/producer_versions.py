@@ -562,9 +562,13 @@ def assemble_the_ad(
         ) from failed
 
 
-def _same_ending(record: dict[str, Any] | None) -> dict[str, Any]:
-    """Filter finished ads to the ones whose music ended the same way."""
-    return {"music_ending__isnull": True} if record is None else {"music_ending": record}
+def _same_ending(record: dict[str, Any] | None) -> Q:
+    """Finished ads whose music ended the same way. A fade is how ads joined before music
+    endings were recorded ended too, so those are not joined again."""
+    same = Q(music_ending__isnull=True)
+    if record is None:
+        return same
+    return Q(music_ending=record) | same if "faded" in record else Q(music_ending=record)
 
 
 def _assemble_current(
@@ -592,13 +596,16 @@ def _assemble_current(
             card_key = "words_page" if layer is not None else "card"
             card = layer if layer is not None else end_card_parts(job, say=False).record()
             current = latest(job, ProducedItem.Kind.FINISHED_AD)
-            for ad in job.produced.filter(
-                kind=ProducedItem.Kind.FINISHED_AD,
-                made_from=music,
-                audio_mastering_attempted=True,
-                music_beat_cuts=list(timeline.beat_cuts),
-                **_same_ending(timeline.ending_record()),
-            ).order_by("-version"):
+            for ad in (
+                job.produced.filter(
+                    kind=ProducedItem.Kind.FINISHED_AD,
+                    made_from=music,
+                    audio_mastering_attempted=True,
+                    music_beat_cuts=list(timeline.beat_cuts),
+                )
+                .filter(_same_ending(timeline.ending_record()))
+                .order_by("-version")
+            ):
                 if (
                     ad.music_mix == mix_record
                     and timeline.matches(ad.cuts)

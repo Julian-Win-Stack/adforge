@@ -52,6 +52,8 @@ MIX_PEAK = 0.89
 # Music that runs out before the ad ends fades out over this long rather than stopping dead.
 MUSIC_FADE_SECONDS = 2
 MUSIC_END_FADE_SECONDS = 1.2
+# A repeat of the track shorter than this, at the ad's end, plays on without a fade.
+REPEAT_SLIVER_SECONDS = 0.25
 MUSIC_PLAYBACK_RATE = 48000
 
 # How many words a caption shows at once, at most: few enough to read at a glance.
@@ -1375,10 +1377,10 @@ def join(
     speech = speech_times([cut for _, cut in parts], drawn, sounded=sounded, heard=heard)
     played = music_seconds
     if repeats:
-        # A repeat that plays longer than the fade fades to the ad's end, rather than stop
-        # with its intro starting again under the end card; a sliver of one plays on.
+        # A repeated track fades to the ad's end rather than stop with its intro starting
+        # again under the end card; only a sliver of a repeat plays on unfaded.
         last_play = ad_seconds - music_seconds * repeats
-        played = ad_seconds + (last_play > MUSIC_END_FADE_SECONDS)
+        played = ad_seconds + 1.0 if last_play > REPEAT_SLIVER_SECONDS else ad_seconds
     music_for_ad = music_filters(played, ad_seconds, speech, music_mix, music_ending)
     filters.append(
         music_graph(f"[{music_input}:a]", music_timing, repeats, music_for_ad, music_ending)

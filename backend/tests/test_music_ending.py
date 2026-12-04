@@ -57,6 +57,23 @@ def test_a_final_hit_that_rings_out_to_silence_is_the_ending() -> None:
     assert 32.0 <= ending.last_sound <= 33.0
 
 
+@pytest.mark.parametrize("louder_bar_at", [8.0, 12.0])
+def test_a_final_chord_softer_than_the_bars_before_it_is_not_taken_for_an_earlier_peak(
+    louder_bar_at: float,
+) -> None:
+    # Bars of a held hum with one louder bar before the end; the final chord, 3 dB under the
+    # hum, rings for 5 s. Walking back from the end reaches the louder bar, but the music
+    # keeps playing after it.
+    bars = _hum(20.0)
+    bars[round(louder_bar_at * RATE) : round((louder_bar_at + 0.4) * RATE)] *= 2
+    chord = 0.25 * 10 ** (-3 / 20) * _hit(5.0) / 0.8
+    song = np.concatenate([bars, chord, np.zeros(RATE)]).astype(np.float32)
+
+    ending = find_ending(song, RATE)
+
+    assert ending == NoEnding("the music keeps playing after what looks like its final hit")
+
+
 def test_a_fade_out_with_no_final_hit_has_no_ending() -> None:
     song = _knocks(_hum(30.0), until=30.0)
     song[-6 * RATE :] *= np.linspace(1, 0, 6 * RATE)

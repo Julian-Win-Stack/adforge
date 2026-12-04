@@ -25,6 +25,11 @@ ATTACK_DB = 4.0
 HIT_UNDER_SONG_DB = 10.0
 # The ring-out falls toward silence: the last sound is this far under the hit.
 RING_FALLS_DB = 20.0
+# The final hit rises from the music before it to its loudest within this long.
+HIT_RISE_SECONDS = 0.5
+# While still loud, a ring-out falls at least this much over each span of this long.
+RING_FALL_PER_SPAN_DB = 3.0
+RING_FALL_SPAN_SECONDS = 3.0
 SHORTEST_RING_SECONDS = 0.3
 LONGEST_RING_SECONDS = 15.0
 # How far before the hit the onset that starts it is looked for.
@@ -45,6 +50,8 @@ FREE_SEAM_STEP = 0.05
 FREE_CROSSFADE_SECONDS = 0.25
 # A picture cut this close to a candidate hides the music edit.
 ON_CUT_SECONDS = 0.04
+# A seam on a scene cut wins over a better sound match elsewhere (a match scores 0 to 1).
+ON_CUT_BONUS = 0.5
 # The ending's lead-in is read from this far before the hit when finding its beats.
 ENDING_BEATS_BEFORE_HIT = 24.0
 # The seam keeps this far from any spoken word.
@@ -116,6 +123,11 @@ def find_ending(samples: np.ndarray, sample_rate: int) -> Ending | NoEnding:
         return NoEnding("the track fades out with no final hit")
     if float(level[last]) > peak - RING_FALLS_DB:
         return NoEnding("the track stops while it is still playing, with no ring-out")
+    # A real ring-out falls away: halfway through it the level is well under the hit, and
+    # nothing after the hit rises again like a new note. A final chord softer than the bars
+    # before it can't be told from them by level, so the walk would land in those bars.
+    if (top - start) * LEVEL_WINDOW > HIT_RISE_SECONDS or _keeps_playing(level, top, last, peak):
+        return NoEnding("the music keeps playing after what looks like its final hit")
     hit = _hit_onset(samples, sample_rate, top * LEVEL_WINDOW)
     ring = last_sound - hit
     if ring < SHORTEST_RING_SECONDS:
@@ -123,6 +135,26 @@ def find_ending(samples: np.ndarray, sample_rate: int) -> Ending | NoEnding:
     if ring > LONGEST_RING_SECONDS:
         return NoEnding("the track fades out slowly with no final hit")
     return Ending(round(hit, 3), round(last_sound, 3))
+
+
+def _keeps_playing(level: np.ndarray, top: int, last: int, peak: float) -> bool:
+    """Whether the music after the loudest moment of the walk does anything but fall away:
+    a new note rising again, or a stretch that holds its level while still loud. A final
+    chord softer than the bars before it can't be told from them by level, so the walk back
+    lands in those bars, and this is how that shows."""
+    after = level[top + 1 : last + 1]
+    if not len(after):
+        return False
+    if float((after - np.minimum.accumulate(after)).max()) > ATTACK_DB:
+        return True
+    span = round(RING_FALL_SPAN_SECONDS / LEVEL_WINDOW)
+    smooth = np.convolve(level, np.ones(5) / 5, mode="same")
+    start = top + round(0.3 / LEVEL_WINDOW)
+    return any(
+        smooth[index] > peak - RING_FALLS_DB
+        and smooth[index + span] > smooth[index] - RING_FALL_PER_SPAN_DB
+        for index in range(start, last - span)
+    )
 
 
 def _hit_onset(samples: np.ndarray, sample_rate: int, peak: float) -> float:
@@ -151,11 +183,6 @@ class MusicJoin:
     hit: float
     on_beat: bool
     fade_tail: bool
-
-    @property
-    def offset(self) -> float:
-        """Song second minus ad second in the ending."""
-        return self.ending_from - self.seam
 
     def record(self) -> dict[str, float | bool]:
         return {
@@ -226,7 +253,7 @@ def choose_join(
             score = features.match(opening_at(beat), nearest, period)
             # Prefer a scene cut, a whole number of bars, a nearer seam, and the pair that
             # puts the hit closest to its place.
-            score += 0.1 * on_cut(beat) + 0.05 * (round(count) % 4 == 0) - 0.005 * count
+            score += ON_CUT_BONUS * on_cut(beat) + 0.05 * (round(count) % 4 == 0) - 0.005 * count
             score -= 2 * abs(nearest - wanted)
             if best is None or score > best[0]:
                 best = (score, beat, nearest)
@@ -254,7 +281,7 @@ def choose_join(
         return (
             features.match(opening_at(seam), seam + offset, 0.5)
             - 0.01 * quiet
-            + (0.1 * on_cut(seam))
+            + (ON_CUT_BONUS * on_cut(seam))
         )
 
     seam = max(candidates, key=free_score)

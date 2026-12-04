@@ -15,12 +15,15 @@ from scipy.signal import find_peaks  # type: ignore[import-untyped]
 from adforge import file_store
 
 from . import music_ending
+from .assembly import seconds_of
 from .models import ProducedItem
 from .music_audio import ANALYSIS_SAMPLE_RATE, MusicTiming, read_music
 
 HOP = 256  # About 12 ms per onset frame.
 MIN_ONSET_PROMINENCE_DB = 1.0
 SHORTEST_TRACK_SECONDS = 2.0
+# Music is read this far past what the ad needs.
+READ_PAST_SECONDS = 2.0
 MIN_BEATS = 3
 MIN_TEMPO_CORRELATION = 0.10
 # A scene lasts at least one beat: this share of the music's usual gap between beats, so a
@@ -146,18 +149,26 @@ class Beats:
     timing: MusicTiming | None = None
 
 
-def music_beats(music: ProducedItem, *, through: float | None = None) -> Beats:
-    """Beat positions on the playback clock, read only as far as `through`, if given,
-    including repeats of a shorter track through it."""
-    track = file_store.read(music.file)
-    try:
-        pcm, timing = _decode(track)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
-        return Beats(None, _unreadable(failed))
+def music_beats(
+    music: ProducedItem, *, through: float | None = None, repeat: bool = False
+) -> Beats:
+    """Beat positions on the playback clock, read only as far as `through`, if given, and,
+    when the ad may `repeat` the track, including repeats of a shorter track through it."""
+    with tempfile.TemporaryDirectory() as folder:
+        track = Path(folder) / "music"
+        track.write_bytes(file_store.read(music.file))
+        try:
+            # Beyond `through` only the track's length is needed, which ffprobe reads.
+            read = None if through is None else through + READ_PAST_SECONDS
+            pcm, timing = read_music(track, seconds=read)
+            if read is not None and timing.start + timing.seconds >= read - 0.01:
+                timing = MusicTiming(timing.start, seconds_of(track) - timing.start)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
+            return Beats(None, _unreadable(failed))
     times = _track_beats(pcm, timing, through=through)
     if times is None:
         return Beats(None, "no clear beat was found in the music", timing)
-    cycles = math.ceil(through / timing.seconds) if through is not None else 1
+    cycles = math.ceil(through / timing.seconds) if through is not None and repeat else 1
     return Beats(
         sorted(
             {round(beat + cycle * timing.seconds, 3) for cycle in range(cycles) for beat in times}
@@ -176,20 +187,38 @@ def music_join(
 ) -> music_ending.MusicJoin | music_ending.NoEnding | None:
     """How the ad's music ends on its song's own final hit, or why it can't; None for a
     track shorter than the ad, which plays as it always has. The song's ending is found once
-    and saved with the music."""
-    try:
-        pcm, timing = _decode(file_store.read(music.file))
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
-        return music_ending.NoEnding(_unreadable(failed))
-    if timing.seconds < ad.ad_seconds:
-        return None
-    samples = np.frombuffer(pcm, dtype="<f4")
-    ending = music_ending.ending_of(music.music_ending)
-    if ending is None:
-        ending = music_ending.find_ending(samples, ANALYSIS_SAMPLE_RATE)
-        music.music_ending = ending.record()
-        music.save(update_fields=["music_ending"])
+    and saved with the music; after that only the opening and the ending are read."""
+    rate = ANALYSIS_SAMPLE_RATE
+    with tempfile.TemporaryDirectory() as folder:
+        track = Path(folder) / "music"
+        track.write_bytes(file_store.read(music.file))
+        try:
+            ending = music_ending.ending_of(music.music_ending)
+            if ending is None:
+                pcm, timing = read_music(track)
+                samples = np.frombuffer(pcm, dtype="<f4")
+                if timing.seconds < ad.ad_seconds:
+                    return None
+                ending = music_ending.find_ending(samples, rate)
+                music.music_ending = ending.record()
+                music.save(update_fields=["music_ending"])
+            else:
+                if isinstance(ending, music_ending.NoEnding):
+                    return ending
+                pcm, timing = read_music(track, seconds=ad.ad_seconds + READ_PAST_SECONDS)
+                if timing.start + timing.seconds < ad.ad_seconds:
+                    return None
+                samples = np.zeros(round(ending.last_sound * rate) + rate, dtype="<f4")
+                opening = np.frombuffer(pcm, dtype="<f4")[: len(samples)]
+                samples[: len(opening)] = opening
+                start = max(0.0, ending.hit - music_ending.ENDING_BEATS_BEFORE_HIT - 1)
+                pcm, _ = read_music(track, start=start, seconds=ending.last_sound - start + 0.5)
+                first = round(start * rate)
+                tail = np.frombuffer(pcm, dtype="<f4")[: len(samples) - first]
+                samples[first : first + len(tail)] = tail
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failed:
+            return music_ending.NoEnding(_unreadable(failed))
     if isinstance(ending, music_ending.NoEnding):
         return ending
-    found = music_ending.beats_near(track_beats, samples, ANALYSIS_SAMPLE_RATE, ending)
-    return music_ending.choose_join(samples, ANALYSIS_SAMPLE_RATE, timing.start, ending, found, ad)
+    found = music_ending.beats_near(track_beats, samples, rate, ending)
+    return music_ending.choose_join(samples, rate, timing.start, ending, found, ad)
