@@ -50,23 +50,9 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Show the shop logo when available, a product photo (the product alone when there is such a photo), the product name and price, one or two trust points from the page, a call to action and the shop website. Trust points can include the rating and count, a guarantee, returns or shipping.
 - Use the planned option's price. If options have different prices and the ad shows no single option, use “From” with the lowest price.
 - Cover the entire frame with the background for the entire card. Cut straight to it on a strong beat, without a crossfade.
-- From the cut, fade the product photo in and scale it from 94% to 100% over 0.45 seconds. Drop the logo in at 0.05 seconds over 0.4 seconds. Starting at 0.15 seconds, bring in the name, fact line, price, trust points, button and website in that order, 0.06 seconds apart, each rising over 0.4 seconds. Everything should be on screen by about 0.85 seconds.
-- Make one late move while the card is being read. Sweep a soft band of light across the photo once from about 1.1 to 1.8 seconds, then hold everything still.
 - When the ad has no bigger moment, ask for the music to lift on the end card and put the cut on that beat.
-- An ad planned at 20 seconds or less has a 2.4-second end card by default and can use 2 to 2.5 seconds. A longer ad defaults to 3 seconds and can use 2 to 4 seconds. If the edit runs short, give the shots more time with `set_cut_windows`.
 
-For a 1080 × 1920 frame, this layout centres each part in the 285-to-1540-pixel band. Choose a background from the product-photo colours that fits the ad's look and use the shipped fonts.
-
-| Part | Top (px) | Size (px) | Look |
-| --- | --- | --- | --- |
-| Logo | 290 | 200 wide | The shop's own file |
-| Product photo | 520 | 520 × 520 | Rounded corners and a soft shadow |
-| Name | 1075 | 68 text | Bold serif |
-| One page fact, when confirmed | 1168 | 32 text | Grey sans serif |
-| Price | 1212 | 60 text | Bold serif |
-| Trust points | 1298 | 30 text | Sans serif |
-| Call-to-action button | 1362 | 440 × 80 | Dark pill with light bold 36 px sans serif |
-| Website | 1462 | 32 text | Grey sans serif |
+An ad planned at 20 seconds or less has a 2.4-second end card by default and can use 2 to 2.5 seconds. A longer ad defaults to 3 seconds and can use 2 to 4 seconds. If the edit runs short, give the shots more time with `set_cut_windows`.
 
 Read the words-page findings before joining. Fix a missing end-card product photo or known price, and text without an entrance animation. The join can still go ahead if a finding remains.
 

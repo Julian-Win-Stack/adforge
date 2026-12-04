@@ -8,6 +8,7 @@ from uuid import UUID
 from django.db.models import Q
 
 from chat.models import Attachment, Message, Session
+from jobs.end_card_example import EXAMPLE_HEADING, working_card
 from jobs.models import ProducedItem, Scene
 
 from . import one_agent_note, playbooks
@@ -74,6 +75,18 @@ def append_to(call: ToolCall) -> None:
         for name in files
     }
     fresh = [name for name in wanted if name not in already]
+    if (
+        "edit" in wanted
+        and call.job is not None
+        and not call.job.tool_calls.filter(
+            tool__in=TIP_TOOLS, finished_at__isnull=False, result__contains=EXAMPLE_HEADING
+        ).exists()
+    ):
+        call.result += (
+            f"\n\n{EXAMPLE_HEADING}. Change it freely or discard it. "
+            "It is drawn only if you put it in the words page.\n\n"
+            f"```html\n{working_card(call.job)}\n```"
+        )
     if fresh:
         call.result += _ADVICE_HEADING + "\n\n".join(playbooks.read(name) for name in fresh)
         call.tip_files = fresh
@@ -108,10 +121,11 @@ class FoldProtection:
     def protects(self, call: ToolCall) -> bool:
         files = set(call.tip_files)
         shown = self.shown_ads.get(call.job_id) if call.job_id is not None else None
+        editing = files.intersection(EDITING) or EXAMPLE_HEADING in call.result
         return bool(
             (self.planning and files.intersection(PAGE))
             or (self.making_scenes and files.intersection((*PLANNED, *SCENE_KINDS)))
-            or (files.intersection(EDITING) and (shown is None or shown < call.created_at))
+            or (editing and (shown is None or shown < call.created_at))
         )
 
 
