@@ -14,7 +14,7 @@ from chat import messages
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import work
+from jobs import cast, work
 from jobs.library import library_of
 from jobs.models import Job, ProducedItem
 
@@ -190,8 +190,13 @@ def test_the_person_is_drawn_and_its_voice_is_left_for_the_scene_clips(
     assert fake_model.picture_qualities[-1] == "high"
     assert not {"design_voice", "measure_voice", "speak_line"} & set(paid_for())
     (drawn,) = handoffs("draw_person")
-    assert "The person: a woman." in drawn["prompt"]
     job = Job.objects.get()
+    (presenter,) = cast.members(job)
+    assert work.PORTRAIT_PROMPT.split("{who}")[0] in drawn["prompt"]
+    assert all(
+        detail and detail in drawn["prompt"]
+        for detail in (presenter.gender, presenter.age, presenter.looks)
+    )
     portrait = job.produced.get(kind="portrait")
     assert (portrait.version, portrait.scene, portrait.cast_name) == (1, None, "presenter")
     assert not job.produced.filter(kind="voice").exists()
