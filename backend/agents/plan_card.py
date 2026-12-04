@@ -458,7 +458,7 @@ def answer(
             _tell_no_photo(job, option)
         elif LENGTH_TARGET in first_pick and not owner_idea:
             for ad in ads:
-                _acknowledge(session, card, ad, answered_on_card=True)
+                _acknowledge(session, card, ad)
         return message
 
 
@@ -750,9 +750,7 @@ def _tell_no_photo(job: Job, option: str) -> Message | None:
     )
 
 
-def _acknowledge(
-    session: Session, card: PlanCard | None, job: Job, *, answered_on_card: bool = False
-) -> None:
+def _acknowledge(session: Session, card: PlanCard | None, job: Job) -> None:
     plan = job.chosen_plan or {}
     idea = plan.get("idea")
     title = f"“{idea['title']}”" if idea else "your idea"
@@ -768,7 +766,7 @@ def _acknowledge(
         session,
         role=Message.Role.AGENT,
         text=f"{ad}I'll make {title}{which}, about {job.target_seconds} seconds.",
-        answers_plan_card=card.pk if card is not None and not answered_on_card else None,
+        answers_plan_card=card.pk if card is not None else None,
     )
 
 

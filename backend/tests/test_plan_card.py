@@ -1363,8 +1363,9 @@ def test_a_rejected_option_leaves_a_draft_for_the_next_card(
         retried = _answer(api, session_id, card_id, choices={"plan": 1, "question_1": 1})
         assert retried.status_code == 201
 
-    [receipt] = [m for m in _messages(api, session_id) if m["answers_plan_card"] == card_id]
-    assert receipt["plan_card_answer"]["ads"] == [2]
+    receipts = [m for m in _messages(api, session_id) if m["answers_plan_card"] == card_id]
+    assert [receipt["role"] for receipt in receipts] == (["agent"] if typed else ["user", "agent"])
+    assert all(receipt["plan_card_answer"]["ads"] == [2] for receipt in receipts)
     assert Job.objects.filter(session_id=session_id).count() == 2
     first.refresh_from_db()
     draft.refresh_from_db()

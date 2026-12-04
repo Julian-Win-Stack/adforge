@@ -719,7 +719,8 @@ def test_the_regression_runner_waits_for_the_ideas_card_before_choosing(
     assert result.job_id is not None
     job = Job.objects.get(pk=result.job_id)
     assert job.session is not None
-    [first_reply, card, choice] = job.session.messages.filter(
+    [first_reply, card, choice, receipt] = job.session.messages.filter(
         Q(first_reply=True) | Q(plan_card__isnull=False) | Q(answers_plan_card__isnull=False)
     )
     assert first_reply.first_reply and card.plan_card_id == choice.answers_plan_card_id
+    assert receipt.role == Message.Role.AGENT and receipt.answers_plan_card_id == card.plan_card_id

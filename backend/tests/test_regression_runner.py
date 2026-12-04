@@ -208,7 +208,7 @@ def test_a_saved_link_reaches_a_checked_plan_and_durable_outputs_before_any_pict
     assert not ModelCall.objects.filter(model__startswith="gpt-image").exists()
     assert job.session is not None
     assert not job.session.producer_running
-    assert job.session.messages.filter(answers_plan_card__isnull=False).count() == 1
+    assert job.session.messages.filter(answers_plan_card__isnull=False).count() == 2
     assert job.session.tool_calls.filter(tool="write_plan", answer="made").count() == 1
     assert len(firecrawl.requests) == calls_before
     assert store.dump_path("first", scenario.key).stat().st_size > 0
