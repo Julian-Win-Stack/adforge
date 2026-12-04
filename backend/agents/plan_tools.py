@@ -129,7 +129,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             job, call.created_at
         )
         with transaction.atomic():
-            job = Job.objects.select_for_update().get(pk=job.pk)
+            job = Job.with_dropped.select_for_update().get(pk=job.pk)
             old = {scene.number: scene for scene in job.scenes.all()}
             running = (
                 SceneStep.objects.filter(scene__in=old.values(), status=SceneStep.Status.RUNNING)

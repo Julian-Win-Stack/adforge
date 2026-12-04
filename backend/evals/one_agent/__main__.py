@@ -29,6 +29,12 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="folder for the recorded chats")
     parser.add_argument("--cases", nargs="+", choices=tuple(CASES), help="default: every case")
     parser.add_argument("--parallel", type=int, default=1)
+    parser.add_argument(
+        "--usd-per-chat",
+        type=Decimal,
+        default=Decimal("0.20"),
+        help="the text cost expected per prepared chat; the run stops at 1.5 times the total",
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--yes", action="store_true", help="use the real Producer text model")
     modes.add_argument(
@@ -58,7 +64,7 @@ def main() -> int:
         if saved["status"] == "error":
             # A provider error graded nothing, so the case runs again.
             pending.append(case)
-    estimate = Decimal("0.20") * len(pending)
+    estimate = args.usd_per_chat * len(pending)
     ceiling = estimate * Decimal("1.5")
     print(
         f"{len(pending)} prepared chats. Text-only estimate ${estimate:.2f}, "

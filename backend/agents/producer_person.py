@@ -237,7 +237,7 @@ class RemakePerson(AdTool):
         )
         with transaction.atomic():
             if changed:
-                Job.objects.filter(pk=job.pk).update(**changed)
+                Job.with_dropped.filter(pk=job.pk).update(**changed)
             if shown:
                 messages.add(call.session, role=Message.Role.AGENT, ad=job.number, carrying=shown)
             voice_changes.checkpoint(call, voice_changed=voice, text="")
@@ -339,7 +339,7 @@ class CreateCastPerson(CreatePerson):
             )
         )
         with transaction.atomic():
-            locked = Job.objects.select_for_update().get(pk=job.pk)
+            locked = Job.with_dropped.select_for_update().get(pk=job.pk)
             portrait = ad_cast.portrait(locked, member.name)
             if portrait is None:
                 portrait = keep_cast_portrait(locked, member.name, file)
@@ -467,7 +467,7 @@ class RemakeCastPerson(RemakePerson):
             else None
         )
         with transaction.atomic():
-            locked = Job.objects.select_for_update().get(pk=job.pk)
+            locked = Job.with_dropped.select_for_update().get(pk=job.pk)
             locked.cast = [
                 (updated if earlier.name == member.name else earlier).model_dump(
                     exclude_defaults=True

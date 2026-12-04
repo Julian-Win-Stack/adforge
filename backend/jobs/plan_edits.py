@@ -132,7 +132,7 @@ def edit_form_scene(
 ) -> Edited:
     """Validate the whole plan with the replacement, then update just that scene."""
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=job.pk)
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
         scenes = list(job.scenes.select_for_update().order_by("number"))
         index = _scene_index(scenes, number)
         scene = scenes[index]
@@ -265,7 +265,7 @@ def add_form_scene(
 ) -> Edited:
     """Insert a checked scene without replacing or rechecking its neighbours."""
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=job.pk)
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
         scenes = list(job.scenes.select_for_update().order_by("number"))
         if not 1 <= at <= len(scenes) + 1:
             raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
@@ -443,7 +443,7 @@ def edit_scene(
     changes = {key: value for key, value in changes.items() if value is not None}
     with transaction.atomic():
         # Lock the ad so edits and scene work agree on the scene's fields.
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.select_for_update().get(pk=scene.pk)
         if (
             set(changes) - {"overlay"}
@@ -493,7 +493,7 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
     """Add a scene to the plan as scene `at` (1 to one past the last), the scenes from there
     on moved one later. CantEdit, with nothing changed, when it breaks the plan."""
     with transaction.atomic():
-        scenes = list(Job.objects.select_for_update().get(pk=job.pk).scenes.order_by("number"))
+        scenes = list(Job.with_dropped.select_for_update().get(pk=job.pk).scenes.order_by("number"))
         if not 1 <= at <= len(scenes) + 1:
             raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
         line = " ".join(str(fields.get("line") or "").split())
@@ -516,7 +516,7 @@ def remove_scene(scene: Scene) -> Edited:
     paid for it is kept. CantEdit while one of its steps is being made, or when it is the
     plan's only scene."""
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=scene.job_id)
+        job = Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.get(pk=scene.pk)
         running = scene.steps.filter(status=SceneStep.Status.RUNNING).first()
         if running is not None:
@@ -553,7 +553,7 @@ def take_out(job: Job, scenes: Sequence[Scene]) -> None:
 def reorder(job: Job, order: Sequence[int]) -> Edited:
     """Play the scenes in `order`, each scene by its number now: every scene once."""
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=job.pk)
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
         scenes = {scene.number: scene for scene in job.scenes.all()}
         if sorted(order) != sorted(scenes):
             raise CantEdit(

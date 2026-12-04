@@ -117,6 +117,10 @@ The record of the one product a session is about. It holds the page, its photos 
 One numbered ad for the session's product, with its own plan, choices, scenes, and finished video.
 _Avoid_: Ad, run, task, order
 
+**Dropped ad**:
+An ad the shop owner said not to make. It keeps everything made for it, is out of every list of the chat's ads, and every tool refuses it until it is brought back. Its number is never reused.
+_Avoid_: Deleted ad, cancelled ad
+
 **Variant**:
 A job that points at another job in the same session as the one it varies, so the two can be compared. Variants are siblings, not versions of each other.
 _Avoid_: Version, copy, alternative

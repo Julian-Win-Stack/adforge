@@ -218,7 +218,9 @@ def resume(job: Job) -> None:
 def resume_interrupted() -> None:
     """Resume cards whose accepted page was kept before the worker exited."""
     jobs = (
-        Job.objects.filter(product__product_card_status=PENDING, session__deleted_at__isnull=True)
+        Job.with_dropped.filter(
+            product__product_card_status=PENDING, session__deleted_at__isnull=True
+        )
         .exclude(product__page_html_key="")
         .select_related("product")
         .order_by("product_id", "number")

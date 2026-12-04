@@ -83,6 +83,8 @@ export function Chat({
   // Whether the owner's pause holds, as the server last said: each poll, the pause button's
   // answer and each message sent say it.
   const [paused, setPaused] = useState(false);
+  // The ads the owner said not to make: they have no tab in the Your ads panel.
+  const [dropped, setDropped] = useState<readonly number[]>([]);
   const [producerWorking, setProducerWorking] = useState(false);
   const [sceneCardVersion, setSceneCardVersion] = useState(0);
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
@@ -231,6 +233,7 @@ export function Chat({
           seen === 0,
         );
         setPaused(polled.paused);
+        setDropped((before) => (sameNumbers(before, polled.dropped) ? before : polled.dropped));
         setProducerWorking(polled.producerWorking);
         setSceneCardVersion(polled.sceneCardVersion);
         setProducerReadUpTo(polled.producerReadUpTo);
@@ -365,6 +368,7 @@ export function Chat({
     watch: watchedClip,
     scenePlan,
     sceneCardVersion,
+    dropped,
   });
   const { cards } = work;
   const { multiAd } = work;
@@ -409,6 +413,7 @@ export function Chat({
     .filter(({ cards }) => cards.length > 0)
     .map(({ ad }) => ad);
   const panelAds: PanelAd[] = [...new Set([...videos.keys(), ...asked, ...sceneAds])]
+    .filter((ad) => !dropped.includes(ad))
     .sort((a, b) => a - b)
     .flatMap((ad) => {
       const adWork = work.byAd.get(ad);
@@ -750,4 +755,8 @@ export function shown(message: Message): boolean {
     message.attachments.length === 0 &&
     !message.tries
   );
+}
+
+function sameNumbers(a: readonly number[], b: readonly number[]) {
+  return a.length === b.length && a.every((number, i) => number === b[i]);
 }

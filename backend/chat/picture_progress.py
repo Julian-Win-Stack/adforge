@@ -143,10 +143,15 @@ def _for_poll(
         - timedelta(seconds=settings.PRODUCER_DEAD_AFTER_SECONDS),
         tool_call__finished_at__isnull=True,
     )
-    live_scene = Q(
-        scene_step__status=SceneStep.Status.RUNNING,
-        scene_step__seen_at__gte=now - timedelta(seconds=settings.STEP_DEAD_AFTER_SECONDS),
-    ) & ~Q(scene_step__kind=HISTORICAL_SCENE_WORK)
+    live_scene = (
+        Q(
+            scene_step__status=SceneStep.Status.RUNNING,
+            scene_step__seen_at__gte=now - timedelta(seconds=settings.STEP_DEAD_AFTER_SECONDS),
+        )
+        & ~Q(scene_step__kind=HISTORICAL_SCENE_WORK)
+        # A dropped ad's work still finishing is saved without a sound.
+        & ~Q(scene_step__scene__job__dropped_at__isnull=False)
+    )
     # A picture can land between fetching the messages and fetching this status. Keep its
     # frame until the poll that actually includes its message.
     after = max(after, max(sequences, default=after))

@@ -16,7 +16,7 @@ from django.utils import timezone
 from chat import messages
 from chat.models import Message, Session
 from gateway.models import ModelCall
-from jobs.models import SceneStep
+from jobs.models import Job, SceneStep
 
 from . import page_video_watch, step_signals
 from .models import SystemNote
@@ -100,6 +100,15 @@ class StoppedByPause(Exception):
         super().__init__(f"The shop owner paused while it ran. {how_far}")
 
 
+class StoppedByDrop(StoppedByPause):
+    """A step a worker took stopped before its next paid request: the shop owner dropped its
+    ad after it started (spec #1192). What it already made is kept, without a sound."""
+
+    def __init__(self, how_far: str) -> None:
+        self.how_far = how_far
+        Exception.__init__(self, f"The shop owner dropped the ad while it ran. {how_far}")
+
+
 def stop_before_paid_work(step: SceneStep) -> Callable[[str], None]:
     """What a running step checks before each paid request (gateway.checked_before_paid_work):
     it stops, raising StoppedByPause, once the shop owner pressed Pause after the step
@@ -110,7 +119,21 @@ def stop_before_paid_work(step: SceneStep) -> Callable[[str], None]:
     # can be counted without its cheap checks.
     paid: set[str] = set()
 
+    def sent_so_far() -> int:
+        return ModelCall.objects.filter(
+            tool_call=step.tool_call,
+            created_at__gte=step.taken_at or step.started_at,
+            purpose__in=paid,
+            outcome=ModelCall.Outcome.SUCCEEDED,
+        ).count()
+
     def check(purpose: str) -> None:
+        if Job.with_dropped.filter(pk=step.scene.job_id, dropped_at__gt=step.started_at).exists():
+            sent = sent_so_far()
+            raise StoppedByDrop(
+                f"It stopped before its next paid request ({purpose}), after {sent} paid "
+                f"request{'' if sent == 1 else 's'} of its own whose results are kept."
+            )
         if SystemNote.objects.filter(
             session_id=step.tool_call.session_id,
             kind=SystemNote.Kind.PAUSED,

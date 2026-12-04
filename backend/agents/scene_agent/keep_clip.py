@@ -52,7 +52,7 @@ class KeepClip(Tool):
         assert call.agent_fix is not None
         fixing = call.agent_fix
         with transaction.atomic():
-            Job.objects.select_for_update().get(pk=fixing.step.scene.job_id)
+            Job.with_dropped.select_for_update().get(pk=fixing.step.scene.job_id)
             if (
                 not SceneStep.objects.select_for_update()
                 .filter(pk=fixing.step_id, status=SceneStep.Status.RUNNING)

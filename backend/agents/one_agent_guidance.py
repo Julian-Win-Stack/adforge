@@ -122,6 +122,17 @@ TOOLS = {
         "result is not a separate change. If a clip is already being filmed, inspect it when it "
         "finishes. Draw or film for the filed change only if the clip still needs a remake."
     ),
+    "drop_ad": (
+        "Use this when the owner asks to stop, cancel, ignore, skip or not make one or more "
+        "whole ads, quoting their words. Name only the ads they named. To take one scene out, "
+        "use remove_scene. Never drop an ad on your own judgement: give up a hard scene with "
+        "give_up_scene or tell the owner why it can't be made. After the drop, carry on with "
+        "the ads left."
+    ),
+    "bring_back_ad": (
+        "Use this when the owner asks for a dropped ad again, quoting their words, instead of "
+        "starting a new ad. Then call again what the ad still needs."
+    ),
     "film": "Clips play at real-time speed. A slower playback speed isn't available.",
     "set_references": (
         "Use existing library entries and name each once. An excluded entry cannot also be "

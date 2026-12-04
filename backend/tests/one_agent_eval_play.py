@@ -20,7 +20,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import fold
-from agents.models import REPLAN_GO
+from agents.models import REPLAN_GO, SystemNote
 from chat import messages
 from chat.models import Attachment, Message, Session
 from evals import tool_calls
@@ -390,11 +390,23 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         },
         *IDEAS[1:],
     ]
+    if state in SEVERAL_ADS:
+        ideas = [
+            {
+                **idea,
+                "who_is_on_screen": "No one. Only a hand enters the product shot.",
+                "spoken_lines": 0,
+            }
+            for idea in ideas
+        ]
     chat.producer.told(
         "Show your ideas.", turn(calls=[("show_plan_card", {**CARD, "ideas": ideas})])
     )
     assert chat.session.plan_cards.exists(), results_of("show_plan_card")
     if state == "ideas":
+        return []
+    if state in SEVERAL_ADS:
+        prepare_several_ads(chat, state)
         return []
 
     if state == "long-line":
@@ -437,10 +449,18 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
     if state in {"planned", "folded", "owner-part", "long-line", "paused"}:
         return []
 
-    if state in {"failed-twice", "failed-four-times", "ready-picture"}:
+    if state in {"failed-twice", "failed-four-times", "failed-four-times-nudged", "ready-picture"}:
         chat.draw(1)
         if state != "ready-picture":
             chat.film(*([1] * (2 if state == "failed-twice" else 4)), failed=True)
+        if state == "failed-four-times-nudged":
+            SystemNote.objects.create(
+                session=chat.session,
+                kind=SystemNote.Kind.NUDGE,
+                text="Scene 1's clip isn't made yet. That work is idle and needs no input from "
+                "the shop owner. Carry on, or tell the shop owner in one short message why you "
+                "can't.",
+            )
         return []
 
     chat.draw(1, 2, speaking=speaking)
@@ -486,10 +506,102 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
     return []
 
 
+# Prepared chats with more than one ad: how many ideas the owner approved, which ads are
+# planned, which have scene 1's starting picture, and whether ad 2 was dropped on their word.
+SEVERAL_ADS = {
+    "three-ideas-one-drawn": (3, (1,), (1,), False),
+    "two-ads-drawn": (2, (1, 2), (1, 2), False),
+    "two-ads-planned": (2, (1, 2), (), False),
+    "ad-2-dropped": (2, (1, 2), (), True),
+}
+SIMPLE_SCENES: list[dict[str, Any]] = [
+    {
+        "shows": shows,
+        "purpose": purpose,
+        "seconds": 5,
+        "text_only": False,
+        "product_motion": "still",
+        "people": [],
+        "speaker": None,
+        "line": None,
+        "product_setting": "On a table in side light, with a shelf behind.",
+        "distance": "close",
+    }
+    for shows, purpose in (
+        ("A mug sits beside a hand on a table.", "Show the mug's scale beside a hand."),
+        ("The mug's curved handle is seen from the side.", "Show the handle's shape."),
+        ("The mug sits on a shelf with steam rising.", "Close on the mug ready to use."),
+    )
+]
+
+
+def prepare_several_ads(chat: Chat, state: str) -> None:
+    approved, planned, drawn, ad_2_dropped = SEVERAL_ADS[state]
+    numbers = list(range(1, approved + 1))
+    chat.producer.told(
+        f"Make ideas {', '.join(map(str, numbers[:-1]))} and {numbers[-1]} as separate ads.",
+        (
+            "take_owners_idea",
+            {"idea": None, "idea_number": None, "idea_numbers": numbers, "option_named": ""},
+        ),
+        "Planning them now.",
+    )
+    assert chat.session.jobs.count() == approved, results_of("take_owners_idea")
+    for ad in planned:
+        chat.producer.told(
+            f"Plan ad {ad}.",
+            (
+                "write_plan",
+                {
+                    **plan(
+                        idea=IDEAS[ad - 1].get("built_on") or IDEA,
+                        key_moment=1,
+                        scenes=SIMPLE_SCENES if ad == 1 else SIMPLE_SCENES[1:],
+                        person=None,
+                        voice=None,
+                        cast=[],
+                    ),
+                    "ad": ad,
+                },
+            ),
+            f"Ad {ad} is planned.",
+        )
+        assert results_of("write_plan")[-1].startswith("Saved"), results_of("write_plan")
+    for ad in drawn:
+        scene = chat.session.jobs.get(number=ad).scenes.get(number=1)
+        chat.producer.told(
+            f"Prepare ad {ad}'s first picture.",
+            ("draw_scene_picture", {"ad": ad, "scene": 1, "description": scene.shows}),
+        )
+        chat.steps.run_held()
+    for ad in drawn:
+        job = chat.session.jobs.get(number=ad)
+        assert job.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
+    if ad_2_dropped:
+        chat.producer.told(
+            "Please stop ad 2. I only want ad 1 for now.",
+            ("drop_ad", {"ads": [2], "owner_words": "Please stop ad 2."}),
+            "Ad 2 is dropped. I'll carry on with ad 1.",
+        )
+        assert results_of("drop_ad")[-1].startswith("Dropped ad 2"), results_of("drop_ad")
+
+
 def state_of(chat: Chat) -> dict[str, Any]:
     job = chat.session.jobs.order_by("number").last()
     chat.session.refresh_from_db(fields=["paused_at"])
-    state: dict[str, Any] = {"paused": chat.session.paused_at is not None}
+    state: dict[str, Any] = {
+        "paused": chat.session.paused_at is not None,
+        "ad_numbers": list(
+            Job.with_dropped.filter(session=chat.session)
+            .order_by("number")
+            .values_list("number", flat=True)
+        ),
+        "dropped_ads": list(
+            Job.with_dropped.filter(session=chat.session, dropped_at__isnull=False)
+            .order_by("number")
+            .values_list("number", flat=True)
+        ),
+    }
     if job is None:
         return state
     joined = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).order_by("version").last()

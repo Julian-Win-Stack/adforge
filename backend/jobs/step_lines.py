@@ -164,6 +164,8 @@ def current(session: Session) -> StepLineText | None:
             )
         )
         .exclude(page_video_watch__page_key="")
+        # A dropped ad's work still finishing is saved without a sound.
+        .exclude(job__dropped_at__isnull=False)
         .order_by("-started_at", "-id")
         .values_list(
             "action", Coalesce("scene_step__scene__number", "scene__number"), "job__number"

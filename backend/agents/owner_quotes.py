@@ -115,3 +115,26 @@ def _words(text: str) -> list[str]:
     unquoted = normalized.translate(str.maketrans("", "", '"“”«»„‟‹›'))
     unquoted = re.sub(r"(?<!\w)'|'(?!\w)", "", unquoted)
     return re.findall(r"\w+(?:'\w+)*|[^\w\s]", unquoted.casefold())
+
+
+def whole_sentence_sources(
+    session: Session, quote: str, *, through: int | None
+) -> Iterator[Message]:
+    """The messages the owner typed (no plan card answer or pasted page) whose consecutive
+    whole sentences, one or more, are the quote: a fragment can't drop a negation or a
+    condition from what they said."""
+    wanted = [_words(sentence) for sentence in _sentences(quote)]
+    wanted = [words for words in wanted if words]
+    if not wanted:
+        return
+    for message in _said(session, through).filter(answers_plan_card__isnull=True):
+        said = [words for sentence in _sentences(message.text) if (words := _words(sentence))]
+        if any(said[start : start + len(wanted)] == wanted for start in range(len(said))):
+            yield message
+
+
+def _sentences(text: str) -> list[str]:
+    return [
+        sentence.strip().rstrip(".!?")
+        for sentence in re.split(r"(?<=[.!?])\s+|\r?\n[ \t]*\r?\n", text.strip())
+    ]

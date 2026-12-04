@@ -118,6 +118,7 @@ from . import page_for_producer as page_for_producer
 from . import step_signals as step_signals
 from . import voice_changes as voice_changes
 from .current_limits import current_limits
+from .dropped_ads import BringBackAd, DropAd
 from .hard_limits import hard_limits
 from .loop import Agent
 from .loop import Failed as Failed
@@ -319,6 +320,8 @@ PRODUCER = Agent(
         KeepSceneClip,
         ReuseSceneClip,
         GiveUpScene,
+        DropAd,
+        BringBackAd,
         ReadTips,
     ],
     reads_system_notes=True,

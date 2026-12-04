@@ -348,6 +348,8 @@ export type Polled = {
   messages: Message[];
   sessionName: string | null;
   paused: boolean;
+  /** The ads the owner said not to make, kept out of the Your ads panel. */
+  dropped: readonly number[];
   producerWorking: boolean;
   sceneCardVersion: number;
   producerReadUpTo: number | null;
@@ -430,6 +432,8 @@ export async function getMessagesSince(
     messages,
     sessionName: name === null ? null : decodeURIComponent(name),
     paused: response.headers.get("X-Session-Paused") === "true",
+    // Older servers send no header: then no ad is dropped.
+    dropped: numbersIn(response, "X-Dropped-Ads"),
     producerWorking: response.headers.get("X-Producer-Working") === "true",
     sceneCardVersion: Number(response.headers.get("X-Scene-Card-Version") ?? 0),
     producerReadUpTo: readUpTo === null ? null : Number(readUpTo),

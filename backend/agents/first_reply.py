@@ -138,7 +138,7 @@ def _write(job_id: UUID, product_page: page.ProductPage | None) -> None:
     The separate checkpoint reserves the only charge before the model request, even if the
     worker stops before collecting a receipt. A receipt already kept can still be posted.
     """
-    job = Job.objects.select_related("session", "product").get(pk=job_id)
+    job = Job.with_dropped.select_related("session", "product").get(pk=job_id)
     session = job.session
     assert session is not None
     with one_at_a_time(FIRST_REPLY_LOCK, str(session.pk)):
