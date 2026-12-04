@@ -125,6 +125,7 @@ SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
 # The Producer asked to film a scene whose four clip tries are used (ticket #1130).
 SCENE_CLIP_TRIES_USED = _developer("scene_clip_tries_used")
 SCENE_REPLACED_AFTER_GIVE_UP = _owner("scene_replaced_after_give_up", failure=False)
+SCENE_PLAYS_SHORT = _owner("scene_plays_short", failure=False)
 CLIP_KEPT_WITH_FINDINGS = _developer("clip_kept_with_findings")
 CLIP_KEPT_WITHOUT_CHOICE = _developer("clip_kept_without_choice")
 SCENE_AGENT_GAVE_UP = _developer("scene_agent_gave_up")

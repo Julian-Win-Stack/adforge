@@ -40,7 +40,15 @@ def test_a_shown_short_scene_is_reported_once_at_that_length(
 
     producer.told(
         "Show me the edit with the shorter second shot.",
-        ("set_cut_windows", {"windows": [{"scene": 2, "start": 0, "length": 2.2}]}),
+        (
+            "set_cut_windows",
+            {
+                "windows": [
+                    {"scene": 1, "key_moment_seconds": {"start": 0.4, "end": 1.5}},
+                    {"scene": 2, "start": 0, "length": 2.2},
+                ]
+            },
+        ),
         ("assemble_ad", {}),
         REVIEW_FIRST_AD,
         "Here is the edit.",
