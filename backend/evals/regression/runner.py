@@ -472,6 +472,9 @@ def _drive(
         raise ScenarioStopped("producer stopped before the requested stage was finished")
 
 
+_SAID: set[str] = set()
+
+
 def _answer_the_card(api: APIClient, session_id: str, plan: int | None) -> bool:
     """Answer the session's open Ideas card as a shop owner pressing "Use the agent's picks"
     would, or picking plan number `plan` (from 1), through the chat's own answer, and print
@@ -482,6 +485,13 @@ def _answer_the_card(api: APIClient, session_id: str, plan: int | None) -> bool:
     card = plan_card.open_card(Session.objects.get(pk=session_id))
     if card is None:
         return False
+    import os
+
+    if (say := os.environ.get("PROTO_SAY_TO_CARD")) and session_id not in _SAID:
+        _SAID.add(session_id)
+        _send(api, session_id, say)
+        print(f"ideas card answered by typing: {say}", flush=True)
+        return True
     [plans] = [q for q in card.card["questions"] if q["key"] == "plan"]
     titles = ", ".join(f"{n}. {p['title']}" for n, p in enumerate(plans["choices"], start=1))
     sent: dict[str, object] = (
