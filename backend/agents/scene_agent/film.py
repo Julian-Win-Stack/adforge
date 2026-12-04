@@ -171,7 +171,7 @@ def _note_failed_pictures(scene: Scene, row: AgentFixTry, sent: library.SentList
         return
     assert row.clip_id is not None
     with transaction.atomic():
-        locked = Job.objects.select_for_update().get(pk=scene.job_id)
+        locked = Job.with_dropped.select_for_update().get(pk=scene.job_id)
         for number, label, kind in (
             (failed_start, "starting picture", notices.FAILED_STARTING_PICTURE_FILMED),
             (failed_end, "end picture", notices.FAILED_END_PICTURE_FILMED),

@@ -735,7 +735,7 @@ def _say_it_failed(scene: Scene, name: str, why: str, *, retried: bool = False) 
     """Record why drawing the part failed."""
     text = f"Making the picture of the {name} for scene {scene.number} failed: {why}."
     logger.warning("Making the picture of the %s for scene %s failed: %s", name, scene.number, why)
-    told = {warning["text"] for warning in warnings_for_ad(Job.objects.get(pk=scene.job_id))}
+    told = {warning["text"] for warning in warnings_for_ad(Job.with_dropped.get(pk=scene.job_id))}
     if text not in told:
         post_notice(
             scene.job, notices.PART_TRIED_AGAIN, text, Message.Level.PROBLEM, scene=scene.number

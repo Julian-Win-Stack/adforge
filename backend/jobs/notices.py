@@ -385,6 +385,8 @@ def post_notice(
     shared = (
         source if isinstance(source, Product) else source.product if kind.product_wide else None
     )
+    # A dropped ad's notices are kept on it and posted nowhere: its work ends without a sound.
+    dropped = False
     with transaction.atomic():
         if shared is not None:
             product = Product.objects.select_for_update().only("warnings").get(pk=shared.pk)
@@ -393,13 +395,14 @@ def post_notice(
             shared.warnings = product.warnings
         else:
             assert job is not None
-            locked = Job.objects.select_for_update().get(pk=job.pk)
+            locked = Job.with_dropped.select_for_update().get(pk=job.pk)
             locked.ad_warnings.append(warning)
             locked.save(update_fields=["ad_warnings"])
             job.ad_warnings = locked.ad_warnings
+            dropped = locked.dropped_at is not None
         # A job started before sessions existed has no chat to post in.
         posted = None
-        if kind.for_owner and session is not None:
+        if kind.for_owner and session is not None and not dropped:
             posted = messages.add(
                 session,
                 role=Message.Role.NOTICE,

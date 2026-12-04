@@ -164,7 +164,7 @@ def keep_page_branding(job_id: str, page_key: str, charset: str | None, queued: 
 
 def _job_for_page(job_id: str, page_key: str, queued_at: datetime) -> Job | None:
     return (
-        Job.objects.select_related("product", "session")
+        Job.with_dropped.select_related("product", "session")
         .filter(
             pk=job_id,
             product__page_html_key=page_key,

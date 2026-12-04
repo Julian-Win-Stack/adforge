@@ -65,7 +65,7 @@ def locked_scene(call: ToolCall, number: int, *, ad: int | None, needs_clip: boo
     """Read the current scene while holding the ad lock, even across an edit or replan."""
     read_scene = _a_checked_scene if needs_clip else _a_planned_scene
     scene = read_scene(call, number, ad=ad)
-    Job.objects.select_for_update().get(pk=scene.job_id)
+    Job.with_dropped.select_for_update().get(pk=scene.job_id)
     locked = read_scene(call, number, ad=ad)
     if locked.pk != scene.pk:
         raise Refused("The scene changed. Read the current plan and choose its scene.")

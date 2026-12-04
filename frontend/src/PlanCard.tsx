@@ -3,6 +3,7 @@ import { AgentProse } from "./AgentProse";
 import {
   ApiError,
   type CardPlan,
+  type CardState,
   type CardQuestion,
   type PlanCard,
   type PlanCardAnswer,
@@ -34,7 +35,7 @@ export function PlanCardView({
 }: {
   card: PlanCard;
   /** How the card stands as the chat sees it, which may be newer than `card.state`. */
-  state: PlanCard["state"];
+  state: CardState;
   answer: PlanCard["answer"];
   onAnswer: (answer: PlanCardAnswer) => Promise<void>;
 }) {
@@ -186,7 +187,7 @@ export function PlanCardView({
       {readOnly && (
         <button
           type="button"
-          className={state === "replaced" ? "plan-card-replaced" : "plan-card-summary"}
+          className={state === "answered" ? "plan-card-summary" : "plan-card-replaced"}
           aria-expanded={expanded}
           aria-controls={label}
           onClick={() => {
@@ -196,6 +197,8 @@ export function PlanCardView({
         >
           {state === "replaced" ? (
             "Replaced by a newer card"
+          ) : state === "closed" ? (
+            "Closed because your ads are being made"
           ) : (
             <>
               <span className="plan-card-summary-check" aria-hidden="true">

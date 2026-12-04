@@ -582,7 +582,7 @@ def _assemble_current(
         with transaction.atomic():
             # Keep the choices, current version and message on the same job lock as
             # cut-window edits and card swaps.
-            job = Job.objects.select_for_update().get(pk=job.pk)
+            job = Job.with_dropped.select_for_update().get(pk=job.pk)
             show_now = not defer_first_delivery or _last_shown_file(session, job) is not None
             scenes, music = assembly_inputs(job, require_filmed_floor=True)
             assert music is not None
