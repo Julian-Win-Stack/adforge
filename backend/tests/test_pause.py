@@ -16,7 +16,7 @@ from rest_framework.test import APIClient
 
 from agents import pause as pause_module
 from agents import tasks
-from agents.loop import SYSTEM_NOTE
+from agents.loop import MID_WORK, SYSTEM_NOTE
 from agents.models import ToolCall
 from agents.pause import PAUSED_NOTICE
 from chat.models import Session
@@ -283,7 +283,11 @@ def test_a_message_sent_right_after_the_pause_still_holds_the_turns_calls_until_
         "Refused: paused"
     ]
     assert not SceneStep.objects.exists()
-    assert "The shop owner pressed pause" in notes_given(producer_turns())[-1]
+    # Both are read on its next turn in the order they happened: the pause, then the message
+    # with the line saying it came while the agent was working.
+    *_, paused_note, line = notes_given(producer_turns())
+    assert "The shop owner pressed pause" in paused_note
+    assert line == f"{SYSTEM_NOTE} {MID_WORK}"
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
 
 
