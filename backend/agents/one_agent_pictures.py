@@ -306,11 +306,7 @@ def make_end(step: SceneStep) -> ProducedItem:
 
 def end_finished(step: SceneStep, made: ProducedItem | None) -> ToolResult:
     assert made is not None
-    messages.add(
-        step.tool_call.session,
-        role=Message.Role.NOTICE,
-        step=step_signals.signal(step, Message.StepState.MADE),
-    )
+    step_signals.say_made(step)
     answer = make_end_picture.result(made)
     return ToolResult(f"Scene {step.scene.number}. {answer.text}", answer.pictures)
 

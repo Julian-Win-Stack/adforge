@@ -61,6 +61,21 @@ def say_started(step: SceneStep) -> None:
         picture_progress.start(step.tool_call, EDIT_SIZE, step=step)
 
 
+def say_made(step: SceneStep) -> None:
+    """Tell the scene's card the step made its clip or end picture, which the chat itself
+    doesn't show. Not for a dropped ad's step, nor while the work is on hold: then the card
+    is told only if the work carries on unchanged (agents/tasks.py:show_held_results)."""
+    from chat.models import Session
+    from jobs.models import Job
+
+    session = step.tool_call.session
+    if Job.with_dropped.filter(pk=step.scene.job_id, dropped_at__isnull=False).exists():
+        return
+    if Session.objects.filter(pk=session.pk, on_hold_since__isnull=False).exists():
+        return
+    messages.add(session, role=Message.Role.NOTICE, step=signal(step, Message.StepState.MADE))
+
+
 def say_not_made(step: SceneStep, why: str, *, owner_can_help: bool = False) -> None:
     """Record that the step ended with nothing made, if the chat follows it, and `why` in plain
     words (case C12b), and tell the scene's card. An unusable owner file is explained

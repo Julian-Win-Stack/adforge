@@ -32,7 +32,6 @@ from jobs import (
 from jobs.cast import speaker
 from jobs.models import (
     AgentFixTry,
-    Job,
     ProducedItem,
     ReferenceAdBreakdown,
     Scene,
@@ -581,14 +580,8 @@ def film(step: SceneStep) -> ProducedItem:
 
 def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
     assert clip is not None and step.tool_call.scene_run is not None
-    # The raw clip is visible on the card. The chat shows the clip when it is chosen. A
-    # dropped ad's clip is saved without a sound.
-    if not Job.with_dropped.filter(pk=step.scene.job_id, dropped_at__isnull=False).exists():
-        messages.add(
-            step.tool_call.session,
-            role=Message.Role.NOTICE,
-            step=step_signals.signal(step, Message.StepState.MADE),
-        )
+    # The raw clip is visible on the card. The chat shows the clip when it is chosen.
+    step_signals.say_made(step)
     row = clip.agent_try
     run = step.tool_call.scene_run
     result = lifecycle._told(row, run, clip_limit=CLIP_TRIES)
