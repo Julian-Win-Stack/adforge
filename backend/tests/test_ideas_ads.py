@@ -20,7 +20,15 @@ from jobs.cast import members
 from jobs.library import Moment, VideoWatch, keep_watch
 from jobs.models import Job, ProducedItem, ProductVideo, ReferenceAdBreakdown, SceneStep
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, chat, facts_ok, handoffs, results_of
+from .conftest import (
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    as_the_owner_sees,
+    chat,
+    facts_ok,
+    handoffs,
+    results_of,
+)
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_owner_video_purpose import send_video
@@ -132,9 +140,8 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         if (plan_card := message.get("plan_card")) and plan_card["state"] == "open"
     ]
     assert shown["questions"][0]["pick"] == 1
-    private = {"who_is_on_screen", "spoken_lines", "feeling"}
     assert shown["questions"][0]["choices"][1] == {
-        **{key: value for key, value in _card_idea(idea).items() if key not in private},
+        **as_the_owner_sees(_card_idea(idea)),
         "seconds": idea["seconds"],
     }
     snapshot = handoffs("produce")[-1]["snapshot"]

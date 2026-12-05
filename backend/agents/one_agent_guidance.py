@@ -22,8 +22,9 @@ TOOLS = {
     ),
     "show_plan_card": (
         "Use the planning tips to choose three ideas the page can support. Keep their product, "
-        "offer and end card consistent. Give each a reason to buy, opening, fit and length. "
-        "Recommend an idea and why. Use current offers and say if the product is out of stock.\n"
+        "offer and end card consistent. Give each a reason to buy, the whole ad in one "
+        "sentence, fit and length. Recommend an idea and why. Use current offers and say if "
+        "the product is out of stock.\n"
         + QUESTION_RULES
         + "Carry forward any still-open questions and picks from your first reply as written. "
         "Add new questions raised by the photos or full page. If there was no first reply, "

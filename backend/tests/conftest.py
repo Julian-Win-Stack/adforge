@@ -1312,6 +1312,14 @@ def shots_for(seconds: int) -> list[dict[str, Any]]:
     ]
 
 
+def as_the_owner_sees(idea: dict[str, Any]) -> dict[str, Any]:
+    """A one-agent idea as the Ideas card shows it: its private boxes and shot timing left out."""
+    shown = {k: v for k, v in idea.items() if k not in {"who_is_on_screen", "spoken_lines"}}
+    if "shots" in shown:
+        shown["shots"] = [{"shows": shot["shows"]} for shot in shown["shots"]]
+    return shown
+
+
 def checked_plan(**changes: Any) -> dict[str, Any]:
     """The Producer's usual test ad, written directly on the checked plan form."""
     return plan_for_scenes(PLAN, seconds=5, **changes)

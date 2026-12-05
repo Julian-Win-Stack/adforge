@@ -1,0 +1,144 @@
+"""The Ideas card shows each whole ad in short lines the owner can scan (#1235)."""
+
+from typing import Any
+
+import pytest
+from rest_framework.test import APIClient
+
+from gateway.fake import turn
+
+from .conftest import ScriptedProducer, chat, given_to_the_producer, results_of
+from .test_plan_card import CARD, OWNER_IDEA, _answer, _card_shown, _the_card
+
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("producer_starts_page_read"),
+]
+
+
+def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str, Any]:
+    return {
+        "kind": "Gift moment",
+        "title": title,
+        "built_on": "It keeps someone warm on a cold trip.",
+        "opens": sentence,
+        "why": "A gift buyer can see the moment.",
+        "shots": [{"shows": shows, "spoken_words": 0, "seconds": 5} for shows in shots],
+        "length_reason": "Three actions at real speed.",
+        "who_is_on_screen": "A father and his daughter.",
+        "spoken_lines": 0,
+        "feeling": feeling,
+    }
+
+
+IDEAS = [
+    _idea(
+        "A scarf from Dad",
+        "A father wraps the scarf around his daughter, and she pulls it close on the train.",
+        "Someone is looking out for me.",
+        [
+            "Dad lifts the scarf out of a gift box on the bench.",
+            "He wraps it around his daughter's neck and tucks the end in.",
+            "On the train, she pulls the scarf up to her chin and smiles.",
+        ],
+    ),
+    _idea(
+        "First frost",
+        "A walker steps out into the frost and keeps the scarf up all the way.",
+        "Cold mornings stop being a problem.",
+        [
+            "A walker opens the front door to frost.",
+            "She loops the scarf twice and steps out.",
+            "At the bus stop, she breathes into the scarf and grins.",
+        ],
+    ),
+    _idea(
+        "Packed for the trip",
+        "A traveller rolls the scarf into a small bag and wears it at the gate.",
+        "It is ready whenever I need it.",
+        [
+            "A traveller rolls the scarf into a small bag.",
+            "At the gate, she pulls it out and wraps up.",
+            "She settles into her seat, warm.",
+        ],
+    ),
+]
+LOOK_CARD: dict[str, Any] = {**CARD, "ideas": IDEAS}
+
+
+def test_the_card_shows_each_ideas_sentence_feeling_and_shots_without_their_timing(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+
+    [ideas, *_] = _the_card(api, session_id)["questions"]
+    for shown, idea in zip(ideas["choices"], IDEAS, strict=True):
+        assert shown["opens"] == idea["opens"]
+        assert shown["feeling"] == idea["feeling"]
+        assert shown["shots"] == [{"shows": shot["shows"]} for shot in idea["shots"]]
+        assert "who_is_on_screen" not in shown and "spoken_lines" not in shown
+
+
+def test_a_blank_sentence_is_refused_by_name_and_a_long_shot_line_is_shown(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    long_line = " ".join(["word"] * 40)
+    blank = {**IDEAS[1], "opens": "  "}
+    long = {**IDEAS[2], "shots": [{**IDEAS[2]["shots"][0], "shows": long_line}] * 3}
+    _card_shown(
+        producer,
+        product_page_url,
+        turn(calls=[("show_plan_card", {**LOOK_CARD, "ideas": [IDEAS[0], IDEAS[1], long]})]),
+        card={**LOOK_CARD, "ideas": [IDEAS[0], blank, long]},
+    )
+
+    refused, shown = results_of("show_plan_card")
+    assert "idea 2" in refused and "First frost" in refused
+    assert shown.startswith("The Ideas card is shown.")
+    [ideas, *_] = _the_card(api, session_id)["questions"]
+    assert ideas["choices"][2]["shots"][0] == {"shows": long_line}
+
+
+def test_after_the_go_each_ad_is_confirmed_with_its_own_sentence_and_the_producer_reads_its_shots(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    card_id = _the_card(api, session_id)["id"]
+    producer.fake_model.respond("produce", turn(says="I'll make both."))
+
+    assert _answer(api, session_id, card_id, ideas=[0, 2]).status_code == 201
+
+    said = [text for role, text in chat(api, session_id) if role == "agent"]
+    for number, index in ((1, 0), (2, 2)):
+        idea = IDEAS[index]
+        [message] = [text for text in said if text.startswith(f"Ad {number}: I'll make")]
+        assert message.splitlines()[0].endswith("seconds.")
+        assert idea["opens"] in message
+        assert not any(shot["shows"] in message for shot in idea["shots"])
+        assert IDEAS[2 - index]["opens"] not in message
+    told = str(given_to_the_producer(3))
+    for idea in (IDEAS[0], IDEAS[2]):
+        assert f"The whole ad: {idea['opens']}" in told
+        for number, shot in enumerate(idea["shots"], start=1):
+            assert f"{number}. {shot['shows']}" in told
+
+
+def test_the_owners_own_typed_idea_is_confirmed_as_before(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    card_id = _the_card(api, session_id)["id"]
+    producer.fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                ("take_owners_idea", {"idea": OWNER_IDEA, "idea_number": None, "option_named": ""})
+            ]
+        ),
+        turn(says="On it."),
+    )
+
+    answered = _answer(api, session_id, card_id, choices={"length": 2}, idea="On the train.")
+
+    assert answered.status_code == 201, answered.json()
+    assert ("agent", "I'll make “Morning commute”, about 30 seconds.") in chat(api, session_id)

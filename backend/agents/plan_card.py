@@ -67,7 +67,13 @@ class Idea(BaseModel):
 
 
 class Shot(BaseModel):
-    shows: str = Field(description="One plain sentence: what happens in this shot.")
+    shows: str = Field(
+        description="One short line for the shop owner, about 12 words: who does what. Name an "
+        "object only when it is the product or the action needs it (a gift box, a mirror). Leave "
+        "out clothes, colours, light and camera words: they belong in the plan, written after "
+        "the go. Example for an invented scarf: 'He wraps it around his daughter's neck and "
+        "tucks the end in.'"
+    )
     spoken_words: int = Field(
         ge=0, description="How many words are said over this shot. 0 when no one speaks."
     )
@@ -86,6 +92,13 @@ OWNER_LENGTH = pace.OWNER_LENGTH
 
 class OneAgentIdea(Idea):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
+    opens: str = Field(
+        description="The whole ad in one sentence for the shop owner, about 15 words: who does "
+        "what with the product, and how it ends. Leave out the end card, and clothes, colours, "
+        "light and camera words: they belong in the plan, written after the go. Example for an "
+        "invented scarf: 'A father wraps the scarf around his daughter at the station, and she "
+        "pulls it close on the train.'"
+    )
     shots: list[Shot] = Field(
         description="Write the idea's beats first, in the order they play: each beat is one "
         "shot, as long as its action takes at real speed. Don't start from a length: the app "
@@ -222,7 +235,10 @@ class ShowPlanCard(Tool):
                 text.strip()
                 for text in (idea.kind, idea.title, idea.built_on, idea.opens, idea.why)
             ):
-                return f"idea {number} needs its kind, title, what it is built on, opening and why."
+                return (
+                    f"idea {number}, {idea.title!r}, needs its kind, title, what it is built on, "
+                    "the whole ad in one sentence (opens) and why."
+                )
         named = _option(job, self.option_named)
         if self.option_named.strip() and not named:
             return f"{self.option_named!r} is not one of the page's product options."
@@ -439,8 +455,9 @@ def shown(card: PlanCard) -> dict[str, object]:
                         **{
                             key: value
                             for key, value in idea.items()
-                            if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
+                            if key not in {"who_is_on_screen", "spoken_lines", "shots"}
                         },
+                        **_shots_shown(idea),
                     }
                     for idea in question["choices"]
                 ],
@@ -461,6 +478,13 @@ def shown(card: PlanCard) -> dict[str, object]:
     else:
         view.update(buy=card.card["buy"], pick_why=card.card["pick_why"])
     return view
+
+
+def _shots_shown(idea: dict[str, Any]) -> dict[str, object]:
+    """What the owner reads of each shot: its line, without its timing or word count."""
+    if not idea.get("shots"):
+        return {}
+    return {"shots": [{"shows": shot["shows"]} for shot in idea["shots"]]}
 
 
 def open_card(session: Session) -> PlanCard | None:
@@ -875,10 +899,13 @@ def _acknowledge(session: Session, card: PlanCard | None, job: Job) -> None:
         else session.jobs.exclude(pk=job.pk).exists()
     )
     ad = f"Ad {job.number}: " if numbered else ""
+    text = f"{ad}I'll make {title}{which}, about {job.target_seconds} seconds."
+    if idea and idea.get("shots") and idea.get("opens"):
+        text += f"\n{idea['opens']}"
     messages.add(
         session,
         role=Message.Role.AGENT,
-        text=f"{ad}I'll make {title}{which}, about {job.target_seconds} seconds.",
+        text=text,
         answers_plan_card=card.pk if card is not None else None,
     )
 
@@ -895,11 +922,18 @@ def _idea_kind(idea: dict[str, Any]) -> str:
 def _idea_detail(idea: dict[str, Any]) -> str:
     why = idea.get("why") or idea.get("doubt") or ""
     difference = idea.get("different_from_video", "")
+    shots = idea.get("shots") or []
+    # Ideas with shots carry the whole ad in one sentence; older ones, their first seconds.
+    line = "The whole ad" if shots else "Opens"
     detail = (
         f"“{idea['title']}”, {_idea_kind(idea)}, {idea['seconds']} seconds; "
-        f"built on: {idea['built_on']} Opens: {idea['opens']} Why it fits: {why}"
+        f"built on: {idea['built_on']} {line}: {idea['opens']} Why it fits: {why}"
         + (f" Different from their video: {difference}" if difference else "")
     )
+    if shots:
+        detail += " Shots the owner approved, in order: " + " ".join(
+            f"{number}. {shot['shows']}" for number, shot in enumerate(shots, start=1)
+        )
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if feeling := idea.get("feeling"):

@@ -8,7 +8,14 @@ from rest_framework.test import APIClient
 from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
-from .conftest import ScriptedProducer, given_to_the_producer, handoffs, results_of, shots_for
+from .conftest import (
+    ScriptedProducer,
+    as_the_owner_sees,
+    given_to_the_producer,
+    handoffs,
+    results_of,
+    shots_for,
+)
 from .test_plan_card import CARD, _answer, _card_shown, _messages, _the_card
 from .test_plan_idea_and_purpose import a_plan
 
@@ -100,11 +107,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     card = _the_card(api, session_id)
     assert card["questions"][0]["choices"] == [
         {
-            **{
-                key: value
-                for key, value in idea.items()
-                if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
-            },
+            **as_the_owner_sees(idea),
             "different_from_video": "",
             "seconds": 15,
         }
