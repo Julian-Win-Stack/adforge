@@ -1,0 +1,152 @@
+"""Run deploy/deploy.sh with a fake docker: it builds, waits, saves, then restarts."""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Logs every call. `ps --status running` names the running services; the busy check reads the
+# next count from busy-counts (one per line, 0 once they run out); pg_dump fails when told to.
+FAKE_DOCKER = r"""#!/usr/bin/env bash
+echo "docker $*" >> "$CALLS"
+args=" $* "
+if [[ "$args" == *" ps --status running "* ]]; then
+  printf 'backend\ndb\n'
+elif [[ "$args" == *" exec -T backend "* ]]; then
+  count=$(head -n 1 "$BUSY_COUNTS" 2>/dev/null)
+  sed -i 1d "$BUSY_COUNTS" 2>/dev/null
+  count=${count:-0}
+  echo "Imported nothing"
+  echo "$count $count producers and 0 steps are working"
+elif [[ "$args" == *" exec -T db pg_dump "* ]]; then
+  [[ "${DUMP_FAILS:-0}" == 1 ]] && { echo "pg_dump: connection refused" >&2; exit 1; }
+  echo "-- a dump"
+fi
+exit 0
+"""
+
+FAKE_SLEEP = """#!/usr/bin/env bash
+echo "sleep $*" >> "$CALLS"
+"""
+
+
+def _deploy(
+    tmp_path: Path, busy: list[int], **env: str
+) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
+    repo = tmp_path / "repo"
+    (repo / "deploy").mkdir(parents=True)
+    shutil.copy(ROOT / "deploy/deploy.sh", repo / "deploy/deploy.sh")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "start"], check=True)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in {"docker": FAKE_DOCKER, "sleep": FAKE_SLEEP}.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    calls = tmp_path / "calls.txt"
+    calls.touch()
+    (tmp_path / "busy-counts").write_text("".join(f"{n}\n" for n in busy))
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+
+    result = subprocess.run(
+        ["bash", str(repo / "deploy/deploy.sh")],
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "HOME": str(home),
+            "CALLS": str(calls),
+            "BUSY_COUNTS": str(tmp_path / "busy-counts"),
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    steps = [_step(line) for line in calls.read_text().splitlines()]
+    return result, [s for s in steps if s], home / "deploy-backups"
+
+
+def _step(call: str) -> str:
+    """The calls that matter for the order, named in words."""
+    if call.startswith("sleep"):
+        return "sleep"
+    for words, name in [
+        (" build", "build"),
+        (" exec -T backend ", "check"),
+        (" exec -T db pg_dump ", "dump"),
+        (" up -d --build", "up --build"),
+        (" up -d", "up"),
+    ]:
+        if words in call:
+            return name
+    return ""
+
+
+def test_it_builds_then_waits_for_running_ads_then_saves_the_database_then_restarts(
+    tmp_path: Path,
+) -> None:
+    result, steps, backups = _deploy(tmp_path, busy=[2, 1, 0])
+
+    assert result.returncode == 0, result.stderr
+    assert steps == [
+        "build",
+        "check",
+        "sleep",
+        "check",
+        "sleep",
+        "check",
+        "dump",
+        "up",
+    ]
+    assert "2 producers and 0 steps are working" in result.stdout
+    [dump] = backups.glob("before-deploy-*.sql.gz")
+    assert dump.stat().st_size > 0
+
+
+def test_it_gives_up_without_restarting_when_ads_keep_running_past_the_wait(
+    tmp_path: Path,
+) -> None:
+    result, steps, backups = _deploy(tmp_path, busy=[1] * 20, DEPLOY_WAIT_MINUTES="1")
+
+    assert result.returncode == 1
+    assert steps == ["build", "check", "sleep", "check", "sleep", "check"]
+    assert "nothing was restarted" in result.stderr
+    assert not backups.exists() or not list(backups.iterdir())
+
+
+def test_force_skips_the_wait_but_still_saves_the_database(tmp_path: Path) -> None:
+    result, steps, _ = _deploy(tmp_path, busy=[3], FORCE="1")
+
+    assert result.returncode == 0, result.stderr
+    assert steps == ["build", "dump", "up"]
+
+
+def test_a_failed_dump_stops_the_deploy_before_the_restart(tmp_path: Path) -> None:
+    result, steps, backups = _deploy(tmp_path, busy=[0], DUMP_FAILS="1")
+
+    assert result.returncode != 0
+    assert steps == ["build", "check", "dump"]
+    assert not list(backups.glob("*.sql.gz"))
+
+
+def test_only_the_last_five_dumps_are_kept(tmp_path: Path) -> None:
+    backups = tmp_path / "home/deploy-backups"
+    backups.mkdir(parents=True)
+    for day in range(1, 8):
+        old = backups / f"before-deploy-2026010{day}-0000.sql.gz"
+        old.write_text("old")
+        os.utime(old, (day * 1000, day * 1000))
+
+    result, _, _ = _deploy(tmp_path, busy=[0])
+
+    assert result.returncode == 0, result.stderr
+    kept = sorted(p.name for p in backups.glob("*.sql.gz"))
+    assert len(kept) == 5
+    assert "before-deploy-20260101-0000.sql.gz" not in kept
+    assert "before-deploy-20260103-0000.sql.gz" not in kept

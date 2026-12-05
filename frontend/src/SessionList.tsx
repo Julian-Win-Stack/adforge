@@ -17,6 +17,7 @@ import {
   removeFolder,
   renameFolder,
   renameSession,
+  type Account,
   type Folder,
   type Session,
 } from "./api";
@@ -39,8 +40,13 @@ type Removal = { kind: "session" | "folder" | "folder-and-sessions"; id: string 
  * sessions filed in it, then every session in no folder, newest first, a way to start
  * another and the one being read. A session has no name until its first message gives it
  * one. Each row has one ⋯ menu: Rename, Duplicate, Move to folder and Delete. A session is
- * filed by that menu or by dragging it onto a folder, and taken out the same ways. */
+ * filed by that menu or by dragging it onto a folder, and taken out the same ways. Staff
+ * also see other owners' chats, under each owner's email, below their own. At the foot, the
+ * signed-in email and a menu to sign out, and for staff to invite someone. */
 export function SessionList({
+  account,
+  onSignOut,
+  onInvite,
   sessions,
   copiedAfter = {},
   folders,
@@ -54,6 +60,10 @@ export function SessionList({
   onFolderRemoved,
   onHide,
 }: {
+  account: Account;
+  onSignOut: () => void;
+  /** Staff only: opens the invite dialog. */
+  onInvite?: () => void;
   sessions: Session[];
   /** Copies made from the list stay below their source, including in its day group. */
   copiedAfter?: Record<string, string>;
@@ -281,9 +291,12 @@ export function SessionList({
     [folders],
   );
   const known = new Set(folders.map((folder) => folder.id));
-  const inFolder = (folderId: string) => sessions.filter((one) => one.folder === folderId);
+  // Folders are the signed-in person's own, so only their own chats are filed in them.
+  const own = sessions.filter((one) => !one.owner_email);
+  const others = ownersOf(sessions);
+  const inFolder = (folderId: string) => own.filter((one) => one.folder === folderId);
   // A session whose folder the list doesn't know yet shows loose rather than vanishing.
-  const loose = sessions.filter((one) => !one.folder || !known.has(one.folder));
+  const loose = own.filter((one) => !one.folder || !known.has(one.folder));
   const draggedFrom = sessions.find((one) => one.id === dragging)?.folder ?? null;
   const folderOf = (sessionId: string | null) =>
     sessions.find((one) => one.id === sessionId)?.folder ?? null;
@@ -313,6 +326,7 @@ export function SessionList({
     const active = session.id === openId;
     const confirming = removing?.kind === "session" && removing.id === session.id;
     const menuOpen = menu?.for === session.id;
+    const theirs = Boolean(session.owner_email);
     return (
       <li
         key={session.id}
@@ -342,7 +356,7 @@ export function SessionList({
               onClick={() => onOpen(session.id)}
               aria-current={active}
               title={session.name || "Untitled"}
-              draggable
+              draggable={!theirs}
               onDragStart={(event) => {
                 setDragging(session.id);
                 event.dataTransfer?.setData("text/plain", session.id);
@@ -406,6 +420,12 @@ export function SessionList({
   }
 
   function menuChoices(key: string): MenuChoice[] {
+    if (key === ACCOUNT_MENU) {
+      return [
+        ...(onInvite ? [{ kind: "item" as const, label: "Invite someone", onPick: onInvite }] : []),
+        { kind: "item", label: "Sign out", onPick: onSignOut },
+      ];
+    }
     const folder = folders.find((one) => `folder:${one.id}` === key);
     if (folder !== undefined) {
       const count = inFolder(folder.id).length;
@@ -451,7 +471,7 @@ export function SessionList({
             },
           ]
         : []),
-      ...(ordered.length > 0
+      ...(ordered.length > 0 && !session.owner_email
         ? [
             {
               kind: "submenu" as const,
@@ -639,18 +659,69 @@ export function SessionList({
               </div>
             ))}
           </section>
+
+          {others.map(([email, members]) => (
+            <section key={email} aria-label={email} className="owner-sessions">
+              <div className="session-group-title owner-title" title={email}>
+                {email}
+              </div>
+              <ul className="session-list">{members.map(sessionRow)}</ul>
+            </section>
+          ))}
+        </div>
+
+        <div className="account-row">
+          <span className="account-email" title={account.email}>
+            {account.email}
+          </span>
+          <button
+            className={`icon-button${menu?.for === ACCOUNT_MENU ? " pressed" : ""}`}
+            aria-label="Account options"
+            title="Account options"
+            aria-haspopup="menu"
+            aria-expanded={menu?.for === ACCOUNT_MENU}
+            onClick={(event) =>
+              setMenu(
+                menu?.for === ACCOUNT_MENU
+                  ? null
+                  : { anchor: event.currentTarget, for: ACCOUNT_MENU },
+              )
+            }
+          >
+            <MoreIcon />
+          </button>
         </div>
       </div>
       {menu && (
         <Menu
           anchor={menu.anchor}
-          label={menu.for.startsWith("folder:") ? "Folder options" : "Chat options"}
+          label={
+            menu.for === ACCOUNT_MENU
+              ? "Account options"
+              : menu.for.startsWith("folder:")
+                ? "Folder options"
+                : "Chat options"
+          }
           choices={menuChoices(menu.for)}
           onClose={closeMenu}
         />
       )}
     </nav>
   );
+}
+
+/** The menu key of the account menu at the foot of the sidebar. */
+const ACCOUNT_MENU = "account";
+
+/** Other owners' chats, for staff: each owner's email with their chats, newest first as
+ * given, owners in email order. */
+function ownersOf(sessions: Session[]): [string, Session[]][] {
+  const byOwner = new Map<string, Session[]>();
+  for (const session of sessions) {
+    if (!session.owner_email) continue;
+    byOwner.set(session.owner_email, [...(byOwner.get(session.owner_email) ?? []), session]);
+  }
+  return [...byOwner].sort(([a], [b]) => a.localeCompare(b));
 }
 
 function chatCount(count: number): string {

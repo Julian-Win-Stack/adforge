@@ -43,6 +43,8 @@ from jobs.work import (
 )
 
 from . import (
+    cut,
+    dropped_ads,
     hard_list,
     loop,
     product_shot_request,
@@ -160,7 +162,7 @@ def _current_words_page(job: Job) -> tuple[Job, list[str]]:
     from .producer_versions import assembly_inputs
 
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=job.pk)
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
         if job.words_page is None:
             raise Refused("this ad has no words page yet. Call write_words_page first.")
         clips, music = assembly_inputs(job)
@@ -261,6 +263,7 @@ class OneAgentEditScene(_FreeSceneChanges):
     """Give the changed scene in scene_plan. An omitted purpose keeps the saved purpose."""
 
     name = "edit_scene"
+    runs_on_hold = True
     scene: int = Field(description="The number of the scene.")
     scene_plan: FreeScenePlan | None = Field(
         default=None, description="Give the whole changed scene. Leave its purpose null to keep it."
@@ -281,7 +284,7 @@ class OneAgentEditScene(_FreeSceneChanges):
         def edit() -> plan_edits.Edited:
             from . import one_agent_changes, one_agent_scenes
 
-            job = Job.objects.select_for_update().get(pk=scene.job_id)
+            job = Job.with_dropped.select_for_update().get(pk=scene.job_id)
             current = job.scenes.filter(number=self.scene).first()
             if current is None or current.pk != scene.pk:
                 raise Refused("The scene changed. Read the current plan and choose its scene.")
@@ -346,6 +349,7 @@ class OneAgentAddScene(_FreeSceneChanges):
     """Add a scene at the given number. Give the new scene and its purpose in scene_plan."""
 
     name = "add_scene"
+    runs_on_hold = True
     at: int = Field(description="The new scene's number: 1 to one past the last scene.")
     scene_plan: NewFreeScenePlan = Field(description="The whole new scene, with its purpose.")
 
@@ -389,6 +393,7 @@ class RemoveScene(_OwnerChange):
     already made for it outside the ad."""
 
     name = "remove_scene"
+    runs_on_hold = True
 
     scene: int = Field(description="The number of the scene.")
 
@@ -403,6 +408,7 @@ class ReorderScenes(_OwnerChange):
     """Play the scenes in a new order. Nothing made for them goes stale."""
 
     name = "reorder_scenes"
+    runs_on_hold = True
 
     order: list[int] = Field(
         description="Every scene's number as it is now, once each, in the order they are to "
@@ -670,11 +676,18 @@ def _start_step(
         with transaction.atomic():
             if Session.objects.select_for_update().get(pk=call.session_id).paused_at:
                 raise Refused(loop.PAUSED)
+            # A drop since the tool began is looked for again under the same lock.
+            ad = Job.with_dropped.get(pk=scene.job_id)
+            if ad.dropped_at is not None:
+                raise Refused(dropped_ads.refusal(ad))
+            if cut.call_is_cut(call):
+                raise Refused(cut.not_started(call.session_id))
             step = SceneStep.objects.create(
                 scene=scene,
                 kind=kind,
                 tool_call=call,
                 **SceneStep.snapshot(scene),
+                plan_at_start=scene.plan_print(),
                 note=note,
                 made_from=made_from,
                 picture=picture,

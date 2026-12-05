@@ -200,6 +200,41 @@ test("the scene card marks its shown version and still takes an ordinary note", 
   expect(sent[2].text).toBe("Scene 3: Show the whole bag.");
 });
 
+test("a chat clip and each try open full screen from their own buttons", async () => {
+  const { user } = showChat([
+    message(14, "Scene 3 is ready.", { attachments: [clip()] }),
+    message(15, "Neither take passed.", {
+      role: "notice",
+      level: "problem",
+      tries: {
+        scene: 3,
+        in_ad: null,
+        clips: [
+          {
+            clip: 87,
+            name: "Try 1",
+            version: "v1",
+            url: "/try-1.mp4",
+            problem: "The strap moved.",
+          },
+        ],
+      },
+    }),
+  ]);
+  const clipVideo = await screen.findByLabelText<HTMLVideoElement>("Video the agent made");
+  const tryVideo = screen.getByLabelText<HTMLVideoElement>("Scene 3, Try 1");
+  const clipRequest = vi.fn().mockResolvedValue(undefined);
+  const tryRequest = vi.fn().mockResolvedValue(undefined);
+  clipVideo.requestFullscreen = clipRequest;
+  tryVideo.requestFullscreen = tryRequest;
+
+  await user.click(screen.getByRole("button", { name: "Watch Scene 3 clip full screen" }));
+  await user.click(screen.getByRole("button", { name: "Watch Scene 3, Try 1 full screen" }));
+
+  expect(clipRequest).toHaveBeenCalledOnce();
+  expect(tryRequest).toHaveBeenCalledOnce();
+});
+
 test("each try opens and sends its own clip", async () => {
   const { sent, user } = showChat([
     message(2, "Neither take passed.", {

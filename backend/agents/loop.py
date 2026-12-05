@@ -12,13 +12,14 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
-from functools import cache
-from typing import Any, ClassVar, Literal
+from functools import cache, partial
+from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
+from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
@@ -62,7 +63,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import execution_boundary, fold, picture_budget, producer_history
+from . import ads_in_making, cut, execution_boundary, fold, picture_budget, producer_history
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -191,6 +192,10 @@ class Tool(BaseModel):
     # other tool of an agent that can be paused answers paused, so a new tool spends nothing
     # while paused unless it says it is free.
     runs_while_paused: ClassVar[bool] = False
+    # Whether it may run while the work is on hold after a Pause (spec #1183) though not while
+    # paused: a free change to the plan, so the producer can apply what the owner asked for
+    # and ask whether to carry on. Only resume ends the hold for the tools that make things.
+    runs_on_hold: ClassVar[bool] = False
     # Whether an exhausted safety-filter block makes the whole ad impossible (#628).
     # Optional work still hands its failure back for the agent to decide what to do.
     stops_ad_when_filter_blocks: ClassVar[bool] = False
@@ -268,6 +273,10 @@ class Agent:
     # saying why: the producer's holds it while a file sent with a scene's note is unused
     # (agents/note_photos.py). None never holds it.
     holds_the_turn: Callable[[Session], bool] | None = None
+    # What code changes in its reply before the owner sees it: the producer's drops a go ask
+    # with or right after a first plan (agents/second_go.py), given the turn's tool names.
+    # None saves the reply as written.
+    edits_the_reply: Callable[[Session, str, Sequence[str]], str] | None = None
     # Additional descriptions for tools this agent shares with another agent.
     tool_guidance: Mapping[str, str] | None = None
 
@@ -366,10 +375,54 @@ def _work(
     before_turn: Callable[[Session], ToolCall | None] | None = None,
     before_reply: Callable[[], None] | None = None,
 ) -> WorkEnd:
+    """Let `agent` work, and, for the Producer, record when it stops: a message sent from
+    then on arrived while it was idle, not while a turn was in flight."""
+    try:
+        return _turns(agent, session, before_turn=before_turn, before_reply=before_reply)
+    finally:
+        if agent.keeps_read_mark:
+            # Only once it has gathered since it last went idle: a run that failed before its
+            # first turn leaves the last idle time standing.
+            _in_a_turn(Session.objects.filter(pk=session.pk)).update(
+                producer_idle_since=timezone.now()
+            )
+
+
+def _in_a_turn(sessions: QuerySet[Session]) -> QuerySet[Session]:
+    """Those of `sessions` whose Producer gathered its conversation since it last went idle:
+    a turn of it is in flight, or was when its worker stopped."""
+    return sessions.filter(producer_gathered_at__isnull=False).filter(
+        Q(producer_idle_since__isnull=True) | Q(producer_idle_since__lt=F("producer_gathered_at"))
+    )
+
+
+def idle_since_its_copy_stopped(sessions: QuerySet[Session]) -> None:
+    """For each of `sessions` whose Producer copy stopped mid-turn without going idle, as a
+    worker killed mid-turn leaves it: it went idle at its last heartbeat, or as it gathered if
+    it never beat after that. A message sent after that came while nothing worked."""
+    _in_a_turn(sessions).update(
+        producer_idle_since=Greatest(
+            F("producer_gathered_at"), Coalesce(F("producer_beat_at"), F("producer_gathered_at"))
+        )
+    )
+
+
+def _turns(
+    agent: Agent,
+    session: Session,
+    *,
+    before_turn: Callable[[Session], ToolCall | None] | None = None,
+    before_reply: Callable[[], None] | None = None,
+) -> WorkEnd:
     # A tool that was running when the last worker stopped runs again first: the agent
     # can't take another turn until every tool it asked for has handed back a result.
     interrupted = list(session.tool_calls.filter(agent=agent.name, finished_at__isnull=True))
     for call in interrupted:
+        # One of a cut turn that never started is not run; one that started is settled as
+        # any other, so work already paid for isn't asked for again.
+        if call.started_at is None and cut.is_cut(session.pk, call.turn_stamp):
+            _not_run(session, [call])
+            continue
         settle(
             agent, call, counted=not call.call_id.startswith(AUTOMATIC_PAGE_CALL), restarted=True
         )
@@ -381,10 +434,20 @@ def _work(
                 if agent.keeps_read_mark
                 else None
             )
+            # While the shop owner's pause holds, the agent takes no turn: it reads what came
+            # meanwhile with their next message.
+            if agent.pausable and paused(session):
+                return WorkEnd(locked.producer_read_up_to if locked is not None else 0)
+            stamp = cut.stamp_now(session) if agent.pausable else None
+            read_before = locked.producer_read_up_to if locked is not None else 0
             app_call = (
                 before_turn(locked) if before_turn is not None and locked is not None else None
             )
             if app_call is None:
+                if locked is not None:
+                    _decide_which_arrived_mid_work(locked)
+                    if agent.pausable:
+                        _note_the_hold(locked)
                 conversation, read_up_to, steps, notes = _conversation(agent, session)
                 withdrawn_wake = (
                     locked is not None
@@ -392,12 +455,16 @@ def _work(
                     and _only_withdrawn(locked, agent, conversation, steps, notes)
                 )
                 # Message writes take the same lock, so the mark and conversation agree.
-                if locked is not None and read_up_to > locked.producer_read_up_to:
-                    locked.producer_read_up_to = read_up_to
-                    locked.save(update_fields=["producer_read_up_to"])
+                if locked is not None:
+                    locked.producer_read_up_to = max(read_up_to, locked.producer_read_up_to)
+                    locked.producer_gathered_at = timezone.now()
+                    locked.save(update_fields=["producer_read_up_to", "producer_gathered_at"])
                 if withdrawn_wake:
                     return WorkEnd(read_up_to, withdrawn_wake=True)
         if app_call is not None:
+            # Code made the call for the messages it read: they come before it.
+            if app_call.read_up_to is not None:
+                _give(session, app_call.read_up_to, app_call.created_at)
             settle(agent, app_call, counted=False)
             worked = True
             continue
@@ -405,7 +472,12 @@ def _work(
         # pictures were added may already have answered this same owner message.
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
             # A passive page video note still belongs in its next Producer turn.
-            _read(steps, [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS])
+            _read(
+                session,
+                read_up_to,
+                steps,
+                [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS],
+            )
             if before_reply is not None:
                 before_reply()
             return WorkEnd(read_up_to)
@@ -431,29 +503,54 @@ def _work(
         job = ads[0] if len(ads) == 1 else None
         words = presenter_words(job.person_gender if job else "")
         with tracing.agent_turn(agent.name):
-            turn = take_a_turn(
-                session=session,
-                job=job,
-                purpose=agent.purpose,
-                instructions=words.render(agent.instructions),
-                conversation=conversation,
-                tools=[words.tool(spec) for spec in agent.tool_specs()],
-                done="the work on your ad carried on",
-                snapshot=snapshot,
-            )
+            try:
+                turn = cut.ask_unless_cut(
+                    session,
+                    stamp,
+                    partial(
+                        take_a_turn,
+                        session=session,
+                        job=job,
+                        purpose=agent.purpose,
+                        instructions=words.render(agent.instructions),
+                        conversation=conversation,
+                        tools=[words.tool(spec) for spec in agent.tool_specs()],
+                        done="the work on your ad carried on",
+                        snapshot=snapshot,
+                    ),
+                )
+            except cut.TurnCut:
+                _forget_the_read(session, read_before)
+                cut.record_cut(
+                    session, says=None, calls=None, why="while its model call was still out"
+                )
+                return WorkEnd(read_before)
             # A tool past the limit is refused, and the agent gets one turn to tell the user.
             # Asking for another tool instead, it is stopped.
             stopped = turn.calls and _calls_since_the_user_spoke(session) > _limit()
             # What the agent said and the tools it asked for are written down together, before
             # any tool runs, so a restart finds both or neither.
             with transaction.atomic():
+                # Looked at under the session's lock, which the pause takes too: a turn cut
+                # before it is saved leaves nothing in the chat or the agent's conversation.
+                if cut.is_cut(session.pk, stamp, lock=True):
+                    _forget_the_read(session, read_before)
+                    asked = [(each.tool, each.arguments) for each in turn.calls]
+                    cut.record_cut(
+                        session,
+                        says=turn.says or "",
+                        calls=[tool for tool, _ in asked],
+                        why="as its model answered",
+                    )
+                    cut.note_not_run(session, asked)
+                    return WorkEnd(read_before)
                 # Save the fold with the turn, while fresh background answers are still unread.
                 if agent.folds:
                     fold.fold_if_past(
                         session, agent.name, agent.purpose, background=[*steps, *notes]
                     )
-                # Only mark the steps and notes given on this turn.
-                _read(steps, notes)
+                # Only mark the messages, steps and notes given on this turn.
+                _read(session, read_up_to, steps, notes)
                 if fresh_marks:
                     # Fresh marked pictures get the same budget on replay until this
                     # turn's reply and tool calls are kept with their read mark.
@@ -464,8 +561,13 @@ def _work(
                     ).update(producer_read_at=timezone.now())
                 if before_reply is not None and (not turn.calls or stopped):
                     before_reply()
-                if turn.says:
-                    messages.add(session, role=Message.Role.AGENT, text=turn.says)
+                says = turn.says
+                if says and agent.edits_the_reply is not None:
+                    says = agent.edits_the_reply(session, says, [call.tool for call in turn.calls])
+                if says:
+                    reply = messages.add(session, role=Message.Role.AGENT, text=says)
+                    # Its own reply is given as it is written, before anything said since.
+                    Message.objects.filter(pk=reply.pk).update(producer_given_at=F("created_at"))
                 if stopped:
                     say_it_stopped(
                         session,
@@ -478,6 +580,7 @@ def _work(
                         session=session,
                         agent=agent.name,
                         read_up_to=read_up_to,
+                        turn_stamp=stamp,
                         tool=asked.tool,
                         call_id=asked.call_id,
                         **_why_apart(agent, asked.arguments),
@@ -488,14 +591,29 @@ def _work(
                 if agent.holds_the_turn is not None and agent.holds_the_turn(session):
                     continue
                 return WorkEnd(read_up_to)
-            for call in calls:
-                # Read before each call, so a pause pressed meanwhile reaches the agent
-                # between its calls rather than after the whole turn.
-                held = _held_since_the_user_spoke(session)
-                if held is not None:
-                    _refuse_unrun(call, held)
-                else:
-                    settle(agent, call, new=True)
+            for number, call in enumerate(calls):
+                # A pause pressed meanwhile cuts the turn between its calls: the one running
+                # finishes, and settle answers the rest as not run.
+                if not settle(agent, call, new=True):
+                    _not_run(session, calls[number:])
+                    break
+
+
+def _decide_which_arrived_mid_work(locked: Session) -> None:
+    """Decide, once, for each owner message the Producer is about to gather for the first
+    time, whether it arrived while a Producer turn was in flight: after the Producer last
+    gathered its conversation and before it went idle after that. One sent while it was idle
+    arrived after it went idle, and gets no line (`MID_WORK`)."""
+    gathered = locked.producer_gathered_at
+    if gathered is None:
+        return
+    arrived = Q(created_at__gt=gathered)
+    idle = locked.producer_idle_since
+    if idle is not None and idle >= gathered:
+        arrived &= Q(created_at__lt=idle)
+    locked.messages.filter(
+        arrived, seq__gt=locked.producer_read_up_to, role=Message.Role.USER
+    ).update(arrived_mid_work=True)
 
 
 def _why_apart(agent: Agent, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -579,12 +697,13 @@ def take_a_turn(
         # The refusal named no picture: it may be the words, so the pictures are left out of
         # this turn only, and the next turn is given them again.
         turn = ask([])
-        post_notice_or_record(
-            session,
-            job,
-            notices.LEFT_OUT_BY_THE_FILTER,
-            f"{left_out_by_the_filter([image.label for image in shown], done)} {GIVEN_AGAIN}",
-        )
+        if not cut.this_turn_was_cut():
+            post_notice_or_record(
+                session,
+                job,
+                notices.LEFT_OUT_BY_THE_FILTER,
+                f"{left_out_by_the_filter([image.label for image in shown], done)} {GIVEN_AGAIN}",
+            )
         return turn
     if left_out:
         with transaction.atomic():
@@ -592,12 +711,13 @@ def take_a_turn(
                 RefusedPicture(session=session, purpose=purpose, label=image.label, key=image.key)
                 for image in left_out
             )
-            post_notice_or_record(
-                session,
-                job,
-                notices.LEFT_OUT_BY_THE_FILTER,
-                left_out_by_the_filter([image.label for image in left_out], done),
-            )
+            if not cut.this_turn_was_cut():
+                post_notice_or_record(
+                    session,
+                    job,
+                    notices.LEFT_OUT_BY_THE_FILTER,
+                    left_out_by_the_filter([image.label for image in left_out], done),
+                )
     return turn
 
 
@@ -703,7 +823,12 @@ def not_shown(labels: Sequence[str]) -> str:
 def _refuse_unrun(call: ToolCall, why: str) -> None:
     """Keep a call the agent asked for before its run was held as refused for `why`, without
     running it, so nothing is paid for once the run has stopped or the shop owner paused."""
-    call.result = f"{REFUSED} {why} Nothing was done."
+    _answer_unrun(call, f"{REFUSED} {why} Nothing was done.")
+
+
+def _answer_unrun(call: ToolCall, result: str) -> None:
+    """Finish a call that never ran with `result`, as a can't."""
+    call.result = result
     call.answer = "cant"
     call.finished_at = timezone.now()
     call.save(update_fields=["result", "answer", "finished_at"])
@@ -716,19 +841,30 @@ def settle(
     counted: bool = True,
     new: bool = False,
     restarted: bool = False,
-) -> None:
+) -> bool:
     """Run the tool a checkpoint asked for, unless it is past the limit, and keep what it
     handed back, as a ToolAnswer: whatever the tool does, refuses or raises, the agent is
     answered and the run goes on. A call not `counted` against the limit is code's work, as
     the fixing agent's is, not an answer to the shop owner's message. A `new` call, just
     asked for, of an agent that asks why is refused when it has no `why`, once per tool in
     the session; one `restarted`, left unfinished by a worker that stopped, is run as it was
-    asked. Either one run with no `why` is said in red."""
+    asked. Either one run with no `why` is said in red. A `new` call of a turn the shop
+    owner cut since it began is left unrun for the caller to answer, and settle gives False;
+    otherwise True."""
     from . import producer_tips
+
+    if new:
+        with transaction.atomic():
+            was_cut = cut.call_is_cut(call)
+        if was_cut:
+            return False
 
     # A tool may commit its answer with its work before the loop finishes the checkpoint.
     # A restart settles that same answer without running the tool or applying a newer pause.
     committed = call.result if restarted and call.answer == "made" else ""
+    # One that had started before a worker stopped carries on as running work does: the hold
+    # a Pause puts on the work only refuses work not started yet.
+    began = restarted and call.started_at is not None
     if restarted and not committed and call.tool == "show_plan_card":
         from .plan_card import saved_card_answer
 
@@ -742,7 +878,9 @@ def settle(
         # Kept before the tool runs, for the scene steps it starts to find. A tool run again
         # after a restart is traced again, and the steps it starts then go inside that run.
         call.trace_id, call.observation_id = traced.ids()
-        call.save(update_fields=["trace_id", "observation_id"])
+        if not committed and call.started_at is None:
+            call.started_at = timezone.now()
+        call.save(update_fields=["trace_id", "observation_id", "started_at"])
         number = _calls_since_the_user_spoke(call.session, up_to=call)
         if committed:
             answer = ToolAnswer.handed_back(
@@ -759,8 +897,12 @@ def settle(
             )
         elif new and agent.asks_why and not call.why and not _asked_why_before(agent, call):
             answer = ToolAnswer.cant(f"{NO_WHY} Nothing was done.")
-        elif _held_by_the_pause(agent, call, tool):
-            answer = ToolAnswer.cant(f"{REFUSED} {PAUSED} Nothing was done.")
+        elif _held_by_the_pause(agent, call, tool, exempt=not counted or began):
+            answer = ToolAnswer.cant(
+                f"{REFUSED} {PAUSED} Nothing was done."
+                if paused(call.session)
+                else f"{REFUSED} {ON_HOLD_REFUSAL}"
+            )
         else:
             try:
                 answer = _run(agent, call, tool)
@@ -785,12 +927,19 @@ def settle(
                     ToolCall.objects.select_for_update().only("finished_at").get(pk=call.pk)
                 )
                 if checkpoint.finished_at is not None:
-                    return
+                    return True
                 if call.answer == "made":
                     producer_tips.append_to(call)
                     fields.append("tip_files")
             call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
+    if agent.name == "producer":
+        # A tool that starts making an ad closes the open Ideas card, which only starts new
+        # ones (agents/ads_in_making.py).
+        with transaction.atomic():
+            ads_in_making.close_open_card(
+                Session.objects.select_for_update().get(pk=call.session_id)
+            )
     if blocked is not None:
         # Checkpoint the failure before ending the run, so a later owner message doesn't
         # replay this tool. The other tools this turn asked for must spend nothing too.
@@ -798,6 +947,7 @@ def settle(
             _refuse_unrun(pending, "the ad stopped because its required work was blocked.")
         raise blocked
     execution_boundary.after_tool(agent, call)
+    return True
 
 
 # What an agent that asks why is told of a call made without one. Said once per tool: the
@@ -1194,12 +1344,11 @@ def _conversation(
 ) -> tuple[list[Happened], int, list[SceneStep], list[SystemNote]]:
     """Everything said in the session, every tool the agent called, every scene step its
     tools started that has finished, and, for an agent that reads them, every system note,
-    in the order they happened. With it, the number of the last message in it, and the
-    scene steps and system notes in it.
+    in the order they happened to the agent (`_in_the_order_given`). With it, the number of
+    the last message in it, and the scene steps and system notes in it.
 
-    A step comes where the agent was first given it, not when it finished, and one not
-    given yet comes last. A step that finished while a turn was being taken is given on the
-    next, so it never lands behind a reply that hadn't seen it.
+    An owner message that arrived while a turn was in flight comes with a line saying its
+    last turn didn't see it (`MID_WORK`), decided once as it is first gathered.
 
     A message with no words from the agent's side is left out: the app posts one to show
     the shop owner a file, and the tool or step that made the file already tells the agent
@@ -1207,10 +1356,9 @@ def _conversation(
     picture on it. A notice is left out too: it is code telling the shop owner about a
     fallback, which the tool's result already told the agent, and given as the agent's own
     words it would read as something it said. So is the page panel's message: code keeps
-    its pasted page as the page, and a system note tells the agent so.
-
-    A system note comes where the agent was first given it, as a step does."""
-    from . import producer_tips
+    its pasted page as the page, and a system note tells the agent so. A message sent now
+    that cut a turn comes with the app's line of that instead (`send_now.line`)."""
+    from . import producer_tips, send_now
 
     said = list(
         session.messages.select_related("answers_plan_card", "marked_video").prefetch_related(
@@ -1230,23 +1378,18 @@ def _conversation(
         if agent.reads_system_notes
         else []
     )
-    happened: list[tuple[datetime, Message | ToolCall | SceneStep | SystemNote]] = [
-        *(
-            (message.created_at, message)
+    in_order = _in_the_order_given(
+        [
+            message
             for message in said
             if message.role != Message.Role.NOTICE
             and not message.pasted_page
             and (message.text or message.role == Message.Role.USER)
-        ),
-        *((call.created_at, call) for call in session.tool_calls.filter(agent=agent.name)),
-        *((step.producer_read_at, step) for step in read if step.producer_read_at),
-        *((note.read_at, note) for note in notes if note.read_at),
-    ]
-    in_order: list[Message | ToolCall | SceneStep | SystemNote] = [
-        *(each for _, each in sorted(happened, key=lambda each: each[0])),
-        *unread,
-        *(note for note in notes if note.read_at is None),
-    ]
+        ],
+        list(session.tool_calls.filter(agent=agent.name)),
+        read + unread,
+        notes,
+    )
     newest = (
         picture_budget.newest_picture_answers(
             each for each in in_order if isinstance(each, ToolCall)
@@ -1282,6 +1425,16 @@ def _conversation(
                     text=f"{SYSTEM_NOTE} The following owner message is for ad {each.step_ad}."
                 )
             )
+        if isinstance(each, Message) and each.role == Message.Role.USER:
+            # A message sent now that cut a turn has its own line, which says it all.
+            if each.send_now_cut is not None:
+                conversation.append(
+                    StepFinished(
+                        text=f"{SYSTEM_NOTE} {send_now.line(cast(Any, each.send_now_cut))}"
+                    )
+                )
+            elif each.arrived_mid_work:
+                conversation.append(StepFinished(text=f"{SYSTEM_NOTE} {MID_WORK}"))
         conversation.append(
             _as_given(
                 each,
@@ -1301,6 +1454,45 @@ def _conversation(
             )
         )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
+
+
+type _Given = Message | ToolCall | SceneStep | SystemNote
+
+
+def _in_the_order_given(
+    said: list[Message], calls: list[ToolCall], steps: list[SceneStep], notes: list[SystemNote]
+) -> list[_Given]:
+    """Everything in the order it happened to the Producer (ticket #1185). What it was given
+    keeps the place where it was first given it, and what it made itself (its tool calls,
+    its replies) comes where it made it. What it hasn't been given yet comes after all of
+    that, so a message, a note or a step's result that came while a turn was in flight sits
+    after that turn's reply and the answers of its calls, never before. Items given on the
+    same turn come in the order they happened. So each turn's conversation begins with the
+    one before, item for item."""
+    given: list[tuple[datetime, tuple[datetime, int, int], _Given]] = []
+    not_given: list[tuple[tuple[datetime, int, int], _Given]] = []
+    everything: list[_Given] = [*said, *calls, *steps, *notes]
+    for each in everything:
+        at, happened = _place(each)
+        if at is None:
+            not_given.append((happened, each))
+        else:
+            given.append((at, happened, each))
+    given.sort(key=lambda placed: (placed[0], placed[1]))
+    not_given.sort(key=lambda placed: placed[0])
+    return [*(each for _, _, each in given), *(each for _, each in not_given)]
+
+
+def _place(each: _Given) -> tuple[datetime | None, tuple[datetime, int, int]]:
+    """When the Producer was first given `each`, or made it (None until it is given), and
+    when it happened, then which kind and row it is, so ties never change places."""
+    if isinstance(each, Message):
+        return each.producer_given_at, (each.created_at, 0, each.pk)
+    if isinstance(each, ToolCall):
+        return each.created_at, (each.created_at, 1, each.pk)
+    if isinstance(each, SceneStep):
+        return each.producer_read_at, (each.finished_at or each.started_at, 2, each.pk)
+    return each.read_at, (each.created_at, 3, each.pk)
 
 
 def _show_marks(session: Session, conversation: list[Happened]) -> tuple[list[Happened], set[int]]:
@@ -1346,21 +1538,101 @@ def paused(session: Session) -> bool:
     return Session.objects.filter(pk=session.pk, paused_at__isnull=False).exists()
 
 
-def _held_by_the_pause(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> bool:
+def _held_by_the_pause(
+    agent: Agent, call: ToolCall, tool: type[Tool] | None, *, exempt: bool = False
+) -> bool:
     """Whether the shop owner's pause holds `call`: the agent can be paused, the tool isn't
-    one that runs while paused, and the session is paused."""
-    return (
-        agent.pausable and tool is not None and not tool.runs_while_paused and paused(call.session)
+    one that runs while paused, and the session is paused or its work on hold. A call
+    `exempt` from the hold is held by the pause alone: one code made for what the owner sent
+    (as reading a link they pasted), which is their own action and not the producer starting
+    work, or one that had started before a worker stopped."""
+    if not agent.pausable or tool is None or tool.runs_while_paused:
+        return False
+    if paused(call.session):
+        return True
+    return not exempt and not tool.runs_on_hold and on_hold(call.session)
+
+
+# The producer's note of a Pause opens at the Pause's own place in time, says the chat told
+# the owner already, and ends saying the hold lasts until the producer resumes
+# (agents/pause.py:note, agents/resume_tool.py).
+PAUSE_NOTE_OPENS = "The shop owner pressed Pause here."
+PAUSE_NOTE_TOLD = "The chat already told the shop owner it paused, so don't say it again."
+PAUSE_NOTE_ENDS = "The work is on hold."
+
+# What a tool that starts work answers while the work is on hold (spec #1183): from the shop
+# owner's Pause until the producer's resume call succeeds, whatever the owner wrote since.
+ON_HOLD_REFUSAL = (
+    "the work is on hold since the shop owner's Pause. If their message since then means the "
+    "work should carry on, with or without changes, call resume first with their exact words. "
+    "If they want to talk, wait or decide something first, answer them and start nothing. "
+    "Nothing was done."
+)
+
+# How the answer of a resume call that ended the hold begins (agents/resume_tool.py).
+RESUMED = "The work carries on."
+
+# The line given after the first owner message the producer reads while the work is on hold,
+# as the last thing it reads that turn (`_note_the_hold`). A shorter line, without its last
+# sentence, left the producer neither carrying on nor asking when the owner only changed what
+# to make.
+ON_HOLD_LINE = (
+    "The work is still on hold since the Pause. The message above decides. If it means carry "
+    "on, with or without changes, or picks one of the options you offered, call resume with "
+    "their words, then call again what is still needed. If they want to talk or decide "
+    "first, answer them and start nothing. If it only changes what to make and does not say "
+    "whether to carry on, apply the change and ask them in one short question whether to "
+    "carry on with the rest."
+)
+
+
+def on_hold(session: Session) -> bool:
+    """Whether the work in `session` is on hold, as the database has it now: from the shop
+    owner's Pause until the producer's resume call succeeds."""
+    return Session.objects.filter(pk=session.pk, on_hold_since__isnull=False).exists()
+
+
+def owner_messages_since(session: Session, at: datetime) -> QuerySet[Message]:
+    """The shop owner's messages sent after `at`: written after it, or written before and sent
+    with Send now after it."""
+    return session.messages.filter(
+        Q(created_at__gt=at) | Q(sent_now_at__gt=at), role=Message.Role.USER
     )
 
 
-def _held_since_the_user_spoke(session: Session) -> str | None:
-    """Why the calls left of the agent's turn are refused unrun, or None to run them: the
-    shop owner paused and the agent hasn't been given the pause's note yet, so it reads it
-    before anything more runs."""
-    if paused(session) and unread_pause_notes(session).exists():
-        return PAUSED
-    return None
+def _note_the_hold(locked: Session) -> None:
+    """While the work is on hold, give the on-hold line after the owner messages the producer
+    is about to read for the first time, as the last thing it reads: a note not given yet,
+    dated now so it comes after them. One line per turn that reads such a message; once given,
+    it keeps its place."""
+    if locked.on_hold_since is None:
+        return
+    if (
+        not owner_messages_since(locked, locked.on_hold_since)
+        .filter(seq__gt=locked.producer_read_up_to)
+        .exists()
+    ):
+        return
+    waiting = locked.system_notes.filter(kind=SystemNote.Kind.ON_HOLD, read_at__isnull=True)
+    if not waiting.update(created_at=timezone.now()):
+        SystemNote.objects.create(session=locked, kind=SystemNote.Kind.ON_HOLD, text=ON_HOLD_LINE)
+
+
+def _not_run(session: Session, calls: Sequence[ToolCall]) -> None:
+    """Answer each call of a cut turn as not run, starting nothing, and add them to what the
+    agent reads next of the cut: the pause's note, or the line of the message sent now."""
+    not_run = cut.not_run(session.pk)
+    for call in calls:
+        _answer_unrun(call, not_run)
+    cut.note_not_run(session, [(call.tool, call.arguments) for call in calls])
+
+
+def _forget_the_read(session: Session, read_before: int) -> None:
+    """Put the read mark back where it was before a cut turn: the messages that turn was
+    given were never answered, so they are waiting again."""
+    Session.objects.filter(pk=session.pk, producer_read_up_to__gt=read_before).update(
+        producer_read_up_to=read_before
+    )
 
 
 def unread_pause_notes(session: Session) -> QuerySet[SystemNote]:
@@ -1382,13 +1654,16 @@ def unread_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
 
 def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
     """The scene steps `agent` started in the session that have ended, but those the shop
-    owner's pause cancelled. Its note tells the agent which steps stopped. Inline crops
-    come back as the tool's own answer."""
+    owner's pause cancelled before a worker took them (its note tells the agent of those),
+    and those of a dropped ad. A step the pause stopped while it ran has a result saying how
+    far it got. Inline crops come back as the tool's own answer."""
     return (
         SceneStep.objects.filter(
             tool_call__session=session, tool_call__agent=agent.name, finished_at__isnull=False
         )
-        .exclude(status=SceneStep.Status.CANCELLED)
+        .exclude(status=SceneStep.Status.CANCELLED, result="")
+        # A dropped ad's results are saved, not handed back (spec #1192).
+        .exclude(scene__job__dropped_at__isnull=False)
         .exclude(
             kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.TRANSCRIPT],
             tool_call__scene_steps__kind=SceneStep.Kind.FILM_SCENE,
@@ -1398,10 +1673,14 @@ def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
     )
 
 
-def _read(steps: list[SceneStep], notes: list[SystemNote]) -> None:
-    """Mark these scene steps' results as given to the agent that started them, and these
-    system notes as given to the producer."""
+def _read(
+    session: Session, read_up_to: int, steps: list[SceneStep], notes: list[SystemNote]
+) -> None:
+    """Mark the messages up to `read_up_to` as given to the producer, these scene steps'
+    results as given to the agent that started them, and these system notes as given to the
+    producer: all at one time, so from now on they keep the order they were given in."""
     now = timezone.now()
+    _give(session, read_up_to, now)
     SceneStep.objects.filter(
         pk__in=[step.pk for step in steps], producer_read_at__isnull=True
     ).update(producer_read_at=now)
@@ -1410,8 +1689,23 @@ def _read(steps: list[SceneStep], notes: list[SystemNote]) -> None:
     )
 
 
+def _give(session: Session, read_up_to: int, at: datetime) -> None:
+    """Mark the messages up to `read_up_to` not given to the producer yet as given `at`."""
+    session.messages.filter(seq__lte=read_up_to, producer_given_at__isnull=True).update(
+        producer_given_at=at
+    )
+
+
 # How a system note begins, so the agent reads it as the app's and not the shop owner's.
 SYSTEM_NOTE = "From the app, not the shop owner:"
+
+# The line given directly before an owner message that arrived while the Producer was
+# working (ticket #1185): its last turn never saw the message.
+MID_WORK = (
+    "The shop owner sent the next message while you were working. Your last turn did not "
+    "see it. Answer it, apply it to work that has not started, say in one line what it "
+    "means for work already being made, and carry on with what is still wanted."
+)
 
 
 def _as_given(

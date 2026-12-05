@@ -4,10 +4,10 @@ from collections.abc import Sequence
 from typing import Any, ClassVar
 
 from django.db import transaction
-from pydantic import Field, StrictInt, field_validator, model_validator
+from pydantic import Field, PrivateAttr, StrictInt, field_validator, model_validator
 
 from jobs import cast as ad_cast
-from jobs import colours, library_items, plan_edits, product_options, stale, work
+from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
 from jobs.key_moment import replaying_archived_clip
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -33,8 +33,9 @@ from jobs.plan_form import (
 from . import owner_face_requests, page_video_watch, product_shot_request
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
-from .plan_card import LENGTH_TARGET
+from .plan_card import LENGTH_TARGET, OWNER_LENGTH
 from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
+from .replan_go import owner_wrote_since_first_plan
 
 
 class ReplannedScene(ScenePlan):
@@ -93,8 +94,8 @@ _FACE_AT_KEY_MOMENT = (
 class _PlanTarget(AdTool):
     target_seconds: int | None = Field(
         default=None,
-        description="The new target length in seconds, including the end card. Null keeps "
-        "the ad's existing target.",
+        description="Only when the owner asks for a length: that length in seconds, including "
+        "the end card. It then stays fixed. Null otherwise.",
     )
 
     @field_validator("target_seconds")
@@ -105,6 +106,14 @@ class _PlanTarget(AdTool):
         return seconds
 
 
+def _plan_seconds(scenes: Sequence[ReplannedScene]) -> int | None:
+    """The plan's own length: its cuts and the end card's default, in whole seconds."""
+    cuts = [scene.seconds for scene in scenes]
+    if not cuts or any(seconds is None for seconds in cuts):
+        return None
+    return pace.own_ad_seconds(sum(seconds for seconds in cuts if seconds is not None))
+
+
 class _SavedPlan(_PlanTarget, PlanForm):
     """Save a new plan or replan the whole ad. Identify unchanged scenes with same_as to
     keep their clips and versions. If any part cannot be made, get the problems together.
@@ -112,6 +121,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
 
     name = "write_plan"
     scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
+    _own_length: int | None = PrivateAttr(default=None)
 
     def save_plan(
         self,
@@ -128,7 +138,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             job, call.created_at
         )
         with transaction.atomic():
-            job = Job.objects.select_for_update().get(pk=job.pk)
+            job = Job.with_dropped.select_for_update().get(pk=job.pk)
             old = {scene.number: scene for scene in job.scenes.all()}
             running = (
                 SceneStep.objects.filter(scene__in=old.values(), status=SceneStep.Status.RUNNING)
@@ -140,9 +150,31 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 raise Refused(
                     f"scene {running} is still being made. Plan the ad again when it is ready."
                 )
-            target = self.target_seconds if self.target_seconds is not None else job.target_seconds
-            if not old and (picked := (job.chosen_plan or {}).get(LENGTH_TARGET)) is not None:
-                target = picked
+            chosen = job.chosen_plan or {}
+            current = job.target_seconds
+            if not old and (picked := chosen.get(LENGTH_TARGET)) is not None:
+                current = picked
+            # Repeating a length the ad already has, or its idea's, is not the owner asking.
+            idea_length = (chosen.get("idea") or {}).get("seconds")
+            repeated = {current} | (
+                {chosen.get(LENGTH_TARGET), idea_length}
+                if chosen.get(OWNER_LENGTH) is False
+                else set()
+            )
+            asked = self.target_seconds if self.target_seconds not in repeated else None
+            target = asked if asked is not None else current
+            if asked is not None and job.chosen_plan is not None:
+                job.chosen_plan = {**job.chosen_plan, OWNER_LENGTH: True}
+            self._own_length = None
+            own_length_problem = None
+            if (job.chosen_plan or {}).get(OWNER_LENGTH) is False and (
+                own := _plan_seconds(self.scenes)
+            ) is not None:
+                own_length_problem = pace.length_problem(
+                    own, "The plan's scenes and end card add up to"
+                )
+                if own_length_problem is None:
+                    target = self._own_length = own
             library = library_of(job)
             by_number = {item.number: item for item in library}
             checked = check_plan(
@@ -234,6 +266,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                         reused=reused_views,
                     )
                 )
+            if own_length_problem:
+                checked.problems.append(own_length_problem)
             key_moment = self._key_moment(job, kept, checked, key_moment)
             face = self._key_moment_face(
                 call,
@@ -535,6 +569,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         job.target_seconds = target
         job.status = Job.Status.PLANNED
         updated = [
+            "chosen_plan",
             "person_gender",
             "person_looks",
             "person_voice",
@@ -566,11 +601,16 @@ class _SavedPlan(_PlanTarget, PlanForm):
         count = len(self.scenes)
         scenes = "scene" if count == 1 else "scenes"
         result = f"Saved {count} {scenes} with a total scene length of {total:g} seconds."
+        # The card's go covers the Producer's own rewrites before the owner writes again.
+        needs_go = bool(old) and owner_wrote_since_first_plan(job, call.session)
         if old:
             result += "\n" + _replan_result(kept, new_numbers, removed)
+        if needs_go:
             result += "\nShow the new plan and wait for the owner's go before making it."
             call.asked_about = REPLAN_GO
-        if target is not None and (old or self.target_seconds is not None):
+        if self._own_length is not None:
+            result += f"\nThe ad runs {target} seconds, including the end card."
+        elif target is not None and (old or self.target_seconds is not None):
             result += f"\nThe ad's target is {target} seconds, including the end card."
         if checked.length_finding:
             result += (
@@ -586,8 +626,14 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 "Keep it on screen long enough for the feeling to land."
             )
             result += (
-                "\n\nOnce the owner has given the go for this plan, run the planning checks. "
-                "When ready, start the music and any cast photos still needed. Draw starting "
+                (
+                    "\n\nOnce the owner has given the go for this plan, run the planning checks. "
+                    if needs_go
+                    else "\n\nThe owner already gave the go on the Ideas card, so this plan "
+                    "needs no second go. Tell the owner the plan in a few lines and, in this "
+                    "same turn, run the planning checks. "
+                )
+                + "When ready, start the music and any cast photos still needed. Draw starting "
                 "pictures for independent scenes together. When a picture needs a cast photo, "
                 "start it once that photo is ready. Keep earlier work that still fits."
             )

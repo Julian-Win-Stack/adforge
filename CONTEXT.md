@@ -6,6 +6,15 @@ A chat app that turns a product page link into a finished short UGC video ad. Th
 
 ### The conversation
 
+**Account**:
+A person's sign-in: their email and a password they chose from an invite. A shop owner's account sees only the sessions and folders it made.
+
+**Staff**:
+An account that sees and can act in every session, and makes invites. Scripts on the machine act as the staff account `machine`.
+
+**Invite**:
+A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.
+
 **Session**:
 One chat thread, named and returned to. Holds the whole conversation and every ad made in it.
 _Avoid_: Chat, thread, conversation, project
@@ -31,7 +40,7 @@ The product's or ad's warnings, with failures grouped in Sentry by kind.
 The short line in the waiting bubble that describes the newest operation still running. It names the scene for scene work. Page-reading lines belong to the chat and appear before there are scenes. A Step line is shown only while the operation runs.
 
 **Nudge**:
-A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message.
+A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message. None is given while the work is **On hold**.
 
 **Attachment**:
 A file a message carries: a photo the user attached, or a picture, sound or video the producer made. A scene's starting picture or clip carries its scene's number.
@@ -71,16 +80,27 @@ What code tells the producer when the owner repeats an asked change. It includes
 The three choices the producer offers when a scene of a change spanning several scenes closes.
 
 **Interrupt**:
-A message that arrives while the producer is working. The producer decides what it means for work already in flight.
+A message that arrives while the producer is working. The producer decides what it means for work already in flight. It is given on the Producer's next model call, after the reply and tool call answers of the turn that never saw it, with one line from the app saying it arrived mid-work. It keeps that place and that line on every later turn.
 _Avoid_: Cancel, abort
 
 **Waiting message**:
 A shop owner's message whose number is past the session's Producer read mark. The chat shows “waiting” until the Producer has gathered it for its next model call. A pasted page waits until the page panel records its check result.
-The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply or a message with marked fixes can only be removed.
+The owner can edit its text or remove it and its files until the Producer or another reader has taken it, or until they use **Send now** on it. A passage reply or a message with marked fixes can only be removed. Send now shows on it while it waits; once used, the mark says it is sending now until the Producer gathers it.
 
 **Pause**:
-The shop owner's button that stops new work until they write again. Queued scene steps are cancelled; running steps finish and are kept; the app can resume from the saved checkpoints. The owner's next message ends the pause.
+The shop owner's button that stops the Producer at once and starts nothing until they write again. The Producer's turn in flight becomes a **Cut turn**; queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request. The chat's paused line is code's, and the Producer is not woken: it reads the pause's note and how far each step got with the owner's next message or plan card answer, which ends the pause. Every Pause also puts the work **On hold**, which the owner writing does not end.
 _Avoid_: Stop, hold, cancel
+
+**On hold**:
+The state of a session's work from a **Pause** until the Producer's `resume` call succeeds. `resume` must quote the owner's own words from a message sent after the Pause; code checks them. While on hold every Producer tool that starts work is refused, a step that finishes is saved without a chat message or picture and wakes nobody, no **Nudge** is given, and a worker restart starts no turn. Each turn that reads a new owner message on hold ends with a line saying that message decides. Free changes to the plan (editing, adding, removing or reordering scenes, filing a scene change, dropping an ad) still run on hold, so the Producer can apply a change and ask whether to carry on. When `resume` succeeds, each result that finished on hold is looked at once: it is shown in the chat (or its scene's card is told) as it would have been, before any notice of new work, only when its scene is still in the plan, it is still its scene's newest, and neither that scene's plan nor the ad's chosen plan changed since its step started; otherwise, or when code can't tell, it stays saved and is never shown. Until then even a scene's card isn't told.
+_Avoid_: Paused (that ends when the owner writes)
+
+**Cut turn**:
+A Producer turn whose reply and unstarted tool calls are thrown away because the owner pressed Pause or used Send now after the turn began. Each Pause, and each Send now with a turn in flight, raises the session's cut stamp; a turn remembers the stamp it began under, so it stays cut even once the owner's next message has ended the pause. A developer record keeps what a turn cut before it was saved said and asked for.
+
+**Send now**:
+The shop owner's action that makes the Producer read a waiting message at once: a "Send now" on the waiting message, or Cmd/Ctrl+Enter in the message box while the Producer works. With a turn in flight it becomes a **Cut turn**, and the Producer starts a new turn that reads every waiting message in the order typed, with one line from the app before the message sent now naming the calls not run and the steps still being made. Nothing else stops: steps keep running, nothing is cancelled, the chat is not paused. With no turn in flight it is an ordinary send; during a Pause it lets the Producer run and read it.
+_Avoid_: Force send, interrupt
 
 ### The agents
 
@@ -102,6 +122,9 @@ A file of advice for one kind of scene or one step in making the ad.
 **Tips**
 The playbook advice the Producer receives once per chat with the answer for the step when it applies. It can ask to read a file again. The owner's words take precedence.
 
+**Gift season**:
+The days each year when people buy presents (Christmas: November 1 to December 24). In one, the Producer is told on every turn to put a gift-moment idea on its Ideas card and to make it its pick when the product is a common present (`backend/agents/gift_season.py`).
+
 **See**:
 The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, a scene card's numbered starting or end picture, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
 
@@ -117,6 +140,10 @@ _Avoid_: quality check, photo grade
 **Job**:
 One numbered ad for the session's product, with its own plan, choices, scenes, and finished video.
 _Avoid_: Ad, run, task, order
+
+**Dropped ad**:
+An ad the shop owner said not to make. It keeps everything made for it, is out of every list of the chat's ads, and every tool refuses it until it is brought back. Its number is never reused.
+_Avoid_: Deleted ad, cancelled ad
 
 **Variant**:
 A job that points at another job in the same session as the one it varies, so the two can be compared. Variants are siblings, not versions of each other.
@@ -272,6 +299,10 @@ The Producer's HTML and inline CSS for one ad's readable words, graphics and end
 The final stretch of a finished ad after its last cut, with music alone for 3 seconds by default. A words page draws its background, words and graphics and sets its duration. The legacy card is made of parts in an order, each shown or hidden and in one of three sizes: product photo, headline, price (with the old price crossed out and a "% off" badge on a sale), the sale's end date, one small line in the page's own words, the shop line, and what the shop owner added (an extra line, a second photo, a logo). Its words pop in one part after another. Counts toward the ad's length. Not the call to action the person says.
 _Avoid_: CTA, outro, closing frame
 
+**Music ending**:
+How the ad's music finishes: the song's own final hit (its last chord or hit that rings out to silence) lands as the end card starts, joined onto the song's opening on a beat. Music editors call this capping a track. A song with no usable ending fades out instead.
+_Avoid_: Outro, fade-out (that is the fallback)
+
 **Accent colour**:
 The one colour an ad's end card headline, price and badge are drawn in, readable on white. Near-black until something sets it. Not the product colour, which stays the colour option the ad is for.
 _Avoid_: Brand colour, theme colour
@@ -400,7 +431,7 @@ A run to address an owner note. The previously kept clip can stay in the ad whil
 _Avoid_: Change request, edit, revision
 
 **System note**:
-A short update from the app to the Producer about a pause, a version swap, a failure or another change in state. A background step's result is a separate update and can carry pictures.
+A short update from the app to the Producer about a pause, a version swap, a failure or another change in state. A background step's result is a separate update and can carry pictures. Both come in the Producer's conversation where it was first given them: after everything it was given or made before, and among what is new on that turn in the order it happened. They keep that place on every later turn.
 _Avoid_: Producer message, event
 
 ### Machinery

@@ -19,6 +19,7 @@ from uuid import UUID
 import PIL.Image
 import pytest
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from pydantic import BaseModel
@@ -45,7 +46,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, notices, on_screen_check, product_card
+from jobs import assembly, beat_tracking, notices, on_screen_check, product_card
 from jobs.library import SentList
 from jobs.models import Job
 from jobs.pace import h3_clip_seconds
@@ -498,6 +499,13 @@ def _no_background_on_screen_checks(
         monkeypatch.setattr(on_screen_check, "check_soon", lambda job: None)
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    # Parallel test workers would each compile librosa's beat tracking at once and can write
+    # a broken cache; compile it once first, in the process that starts them.
+    if not hasattr(config, "workerinput"):
+        beat_tracking.warm_up()
+
+
 @pytest.fixture(autouse=True)
 def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.MEDIA_ROOT = tmp_path / "media"
@@ -551,9 +559,30 @@ def _ffmpeg_replayed(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
         monkeypatch.setattr(subprocess, "run", ffmpeg_replay.run)
 
 
+def signed_in_client(user: User | None = None) -> APIClient:
+    """An API client signed in as `user`, or as the shop owner every chat test uses (an
+    ordinary account, made on first use)."""
+    client = APIClient()
+    client.force_authenticate(user or shop_owner())
+    return client
+
+
+def shop_owner() -> User:
+    user, _ = User.objects.get_or_create(
+        username="owner@shop.test", defaults={"email": "owner@shop.test"}
+    )
+    return user
+
+
+def owners_back() -> None:
+    """Gives the shop owner back every chat without an owner. Migrating back before chats had
+    owners, as the migration tests do, drops every owner."""
+    Session.objects.filter(owner__isnull=True).update(owner=shop_owner())
+
+
 @pytest.fixture
 def api() -> APIClient:
-    return APIClient()
+    return signed_in_client()
 
 
 # What the watcher writes for a video, unless a test says: it shows the product, and no
@@ -1271,6 +1300,16 @@ def page_read(
     fake_model.respond("check_page", READABLE)
     say(f"Make an ad for {product_page_url}")
     return product_page_url
+
+
+def shots_for(seconds: int) -> list[dict[str, Any]]:
+    """Two silent shots that, with the end card's default, make an idea of `seconds`."""
+    end_card = 2.4 if seconds <= 20 else 3
+    half = (seconds - end_card) / 2
+    return [
+        {"shows": "A hand picks up the mug.", "spoken_words": 0, "seconds": half},
+        {"shows": "Steam rises from the coffee.", "spoken_words": 0, "seconds": half},
+    ]
 
 
 def checked_plan(**changes: Any) -> dict[str, Any]:

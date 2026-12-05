@@ -20,7 +20,8 @@ from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
-from . import one_agent_note
+from . import dropped_ads, gift_season, one_agent_note
+from .loop import on_hold
 from .page_for_producer import page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -30,15 +31,24 @@ AD_AS_IT_STANDS = (
     "full, and read_earlier_call the whole answer of a folded call."
 )
 
+# Said while the work is on hold since the shop owner's Pause (spec #1183).
+ON_HOLD_STATE = (
+    "The work is on hold since the shop owner's Pause: every tool that starts work is refused "
+    "until resume succeeds with the owner's words that mean carry on."
+)
+
 
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
-    """Today's date, the shared page and Product card, and the work kept for each ad."""
-    date = timezone.localdate().isoformat()
+    """Today's date, the shared page and Product card, the work kept for each ad, and in a
+    gift season the gift-idea note."""
+    today = timezone.localdate()
+    date = today.isoformat()
     jobs = list(session.jobs.select_related("product").order_by("number"))
+    # Ads are named by number while the chat has had more than one, dropped ones too.
+    multi = len(jobs) > 1 or dropped_ads.dropped(session).exists()
     chat_files = chat_pictures(session, through=read_up_to)
-    pictures = _chat_picture_list(chat_files, multi=len(jobs) > 1)
+    pictures = _chat_picture_list(chat_files, multi=multi)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    multi = len(plans) > 1
     product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
     shared = []
     if product is not None:
@@ -59,8 +69,11 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         notes.append(f"Ad {job.number}\n{note}" if multi else note)
     sections = (
         AD_AS_IT_STANDS,
+        ON_HOLD_STATE if on_hold(session) else "",
         *shared,
         *(notes or [f"Today: {date}."]),
+        dropped_ads.dropped_line(session),
+        gift_season.note_for(today),
         *breakdowns,
         pictures,
     )

@@ -61,6 +61,21 @@ def say_started(step: SceneStep) -> None:
         picture_progress.start(step.tool_call, EDIT_SIZE, step=step)
 
 
+def say_made(step: SceneStep) -> None:
+    """Tell the scene's card the step made its clip or end picture, which the chat itself
+    doesn't show. Not for a dropped ad's step, nor while the work is on hold: then the card
+    is told only if the work carries on unchanged (agents/tasks.py:show_held_results)."""
+    from chat.models import Session
+    from jobs.models import Job
+
+    session = step.tool_call.session
+    if Job.with_dropped.filter(pk=step.scene.job_id, dropped_at__isnull=False).exists():
+        return
+    if Session.objects.filter(pk=session.pk, on_hold_since__isnull=False).exists():
+        return
+    messages.add(session, role=Message.Role.NOTICE, step=signal(step, Message.StepState.MADE))
+
+
 def say_not_made(step: SceneStep, why: str, *, owner_can_help: bool = False) -> None:
     """Record that the step ended with nothing made, if the chat follows it, and `why` in plain
     words (case C12b), and tell the scene's card. An unusable owner file is explained
@@ -106,3 +121,16 @@ def say_cancelled(step: SceneStep) -> None:
         text=f"Scene {ended.scene}'s {name} was cancelled by the pause before it started.",
         step=ended,
     )
+
+
+def say_stopped_by_pause(step: SceneStep, how_far: str) -> None:
+    """Record that the shop owner's pause stopped the running step before its next paid
+    request, and tell the scene's card in a notice with no words: the chat's own "Paused"
+    line already told the owner, so nothing new is said to them."""
+    _, name = FOLLOWED.get(step.kind, (None, "step"))
+    text = f"Scene {step.scene.number}'s {name} was stopped by the pause. {how_far}"
+    ended = signal(step, Message.StepState.NOT_MADE)
+    if ended is not None:
+        _not_made_quietly(step, ended, notices.STEP_STOPPED_BY_PAUSE, text, Message.Level.INFO)
+    else:
+        notices.post_notice(step.scene.job, notices.STEP_STOPPED_BY_PAUSE, text, Message.Level.INFO)

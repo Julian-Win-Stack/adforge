@@ -14,6 +14,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import loop
+from agents.loop import MID_WORK, SYSTEM_NOTE
 from agents.models import ToolCall
 from agents.tasks import carry_on_after_the_worker_starts, restart_dead_producers
 from chat.models import Session
@@ -25,6 +26,7 @@ from .conftest import (
     a_producer_last_beat,
     chat,
     given_to_the_producer,
+    owners_back,
     producer_turns,
 )
 
@@ -59,15 +61,17 @@ def test_an_interrupt_is_taken_and_read_by_the_producer_already_working(
 
     say(f"Make an ad for {product_page_url}")
 
-    # One producer: its two turns, and no third from a second producer.
+    # One producer: its two turns, and no third from a second producer. The interrupt comes
+    # after the call of the turn that never saw it, with the app's line saying so.
     assert producer_turns() == 2
     read_page = ToolCall.objects.get(tool="read_page")
     assert [
         (each["kind"], each.get("text") or each.get("call_id")) for each in given_to_the_producer(2)
     ] == [
         ("said", f"Make an ad for {product_page_url}"),
-        ("said", "Make it 10 seconds, please."),
         ("tool_use", read_page.call_id),
+        ("step_finished", f"{SYSTEM_NOTE} {MID_WORK}"),
+        ("said", "Make it 10 seconds, please."),
     ]
     assert chat(api, session_id)[-1] == ("agent", "Got it: a 10 second ad.")
 
@@ -150,6 +154,7 @@ def test_a_legacy_reply_marks_its_photo_message_read_and_leaves_a_repeat_waiting
     finally:
         latest = MigrationExecutor(connection)
         latest.migrate(latest.loader.graph.leaf_nodes())
+    owners_back()
 
     response = api.get(f"/api/sessions/{session_id}/messages/")
 

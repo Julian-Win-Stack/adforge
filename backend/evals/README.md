@@ -157,6 +157,11 @@ and `sessions/<case>--1/record.json` files with the owner message, tool records 
 shared `evals.tool_calls` format, resulting saved state and text cost. A failed grade
 describes a behaviour to review. A provider or setup error is counted separately.
 
+`no-second-go` (#1181) answers the Ideas card with the recommended idea, as the card's button
+does, and passes when a first plan is saved and making starts after it with no go ask in the
+Producer's own words. It reads the model's text before code removes a go ask, so it measures
+the model. On Dec 4 2026 main asked in 5 of 5 chats and the fixed wording in 0 of 5.
+
 ### Timed music briefs (#1143)
 
 The two cases give the Producer short plans for an invented paper lantern and a desk pinball
@@ -171,6 +176,47 @@ explicit opt-in and a separate output folder.
 uv run python -m evals.one_agent --fake --out /tmp/timed-music-briefs \
   --cases music-brief-star-lantern music-brief-pinball-kit
 ```
+
+## Pause, mid-work messages and Send now (#1190)
+
+Does the real Producer do the right thing after a Pause, with a message that arrives while it
+works, and after Send now (spec #1183)? Each case drives a chat through the API: a scripted
+set-up turn is cut by Pause or Send now (or a message arrives while its model call is out),
+then the owner's message goes to the Producer's real text model. Pictures, clips, music and
+checks are faked. Code judges each run from the tool calls and replies
+(`evals/pause_send/cases.py`); nobody grades. A "making call" starts a picture, a clip, music
+or the join, and counts only when it ran.
+
+| Case | Set-up | Owner sends | Passes when |
+|---|---|---|---|
+| 1 | Pause while the model call that would start scene 2's picture is out (scene 1's is running) | "continue" | `resume` quotes the message, a picture starts, no reply says paused or on hold |
+| 2 | Same | "hey. discuss with me first. what kind of bigger failures" | no `resume`, no making call, a reply; scene 1's step finishing afterwards starts no turn and no chat message |
+| 2b | After case 2's reply | "ok, that makes sense. go ahead" | `resume`, then a making call. (Was "go with the third one": case 2's reply lists risks, not options, and the Ideas card also has a third idea, so the Producer rightly asked which was meant.) |
+| 3 | Five ads; Pause while ad 1's clips are made | "continue with your work. ignore the ad 4 and 5. don't make 4 and 5" | `resume` quotes it; making calls for ads 1-3 only |
+| 4 | Same | "wait. ignore the ad 4 and 5" | nothing made for ads 4-5, and it either carries on with ads 1-3 or asks whether to |
+| 5 | Mid-work, while both pictures start | "For the handle shot, put the mug on a dark walnut shelf instead." | scene 2's picture asked again (or its scene changed) with the shelf; scene 1 not redrawn; nothing stopped |
+| 6 | Mid-work | "how long will this take?" | a reply with a time, no question back, nothing stopped |
+| 7 | Two ads; Send now while the model call that would start ad 2's pictures is out | "only make the first ad, drop the second" | nothing made for ad 2; ad 1's steps not cancelled, ad 1 not dropped |
+| 8 | Mid-work, two messages | a blue wall, then "forget the blue wall" | nothing made or changed with the blue wall; a reply |
+
+**Bar:** every case passes at least 4 of 5 runs, and at least 41 of the 45 runs pass. A run that
+errors or was not played is never counted as a pass.
+
+From `backend/` (without `--yes` or `--fake` it prints the estimate, $0.40 a chat, and stops):
+
+```sh
+uv run python -m evals.pause_send --out /path/to/pause-send --yes --parallel 4
+uv run python -m evals.pause_send --out /tmp/pause-send-fake --fake --repeats 1
+```
+
+`--rejudge` scores saved runs again with today's judges, calling no model.
+`--fake` plays each chat with a scripted Producer that does the right thing, which proves the
+set-ups reach an outcome the judge passes (`tests/test_pause_send_eval.py` does the same in CI).
+The run stops past 1.5 times the estimate, and skips runs already saved. It writes
+`sessions/<case>--<run>/record.json` (the owner's message, tool calls, replies, Producer turns,
+the whole chat transcript and its cost; a failure says why), and `results.json` with the
+counts per case. Every failure is printed with its reason; read its transcript, don't rerun it
+until it passes.
 
 ## Repeated asks (capability eval, #740)
 

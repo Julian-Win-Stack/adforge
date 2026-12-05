@@ -29,6 +29,36 @@ SHORT_END_CARD_MAX = 2.5
 LONG_END_CARD_MAX = 4
 
 
+# An ad the owner gave no length is as long as its shots need, within these bounds.
+SHORTEST_AD = 15
+LONGEST_AD = 30
+# In a job's saved choice: True when the owner set the ad's length, False when the length
+# is what the idea's plan needs. Absent on choices saved before the Ideas card offered the
+# length the idea needs; their length stays fixed.
+OWNER_LENGTH = "length_by_owner"
+
+
+def own_ad_seconds(cuts: float) -> int:
+    """An ad's own length in whole seconds: its cuts and the end card's default."""
+    end_card, _ = end_card_limits(None, cuts)
+    return math.floor(cuts + end_card + 0.5)
+
+
+def length_problem(seconds: float, said: str) -> str | None:
+    """What to change when an ad the owner gave no length for is outside 15 to 30 seconds."""
+    if seconds < SHORTEST_AD:
+        return (
+            f"{said} {seconds:g} seconds, under {SHORTEST_AD}. "
+            "Add a shot the story needs, not a slower one."
+        )
+    if seconds > LONGEST_AD:
+        return (
+            f"{said} {seconds:g} seconds, over {LONGEST_AD}. "
+            "Drop a shot that repeats another, or join two."
+        )
+    return None
+
+
 def end_card_limits(target: int | None, planned_cuts: float) -> tuple[float, float]:
     """Default and maximum words-page end-card length for the planned ad."""
     planned_ad = target if target is not None else planned_cuts + SHORT_END_CARD_SECONDS

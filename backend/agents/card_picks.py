@@ -24,7 +24,9 @@ def use(session: Session, scene: int, number: int, *, ad: int = 1) -> Scene:
     does, and a scene the ad hasn't got."""
     from .tasks import wake_producer
 
-    found = Scene.objects.filter(job__session=session, job__number=ad, number=scene).first()
+    found = Scene.objects.filter(
+        job__session=session, job__dropped_at__isnull=True, job__number=ad, number=scene
+    ).first()
     if found is None:
         raise CantUse(f"This ad has no scene {scene}.")
     with transaction.atomic():

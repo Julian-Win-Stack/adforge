@@ -13,7 +13,7 @@ from chat.models import Attachment, MarkedFix, MarkedVideo, Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.models import Job, ProducedItem, Scene
 
-from .conftest import MUG_FRONT
+from .conftest import MUG_FRONT, shop_owner
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -312,7 +312,7 @@ def test_a_picture_or_a_clip_of_another_chat_cannot_be_marked(
         role=Message.Role.AGENT,
         carrying=[messages.AttachedFile(Attachment.Kind.PICTURE, "another.png")],
     )
-    outside = Job.start(Session.objects.create())
+    outside = Job.start(Session.objects.create(owner=shop_owner()))
     scene = Scene.objects.create(job=outside, number=1)
     clip = outside.produced.create(
         kind=ProducedItem.Kind.CLIP, scene=scene, file="outside.mp4", seconds=6

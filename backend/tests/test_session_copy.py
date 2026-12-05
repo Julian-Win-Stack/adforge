@@ -33,7 +33,7 @@ from .archived_cards import (  # noqa: F401
     made_card_ad,
     saved_run,
 )
-from .conftest import results_of
+from .conftest import results_of, shop_owner
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 
@@ -121,7 +121,9 @@ def test_a_copy_takes_a_note_and_the_original_stays_as_it_was(
     api: APIClient,
 ) -> None:
     original = Session.objects.get()
-    Session.objects.filter(pk=original.pk).update(folder=Folder.objects.create(name="Round 15"))
+    Session.objects.filter(pk=original.pk).update(
+        folder=Folder.objects.create(name="Round 15", owner=shop_owner())
+    )
     original.refresh_from_db()
     # Exact owner wording is text, including any numbers, rather than copied row ids.
     script = Scene.objects.get(job__session=original, number=2).line
@@ -227,7 +229,7 @@ def _without_ids(found: Any) -> Any:
 
 
 def test_copied_clip_ranges_name_the_copy_and_an_unmarked_moment_stays_pending() -> None:
-    original = Session.objects.create()
+    original = Session.objects.create(owner=shop_owner())
     job = Job.start(original)
     marked = job.scenes.create(number=1, status=Scene.Status.FINISHED)
     job.scenes.create(number=2, key_moment_seconds={"required": True})

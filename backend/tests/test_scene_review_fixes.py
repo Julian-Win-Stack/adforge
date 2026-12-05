@@ -35,7 +35,7 @@ def test_restart_during_pause_finishes_a_started_draw_and_cancels_an_unstarted_d
         producer.steps.run_next()
 
     session = Session.objects.get(pk=producer.session_id)
-    pause.pause(session, wake=False)
+    pause.pause(session)
     tasks.carry_on_after_the_worker_starts()
     producer.steps.run_held()
 
@@ -47,6 +47,8 @@ def test_restart_during_pause_finishes_a_started_draw_and_cancels_an_unstarted_d
     assert (unstarted.scene.number, unstarted.status) == (2, SceneStep.Status.CANCELLED)
     assert unstarted.taken_at is None
     assert len(handoffs("draw_scene_picture")) == 1
+    # The producer reads the pause with the owner's next word.
+    producer.told("Go on.", "Going on.")
     assert "Cancelled before a worker took them" in str(handoffs("produce")[-1])
 
 

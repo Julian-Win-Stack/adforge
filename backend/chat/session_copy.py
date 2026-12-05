@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from functools import cache
 from typing import Any, cast
 
+from django.contrib.auth.models import User
 from django.db import models, transaction
 
 from agents.models import (
@@ -46,7 +47,7 @@ from jobs.models import (
     SceneStep,
 )
 
-from .models import Attachment, MarkedFix, MarkedVideo, Message, Passage, Session
+from .models import Attachment, MarkedFix, MarkedVideo, Message, Passage, Session, folders_of
 
 Model = type[models.Model]
 
@@ -132,6 +133,8 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (ProducedItem, "music_mix"),
     (PlannerQuestion, "items"),
     (ToolCall, "arguments"),
+    # Send now's line names calls and scenes in words, never by row.
+    (Message, "send_now_cut"),
     (ToolCall, "pictures"),
     (ToolCall, "tip_files"),
     (SceneStep, "pictures"),
@@ -179,7 +182,10 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (LibraryItem, "cut_out"),
     (MarkedFix, "boxes"),
     (MarkedFix, "close_ups"),
-    *((ProducedItem, name) for name in ("words", "captions", "end_card", "music_beat_cuts")),
+    *(
+        (ProducedItem, name)
+        for name in ("words", "captions", "end_card", "music_beat_cuts", "music_ending")
+    ),
     (ProductPhoto, "copy_links"),
     (ProductVideo, "frames"),
     (ProductVideo, "watched"),
@@ -273,14 +279,25 @@ def still_working(session: Session, *, ignore_paused_watch: bool = False) -> str
     return None
 
 
-def copy(session: Session) -> Session:
-    """A copy of `session`, with every row it has, idle and named "Copy of" its name. Raises
-    StillWorking, with a notice kept, while anything in it is still running."""
+def copy(session: Session, *, owner: User | None = None) -> Session:
+    """A copy of `session`, with every row it has, idle and named "Copy of" its name, that
+    belongs to `owner` (whoever copied it) when given. It stays in its folder only when that
+    folder is in the new owner's sidebar. Raises StillWorking, with a notice kept, while
+    anything in it is still running."""
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
         why = still_working(locked)
         if why is None:
-            return _copied(locked)
+            made = _copied(locked)
+            if owner is not None:
+                made.owner = owner
+                if (
+                    made.folder_id is not None
+                    and not folders_of(owner).filter(pk=made.folder_id).exists()
+                ):
+                    made.folder = None
+                made.save(update_fields=["owner", "folder"])
+            return made
     notices.record(
         locked,
         notices.COPY_REFUSED,

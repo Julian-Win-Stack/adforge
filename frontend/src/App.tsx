@@ -1,17 +1,140 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
+import { InviteDialog, InvitePage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
-import { listFolders, listSessions, type Folder, type Session } from "./api";
+import {
+  listFolders,
+  listSessions,
+  me,
+  onSignedOut,
+  signOut,
+  type Account,
+  type Folder,
+  type Session,
+} from "./api";
 
 const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 480;
 const SIDEBAR_STEP = 16;
 
+/** The token in an invite link's address, `/invite/<token>`, or null on any other page. */
+function inviteToken(): string | null {
+  const found = window.location.pathname.match(/^\/invite\/([^/]+)\/?$/);
+  if (!found) return null;
+  try {
+    return decodeURIComponent(found[1]);
+  } catch {
+    // A mangled link: the server answers that it isn't an invite, and the page says so.
+    return found[1];
+  }
+}
+
+/** Asks who is signed in, then shows the sign-in page, an invite page or the app. A 401 from
+ * any call brings the sign-in page back over the app, which stays as it was underneath:
+ * signing in again as the same person shows it again, typed words and open chat included. */
 export function App() {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [folders, setFolders] = useState<Folder[]>([]);
+  // undefined while asking the server, null when nobody is signed in.
+  const [account, setAccount] = useState<Account | null | undefined>(undefined);
+  // Whose app is kept: the last person signed in, until they sign out themselves.
+  const [kept, setKept] = useState<Account | null>(null);
+  const [invite, setInvite] = useState(inviteToken);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stale = false;
+    me()
+      .then((found) => {
+        if (stale) return;
+        setAccount((now) => (now === undefined ? found : now));
+        setKept((now) => now ?? found);
+      })
+      .catch(() => {
+        if (stale) return;
+        setAccount((now) => (now === undefined ? null : now));
+        setError("Couldn't reach the server. Reload the page to try again.");
+      });
+    const stop = onSignedOut(() => setAccount(null));
+    return () => {
+      stale = true;
+      stop();
+    };
+  }, []);
+
+  function signedIn(who: Account) {
+    setError(null);
+    setInvite(null);
+    if (window.location.pathname !== "/") window.history.replaceState(null, "", "/");
+    // Someone else signing in gets a fresh app, not the last person's open chat.
+    if (kept !== null && kept.email !== who.email) setOpenId(null);
+    setKept(who);
+    setAccount(who);
+  }
+
+  async function leave() {
+    try {
+      await signOut();
+    } catch {
+      setError("Couldn't sign out. Try again.");
+      return;
+    }
+    setError(null);
+    setOpenId(null);
+    setKept(null);
+    setAccount(null);
+  }
+
+  if (invite !== null) return <InvitePage token={invite} onSignedIn={signedIn} />;
+  if (account === undefined) return null;
+  // The app shown, or kept hidden under the sign-in page after the session ended.
+  const workspace = account ?? kept;
+  return (
+    <>
+      {account === null && (
+        <>
+          {error && (
+            <p role="status" className="notice info app-error">
+              {error}
+            </p>
+          )}
+          <SignInPage onSignedIn={signedIn} />
+        </>
+      )}
+      {workspace && (
+        <div className="workspace" hidden={account === null}>
+          <Workspace
+            key={workspace.email}
+            account={workspace}
+            openId={openId}
+            setOpenId={setOpenId}
+            onSignOut={() => void leave()}
+            signOutError={error}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The app itself, for a signed-in person: their chats on the side and the open chat. */
+function Workspace({
+  account,
+  openId,
+  setOpenId,
+  onSignOut,
+  signOutError,
+}: {
+  account: Account;
+  /** Kept above the app, so the chat open when the session ended opens again after sign-in. */
+  openId: string | null;
+  setOpenId: Dispatch<SetStateAction<string | null>>;
+  onSignOut: () => void;
+  signOutError: string | null;
+}) {
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [inviting, setInviting] = useState(false);
   // The copy just made with Duplicate, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
   const [copiedAfter, setCopiedAfter] = useState<Record<string, string>>({});
@@ -102,12 +225,16 @@ export function App() {
       data-resizing={sidebarDrag !== null || undefined}
       style={{ "--session-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
     >
-      {error && (
+      {(error ?? signOutError) && (
         <p role="alert" className="notice info app-error">
-          {error}
+          {error ?? signOutError}
         </p>
       )}
+      {inviting && <InviteDialog onClose={() => setInviting(false)} />}
       <SessionList
+        account={account}
+        onSignOut={onSignOut}
+        onInvite={account.is_staff ? () => setInviting(true) : undefined}
         sessions={sessions}
         copiedAfter={copiedAfter}
         folders={folders}

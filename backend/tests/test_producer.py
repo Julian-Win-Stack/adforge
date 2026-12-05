@@ -330,11 +330,11 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert checks["required"] == ["ad", "words_page", "why"]
     assert checks["properties"]["ad"]["anyOf"] == [{"type": "integer"}, {"type": "null"}]
     assert checks["additionalProperties"] is False
-    seconds = tools["show_plan_card"]["parameters"]["$defs"]["OneAgentIdea"]["properties"][
-        "seconds"
-    ]
-    assert seconds["type"] == "integer"
-    assert "minimum" not in seconds and "maximum" not in seconds
+    # An idea's length comes from its shots: the Producer sizes shots, never the whole ad.
+    card_types = tools["show_plan_card"]["parameters"]["$defs"]
+    assert "seconds" not in card_types["OneAgentIdea"]["properties"]
+    assert "shots" in card_types["OneAgentIdea"]["required"]
+    assert card_types["Shot"]["required"] == ["shows", "spoken_words", "seconds"]
     # Its second turn is given its first: what it said, the tool it called, and the result.
     checkpoint = ToolCall.objects.get()
     assert (checkpoint.call_id, checkpoint.arguments) == ("call_a1", arguments)

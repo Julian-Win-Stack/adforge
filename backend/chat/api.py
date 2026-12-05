@@ -19,10 +19,16 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
+from accounts.auth import signed_in
 from adforge import file_store
-from agents import card_picks, one_agent_scenes, page_panel, pause, plan_card
+from agents import card_picks, dropped_ads, one_agent_scenes, page_panel, pause, plan_card, send_now
 from agents.models import REPLAN_GO, ToolCall
-from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
+from agents.tasks import (
+    another_session_is_busy,
+    hold_one_at_a_time_lock,
+    waits_for_a_new_message,
+    wake_producer,
+)
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, scene_pictures, stale, step_lines, work
 from jobs.job_locks import PRODUCT_CARD_LOCK, try_one_at_a_time
@@ -38,7 +44,15 @@ from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
 from . import marked_fixes, messages, picture_progress, session_copy, waiting_messages
 from . import sent as sent_lists
-from .models import Attachment, Folder, Message, Passage, Session
+from .models import (
+    Attachment,
+    Folder,
+    Message,
+    Passage,
+    Session,
+    folders_of,
+    sessions_visible_to,
+)
 
 # As much as one message may say. Long enough for a brief pasted in one go.
 MAX_TEXT_CHARACTERS = 10_000
@@ -58,6 +72,8 @@ _COMMENT_VALIDATORS = (ProhibitNullCharactersValidator(), ProhibitSurrogateChara
 
 # The poll's header saying whether the shop owner's pause holds: "true" or "false".
 PAUSED_HEADER = "X-Session-Paused"
+# The dropped ad numbers, ascending and comma separated, so the Your ads panel leaves them out.
+DROPPED_ADS_HEADER = "X-Dropped-Ads"
 READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
 PRODUCER_WORKING_HEADER = "X-Producer-Working"
 SCENE_CARD_VERSION_HEADER = "X-Scene-Card-Version"
@@ -234,6 +250,8 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
 
     def to_representation(self, instance: Message) -> dict[str, Any]:
         data = super().to_representation(instance)
+        # Send now was used on it: shown on its waiting mark until the Producer reads it.
+        data["sending_now"] = instance.sent_now_at is not None
         passages = list(instance.passages.all())
         data["passages"] = [
             {
@@ -336,14 +354,22 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
 class SessionSerializer(serializers.ModelSerializer[Session]):
     # Whether the shop owner's pause holds: until their next message (spec #247 point 14).
     paused = serializers.SerializerMethodField()
+    # Whose it is, for staff looking at someone else's: null for one's own or ownerless.
+    owner_email = serializers.SerializerMethodField()
 
     class Meta:
         model = Session
-        fields = ["id", "name", "created_at", "paused", "folder"]
+        fields = ["id", "name", "created_at", "paused", "folder", "owner_email"]
         read_only_fields = ["id", "created_at", "folder"]
 
     def get_paused(self, session: Session) -> bool:
         return session.paused_at is not None
+
+    def get_owner_email(self, session: Session) -> str | None:
+        request = self.context.get("request")
+        if session.owner is None or request is None or session.owner_id == request.user.pk:
+            return None
+        return session.owner.email
 
 
 @api_view(["GET", "POST"])
@@ -351,14 +377,18 @@ def sessions(request: Request) -> Response:
     """List the sessions, newest first, or start a new one. A new session has no name
     until the user's first message names it."""
     if request.method == "POST":
-        session = Session.objects.create()
-        return Response(SessionSerializer(session).data, status=status.HTTP_201_CREATED)
-    visible = Session.objects.filter(deleted_at__isnull=True)
-    return Response(SessionSerializer(visible, many=True).data)
+        session = Session.objects.create(owner=signed_in(request))
+        return Response(
+            SessionSerializer(session, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+    visible = sessions_visible_to(signed_in(request)).select_related("owner")
+    return Response(SessionSerializer(visible, many=True, context={"request": request}).data)
 
 
-def _session_for_view(session_id: str, *, lock: bool = False) -> Session:
-    visible = Session.objects.filter(deleted_at__isnull=True)
+def _session_for_view(request: Request, session_id: str, *, lock: bool = False) -> Session:
+    """The session, or 404 when it was hidden or belongs to someone else."""
+    visible = sessions_visible_to(signed_in(request))
     if lock:
         visible = visible.select_for_update()
     return get_object_or_404(visible, pk=session_id)
@@ -393,6 +423,14 @@ class SessionChangeSerializer(serializers.Serializer[None]):
         error_messages={"does_not_exist": "That folder isn't there any more."},
     )
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # Only the session owner's folders, so a chat never sits in someone else's folder
+        # (where deleting that folder with its chats would hide it).
+        # A chat from before accounts (staff only) goes in the staff member's folders.
+        owner = self.context["session"].owner or signed_in(self.context["request"])
+        cast(Any, self.fields["folder"]).queryset = folders_of(owner)
+
     def validate(self, data: dict[str, object]) -> dict[str, object]:
         if not data:
             raise serializers.ValidationError("Say what to change: a name or a folder.")
@@ -406,8 +444,10 @@ def session(request: Request, session_id: str) -> Response:
         with transaction.atomic():
             # A folder cannot disappear or gain a member while its deletion is checked.
             hold_one_at_a_time_lock()
-            found = _session_for_view(session_id, lock=True)
-            change = SessionChangeSerializer(data=request.data)
+            found = _session_for_view(request, session_id, lock=True)
+            change = SessionChangeSerializer(
+                data=request.data, context={"request": request, "session": found}
+            )
             change.is_valid(raise_exception=True)
             for field, value in change.validated_data.items():
                 setattr(found, field, value)
@@ -416,22 +456,25 @@ def session(request: Request, session_id: str) -> Response:
                 found.name_source = Session.NameSource.FIXED
                 fields.append("name_source")
             found.save(update_fields=fields)
-        return Response(SessionSerializer(found).data)
+        return Response(SessionSerializer(found, context={"request": request}).data)
     if request.method == "DELETE":
-        return _delete_session(session_id)
-    found = _session_for_view(session_id)
+        return _delete_session(request, session_id)
+    found = _session_for_view(request, session_id)
     history = found.messages.select_related(
         "owner_question__scene", "watch_clip__scene"
     ).prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
     return Response(
-        {**SessionSerializer(found).data, "messages": MessageSerializer(history, many=True).data}
+        {
+            **SessionSerializer(found, context={"request": request}).data,
+            "messages": MessageSerializer(history, many=True).data,
+        }
     )
 
 
-def _delete_session(session_id: str) -> Response:
+def _delete_session(request: Request, session_id: str) -> Response:
     with ExitStack() as card_locks, transaction.atomic():
         hold_one_at_a_time_lock()
-        found = _session_for_view(session_id, lock=True)
+        found = _session_for_view(request, session_id, lock=True)
         if not _delete_is_blocked(found, card_locks):
             found.deleted_at = timezone.now()
             found.save(update_fields=["deleted_at"])
@@ -453,7 +496,7 @@ class FolderSerializer(serializers.ModelSerializer[Folder]):
 
     def validate_name(self, name: str) -> str:
         # The field has already trimmed it and refused a blank one.
-        taken = Folder.objects.filter(name__iexact=name)
+        taken = folders_of(signed_in(self.context["request"])).filter(name__iexact=name)
         if self.instance is not None:
             taken = taken.exclude(pk=self.instance.pk)
         clash = taken.first()
@@ -466,12 +509,12 @@ def _name_taken(name: str) -> str:
     return f"There's already a folder called {name}."
 
 
-def _save_folder(saving: FolderSerializer) -> Response | None:
+def _save_folder(saving: FolderSerializer, **extra: object) -> Response | None:
     """Saves a checked folder, or answers 400 when another request took its name first:
     the check above and the save are not one step, so the database's rule decides."""
     try:
         with transaction.atomic():
-            saving.save()
+            saving.save(**extra)
     except IntegrityError:
         name = saving.validated_data["name"]
         return Response({"name": [_name_taken(name)]}, status=status.HTTP_400_BAD_REQUEST)
@@ -482,12 +525,12 @@ def _save_folder(saving: FolderSerializer) -> Response | None:
 def folders(request: Request) -> Response:
     """The user's folders, oldest first, or a new one with the name they gave it."""
     if request.method == "POST":
-        making = FolderSerializer(data=request.data)
+        making = FolderSerializer(data=request.data, context={"request": request})
         making.is_valid(raise_exception=True)
-        if (refused := _save_folder(making)) is not None:
+        if (refused := _save_folder(making, owner=signed_in(request))) is not None:
             return refused
         return Response(making.data, status=status.HTTP_201_CREATED)
-    return Response(FolderSerializer(Folder.objects.all(), many=True).data)
+    return Response(FolderSerializer(folders_of(signed_in(request)), many=True).data)
 
 
 @api_view(["PATCH", "DELETE"])
@@ -495,22 +538,24 @@ def folder(request: Request, folder_id: str) -> Response:
     """Rename or remove a folder, optionally hiding its sessions together."""
     if request.method == "DELETE":
         return _delete_folder(
-            folder_id, with_sessions=request.query_params.get("sessions") == "delete"
+            request, folder_id, with_sessions=request.query_params.get("sessions") == "delete"
         )
     with transaction.atomic():
         hold_one_at_a_time_lock()
-        found = get_object_or_404(Folder.objects.select_for_update(), pk=folder_id)
-        renaming = FolderSerializer(found, data=request.data, partial=True)
+        found = get_object_or_404(folders_of(signed_in(request)).select_for_update(), pk=folder_id)
+        renaming = FolderSerializer(
+            found, data=request.data, partial=True, context={"request": request}
+        )
         renaming.is_valid(raise_exception=True)
         if (refused := _save_folder(renaming)) is not None:
             return refused
         return Response(renaming.data)
 
 
-def _delete_folder(folder_id: str, *, with_sessions: bool) -> Response:
+def _delete_folder(request: Request, folder_id: str, *, with_sessions: bool) -> Response:
     with ExitStack() as card_locks, transaction.atomic():
         hold_one_at_a_time_lock()
-        found = get_object_or_404(Folder.objects.select_for_update(), pk=folder_id)
+        found = get_object_or_404(folders_of(signed_in(request)).select_for_update(), pk=folder_id)
         members = (
             list(found.sessions.filter(deleted_at__isnull=True).select_for_update().order_by("pk"))
             if with_sessions
@@ -534,7 +579,7 @@ def _delete_folder(folder_id: str, *, with_sessions: bool) -> Response:
 @api_view(["GET"])
 def session_warnings(request: Request, session_id: str) -> Response:
     """Each shared warning and each ad's own warnings, in time order (spec #272)."""
-    found = _session_for_view(session_id)
+    found = _session_for_view(request, session_id)
     return Response(sorted(notices.warnings_for(found), key=lambda warning: warning.get("at", "")))
 
 
@@ -569,6 +614,8 @@ class SendSerializer(serializers.Serializer[None]):
         help_text="For each photo in order, its fix's place in the send, starting at 1.",
     )
     ad = serializers.IntegerField(min_value=1, required=False)
+    # Send now from the composer (spec #1183): the Producer reads it at once.
+    send_now = serializers.BooleanField(default=False)
     photo_scenes = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         required=False,
@@ -775,7 +822,7 @@ class PollSerializer(serializers.Serializer[None]):
 def session_messages(request: Request, session_id: str) -> Response:
     """Send a message, or ask for the messages numbered above `?after=`. The page passes
     the last number it has seen, so a poll only gets what it hasn't shown yet."""
-    found = _session_for_view(session_id)
+    found = _session_for_view(request, session_id)
     if request.method == "POST":
         return _send(found, SendSerializer(data=request.data))
     poll = PollSerializer(data=request.query_params)
@@ -825,6 +872,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         "Vary": STEP_LINE_FORMAT_HEADER,
         SESSION_NAME_HEADER: quote(found.name, safe=""),
         PAUSED_HEADER: "true" if found.paused_at is not None else "false",
+        DROPPED_ADS_HEADER: dropped_ads.header(found),
         READ_UP_TO_HEADER: str(found.producer_read_up_to),
         **_scene_plan_headers(revisions),
         PENDING_PASTED_PAGES_HEADER: ",".join(str(seq) for seq in pending_pastes),
@@ -878,7 +926,7 @@ class EditMessageSerializer(serializers.Serializer[None]):
 @api_view(["PATCH", "DELETE"])
 def session_message(request: Request, session_id: str, seq: int) -> Response:
     with transaction.atomic():
-        locked = _session_for_view(session_id, lock=True)
+        locked = _session_for_view(request, session_id, lock=True)
         message = get_object_or_404(locked.messages, role=Message.Role.USER, seq=seq)
         if not waiting_messages.can_change(message, locked):
             return Response(
@@ -920,6 +968,37 @@ def session_message(request: Request, session_id: str, seq: int) -> Response:
         return Response(MessageSerializer(message).data)
 
 
+# Send now refused because the agent stopped on a safety block: only a new message starts it.
+SEND_A_NEW_MESSAGE = (
+    "The agent stopped and waits for a new message from you. Send a new message to carry on."
+)
+
+
+@api_view(["POST"])
+def send_message_now(request: Request, session_id: str, seq: int) -> Response:
+    """Send now on a waiting message: the producer reads it at once (agents/send_now.py).
+    Its turn in flight is cut; work being made keeps running. During a pause it lets the
+    producer run and read it, as a message sent does. Like a message sent, it never lets a
+    chat start while another chat works."""
+    with transaction.atomic():
+        hold_one_at_a_time_lock()
+        locked = _session_for_view(request, session_id, lock=True)
+        message = get_object_or_404(locked.messages, role=Message.Role.USER, seq=seq)
+        if not send_now.is_waiting(message, locked):
+            return Response(
+                {"detail": waiting_messages.ALREADY_READ}, status=status.HTTP_409_CONFLICT
+            )
+        if another_session_is_busy(locked):
+            return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
+        if waits_for_a_new_message(locked):
+            return Response({"detail": SEND_A_NEW_MESSAGE}, status=status.HTTP_409_CONFLICT)
+        send_now.send_now(locked, message)
+        pause.clear(locked, message)
+        wake_producer(str(locked.pk))
+    message.refresh_from_db()
+    return Response(MessageSerializer(message).data)
+
+
 def _scene_plan_revisions(session: Session) -> dict[int, int]:
     """The latest saved replan checkpoint for each ad, even if still wrapping up."""
     rows = (
@@ -955,7 +1034,9 @@ def _send(session: Session, sending: SendSerializer) -> Response:
     # session between the look and the start.
     with transaction.atomic():
         hold_one_at_a_time_lock()
-        session = _session_for_view(str(session.pk), lock=True)
+        session = get_object_or_404(
+            Session.objects.select_for_update(), pk=session.pk, deleted_at__isnull=True
+        )
         if another_session_is_busy(session):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
         pasted = sending.validated_data["pasted_page"]
@@ -1027,6 +1108,8 @@ def _send(session: Session, sending: SendSerializer) -> Response:
         )
         if checked is not None:
             checked.save(message)
+        if sending.validated_data["send_now"] and not pasted:
+            send_now.send_now(session, message)
         # Whatever they sent, their message ends the pause: the producer reads it first.
         pause.clear(session, message)
         # Only once the message is saved: a producer about to stop either finds it, or has
@@ -1118,6 +1201,7 @@ def _scenes_noted(
         (scene.job.number, scene.number): scene
         for scene in Scene.objects.filter(
             job__session=session,
+            job__dropped_at__isnull=True,
             job__number__in={each for each, _ in notes},
             number__in=numbers,
         ).select_related("job")
@@ -1141,17 +1225,12 @@ def _scenes_noted(
 
 @api_view(["POST"])
 def pause_session(request: Request, session_id: str) -> Response:
-    """The pause button: stop the session's producer from starting anything new until the
+    """The pause button: cut the producer's turn in flight and start nothing new until the
     shop owner writes. Steps waiting for the worker are cancelled, steps it took finish and
-    are kept, and the producer is told which (agents/pause.py). Pressing it again while paused
-    does nothing more."""
-    # Under the lock every message sent takes before it looks for another busy session: the
-    # pause still holds and cancels, but the producer only reads it once no other session
-    # works, so pausing never starts a second one.
-    with transaction.atomic():
-        hold_one_at_a_time_lock()
-        found = _session_for_view(session_id)
-        pause.pause(found, wake=not another_session_is_busy(found))
+    are kept, and the producer is told which on its next run (agents/pause.py). Pressing it
+    again while paused does nothing more."""
+    found = _session_for_view(request, session_id)
+    pause.pause(found)
     return Response({"paused": True})
 
 
@@ -1163,19 +1242,22 @@ def copy_session(request: Request, session_id: str) -> Response:
     with transaction.atomic():
         # A copy inherits its folder, so it also takes the filing lock.
         hold_one_at_a_time_lock()
-        found = _session_for_view(session_id)
+        found = _session_for_view(request, session_id)
         try:
-            made = session_copy.copy(found)
+            made = session_copy.copy(found, owner=signed_in(request))
         except session_copy.StillWorking as working:
             return Response({"detail": str(working)}, status=status.HTTP_409_CONFLICT)
-    return Response(SessionSerializer(made).data, status=status.HTTP_201_CREATED)
+    return Response(
+        SessionSerializer(made, context={"request": request}).data,
+        status=status.HTTP_201_CREATED,
+    )
 
 
 @api_view(["GET"])
 def scenes(request: Request, session_id: str) -> Response:
     """Each scene card's saved pictures and clips, including work that has yet to land in
     chat. The clip versions still carry the starting pictures they were filmed from."""
-    found = _session_for_view(session_id)
+    found = _session_for_view(request, session_id)
     revisions = _scene_plan_revisions(found)
     shown = (
         Scene.objects.filter(job__session=found)
@@ -1367,13 +1449,13 @@ def use_version(request: Request, session_id: str, scene: int) -> Response:
     nothing, the producer is told and woken, and the ad is assembled again once one was shown
     (agents/card_picks.py). Gives the scene's clips as they stand now. Refused, saying why, as
     the swap can't be done, and while another session works, as a message is."""
-    found = _session_for_view(session_id)
+    found = _session_for_view(request, session_id)
     using = UseVersionSerializer(data=request.data)
     using.is_valid(raise_exception=True)
     ad = _ad_number(request)
     with transaction.atomic():
         hold_one_at_a_time_lock()
-        found = _session_for_view(session_id)
+        found = _session_for_view(request, session_id)
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
         try:
@@ -1414,14 +1496,14 @@ class CheckClipSerializer(serializers.Serializer[None]):
 @api_view(["POST"])
 def check_clip(request: Request, session_id: str, scene: int) -> Response:
     """Record an optional owner check; a wrong clip goes through the ordinary producer note."""
-    session = _session_for_view(session_id)
+    session = _session_for_view(request, session_id)
     checking = CheckClipSerializer(data=request.data)
     checking.is_valid(raise_exception=True)
     data = checking.validated_data
     ad = _ad_number(request)
     with transaction.atomic():
         hold_one_at_a_time_lock()
-        session = _session_for_view(session_id)
+        session = _session_for_view(request, session_id)
         clip = get_object_or_404(
             ProducedItem.objects.select_for_update(),
             pk=data["clip"],
@@ -1429,6 +1511,7 @@ def check_clip(request: Request, session_id: str, scene: int) -> Response:
             scene__number=scene,
             scene__removed_at__isnull=True,
             job__session=session,
+            job__dropped_at__isnull=True,
             job__number=ad,
         )
         assert clip.scene is not None
@@ -1500,14 +1583,14 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
     """Answer the session's plan card: keeps the shop owner's choices, posts their message
     saying what was chosen, and starts the producer on it. A card answered or replaced
     already is refused."""
-    found = _session_for_view(session_id)
+    found = _session_for_view(request, session_id)
     card = get_object_or_404(PlanCard, pk=card_id, session=found)
     answering = PlanCardAnswerSerializer(data=request.data)
     answering.is_valid(raise_exception=True)
     choices = None if answering.validated_data["use_picks"] else answering.validated_data["choices"]
     with transaction.atomic():
         hold_one_at_a_time_lock()
-        found = _session_for_view(session_id)
+        found = _session_for_view(request, session_id)
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
         try:
@@ -1527,6 +1610,8 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )
+        except plan_card.WhileMaking:
+            return Response({"detail": plan_card.WHILE_MAKING}, status=status.HTTP_409_CONFLICT)
         except plan_card.NotOpen:
             return Response(
                 {"detail": "This card was already answered."},

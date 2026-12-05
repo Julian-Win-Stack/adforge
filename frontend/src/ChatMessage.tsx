@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Attachment, Message, PlanCard, PlanCardAnswer } from "./api";
+import type { Attachment, CardState, Message, PlanCard, PlanCardAnswer } from "./api";
 import { PlanCardView } from "./PlanCard";
 import { wordCount } from "./PagePanel";
 import { useWaitingLook, WaitingMessage } from "./WaitingMessage";
@@ -26,7 +26,7 @@ export function ChatMessage({
   message: Message;
   sessionId: string | null;
   attachmentView: (message: Message, attachment: Attachment, index: number) => ReactNode;
-  cardStates: Map<number, PlanCard["state"]>;
+  cardStates: Map<number, CardState>;
   cardAnswers: Map<number, PlanCard["answer"]>;
   answerCard: (card: number, answer: PlanCardAnswer) => Promise<void>;
   producerReadUpTo: number | null;
@@ -100,6 +100,8 @@ export function ChatMessage({
           editable={!fixes && !message.passages?.length}
           waiting={waiting}
           taken={taken.includes(message.seq) || Boolean(message.answers_plan_card)}
+          sendable={!message.pasted_page}
+          sendingNow={Boolean(message.sending_now)}
           onChange={onEdited}
           onRefresh={onRefresh}
         />

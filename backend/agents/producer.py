@@ -113,11 +113,12 @@ from jobs.work import why_the_checks_passed as why_the_checks_passed
 
 from . import hard_list as hard_list
 from . import loop as loop
-from . import note_photos, one_agent_guidance, playbooks, snapshot
+from . import note_photos, one_agent_guidance, playbooks, second_go, snapshot
 from . import page_for_producer as page_for_producer
 from . import step_signals as step_signals
 from . import voice_changes as voice_changes
 from .current_limits import current_limits
+from .dropped_ads import BringBackAd, DropAd
 from .hard_limits import hard_limits
 from .loop import Agent
 from .loop import Failed as Failed
@@ -223,6 +224,7 @@ from .producer_versions import _show as _show
 from .producer_versions import assemble_the_ad as assemble_the_ad
 from .producer_versions import assembled_again as assembled_again
 from .producer_words import WriteWordsPage
+from .resume_tool import Resume
 from .scene_agent.lifecycle import PLACE_NAMES as PLACE_NAMES
 from .see import OneAgentSee
 
@@ -319,7 +321,10 @@ PRODUCER = Agent(
         KeepSceneClip,
         ReuseSceneClip,
         GiveUpScene,
+        DropAd,
+        BringBackAd,
         ReadTips,
+        Resume,
     ],
     reads_system_notes=True,
     keeps_read_mark=True,
@@ -331,5 +336,6 @@ PRODUCER = Agent(
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,
+    edits_the_reply=second_go.drop_second_go,
     tool_guidance=one_agent_guidance.TOOLS,
 )

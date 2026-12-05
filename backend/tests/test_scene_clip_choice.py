@@ -1,5 +1,6 @@
 """Keep or abandon a filmed take through the Producer and the owner's chat."""
 
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -210,6 +211,7 @@ def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
     direct_plan: None,  # noqa: F811
     producer: ScriptedProducer,
     fake_model: FakeModel,
+    say: Callable[..., None],
     tool: str,
 ) -> None:
     queue_direct_clip(producer, fake_model)
@@ -237,9 +239,16 @@ def test_a_saved_scene_decision_is_replayed_after_a_worker_restart(
     clip_posts = Attachment.objects.filter(kind=Attachment.Kind.VIDEO).count()
     film_calls = paid_for().count("make_broll_clip")
     if tool == "keep_clip":
-        pause.pause(Session.objects.get(pk=producer.session_id), wake=False)
+        pause.pause(Session.objects.get(pk=producer.session_id))
 
     tasks.carry_on_after_the_worker_starts()
+    if tool == "keep_clip":
+        # Paused, the producer isn't started again: the decision waits for the owner's word.
+        saved.refresh_from_db()
+        assert not saved.finished
+        # Its turn left from before the restart answers the owner's message.
+        say("Go on.")
+        assert fake_model.left("produce") == 0
 
     saved.refresh_from_db()
     assert saved.finished and saved.answer == "made" and saved.result.startswith(result)

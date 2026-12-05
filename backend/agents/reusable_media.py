@@ -12,7 +12,7 @@ from jobs.library import library_of
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.plan_form import EARLIER_PRESENTER
 
-from . import hard_list, loop
+from . import cut, hard_list, loop
 from .models import ToolCall
 from .producer_pictures import library_ancestry
 from .scene_agent.photos import SelectedPhoto
@@ -289,6 +289,8 @@ def use_clip(call: ToolCall, scene: Scene, source: ProducedItem) -> ProducedItem
     """Keep a new scene's own clip and transcript records, pointing at the very same footage."""
     if Session.objects.select_for_update().get(pk=call.session_id).paused_at:
         raise loop.Refused(loop.PAUSED)
+    if cut.call_is_cut(call):
+        raise loop.Refused(cut.not_started(call.session_id))
     _check_clip_people(scene, source)
     source_picture = source.picture
     sent = source.sent or {}

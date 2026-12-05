@@ -10,7 +10,7 @@ import {
   startSession,
   type Attachment,
   type Message,
-  type PlanCard,
+  type CardState,
   type PlanCardAnswer,
   type SendAs,
   type Sent,
@@ -83,6 +83,8 @@ export function Chat({
   // Whether the owner's pause holds, as the server last said: each poll, the pause button's
   // answer and each message sent say it.
   const [paused, setPaused] = useState(false);
+  // The ads the owner said not to make: they have no tab in the Your ads panel.
+  const [dropped, setDropped] = useState<readonly number[]>([]);
   const [producerWorking, setProducerWorking] = useState(false);
   const [sceneCardVersion, setSceneCardVersion] = useState(0);
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
@@ -231,6 +233,7 @@ export function Chat({
           seen === 0,
         );
         setPaused(polled.paused);
+        setDropped((before) => (sameNumbers(before, polled.dropped) ? before : polled.dropped));
         setProducerWorking(polled.producerWorking);
         setSceneCardVersion(polled.sceneCardVersion);
         setProducerReadUpTo(polled.producerReadUpTo);
@@ -365,6 +368,7 @@ export function Chat({
     watch: watchedClip,
     scenePlan,
     sceneCardVersion,
+    dropped,
   });
   const { cards } = work;
   const { multiAd } = work;
@@ -380,8 +384,9 @@ export function Chat({
   const pageAsk = pagePanel(messages);
   // Something to pause: the producer working, or a scene's picture or clip being made.
   const pausable = sessionId !== null && !paused && (producerHasTheFloor || makingScene);
-  // Scene and page work can continue after the Producer's turn ends.
-  const agentWorking = stepLine !== null || producerHasTheFloor || makingScene;
+  // Scene and page work can continue after the Producer's turn ends. While paused nothing
+  // shows as working, even a step still finishing: the paused line says so.
+  const agentWorking = !paused && (stepLine !== null || producerHasTheFloor || makingScene);
   const turnStarted =
     [...messages].reverse().find((message) => message.role === "user")?.created_at ?? null;
   const pasted = lastPastedPage(messages);
@@ -409,6 +414,7 @@ export function Chat({
     .filter(({ cards }) => cards.length > 0)
     .map(({ ad }) => ad);
   const panelAds: PanelAd[] = [...new Set([...videos.keys(), ...asked, ...sceneAds])]
+    .filter((ad) => !dropped.includes(ad))
     .sort((a, b) => a - b)
     .flatMap((ad) => {
       const adWork = work.byAd.get(ad);
@@ -675,8 +681,9 @@ export function Chat({
               onPause={
                 pausable
                   ? async () => {
-                      await pauseSession(sessionId as string);
+                      // Shown at once: the press cuts the turn whatever the request's timing.
                       setPaused(true);
+                      await pauseSession(sessionId as string);
                     }
                   : undefined
               }
@@ -724,8 +731,9 @@ export function Chat({
 
 /** How each plan card stands, by its id, from the whole chat rather than from when its
  * message was read: answered once the owner's answer to it is in the chat, replaced once a
- * newer card is, open otherwise. */
-export function planCardStates(messages: Message[]): Map<number, PlanCard["state"]> {
+ * newer card is, closed when the app closed the newest one because ads are being made
+ * (backend agents/ads_in_making.py:close_open_card), open otherwise. */
+export function planCardStates(messages: Message[]): Map<number, CardState> {
   const answered = new Set(messages.map((message) => message.answers_plan_card).filter(Boolean));
   const cards = messages.flatMap((message) => (message.plan_card ? [message.plan_card] : []));
   return new Map(
@@ -733,9 +741,11 @@ export function planCardStates(messages: Message[]): Map<number, PlanCard["state
       card.id,
       answered.has(card.id) || card.state === "answered"
         ? "answered"
-        : index < cards.length - 1 || card.state === "replaced"
+        : index < cards.length - 1
           ? "replaced"
-          : "open",
+          : card.state === "replaced"
+            ? "closed"
+            : "open",
     ]),
   );
 }
@@ -750,4 +760,8 @@ export function shown(message: Message): boolean {
     message.attachments.length === 0 &&
     !message.tries
   );
+}
+
+function sameNumbers(a: readonly number[], b: readonly number[]) {
+  return a.length === b.length && a.every((number, i) => number === b[i]);
 }

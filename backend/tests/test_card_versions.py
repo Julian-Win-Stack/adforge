@@ -22,7 +22,7 @@ from jobs.models import AgentFix, OwnerQuestion, ProducedItem, Scene, SceneStep
 
 from .archived_cards import checked_cards  # noqa: F401 (a fixture)
 from .archived_cards import made_card_ad as made_ad  # noqa: F401 (a fixture)
-from .conftest import REVIEW_FIRST_AD, chat, paid_for, recorded
+from .conftest import REVIEW_FIRST_AD, chat, paid_for, recorded, shop_owner
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_pick_from_tries import (
     current_clip,
@@ -219,7 +219,7 @@ def test_a_swap_is_refused_while_another_session_works(
     session_id: str,
     fake_model: FakeModel,
 ) -> None:
-    Session.objects.create(producer_running=True)
+    Session.objects.create(owner=shop_owner(), producer_running=True)
 
     refused = use_on_card(api, session_id, fake_model, 2)
 

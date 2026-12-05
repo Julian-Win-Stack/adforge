@@ -154,18 +154,23 @@ function sceneKey({ ad = 1, scene }: Pick<SceneVersions, "ad" | "scene">) {
   return `${ad}:${scene}`;
 }
 
+const NONE_DROPPED: readonly number[] = [];
+
 export function useSceneWork({
   sessionId,
   messages,
   watch,
   scenePlan = INITIAL_SCENE_PLAN,
   sceneCardVersion = 0,
+  dropped = NONE_DROPPED,
 }: {
   sessionId: string | null;
   messages: Message[];
   watch: WatchClip | null;
   scenePlan?: ScenePlanRevision;
   sceneCardVersion?: number;
+  /** The ads the owner said not to make: their listed notes leave the list. */
+  dropped?: readonly number[];
 }): {
   byAd: ReadonlyMap<number, SceneWork>;
   noteList: NoteList;
@@ -200,6 +205,10 @@ export function useSceneWork({
     setEdits(new Map([...edits].filter(([ad]) => unchanged(ad))));
     // A replanned ad's scene numbers may name other scenes now: its notes go.
     setListed(listed.filter(({ ad }) => unchanged(ad)));
+  }
+  if (listed.some(({ ad }) => dropped.includes(ad))) {
+    // A dropped ad is made no more: notes for its scenes have nothing to go to.
+    setListed(listed.filter(({ ad }) => !dropped.includes(ad)));
   }
   const currentPlan = useRef(scenePlan);
   useLayoutEffect(() => {

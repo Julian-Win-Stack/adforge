@@ -24,6 +24,7 @@ class FileSceneChange(AdTool):
     scene that wants the same result, reuse the number from the first filing."""
 
     name = "file_scene_change"
+    runs_on_hold = True
     scene: int
     instruction: str = Field(description="What this scene must do to give the requested result.")
     quotes: list[str] = Field(min_length=1, description="Quote the owner's exact words.")

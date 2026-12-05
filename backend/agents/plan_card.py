@@ -11,12 +11,14 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from pydantic import BaseModel, Field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import notices, product_options
+from jobs import notices, pace, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 
+from .ads_in_making import NO_PHOTO, being_made, close_open_card, in_words
 from .loop import Refused, Tool
 from .models import ToolCall
 from .owner_duration import owner_ad_duration
@@ -25,9 +27,7 @@ from .producer_common import AdTool, _keep_job, _the_ad
 USE_THE_PICKS = "Use the agent's picks."
 ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
 MOST_IDEA_CHARACTERS = 2000
-NO_PHOTO = "option_without_photos"
 LENGTH = "length"
-LENGTH_OPTIONS = (15, 30)
 LENGTH_TARGET = "target_seconds"
 _CARD_SHOWN = "The Ideas card is shown. Wait for the shop owner's go."
 _NO_PHOTO_NEXT = (
@@ -58,20 +58,44 @@ class Idea(BaseModel):
 
     @field_validator("seconds")
     @classmethod
-    def fits_the_ad_record(cls, value: int) -> int:
-        # Job.target_seconds is a PositiveSmallIntegerField.
-        if not 0 < value <= 32767:
+    def fits_the_ad_record(cls, value: int | None) -> int | None:
+        # Job.target_seconds is a PositiveSmallIntegerField. The app works out the one-agent
+        # idea's length, so it may arrive empty.
+        if value is not None and not 0 < value <= 32767:
             raise ValueError("the ad length must be positive and fit in the ad record")
         return value
 
 
+class Shot(BaseModel):
+    shows: str = Field(description="One plain sentence: what happens in this shot.")
+    spoken_words: int = Field(
+        ge=0, description="How many words are said over this shot. 0 when no one speaks."
+    )
+    seconds: float = Field(
+        description="How long this shot's action takes at real speed, in seconds: usually 4 to "
+        "8. A shot where the camera travels or someone walks takes the longer end. A spoken "
+        f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
+        "after."
+    )
+
+
+SHORTEST_OPENER = 1.5
+SHORTEST_SHOT = 2
+OWNER_LENGTH = pace.OWNER_LENGTH
+
+
 class OneAgentIdea(Idea):
+    seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
+    shots: list[Shot] = Field(
+        description="Write the idea's beats first, in the order they play: each beat is one "
+        "shot, as long as its action takes at real speed. Don't start from a length: the app "
+        "adds the end card to the shots, and that total is the idea's length. The end card is "
+        "not a shot."
+    )
     length_reason: str | None = Field(
         default=None,
-        description="In one plain sentence for the owner, say why this length suits the idea. "
-        "Choose 30 seconds only when the feeling depends on a pause, when someone talks, or "
-        "when the story needs more time for its steps to play at real speed. Otherwise choose "
-        "15 seconds. Use the owner's length if they already gave one.",
+        description="In one plain sentence for the owner, say why the idea needs this length, "
+        "from what its shots must show at real speed.",
     )
     who_is_on_screen: str | None = Field(
         default=None,
@@ -156,6 +180,13 @@ class ShowPlanCard(Tool):
                 raise Refused(
                     "the owner answered while you were working. Read their reply before "
                     "showing the card."
+                )
+            if making := being_made(session):
+                raise Refused(
+                    f"{in_words(making)} being made. The Ideas card only starts new ads, "
+                    "so the shop owner would read it as changing what is being made. Change "
+                    "an ad being made through its plan, and talk new ideas through in chat; "
+                    "a card can start another ad once they are finished."
                 )
             card_data = self._card(job)
             if self.reference_video is not None:
@@ -286,17 +317,17 @@ class OneAgentShowPlanCard(ShowPlanCard):
             ]
             if missing:
                 return f"idea {number}, {idea.title!r}, needs {' and '.join(missing)}."
-            if given is None and idea.seconds not in LENGTH_OPTIONS:
-                return f"idea {number}, {idea.title!r}, must be 15 or 30 seconds."
+            if problem := _shots_problem(idea, given):
+                return f"idea {number}, {idea.title!r}, {problem}"
         return None
 
     def _card(self, job: Job) -> dict[str, Any]:
         card = super()._card(job)
         questions = card["questions"]
         given = _page_length(job)
+        for idea, made in zip(questions[0]["choices"], self.ideas, strict=True):
+            idea["seconds"] = given if given is not None else idea_seconds(made)
         if given is not None:
-            for idea in questions[0]["choices"]:
-                idea["seconds"] = given
             card[LENGTH_TARGET] = given
         else:
             questions.insert(
@@ -304,18 +335,66 @@ class OneAgentShowPlanCard(ShowPlanCard):
                 {
                     "key": LENGTH,
                     "asks": "How long should the ad be?",
-                    "choices": [f"{seconds} seconds" for seconds in LENGTH_OPTIONS],
-                    "seconds": list(LENGTH_OPTIONS),
+                    "choices": ["The length the idea needs", "15 seconds", "30 seconds"],
+                    "seconds": [None, 15, 30],
                     "tradeoffs": [
+                        "",
                         "More people watch to the end, and the price shows sooner. "
                         "Best for one clear moment.",
                         "The moment gets room to breathe. It takes longer to make, "
                         "and more clips means more chances of a flaw.",
                     ],
-                    "pick": LENGTH_OPTIONS.index(self.ideas[self.ideas_pick - 1].seconds),
+                    "pick": 0,
                 },
             )
         return card
+
+
+def _shots_total(idea: OneAgentIdea) -> float:
+    return sum(shot.seconds for shot in idea.shots)
+
+
+def idea_seconds(idea: OneAgentIdea) -> int:
+    """The idea's length: its shots and the end card's default, in whole seconds."""
+    return pace.own_ad_seconds(_shots_total(idea))
+
+
+def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
+    if len(idea.shots) < 2:
+        return "needs at least two shots, each one action at real speed."
+    for number, shot in enumerate(idea.shots, start=1):
+        if not shot.shows.strip():
+            return f"shot {number} needs what it shows."
+        shortest = SHORTEST_OPENER if number == 1 else SHORTEST_SHOT
+        if shot.seconds < shortest:
+            return (
+                f"shot {number} is {shot.seconds:g} seconds; "
+                f"{'a first shot' if number == 1 else 'a shot'} needs at least {shortest:g} "
+                "seconds to read. Give it the time its action takes, or join it to the next shot."
+            )
+        if shot.seconds + 1e-6 < (
+            needed := shot.spoken_words / pace.FIXED_WORDS_PER_SECOND + pace.SECONDS_AFTER_THE_LINE
+        ):
+            return (
+                f"shot {number} is {shot.seconds:g} seconds, and its {shot.spoken_words} spoken "
+                f"words need about {needed:.1f}. Give the line its time, or shorten it."
+            )
+        if shot.seconds > pace.LONGEST_CLIP_SECONDS:
+            return (
+                f"shot {number} is {shot.seconds:g} seconds; a shot is at most "
+                f"{pace.LONGEST_CLIP_SECONDS} seconds. Split it into two actions."
+            )
+    if given is not None:
+        total = _shots_total(idea)
+        end_card, _ = pace.end_card_limits(given, total)
+        if abs(total + end_card - given) > pace.LENGTH_ALLOWANCE_SECONDS:
+            return (
+                f"has shots and end card adding up to {total + end_card:g} seconds, and the owner "
+                f"asked for {given}. Fit the shots to within {pace.LENGTH_ALLOWANCE_SECONDS} "
+                "seconds of it."
+            )
+        return None
+    return pace.length_problem(idea_seconds(idea), "its shots and end card add up to")
 
 
 def _page_length(job: Job) -> int | None:
@@ -410,6 +489,15 @@ class Replaced(NotOpen):
     """A newer card replaced this one."""
 
 
+class WhileMaking(NotOpen):
+    """An ad is being made, and the card would start more ads the owner reads as changes."""
+
+
+WHILE_MAKING = (
+    "Your ads are being made, so this card can't start more. Write in the chat to change them."
+)
+
+
 class NotAChoice(ValueError):
     """An answer that names a question or choice the card hasn't got."""
 
@@ -423,6 +511,11 @@ def answer(
 ) -> Message:
     """Keep the owner's answer and post the chat message that wakes the Producer."""
     owner_idea = idea.strip() if choices is not None else ""
+    # Closed in its own transaction, so the refusal below doesn't undo the closing.
+    with transaction.atomic():
+        closed = close_open_card(Session.objects.select_for_update().get(pk=card.session_id))
+    if closed is not None and closed.pk == card.pk:
+        raise WhileMaking
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=card.session_id)
         card = PlanCard.objects.select_for_update().get(pk=card.pk)
@@ -452,8 +545,15 @@ def answer(
         )
         _save_answer(card, picked, option)
         said = "\n".join(
-            _said(question, picked, seconds=first_pick.get(LENGTH_TARGET))
+            _said(
+                question,
+                picked,
+                seconds=None
+                if first_pick.get(OWNER_LENGTH) is False
+                else first_pick.get(LENGTH_TARGET),
+            )
             for question in card.card["questions"]
+            if question["key"] in picked
         )
         if choices is None:
             said = f"{USE_THE_PICKS}\n{said}"
@@ -603,7 +703,7 @@ def _picks(
             continue
         index = (choices or {}).get(key, question["pick"])
         if key == LENGTH and key not in (choices or {}):
-            if typed:
+            if typed or None in question["seconds"]:
                 continue
             plan = next(q for q in questions if q["key"] == "plan")
             first = ideas[0] if ideas else picked.get("plan")
@@ -646,15 +746,22 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
     if card.card.get("option_named"):
         kept["product_option"] = card.card["option_named"]
     target = card.answer.get(LENGTH_TARGET, card.card.get(LENGTH_TARGET))
+    owners_length = target is not None
+    if LENGTH_TARGET in card.card:
+        kept[OWNER_LENGTH] = True
     for question in card.card["questions"]:
         key = question["key"]
         if key == LENGTH:
             index = card.answer.get(key)
             if index is not None:
-                target = question["seconds"][index]
                 answers.append(_said(question, card.answer))
+            if index is not None and question["seconds"][index] is not None:
+                target = question["seconds"][index]
+                owners_length = True
             elif target is None and kept["idea"] is not None:
                 target = kept["idea"]["seconds"]
+            if None in question["seconds"]:
+                kept[OWNER_LENGTH] = owners_length
             continue
         index = card.answer[key]
         if key == "plan":

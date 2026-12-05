@@ -7,7 +7,8 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
   certificate by itself, asks for the password (the lock), passes `/api` to Django, and
   serves `/media` and the built page.
 - The API is also open on the machine itself at `http://127.0.0.1:8000`, without the lock,
-  for scripts run there.
+  for scripts run there. Every call still needs an account (see Accounts): scripts send the
+  machine key.
 - Media, the database and Redis live in Docker volumes on the machine's disk.
 
 ## Files
@@ -18,7 +19,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
 | `backend.Dockerfile` | `backend/Dockerfile` plus gunicorn and `cloud_settings.py` |
 | `cloud_settings.py` | The usual settings, with Django's errors printed to the logs |
 | `web.Dockerfile`, `Caddyfile` | The built page and Caddy |
-| `deploy.sh` | Puts new code on and restarts; refuses while ads are being made |
+| `deploy.sh` | Builds new code, waits until no ad is being made, saves the database, restarts |
 | `backup.sh` | Nightly database backup, run by cron |
 | `cloud-init.yaml` | What a new machine runs on its first start |
 
@@ -31,6 +32,7 @@ SITE_ADDRESS=<the machine's name>.<region>.cloudapp.azure.com
 DJANGO_SECRET_KEY=<long random>
 DJANGO_DEBUG=0
 DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS>,localhost,127.0.0.1,backend
+ADFORGE_MACHINE_KEY=<long random>   scripts on the machine send it (python3 -c "import secrets; print(secrets.token_urlsafe(48))")
 # WORKER_CONCURRENCY=48          how many tasks the one worker runs at once
 # WORKER_MAX_MEMORY_KB=1500000   a worker process past this is replaced after its task
 ```
@@ -46,14 +48,40 @@ basic_auth {
 
 An empty file means no password (only if the firewall locks the machine instead).
 
+## Accounts
+
+Every `/api` call needs an account, and `/media` is served only to someone signed in (Caddy
+asks `GET /api/auth/check/` first). There is no sign-up: staff make an invite link for an
+email (the app's **Invite someone**, or `manage.py invite`), the person opens it within 14
+days and chooses a password. A new link for the same email sets a new password. A shop owner
+sees only their own chats and folders; staff see every chat, and chats from before accounts
+are staff's alone. Scripts on the machine send `Authorization: Bearer $ADFORGE_MACHINE_KEY`
+and act as the staff account `machine`; with the key unset, no script gets in.
+
+### Turning it on
+
+1. Set `ADFORGE_MACHINE_KEY` in `deploy/.env` (long random) before deploying.
+2. Deploy, then make the first staff account:
+   `docker compose -f deploy/compose.yml exec backend python manage.py invite <owner email> --staff`.
+   It prints the link (the site from `DJANGO_ALLOWED_HOSTS`' first entry, or `--site`).
+3. Once the owner has signed in, empty `deploy/gate.caddy` and reload Caddy
+   (`docker compose -f deploy/compose.yml exec web caddy reload --config /etc/caddy/Caddyfile`),
+   so the shared password is gone and accounts are the only lock.
+
 ## Running it
 
 - Start or update: `deploy/deploy.sh [branch-or-commit]`. With no argument it builds what
   is checked out, local changes included.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
+- What `deploy.sh` does, in order: fetch and check out the branch; build the new images
+  while the old ones keep running; if ads are being made, check every 30 s (printing how
+  many) until none are, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 1 and
+  restarts nothing); save the database to
+  `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
+  stops the deploy); then restart on the built images. `FORCE=1` skips the wait.
 - Never start a second worker, and never restart the worker while ads are being made: a
   worker that starts marks every running step dead (`agents/tasks.py`,
-  `carry_on_after_the_worker_starts`). `deploy.sh` checks for work first; `FORCE=1` skips the
-  check. A machine reboot restarts the worker too.
-- Restore a backup: into an empty database,
-  `gunzip -c /srv/adforge-backups/<file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.
+  `carry_on_after_the_worker_starts`). A machine reboot restarts the worker too.
+- Restore a backup (nightly ones in `/srv/adforge-backups`, pre-deploy ones in the
+  deploying user's `~/deploy-backups`): into an empty database,
+  `gunzip -c <file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.

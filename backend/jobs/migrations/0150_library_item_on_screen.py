@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("jobs", "0146_job_key_moment_face"),
+        ("jobs", "0149_held_results"),
     ]
 
     operations = [

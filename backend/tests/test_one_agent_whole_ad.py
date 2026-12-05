@@ -68,7 +68,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         {
             "purpose": purpose,
             "shows": shows,
-            "seconds": 5,
+            "seconds": 7,
             "text_only": False,
             "product_motion": "moved",
             "people": [person["name"]],
@@ -164,7 +164,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     saved = results_of("write_plan")
     assert saved and saved[-1].startswith("Saved 2 scenes"), (results_of("take_owners_idea"), saved)
     job = Job.objects.filter(scenes__isnull=False).distinct().get()
-    assert job.chosen_plan and job.chosen_plan["idea"] == chosen
+    assert job.chosen_plan and job.chosen_plan["idea"] == {**chosen, "seconds": 15}
     assert job.idea == idea
     assert job.key_moment_id == job.scenes.get(number=2).pk
     assert list(job.scenes.order_by("number").values_list("purpose", flat=True)) == purposes

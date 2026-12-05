@@ -375,6 +375,17 @@ test("three finished ads make three tabs, each with its own video and versions o
   expect(openScene(1, 1).getByText("“Ad 1's version 1.”")).toBeTruthy();
 });
 
+test("the finished ad in the panel opens full screen from its own button", async () => {
+  await renderThreeAds();
+  const video = panel().getByLabelText<HTMLVideoElement>("Ad 3's video");
+  const request = vi.fn().mockResolvedValue(undefined);
+  video.requestFullscreen = request;
+
+  fireEvent.click(panel().getByRole("button", { name: "Watch Ad 3's video full screen" }));
+
+  expect(request).toHaveBeenCalledOnce();
+});
+
 test("nothing in a chat with finished ads is named the way ad blockers hide", async () => {
   await renderThreeAds();
   expect(panel().getAllByRole("tab")).toHaveLength(3);
@@ -882,4 +893,107 @@ test("in a chat with several ads, an Ideas card answered without ad numbers name
   const thread = within(screen.getByRole("list", { name: "Conversation" }));
   const cards = thread.getAllByRole("button", { name: /^Ad \d/ });
   expect(cards.map((card) => card.querySelector("strong")?.textContent)).toEqual(["Ad 1", "Ad 2"]);
+});
+
+/** A chat with ads 1 and 2, each with scene 1's clip made, where the poll names the dropped
+ * ads in X-Dropped-Ads (`dropped`, or no header at all when null) as chat/api.py does. */
+async function renderTwoAdsWithDrops() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  const conversation = [
+    message(1, { role: "user", text: "Make two ads for my mug." }),
+    ...[1, 2].map((ad) =>
+      message(ad + 1, {
+        ad,
+        attachments: [{ ad, kind: "video", position: 1, scene: 1, url: clip(ad, 1).url }],
+      }),
+    ),
+  ];
+  const scenes = [1, 2].map((ad) => ({ ad, scene: 1, versions: [clip(ad, 1)] }));
+  const backend: { dropped: string | null } = { dropped: null };
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/")) return Response.json(scenes);
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(
+      conversation.filter((one) => one.seq > after),
+      {
+        headers: backend.dropped === null ? {} : { "X-Dropped-Ads": backend.dropped },
+      },
+    );
+  });
+  await renderChat();
+  // The ads are still being made, so the owner opens the panel from the top bar.
+  fireEvent.click(screen.getByRole("button", { name: /^Your ads/ }));
+  const poll = async (dropped: string | null) => {
+    backend.dropped = dropped;
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+  };
+  return { poll };
+}
+
+function tabNames() {
+  return panel()
+    .getAllByRole("tab")
+    .map((tab) => tab.textContent);
+}
+
+test("a dropped ad leaves the Your ads panel and its count, and comes back when brought back", async () => {
+  const { poll } = await renderTwoAdsWithDrops();
+  expect(screen.getByRole("button", { name: "Your ads · 2" })).toBeTruthy();
+  expect(tabNames()).toEqual(["Ad 1", "Ad 2"]);
+
+  await poll("2");
+  expect(screen.getByRole("button", { name: "Your ads · 1" })).toBeTruthy();
+  expect(panel().getByRole("group", { name: /scenes$/ })).toBeTruthy();
+  expect(panel().queryByRole("tab", { name: /^Ad 2/ })).toBeNull();
+
+  await poll("");
+  expect(screen.getByRole("button", { name: "Your ads · 2" })).toBeTruthy();
+  expect(tabNames()).toEqual(["Ad 1", "Ad 2"]);
+});
+
+test("when the ad on show is dropped the panel moves to an ad that is left", async () => {
+  const { poll } = await renderTwoAdsWithDrops();
+  fireEvent.click(panel().getByRole("tab", { name: /^Ad 2/ }));
+  expect(panel().getByRole("group", { name: "Ad 2's scenes" })).toBeTruthy();
+
+  await poll("2");
+
+  expect(panel().queryByRole("group", { name: "Ad 2's scenes" })).toBeNull();
+  expect(panel().getByRole("group", { name: /scenes$/ })).toBeTruthy();
+});
+
+test("with every ad dropped the Your ads button and panel hide", async () => {
+  const { poll } = await renderTwoAdsWithDrops();
+
+  await poll("1,2");
+
+  expect(screen.queryByRole("button", { name: /^Your ads/ })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Your ads" })).toBeNull();
+});
+
+test("a poll with no dropped-ads header changes nothing", async () => {
+  const { poll } = await renderTwoAdsWithDrops();
+
+  await poll(null);
+
+  expect(screen.getByRole("button", { name: "Your ads · 2" })).toBeTruthy();
+  expect(tabNames()).toEqual(["Ad 1", "Ad 2"]);
+});
+
+test("a dropped ad's listed scene notes leave the note list", async () => {
+  const { poll } = await renderTwoAdsWithDrops();
+  for (const ad of [1, 2]) {
+    openScene(ad, 1);
+    fireEvent.change(panel().getByRole("textbox", { name: "Note for scene 1" }), {
+      target: { value: `Brighter on ad ${ad}.` },
+    });
+    fireEvent.click(panel().getByRole("button", { name: "Add" }));
+  }
+  expect(screen.getByRole("list", { name: "2 scene notes" })).toBeTruthy();
+
+  await poll("2");
+
+  const rows = within(screen.getByRole("list", { name: "1 scene note" })).getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual(["Ad 1 · Scene 1Brighter on ad 1."]);
 });

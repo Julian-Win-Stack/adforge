@@ -17,9 +17,10 @@ from jobs.models import (
     SceneStep,
 )
 
-from . import asked_changes, owner_quotes, picture_budget, producer_history
+from . import asked_changes, dropped_ads, owner_quotes, picture_budget, producer_history
 from .loop import Refused, Tool, ToolResult
 from .models import ToolCall
+from .replan_go import awaiting_replan_go
 
 _VIDEO = r"(?:videos?|footage|clips?)"
 _STILLS = r"(?:text|words?|stills?|(?:still )?(?:photos?|images?|pictures?)|graphics?)"
@@ -78,11 +79,9 @@ def text_only_refusal(call: ToolCall, quote: str | None) -> str | None:
 
 def whole_ad_reminder(call: ToolCall, job: Job, *, saving_replan: bool = False) -> str:
     """Remind the Producer what the changed ad is for after the owner gives the go."""
-    from .tasks import _awaiting_replan_go
-
     if not (job.chosen_plan or {}).get("idea"):
         return ""
-    if not saving_replan and _awaiting_replan_go(job, call.session):
+    if not saving_replan and awaiting_replan_go(job, call.session):
         return ""
     idea = f"Ad idea: {job.idea}\n" if job.idea else ""
     return (
@@ -273,6 +272,8 @@ def _the_ad(call: ToolCall, number: int | None) -> Job | None:
     if number is not None:
         job = jobs.filter(number=number).first()
         if job is None:
+            if gone := Job.with_dropped.filter(session=call.session, number=number).first():
+                raise Refused(dropped_ads.refusal(gone))
             raise Refused(f"this chat has no ad {number}.")
     else:
         first_two = list(jobs.order_by("number")[:2])
@@ -285,6 +286,9 @@ def _the_ad(call: ToolCall, number: int | None) -> Job | None:
 
 
 def _check_ad_can_work(call: ToolCall, job: Job) -> None:
+    job.refresh_from_db(fields=["dropped_at", "dropped_words"])
+    if job.dropped_at is not None:
+        raise Refused(dropped_ads.refusal(job))
     stopped = [
         datetime.fromisoformat(warning["at"])
         for warning in job.ad_warnings

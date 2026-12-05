@@ -32,7 +32,10 @@ def _approved_plan() -> dict[str, object]:
     return {
         **plan,
         "idea": IDEA,
-        "scenes": [free_from_checked(scene) | {"purpose": PURPOSE} for scene in plan["scenes"]],
+        "scenes": [
+            free_from_checked(scene) | {"purpose": PURPOSE, "seconds": 7}
+            for scene in plan["scenes"]
+        ],
     }
 
 
@@ -257,6 +260,7 @@ def test_giving_up_after_two_failed_takes_requires_a_different_shot(
         new_plan = free_from_checked(product_plan()["scenes"][0]) | {
             "purpose": PURPOSE,
             "shows": "A hand slowly turns the product around.",
+            "seconds": 7,
         }
         producer.told(
             "Change what happens in the shot.",

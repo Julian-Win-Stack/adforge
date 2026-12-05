@@ -92,6 +92,7 @@ const raisedOverlays = new Set([
   ".menu", // chat and folder menus sit over the sidebar
   ".passage-pill", // the Reply pill floats over the chat
   ".passage-pop", // the reply popup floats over the chat
+  ".invite-dialog", // staff's invite dialog floats over the app
 ]);
 
 const raisedBoxes = new Set([
@@ -100,6 +101,7 @@ const raisedBoxes = new Set([
   ".plan-card-form:not([hidden])",
   ".mark-fix-dialog",
   ".mark-fix-leave",
+  ".gate-card", // the sign-in and invite card
 ]);
 const emberShadows = new Map([
   [".brand-mark", "var(--shadow-ember-small)"],
@@ -108,7 +110,13 @@ const emberShadows = new Map([
   ['.send[data-look="queue"]:not(:disabled)', "var(--shadow-ember)"],
 ]);
 const emberShadow = /var\(\s*--shadow-ember(?:-small|-picture-edge)?(?=[\s,)])/;
-const chatGlow = new Set([".chat", ".chat::before", ".chat-main", ".chat-main::before"]);
+const chatGlow = new Set([
+  ".chat",
+  ".chat::before",
+  ".chat-main",
+  ".chat-main::before",
+  ".gate::before", // the sign-in and invite pages share the chat's light
+]);
 
 function violations(css: string): string[] {
   const found: string[] = [];

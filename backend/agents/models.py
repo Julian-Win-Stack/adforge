@@ -49,6 +49,19 @@ class ToolCall(models.Model):
         max_length=200, help_text="The model's id for the call, which pairs it with its result."
     )
     arguments = models.JSONField(help_text="The tool's own arguments, without its `why`.")
+    started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the tool began to run. Blank for a call not started yet, which a cut "
+        "turn's call left by a restart never is.",
+    )
+    turn_stamp = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="The session's cut stamp when the turn that asked for the call began. A "
+        "call whose stamp is below the session's is from a cut turn and is not run. Blank for "
+        "an agent the shop owner can't pause.",
+    )
     why = models.TextField(
         blank=True,
         help_text="The one sentence the agent wrote with the call saying why it made it (spec "
@@ -142,6 +155,8 @@ class SystemNote(models.Model):
         # The message that ended the pause came with a question still open (round 7, item 4).
         STILL_OPEN = "still_open"
         PLANNER_TIMEOUT = "planner_timeout"
+        # The line given after the owner's first message on hold: it decides (spec #1183).
+        ON_HOLD = "on_hold"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"

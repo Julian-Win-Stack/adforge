@@ -95,7 +95,7 @@ from . import (
     side_photos,
     step_lines,
 )
-from .beats import music_beats, on_the_beat
+from .beats import music_beats, music_join, on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
     FACT_CHECK_INSTRUCTIONS,
@@ -132,6 +132,7 @@ from .models import (
     SceneStep,
 )
 from .music_audio import MusicTiming
+from .music_ending import MusicJoin, NoEnding, Placement
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
 from .owner_direction import (
     keeps_exact_line,
@@ -309,7 +310,7 @@ def _check_page_while_others_arrive(
 ) -> _CheckedDownload:
     # The collector alone writes the saved Firecrawl responses. This thread has its own
     # Job and only returns what should be done with the full-page response after the check.
-    job = Job.objects.select_related("product", "session").get(pk=job_id)
+    job = Job.with_dropped.select_related("product", "session").get(pk=job_id)
     checked = _check_firecrawl_page(job, link, answer)
     if checked.check.decision == "readable" and on_usable is not None:
         on_usable(checked.product_page)
@@ -1355,7 +1356,7 @@ def note_face(job: Job, source: str, key: str, *, remember_failure: bool = False
     source on the notice so a restart can use the safe result before the photo has been saved."""
     if (
         remember_failure
-        and Job.objects.filter(
+        and Job.with_dropped.filter(
             pk=job.pk,
             ad_warnings__contains=[{"kind": notices.FACE_NOT_NOTED.name, "photo_source": source}],
         ).exists()
@@ -1847,7 +1848,7 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
         # Keep the paid receipt outside this transaction. If saving stops halfway, the same
         # full batch is still pending and replays that receipt. A concurrent edit is left alone.
         with transaction.atomic():
-            current = Job.objects.select_for_update().get(pk=job.pk)
+            current = Job.with_dropped.select_for_update().get(pk=job.pk)
             scenes = list(current.scenes.select_for_update().order_by("number"))
             for scene in scenes:
                 asked = pending.get(scene.pk)
@@ -3328,7 +3329,7 @@ def _ended(step: SceneStep) -> AgentFix:
     scene keeps its last try, all at once. A give-up kept already is left as it is, so it can
     be kept again whenever it may not have been."""
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=step.scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
         ended = AgentFix.objects.select_for_update().get(step=step)
         if ended.passed_id is not None or ended.said_to_camera or ended.kept_id is not None:
             return ended
@@ -3779,7 +3780,7 @@ def keep_the_clip_before_it_failed(clip: ProducedItem) -> None:
     scene = clip.scene
     assert step is not None and scene is not None, "a kept clip is a scene step's"
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.select_for_update().get(pk=scene.pk)
         if scene.steps.filter(
             kind__in=[
@@ -3941,7 +3942,7 @@ def _make_clip(
         seconds = assembly.seconds_of(made)
     with transaction.atomic():
         # PassNote uses this same lock to count a saved clip and replace a running note.
-        Job.objects.select_for_update().get(pk=job.pk)
+        Job.with_dropped.select_for_update().get(pk=job.pk)
         clip = ProducedItem.objects.create(
             job=job,
             scene=scene,
@@ -4017,7 +4018,7 @@ def bring_back_clip(
     scene = clip.scene
     assert scene is not None, "a clip belongs to a scene"
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         again = ProducedItem.objects.create(
             job=clip.job,
             scene=scene,
@@ -4334,7 +4335,7 @@ def go_back(scene: Scene, number: int, *, show: bool = True) -> GoneBack:
     attachments but still post the restoration notice. Refuses while the scene is busy.
     """
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         Scene.objects.select_for_update().get(pk=scene.pk)
         # Whether the clip still says the line is read from the scene as it now stands.
         scene.refresh_from_db()
@@ -4607,7 +4608,7 @@ def stale_clip_reason(scene: Scene, clip: ProducedItem) -> str:
 def finish_with_clip(scene: Scene, clip: ProducedItem | None) -> bool:
     """Only a clip made for the live scene may mark it finished."""
     with transaction.atomic():
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene.refresh_from_db()
         if clip is not None and says_the_line_as_it_stands(scene, clip):
             _keep_clip(scene, clip)
@@ -4799,6 +4800,19 @@ class AdTimeline:
     repeat_music: bool = False
     beat_cuts: tuple[int, ...] = ()
     end_card_seconds: float = END_CARD_SECONDS
+    ending: MusicJoin | NoEnding | None = None
+
+    @property
+    def music_join(self) -> MusicJoin | None:
+        return self.ending if isinstance(self.ending, MusicJoin) else None
+
+    def ending_record(self) -> dict[str, Any] | None:
+        """How the music ends, as saved on the finished ad (ProducedItem.music_ending)."""
+        if isinstance(self.ending, MusicJoin):
+            return self.ending.record()
+        if isinstance(self.ending, NoEnding):
+            return {"faded": self.ending.why}
+        return None
 
     @property
     def end_card_start(self) -> float:
@@ -4828,6 +4842,8 @@ class AdTimeline:
         result.append(
             f"End card starts at {self.end_card_start:g}. The ad is {self.seconds:g} seconds long."
         )
+        if line := music_ending_line(self.ending_record()):
+            result.append(line)
         return result
 
     def records(self) -> list[dict[str, Any]]:
@@ -4931,6 +4947,28 @@ def _first_window_frame(clip: ProducedItem, start: float, end: float) -> float:
             f"{length} There is no video frame in that window. Choose a wider window."
         )
     return frame
+
+
+def same_music_ending(saved: dict[str, Any] | None, record: dict[str, Any] | None) -> bool:
+    """Whether a finished ad's music ended as `record` says: a fade is how ads joined before
+    music endings were recorded (`saved` blank) ended too."""
+    return saved == record or (saved is None and (record is None or "faded" in record))
+
+
+def music_ending_line(record: dict[str, Any] | None) -> str:
+    """One line on how the ad's music ends, from its saved record (ProducedItem.music_ending)."""
+    if not record:
+        return ""
+    if "faded" in record:
+        return (
+            "The music fades out at the end instead of ending on its own last chord: "
+            f"{record['faded']}."
+        )
+    joined = "on a beat" if record["on_beat"] else "at a quiet matching moment"
+    return (
+        f"The music ends on its song's own last chord at {record['hit']:g} seconds, joined to "
+        f"the song's ending {joined} at {record['seam']:g} seconds."
+    )
 
 
 def ad_timeline(
@@ -5060,12 +5098,16 @@ def ad_timeline(
     opening = assembly.opening_silence(first_word, lengths[0])
     end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
     repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
+    # Beats are read only as far as the ad can reach, never the whole song.
+    beat_room = 0.0 if repeat_music else MUSIC_BEAT_ROOM_SECONDS
+    opening_beats: list[float] | None = None
     if music is not None and not all(fixed):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
         found = music_beats(
             music,
-            through=sum(held_lengths) + end_card_seconds if repeat_music else None,
+            through=sum(held_lengths) + end_card_seconds + beat_room,
+            repeat=repeat_music,
         )
         music_timing = found.timing
         if found.times is None:
@@ -5076,6 +5118,7 @@ def ad_timeline(
                 )
             )
         else:
+            opening_beats = found.times
             playable_from = [
                 max(
                     assembly.minimum_film_seconds(opening=index == 0),
@@ -5217,9 +5260,37 @@ def ad_timeline(
             raise assembly.InvalidCutWindow(
                 f"{length} There is no video frame in that cut. Choose a wider window."
             )
+    captions = assembly.captions(placed, timed)
+    ending: MusicJoin | NoEnding | None = None
+    if music is not None:
+        if all(fixed):
+            opening_beats = music_beats(
+                music,
+                through=sum(row[2] for row in measured) + end_card_seconds + beat_room,
+                repeat=repeat_music,
+            ).times
+        card_start = placed[-1].end
+        ending = music_join(
+            music,
+            Placement(
+                card_start=card_start,
+                ad_seconds=round(card_start + end_card_seconds, 3),
+                opening_beats=opening_beats,
+                cuts=[cut.start for cut in placed[1:]],
+                speech=assembly.speech_times(placed, captions, sounded=sounded, heard=heard),
+            ),
+        )
+        if isinstance(ending, NoEnding):
+            warnings.append(
+                (
+                    notices.MUSIC_ENDING_NOT_FOUND,
+                    "The music fades out at the ad's end instead of ending on its song's own "
+                    f"final hit: {ending.why}.",
+                )
+            )
     return AdTimeline(
         placed,
-        assembly.captions(placed, timed),
+        captions,
         heard,
         warnings,
         windows,
@@ -5228,6 +5299,7 @@ def ad_timeline(
         repeat_music=repeat_music,
         beat_cuts=beat_cuts,
         end_card_seconds=end_card_seconds,
+        ending=ending,
     )
 
 
@@ -5288,6 +5360,7 @@ def assemble_ad(
             words_layer=layer,
             music_mix=music_mix,
             music_timing=timeline.music_timing,
+            music_ending=timeline.music_join,
             loudness_problem=loudness_problems.append,
         )
         for problem in loudness_problems:
@@ -5306,6 +5379,7 @@ def assemble_ad(
         end_card=card_record,
         music_mix=music_mix.record(),
         music_beat_cuts=list(timeline.beat_cuts),
+        music_ending=timeline.ending_record(),
         audio_mastering_attempted=True,
     )
     if page is None and job.scenes.exclude(on_screen="").exists():

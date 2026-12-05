@@ -7,7 +7,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Name the buyer's main doubt and pick an ad that answers it.
 - Build the idea on what makes this product sell.
 - Pick the mix of talking and product shots from the idea.
-- Around 15 seconds is a starting length. Tell the owner the length first.
+- The length is what the story's shots need, 15 to 30 seconds. Tell the owner the length first.
 - Take every word on screen from the page or the owner.
 
 ## Which ad fits which product
@@ -29,7 +29,7 @@ Follow the shop owner's request if they want a talking creator.
 
 ## How an ad is built
 
-- Around 15 seconds. Longer when the ad needs it or the owner asks. Always tell the owner the
+- As long as the story's shots need at real speed, 15 to 30 seconds, unless the owner asks for a length. Always tell the owner the
   length before making it.
 - Decide the mix of talking and product shots from the product and the idea. Don't repeat the
   same shot: scene after scene of a person holding the product up to the camera made bad ads.

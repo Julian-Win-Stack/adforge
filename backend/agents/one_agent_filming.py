@@ -9,6 +9,7 @@ from pydantic import Field, StrictInt
 from adforge import file_store
 from chat import messages
 from chat.models import Attachment, Message
+from gateway import gateway
 from gateway.call_observer import NOT_SUBMITTED
 from gateway.models import ModelCall
 from gateway.types import RefusedForMoney
@@ -93,10 +94,14 @@ LAST_FRAME_RETRY = (
 KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
 
 
+# The paid request that films a clip.
+FILM_PURPOSE = "make_broll_clip"
+
+
 def submitted_films() -> QuerySet[ModelCall]:
     """The saved receipts from which the worker can recover an already paid clip."""
     return ModelCall.objects.filter(
-        purpose="make_broll_clip", outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="video_id"
+        purpose=FILM_PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED, output__has_key="video_id"
     )
 
 
@@ -106,7 +111,7 @@ _FILM_RETRY_CLAIM = {"film_retry_claimed": True}
 def _claim_unbilled_film_retry(call: ToolCall) -> bool:
     """Use the latest proof of no charge once, before retrying a provider request."""
     attempts = list(
-        ModelCall.objects.filter(tool_call=call, purpose="make_broll_clip")
+        ModelCall.objects.filter(tool_call=call, purpose=FILM_PURPOSE)
         .only("outcome", "error", "cost_usd", "video_seconds", "output")
         .order_by("pk")
     )
@@ -548,6 +553,9 @@ def film(step: SceneStep) -> ProducedItem:
         )
         # Record the notice with the try so a resumed provider request cannot repeat it.
         with transaction.atomic():
+            # Before the try is counted: a pause pressed since the step started stops it here
+            # with its clip tries untouched, not at the provider request after them.
+            gateway.before_paying(FILM_PURPOSE)
             if picture is not None:
                 note_a_judge_failed_pair(scene, picture, end)
             row = submit_try(
@@ -573,11 +581,7 @@ def film(step: SceneStep) -> ProducedItem:
 def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
     assert clip is not None and step.tool_call.scene_run is not None
     # The raw clip is visible on the card. The chat shows the clip when it is chosen.
-    messages.add(
-        step.tool_call.session,
-        role=Message.Role.NOTICE,
-        step=step_signals.signal(step, Message.StepState.MADE),
-    )
+    step_signals.say_made(step)
     row = clip.agent_try
     run = step.tool_call.scene_run
     result = lifecycle._told(row, run, clip_limit=CLIP_TRIES)

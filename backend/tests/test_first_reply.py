@@ -42,6 +42,8 @@ from .conftest import (
     handoffs,
     photo,
     producer_turns,
+    shots_for,
+    signed_in_client,
 )
 from .test_plan_card import CARD, _answer, _the_card
 from .test_producer_restarts import (
@@ -94,7 +96,11 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
 
     fake_model.answer_unscripted("check_page", check)
     fake_model.respond(PURPOSE, {"text": FIRST_REPLY})
-    timed_card = {**CARD, "ideas": [{**idea, "seconds": 15} for idea in CARD["ideas"]]}
+    # Each idea's shots fill the owner's length, as the card requires.
+    timed_card = {
+        **CARD,
+        "ideas": [{**idea, "shots": shots_for(seconds or 15)} for idea in CARD["ideas"]],
+    }
     fake_model.respond("produce", turn(calls=[("show_plan_card", timed_card)]))
 
     say(owner_words)
@@ -167,7 +173,7 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
 
     def post_link() -> None:
         try:
-            sent = APIClient().post(url, {"text": shampoo_page_url}, format="json")
+            sent = signed_in_client().post(url, {"text": shampoo_page_url}, format="json")
             assert sent.status_code == 201
         finally:
             close_old_connections()
@@ -383,7 +389,7 @@ def test_page_photo_work_finishes_while_the_first_reply_is_held(
 
     def send_link() -> None:
         try:
-            sent = APIClient().post(url, {"text": shampoo_page_url}, format="json")
+            sent = signed_in_client().post(url, {"text": shampoo_page_url}, format="json")
             assert sent.status_code == 201
         finally:
             connection.close()

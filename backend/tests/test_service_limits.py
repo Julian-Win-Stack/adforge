@@ -30,7 +30,15 @@ from jobs.models import Job, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.watcher import ProbeAnswer
 
-from .conftest import READABLE, FakeFirecrawl, HeldSteps, chat, recorded, shampoo_picked
+from .conftest import (
+    READABLE,
+    FakeFirecrawl,
+    HeldSteps,
+    chat,
+    recorded,
+    shampoo_picked,
+    signed_in_client,
+)
 from .test_one_agent_scene_pictures import draw
 from .test_pictures_on_azure import script_pictures
 from .test_producer_broll import calling, checked  # noqa: F401
@@ -117,7 +125,7 @@ def test_three_ads_get_full_page_reads_with_at_most_two_firecrawl_calls(
 
     def start(_: int) -> str:
         try:
-            api = APIClient()
+            api = signed_in_client()
             response = api.post("/api/sessions/", {}, format="json")
             session: str = response.json()["id"]
             barrier.wait(timeout=10)
@@ -144,7 +152,7 @@ def test_three_ads_get_full_page_reads_with_at_most_two_firecrawl_calls(
         assert set(job.product.firecrawl["files"]) >= {"page", "marked", "product"}
         assert not any(
             kind in text
-            for _, text in recorded(APIClient(), session)
+            for _, text in recorded(signed_in_client(), session)
             for kind in ["couldn't open", "plain download"]
         )
 

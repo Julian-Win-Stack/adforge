@@ -3,11 +3,20 @@
 # With no argument it builds what is checked out now, local changes included (a test's
 # local-only patch, say). Run from anywhere on the machine.
 #
-# It refuses while ads are being made: restarting the worker marks every running step dead
-# (agents/tasks.py, carry_on_after_the_worker_starts). FORCE=1 restarts anyway.
+# Restarting the worker marks every running step dead (agents/tasks.py,
+# carry_on_after_the_worker_starts), so the order is: build the new images while the old
+# ones keep running, wait until no ad is being made, save the database, then restart. The
+# gap between the last check and the restart is only the save, never a build.
+#   DEPLOY_WAIT_MINUTES  how long to wait for running ads before giving up (default 60)
+#   FORCE=1              restart without waiting, killing whatever is running
+# Each deploy saves the database to ~/deploy-backups/before-deploy-<UTC time>.sql.gz and
+# keeps the last 5 (the deploying user can't write /srv; nightly saves are in backup.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 compose=(docker compose -f deploy/compose.yml)
+check_every=30
+wait_minutes=${DEPLOY_WAIT_MINUTES:-60}
+backups="$HOME/deploy-backups"
 
 busy() {
   # Producers and steps seen in the last five minutes. A dead one stays marked running
@@ -25,20 +34,54 @@ print(producers + steps, f'{producers} producers and {steps} steps are working')
 " | tail -n 1
 }
 
-if "${compose[@]}" ps --status running --services 2>/dev/null | grep -qx backend; then
-  read -r count said < <(busy)
-  echo "$said"
-  if [[ "$count" != 0 && "${FORCE:-0}" != 1 ]]; then
-    echo "Not restarting while ads are being made. Wait for them, or FORCE=1 to kill them." >&2
+wait_until_idle() {
+  local waited=0 count said
+  while true; do
+    read -r count said < <(busy) || true
+    if [[ ! "${count:-}" =~ ^[0-9]+$ ]]; then
+      count=1 said="couldn't ask the backend what is running"
+    fi
+    echo "$said"
+    [[ "$count" == 0 ]] && return 0
+    if ((waited >= wait_minutes * 60)); then
+      echo "Still busy after ${wait_minutes} minutes; nothing was restarted. Try again later, or FORCE=1 to kill them." >&2
+      exit 1
+    fi
+    sleep "$check_every"
+    waited=$((waited + check_every))
+  done
+}
+
+save_database() {
+  mkdir -p "$backups"
+  local file
+  file="$backups/before-deploy-$(date -u +%Y%m%d-%H%M%S).sql.gz"
+  if ! "${compose[@]}" exec -T db pg_dump -U adforge adforge | gzip > "$file"; then
+    rm -f "$file"
+    echo "Couldn't save the database; nothing was restarted." >&2
     exit 1
   fi
-fi
+  echo "Saved the database to $file"
+  # shellcheck disable=SC2012 # our own file names, no odd characters
+  ls -1t "$backups"/before-deploy-*.sql.gz | tail -n +6 | xargs -r rm --
+}
 
 if [[ $# -gt 0 ]]; then
   git fetch origin "$1"
   git checkout --detach FETCH_HEAD
 fi
 
-"${compose[@]}" up -d --build --remove-orphans
+"${compose[@]}" build
+
+# A failed ps stops here (set -e), rather than skipping the wait and the save.
+running=$("${compose[@]}" ps --status running --services)
+if grep -qx backend <<< "$running" && [[ "${FORCE:-0}" != 1 ]]; then
+  wait_until_idle
+fi
+if grep -qx db <<< "$running"; then
+  save_database
+fi
+
+"${compose[@]}" up -d --remove-orphans
 "${compose[@]}" ps
 echo "Running $(git rev-parse --short HEAD) $(git status --short | grep -q . && echo '(with local changes)')"

@@ -316,7 +316,7 @@ test("each clip has a dedicated fullscreen button even in a narrow panel", async
   const request = vi.fn().mockResolvedValue(undefined);
   player.requestFullscreen = request;
 
-  await userEvent.click(within(card).getByRole("button", { name: "View scene 2 fullscreen" }));
+  await userEvent.click(within(card).getByRole("button", { name: "Watch scene 2 full screen" }));
 
   expect(request).toHaveBeenCalledOnce();
 });
@@ -604,6 +604,8 @@ test("a session the owner named, or named from words, keeps its name", () => {
 test("the sidebar lists sessions named after a link by their product", () => {
   render(
     <SessionList
+      account={{ email: "owner@shop.example", is_staff: false }}
+      onSignOut={() => {}}
       sessions={[session("https://www.allbirds.com/products/mens-tree-runners")]}
       folders={[]}
       openId={null}

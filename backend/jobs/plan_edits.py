@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from chat.models import Attachment, Message
 
-from . import product_options, stale
+from . import pace, product_options, stale
 from .cast import members
 from .library import library_of
 from .models import (
@@ -132,7 +132,7 @@ def edit_form_scene(
 ) -> Edited:
     """Validate the whole plan with the replacement, then update just that scene."""
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=job.pk)
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
         scenes = list(job.scenes.select_for_update().order_by("number"))
         index = _scene_index(scenes, number)
         scene = scenes[index]
@@ -265,7 +265,7 @@ def add_form_scene(
 ) -> Edited:
     """Insert a checked scene without replacing or rechecking its neighbours."""
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=job.pk)
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
         scenes = list(job.scenes.select_for_update().order_by("number"))
         if not 1 <= at <= len(scenes) + 1:
             raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
@@ -391,6 +391,7 @@ def _check_form(
         product_colour=job.product_colour or None,
         product_photos=job.product_photos,
     )
+    target, own_length_problem = _length_after_edit(job, scenes)
     library = library_of(job)
     checked = check_plan(
         candidate,
@@ -399,10 +400,12 @@ def _check_form(
         owner_option=product_options.owner_choice(job),
         suggested_option=(job.chosen_plan or {}).get("product_option"),
         listed_colours=job.product.colours,
-        target_seconds=job.target_seconds,
+        target_seconds=target,
         cast=members(job),
         motion_warnings_for=() if motion_warning_for is None else (motion_warning_for,),
     )
+    if own_length_problem:
+        checked.problems.append(own_length_problem)
     if product_checks:
         checked.problems.extend(
             product_shot_problems(scenes, library, checking=product_checks, reused=reused)
@@ -415,7 +418,25 @@ def _check_form(
         )
     if checked.problems:
         raise CantEdit("the plan has problems:\n- " + "\n- ".join(checked.problems))
+    if target != job.target_seconds:
+        job.target_seconds = target
+        job.save(update_fields=["target_seconds"])
     return checked
+
+
+def _length_after_edit(job: Job, scenes: Sequence[ScenePlan]) -> tuple[int | None, str | None]:
+    """The ad's target after an edit: an ad the owner gave no length keeps its own length."""
+    cuts = [scene.seconds for scene in scenes]
+    if (
+        (job.chosen_plan or {}).get(pace.OWNER_LENGTH) is not False
+        or any(seconds is None for seconds in cuts)
+        or not cuts
+    ):
+        return job.target_seconds, None
+    own = pace.own_ad_seconds(sum(seconds for seconds in cuts if seconds is not None))
+    if problem := pace.length_problem(own, "The scenes and end card add up to"):
+        return job.target_seconds, problem
+    return own, None
 
 
 def _save_form_choices(job: Job, person: SavedPerson | None, voice: str | None) -> None:
@@ -443,7 +464,7 @@ def edit_scene(
     changes = {key: value for key, value in changes.items() if value is not None}
     with transaction.atomic():
         # Lock the ad so edits and scene work agree on the scene's fields.
-        Job.objects.select_for_update().get(pk=scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.select_for_update().get(pk=scene.pk)
         if (
             set(changes) - {"overlay"}
@@ -493,7 +514,7 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
     """Add a scene to the plan as scene `at` (1 to one past the last), the scenes from there
     on moved one later. CantEdit, with nothing changed, when it breaks the plan."""
     with transaction.atomic():
-        scenes = list(Job.objects.select_for_update().get(pk=job.pk).scenes.order_by("number"))
+        scenes = list(Job.with_dropped.select_for_update().get(pk=job.pk).scenes.order_by("number"))
         if not 1 <= at <= len(scenes) + 1:
             raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
         line = " ".join(str(fields.get("line") or "").split())
@@ -516,7 +537,7 @@ def remove_scene(scene: Scene) -> Edited:
     paid for it is kept. CantEdit while one of its steps is being made, or when it is the
     plan's only scene."""
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=scene.job_id)
+        job = Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.get(pk=scene.pk)
         running = scene.steps.filter(status=SceneStep.Status.RUNNING).first()
         if running is not None:
@@ -553,7 +574,7 @@ def take_out(job: Job, scenes: Sequence[Scene]) -> None:
 def reorder(job: Job, order: Sequence[int]) -> Edited:
     """Play the scenes in `order`, each scene by its number now: every scene once."""
     with transaction.atomic():
-        job = Job.objects.select_for_update().get(pk=job.pk)
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
         scenes = {scene.number: scene for scene in job.scenes.all()}
         if sorted(order) != sorted(scenes):
             raise CantEdit(

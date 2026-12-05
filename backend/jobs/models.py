@@ -1,3 +1,5 @@
+import hashlib
+import json
 import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -186,6 +188,14 @@ class Product(models.Model):
         return self.product_url
 
 
+class InTheChat(models.Manager["Job"]):
+    """The chat's ads: a dropped ad (the shop owner said not to make it) is kept with what was
+    made and paid for it, out of every list of the chat's ads."""
+
+    def get_queryset(self) -> models.QuerySet[Job]:
+        return super().get_queryset().filter(dropped_at__isnull=True)
+
+
 class Job(models.Model):
     class Status(models.TextChoices):
         QUEUED = "queued"
@@ -358,10 +368,26 @@ class Job(models.Model):
         help_text="Every notice posted while making this ad, each {level, text, at}, so an "
         "ad made with a fallback can be found after the chat has scrolled away.",
     )
+    dropped_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the shop owner said not to make this ad. Blank while it is in the chat. "
+        "A dropped ad keeps everything made for it and its number, out of every list of the "
+        "chat's ads.",
+    )
+    dropped_words = models.TextField(
+        blank=True, help_text="The shop owner's own words that dropped the ad."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    # The first manager is the default, which `session.jobs` and `product.jobs` use too: only
+    # the ads in the chat. Foreign keys reach a dropped ad through the base manager.
+    objects = InTheChat()
+    with_dropped = models.Manager()  # noqa: DJ012 (a manager, read as a field)
 
     class Meta:
         ordering = ["-created_at"]
+        base_manager_name = "with_dropped"
         constraints = [
             models.UniqueConstraint(fields=["product", "number"], name="one_ad_per_product_number"),
         ]
@@ -378,7 +404,10 @@ class Job(models.Model):
             product, _ = Product.objects.select_for_update().get_or_create(
                 session=session, defaults={"product_url": product_url}
             )
-            last = product.jobs.aggregate(last=Max("number"))["last"] or 0
+            # A dropped ad's number is never given to another ad.
+            last = (
+                cls.with_dropped.filter(product=product).aggregate(last=Max("number"))["last"] or 0
+            )
             # A chat-wide notice may have created the Product before the first ad.
             if last == 0 and product_url and not product.product_url:
                 product.product_url = product_url
@@ -724,6 +753,27 @@ PLAN_CHOICES = (
 )
 PICTURE_PLAN_CHOICES = ("on_screen", "starts_from", "start_photo", "saved_person_in_shot")
 PRODUCT_FRAME_CHOICES = ("product_setting", "distance")
+
+
+# A scene's fields that are not its plan: where it stands, its progress and its checks. A
+# step's plan print leaves them out, so its own work never reads as a change of plan.
+NOT_THE_SCENES_PLAN = {
+    "id",
+    "job",
+    "number",
+    "status",
+    "removed_at",
+    "cut_window",
+    "clean_seconds",
+    "key_moment_seconds",
+    "owner_part_picture",
+    "owner_part_drawn",
+    "owner_part_approved_at",
+    "owner_part_approved_by",
+    "fact_checked",
+    "fact_check_input",
+    "fact_problems",
+}
 
 
 class Scene(models.Model):
@@ -1111,6 +1161,20 @@ class Scene(models.Model):
             )
         return choices
 
+    def plan_print(self) -> str:
+        """A fingerprint of the scene's plan and its ad's chosen plan: every field of the
+        scene but those in NOT_THE_SCENES_PLAN. Equal prints mean nothing planned changed. A
+        field left out of that list counts as plan, so a new field can only keep a result
+        that finished on hold unshown, never show one wrongly."""
+        planned = {
+            field.name: field.value_from_object(self)
+            for field in Scene._meta.concrete_fields
+            if field.name not in NOT_THE_SCENES_PLAN
+        }
+        chosen = Job.with_dropped.filter(pk=self.job_id).values_list("chosen_plan", flat=True)
+        both = {"scene": planned, "chosen_plan": chosen.first()}
+        return hashlib.sha256(json.dumps(both, sort_keys=True, default=str).encode()).hexdigest()
+
     def current_picture(self) -> ProducedItem | None:
         """The starting picture the scene's clip is made from: the newest version made for what
         the scene shows as it stands, or brought back (#143). A new line keeps its picture
@@ -1412,6 +1476,31 @@ class SceneStep(models.Model):
         "doesn't stop, so no result is lost.",
     )
     pictures_hidden = models.BooleanField(default=False, db_default=False)
+    plan_at_start = models.CharField(
+        max_length=64,
+        blank=True,
+        db_default="",
+        help_text="A fingerprint of the scene's plan and the ad's chosen plan when the step "
+        "started (Scene.plan_print). Blank for a step started before it was kept: then code can't "
+        "tell whether the plan changed since.",
+    )
+
+    class HeldResult(models.TextChoices):
+        """What became of a result that finished while the work was on hold (#1189)."""
+
+        WAITING = "waiting"
+        CARRIED_ON = "carried_on"
+        KEPT = "kept"
+
+    held_result = models.CharField(
+        max_length=10,
+        choices=HeldResult.choices,
+        blank=True,
+        db_default="",
+        help_text="For a step that finished while the work was on hold: waiting until the "
+        "producer resumes the work, then carried on (shown as if never held) or kept unshown. "
+        "Blank otherwise.",
+    )
 
     class Meta:
         ordering = ["started_at", "id"]
@@ -1649,6 +1738,15 @@ class ProducedItem(models.Model):
         blank=True,
         help_text="For a finished ad, the music levels used in this version. Blank uses the "
         "starting levels.",
+    )
+    music_ending = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="For music, its song's own ending (jobs.music_ending.Ending): when the final "
+        'hit starts and its last sound, in seconds of the track: {"hit", "last_sound"}, or '
+        '{"missing": why} when it has no usable one. For a finished ad, how its music ended: '
+        '{"hit", "seam", "ending_from", "on_beat"} on the ad clock when it ended on the '
+        'song\'s own final hit, or {"faded": why}. Blank when never looked for.',
     )
     music_beat_cuts = models.JSONField(
         null=True,

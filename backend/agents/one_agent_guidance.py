@@ -66,7 +66,7 @@ TOOLS = {
         "before choosing new work. Fit the product option, colour, photos and music to the idea. "
         "Put spoken lines in the plan and visible words on the words page. Tell the owner "
         "the selected option and price, and the planned length. Name each cast member's gender, "
-        "age and style in one line when showing the plan, before paid work. If the plan is "
+        "age and style in one line when telling the owner the plan. If the plan is "
         "refused, fix the problem and submit it again in the same turn. If something still "
         "cannot be made, tell the owner why and offer what can be done before paid work.\n\n"
         "When several ideas were approved on the card or in chat, give each ad a different "
@@ -121,6 +121,17 @@ TOOLS = {
         "request. Keep earlier corrections. A thanks, file or answer without a new desired "
         "result is not a separate change. If a clip is already being filmed, inspect it when it "
         "finishes. Draw or film for the filed change only if the clip still needs a remake."
+    ),
+    "drop_ad": (
+        "Use this when the owner asks to stop, cancel, ignore, skip or not make one or more "
+        "whole ads, quoting their words. Name only the ads they named. To take one scene out, "
+        "use remove_scene. Never drop an ad on your own judgement: give up a hard scene with "
+        "give_up_scene or tell the owner why it can't be made. After the drop, carry on with "
+        "the ads left."
+    ),
+    "bring_back_ad": (
+        "Use this when the owner asks for a dropped ad again, quoting their words, instead of "
+        "starting a new ad. Then call again what the ad still needs."
     ),
     "film": "Clips play at real-time speed. A slower playback speed isn't available.",
     "set_references": (

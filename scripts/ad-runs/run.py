@@ -28,7 +28,14 @@
   reason (no key, wrong key, no money) prints "STOP: <key>: <reason>", appends it to
   <run-dir>/STOP and starts no new ad; ads already started go on under the money watch.
 """
-import argparse, datetime, json, os, subprocess, time, urllib.request
+import argparse, datetime, json, os, subprocess, time, urllib.error, urllib.request
+
+# Every API call carries the machine key when it is set (ADFORGE_MACHINE_KEY, docs/azure.md):
+# without it the app answers 401, as to anyone not signed in.
+if os.environ.get("ADFORGE_MACHINE_KEY"):
+    _opener = urllib.request.build_opener()
+    _opener.addheaders.append(("Authorization", f"Bearer {os.environ['ADFORGE_MACHINE_KEY']}"))
+    urllib.request.install_opener(_opener)
 
 B = "http://127.0.0.1:8000/api"
 REPO = "/srv/adforge"
@@ -143,6 +150,11 @@ def preflight(fresh):
     """One line per reason the run can't start; empty when it can."""
     try:
         req("GET", "/sessions/")
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return ["the app refused the call: export ADFORGE_MACHINE_KEY from deploy/.env "
+                    "(docs/azure.md)"]
+        return [f"the app's API at {B} is not answering: {e}"]
     except Exception as e:
         return [f"the app's API at {B} is not answering: {e}"]
     code = ("from adforge.paid_runs import ad_run_problems\n"

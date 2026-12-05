@@ -36,6 +36,7 @@ from .conftest import (
     picture,
     sent_list_in_the_store,
     served,
+    shop_owner,
 )
 
 # Each request commits on its own, as on the real server. The default wraps the whole test
@@ -111,6 +112,7 @@ def test_a_new_session_is_named_from_the_users_first_message(
         "answers_plan_card": None,
         "question": None,
         "watch": None,
+        "sending_now": False,
     }
 
 
@@ -468,7 +470,7 @@ def test_a_worker_on_code_from_before_scene_steps_can_still_add_a_message(
 
 
 def test_a_session_holds_its_jobs_and_a_job_points_at_the_one_it_varies() -> None:
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     first = Job.start(session, product_url="https://shop.example/products/mug")
     variant = Job.objects.create(session=session, product=first.product, number=2, variant_of=first)
 

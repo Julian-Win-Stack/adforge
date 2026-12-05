@@ -20,7 +20,7 @@ from adforge import monitoring, tracing
 from adforge.retry import OutsideServiceDown
 from chat import messages, picture_progress
 from chat.models import Message, Session
-from gateway.gateway import asking_again, charged_to
+from gateway.gateway import asking_again, charged_to, checked_before_paid_work
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Image, Shown, UnusableReply
 from jobs import notices, product_card, step_lines
@@ -42,6 +42,7 @@ from jobs.reference_photos import ReferencePhotoUnusable
 from . import (
     asked_changes,
     card_picks,
+    dropped_ads,
     loop,
     one_agent_changes,
     one_agent_filming,
@@ -49,6 +50,7 @@ from . import (
     one_agent_scenes,
     page_panel,
     page_video_watch,
+    pause,
     plan_card,
     producer_page,
     step_signals,
@@ -62,6 +64,7 @@ from .models import AUTOMATIC_PAGE_CALL, REPLAN_GO, SystemNote
 from .producer import PRODUCER, STEP_NAMES
 from .producer_common import _listed, listed_numbers
 from .producer_versions import awaits_first_review, publish_first_joins
+from .replan_go import awaiting_replan_go
 from .scene_agent.draw_starting_picture import DrawRequestInterrupted
 from .scene_agent.keep_clip import restore_edits
 
@@ -139,7 +142,7 @@ def run_producer(session_id: str) -> None:
             producer_running=False, **LET_GO
         )
         # A result that arrived while this copy held the session could not wake it.
-        if stopped and _review_result_arrived(session, started_at):
+        if stopped and _review_result_arrived(session, started_at) and not loop.on_hold(session):
             wake_producer(session_id)
 
 
@@ -169,11 +172,12 @@ def _take_the_session(session: Session) -> UUID | None:
     once the producer has stopped since this copy was sent. The developer is told it quit."""
     copy = uuid4()
     now = timezone.now()
-    taken = (
-        Session.objects.filter(pk=session.pk, producer_running=True, deleted_at__isnull=True)
-        .filter(Q(producer_copy__isnull=True) | Q(producer_beat_at__lt=_producer_dead_since()))
-        .update(producer_copy=copy, producer_beat_at=now, producer_seen_at=now)
-    )
+    free = Session.objects.filter(
+        pk=session.pk, producer_running=True, deleted_at__isnull=True
+    ).filter(Q(producer_copy__isnull=True) | Q(producer_beat_at__lt=_producer_dead_since()))
+    # A copy that stopped mid-turn never said it went idle: it did at its last heartbeat.
+    loop.idle_since_its_copy_stopped(free)
+    taken = free.update(producer_copy=copy, producer_beat_at=now, producer_seen_at=now)
     if taken:
         return copy
     working = Session.objects.filter(pk=session.pk, producer_running=True).exists()
@@ -279,30 +283,13 @@ def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: U
     `read_up_to` it was last given, sent a pasted page code hasn't looked at, or a scene
     step's result would wake it (see _a_result_wakes_it) or the shop owner paused and it
     hasn't been given that, or it is nudged to carry on with the ad it left unfinished (see
-    _nudge). Both
-    happen under the session's lock, which a message sent and a step finished take before
+    _nudge). While the shop owner's pause holds it always stops. Both happen under the
+    session's lock, which a message sent and a step finished take before
     they look for a producer, so each is either found here or starts a new producer itself."""
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=session_id)
-        if session.messages.filter(role=Message.Role.USER, seq__gt=end.read_up_to).exists():
-            return False
-        if page_panel.unlooked_at(session).exists():
-            return False
-        if session.tool_calls.filter(
-            call_id__startswith=AUTOMATIC_PAGE_CALL, finished_at__isnull=True
-        ).exists():
-            return False
-        if _a_result_wakes_it(session):
-            return False
-        # The note of a pause pressed, or a version swapped in from a card, while it worked.
-        if loop.unread_pause_notes(session).exists() or loop.unread_swap_notes(session).exists():
-            return False
-        if session.system_notes.filter(
-            kind__in=[SystemNote.Kind.PLANNER_TIMEOUT, SystemNote.Kind.NOTE_WAITING],
-            read_at__isnull=True,
-        ).exists():
-            return False
-        if not end.withdrawn_wake and _nudge(session):
+        # Paused, it reads nothing more: what came meanwhile waits for the owner's next word.
+        if session.paused_at is None and _more_to_read(session, end):
             return False
         # A copy another took over from leaves the session to it.
         if session.producer_copy != copy:
@@ -310,6 +297,35 @@ def _stop_unless_theres_more_to_read(session_id: str, end: loop.WorkEnd, copy: U
         # Let go of the session in the same statement, so the next copy sent can take it.
         Session.objects.filter(pk=session_id).update(producer_running=False, **LET_GO)
         return True
+
+
+def _more_to_read(session: Session, end: loop.WorkEnd) -> bool:
+    """Whether something the producer hasn't read yet keeps it working (see
+    _stop_unless_theres_more_to_read)."""
+    if session.messages.filter(role=Message.Role.USER, seq__gt=end.read_up_to).exists():
+        return True
+    if page_panel.unlooked_at(session).exists():
+        return True
+    if session.tool_calls.filter(
+        call_id__startswith=AUTOMATIC_PAGE_CALL, finished_at__isnull=True
+    ).exists():
+        return True
+    # On hold, only the shop owner wakes it: a step's result and the pause's note wait for
+    # their next word, and no Nudge is given (spec #1183).
+    held = session.on_hold_since is not None
+    if not held and _a_result_wakes_it(session):
+        return True
+    # The note of a pause pressed, or a version swapped in from a card, while it worked.
+    if (not held and loop.unread_pause_notes(session).exists()) or loop.unread_swap_notes(
+        session
+    ).exists():
+        return True
+    if session.system_notes.filter(
+        kind__in=[SystemNote.Kind.PLANNER_TIMEOUT, SystemNote.Kind.NOTE_WAITING],
+        read_at__isnull=True,
+    ).exists():
+        return True
+    return not end.withdrawn_wake and _nudge(session)
 
 
 def _a_result_wakes_it(session: Session) -> bool:
@@ -425,7 +441,7 @@ def _whats_left(session: Session, since: datetime) -> _Left | None:
         for job in jobs
         if job.pk not in waiting
         and not notices.asked_since(job.ad_warnings, since)
-        and not _awaiting_replan_go(job, session)
+        and not awaiting_replan_go(job, session)
         and (part := _left_for_ad(session, job, numbered_ads=len(jobs) > 1))
     ]
     if not left:
@@ -494,7 +510,7 @@ def _production_since(job: Job) -> datetime | None:
         return None
     replan = job.tool_calls.filter(asked_about=REPLAN_GO, answer="made").last()
     if replan is not None:
-        if _awaiting_replan_go(job, job.session):
+        if awaiting_replan_go(job, job.session):
             return None
         return replan.created_at
     return job.created_at
@@ -510,7 +526,7 @@ def _joined_since(job: Job, since: datetime) -> bool:
 
 def _chat_is_waiting(session: Session, since: datetime) -> bool:
     """The shared conditions that can hold work in every ad."""
-    if loop.paused(session) or loop.held_by_the_step_limit(session):
+    if loop.paused(session) or loop.on_hold(session) or loop.held_by_the_step_limit(session):
         return True
     if messages.page_panel_wanted(session) or plan_card.open_card(session) is not None:
         return True
@@ -521,33 +537,6 @@ def _chat_is_waiting(session: Session, since: datetime) -> bool:
             notices.asked_since(product.warnings, since)
             or (product.page_text and not product.photos.filter(from_video=None).exists())
         )
-    )
-
-
-def _awaiting_replan_go(job: Job, session: Session) -> bool:
-    """Leave a saved replan with the owner until the Producer starts making it after a reply."""
-    replan = job.tool_calls.filter(asked_about=REPLAN_GO, answer="made").last()
-    if replan is None:
-        return False
-    reply = session.messages.filter(
-        role=Message.Role.USER, created_at__gt=replan.created_at
-    ).first()
-    return (
-        reply is None
-        or not job.tool_calls.filter(
-            answer="made",
-            created_at__gt=reply.created_at,
-            tool__in=[
-                "run_planning_checks",
-                "create_person",
-                "create_music",
-                "draw_scene_picture",
-                "film",
-                "start_scene_agent",
-                "pass_note",
-                "assemble_ad",
-            ],
-        ).exists()
     )
 
 
@@ -586,10 +575,19 @@ def wake_producer(session_id: str) -> None:
     twice. A copy working is judged by its own heartbeat: one that went silent has died, and
     is started again. A copy sent but not started yet may wait in a full queue for a while,
     so it is only sent again once PRODUCER_UNSTARTED_AFTER_SECONDS pass, in case it was lost
-    (fix triage DW-bug-1)."""
+    (fix triage DW-bug-1). While the shop owner's pause holds nothing starts it: their own
+    message or plan card answer ends the pause first (spec #1183)."""
     with transaction.atomic():
         session = Session.objects.select_for_update().get(pk=session_id)
         if session.deleted_at is not None or _filter_stop_waits_for_owner(session):
+            return
+        if session.paused_at is not None:
+            # A copy working or on its way stops by itself on seeing the pause.
+            if session.producer_running and not _a_copy_is_on_its_way(session):
+                session.producer_running = False
+                session.producer_copy = None
+                session.producer_beat_at = None
+                session.save(update_fields=["producer_running", *LET_GO])
             return
         if session.producer_running and _a_copy_is_on_its_way(session):
             return
@@ -597,6 +595,12 @@ def wake_producer(session_id: str) -> None:
         session.producer_seen_at = timezone.now()
         session.save(update_fields=["producer_running", "producer_seen_at"])
         transaction.on_commit(lambda: run_producer.delay(session_id))
+
+
+def waits_for_a_new_message(session: Session) -> bool:
+    """Whether the producer stopped on a safety block and only a new message from the shop
+    owner starts it again: Send now on a message already waiting can't."""
+    return _filter_stop_waits_for_owner(session)
 
 
 def _filter_stop_waits_for_owner(session: Session) -> bool:
@@ -837,11 +841,19 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                     ).exists()
                 ):
                     raise DrawRequestInterrupted
-                made = work.make(step)
+                with checked_before_paid_work(pause.stop_before_paid_work(step)):
+                    made = work.make(step)
             # Again once the work has written the prompt its model was given.
             _asked(traced, step, prompt=_prompt_given(step))
             _finish(step, work, made, session, traced)
         tracing.flush()
+    except pause.StoppedByPause as stopped:
+        tracing.flush()
+        with transaction.atomic():
+            Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
+            if not _still_running(step):
+                return
+            _stop_for_the_pause(step, stopped)
     # Whatever stops the step, it isn't left running: the producer is told why.
     except Exception as error:
         refused = isinstance(error, loop.Refused) and step.kind in one_agent_scenes.MAKING_STEPS
@@ -850,7 +862,7 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
         tracing.flush()
         with transaction.atomic():
             if step.kind in one_agent_scenes.MAKING_STEPS:
-                Job.objects.select_for_update().get(pk=step.scene.job_id)
+                Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
             if not _still_running(step):
                 return
             _fail(
@@ -869,6 +881,29 @@ def _do_the_work(step: SceneStep, session: Session, work: StepWork) -> None:
                     scene=step.scene.number,
                 )
             _told_it_ended(step)
+
+
+def _stop_for_the_pause(step: SceneStep, stopped: pause.StoppedByPause) -> None:
+    """End a running step the shop owner's pause stopped before its next paid request
+    (#1186): cancelled, as the pause cancels a step no worker took, with what it already
+    made kept, and a result telling the producer how far it got, which it reads with its
+    other results. The producer is woken only once the owner has written since: while the
+    pause holds, nothing new is said."""
+    step.status = SceneStep.Status.CANCELLED
+    step.reason = str(stopped)
+    step.finished_at = timezone.now()
+    step.result = (
+        f"Background step stopped by the shop owner's pause: {_step_name(step)}. "
+        f"{stopped.how_far} Nothing more was asked for. {_ended_partway_ways_on(step)}"
+    ).strip()
+    if (run := step.tool_call.scene_run) is not None:
+        step.result += one_agent_changes.result(run, step)
+    step.save(update_fields=["status", "reason", "result", "finished_at"])
+    if isinstance(stopped, pause.StoppedByDrop):
+        # A dropped ad's step ends without a sound.
+        return
+    step_signals.say_stopped_by_pause(step, stopped.how_far)
+    _told_it_ended(step)
 
 
 def _asked(traced: tracing.Traced, step: SceneStep, *, prompt: str) -> None:
@@ -900,6 +935,10 @@ def _prompt_given(step: SceneStep) -> str:
     return str(sent["prompt"]) if isinstance(sent, dict) else ""
 
 
+# How the result of a step that finished while the work was on hold begins, for the producer.
+FINISHED_ON_HOLD = "Finished while the work was on hold; not shown to the shop owner."
+
+
 def _finish(
     step: SceneStep,
     work: StepWork,
@@ -912,22 +951,24 @@ def _finish(
     with transaction.atomic():
         # The job, then the chat, as every writer of a plan locks them: a notice said
         # here locks the job after the chat's message, so the job is locked first.
-        Job.objects.select_for_update().get(pk=step.scene.job_id)
+        ad = Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
         step.scene.refresh_from_db(fields=["number"])
         # Failed as dead while it worked, as when its heartbeat stopped for a while: the
         # producer was told then, and its scene may be made again, so it is left failed.
         if not _still_running(step):
             return
-        shown = work.shown(step, made)
-        if shown:
-            posted = messages.add(
-                session,
-                role=Message.Role.AGENT,
-                carrying=shown,
-                step=step_signals.signal(step, Message.StepState.MADE),
-            )
-            if made is not None and made.kind == ProducedItem.Kind.STARTING_PICTURE:
-                picture_progress.land(step.tool_call, posted)
+        # A dropped ad's work is saved without a sound: nothing in the chat, no wake. So is
+        # work that finishes while the shop owner's Pause holds it (spec #1183): its result
+        # waits for the producer's next turn, which the owner starts. Looked at under the
+        # chat's lock, which resume takes to end the hold.
+        held = (
+            Session.objects.select_for_update()
+            .filter(pk=session.pk, on_hold_since__isnull=False)
+            .exists()
+        )
+        silent = ad.dropped_at is not None or held
+        if not silent:
+            _post_made(step, work, made, session)
         step.status = SceneStep.Status.FINISHED
         # Inside the transaction: a picture's message plans its scene again.
         result = work.finished(step, made)
@@ -943,11 +984,123 @@ def _finish(
                 {"label": picture.label, "key": picture.key}
                 for picture in work.pictures(step, made)
             ]
+        if held:
+            step.result = f"{FINISHED_ON_HOLD} {step.result}"
+            # Looked at when the producer resumes the work (show_held_results).
+            step.held_result = SceneStep.HeldResult.WAITING
         step.finished_at = timezone.now()
-        step.save(update_fields=["status", "result", "pictures", "finished_at"])
+        step.save(update_fields=["status", "result", "pictures", "finished_at", "held_result"])
         tracing.handed_back(traced, step.result)
         # The producer wake commits with FINISHED so an interrupted dispatch can resume it.
-        wake_producer(str(session.pk))
+        if not silent:
+            wake_producer(str(session.pk))
+
+
+def _post_made(
+    step: SceneStep, work: StepWork, made: ProducedItem | None, session: Session
+) -> bool:
+    """Show in the chat what the step made, if the chat shows it; whether it posted."""
+    shown = work.shown(step, made)
+    if not shown:
+        return False
+    posted = messages.add(
+        session,
+        role=Message.Role.AGENT,
+        carrying=shown,
+        step=step_signals.signal(step, Message.StepState.MADE),
+    )
+    if made is not None and made.kind == ProducedItem.Kind.STARTING_PICTURE:
+        picture_progress.land(step.tool_call, posted)
+    return True
+
+
+class HeldResults(NamedTuple):
+    """What resume did with the results that finished on hold, each as "scene N's work"."""
+
+    shown: list[str]
+    kept: list[str]
+
+
+def show_held_results(session: Session) -> HeldResults:
+    """Look once at each result that finished while the work was on hold, oldest first, as
+    the producer resumes it (spec #1183, #1189). One whose scene is still in the ad's plan,
+    whose plan and the ad's chosen plan are as when its step started, and that is still its
+    scene's newest is shown as `_finish` would have shown it; any other stays saved, never
+    shown. When code can't tell, it isn't shown. Called inside resume's transaction, with the
+    session's ads and then the session locked (`lock_for_resume`), so the hold ends and every
+    result is marked together."""
+    looked = HeldResults([], [])
+    waiting = (
+        SceneStep.objects.select_for_update()
+        .filter(tool_call__session=session, held_result=SceneStep.HeldResult.WAITING)
+        .select_related("scene__job", "tool_call__session")
+        .order_by("finished_at", "id")
+    )
+    for step in waiting:
+        name = _step_name(step)
+        made = _made_by(step)
+        if (why := _why_not_shown(step, made)) is not None:
+            step.held_result = SceneStep.HeldResult.KEPT
+            looked.kept.append(name)
+            post_notice(
+                step.scene.job,
+                notices.HELD_RESULT_KEPT,
+                f"{name.capitalize()} finished while the work was on hold and isn't shown: "
+                f"{why}. It stays saved.",
+                Message.Level.INFO,
+                scene=step.scene.number,
+            )
+        else:
+            step.held_result = SceneStep.HeldResult.CARRIED_ON
+            looked.shown.append(name)
+            work = STEP_WORK.get(step.kind, RETIRED_STEP)
+            if not _post_made(step, work, made, session):
+                # A clip or end picture: the chat shows nothing, but its card is told.
+                step_signals.say_made(step)
+        step.save(update_fields=["held_result"])
+    return looked
+
+
+def _made_by(step: SceneStep) -> ProducedItem | None:
+    """The picture or clip a finished step made: its own, or for a film step, its clip
+    step's, which runs under the same tool call."""
+    return (
+        ProducedItem.objects.filter(
+            scene=step.scene,
+            step__tool_call=step.tool_call,
+            kind__in=[
+                ProducedItem.Kind.STARTING_PICTURE,
+                ProducedItem.Kind.END_PICTURE,
+                ProducedItem.Kind.CLIP,
+            ],
+        )
+        .order_by("-id")
+        .first()
+    )
+
+
+def lock_for_resume(session_id: UUID) -> Session:
+    """Lock the session's ads, then the session, as `_finish` locks an ad and then its chat,
+    so resume can end the hold and show what finished on hold in one transaction."""
+    list(Job.with_dropped.select_for_update().filter(session_id=session_id).order_by("pk"))
+    return Session.objects.select_for_update().get(pk=session_id)
+
+
+def _why_not_shown(step: SceneStep, made: ProducedItem | None) -> str | None:
+    """Why a result that finished on hold isn't shown, or None when the work carries on
+    unchanged."""
+    scene = step.scene
+    if scene.job.dropped_at is not None:
+        return "its ad was dropped"
+    if scene.removed_at is not None:
+        return "its scene was removed from the plan"
+    if made is None or not step.plan_at_start:
+        return "code can't tell whether the plan changed since its step started"
+    if scene.plan_print() != step.plan_at_start:
+        return "the scene's plan or the ad's chosen plan changed since its step started"
+    if scene.produced.filter(kind=made.kind, created_at__gt=made.created_at).exists():
+        return "a newer one was made for the scene since"
+    return None
 
 
 def _still_running(step: SceneStep) -> bool:
@@ -955,7 +1108,7 @@ def _still_running(step: SceneStep) -> bool:
     can't be failed as dead while it finishes, nor finished once it was."""
     if step.kind == HISTORICAL_SCENE_WORK:
         # Closing a historical attempt can restore scene fields, so take the ad lock first.
-        Job.objects.select_for_update().get(pk=step.scene.job_id)
+        Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
     running = SceneStep.objects.select_for_update().filter(
         pk=step.pk, status=SceneStep.Status.RUNNING
     )
@@ -966,8 +1119,15 @@ def _still_running(step: SceneStep) -> bool:
 
 def _told_it_ended(step: SceneStep) -> None:
     """Tell the producer, which started it, that a step failed or stopped: it is woken to read
-    it."""
+    it. Not for a dropped ad's step, which ends without a sound, nor while the work is on
+    hold: the shop owner's next word starts it, and it reads the step then."""
+    if _dropped(step) or loop.on_hold(step.tool_call.session):
+        return
     wake_producer(str(step.tool_call.session_id))
+
+
+def _dropped(step: SceneStep) -> bool:
+    return Job.with_dropped.filter(pk=step.scene.job_id, dropped_at__isnull=False).exists()
 
 
 # The producer's tool that makes each kind of scene step.
@@ -1003,7 +1163,7 @@ def _fail(
     if step.kind == HISTORICAL_SCENE_WORK:
         _close_historical_step(step)
     step.save(update_fields=["status", "reason", "result", "finished_at"])
-    if plainly is not None:
+    if plainly is not None and not _dropped(step):
         step_signals.say_not_made(step, plainly, owner_can_help=owner_can_help)
 
 
@@ -1160,6 +1320,18 @@ def carry_on_after_the_worker_starts() -> None:
         running.filter(pk__in=_scene_agent_children().values("pk")).update(
             status=SceneStep.Status.FINISHED
         )
+        # A dropped ad's steps end as the drop cancels them, but a film already paid for,
+        # which is still collected and saved without a sound.
+        paid_films = one_agent_filming.submitted_films().filter(
+            tool_call_id=OuterRef("tool_call_id")
+        )
+        running.filter(dropped_ads.cancellable(), scene__job__dropped_at__isnull=False).exclude(
+            Exists(paid_films), kind=SceneStep.Kind.FILM_SCENE
+        ).update(
+            status=SceneStep.Status.CANCELLED,
+            reason=dropped_ads.DROPPED_AT_RESTART,
+            finished_at=timezone.now(),
+        )
         resumable_kinds = one_agent_scenes.MAKING_STEPS
         resumable = running.filter(kind__in=resumable_kinds)
         for step_id, taken_at in resumable.values_list("pk", "taken_at"):
@@ -1180,11 +1352,36 @@ def carry_on_after_the_worker_starts() -> None:
         for session in visible.filter(pk__in=sessions):
             if another_session_is_busy(session):
                 continue
+            # On hold, only an owner message it hasn't answered yet starts it again: one not
+            # read, or one its unfinished calls were made for (spec #1183).
+            if (
+                session.on_hold_since is not None
+                and not _owner_unanswered_on_hold(session)
+                and not session.tool_calls.filter(
+                    agent=PRODUCER.name, finished_at__isnull=True
+                ).exists()
+            ):
+                Session.objects.filter(pk=session.pk).update(
+                    producer_running=False, producer_seen_at=None, **LET_GO
+                )
+                continue
             # Not seen since the worker stopped, so wake_producer starts it again, and no
             # copy from before holds it.
             Session.objects.filter(pk=session.pk).update(producer_seen_at=None, **LET_GO)
             wake_producer(str(session.pk))
     product_card.resume_interrupted()
+
+
+def _owner_unanswered_on_hold(session: Session) -> bool:
+    """Whether the owner's newest message since the hold began has no reply of the
+    producer's after it: the read mark can't say, as a turn moves it before its model call."""
+    assert session.on_hold_since is not None
+    newest = loop.owner_messages_since(session, session.on_hold_since).order_by("-seq").first()
+    return newest is not None and not (
+        session.messages.filter(role=Message.Role.AGENT, seq__gt=newest.seq)
+        .exclude(text="")
+        .exists()
+    )
 
 
 @worker_ready.connect

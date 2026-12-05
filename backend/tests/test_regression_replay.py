@@ -16,7 +16,7 @@ from evals.regression.store import Store, read_json
 from gateway.fake import FakeModel, turn
 from gateway.gateway import running_tool
 
-from .conftest import CLIP_PRODUCT_OK, READABLE, facts_ok
+from .conftest import CLIP_PRODUCT_OK, READABLE, facts_ok, shop_owner, signed_in_client
 from .test_clip_judge import product
 from .test_regression_full_runner import deliver, draws, films, keeps, script_render, script_scenes
 from .test_regression_runner import (
@@ -370,7 +370,7 @@ def test_prefilm_receipt_follows_example_only_films_restored_takes_and_clip_reus
     from jobs import work
     from jobs.models import AgentFix, Job, ProducedItem, Product, Scene, SceneStep
 
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     product = Product.objects.create(session=session, product_url="https://shop.test/mug")
     job = Job.objects.create(session=session, product=product, status=Job.Status.READY_TO_RENDER)
     source = job.scenes.create(number=1, kind=Scene.Kind.SILENT, seconds=5)
@@ -449,21 +449,20 @@ def test_prefilm_receipt_follows_example_only_films_restored_takes_and_clip_reus
 def test_picture_stage_completes_a_checked_text_only_plan_without_scene_work(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from rest_framework.test import APIClient
 
     from chat.models import Session
     from evals.regression.runner import Dispatch, RenderBoundary, ScenarioStopped, _drive
     from evals.regression.scenarios import load_scenarios
     from jobs.models import Job, Product, Scene
 
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     product = Product.objects.create(session=session, product_url="https://shop.test/mug")
     job = Job.objects.create(session=session, product=product, status=Job.Status.PLANNED)
     job.scenes.create(number=1, kind=Scene.Kind.TEXT, seconds=5)
     boundary = RenderBoundary(tmp_path, "unused", pictures_only=True)
     saved: list[str] = []
     monkeypatch.setattr(boundary, "checkpoint", lambda name, *_a, **_kw: saved.append(name))
-    options = (APIClient(), str(session.pk), load_scenarios()[0], Dispatch(), boundary)
+    options = (signed_in_client(), str(session.pk), load_scenarios()[0], Dispatch(), boundary)
 
     with pytest.raises(ScenarioStopped):
         _drive(*options, to="pictures")

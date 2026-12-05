@@ -50,6 +50,7 @@ from .conftest import (
     producer_turns,
     results_of,
     sent_list_in_the_store,
+    shop_owner,
 )
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_scene_pictures import draw
@@ -367,7 +368,7 @@ def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_
     plan = free_plan(free_scene(), free_scene())
     fake_model.respond("produce", turn(calls=[("write_plan", plan)]), turn(says="Plan saved."))
     card = _the_card(api, session_id)
-    assert _answer(api, session_id, card["id"], choices={"plan": 0}).status_code == 201
+    assert _answer(api, session_id, card["id"], choices={"plan": 0, "length": 1}).status_code == 201
     assert call("write_plan").answer == "made"
     for request in fake_model.turns_taken[-2:]:
         [given] = [
@@ -413,7 +414,10 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     _card_shown(producer, product_page_url, card=people_card if already_delivered else CARD)
     first_card = _the_card(api, session_id)
     fake_model.respond("produce", turn(says="I have your first idea."))
-    assert _answer(api, session_id, first_card["id"], choices={"plan": 0}).status_code == 201
+    assert (
+        _answer(api, session_id, first_card["id"], choices={"plan": 0, "length": 1}).status_code
+        == 201
+    )
     request = "Use only words in the first ad."
     first_plan = free_plan(free_scene(text_only=True, owner_text_only_quote=request))
     producer.told(request, ("write_plan", first_plan), "I saved the first plan.")
@@ -435,7 +439,7 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     assert bool(shown.fold_line) == already_delivered
 
     fake_model.respond("produce", turn(says="I have your second idea."))
-    assert _answer(api, session_id, second.pk, choices={"plan": 1}).status_code == 201
+    assert _answer(api, session_id, second.pk, choices={"plan": 1, "length": 1}).status_code == 201
     second_ad = Job.objects.get(session_id=session_id, number=2)
     assert not second_ad.scenes.exists()
     producer.told("What will the second ad show?", "A customer uses the mug.")
@@ -492,7 +496,7 @@ def test_folded_editing_tips_return_for_an_ad_planned_after_delivery(
     producer.told("Give me ideas for a second ad.", turn(calls=[("show_plan_card", CARD)]))
     card = _the_card(api, session_id)
     fake_model.respond("produce", turn(says="I have your second idea."))
-    assert _answer(api, session_id, card["id"], choices={"plan": 0}).status_code == 201
+    assert _answer(api, session_id, card["id"], choices={"plan": 0, "length": 1}).status_code == 201
     second = Job.objects.get(session_id=session_id, number=2)
     request = "Use only words in the second ad."
     second_plan = free_plan(
@@ -780,7 +784,7 @@ def test_the_whole_window_is_the_input_the_models_page_gives(settings: Settings)
 def test_short_oldest_calls_never_hold_back_long_newer_ones_from_folding(
     settings: Settings,
 ) -> None:
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     # Ten calls whose one-sentence answers would only grow as a line, then four long ones.
     for number in range(14):
         long = number >= 10

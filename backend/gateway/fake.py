@@ -39,6 +39,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
+import numpy as np
 import PIL.Image
 from django.conf import settings
 from pydantic import BaseModel, ValidationError
@@ -135,6 +136,14 @@ class FakeModel:
     # hum, from MUSIC_FIRST_BEAT; else it is a held hum with no beat.
     music_beat_every: float | None = None
     MUSIC_FIRST_BEAT = 0.3
+    # A whole song, as the music model writes one whatever length is asked (#1180): the
+    # hum and its knocks play until this second, then a final hit of its own tone rings out
+    # to silence over SONG_RING_SECONDS, and the song lasts one second more. Or, with
+    # music_fades_out, the hum and knocks fade out over the song's last seconds instead.
+    music_final_hit: float | None = None
+    music_fades_out = False
+    FINAL_HIT_HERTZ = 660
+    SONG_RING_SECONDS = 4.0
 
     def __init__(self) -> None:
         self._scripts: defaultdict[str, deque[Outcome]] = defaultdict(deque)
@@ -449,11 +458,16 @@ class FakeModel:
             file.setnchannels(1)
             file.setsampwidth(2)
             file.setframerate(self.SAMPLE_RATE)
-            frames = _tone_frames(seconds, self.SAMPLE_RATE, hertz=self.MUSIC_HERTZ)
+            played = self.music_final_hit if self.music_final_hit is not None else seconds
+            frames = _tone_frames(played, self.SAMPLE_RATE, hertz=self.MUSIC_HERTZ)
             if self.music_beat_every is not None:
                 frames = _with_knocks(
                     frames, self.SAMPLE_RATE, self.MUSIC_FIRST_BEAT, self.music_beat_every
                 )
+            if self.music_final_hit is not None:
+                frames += _final_hit(self.SAMPLE_RATE, self.FINAL_HIT_HERTZ, self.SONG_RING_SECONDS)
+            elif self.music_fades_out:
+                frames = _faded_out(frames, self.SAMPLE_RATE, seconds=6.0)
             file.writeframes((len(self.music) + 1).to_bytes(2, "little") + frames[2:])
         self.music.append(music.getvalue())
         return self.music[-1]
@@ -546,6 +560,23 @@ def _with_knocks(frames: bytes, rate: int, first: float, every: float) -> bytes:
             )
         at += every
     return bytes(samples)
+
+
+def _final_hit(rate: int, hertz: int, ring: float) -> bytes:
+    """A loud hit of a tone that decays to silence over `ring` seconds, then a second of
+    silence."""
+    count = round(ring * rate)
+    decay = np.exp(-6.0 * np.arange(count) / count) * np.linspace(1, 0, count)
+    tone = 24000 * decay * np.sin(2 * np.pi * hertz * np.arange(count) / rate)
+    return tone.round().astype("<i2").tobytes() + b"\x00\x00" * rate
+
+
+def _faded_out(frames: bytes, rate: int, *, seconds: float) -> bytes:
+    """`frames` whose last `seconds` fade to silence."""
+    samples = np.frombuffer(frames, dtype="<i2").astype(np.float64)
+    count = min(len(samples), round(seconds * rate))
+    samples[len(samples) - count :] *= np.linspace(1, 0, count)
+    return samples.round().astype("<i2").tobytes()
 
 
 @functools.cache

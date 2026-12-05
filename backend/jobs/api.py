@@ -4,7 +4,9 @@ from rest_framework.decorators import api_view
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from accounts.auth import signed_in
 from adforge import file_store
+from chat.models import sessions_visible_to
 
 from .models import Job, ProductPhoto, Scene
 
@@ -37,9 +39,10 @@ class JobSerializer(serializers.ModelSerializer[Job]):
 @api_view(["GET"])
 def get_job(request: Request, job_id: str) -> Response:
     """The job, with its photos and its scenes. Progress and questions are told in the chat."""
-    job = get_object_or_404(
-        Job.objects.select_related("product"), pk=job_id, session__deleted_at__isnull=True
+    visible = Job.objects.select_related("product").filter(
+        session__in=sessions_visible_to(signed_in(request))
     )
+    job = get_object_or_404(visible, pk=job_id)
     return Response(
         {
             **JobSerializer(job).data,
