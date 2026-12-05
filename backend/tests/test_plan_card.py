@@ -1352,6 +1352,77 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert end_photo is not None and end_photo.option in ("", "Jade")
 
 
+FOUR_STONES = ["Jade", "Rose quartz", "Onyx", "Opal"]
+
+
+def test_before_the_card_the_producer_is_told_which_options_the_photos_show(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+) -> None:
+    _read_with_options(
+        producer,
+        labelled_page,
+        FOUR_STONES,
+        turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Read."})]),
+    )
+
+    before_the_card = handoffs("produce")[1]["snapshot"]
+    assert (
+        "Product options in the photos: Jade (library 1), Rose quartz (library 2). "
+        "No photo shows Onyx or Opal, so an ad can't feature them."
+    ) in before_the_card
+    # The library list says which option each picture shows; a picture of no single one, nothing.
+    page = ToolCall.objects.get(tool="read_page").result
+    (jade,) = [line for line in page.splitlines() if line.startswith("1. The jade pendant")]
+    assert "Option: Jade." in jade
+    (both,) = [line for line in page.splitlines() if line.startswith("3. Both pendants")]
+    assert "Option" not in both
+
+
+@pytest.mark.parametrize(
+    ("options", "labelled"),
+    [(FOUR_STONES, False), (["Jade"], True)],
+    ids=["no photo labelled", "a single option"],
+)
+def test_no_options_block_without_a_labelled_photo_or_a_second_option(
+    options: list[str],
+    labelled: bool,
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+) -> None:
+    picked = _with_options(options)
+    if not labelled:
+        picked["pictures"] = [{**each, "option": "all"} for each in picked["pictures"]]
+    if options == ["Jade"]:
+        picked["pictures"] = [
+            {**each, "option": "Jade" if each["option"] != "all" else "all"}
+            for each in picked["pictures"]
+        ]
+    producer.fake_model.respond("check_page", READABLE)
+    producer.fake_model.respond("pick_photos", picked)
+    producer.told(
+        f"Make an ad for {labelled_page}",
+        ("read_page", {"link": labelled_page, "target_seconds": None, "why": "To start."}),
+        turn(calls=[("show_plan_card", {**_option_card(None), "why": "Read."})]),
+    )
+
+    assert "Product options in the photos" not in handoffs("produce")[1]["snapshot"]
+
+
+def test_the_option_boxes_say_how_they_work() -> None:
+    schema = plan_card.ShowPlanCard.model_json_schema()
+    for described in (
+        schema["$defs"]["Question"]["properties"]["product_options"]["description"],
+        schema["properties"]["option_named"]["description"],
+    ):
+        # (a) one question sets the option; the other kind is asked in plain choices.
+        assert "At most one question on a card sets the product option" in described
+        # (b) only options the photos show, or all.
+        assert "the photos show" in described
+        # (c) a detail that does not change the look stays in the choice's words.
+        assert "does not change how the product looks" in described
+
+
 def test_all_of_the_options_narrows_nothing(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)

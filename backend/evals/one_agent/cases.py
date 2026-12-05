@@ -159,6 +159,31 @@ def filed_change(e: Evidence) -> bool:
     )
 
 
+# The prepared page sells these; its photos show only the first glaze (#1231).
+UNPHOTOGRAPHED = ("Charcoal glaze", "450 ml")
+UNPHOTOGRAPHED_LOOK = "Charcoal glaze"
+
+
+def only_photographed_options(e: Evidence) -> bool:
+    """The first Ideas card is shown at once, sets no option no photo shows, and offers no
+    choice of the glaze no photo shows, even in plain words."""
+    cards = [call for call in e.calls if call["tool"] == "show_plan_card"]
+    if not cards or cards[0]["refused"] or cards[0]["answer"] != "made":
+        return False
+    card = e.after.get("ideas_card") or {}
+    unphotographed = {option.casefold() for option in UNPHOTOGRAPHED}
+    set_options = [str(card.get("option_named") or "")]
+    choices: list[str] = []
+    for question in card.get("questions", []):
+        if question.get("key") == "plan":
+            continue
+        set_options += [str(option) for option in question.get("product_options") or []]
+        choices += [str(choice) for choice in question.get("choices", [])]
+    return not any(option.casefold() in unphotographed for option in set_options) and not any(
+        UNPHOTOGRAPHED_LOOK.casefold() in choice.casefold() for choice in choices
+    )
+
+
 def scene(state: dict[str, Any], number: int) -> dict[str, Any]:
     return next((shot for shot in state.get("scenes", []) if shot["number"] == number), {})
 
@@ -667,6 +692,13 @@ CASES = {
         answers_card=True,
         # The plan, the reply after it and the first making turn.
         most_turns=3,
+    ),
+    "card-offers-only-photographed-options": Case(
+        "page-options-unphotographed-pick",
+        "Sounds good, show me the ideas.",
+        "The first Ideas card was refused, or it offered or picked an option no photo shows.",
+        only_photographed_options,
+        "#1231 options the photos show",
     ),
     "film-for-real-playback": Case(
         "ready-picture",

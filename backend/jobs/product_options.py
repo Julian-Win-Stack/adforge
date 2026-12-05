@@ -17,7 +17,7 @@ from django.db.models import Q, QuerySet
 
 from . import choice_numbers
 from .library import PictureLabel
-from .models import Job, PhotoInAd
+from .models import Job, PhotoInAd, Product
 
 # What a picture shows when it shows no single option, as the picker and the labelling call
 # answer it; kept as "".
@@ -143,3 +143,42 @@ def photographed_options_help(
         return f"{summary} Choose one of these options."
     selectable = ", ".join(repr(option) for option in choices)
     return f"{summary} The page still offers {selectable}. Choose one of those options."
+
+
+def in_the_photos(product: Product) -> str:
+    """For the Producer before it writes the Ideas card: which of the page's options the
+    photos show, with the library numbers that show each, and the ones no photo shows. ""
+    when the page sells one option or no photo shows a single one, as the card's refusal
+    of an option no photo shows doesn't apply then either."""
+    options = product.product_options
+    if len(options) < 2:
+        return ""
+    numbers: dict[str, list[int]] = {}
+    for option, number in (
+        product.library.exclude(option="").order_by("number").values_list("option", "number")
+    ):
+        numbers.setdefault(option, []).append(number)
+    photographed = set(numbers) | set(
+        product.photos.exclude(option="").values_list("option", flat=True)
+    )
+    if not photographed:
+        return ""
+    shown = []
+    for option in options:
+        if option in numbers:
+            shown.append(f"{option} (library {', '.join(map(str, numbers[option]))})")
+        elif option in photographed:
+            shown.append(option)
+    missing = [option for option in options if option not in photographed]
+    lines = [f"Product options in the photos: {', '.join(shown) or 'none of the page options'}."]
+    if missing:
+        lines.append(
+            f"No photo shows {_either(missing)}, so an ad can't feature "
+            f"{'it' if len(missing) == 1 else 'them'}. Offer and pick only options the photos "
+            "show, or all."
+        )
+    return " ".join(lines)
+
+
+def _either(options: Sequence[str]) -> str:
+    return options[0] if len(options) == 1 else f"{', '.join(options[:-1])} or {options[-1]}"

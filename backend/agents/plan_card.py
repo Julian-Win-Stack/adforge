@@ -111,6 +111,17 @@ class OneAgentIdea(Idea):
     )
 
 
+# How the card's option boxes work, told in both so the first card passes (see _problem).
+OPTION_RULES = (
+    "At most one question on a card sets the product option. When the page sells two kinds "
+    "of option, such as a material and a size, the question that changes how the product "
+    "looks carries product_options; ask the other in plain choices with product_options null. "
+    "Offer and pick only options the photos show (the ad as it stands lists them), or 'all'. "
+    "A detail that does not change how the product looks, such as a pack or clothing size, "
+    "stays in the choice's words with product_options null."
+)
+
+
 class Question(BaseModel):
     """One thing the page and the shop owner's messages do not answer."""
 
@@ -118,9 +129,9 @@ class Question(BaseModel):
     choices: list[str] = Field(description="Choices the shop owner can select.")
     pick: int = Field(description="Your pick: the number of its choice, from 1.")
     product_options: list[str] | None = Field(
-        description="For a question choosing a product option, the page's exact option name "
+        description="For the question choosing a product option, the page's exact option name "
         "for each choice in the same order, or 'all' for a choice that uses every option. "
-        "Null for every other question."
+        "Null for every other question. " + OPTION_RULES
     )
 
 
@@ -155,7 +166,9 @@ class ShowPlanCard(Tool):
     questions: list[Question] = Field(description="All your questions, each with your pick.")
     option_named: str = Field(
         description="When no question picks an option, the option already decided. Use its exact "
-        "name from the page, 'all' for every option, or an empty string when none is decided."
+        "name from the page, 'all' for every option, or an empty string when none is decided. "
+        "A decided option counts as the card's one: leave this empty when a question carries "
+        "product_options. " + OPTION_RULES
     )
 
     def run(self, call: ToolCall) -> str:
