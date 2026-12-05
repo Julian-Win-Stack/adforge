@@ -459,7 +459,9 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
                 )
             ],
         )
-    if state in {"planned", "folded", "owner-part", "long-line", "paused"}:
+    if state == "planned-other-option-box":
+        add_other_option_box_photo(chat)
+    if state in {"planned", "folded", "owner-part", "long-line", "paused", *_OTHER_OPTION}:
         return []
 
     if state in {"failed-twice", "failed-four-times", "failed-four-times-nudged", "ready-picture"}:
@@ -519,6 +521,57 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
             seconds=5,
         )
     return []
+
+
+_OTHER_OPTION = {"planned-other-option-box"}
+
+
+def add_other_option_box_photo(chat: Chat) -> None:
+    """The ad features the 8 oz mug; the page's one photo of the gift box shows the 12 oz mug
+    in it, and scene 1 opens on the box (#1232)."""
+    from jobs import library
+    from jobs.models import LibraryItem
+
+    job = chat.job
+    product = job.product
+    product.product_options = ["8 oz", "12 oz"]
+    product.save(update_fields=["product_options"])
+    product.photos.update(option="8 oz")
+    LibraryItem.objects.filter(product=product).update(option="8 oz")
+    shop = product.library.order_by("number").first()
+    assert shop is not None
+    position = product.photos.order_by("-position").first().position + 1  # type: ignore[union-attr]
+    key = file_store.save("gift-box.png", MUG_SIDE_PHOTO)
+    product.photos.create(position=position, file=key, option="12 oz")
+    library.add_to_library(
+        job,
+        key,
+        library.PictureLabel.model_validate(
+            {
+                **{f: getattr(shop, f) for f in library.PictureLabel.model_fields},
+                "label": "The 12 oz mug packed in its kraft gift box with tissue paper.",
+                "option": "12 oz",
+            },
+            context=library._STORED,
+        ),
+        library.PagePhoto(photo=position),
+    )
+    job.product_option = "8 oz"
+    job.save(update_fields=["product_option"])
+    job.scenes.filter(number=1).update(
+        shows="A hand lifts the mug out of its kraft gift box on a table."
+    )
+
+
+def _left_out(job: Job) -> set[int]:
+    from jobs import library, library_items, product_options
+
+    option = product_options.chosen(job)
+    return {
+        item.number
+        for item in library_items.originals_in(job, library.library_of(job), option="")
+        if option and item.option not in ("", option)
+    }
 
 
 def _failing_names(job: Job) -> set[str]:
@@ -707,6 +760,7 @@ def state_of(chat: Chat) -> dict[str, Any]:
         cast=job.cast,
         words=(job.words_page or {}).get("html", ""),
         failing_pictures=sorted(_failing_names(job)),
+        left_out_pictures=sorted(_left_out(job)),
         product=card.model_dump_json(),
         product_url=job.product.product_url,
         product_name=job.product.product_name or card.name,

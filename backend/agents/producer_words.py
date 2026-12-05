@@ -28,7 +28,8 @@ write_words_page saves HTML with inline CSS that plays over the video. The frame
 {assembly.FRAME_WIDTH} by {assembly.FRAME_HEIGHT} pixels at {assembly.FRAME_RATE} frames per second.
 Apps cover the top {words_page.SAFE_TOP}, bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM},
 and right {assembly.SAFE_RIGHT} pixels. Use the shipped fonts ({", ".join(words_page.FONT_NAMES)}),
-pictures by library number, and the shop logo and CSS brand colours when listed. There is no
+library pictures by the exact names the ad as it stands lists under "may be shown", and the shop
+logo and CSS brand colours when listed. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page.
 Its times can be named end-card:start and end-card:end. For ads planned at {pace.SHORT_AD_SECONDS}
@@ -40,8 +41,8 @@ chosen length.
 For a text-only cut the owner asked for, the page draws its words and background for its duration.
 The app draws spoken captions above the page. Look at the returned frames before you
 finish. Run run_planning_checks with words_page set to true to check the page's facts.
-A library picture marked not for on-screen use can't be shown on the page; it can still be a
-reference for a picture you make.\n
+A library picture listed as failing the on-screen check can't be shown on the page; it can
+still be a reference for a picture you make.\n
 """
 
 
@@ -49,7 +50,8 @@ class WriteWordsPage(AdTool):
     """Save the words and graphics as HTML with inline CSS over the ad. Time elements
     with data-start and data-end in ad seconds or relative to cuts (cut:2:start,
     cut:2:end, cut:2:start+0.25). The last stretch is the end card. Use only the listed
-    fonts, pictures and brand colours. Speech captions are separate and automatic.
+    fonts and brand colours, and pictures by the names the ad as it stands lists under "may
+    be shown". Speech captions are separate and automatic.
     Inspect the returned timeline and pictures before joining. Replaces this ad's page
     without filming anything. Leave the end-card length out to use the default.
     """

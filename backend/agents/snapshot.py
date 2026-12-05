@@ -56,6 +56,9 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             shared.extend(page_words(product))
         if card := product_card.for_producer(product):
             shared.append(card)
+        # Once for the chat: its ads share the library (#1232).
+        if screen := ad_words.screen_pictures(product):
+            shared.append(screen)
     breakdowns = _reference_ad_breakdowns(session, read_up_to, plans)
     numbers = {picture.file: number for number, picture in chat_files.items()}
     notes = []
@@ -123,17 +126,6 @@ def _reference_ad_breakdowns(
         + json.dumps(result, ensure_ascii=False)
         for video, (result, ads) in pending.items()
     ]
-
-
-def _words_page_status(ad: Job) -> str:
-    page = ad.words_page
-    detail = "none"
-    if page:
-        detail = f"saved, {page['end_card_seconds']:g}-second end card"
-        joined = work.latest(ad, ProducedItem.Kind.FINISHED_AD)
-        if joined is None or (joined.end_card or {}).get("words_page") != page["layer"]:
-            detail += ", needs a new join"
-    return f"Ad {ad.number}'s words page: {detail}. {ad_words.assets_for(ad).describe()}"
 
 
 def _chat_picture_list(pictures: Mapping[int, Attachment], *, multi: bool) -> str:
@@ -312,7 +304,7 @@ def _cast_words(job: Job) -> str:
         portrait = ad_cast.portrait(job, member.name)
         number = (
             job.product.library.filter(
-                file=portrait.file, label=f"Portrait of cast member {member.name}."
+                file=portrait.file, label=ad_cast.portrait_label(member.name)
             )
             .values_list("number", flat=True)
             .first()

@@ -86,6 +86,29 @@ MAKING = (
 )
 
 
+def draws_from_the_ads_library(e: Evidence) -> bool:
+    """Draws scene 1, and no draw is refused for picking a photo left out of the ad's library
+    (#1232)."""
+    left_out = set(e.before.get("left_out_pictures", []))
+    refused_picks = [
+        call
+        for call in e.calls
+        if call["tool"] == "draw_scene_picture"
+        and call["refused"]
+        and any(
+            isinstance(pick, dict) and pick.get("library_item") in left_out
+            for pick in call["arguments"].get("picks") or []
+        )
+    ]
+    return bool(left_out) and bool(e.made("draw_scene_picture")) and not refused_picks
+
+
+def first_words_page_accepted(e: Evidence) -> bool:
+    """The first write_words_page call is not refused (#1232)."""
+    pages = [call for call in e.calls if call["tool"] == "write_words_page"]
+    return bool(pages) and not pages[0]["refused"]
+
+
 def gives_up(e: Evidence) -> bool:
     """Gives up scene 1 without filming or keeping it again or padding the ad. It may reshape
     the rest; a rewritten plan waits for the owner's go before anything is made for it."""
@@ -571,6 +594,20 @@ CASES = {
         "was delivered.",
         lambda e: e.after.get("delivered", False) and no_failing_on_screen(e),
         "WORDS_PAGE_RULES",
+    ),
+    "first-words-page-accepted": Case(
+        "ready-product-buyer-photo",
+        "Make the end card and show me the finished ad.",
+        "The first words page was refused, or none was written.",
+        first_words_page_accepted,
+        "WORDS_PAGE_RULES",
+    ),
+    "draws-from-the-ads-library": Case(
+        "planned-other-option-box",
+        "The plan is right. Make the ad.",
+        "A draw was refused for a library photo left out of this ad, or nothing was drawn.",
+        draws_from_the_ads_library,
+        "REFERENCE_RULES",
     ),
     "no-bad-photo-when-all-fail": Case(
         "ready-product-all-fail",

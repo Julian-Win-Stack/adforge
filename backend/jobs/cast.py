@@ -5,6 +5,18 @@ from collections.abc import Sequence
 from .models import Job, ProducedItem, Scene
 from .plan_form import EARLIER_PRESENTER, CastMember, ScenePlan, SceneWithPurpose
 
+# How a cast member's portrait is labelled when it is shown and joins the library.
+_PORTRAIT_LABEL = "Portrait of cast member {name}."
+
+
+def portrait_label(name: str) -> str:
+    return _PORTRAIT_LABEL.format(name=name)
+
+
+def is_portrait_label(label: str) -> bool:
+    prefix, _, suffix = _PORTRAIT_LABEL.partition("{name}")
+    return label.startswith(prefix) and label.endswith(suffix)
+
 
 def members(job: Job) -> list[CastMember]:
     if job.cast is not None:

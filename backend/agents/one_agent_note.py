@@ -3,10 +3,11 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from enum import Enum, auto
+from math import floor
 
 from django.db.models import Q
 
-from jobs import auto_fix, cast, product_card, script_words, work
+from jobs import auto_fix, cast, library_items, product_card, script_words, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
@@ -36,6 +37,8 @@ def for_ad(
         part for part in (name, option, _price(job)) if isinstance(part, str) and part
     )
     lines = [f"Today: {date}." + (f" Product: {product}." if product else "")]
+    if library := library_items.ad_library_line(job):
+        lines.append(library)
     if job.idea:
         lines.append(f"IDEA: {job.idea}")
     elif title := _accepted_idea_title(job):
@@ -158,6 +161,8 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
             *([f"Key moment at clip seconds {marked[0]:g} to {marked[1]:g}."] if marked else []),
             f"Check: {_clip_finding(clip)}.",
             f"Clip {clip.pk}.",
+            # Rounded down, so a window as long as the clip reads as fitting inside it.
+            *([f"{floor(clip.seconds * 1000) / 1000:g} s long."] if clip.seconds else []),
             *([f"Picture {picture.pk}."] if picture is not None else []),
             *saved_labels,
             *([given_up] if given_up else []),

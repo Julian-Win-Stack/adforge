@@ -429,7 +429,9 @@ def _photo_problems(
     if option and photo.option not in ("", option):
         problems.append(
             _Finding(
-                f'Library picture {number} does not show the chosen option, "{option}".',
+                f'Library picture {number} does not show the chosen option, "{option}". It '
+                f"shows \"{photo.option}\", so it is left out of this ad's library: it can't be "
+                "picked as a reference or shown.",
                 "Choose a photo of the shop owner's option." if owner_chose else "",
                 refuses_free_plan=owner_chose,
             )

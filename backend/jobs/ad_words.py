@@ -19,8 +19,17 @@ from PIL import Image
 from adforge import file_store
 from chat.models import Message
 
-from . import library, notices, on_screen_check, page_text, product_options, step_lines, words_page
-from .models import Job
+from . import (
+    cast,
+    library,
+    notices,
+    on_screen_check,
+    page_text,
+    product_options,
+    step_lines,
+    words_page,
+)
+from .models import Job, Product
 from .plan_checks import usable_shop_photos
 
 if TYPE_CHECKING:
@@ -91,9 +100,8 @@ def assets_for(job: Job) -> Assets:
             if entry.on_screen == on_screen_check.FAILS:
                 failing[name] = entry.on_screen_note
     product = job.product
-    logo = getattr(product, "shop_logo", None) or product.selling_facts.get("shop_logo")
-    if isinstance(logo, str) and (name := _picture_name("shop-logo", logo)):
-        pictures[name] = logo
+    if logo := _logo(product):
+        pictures[logo[0]] = logo[1]
     colours = getattr(product, "brand_colours", None) or product.selling_facts.get("brand_colours")
     return Assets(
         pictures,
@@ -102,6 +110,51 @@ def assets_for(job: Job) -> Assets:
         else [],
         failing,
     )
+
+
+def _logo(product: Product) -> tuple[str, str] | None:
+    """The shop logo's picture name and file, when the shop has one."""
+    logo = getattr(product, "shop_logo", None) or product.selling_facts.get("shop_logo")
+    if isinstance(logo, str) and (name := _picture_name("shop-logo", logo)):
+        return name, logo
+    return None
+
+
+def screen_pictures(product: Product) -> str:
+    """Which library pictures may be shown on screen as themselves, by their exact words-page
+    names, which failed the on-screen check and why, and which are not checked yet (#1232).
+    Cast portraits are left out: they are drawn from, never shown as they are."""
+    passed, failed, unchecked = [], [], []
+    for item in product.library.order_by("number"):
+        name = _picture_name(f"picture-{item.number}", item.file)
+        if name is None or cast.is_portrait_label(item.label):
+            continue
+        if item.on_screen == on_screen_check.PASSES:
+            passed.append(name)
+        elif item.on_screen == on_screen_check.FAILS:
+            words = item.on_screen_note.split()
+            reason = " ".join(words[:_REASON_WORDS]).rstrip(".")
+            more = "…" if len(words) > _REASON_WORDS else ""
+            failed.append(f"{name} ({reason}{more})" if reason else name)
+        else:
+            unchecked.append(name)
+    if not (passed or failed or unchecked):
+        return ""
+    lines = [
+        "From the app, library pictures by their exact words-page names (use_shop_photo takes "
+        f"the number): may be shown: {', '.join(passed) or 'none yet'}."
+    ]
+    if failed:
+        lines.append(f"Failed the on-screen check, references only: {', '.join(failed)}.")
+    if unchecked:
+        lines.append(f"Not checked yet: {', '.join(unchecked)}.")
+    if logo := _logo(product):
+        lines.append(f"Shop logo: {logo[0]}.")
+    return " ".join(lines)
+
+
+# A failed picture's reason is cut to its first words, to keep the snapshot short.
+_REASON_WORDS = 8
 
 
 def product_photo_colours(job: Job, *, card_pictures: Sequence[str] = ()) -> list[str]:

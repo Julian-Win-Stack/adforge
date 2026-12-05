@@ -149,7 +149,9 @@ def test_a_photo_can_fail_the_option_source_and_colour_checks_together() -> None
     [problem] = checked.problems
     assert problem.startswith("Scene 3: Library picture 2 is not an original shop photo.")
     assert checked.warnings == [
-        'Scene 3: Library picture 2 does not show the chosen option, "Small".',
+        'Scene 3: Library picture 2 does not show the chosen option, "Small". It shows '
+        "\"Large\", so it is left out of this ad's library: it can't be picked as a reference "
+        "or shown.",
         'Scene 3: Library picture 2 shows the product in "pink". '
         'Choose a shop photo in "green" for this shot.',
     ]

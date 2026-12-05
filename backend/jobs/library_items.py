@@ -335,6 +335,64 @@ def originals_in(
     ]
 
 
+@dataclass(frozen=True)
+class AdLibrary:
+    """The part of the shared library one ad may pick from (#1232): its originals usable for
+    the ad's product option, and the originals of another option it leaves out, each with the
+    option it shows."""
+
+    option: str
+    numbers: list[int]
+    left_out: dict[int, str]
+
+
+def ad_library(job: Job) -> AdLibrary:
+    items = library_of(job)
+    option = product_options.chosen(job)
+    left_out = {
+        item.number: item.option
+        for item in items
+        if option and item.option not in ("", option) and not isinstance(item.source, Version)
+    }
+    numbers = [item.number for item in originals_in(job, items, option=option)]
+    return AdLibrary(option, numbers, left_out)
+
+
+def ad_library_line(job: Job) -> str:
+    """This ad's library and what its option leaves out, or "" when nothing is left out."""
+    found = ad_library(job)
+    if not found.left_out:
+        return ""
+    left_out = ", ".join(f"{number} (shows {shows})" for number, shows in found.left_out.items())
+    return f"This ad's library: {_numbers(found.numbers)}. Left out: {left_out}."
+
+
+def outside_ad_library(job: Job, numbers: Sequence[int]) -> str:
+    """Why library `numbers` can't be picked for `job`, and what it can pick instead."""
+    found = ad_library(job)
+    every = {item.number: item for item in library_of(job)}
+    said = []
+    if absent := [number for number in numbers if number not in every]:
+        said.append(f"The library has no picture {_numbers(absent)}.")
+    for number in numbers:
+        item = every.get(number)
+        if item is None:
+            continue
+        if found.option and item.option not in ("", found.option):
+            said.append(
+                f'Library picture {number} shows "{item.option}" and this ad features '
+                f'"{found.option}", so it is left out of this ad.'
+            )
+        elif isinstance(item.source, Version):
+            said.append(f"Library item {number} is a version of item {item.source.of}.")
+    said.append(f"This ad's library: {_numbers(found.numbers)}. Choose from it.")
+    return " ".join(said)
+
+
+def _numbers(numbers: Sequence[int]) -> str:
+    return ", ".join(map(str, numbers)) or "none"
+
+
 def worn_shop_photo(number: int, originals: Sequence[LibraryEntry]) -> LibraryEntry | None:
     return next(
         (
