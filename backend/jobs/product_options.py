@@ -124,8 +124,12 @@ def any_labelled(job: Job) -> bool:
 
 def shown_names(job: Job) -> list[str]:
     """The option names carried by the product's photos and library items."""
-    library_labels = job.product.library.exclude(option="").values_list("option", flat=True)
-    photo_labels = job.product.photos.exclude(option="").values_list("option", flat=True)
+    return _labels(job.product)
+
+
+def _labels(product: Product) -> list[str]:
+    library_labels = product.library.exclude(option="").values_list("option", flat=True)
+    photo_labels = product.photos.exclude(option="").values_list("option", flat=True)
     return list(dict.fromkeys([*library_labels, *photo_labels]))
 
 
@@ -146,36 +150,36 @@ def photographed_options_help(
 
 
 def in_the_photos(product: Product) -> str:
-    """For the Producer before it writes the Ideas card: which of the page's options the
+    """For the Producer before it writes an Ideas card: which of the page's options the
     photos show, with the library numbers that show each, and the ones no photo shows. ""
     when the page sells one option or no photo shows a single one, as the card's refusal
-    of an option no photo shows doesn't apply then either."""
+    of an option no photo shows doesn't apply then either. It is about the product, shared
+    by the chat's ads; what one ad may draw from is that ad's own business."""
     options = product.product_options
-    if len(options) < 2:
+    photographed = set(_labels(product))
+    if len(options) < 2 or not photographed:
         return ""
     numbers: dict[str, list[int]] = {}
     for option, number in (
         product.library.exclude(option="").order_by("number").values_list("option", "number")
     ):
         numbers.setdefault(option, []).append(number)
-    photographed = set(numbers) | set(
-        product.photos.exclude(option="").values_list("option", flat=True)
-    )
-    if not photographed:
-        return ""
-    shown = []
-    for option in options:
-        if option in numbers:
-            shown.append(f"{option} (library {', '.join(map(str, numbers[option]))})")
-        elif option in photographed:
-            shown.append(option)
-    missing = [option for option in options if option not in photographed]
-    lines = [f"Product options in the photos: {', '.join(shown) or 'none of the page options'}."]
-    if missing:
+    shown = [
+        f"{option} (library {', '.join(map(str, numbers[option]))})"
+        if option in numbers
+        else option
+        for option in options
+        if option in photographed
+    ]
+    lines = [
+        "For an Ideas card, product options in the photos: "
+        f"{', '.join(shown) or 'none of the page options'}."
+    ]
+    if missing := [option for option in options if option not in photographed]:
         lines.append(
-            f"No photo shows {_either(missing)}, so an ad can't feature "
-            f"{'it' if len(missing) == 1 else 'them'}. Offer and pick only options the photos "
-            "show, or all."
+            f"No photo shows {_either(missing)}: a card's product_options or option_named can "
+            "name only an option the photos show, or all. A detail that does not change how "
+            "the product looks, such as a size, can still be asked in plain choices."
         )
     return " ".join(lines)
 

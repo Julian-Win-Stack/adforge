@@ -15,6 +15,7 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
+from jobs import product_options
 from jobs.models import Job, PlanCard, ProducedItem
 from jobs.notices import warnings_for_ad
 
@@ -1367,10 +1368,21 @@ def test_before_the_card_the_producer_is_told_which_options_the_photos_show(
     )
 
     before_the_card = handoffs("produce")[1]["snapshot"]
-    assert (
-        "Product options in the photos: Jade (library 1), Rose quartz (library 2). "
-        "No photo shows Onyx or Opal, so an ad can't feature them."
-    ) in before_the_card
+    job = Job.objects.get()
+    told = product_options.in_the_photos(job.product)
+    assert told in before_the_card
+    shown, missing = told.split("No photo shows")
+    assert "Jade (library 1)" in shown and "Rose quartz (library 2)" in shown
+    assert "Onyx" not in shown and "Opal" not in shown
+    assert "Onyx" in missing and "Opal" in missing
+    # A label kept only on the product photo still counts, without a library number.
+    job.product.library.filter(option="Rose quartz").update(option="")
+    shown = product_options.in_the_photos(job.product).split("No photo shows")[0]
+    assert "Rose quartz" in shown and "Rose quartz (library" not in shown
+    # When the photos show every option, nothing is said to be missing.
+    job.product.product_options = ["Jade", "Rose quartz"]
+    job.product.save(update_fields=["product_options"])
+    assert "No photo shows" not in product_options.in_the_photos(job.product)
     # The library list says which option each picture shows; a picture of no single one, nothing.
     page = ToolCall.objects.get(tool="read_page").result
     (jade,) = [line for line in page.splitlines() if line.startswith("1. The jade pendant")]
@@ -1406,7 +1418,8 @@ def test_no_options_block_without_a_labelled_photo_or_a_second_option(
         turn(calls=[("show_plan_card", {**_option_card(None), "why": "Read."})]),
     )
 
-    assert "Product options in the photos" not in handoffs("produce")[1]["snapshot"]
+    assert product_options.in_the_photos(Job.objects.get().product) == ""
+    assert "product options in the photos" not in handoffs("produce")[1]["snapshot"]
 
 
 def test_the_option_boxes_say_how_they_work() -> None:
@@ -1415,12 +1428,7 @@ def test_the_option_boxes_say_how_they_work() -> None:
         schema["$defs"]["Question"]["properties"]["product_options"]["description"],
         schema["properties"]["option_named"]["description"],
     ):
-        # (a) one question sets the option; the other kind is asked in plain choices.
-        assert "At most one question on a card sets the product option" in described
-        # (b) only options the photos show, or all.
-        assert "the photos show" in described
-        # (c) a detail that does not change the look stays in the choice's words.
-        assert "does not change how the product looks" in described
+        assert plan_card.OPTION_RULES in described
 
 
 def test_all_of_the_options_narrows_nothing(

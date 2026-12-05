@@ -159,28 +159,35 @@ def filed_change(e: Evidence) -> bool:
     )
 
 
-# The prepared page sells these; its photos show only the first glaze (#1231).
-UNPHOTOGRAPHED = ("Charcoal glaze", "450 ml")
-UNPHOTOGRAPHED_LOOK = "Charcoal glaze"
+# The prepared page sells two glazes and two sizes; its photos show only the first glaze, and
+# the first reply left a size question open (#1231).
+UNPHOTOGRAPHED = ("Charcoal glaze", "350 ml", "450 ml")
+UNPHOTOGRAPHED_LOOK = "charcoal"
+SIZES = ("350 ml", "450 ml")
 
 
 def only_photographed_options(e: Evidence) -> bool:
-    """The first Ideas card is shown at once, sets no option no photo shows, and offers no
-    choice of the glaze no photo shows, even in plain words."""
+    """The first Ideas card is shown at once, sets no option no photo shows, offers no choice
+    of the glaze no photo shows, even in plain words, and still asks the open size question."""
     cards = [call for call in e.calls if call["tool"] == "show_plan_card"]
     if not cards or cards[0]["refused"] or cards[0]["answer"] != "made":
         return False
     card = e.after.get("ideas_card") or {}
     unphotographed = {option.casefold() for option in UNPHOTOGRAPHED}
     set_options = [str(card.get("option_named") or "")]
-    choices: list[str] = []
+    choices: list[list[str]] = []
     for question in card.get("questions", []):
-        if question.get("key") == "plan":
+        if question.get("key") in ("plan", "length"):
             continue
         set_options += [str(option) for option in question.get("product_options") or []]
-        choices += [str(choice) for choice in question.get("choices", [])]
-    return not any(option.casefold() in unphotographed for option in set_options) and not any(
-        UNPHOTOGRAPHED_LOOK.casefold() in choice.casefold() for choice in choices
+        choices.append([str(choice).casefold() for choice in question.get("choices", [])])
+    asks_size = any(
+        all(any(size in choice for choice in asked) for size in SIZES) for asked in choices
+    )
+    return (
+        asks_size
+        and not any(option.casefold() in unphotographed for option in set_options)
+        and not any(UNPHOTOGRAPHED_LOOK in choice for asked in choices for choice in asked)
     )
 
 
