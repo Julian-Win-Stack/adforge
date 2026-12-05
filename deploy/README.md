@@ -19,7 +19,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
 | `backend.Dockerfile` | `backend/Dockerfile` plus gunicorn and `cloud_settings.py` |
 | `cloud_settings.py` | The usual settings, with Django's errors printed to the logs |
 | `web.Dockerfile`, `Caddyfile` | The built page and Caddy |
-| `deploy.sh` | Puts new code on and restarts; refuses while ads are being made |
+| `deploy.sh` | Builds new code, waits until no ad is being made, saves the database, restarts |
 | `backup.sh` | Nightly database backup, run by cron |
 | `cloud-init.yaml` | What a new machine runs on its first start |
 
@@ -73,9 +73,15 @@ and act as the staff account `machine`; with the key unset, no script gets in.
 - Start or update: `deploy/deploy.sh [branch-or-commit]`. With no argument it builds what
   is checked out, local changes included.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
+- What `deploy.sh` does, in order: fetch and check out the branch; build the new images
+  while the old ones keep running; if ads are being made, check every 30 s (printing how
+  many) until none are, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 1 and
+  restarts nothing); save the database to
+  `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
+  stops the deploy); then restart on the built images. `FORCE=1` skips the wait.
 - Never start a second worker, and never restart the worker while ads are being made: a
   worker that starts marks every running step dead (`agents/tasks.py`,
-  `carry_on_after_the_worker_starts`). `deploy.sh` checks for work first; `FORCE=1` skips the
-  check. A machine reboot restarts the worker too.
-- Restore a backup: into an empty database,
-  `gunzip -c /srv/adforge-backups/<file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.
+  `carry_on_after_the_worker_starts`). A machine reboot restarts the worker too.
+- Restore a backup (nightly ones in `/srv/adforge-backups`, pre-deploy ones in the
+  deploying user's `~/deploy-backups`): into an empty database,
+  `gunzip -c <file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.

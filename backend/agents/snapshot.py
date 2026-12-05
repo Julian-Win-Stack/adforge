@@ -21,6 +21,7 @@ from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
 from . import dropped_ads, gift_season, one_agent_note
+from .loop import on_hold
 from .page_for_producer import page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -28,6 +29,12 @@ AD_AS_IT_STANDS = (
     "From the app, not the shop owner: the ad as it stands now, given last on every turn. Your "
     "oldest tool calls may be folded to one line each; read_ad gives any part of the ad in "
     "full, and read_earlier_call the whole answer of a folded call."
+)
+
+# Said while the work is on hold since the shop owner's Pause (spec #1183).
+ON_HOLD_STATE = (
+    "The work is on hold since the shop owner's Pause: every tool that starts work is refused "
+    "until resume succeeds with the owner's words that mean carry on."
 )
 
 
@@ -62,6 +69,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         notes.append(f"Ad {job.number}\n{note}" if multi else note)
     sections = (
         AD_AS_IT_STANDS,
+        ON_HOLD_STATE if on_hold(session) else "",
         *shared,
         *(notes or [f"Today: {date}."]),
         dropped_ads.dropped_line(session),

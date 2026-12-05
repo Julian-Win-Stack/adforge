@@ -4,9 +4,14 @@ and its unstarted calls never run. Code cancels every scene step still waiting f
 (it cost nothing), lets the ones the worker took finish the paid request in flight and stop
 before their next one, keeping what they made (`stop_before_paid_work`, #1186), says so in
 the chat itself, and leaves the producer one system note naming each, which it reads on its
-next run. While the flag holds nothing starts the producer, and every producer tool that
-spends answers paused (loop.settle, by `Tool.runs_while_paused`); the shop owner's next
-message or plan card answer clears it (`clear`)."""
+next run. While the flag holds nothing starts the producer; the shop owner's next message or
+plan card answer clears it (`clear`).
+
+A Pause also puts the work on hold (`Session.on_hold_since`), which the owner writing does
+not end: every producer tool that starts work is refused (loop.settle, by
+`Tool.runs_while_paused`) until the producer calls resume with the owner's own words
+(agents/resume_tool.py). While on hold a step that finishes is saved without a sound and wakes
+nobody, and no Nudge is given (agents/tasks.py)."""
 
 import json
 from collections.abc import Callable
@@ -21,15 +26,14 @@ from gateway.models import ModelCall
 from jobs.models import Job, SceneStep
 
 from . import cut, page_video_watch, step_signals
+from .loop import PAUSE_NOTE_ENDS, PAUSE_NOTE_TOLD
+from .loop import PAUSE_NOTE_OPENS as PAUSE_NOTE_OPENS
 from .models import SystemNote
 from .one_agent_scenes import MAKING_STEPS
 from .producer import PRODUCER, STEP_NAMES
 
 # What the chat shows as the pause takes hold. Code's line: the producer writes none.
 PAUSED_NOTICE = "Paused. Nothing new is started until you write."
-
-# How the producer's note of a pause opens.
-PAUSE_NOTE_OPENS = "The shop owner pressed pause."
 
 
 def paused_notice(finishing: int) -> str:
@@ -56,7 +60,10 @@ def pause(session: Session) -> None:
         if locked.paused_at is not None:
             return
         locked.paused_at = timezone.now()
-        locked.save(update_fields=["paused_at"])
+        # The hold lasts from its first Pause, so resume can name all that Pauses stopped.
+        if locked.on_hold_since is None:
+            locked.on_hold_since = locked.paused_at
+        locked.save(update_fields=["paused_at", "on_hold_since"])
         cut.raise_stamp(locked)
         running = SceneStep.objects.filter(
             tool_call__session=session,
@@ -176,7 +183,7 @@ def clear(session: Session, message: Message) -> None:
 def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
     """The producer's note of a pause: each step cancelled, its scene and what it was for (the
     call that started it, with its instruction and its why), and each step kept running."""
-    parts = [f"{PAUSE_NOTE_OPENS} Tools that start new work answer paused until they write."]
+    parts = [PAUSE_NOTE_OPENS]
     if cancelled:
         parts.append(
             "Cancelled before a worker took them: "
@@ -188,16 +195,14 @@ def note(cancelled: list[SceneStep], running: list[SceneStep]) -> str:
     if running:
         parts.append(
             "Still running, each finishing the paid request it sent, keeping what it made and "
-            "starting no further one (you'll be told how far it got): "
+            "starting no further one; what it made is saved without being shown to the shop "
+            "owner (you'll be told how far it got): "
             + "; ".join(_what_it_was_for(step) for step in running)
             + "."
         )
     else:
         parts.append("Still running: none.")
-    parts.append(
-        "The chat already told the shop owner it paused, so don't say it again. After their "
-        "message, call again the tools still needed."
-    )
+    parts.append(f"{PAUSE_NOTE_TOLD} {PAUSE_NOTE_ENDS}")
     return " ".join(parts)
 
 

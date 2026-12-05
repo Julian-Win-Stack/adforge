@@ -16,7 +16,7 @@ from .conftest import CLIP_PRODUCT_OK, ScriptedProducer, handoffs, recorded, res
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
-from .test_pause import pause
+from .test_pause import pause, resume
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
@@ -97,7 +97,11 @@ def test_a_note_filed_while_filming_stays_pending_through_pause(
     assert "blue handle" in given and "pause" in given
     assert len(fake_model.clips_submitted) == 1
 
-    producer.told("Use the take that finished.", keep(2), "I kept the completed clip.")
+    producer.told(
+        "Use the take that finished.",
+        [resume("Use the take that finished"), keep(2)],
+        "I kept the completed clip.",
+    )
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
     scene = Scene.objects.get(number=2)
     assert stale.current_clip(scene) == clip
