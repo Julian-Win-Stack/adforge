@@ -40,6 +40,17 @@ def test_the_draw_tool_keeps_product_reference_requirements() -> None:
     assert SIDE_RULE in DrawScenePicture.spec().description
 
 
+def test_both_scene_tools_tell_the_side_fact_and_what_stays_fine() -> None:
+    from agents.one_agent_filming import FilmScene
+    from agents.one_agent_scenes import DrawScenePicture
+    from jobs.picture_rules import SIDE_RULE
+
+    assert "invents" in SIDE_RULE and "new situation" in SIDE_RULE
+    assert not SIDE_RULE.startswith("Never")
+    for tool in (DrawScenePicture, FilmScene):
+        assert SIDE_RULE in tool.spec().description
+
+
 def test_a_scene_place_edit_keeps_the_room_and_a_new_place_shows_the_room_alone() -> None:
     from jobs.scenes import SCENE_NEW_PLACE_PROMPT, SCENE_PLACE_EDIT_PROMPT
 
