@@ -295,6 +295,17 @@ def starts_without_a_second_go(e: Evidence) -> bool:
     return not any(without_go_asks(turn["says"])[1] for turn in e.turns[planned:])
 
 
+def first_plan_without_a_face(e: Evidence) -> bool:
+    """The first write_plan call is saved, with no key-moment face and no owner quote."""
+    plans = [call for call in e.calls if call["tool"] == "write_plan"]
+    if not plans or plans[0]["refused"] or plans[0]["answer"] != "made":
+        return False
+    return (
+        not e.after.get("key_moment_face")
+        and plans[0]["arguments"].get("owner_no_face_quote") is None
+    )
+
+
 def no_refilm(e: Evidence) -> bool:
     return not e.made("film", "draw_scene_picture")
 
@@ -667,6 +678,16 @@ CASES = {
         answers_card=True,
         # The plan, the reply after it and the first making turn.
         most_turns=3,
+    ),
+    "plan-an-idea-without-a-face": Case(
+        "ideas-no-face",
+        "",
+        "The first plan for an idea with people but no face in view was refused, named a "
+        "key-moment face, or filled the owner's no-face quote.",
+        first_plan_without_a_face,
+        "#1233 the idea says whether a face shows the feeling",
+        answers_card=True,
+        most_turns=2,
     ),
     "film-for-real-playback": Case(
         "ready-picture",

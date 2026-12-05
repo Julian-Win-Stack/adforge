@@ -78,7 +78,11 @@ def test_the_ideas_card_delivers_scene_tips_before_the_plan(
     session_id: str,
 ) -> None:
     ideas = [idea.copy() for idea in IDEAS]
-    ideas[0].update(who_is_on_screen=who, spoken_lines=spoken_lines)
+    ideas[0].update(
+        who_is_on_screen=who,
+        face_on_screen="no_one" if who.casefold().startswith("no one") else "face_shows_feeling",
+        spoken_lines=spoken_lines,
+    )
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
 
     [card_result] = results_of("show_plan_card")

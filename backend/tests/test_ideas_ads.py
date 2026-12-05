@@ -132,7 +132,7 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         if (plan_card := message.get("plan_card")) and plan_card["state"] == "open"
     ]
     assert shown["questions"][0]["pick"] == 1
-    private = {"who_is_on_screen", "spoken_lines", "feeling"}
+    private = {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
     assert shown["questions"][0]["choices"][1] == {
         **{key: value for key, value in _card_idea(idea).items() if key not in private},
         "seconds": idea["seconds"],

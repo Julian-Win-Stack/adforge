@@ -33,7 +33,7 @@ from jobs.plan_form import (
 from . import owner_face_requests, page_video_watch, product_shot_request
 from .loop import Refused
 from .models import REPLAN_GO, ToolCall
-from .plan_card import LENGTH_TARGET, OWNER_LENGTH
+from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
 from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
 from .replan_go import owner_wrote_since_first_plan
 
@@ -86,8 +86,12 @@ _SAME_FIELDS = (
     ("start_photo", "the starting picture's library number"),
 )
 _FACE_AT_KEY_MOMENT = (
-    "Plan a scene where that person's face is seen at the key moment, or, if this is really "
-    'a product idea, show a new Ideas card with "no one" on screen.'
+    "Plan a scene where that person's face is seen at the key moment, or, if no face shows "
+    "the feeling in this idea, show a new Ideas card whose face_on_screen box says "
+    '"people_without_face" or "no_one".'
+)
+FACE_LEFT_OUT = (
+    "The key-moment face was left out because the chosen idea shows no face at the key moment."
 )
 
 
@@ -122,6 +126,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
     name = "write_plan"
     scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
     _own_length: int | None = PrivateAttr(default=None)
+    _face_left_out: bool = PrivateAttr(default=False)
 
     def save_plan(
         self,
@@ -343,14 +348,11 @@ class _SavedPlan(_PlanTarget, PlanForm):
         idea = answer.get("idea")
         if answer.get("owner_idea") or not isinstance(idea, dict):
             return ""
-        who = idea.get("who_is_on_screen")
-        if not isinstance(who, str) or not who.strip():
+        kind = face_kind(idea)
+        if kind is None:
             return ""
-        if who.strip().casefold().startswith("no one"):
-            if face is not None:
-                checked.problems.append(
-                    'Leave the key-moment face empty for an idea that says "no one" on screen.'
-                )
+        if kind != "face_shows_feeling":
+            self._face_left_out = face is not None
             return ""
         if key_moment is None:
             return ""
@@ -608,6 +610,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
         if needs_go:
             result += "\nShow the new plan and wait for the owner's go before making it."
             call.asked_about = REPLAN_GO
+        if self._face_left_out:
+            result += f"\n{FACE_LEFT_OUT}"
         if self._own_length is not None:
             result += f"\nThe ad runs {target} seconds, including the end card."
         elif target is not None and (old or self.target_seconds is not None):
@@ -680,15 +684,17 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     )
     key_moment_face: CastName | None = Field(
         default=None,
-        description="Whose face the viewer reads at the key moment. Give the cast member's name, "
-        "or leave it null for an idea with no one on screen or when the owner asks to hide faces. "
+        description="Whose face the viewer reads at the key moment. Give the cast member's name "
+        "when the chosen idea's face_on_screen box says face_shows_feeling. Leave it null when "
+        "the box says people_without_face or no_one, or when the owner asks to hide faces. "
         "On a replan, null keeps the saved name if the same scene still lists that person.",
     )
     owner_no_face_quote: str | None = Field(
         default=None,
-        description="The owner's full sentence asking for a hidden face, hands only, or no "
-        "people. Keep any ad or scene they named in the quote. Leave it null when they made no "
-        "such request.",
+        description="Only the shop owner's own words: their full sentence from the chat asking "
+        "for a hidden face, hands only, or no people. Keep any ad or scene they named in the "
+        "quote. Never the idea's words or yours. An idea whose face_on_screen box is not "
+        "face_shows_feeling needs no quote. Leave it null when the owner made no such request.",
     )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
     cast: list[PlannedCastMember] = Field(
