@@ -86,12 +86,12 @@ OWNER_LENGTH = pace.OWNER_LENGTH
 
 FaceOnScreen = Literal["face_shows_feeling", "people_without_face", "no_one"]
 # What the Producer reads about each kind with the owner's go.
-FACE_KINDS: dict[str, str] = {
+FACE_KINDS: dict[FaceOnScreen, str] = {
     "face_shows_feeling": "a person's face is in view and shows the feeling",
     "people_without_face": "people appear without a face in view",
     "no_one": "no one appears, only the product",
 }
-FACE_IN_PLAN = {
+FACE_IN_PLAN: dict[FaceOnScreen, str] = {
     "face_shows_feeling": "name the key-moment face: the cast member whose face the viewer "
     "reads in the key-moment scene",
     "people_without_face": "leave the key-moment face empty",
@@ -99,11 +99,13 @@ FACE_IN_PLAN = {
 }
 
 
-def face_kind(idea: dict[str, Any]) -> str | None:
+def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     """Whether a chosen idea shows a face. Ideas saved before the box are read from their words.
     None when the idea says nothing about who is on screen."""
-    if (box := idea.get("face_on_screen")) in FACE_KINDS:
-        return str(box)
+    box = idea.get("face_on_screen")
+    for kind in FACE_KINDS:
+        if box == kind:
+            return kind
     who = idea.get("who_is_on_screen")
     if not isinstance(who, str) or not who.strip():
         return None

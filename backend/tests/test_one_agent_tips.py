@@ -1,13 +1,16 @@
 """One-agent chats receive each playbook at the tool boundary where it applies."""
 
+from typing import Any
+
 import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents import fold, playbooks
+from agents import fold, playbooks, producer_tips
 from agents.loop import settle
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
+from agents.plan_card import face_kind
 from agents.plan_tools import PLAN_QUESTIONS
 from agents.producer import PRODUCER
 from chat import messages
@@ -80,7 +83,7 @@ def test_the_ideas_card_delivers_scene_tips_before_the_plan(
     ideas = [idea.copy() for idea in IDEAS]
     ideas[0].update(
         who_is_on_screen=who,
-        face_on_screen="no_one" if who.casefold().startswith("no one") else "face_shows_feeling",
+        face_on_screen=face_kind({"who_is_on_screen": who}),
         spoken_lines=spoken_lines,
     )
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
@@ -366,3 +369,22 @@ def test_the_last_needed_scene_is_resolved_by_a_plan_change(
     )
     producer.told(request, (change, args), "The plan is ready to edit.")
     assert_ends_with_books(results_of(change)[-1], *EDIT)
+
+
+@pytest.mark.parametrize(
+    ("who", "face", "books"),
+    [
+        ("A person holds the mug.", "no_one", ()),
+        ("Only the mug, close up.", "people_without_face", ("people",)),
+        ("Only the mug, close up.", "face_shows_feeling", ("people",)),
+        ("No one.", None, ()),
+        ("A customer smiles.", None, ("people",)),
+    ],
+)
+def test_the_people_tips_follow_the_ideas_face_box_over_its_words(
+    who: str, face: str | None, books: tuple[str, ...]
+) -> None:
+    idea: dict[str, Any] = {"who_is_on_screen": who, "spoken_lines": 0}
+    if face is not None:
+        idea["face_on_screen"] = face
+    assert producer_tips._ideas_tips([idea]) == books

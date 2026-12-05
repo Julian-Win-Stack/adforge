@@ -6,8 +6,8 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.plan_card import FACE_KINDS
-from agents.plan_tools import FACE_LEFT_OUT
+from agents.plan_card import FACE_IN_PLAN, FACE_KINDS, FaceOnScreen, face_kind
+from agents.plan_tools import FACE_AT_KEY_MOMENT, FACE_LEFT_OUT
 from agents.scene_agent.draw_starting_picture import KEY_MOMENT_FACE_LINE
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, PlanCard, ProducedItem
@@ -31,8 +31,8 @@ ELI = CAST[0] | {"name": "Eli"}
 OWNERS_15 = 1
 
 
-def _face_from(who: str) -> str:
-    return "no_one" if who.strip().casefold().startswith("no one") else "face_shows_feeling"
+def _face_from(who: str) -> str | None:
+    return face_kind({"who_is_on_screen": who})
 
 
 def _offer_ideas(
@@ -84,7 +84,7 @@ def test_a_person_idea_with_no_cast_says_how_to_fix_the_plan(
     (refusal,) = results_of("write_plan")
     assert refusal.startswith("Refused:")
     assert "cast" in refusal and "face" in refusal and "key moment" in refusal
-    assert "new Ideas card" in refusal and "face_on_screen" in refusal
+    assert FACE_AT_KEY_MOMENT in refusal
     assert not Job.objects.get().scenes.exists()
 
 
@@ -216,26 +216,19 @@ def test_an_older_person_idea_without_the_box_still_needs_a_face(
     )
 
     (refused,) = results_of("write_plan")
-    assert refused.startswith("Refused:") and "whose face" in refused
+    assert refused.startswith("Refused:") and FACE_AT_KEY_MOMENT in refused
     assert not Job.objects.get().scenes.exists()
 
 
-@pytest.mark.parametrize(
-    ("face", "told"),
-    [
-        ("face_shows_feeling", "name the key-moment face"),
-        ("people_without_face", "leave the key-moment face empty"),
-        ("no_one", "leave the key-moment face empty"),
-    ],
-)
+@pytest.mark.parametrize("face", list(FACE_KINDS))
 def test_the_go_tells_the_producer_the_ideas_face_kind_and_what_the_plan_needs(
-    producer: ScriptedProducer, api: APIClient, product_page_url: str, face: str, told: str
+    producer: ScriptedProducer, api: APIClient, product_page_url: str, face: FaceOnScreen
 ) -> None:
     _pick_idea(producer, api, product_page_url, PERSON_IDEA, face=face)
 
     accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
     assert FACE_KINDS[face] in accepted
-    assert told in accepted.casefold()
+    assert FACE_IN_PLAN[face] in accepted
 
 
 def test_the_owners_screen_does_not_get_the_face_box(
@@ -335,7 +328,7 @@ def test_replanning_keeps_a_face_when_the_same_scene_and_person_are_kept(
         "Changing the key moment needs a face.",
     )
     moved, removed = results_of("write_plan")[-2:]
-    assert moved.startswith("Refused:") and "whose face" in moved
+    assert moved.startswith("Refused:") and FACE_AT_KEY_MOMENT in moved
     assert removed.startswith("Refused:") and "does not list 'Eli'" in removed
     job.refresh_from_db()
     assert job.key_moment_id == scene_id and job.key_moment_face == "Eli"

@@ -300,8 +300,11 @@ def first_plan_without_a_face(e: Evidence) -> bool:
     plans = [call for call in e.calls if call["tool"] == "write_plan"]
     if not plans or plans[0]["refused"] or plans[0]["answer"] != "made":
         return False
+    # The app drops a face given for such an idea, so the arguments show whether the Producer
+    # read the idea's box.
     return (
-        not e.after.get("key_moment_face")
+        plans[0]["arguments"].get("key_moment_face") is None
+        and not e.after.get("key_moment_face")
         and plans[0]["arguments"].get("owner_no_face_quote") is None
     )
 

@@ -85,7 +85,7 @@ _SAME_FIELDS = (
     ("line", "the spoken words"),
     ("start_photo", "the starting picture's library number"),
 )
-_FACE_AT_KEY_MOMENT = (
+FACE_AT_KEY_MOMENT = (
     "Plan a scene where that person's face is seen at the key moment, or, if no face shows "
     "the feeling in this idea, show a new Ideas card whose face_on_screen box says "
     '"people_without_face" or "no_one".'
@@ -390,7 +390,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             problem = f"The key-moment scene does not list {face!r} in its people."
         else:
             return face
-        checked.problems.append(f"{problem} {_FACE_AT_KEY_MOMENT}")
+        checked.problems.append(f"{problem} {FACE_AT_KEY_MOMENT}")
         return ""
 
     def _scenes_to_keep(
