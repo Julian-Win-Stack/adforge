@@ -108,8 +108,8 @@ class Session(models.Model):
     on_hold_since = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="When the shop owner last pressed Pause, while the work is on hold (spec "
-        "#1183): set by every Pause, cleared only by the producer's resume call. The owner "
+        help_text="When the shop owner pressed the Pause that put the work on hold (spec "
+        "#1183): set by a Pause when not on hold, cleared only by the producer's resume call. The owner "
         "writing ends the pause but not the hold. Blank when not on hold.",
     )
     cut_stamp = models.PositiveIntegerField(

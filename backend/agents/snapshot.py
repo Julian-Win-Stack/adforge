@@ -21,6 +21,7 @@ from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
 from . import dropped_ads, gift_season, one_agent_note
+from .loop import on_hold
 from .page_for_producer import page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
@@ -68,9 +69,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         notes.append(f"Ad {job.number}\n{note}" if multi else note)
     sections = (
         AD_AS_IT_STANDS,
-        ON_HOLD_STATE
-        if Session.objects.filter(pk=session.pk, on_hold_since__isnull=False).exists()
-        else "",
+        ON_HOLD_STATE if on_hold(session) else "",
         *shared,
         *(notes or [f"Today: {date}."]),
         dropped_ads.dropped_line(session),

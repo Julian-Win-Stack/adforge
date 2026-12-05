@@ -10,10 +10,14 @@ from pydantic import Field
 from chat.models import Message, Session
 from jobs.models import SceneStep
 
-from .loop import PAUSE_NOTE_ENDS, PAUSE_NOTE_OPENS, PAUSE_NOTE_TOLD, Refused, Tool
+from . import producer_history
+from .loop import PAUSE_NOTE_ENDS, PAUSE_NOTE_OPENS, PAUSE_NOTE_TOLD, RESUMED, Refused, Tool
 from .models import SystemNote, ToolCall
 from .owner_quotes import QuoteNotFound, check_quotes
 from .producer_scenes import STEP_NAMES
+
+# How a note of a Pause pressed before the hold existed opens.
+OLD_PAUSE_NOTE_OPENS = "The shop owner pressed pause."
 
 NOT_ON_HOLD = "the work is not on hold, so there is nothing to resume."
 NOT_THEIR_WORDS = (
@@ -42,24 +46,31 @@ class Resume(Tool):
             since = session.on_hold_since
             if since is None:
                 raise Refused(NOT_ON_HOLD)
+            # Only words sent after the newest Pause carry the work on.
+            newest = (
+                session.system_notes.filter(kind=SystemNote.Kind.PAUSED, created_at__gte=since)
+                .order_by("-created_at")
+                .values_list("created_at", flat=True)
+                .first()
+            ) or since
             try:
                 check_quotes(
-                    session.messages.filter(role=Message.Role.USER, created_at__gt=since),
+                    session.messages.filter(role=Message.Role.USER, created_at__gt=newest),
                     [self.owner_words.strip()],
                 )
             except QuoteNotFound as error:
                 raise Refused(NOT_THEIR_WORDS) from error
             session.on_hold_since = None
             session.save(update_fields=["on_hold_since"])
-        return " ".join(
-            ["The work carries on.", *_stopped(session, since), *_finished(session, since)]
-        )
+        return " ".join([RESUMED, *_stopped(session, since), *_finished(session, since)])
 
 
 def _stopped(session: Session, since: datetime) -> list[str]:
     """What the Pause cancelled or cut, as its notes say, to call again if still wanted."""
     stopped = [
-        note.text.removeprefix(PAUSE_NOTE_OPENS)
+        producer_history.system_note(note)
+        .removeprefix(PAUSE_NOTE_OPENS)
+        .removeprefix(OLD_PAUSE_NOTE_OPENS)
         .replace(PAUSE_NOTE_ENDS, "")
         .replace(PAUSE_NOTE_TOLD, "")
         .strip()

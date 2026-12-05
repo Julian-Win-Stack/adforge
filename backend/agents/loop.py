@@ -192,6 +192,10 @@ class Tool(BaseModel):
     # other tool of an agent that can be paused answers paused, so a new tool spends nothing
     # while paused unless it says it is free.
     runs_while_paused: ClassVar[bool] = False
+    # Whether it may run while the work is on hold after a Pause (spec #1183) though not while
+    # paused: a free change to the plan, so the producer can apply what the owner asked for
+    # and ask whether to carry on. Only resume ends the hold for the tools that make things.
+    runs_on_hold: ClassVar[bool] = False
     # Whether an exhausted safety-filter block makes the whole ad impossible (#628).
     # Optional work still hands its failure back for the agent to decide what to do.
     stops_ad_when_filter_blocks: ClassVar[bool] = False
@@ -1533,12 +1537,11 @@ def _held_by_the_pause(
     `exempt` from the hold is held by the pause alone: one code made for what the owner sent
     (as reading a link they pasted), which is their own action and not the producer starting
     work, or one that had started before a worker stopped."""
-    return (
-        agent.pausable
-        and tool is not None
-        and not tool.runs_while_paused
-        and (paused(call.session) or (not exempt and on_hold(call.session)))
-    )
+    if not agent.pausable or tool is None or tool.runs_while_paused:
+        return False
+    if paused(call.session):
+        return True
+    return not exempt and not tool.runs_on_hold and on_hold(call.session)
 
 
 # The producer's note of a Pause opens at the Pause's own place in time, says the chat told
@@ -1556,6 +1559,9 @@ ON_HOLD_REFUSAL = (
     "If they want to talk, wait or decide something first, answer them and start nothing. "
     "Nothing was done."
 )
+
+# How the answer of a resume call that ended the hold begins (agents/resume_tool.py).
+RESUMED = "The work carries on."
 
 # The line given after the first owner message the producer reads while the work is on hold,
 # as the last thing it reads that turn (`_note_the_hold`). A shorter line, without its last

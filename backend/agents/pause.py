@@ -60,7 +60,9 @@ def pause(session: Session) -> None:
         if locked.paused_at is not None:
             return
         locked.paused_at = timezone.now()
-        locked.on_hold_since = locked.paused_at
+        # The hold lasts from its first Pause, so resume can name all that Pauses stopped.
+        if locked.on_hold_since is None:
+            locked.on_hold_since = locked.paused_at
         locked.save(update_fields=["paused_at", "on_hold_since"])
         cut.raise_stamp(locked)
         running = SceneStep.objects.filter(

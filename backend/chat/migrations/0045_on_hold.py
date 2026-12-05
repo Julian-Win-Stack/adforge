@@ -22,7 +22,7 @@ class Migration(migrations.Migration):
             name="on_hold_since",
             field=models.DateTimeField(
                 blank=True,
-                help_text="When the shop owner last pressed Pause, while the work is on hold (spec #1183): set by every Pause, cleared only by the producer's resume call. The owner writing ends the pause but not the hold. Blank when not on hold.",
+                help_text="When the shop owner pressed the Pause that put the work on hold (spec #1183): set by a Pause when not on hold, cleared only by the producer's resume call. The owner writing ends the pause but not the hold. Blank when not on hold.",
                 null=True,
             ),
         ),

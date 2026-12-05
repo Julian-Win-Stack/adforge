@@ -142,7 +142,7 @@ def run_producer(session_id: str) -> None:
             producer_running=False, **LET_GO
         )
         # A result that arrived while this copy held the session could not wake it.
-        if stopped and _review_result_arrived(session, started_at):
+        if stopped and _review_result_arrived(session, started_at) and not loop.on_hold(session):
             wake_producer(session_id)
 
 
@@ -1249,9 +1249,7 @@ def carry_on_after_the_worker_starts() -> None:
             # read, or one its unfinished calls were made for (spec #1183).
             if (
                 session.on_hold_since is not None
-                and not session.messages.filter(
-                    role=Message.Role.USER, seq__gt=session.producer_read_up_to
-                ).exists()
+                and not _owner_unanswered_on_hold(session)
                 and not session.tool_calls.filter(
                     agent=PRODUCER.name, finished_at__isnull=True
                 ).exists()
@@ -1265,6 +1263,22 @@ def carry_on_after_the_worker_starts() -> None:
             Session.objects.filter(pk=session.pk).update(producer_seen_at=None, **LET_GO)
             wake_producer(str(session.pk))
     product_card.resume_interrupted()
+
+
+def _owner_unanswered_on_hold(session: Session) -> bool:
+    """Whether the owner's newest message since the hold began has no reply of the
+    producer's after it: the read mark can't say, as a turn moves it before its model call."""
+    assert session.on_hold_since is not None
+    newest = (
+        session.messages.filter(role=Message.Role.USER, created_at__gt=session.on_hold_since)
+        .order_by("-seq")
+        .first()
+    )
+    return newest is not None and not (
+        session.messages.filter(role=Message.Role.AGENT, seq__gt=newest.seq)
+        .exclude(text="")
+        .exists()
+    )
 
 
 @worker_ready.connect

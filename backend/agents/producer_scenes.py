@@ -263,6 +263,7 @@ class OneAgentEditScene(_FreeSceneChanges):
     """Give the changed scene in scene_plan. An omitted purpose keeps the saved purpose."""
 
     name = "edit_scene"
+    runs_on_hold = True
     scene: int = Field(description="The number of the scene.")
     scene_plan: FreeScenePlan | None = Field(
         default=None, description="Give the whole changed scene. Leave its purpose null to keep it."
@@ -348,6 +349,7 @@ class OneAgentAddScene(_FreeSceneChanges):
     """Add a scene at the given number. Give the new scene and its purpose in scene_plan."""
 
     name = "add_scene"
+    runs_on_hold = True
     at: int = Field(description="The new scene's number: 1 to one past the last scene.")
     scene_plan: NewFreeScenePlan = Field(description="The whole new scene, with its purpose.")
 
@@ -391,6 +393,7 @@ class RemoveScene(_OwnerChange):
     already made for it outside the ad."""
 
     name = "remove_scene"
+    runs_on_hold = True
 
     scene: int = Field(description="The number of the scene.")
 
@@ -405,6 +408,7 @@ class ReorderScenes(_OwnerChange):
     """Play the scenes in a new order. Nothing made for them goes stale."""
 
     name = "reorder_scenes"
+    runs_on_hold = True
 
     order: list[int] = Field(
         description="Every scene's number as it is now, once each, in the order they are to "

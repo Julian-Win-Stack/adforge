@@ -90,6 +90,7 @@ _OLD_SYSTEM_NOTES: dict[str, dict[str, str]] = {
         # Before the hold (spec #1183) the note promised the owner's next message ended the
         # pause; what is on hold now is said by the newer notes and refusals.
         " Tools that start new work answer paused until they write.": "",
+        " After their message, call again the tools still needed.": "",
     },
     SystemNote.Kind.NOTE_PHOTO: {
         "hand each scene its note with pass_note.": (

@@ -11,7 +11,15 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents import producer_history, tasks
-from agents.loop import ON_HOLD_LINE, PAUSE_NOTE_OPENS, SYSTEM_NOTE
+from agents.loop import (
+    ON_HOLD_LINE,
+    ON_HOLD_REFUSAL,
+    PAUSE_NOTE_ENDS,
+    PAUSE_NOTE_OPENS,
+    PAUSED,
+    RESUMED,
+    SYSTEM_NOTE,
+)
 from agents.models import SystemNote
 from agents.resume_tool import NOT_ON_HOLD, NOT_THEIR_WORDS
 from agents.snapshot import ON_HOLD_STATE
@@ -21,7 +29,14 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs.models import SceneStep
 
-from .conftest import HeldSteps, chat, given_to_the_producer, producer_turns, results_of
+from .conftest import (
+    READABLE,
+    HeldSteps,
+    chat,
+    given_to_the_producer,
+    producer_turns,
+    results_of,
+)
 from .test_pause import (
     notes_given,
     pause,
@@ -83,11 +98,10 @@ def test_a_making_tool_is_refused_on_hold_and_runs_once_resume_quotes_the_owner(
     say("Please carry on with scene 2.")
 
     *_, refused, started = results_of("draw_scene_picture")
-    assert "on hold since the shop owner's Pause" in refused
-    assert "call resume first with their exact words" in refused
+    assert refused == f"Refused: {ON_HOLD_REFUSAL}"
     assert started.startswith("Started scene 2's starting picture")
     [carried_on] = results_of("resume")
-    assert carried_on.startswith("The work carries on.")
+    assert carried_on.startswith(RESUMED)
     # It lists what the Pause cancelled, to call again if still wanted.
     assert "scene 2's starting picture" in carried_on
     assert "scene 3's starting picture" in carried_on
@@ -257,8 +271,8 @@ def test_the_pause_note_says_the_work_is_on_hold_and_old_notes_lose_the_paused_p
     say("Wait")
 
     [note] = [note for note in notes_given(producer_turns()) if PAUSE_NOTE_OPENS in note]
-    assert "The work is on hold." in note
-    assert "answer paused" not in note
+    assert note.endswith(PAUSE_NOTE_ENDS)
+    assert PAUSED not in note
 
     old = SystemNote(
         kind=SystemNote.Kind.PAUSED,
@@ -274,3 +288,109 @@ def _passes() -> Any:
     from .test_scene_pictures import PICTURE_PASSES
 
     return PICTURE_PASSES
+
+
+def test_a_change_alone_is_applied_on_hold_and_the_hold_stays_until_the_owner_says_go(
+    api: APIClient,
+    fake_model: FakeModel,
+    three_scenes_started: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    pause(api, session_id)
+    fake_model.respond(
+        "produce",
+        # A free change to the plan runs on hold; making does not.
+        turn(calls=[("remove_scene", {"scene": 3, "owner_asked": True, "why": "Owner asked."})]),
+        turn(calls=[scene_call(1, "Scene 1 opens the ad.")]),
+        turn(says="Scene 3 is gone. Shall I carry on with the rest?"),
+    )
+    say("Drop scene 3")
+
+    [removed] = results_of("remove_scene")
+    assert not removed.startswith("Refused")
+    assert results_of("draw_scene_picture")[-1] == f"Refused: {ON_HOLD_REFUSAL}"
+    assert on_hold(session_id)
+
+    fake_model.respond(
+        "produce",
+        turn(calls=[resume("yes, carry on"), scene_call(1, "Scene 1 opens the ad.")]),
+        turn(says="Making scene 1's picture."),
+    )
+    say("yes, carry on")
+    assert results_of("draw_scene_picture")[-1].startswith("Started scene 1's starting picture")
+
+
+def test_a_second_pause_keeps_the_hold_from_the_first_and_wants_words_after_the_newest(
+    api: APIClient,
+    fake_model: FakeModel,
+    three_scenes_started: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    pause(api, session_id)
+    first = Session.objects.get(pk=session_id).on_hold_since
+    fake_model.respond("produce", turn(says="Sure, let's talk."))
+    say("Go on later, let's talk first")
+    pause(api, session_id)
+    assert Session.objects.get(pk=session_id).on_hold_since == first
+
+    fake_model.respond(
+        "produce",
+        # Words from before the second Pause don't carry the work on; newer ones do.
+        turn(calls=[resume("Go on later")]),
+        turn(calls=[resume("ok now")]),
+        turn(says="Carrying on."),
+    )
+    say("ok now")
+
+    refused, carried_on = results_of("resume")
+    assert refused == f"Refused: {NOT_THEIR_WORDS} Nothing was done."
+    # It names what the first Pause cancelled too.
+    assert "scene 2's starting picture" in carried_on
+    assert "scene 3's starting picture" in carried_on
+
+
+def test_a_restart_answers_an_owner_message_read_on_hold_but_never_answered(
+    api: APIClient,
+    fake_model: FakeModel,
+    three_scenes_started: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    pause(api, session_id)
+    fake_model.respond("produce", turn(says="Let's talk."))
+    say("Discuss with me first")
+    # The owner writes again; the producer gathers it and the worker stops before it answers.
+    fake_model.respond("produce", turn(says="Scene 2 shows the mug in use."))
+    message = Session.objects.get(pk=session_id).messages.create(
+        role="user", text="What does scene 2 show?", seq=999
+    )
+    Session.objects.filter(pk=session_id).update(
+        producer_read_up_to=message.seq, producer_running=True
+    )
+    turns = producer_turns()
+
+    tasks.carry_on_after_the_worker_starts()
+
+    assert producer_turns() == turns + 1
+
+
+def test_a_link_the_owner_sends_on_hold_is_still_read(
+    api: APIClient,
+    fake_model: FakeModel,
+    product_page_url: str,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    pause(api, session_id)
+    fake_model.answer_unscripted("check_page", lambda _: READABLE)
+    fake_model.respond("write_first_reply", {"text": "This is a mug. Ideas are on the way."})
+    fake_model.respond("produce", turn(says="Here is what I found."))
+    say(f"Make an ad for {product_page_url}")
+
+    # Code reads the link the owner sent: their own action, not the producer starting work.
+    [read] = results_of("read_page")
+    assert not read.startswith("Refused")
+    assert on_hold(session_id)

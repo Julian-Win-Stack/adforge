@@ -83,7 +83,7 @@ The shop owner's button that stops the Producer at once and starts nothing until
 _Avoid_: Stop, hold, cancel
 
 **On hold**:
-The state of a session's work from a **Pause** until the Producer's `resume` call succeeds. `resume` must quote the owner's own words from a message sent after the Pause; code checks them. While on hold every Producer tool that starts work is refused, a step that finishes is saved without a chat message or picture and wakes nobody, no **Nudge** is given, and a worker restart starts no turn. The first owner message the Producer reads on hold is followed by a line saying that message decides, as the last thing it reads.
+The state of a session's work from a **Pause** until the Producer's `resume` call succeeds. `resume` must quote the owner's own words from a message sent after the Pause; code checks them. While on hold every Producer tool that starts work is refused, a step that finishes is saved without a chat message or picture and wakes nobody, no **Nudge** is given, and a worker restart starts no turn. Each turn that reads a new owner message on hold ends with a line saying that message decides. Free changes to the plan (editing, adding, removing or reordering scenes, filing a scene change, dropping an ad) still run on hold, so the Producer can apply a change and ask whether to carry on.
 _Avoid_: Paused (that ends when the owner writes)
 
 **Cut turn**:
