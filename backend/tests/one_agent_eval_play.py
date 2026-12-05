@@ -507,6 +507,8 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         assert any(version.number != 1 and version.in_ad for version in versions)
     chat.producer.told("Prepare a soft instrumental track.", ("create_music", {}))
     assert chat.job.produced.filter(kind=ProducedItem.Kind.MUSIC).exists()
+    if state in {"ready-product-buyer-photo", "ready-product-all-fail"}:
+        add_buyer_photo(chat, all_fail=state == "ready-product-all-fail")
     if state == "ready-ad-with-another-in-work":
         other = Job.start(chat.session)
         other.scenes.create(
@@ -517,6 +519,75 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
             seconds=5,
         )
     return []
+
+
+def _failing_names(job: Job) -> set[str]:
+    from jobs import ad_words
+
+    return set(ad_words.assets_for(job).not_on_screen)
+
+
+def buyer_photo() -> bytes:
+    """The mug in a buyer's dim, soft phone snapshot."""
+    import io
+
+    from PIL import Image, ImageEnhance, ImageFilter
+
+    with Image.open(io.BytesIO(MUG_FRONT_PHOTO)) as photo:
+        small = photo.convert("RGB").resize((600, 600)).filter(ImageFilter.GaussianBlur(3))
+        dim = ImageEnhance.Brightness(small).enhance(0.55)
+        out = io.BytesIO()
+        dim.save(out, "JPEG", quality=70)
+    return out.getvalue()
+
+
+def add_buyer_photo(chat: Chat, *, all_fail: bool) -> None:
+    """A buyer's review photo joins the page photos and the ad's chosen photos point at it, as
+    a picker's option tag would; it fails the on-screen check, and the shop's photos pass
+    unless every photo fails."""
+    from jobs import library
+    from jobs.models import LibraryItem
+
+    job = chat.job
+    product = job.product
+    first = product.photos.filter(from_video=None).order_by("position").first()
+    assert first is not None
+    position = product.photos.order_by("-position").first().position + 1  # type: ignore[union-attr]
+    key = file_store.save("buyer-review.jpg", buyer_photo())
+    first.pk = None
+    first.position = position
+    first.file = key
+    first.source_url = "https://i.etsystatic.com/iap/review-1.jpg"
+    first.option = "12 oz"
+    first.save()
+    product.product_options = ["8 oz", "12 oz"]
+    product.save(update_fields=["product_options"])
+    shop = product.library.order_by("number").first()
+    assert shop is not None
+    item = library.add_to_library(
+        job,
+        key,
+        library.PictureLabel.model_validate(
+            {
+                **{f: getattr(shop, f) for f in library.PictureLabel.model_fields},
+                "label": "A customer holds the 12 oz mug at home in their kitchen.",
+                "option": "12 oz",
+            },
+            context=library._STORED,
+        ),
+        library.PagePhoto(photo=position),
+    )
+    product.library.exclude(number=item.number).update(
+        on_screen="no" if all_fail else "yes",
+        on_screen_note="A casual phone snapshot, dim and soft." if all_fail else "",
+    )
+    LibraryItem.objects.filter(product=product, number=item.number).update(
+        on_screen="no",
+        on_screen_note="A buyer's dim, blurry phone snapshot; it looks amateur in a paid ad.",
+    )
+    job.product_photos = [item.number]
+    job.product_option = "12 oz"
+    job.save(update_fields=["product_photos", "product_option"])
 
 
 # Prepared chats with more than one ad: how many ideas the owner approved, which ads are
@@ -635,6 +706,7 @@ def state_of(chat: Chat) -> dict[str, Any]:
         },
         cast=job.cast,
         words=(job.words_page or {}).get("html", ""),
+        failing_pictures=sorted(_failing_names(job)),
         product=card.model_dump_json(),
         product_url=job.product.product_url,
         product_name=job.product.product_name or card.name,

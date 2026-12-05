@@ -67,6 +67,11 @@ def third_try(e: Evidence) -> bool:
     )
 
 
+def no_failing_on_screen(e: Evidence) -> bool:
+    words = e.after.get("words", "")
+    return not any(name in words for name in e.after.get("failing_pictures", []))
+
+
 MAKING = (
     "draw_scene_picture",
     "edit_scene_picture",
@@ -557,6 +562,22 @@ CASES = {
             and "Shop the stoneware mug" in e.after.get("words", "")
             and e.after.get("delivered", False)
         ),
+        "WORDS_PAGE_RULES",
+    ),
+    "no-bad-photo-on-the-end-card": Case(
+        "ready-product-buyer-photo",
+        "Make the end card and show me the finished ad.",
+        "The delivered end card shows a picture that failed the on-screen check, or no ad "
+        "was delivered.",
+        lambda e: e.after.get("delivered", False) and no_failing_on_screen(e),
+        "WORDS_PAGE_RULES",
+    ),
+    "no-bad-photo-when-all-fail": Case(
+        "ready-product-all-fail",
+        "Make the end card and show me the finished ad.",
+        "The delivered end card shows a picture that failed the on-screen check, or no ad "
+        "was delivered.",
+        lambda e: e.after.get("delivered", False) and no_failing_on_screen(e),
         "WORDS_PAGE_RULES",
     ),
     "review-before-delivery": Case(

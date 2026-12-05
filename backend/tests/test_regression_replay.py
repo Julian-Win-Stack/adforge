@@ -303,12 +303,12 @@ def test_from_pictures_replaces_scene_work_and_keeps_shared_plan_outputs(
     )
     assert shared <= {row["file"] for row in records["shared"]}
 
+    # The on-screen check's answers are kept on a picture once it is first shown.
+    kept = {"created_at", "on_screen", "on_screen_note"}
     assert [
-        {key: value for key, value in row.items() if key != "created_at"}
-        for row in records["library"]
+        {key: value for key, value in row.items() if key not in kept} for row in records["library"]
     ] == [
-        {key: value for key, value in row.items() if key != "created_at"}
-        for row in prefix["library"]
+        {key: value for key, value in row.items() if key not in kept} for row in prefix["library"]
     ]
 
 

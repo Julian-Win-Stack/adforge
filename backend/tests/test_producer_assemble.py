@@ -876,3 +876,26 @@ def test_a_crop_that_still_shows_a_face_is_not_used(
     (said,) = [text for _, text in recorded(api, session_id) if "could go on the end card" in text]
     assert "product photo 2: its crop still shows a face" in said
     assert "product photo 1: its crop is too small" in said
+
+
+def test_a_crop_that_fails_the_on_screen_check_is_not_used(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    finished: None,
+    say: Callable[..., None],
+) -> None:
+    every_photo_shows_a_face(side_picker_asked=True)
+    # Every picture checked from now on fails: here only the new crop.
+    fake_model.answer_unscripted(
+        "check_on_screen",
+        lambda _: {"taken_by": "shop", "problems": [], "on_screen": "no", "reason": "Blurry."},
+    )
+
+    assemble(fake_model, say)
+
+    (ad,) = ads()
+    assert ad.end_card is not None and ad.end_card["file"] == ""
+    assert crop_of(2).on_screen == "no"
+    (said,) = [text for _, text in recorded(api, session_id) if "could go on the end card" in text]
+    assert "product photo 2: its crop failed the on-screen check" in said

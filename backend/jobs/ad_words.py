@@ -4,7 +4,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import partial
 from io import BytesIO
@@ -19,7 +19,7 @@ from PIL import Image
 from adforge import file_store
 from chat.models import Message
 
-from . import library, notices, page_text, product_options, step_lines, words_page
+from . import library, notices, on_screen_check, page_text, product_options, step_lines, words_page
 from .models import Job
 from .plan_checks import usable_shop_photos
 
@@ -51,6 +51,8 @@ class DrawingFailed(Exception):
 class Assets:
     pictures: dict[str, str]
     colours: list[str]
+    # The named library pictures that failed the on-screen check, with its reasons.
+    not_on_screen: dict[str, str] = field(default_factory=dict)
 
     def describe(self, *, product_colours: Sequence[str] | None = None) -> str:
         fonts = ", ".join(words_page.FONT_NAMES)
@@ -62,6 +64,8 @@ class Assets:
             or "none"
         )
         resources = f"Fonts: {fonts}. Named pictures: {pictures}."
+        for name, reason in self.not_on_screen.items():
+            resources += f" {name}: {on_screen_check.not_for_on_screen_use(reason)}"
         if product_colours is None:
             return f"{resources} Brand colours: {colours}."
         product = (
@@ -79,10 +83,13 @@ _COLOUR = re.compile(r"#[0-9A-Fa-f]{6}")
 def assets_for(job: Job) -> Assets:
     """The pictures in this ad's library and the branding kept from its shop."""
     pictures = {}
+    failing = {}
     for entry in library.library_of(job):
         name = _picture_name(f"picture-{entry.number}", entry.file)
         if name:
             pictures[name] = entry.file
+            if entry.on_screen == on_screen_check.FAILS:
+                failing[name] = entry.on_screen_note
     product = job.product
     logo = getattr(product, "shop_logo", None) or product.selling_facts.get("shop_logo")
     if isinstance(logo, str) and (name := _picture_name("shop-logo", logo)):
@@ -93,6 +100,7 @@ def assets_for(job: Job) -> Assets:
         [colour for colour in colours if isinstance(colour, str) and _COLOUR.fullmatch(colour)]
         if isinstance(colours, list)
         else [],
+        failing,
     )
 
 

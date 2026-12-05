@@ -46,7 +46,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, beat_tracking, notices, product_card
+from jobs import assembly, beat_tracking, notices, on_screen_check, product_card
 from jobs.library import SentList
 from jobs.models import Job
 from jobs.pace import h3_clip_seconds
@@ -180,6 +180,13 @@ SHAMPOO_PICKED = shampoo_picked()
 
 # What the Face-note call answers for a photo with no stranger's face in it.
 NO_FACE: dict[str, Any] = {"has_face": False}
+# A shop's own clean photo, as the on-screen check answers for it (jobs.on_screen_check).
+ON_SCREEN: dict[str, Any] = {
+    "taken_by": "shop",
+    "problems": [],
+    "on_screen": "yes",
+    "reason": "A clean, well-lit shop photo.",
+}
 
 
 def labelled_by_the_call(count: int) -> str:
@@ -476,6 +483,22 @@ def plan_with(*lines: str) -> dict[str, Any]:
 NO_CHOICES: dict[str, Any] = {}
 
 
+@pytest.fixture
+def background_on_screen_checks() -> None:
+    """Keep the background on-screen checks a picture joining the library queues."""
+
+
+@pytest.fixture(autouse=True)
+def _no_background_on_screen_checks(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Most tests leave out the on-screen checks queued as pictures join the library, so their
+    paid calls and replies are what they script. A picture is still checked when it is first
+    shown (jobs.on_screen_check); tests of the check ask for `background_on_screen_checks`."""
+    if "background_on_screen_checks" not in request.fixturenames:
+        monkeypatch.setattr(on_screen_check, "check_soon", lambda job: None)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     # Parallel test workers would each compile librosa's beat tracking at once and can write
     # a broken cache; compile it once first, in the process that starts them.
@@ -624,6 +647,7 @@ def fake_model(
     fake.answer_unscripted("pick_photos", lambda _: SHAMPOO_PICKED)
     fake.answer_unscripted("note_face", lambda _: NO_FACE)
     fake.answer_unscripted("label_photo", lambda _: LABELLED)
+    fake.answer_unscripted("check_on_screen", lambda _: ON_SCREEN)
     fake.answer_unscripted("check_starting_picture", lambda _: PICTURE_OK)
     fake.answer_unscripted(
         "describe_product_logo",
@@ -991,8 +1015,10 @@ def paid_for(*, including_card: bool = True) -> list[str]:
     """The purpose of every model call the tools made, oldest first: the agents' own turns,
     the producer's, aside. A clip judge's asks are made all at once, so the
     ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first.
-    Exclude the Product card when asserting the order of the other steps of a page read."""
-    calls = ModelCall.objects.exclude(purpose="produce")
+    Exclude the Product card when asserting the order of the other steps of a page read.
+    The on-screen checks run in the background whenever a picture joins the library, so they
+    are left out too."""
+    calls = ModelCall.objects.exclude(purpose__in=("produce", "check_on_screen"))
     if not including_card:
         calls = calls.exclude(purpose=product_card.PURPOSE)
     paid = list(calls.order_by("created_at", "id").values_list("purpose", flat=True))

@@ -14,7 +14,16 @@ from adforge import file_store
 from chat.models import Message
 from gateway.models import ModelCall
 
-from . import ad_words, assembly, library, notices, product_options, words_card, words_page
+from . import (
+    ad_words,
+    assembly,
+    library,
+    notices,
+    on_screen_check,
+    product_options,
+    words_card,
+    words_page,
+)
 from .ad_photos import photos_for_ad
 from .card_parts import rgb_of
 from .models import Job
@@ -88,6 +97,9 @@ def _screen_asset(job: Job, name: str, key: str) -> _Picture | None:
 
 def _photo(job: Job, assets: ad_words.Assets) -> _Picture | None:
     names = {file: name for name, file in assets.pictures.items() if name.startswith("picture-")}
+    # Never offer a picture that fails the on-screen check: it would be seen as itself.
+    for failing in on_screen_check.failing_files(job, names):
+        del names[failing]
     photos = product_options.usable_photos(
         job, photos_for_ad(job).filter(from_video=None, file__in=names)
     )
@@ -204,7 +216,10 @@ def working_card(job: Job) -> str:
     """An example to edit or discard. Calling this never draws or saves a card."""
     assets = ad_words.assets_for(job)
     chosen = _photo(job, assets)
-    photo_html = ""
+    photo_html = (
+        "<!-- No library photo can be shown on this card as it is. Make a clean product "
+        "picture with make_picture and show it here. -->"
+    )
     colour = main = (70, 70, 70)
     if chosen is not None:
         w, h = chosen.size
