@@ -455,11 +455,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             ):
                 checked.problems.append(f"Scene {number}: Give the earlier scene a purpose.")
                 continue
-            existing = (
-                plan_edits.scene_plan(previous)
-                if previous.on_screen
-                else _old_scene_plan(previous, library)
-            )
+            existing = _readable_plan(previous, library)
             if existing is None:
                 self._cannot_keep(
                     checked,
@@ -749,27 +745,49 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
         earlier = _earlier_choices(job)
-        scenes = [
-            scene.kept_from(earlier[scene.same_as]) if scene.same_as in earlier else scene
-            for scene in self.scenes
-        ]
-
-        def permissions(number: int, scene: OneAgentReplannedScene) -> int:
-            same_as = scene.same_as
-            kept = earlier.get(same_as) if same_as is not None else None
-            if same_as is not None and kept is not None:
-                if scene.owner_shot_quote == kept["owner_shot_quote"]:
-                    return kept_permissions[same_as]
-            return product_shot_request.checked(
-                call, scene.owner_shot_quote, job=job, scene=number, photo=scene.start_photo
-            )
-
-        for number, scene in enumerate(scenes, 1):
-            if scene.seconds is None:
-                raise Refused(f"Scene {number} has no earlier scene to keep: give its seconds.")
         kept_permissions = {
             scene.number: scene.owner_shot_permissions for scene in job.scenes.all()
         }
+        scenes: list[tuple[OneAgentReplannedScene, int]] = []
+        for number, scene in enumerate(self.scenes, 1):
+            saved = earlier.get(scene.same_as) if scene.same_as is not None else None
+            if scene.same_as is not None and saved is not None:
+                filled = scene.kept_from(saved)
+                if all(getattr(filled, name) == value for name, value in saved.items()):
+                    # An unchanged kept scene keeps the permission its owner quote gave.
+                    scenes.append((filled, kept_permissions[scene.same_as]))
+                    continue
+                # A changed scene becomes new, so its own quote is checked for this shot.
+                scene = filled.model_copy(update={"owner_shot_quote": scene.owner_shot_quote})
+            elif scene.same_as is not None:
+                # Nothing readable to keep, so the scene needs what a new scene needs.
+                missing = [
+                    words
+                    for missed, words in (
+                        (scene.seconds is None, "give its seconds"),
+                        (
+                            not scene.text_only
+                            and scene.product_motion is None
+                            and not restoring_archived_plan(),
+                            "choose product_motion for this filmed scene: not shown, still "
+                            "or moved",
+                        ),
+                    )
+                    if missed
+                ]
+                if missing:
+                    raise Refused(
+                        f"Scene {number}: earlier scene {scene.same_as} can't be kept as it "
+                        f"was, so {' and '.join(missing)}."
+                    )
+            scenes.append(
+                (
+                    scene,
+                    product_shot_request.checked(
+                        call, scene.owner_shot_quote, job=job, scene=number, photo=scene.start_photo
+                    ),
+                )
+            )
         normalized = _SavedPlan.model_validate(
             self.model_dump(
                 exclude={
@@ -783,8 +801,8 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
             )
             | {
                 "scenes": [
-                    scene.for_storage(owner_shot_permissions=permissions(number, scene))
-                    for number, scene in enumerate(scenes, 1)
+                    scene.for_storage(owner_shot_permissions=permission)
+                    for scene, permission in scenes
                 ]
             }
         )
@@ -804,11 +822,7 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
     library = {item.number: item for item in library_of(job)}
     choices = {}
     for previous in job.scenes.all():
-        existing = (
-            plan_edits.scene_plan(previous)
-            if previous.on_screen
-            else _old_scene_plan(previous, library)
-        )
+        existing = _readable_plan(previous, library)
         if existing is None:
             # Too little is saved to keep it; the replan reports that as before.
             continue
@@ -828,6 +842,11 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "owner_shot_quote": previous.owner_shot_quote,
         }
     return choices
+
+
+def _readable_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:
+    """A saved scene's plan in the form's shape, or None when too little is saved."""
+    return plan_edits.scene_plan(scene) if scene.on_screen else _old_scene_plan(scene, library)
 
 
 def _old_scene_plan(scene: Scene, library: dict[int, LibraryEntry]) -> ScenePlan | None:

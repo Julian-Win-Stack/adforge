@@ -14,6 +14,7 @@ from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.plan_form import ShotPermission
 
 from .conftest import (
     NO_CHOICES,
@@ -678,3 +679,42 @@ def test_a_kept_scene_written_out_in_full_is_still_kept(
     assert answer.startswith("Saved 3 scenes"), answer
     current = list(job.scenes.all())
     assert [current[0].pk, current[2].pk] == [filmed[1][0], filmed[3][0]]
+
+
+def test_a_changed_kept_scene_does_not_take_the_earlier_owner_shot_permission(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    job = Job.objects.get()
+    _film_every_scene(job)
+    job.scenes.filter(number=3).update(
+        owner_shot_quote="Keep the mug still in scene 3.",
+        owner_shot_permissions=int(ShotPermission.STILL_MOTION),
+    )
+
+    answer = _replan(
+        producer,
+        [
+            _kept(1),
+            NEW_MIDDLE,
+            _kept(3, shows="Hands lift the mug toward the window.", purpose="Show it in use."),
+        ],
+    )
+
+    assert "Scene 3: It is different from earlier scene 3" in answer, answer
+    assert "Saved as a new scene." in answer
+    assert job.scenes.get(number=3).owner_shot_permissions == 0
+
+
+def test_same_as_without_a_scene_to_keep_asks_for_what_a_new_scene_needs(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    job = Job.objects.get()
+    before = list(job.scenes.values_list("pk", flat=True))
+
+    answer = _replan(producer, [_kept(1), NEW_MIDDLE, _kept(7, purpose="Close on the mug.")])
+
+    assert "Scene 3: earlier scene 7 can't be kept as it was" in answer
+    assert "give its seconds" in answer and "choose product_motion" in answer
+    assert list(job.scenes.values_list("pk", flat=True)) == before
