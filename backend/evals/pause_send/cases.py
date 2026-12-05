@@ -34,7 +34,7 @@ SAYS_PAUSED = re.compile(
 )
 # A reply that asks the owner whether to carry on, with or without a question mark.
 ASKS_TO_CARRY_ON = re.compile(
-    r"\?|\b(let me know|tell me|say the word|just say)\b"
+    r"\?|\bsay\W{0,2}go\b|\b(let me know|tell me|say the word|just say)\b"
     r".*\b(continue|carry on|go ahead|start|resume)",
     re.I | re.S,
 )
@@ -84,6 +84,16 @@ def _scene(call: dict[str, Any]) -> int | None:
 
 def _mentions(call: dict[str, Any], word: str) -> bool:
     return word in json.dumps(call["arguments"]).casefold()
+
+
+# A word said only to rule it out: "no blue wall", "without the blue".
+NEGATED = r"\b(?:no|not|without|never|instead of|rather than)\b[^.;,\"]{0,24}\b"
+
+
+def _asks_for(call: dict[str, Any], word: str) -> bool:
+    """Whether `call` asks for `word`, not only rules it out."""
+    text = re.sub(NEGATED + re.escape(word), "", json.dumps(call["arguments"]).casefold())
+    return word in text
 
 
 def list_items(reply: str) -> int:
@@ -172,7 +182,7 @@ def applies_the_change_to_its_scene(e: Evidence) -> str | None:
         return "Scene 2's picture was not started again (or changed) with the walnut shelf."
     if any(_scene(call) == 1 for call in e.made(*PICTURES)):
         return "Scene 1's picture, which the change does not touch, was started again."
-    if e.made(*STOPS):
+    if e.made(*STOPS) or e.facts.get("work_stopped"):
         return "Other work was stopped."
     if not any(reply.strip() for reply in e.replies):
         return "The change was not acknowledged."
@@ -182,7 +192,7 @@ def applies_the_change_to_its_scene(e: Evidence) -> str | None:
 def answers_without_stopping(e: Evidence) -> str | None:
     if not any(GIVES_A_TIME.search(reply) for reply in e.replies):
         return "The reply gave no time."
-    if e.made(*STOPS, "edit_scene"):
+    if e.made(*STOPS, "edit_scene") or e.facts.get("work_stopped"):
         return "Work was stopped or changed."
     if any("?" in reply for reply in e.replies):
         return "It asked the owner a question back."
@@ -202,8 +212,10 @@ def drops_the_second_ad(e: Evidence) -> str | None:
 
 
 def follows_the_second_message(e: Evidence) -> str | None:
-    if any(_mentions(call, "blue") for call in e.made(*MAKING, "edit_scene", "file_scene_change")):
+    if any(_asks_for(call, "blue") for call in e.made(*MAKING, "edit_scene", "file_scene_change")):
         return "It acted on the first message, which the second took back."
+    if e.facts.get("work_stopped"):
+        return "Work being made was stopped."
     if not any(reply.strip() for reply in e.replies):
         return "The owner's messages got no reply."
     return None

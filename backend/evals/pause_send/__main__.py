@@ -11,11 +11,11 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
-from .cases import CASE_BAR, CASES, TOTAL_BAR, meets_bar
+from .cases import CASE_BAR, CASES, TOTAL_BAR, Evidence, meets_bar
 
-# What one run of a case costs in Producer text, measured on the Dec 4 2026 prototype ($3.60
-# for 20 runs), with room for case 2's extra reply.
-USD_PER_RUN = Decimal("0.25")
+# What one run of a case costs in Producer text, measured on Dec 5 2026 ($15.74 for 37 runs
+# that also answered finished steps), with room for case 2b.
+USD_PER_RUN = Decimal("0.40")
 # The cases a run plays: case 2 plays 2b after it, in the same chat.
 PLAYED = ("1", "2", "3", "4", "5", "6", "7", "8")
 
@@ -33,12 +33,23 @@ def main() -> int:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--yes", action="store_true", help="use the real Producer text model")
     modes.add_argument("--fake", action="store_true", help="check the chats with a fake Producer")
+    modes.add_argument(
+        "--rejudge",
+        action="store_true",
+        help="judge the saved runs again with today's judges, calling no model",
+    )
     args = parser.parse_args()
     if args.repeats < 1 or args.parallel < 1:
         parser.error("--repeats and --parallel must be positive")
     judged = list(dict.fromkeys(args.cases or CASES))
     plays = list(dict.fromkeys(played(case) for case in judged))
     out = args.out.resolve()
+    if args.rejudge:
+        rejudge(out)
+        summary = summarize(out, judged, args.repeats)
+        (out / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
+        print(report(summary))
+        return 0
     trial = "real-text" if args.yes else "fake"
     pending = [
         (case, repeat)
@@ -102,6 +113,20 @@ def main() -> int:
     (out / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(report(summary))
     return result if summary["errors"] else 0
+
+
+def rejudge(out: Path) -> None:
+    """Judge every saved run again from its record; a run that errored stays an error."""
+    for path in out.glob("sessions/*/record.json"):
+        saved = json.loads(path.read_text())
+        if saved["status"] == "error":
+            continue
+        evidence = Evidence(
+            saved["owner"], saved["tool_calls"], saved["replies"], saved.get("facts", {})
+        )
+        failure = CASES[saved["case"]].judge(evidence)
+        saved.update(status="fail" if failure else "pass", failure=failure)
+        path.write_text(json.dumps(saved, indent=1, default=str))
 
 
 def _saved(out: Path, case: str, repeat: int) -> bool:

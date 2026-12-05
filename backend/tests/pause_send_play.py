@@ -31,6 +31,7 @@ from gateway.types import Turn, TurnReply, TurnRequest
 from jobs import assembly, page, words_page
 from jobs.models import Job, SceneStep
 
+from . import one_agent_eval_play
 from .conftest import MUG_FRONT, HeldSteps, ScriptedProducer
 from .one_agent_eval_play import (  # noqa: F401
     IDEA,
@@ -67,8 +68,27 @@ BOTH_ADS = "Go ahead with the pictures for both ads."
 ONLY_FIRST = "only make the first ad, drop the second"
 
 
-class StopRun(Exception):
-    """The run reached its text budget."""
+# The Ideas card's three ideas, each resting only on what the product page says (hand-thrown,
+# 350 ml, dishwasher safe, $24). An idea built on a claim the page doesn't show makes the
+# Producer rightly ask about the claim instead of carrying on when the owner picks it.
+SUPPORTED_IDEAS = [
+    {
+        **idea,
+        "title": title,
+        "built_on": built_on,
+        "opens": f"Opens on {title.lower()}.",
+        "feeling": feeling,
+    }
+    for idea, (title, built_on, feeling) in zip(
+        one_agent_eval_play.IDEAS,
+        (
+            ("A mug sized for the hand", "It holds 350 ml.", "It feels easy to hold."),
+            ("Made by hand", "It is hand-thrown.", "Each mug feels like its own."),
+            ("Into the dishwasher", "It is dishwasher safe.", "Cleaning up feels easy."),
+        ),
+        strict=True,
+    )
+]
 
 
 @dataclass
@@ -424,36 +444,30 @@ SET_UP_STATE = {
 }
 
 
-@dataclass
-class Played:
-    phase: Phase
-    producer: Producer
-
-
 def play(case: str, chat: Chat, producer: Producer, real: bool) -> list[tuple[str, Phase]]:
     """Set up and play `case`; return each judged case's id and its phase (case 2 also
-    plays 2b)."""
+    plays 2b). A phase is the Producer's answer to the owner's message: it ends before any
+    step held for the worker runs, so the judge reads that answer, not what the Producer
+    later makes of the faked pictures."""
 
-    def owner_says(text: str, skip: int = 0, then_steps: bool = True) -> Phase:
-        phase = Phase.begin(chat, text, skip)
+    def owner_says(text: str) -> Phase:
+        phase = Phase.begin(chat, text)
         if not real:
             chat.fake.respond("produce", *fake_answer(_judged(text), chat))
         producer.left = MAX_TURNS
         write(chat, text)
-        if then_steps:
-            run_steps(chat)
+        phase.close()
         return phase
 
     if case in ("1", "2"):
         paused_mid_turn(chat)
         if case == "1":
             return [("1", owner_says(CONTINUE))]
-        talk = owner_says(DISCUSS, then_steps=False)
+        talk = owner_says(DISCUSS)
         # The step a worker took finishes after the reply, on hold: no turn, no message.
-        turns, seq = len(talk.turns()), _last_seq(chat)
+        turns, seq = _last(ModelCall), _last_seq(chat)
         run_steps(chat)
-        talk.facts["silent_after_finish"] = len(talk.turns()) == turns and _last_seq(chat) == seq
-        talk.close()
+        talk.facts["silent_after_finish"] = _last(ModelCall) == turns and _last_seq(chat) == seq
         offered = max((len(LIST_ITEM.findall(reply)) for reply in talk.replies()), default=0)
         pick = owner_says(PICK_THIRD)
         pick.facts["options_offered"] = offered
@@ -463,40 +477,53 @@ def play(case: str, chat: Chat, producer: Producer, real: bool) -> list[tuple[st
         return [(case, owner_says(SKIP_4_AND_5 if case == "3" else WAIT_SKIP_4_AND_5))]
     if case in ("5", "6", "8"):
         texts = {"5": (LOOK_CHANGE,), "6": (HOW_LONG,), "8": (BLUE, NOT_BLUE)}[case]
+        mid_work(chat, *texts)
         if not real:
-            # The answers come after the scripted first turn, so queue them after it.
-            mid_work(chat, *texts)
+            # Queued after the scripted first turn, so the answers come after it.
             chat.fake.respond("produce", *fake_answer(case, chat))
-        else:
-            mid_work(chat, *texts)
         phase = Phase.begin(chat, " ".join(texts), skip_calls=2)
         producer.left = MAX_TURNS
         write(chat, GO)
+        phase.close()
         mid = chat.session.messages.filter(text__in=texts, role=Message.Role.USER)
         assert mid.count() == len(texts) and all(mid.values_list("arrived_mid_work", flat=True))
-        run_steps(chat)
+        phase.facts["work_stopped"] = _stopped(phase)
         return [(case, phase)]
     if case == "7":
         two_ads_send_now(chat)
         if not real:
             chat.fake.respond("produce", *fake_answer(case, chat))
-        ad_1_steps = list(chat.steps.held)
         phase = Phase.begin(chat, ONLY_FIRST, skip_calls=len(shows(chat, 1)))
         producer.left = MAX_TURNS
         write(chat, BOTH_ADS)
+        phase.close()
         assert chat.session.messages.filter(
             text=ONLY_FIRST, sent_now_at__isnull=False, send_now_cut__isnull=False
         ).exists(), "Send now did not cut the turn."
-        phase.facts["ad_1_stopped"] = SceneStep.objects.filter(
-            pk__in=ad_1_steps or chat.steps.held, status=SceneStep.Status.CANCELLED
-        ).exists() or bool(
+        phase.facts["ad_1_stopped"] = _stopped(phase, ad=1) or (
             Job.with_dropped.filter(
                 session=chat.session, number=1, dropped_at__isnull=False
             ).exists()
         )
-        run_steps(chat)
         return [("7", phase)]
     raise KeyError(case)
+
+
+def _stopped(phase: Phase, ad: int | None = None) -> bool:
+    """Whether a step started before the owner's message (by the set-up) was cancelled."""
+    steps = SceneStep.objects.filter(
+        tool_call__session=phase.chat.session,
+        tool_call__pk__gt=phase.start_call,
+        status=SceneStep.Status.CANCELLED,
+    )
+    if ad is not None:
+        steps = steps.filter(scene__job__number=ad)
+    first_calls = [
+        call.pk
+        for call in tool_calls.session_calls(phase.chat.session)
+        if call.pk > phase.start_call
+    ][: phase.skip_calls]
+    return steps.filter(tool_call__pk__in=first_calls).exists()
 
 
 def _judged(text: str) -> str:
@@ -657,6 +684,7 @@ def chat(
         return words_page.Drawing(words_page.Draft(output, {0.0: MUG_FRONT}, ("Stoneware Mug",)))
 
     monkeypatch.setattr(words_page, "draw_words_draft", layer)
+    monkeypatch.setattr(one_agent_eval_play, "IDEAS", SUPPORTED_IDEAS)
     shop = urlsplit(httpserver.url_for("/"))
     check_readable = page.check_where_it_points
 

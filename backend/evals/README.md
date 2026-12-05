@@ -201,13 +201,14 @@ or the join, and counts only when it ran.
 **Bar:** every case passes at least 4 of 5 runs, and at least 41 of the 45 runs pass. A run that
 errors or was not played is never counted as a pass.
 
-From `backend/` (without `--yes` or `--fake` it prints the estimate, $0.25 a chat, and stops):
+From `backend/` (without `--yes` or `--fake` it prints the estimate, $0.40 a chat, and stops):
 
 ```sh
 uv run python -m evals.pause_send --out /path/to/pause-send --yes --parallel 4
 uv run python -m evals.pause_send --out /tmp/pause-send-fake --fake --repeats 1
 ```
 
+`--rejudge` scores saved runs again with today's judges, calling no model.
 `--fake` plays each chat with a scripted Producer that does the right thing, which proves the
 set-ups reach an outcome the judge passes (`tests/test_pause_send_eval.py` does the same in CI).
 The run stops past 1.5 times the estimate, and skips runs already saved. It writes
