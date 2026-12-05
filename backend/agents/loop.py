@@ -13,7 +13,7 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache, partial
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -1356,8 +1356,9 @@ def _conversation(
     picture on it. A notice is left out too: it is code telling the shop owner about a
     fallback, which the tool's result already told the agent, and given as the agent's own
     words it would read as something it said. So is the page panel's message: code keeps
-    its pasted page as the page, and a system note tells the agent so."""
-    from . import producer_tips
+    its pasted page as the page, and a system note tells the agent so. A message sent now
+    that cut a turn comes with the app's line of that instead (`send_now.line`)."""
+    from . import producer_tips, send_now
 
     said = list(
         session.messages.select_related("answers_plan_card", "marked_video").prefetch_related(
@@ -1424,8 +1425,16 @@ def _conversation(
                     text=f"{SYSTEM_NOTE} The following owner message is for ad {each.step_ad}."
                 )
             )
-        if isinstance(each, Message) and each.role == Message.Role.USER and each.arrived_mid_work:
-            conversation.append(StepFinished(text=f"{SYSTEM_NOTE} {MID_WORK}"))
+        if isinstance(each, Message) and each.role == Message.Role.USER:
+            # A message sent now that cut a turn has its own line, which says it all.
+            if each.send_now_cut is not None:
+                conversation.append(
+                    StepFinished(
+                        text=f"{SYSTEM_NOTE} {send_now.line(cast(Any, each.send_now_cut))}"
+                    )
+                )
+            elif each.arrived_mid_work:
+                conversation.append(StepFinished(text=f"{SYSTEM_NOTE} {MID_WORK}"))
         conversation.append(
             _as_given(
                 each,
@@ -1602,10 +1611,11 @@ def _note_the_hold(locked: Session) -> None:
 
 
 def _not_run(session: Session, calls: Sequence[ToolCall]) -> None:
-    """Answer each call of a cut turn as not run, starting nothing, and add them to the
-    pause's note."""
+    """Answer each call of a cut turn as not run, starting nothing, and add them to what the
+    agent reads next of the cut: the pause's note, or the line of the message sent now."""
+    not_run = cut.not_run(session.pk)
     for call in calls:
-        _answer_unrun(call, cut.NOT_RUN)
+        _answer_unrun(call, not_run)
     cut.note_not_run(session, [(call.tool, call.arguments) for call in calls])
 
 

@@ -1,8 +1,14 @@
 import { useState, type FormEvent } from "react";
-import { ApiError, editWaitingMessage, removeWaitingMessage, type Message } from "./api";
+import {
+  ApiError,
+  editWaitingMessage,
+  removeWaitingMessage,
+  sendWaitingMessageNow,
+  type Message,
+} from "./api";
 
-/** How an owner's message row looks while it waits for the Producer: dimmed, with Edit and
- * Remove under it once pointed at, focused or tapped; once read, it brightens with a short
+/** How an owner's message row looks while it waits for the Producer: dimmed, with Send now,
+ * Edit and Remove under it once pointed at, focused or tapped; once read, it brightens with a short
  * fade. Returns the row's extra class names and its tap handler. */
 export function useWaitingLook(waiting: boolean): { className: string; onClick: () => void } {
   const [wasWaiting, setWasWaiting] = useState(waiting);
@@ -17,6 +23,8 @@ export function useWaitingLook(waiting: boolean): { className: string; onClick: 
   return { className, onClick: () => setTapped(waiting) };
 }
 
+const SEND_NOW = Symbol("send now");
+
 export function WaitingMessage({
   sessionId,
   seq,
@@ -24,6 +32,8 @@ export function WaitingMessage({
   editable,
   waiting,
   taken,
+  sendable = true,
+  sendingNow = false,
   onChange,
   onRefresh,
 }: {
@@ -33,6 +43,10 @@ export function WaitingMessage({
   editable: boolean;
   waiting: boolean;
   taken: boolean;
+  /** Whether Send now can be used on it: a pasted page is code's to read. */
+  sendable?: boolean;
+  /** Send now was used on it: it is being sent now, and can no longer be changed. */
+  sendingNow?: boolean;
   onChange: (message: Message | null) => void;
   onRefresh: () => void;
 }) {
@@ -40,11 +54,14 @@ export function WaitingMessage({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  async function change(edit: string | null) {
+  /** `edit` is the new words, null to remove it, or SEND_NOW. */
+  async function change(edit: string | null | typeof SEND_NOW) {
     setSaving(true);
     setError("");
     try {
-      if (edit === null) {
+      if (edit === SEND_NOW) {
+        onChange(await sendWaitingMessageNow(sessionId, seq));
+      } else if (edit === null) {
         await removeWaitingMessage(sessionId, seq);
         onChange(null);
       } else {
@@ -66,12 +83,27 @@ export function WaitingMessage({
 
   return (
     <>
-      {waiting && <span className="visually-hidden">Waiting for the agent</span>}
-      {waiting && (
+      {waiting && !sendingNow && <span className="visually-hidden">Waiting for the agent</span>}
+      {waiting && sendingNow && (
+        <div className="waiting-message waiting-message-sending" role="status">
+          Sending now…
+        </div>
+      )}
+      {waiting && !sendingNow && (
         <div className="waiting-message">
           {!taken &&
             (words === null ? (
               <>
+                {sendable && (
+                  <button
+                    disabled={saving}
+                    aria-label="Send waiting message now"
+                    title="The agent reads it at once. Work already being made keeps going."
+                    onClick={() => void change(SEND_NOW)}
+                  >
+                    Send now
+                  </button>
+                )}
                 {editable && (
                   <button
                     disabled={saving}

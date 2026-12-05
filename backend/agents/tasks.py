@@ -597,6 +597,12 @@ def wake_producer(session_id: str) -> None:
         transaction.on_commit(lambda: run_producer.delay(session_id))
 
 
+def waits_for_a_new_message(session: Session) -> bool:
+    """Whether the producer stopped on a safety block and only a new message from the shop
+    owner starts it again: Send now on a message already waiting can't."""
+    return _filter_stop_waits_for_owner(session)
+
+
 def _filter_stop_waits_for_owner(session: Session) -> bool:
     """A scene finishing after an exhausted safety block can't start more producer work.
     The owner's next message clears this wait without any separate session lock (#628)."""

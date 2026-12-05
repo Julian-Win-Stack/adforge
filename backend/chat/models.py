@@ -119,6 +119,19 @@ class Session(models.Model):
         "thrown away (agents/cut.py).",
     )
 
+    class CutBy(models.TextChoices):
+        PAUSE = "pause"
+        SEND_NOW = "send_now"
+
+    cut_by = models.CharField(
+        max_length=16,
+        choices=CutBy.choices,
+        default=CutBy.PAUSE,
+        db_default=CutBy.PAUSE,
+        help_text="What the shop owner used to raise the cut stamp last: Pause or Send now. "
+        "The calls of a cut turn are answered not run because of it.",
+    )
+
     class Meta:
         ordering = ["-created_at"]
 
@@ -369,6 +382,19 @@ class Message(models.Model):
         help_text="An owner message that arrived while a Producer turn was in flight, decided "
         "once as the Producer first gathers it: the Producer is told its last turn didn't "
         "see it.",
+    )
+    sent_now_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the shop owner used Send now on this waiting message (spec #1183): "
+        "from then on it can't be edited or removed. Blank when it waited its turn.",
+    )
+    send_now_cut = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="When Send now cut a Producer turn: what that turn didn't run (`not_run`) "
+        "and what was still being made (`making`), for the app's line given directly before "
+        "this message. Blank when no turn was cut (agents/send_now.py).",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 

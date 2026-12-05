@@ -100,6 +100,8 @@ export function ChatMessage({
           editable={!fixes && !message.passages?.length}
           waiting={waiting}
           taken={taken.includes(message.seq) || Boolean(message.answers_plan_card)}
+          sendable={!message.pasted_page}
+          sendingNow={Boolean(message.sending_now)}
           onChange={onEdited}
           onRefresh={onRefresh}
         />
