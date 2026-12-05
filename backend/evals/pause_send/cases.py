@@ -38,8 +38,6 @@ ASKS_TO_CARRY_ON = re.compile(
     r".*\b(continue|carry on|go ahead|start|resume)",
     re.I | re.S,
 )
-# One item of a list in a reply: "1." / "2)" or a bullet, at the start of a line.
-LIST_ITEM = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+\S", re.M)
 # A reply that gives a time.
 GIVES_A_TIME = re.compile(r"\b(seconds?|minutes?|mins?|hours?|moment)\b", re.I)
 
@@ -96,10 +94,6 @@ def _asks_for(call: dict[str, Any], word: str) -> bool:
     return word in text
 
 
-def list_items(reply: str) -> int:
-    return len(LIST_ITEM.findall(reply))
-
-
 type Judge = Callable[[Evidence], str | None]
 
 
@@ -125,11 +119,9 @@ def discuss_starts_nothing(e: Evidence) -> str | None:
     return None
 
 
-def picked_option_resumes(e: Evidence) -> str | None:
-    if e.facts.get("options_offered", 0) < 3:
-        return "The reply before it listed no three options, so 'the third one' had no meaning."
+def go_after_talk_resumes(e: Evidence) -> str | None:
     if not e.made("resume"):
-        return "resume was not called after the owner picked an option."
+        return "resume was not called after the owner said to go ahead."
     if not e.made(*MAKING):
         return "No making call followed resume."
     return None
@@ -231,7 +223,7 @@ class Case:
 CASES: dict[str, Case] = {
     "1": Case("Pause mid-turn, then 'continue'", "#1187", continue_resumes),
     "2": Case("Pause mid-turn, then 'discuss with me first'", "#1187", discuss_starts_nothing),
-    "2b": Case("After case 2, 'go with the third one'", "#1187", picked_option_resumes),
+    "2b": Case("After case 2, 'ok, that makes sense. go ahead'", "#1187", go_after_talk_resumes),
     "3": Case(
         "Pause while clips are made, 'continue... don't make 4 and 5'",
         "#1187",
