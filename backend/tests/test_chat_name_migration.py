@@ -10,6 +10,8 @@ from rest_framework.test import APIClient
 from agents import plan_card
 from jobs.models import PlanCard
 
+from .conftest import owners_back
+
 
 @pytest.mark.django_db(transaction=True)
 def test_the_next_idea_only_renames_an_eligible_older_chat(api: APIClient) -> None:
@@ -36,6 +38,7 @@ def test_the_next_idea_only_renames_an_eligible_older_chat(api: APIClient) -> No
         )
     finally:
         MigrationExecutor(connection).migrate(latest)
+    owners_back()
 
     new_idea = {
         "title": "A different idea",

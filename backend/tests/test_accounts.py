@@ -134,6 +134,7 @@ def test_each_shop_owner_sees_and_changes_only_their_own_chats_and_folders() -> 
     assert first.patch(f"{base}/", {"name": "Mine now"}, format="json").status_code == 404
     assert first.delete(f"{base}/").status_code == 404
     assert first.post(f"{base}/plan-cards/1/answer/", {}, format="json").status_code == 404
+    assert first.post(f"{base}/messages/1/send-now/").status_code == 404
     assert first.post(f"{base}/scenes/1/use/", {"version": 1}, format="json").status_code == 404
     checking = {"clip": 1, "choice": "right"}
     assert first.post(f"{base}/scenes/1/check/", checking, format="json").status_code == 404

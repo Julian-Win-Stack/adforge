@@ -29,6 +29,7 @@ from .conftest import (
     HeldSteps,
     a_producer_last_beat,
     given_to_the_producer,
+    owners_back,
     producer_turns,
 )
 from .test_pause import pause, scene_call
@@ -233,6 +234,7 @@ def test_a_chat_from_before_the_order_rule_opens_and_takes_a_turn_with_every_ans
     finally:
         latest = MigrationExecutor(connection)
         latest.migrate(latest.loader.graph.leaf_nodes())
+    owners_back()
     fake_model.respond("produce", turn(says="Here is the plan."))
 
     say("Go on.")

@@ -551,6 +551,12 @@ def shop_owner() -> User:
     return user
 
 
+def owners_back() -> None:
+    """Gives the shop owner back every chat without an owner. Migrating back before chats had
+    owners, as the migration tests do, drops every owner."""
+    Session.objects.filter(owner__isnull=True).update(owner=shop_owner())
+
+
 @pytest.fixture
 def api() -> APIClient:
     return signed_in_client()

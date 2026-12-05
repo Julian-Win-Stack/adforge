@@ -26,6 +26,7 @@ from .conftest import (
     a_producer_last_beat,
     chat,
     given_to_the_producer,
+    owners_back,
     producer_turns,
 )
 
@@ -153,6 +154,7 @@ def test_a_legacy_reply_marks_its_photo_message_read_and_leaves_a_repeat_waiting
     finally:
         latest = MigrationExecutor(connection)
         latest.migrate(latest.loader.graph.leaf_nodes())
+    owners_back()
 
     response = api.get(f"/api/sessions/{session_id}/messages/")
 

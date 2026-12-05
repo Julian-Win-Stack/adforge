@@ -982,7 +982,7 @@ def send_message_now(request: Request, session_id: str, seq: int) -> Response:
     chat start while another chat works."""
     with transaction.atomic():
         hold_one_at_a_time_lock()
-        locked = _session_for_view(session_id, lock=True)
+        locked = _session_for_view(request, session_id, lock=True)
         message = get_object_or_404(locked.messages, role=Message.Role.USER, seq=seq)
         if not send_now.is_waiting(message, locked):
             return Response(
