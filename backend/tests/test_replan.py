@@ -311,7 +311,7 @@ def test_a_replan_treats_changed_scenes_as_new_despite_the_same_as_request(
                         "same_as": 1,
                         "line": "I take this mug to the open window and watch the quiet street.",
                     },
-                    free_scene_from({**MIXED_SCENES[2], "same_as": 3, "start_photo": None})
+                    free_scene_from({**MIXED_SCENES[2], "same_as": 3, "start_photo": 1})
                     | PRODUCT_SHOT,
                 ],
                 target_seconds=16,
@@ -529,3 +529,152 @@ def test_changing_the_cast_gender_requires_a_remake_when_a_portrait_exists(
     answer = results_of("write_plan")[-1]
     assert 'Use remake_person to change the saved cast member "presenter".' in answer
     assert Job.objects.get().cast == _plan()["cast"]
+
+
+def _film_every_scene(job: Job) -> dict[int, tuple[int, int]]:
+    """Give each planned scene a kept clip, and return each scene's row and clip."""
+    filmed = {}
+    session = job.session
+    assert session is not None
+    for scene in job.scenes.all():
+        call = ToolCall.objects.create(
+            session=session,
+            job=job,
+            agent="producer",
+            tool="film",
+            call_id=f"scene-{scene.number}",
+            arguments={"scene": scene.number},
+            finished_at=timezone.now(),
+        )
+        step = scene.steps.create(
+            kind=SceneStep.Kind.CLIP,
+            status=SceneStep.Status.FINISHED,
+            tool_call=call,
+            **SceneStep.snapshot(scene),
+        )
+        made = scene.produced.create(
+            job=job,
+            step=step,
+            kind=ProducedItem.Kind.CLIP,
+            version=1,
+            file=f"scene-{scene.number}.mp4",
+            sent=filming_receipt(scene),
+        )
+        scene.status = Scene.Status.FINISHED
+        scene.save(update_fields=["status"])
+        filmed[scene.number] = (scene.pk, made.pk)
+    return filmed
+
+
+# What the Producer sends to keep a scene: same_as and nothing else filled in.
+LEFT_EMPTY: dict[str, Any] = {
+    "purpose": None,
+    "shows": "",
+    "people": [],
+    "speaker": None,
+    "line": None,
+    "seconds": None,
+    "start_photo": None,
+    "text_only": False,
+    "product_motion": None,
+    "product_setting": "",
+    "distance": None,
+    "plain_photo_reason": "",
+    "owner_shot_quote": "",
+    "owner_text_only_quote": None,
+}
+NEW_MIDDLE = {
+    **MIXED_SCENES[1],
+    "shows": "The glaze ripples in close-up as the light moves across it.",
+    "purpose": "Show the glaze up close.",
+}
+
+
+def _kept(number: int, **filled: Any) -> dict[str, Any]:
+    return LEFT_EMPTY | {"same_as": number} | filled
+
+
+def _replan(producer: ScriptedProducer, scenes: list[dict[str, Any]], **changes: Any) -> str:
+    producer.told(
+        "Swap the middle scene for a close-up of the glaze. Leave the others as they are.",
+        ("write_plan", _plan(scenes=scenes, target_seconds=21, **changes)),
+        "Here is the new plan.",
+    )
+    replans = ToolCall.objects.filter(tool="write_plan").order_by("pk")[1:]
+    assert len(replans) == 1
+    return results_of("write_plan")[-1]
+
+
+@pytest.mark.parametrize("seconds", [None, 6])
+def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, seconds: float | None
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    job = Job.objects.get()
+    filmed = _film_every_scene(job)
+    before = {scene.number: scene for scene in job.scenes.all()}
+
+    answer = _replan(producer, [_kept(1, seconds=seconds), NEW_MIDDLE, _kept(3)])
+
+    assert answer.startswith("Saved 3 scenes"), answer
+    assert "Scene 1 kept earlier scene 1 and its versions." in answer
+    assert "Scene 3 kept earlier scene 3 and its versions." in answer
+    assert "Scene 2 is new and needs making." in answer
+    current = {scene.number: scene for scene in job.scenes.all()}
+    for number in (1, 3):
+        assert current[number].pk == filmed[number][0]
+        assert list(current[number].produced.values_list("pk", flat=True)) == [filmed[number][1]]
+        for field in ("shows", "line", "seconds", "people", "speaker", "product_motion"):
+            assert getattr(current[number], field) == getattr(before[number], field), field
+        assert current[number].product_motion
+    assert current[2].pk not in {pk for pk, _ in filmed.values()}
+    assert current[2].shows == NEW_MIDDLE["shows"]
+
+
+def test_a_filled_box_that_differs_still_makes_the_kept_scene_new(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    job = Job.objects.get()
+    filmed = _film_every_scene(job)
+
+    answer = _replan(
+        producer,
+        [_kept(1, shows="The presenter pours tea into the mug."), NEW_MIDDLE, _kept(3)],
+    )
+
+    assert "It is different from earlier scene 1 in what happens in the shot." in answer
+    assert "Give the new scene a purpose." in answer
+    assert "Scene 3" not in answer
+    assert [scene.pk for scene in job.scenes.all()] == [pk for pk, _ in filmed.values()]
+
+
+def test_a_changed_product_choice_still_unkeeps_scenes_left_empty(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    job = Job.objects.get()
+    _film_every_scene(job)
+
+    answer = _replan(producer, [_kept(1), NEW_MIDDLE, _kept(3)], product_photos=[2, 1])
+
+    assert "Scene 1: It is different from earlier scene 1 in the ad's product choices." in answer
+    assert "Scene 3: It is different from earlier scene 3 in the ad's product choices." in answer
+
+
+def test_a_kept_scene_written_out_in_full_is_still_kept(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    job = Job.objects.get()
+    filmed = _film_every_scene(job)
+    written = free_plan_from(plan())["scenes"]
+
+    answer = _replan(
+        producer,
+        [written[0] | {"same_as": 1}, NEW_MIDDLE, written[2] | {"same_as": 3}],
+    )
+
+    assert answer.startswith("Saved 3 scenes"), answer
+    current = list(job.scenes.all())
+    assert [current[0].pk, current[2].pk] == [filmed[1][0], filmed[3][0]]

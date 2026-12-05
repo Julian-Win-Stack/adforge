@@ -71,9 +71,9 @@ TOOLS = {
         "cannot be made, tell the owner why and offer what can be done before paid work.\n\n"
         "When several ideas were approved on the card or in chat, give each ad a different "
         "opening shot. Reuse saved pictures or scenes when they serve the idea.\n\n"
-        "For a shorter or longer ad, give the new target and whole plan. Use same_as only "
-        "for unchanged scenes. Show the plan and wait for go. Once approved, make only "
-        "what is still needed, then join."
+        "For a shorter or longer ad, give the new target and whole plan. To keep an "
+        "unchanged scene, give same_as and leave its other boxes empty. Show the plan and "
+        "wait for go. Once approved, make only what is still needed, then join."
     ),
     "edit_scene": AFTER_EDIT,
     "add_scene": AFTER_EDIT,

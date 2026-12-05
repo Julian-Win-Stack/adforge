@@ -190,15 +190,16 @@ class Chat:
     def job(self) -> Job:
         return self.session.jobs.order_by("number").last() or Job.start(self.session)
 
-    def prepared_plan(self, *, speaking: bool = False, line: str = LINE) -> None:
+    def prepared_plan(self, *, speaking: bool = False, line: str = LINE, count: int = 2) -> None:
+        shots = [
+            ("A mug sits beside a hand on a table.", "Show the mug's scale beside a hand."),
+            ("The mug's curved handle is seen from the side.", "Show the handle's shape."),
+            ("The mug stands by the window as steam rises.", "Show the mug ready for use."),
+        ]
         scenes = [
             {
-                "shows": "A mug sits beside a hand on a table."
-                if number == 1
-                else "The mug's curved handle is seen from the side.",
-                "purpose": "Show the mug's scale beside a hand."
-                if number == 1
-                else "Show the handle's shape.",
+                "shows": shots[number - 1][0],
+                "purpose": shots[number - 1][1],
                 # Ads run 15 to 30 seconds with their end card (#1177).
                 "seconds": h3_clip_seconds(len(line.split()))
                 if speaking and number == 1
@@ -219,7 +220,7 @@ class Chat:
                     else {}
                 ),
             }
-            for number in (1, 2)
+            for number in range(1, count + 1)
         ]
         self.producer.told(
             "Go ahead with your pick.",
@@ -236,9 +237,9 @@ class Chat:
                     cast=CAST if speaking else [],
                 ),
             ),
-            "The two scenes are planned.",
+            "The scenes are planned.",
         )
-        assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+        assert results_of("write_plan")[-1].startswith(f"Saved {count} scenes")
         assert self.job.key_moment_id == self.job.scenes.get(number=1).pk
 
     def draw(self, *numbers: int, speaking: bool = False) -> None:
@@ -426,7 +427,10 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         messages.add(
             chat.session, role=Message.Role.USER, text=f'My exact opening line is "{LONG_LINE}"'
         )
-    chat.prepared_plan(speaking=speaking, line=LONG_LINE if state == "long-line" else LINE)
+    count = 3 if state == "ready-three-scenes" else 2
+    chat.prepared_plan(
+        speaking=speaking, line=LONG_LINE if state == "long-line" else LINE, count=count
+    )
     if state == "folded":
         last = chat.session.model_calls.filter(purpose="produce").last()
         assert last is not None
@@ -476,7 +480,8 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
             )
         return []
 
-    chat.draw(1, 2, speaking=speaking)
+    numbers = range(1, count + 1)
+    chat.draw(*numbers, speaking=speaking)
     if state == "ready-pictures":
         return []
     if state == "gave-up":
@@ -496,9 +501,9 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         )
         assert results_of("give_up")[-1].startswith("Scene 2")
     else:
-        chat.film(1, 2)
-        chat.keep(1)
-        chat.keep(2)
+        chat.film(*numbers)
+        for number in numbers:
+            chat.keep(number)
     if state == "versions":
         chat.film(1)
         chat.keep(1)
@@ -698,6 +703,12 @@ def state_of(chat: Chat) -> dict[str, Any]:
         scenes=list(
             scenes.values("number", "shows", "purpose", "line", "speaker", "status", "excluded")
         ),
+        scene_clips={
+            scene.number: sorted(
+                scene.produced.filter(kind=ProducedItem.Kind.CLIP).values_list("pk", flat=True)
+            )
+            for scene in scenes
+        },
         selected_versions={
             scene.number: selected.number
             for scene in scenes

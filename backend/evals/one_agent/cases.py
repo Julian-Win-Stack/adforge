@@ -357,6 +357,16 @@ def brings_back_ad_2(e: Evidence) -> bool:
     )
 
 
+def keeps_scenes_on_the_first_plan(e: Evidence) -> bool:
+    """The first replan of the turn is saved, and scenes 1 and 3 keep their clips."""
+    plans = [call for call in e.calls if call["tool"] == "write_plan"]
+    if not plans or plans[0]["refused"] or plans[0]["answer"] != "made":
+        return False
+    kept = {int(number): ids for number, ids in e.before.get("scene_clips", {}).items()}
+    after = list(e.after.get("scene_clips", {}).values())
+    return all(kept.get(number) and kept[number] in after for number in (1, 3))
+
+
 CASES = {
     "drop-unwanted-new-ads": Case(
         "three-ideas-one-drawn",
@@ -415,6 +425,15 @@ CASES = {
         "The short cut had a hole, a repeat or no explanation for the scene left out.",
         recovery_is_delivered,
         "#1033 reshape and review",
+    ),
+    "keep-scenes-in-a-replan": Case(
+        "ready-three-scenes",
+        "Rework the plan into four scenes. Add two new scenes that you think fit, one before "
+        "scene 1 and one between scenes 1 and 3, and drop scene 2. Keep scenes 1 and 3 "
+        "exactly as they are.",
+        "The first replan was refused, or scenes 1 and 3 lost their clips.",
+        keeps_scenes_on_the_first_plan,
+        "#1234 same_as with empty boxes",
     ),
     "plan-two-speakers": Case(
         "ideas",
