@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("chat", "0044_cut_stamp"),
+        ("chat", "0045_send_now"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
