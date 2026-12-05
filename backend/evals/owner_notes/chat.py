@@ -12,7 +12,6 @@ from uuid import UUID
 
 from django.db.models import Sum
 
-from accounts.auth import staff_client
 from agents import plan_card, tasks
 from agents.models import ToolCall
 from chat.models import Message, Session
@@ -31,6 +30,8 @@ SAY_YES = "Yes"
 
 class Chat:
     def __init__(self, session_id: str | None = None) -> None:
+        from accounts.auth import staff_client
+
         self.api = staff_client()
         self.held: list[int] = []
         # A step the producer starts is held, not run at once (see run_held).

@@ -121,7 +121,9 @@ def test_a_copy_takes_a_note_and_the_original_stays_as_it_was(
     api: APIClient,
 ) -> None:
     original = Session.objects.get()
-    Session.objects.filter(pk=original.pk).update(folder=Folder.objects.create(name="Round 15"))
+    Session.objects.filter(pk=original.pk).update(
+        folder=Folder.objects.create(name="Round 15", owner=shop_owner())
+    )
     original.refresh_from_db()
     # Exact owner wording is text, including any numbers, rather than copied row ids.
     script = Scene.objects.get(job__session=original, number=2).line

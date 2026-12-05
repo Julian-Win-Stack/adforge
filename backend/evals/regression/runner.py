@@ -20,8 +20,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from accounts.auth import staff_client
-
 from . import preflight
 from .budget import PaidCalls, SpendLedger, SpendLimitReached
 from .database import child_environment, dump_database, isolated_database
@@ -601,6 +599,8 @@ def run_scenario(
             use_call_observer(PaidCalls(ledger, scenario.key, execution)),
             held_dispatch() as dispatch,
         ):
+            from accounts.auth import staff_client
+
             api = staff_client()
             if resume is not None:
                 carry_on(resume.session_id)
