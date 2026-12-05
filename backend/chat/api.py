@@ -7,11 +7,10 @@ from dataclasses import asdict
 from typing import Any, NamedTuple, cast
 from urllib.parse import quote
 
-from django.contrib.auth.models import User
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import ProhibitNullCharactersValidator
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q, QuerySet, Subquery
+from django.db.models import Max, Q, Subquery
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -40,7 +39,15 @@ from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
 from . import marked_fixes, messages, picture_progress, session_copy, waiting_messages
 from . import sent as sent_lists
-from .models import Attachment, Folder, Message, Passage, Session
+from .models import (
+    Attachment,
+    Folder,
+    Message,
+    Passage,
+    Session,
+    folders_of,
+    sessions_visible_to,
+)
 
 # As much as one message may say. Long enough for a brief pasted in one go.
 MAX_TEXT_CHARACTERS = 10_000
@@ -368,19 +375,13 @@ def sessions(request: Request) -> Response:
             SessionSerializer(session, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
-    visible = _visible_sessions(signed_in(request)).select_related("owner")
+    visible = sessions_visible_to(signed_in(request)).select_related("owner")
     return Response(SessionSerializer(visible, many=True, context={"request": request}).data)
-
-
-def _visible_sessions(user: User) -> QuerySet[Session]:
-    """The sessions `user` may see: their own, or every one for staff (spec #1211)."""
-    visible = Session.objects.filter(deleted_at__isnull=True)
-    return visible if user.is_staff else visible.filter(owner=user)
 
 
 def _session_for_view(request: Request, session_id: str, *, lock: bool = False) -> Session:
     """The session, or 404 when it was hidden or belongs to someone else."""
-    visible = _visible_sessions(signed_in(request))
+    visible = sessions_visible_to(signed_in(request))
     if lock:
         visible = visible.select_for_update()
     return get_object_or_404(visible, pk=session_id)
@@ -417,9 +418,11 @@ class SessionChangeSerializer(serializers.Serializer[None]):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        # Only one's own folders, as the sidebar shows.
-        owner = signed_in(self.context["request"])
-        cast(Any, self.fields["folder"]).queryset = Folder.objects.filter(owner=owner)
+        # Only the session owner's folders, so a chat never sits in someone else's folder
+        # (where deleting that folder with its chats would hide it).
+        # A chat from before accounts (staff only) goes in the staff member's folders.
+        owner = self.context["session"].owner or signed_in(self.context["request"])
+        cast(Any, self.fields["folder"]).queryset = folders_of(owner)
 
     def validate(self, data: dict[str, object]) -> dict[str, object]:
         if not data:
@@ -435,7 +438,9 @@ def session(request: Request, session_id: str) -> Response:
             # A folder cannot disappear or gain a member while its deletion is checked.
             hold_one_at_a_time_lock()
             found = _session_for_view(request, session_id, lock=True)
-            change = SessionChangeSerializer(data=request.data, context={"request": request})
+            change = SessionChangeSerializer(
+                data=request.data, context={"request": request, "session": found}
+            )
             change.is_valid(raise_exception=True)
             for field, value in change.validated_data.items():
                 setattr(found, field, value)
@@ -484,7 +489,7 @@ class FolderSerializer(serializers.ModelSerializer[Folder]):
 
     def validate_name(self, name: str) -> str:
         # The field has already trimmed it and refused a blank one.
-        taken = Folder.objects.filter(name__iexact=name, owner=signed_in(self.context["request"]))
+        taken = folders_of(signed_in(self.context["request"])).filter(name__iexact=name)
         if self.instance is not None:
             taken = taken.exclude(pk=self.instance.pk)
         clash = taken.first()
@@ -518,9 +523,7 @@ def folders(request: Request) -> Response:
         if (refused := _save_folder(making, owner=signed_in(request))) is not None:
             return refused
         return Response(making.data, status=status.HTTP_201_CREATED)
-    return Response(
-        FolderSerializer(Folder.objects.filter(owner=signed_in(request)), many=True).data
-    )
+    return Response(FolderSerializer(folders_of(signed_in(request)), many=True).data)
 
 
 @api_view(["PATCH", "DELETE"])
@@ -532,9 +535,7 @@ def folder(request: Request, folder_id: str) -> Response:
         )
     with transaction.atomic():
         hold_one_at_a_time_lock()
-        found = get_object_or_404(
-            Folder.objects.select_for_update(), pk=folder_id, owner=signed_in(request)
-        )
+        found = get_object_or_404(folders_of(signed_in(request)).select_for_update(), pk=folder_id)
         renaming = FolderSerializer(
             found, data=request.data, partial=True, context={"request": request}
         )
@@ -547,9 +548,7 @@ def folder(request: Request, folder_id: str) -> Response:
 def _delete_folder(request: Request, folder_id: str, *, with_sessions: bool) -> Response:
     with ExitStack() as card_locks, transaction.atomic():
         hold_one_at_a_time_lock()
-        found = get_object_or_404(
-            Folder.objects.select_for_update(), pk=folder_id, owner=signed_in(request)
-        )
+        found = get_object_or_404(folders_of(signed_in(request)).select_for_update(), pk=folder_id)
         members = (
             list(found.sessions.filter(deleted_at__isnull=True).select_for_update().order_by("pk"))
             if with_sessions

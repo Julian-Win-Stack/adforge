@@ -14,7 +14,8 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts.models import Invite
-from chat.models import Session
+from chat.models import Folder, Session
+from jobs.models import Job
 
 from .conftest import signed_in_client
 
@@ -132,6 +133,10 @@ def test_each_shop_owner_sees_and_changes_only_their_own_chats_and_folders() -> 
     assert first.get(f"{base}/warnings/").status_code == 404
     assert first.patch(f"{base}/", {"name": "Mine now"}, format="json").status_code == 404
     assert first.delete(f"{base}/").status_code == 404
+    assert first.post(f"{base}/plan-cards/1/answer/", {}, format="json").status_code == 404
+    assert first.post(f"{base}/scenes/1/use/", {"version": 1}, format="json").status_code == 404
+    checking = {"clip": 1, "choice": "right"}
+    assert first.post(f"{base}/scenes/1/check/", checking, format="json").status_code == 404
     assert first.patch(f"/api/folders/{their_folder}/", {"name": "x"}).status_code == 404
     assert first.delete(f"/api/folders/{their_folder}/").status_code == 404
     # Nor can one's own chat be filed in someone else's folder.
@@ -158,14 +163,61 @@ def test_staff_see_every_chat_with_whose_it_is_and_can_read_it() -> None:
     assert owner.get(f"/api/sessions/{old.pk}/").status_code == 404
 
 
+def test_a_job_is_seen_only_by_its_owner_and_staff() -> None:
+    owner_account = account("owner@shop.test")
+    session = Session.objects.create(owner=owner_account)
+    job = Job.start(session, product_url="https://shop.test/products/mug")
+    path = f"/api/jobs/{job.pk}/"
+    assert signed_in_client(owner_account).get(path).status_code == 200
+    assert signed_in_client(account("other@shop.test")).get(path).status_code == 404
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    assert staff.get(path).status_code == 200
+
+
+def test_staff_keep_the_folders_made_before_accounts() -> None:
+    old = Folder.objects.create(name="Round 15")
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    owner = signed_in_client(account("owner@shop.test"))
+    assert [folder["name"] for folder in staff.get("/api/folders/").json()] == ["Round 15"]
+    assert owner.get("/api/folders/").json() == []
+    # Staff still file into it, and its name stays taken for them.
+    filed = staff.patch(f"/api/sessions/{new_chat(staff)}/", {"folder": str(old.pk)}, format="json")
+    assert filed.status_code == 200
+    assert staff.post("/api/folders/", {"name": "round 15"}, format="json").status_code == 400
+    assert staff.patch(f"/api/folders/{old.pk}/", {"name": "R15"}, format="json").status_code == 200
+    assert owner.patch(f"/api/folders/{old.pk}/", {"name": "x"}, format="json").status_code == 404
+
+
+def test_staff_cannot_file_an_owners_chat_in_a_staff_folder() -> None:
+    owner = signed_in_client(account("owner@shop.test"))
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    theirs = new_chat(owner)
+    staff_folder = staff.post("/api/folders/", {"name": "Mine"}, format="json").json()["id"]
+    filed = staff.patch(f"/api/sessions/{theirs}/", {"folder": staff_folder}, format="json")
+    assert filed.status_code == 400
+    # Their own folder is fine.
+    their_folder = owner.post("/api/folders/", {"name": "Tees"}, format="json").json()["id"]
+    filed = staff.patch(f"/api/sessions/{theirs}/", {"folder": their_folder}, format="json")
+    assert filed.status_code == 200
+
+
 def test_a_copy_belongs_to_whoever_made_it() -> None:
     owner = signed_in_client(account("owner@shop.test"))
     staff_account = account("julian@adforge.test", staff=True)
     theirs = new_chat(owner)
     copied = signed_in_client(staff_account).post(f"/api/sessions/{theirs}/copy/")
     assert copied.status_code == 201
-    assert Session.objects.get(pk=copied.json()["id"]).owner == staff_account
+    copy = Session.objects.get(pk=copied.json()["id"])
+    assert copy.owner == staff_account
     assert len(owner.get("/api/sessions/").json()) == 1
+
+    # A copy of a chat filed in the owner's folder leaves that folder; the owner's own copy
+    # keeps it.
+    folder = owner.post("/api/folders/", {"name": "Tees"}, format="json").json()["id"]
+    owner.patch(f"/api/sessions/{theirs}/", {"folder": folder}, format="json")
+    by_staff = signed_in_client(staff_account).post(f"/api/sessions/{theirs}/copy/").json()
+    assert by_staff["folder"] is None
+    assert owner.post(f"/api/sessions/{theirs}/copy/").json()["folder"] == folder
 
 
 @pytest.mark.parametrize(

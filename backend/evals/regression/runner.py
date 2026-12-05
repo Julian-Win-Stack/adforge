@@ -599,7 +599,7 @@ def run_scenario(
             use_call_observer(PaidCalls(ledger, scenario.key, execution)),
             held_dispatch() as dispatch,
         ):
-            from accounts.auth import staff_client
+            from evals.staff import staff_client
 
             api = staff_client()
             if resume is not None:

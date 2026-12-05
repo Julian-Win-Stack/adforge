@@ -7,7 +7,6 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from rest_framework import authentication, exceptions
 from rest_framework.request import Request
-from rest_framework.test import APIClient
 
 MACHINE_USERNAME = "machine"
 
@@ -46,11 +45,3 @@ def signed_in(request: Request) -> User:
     if not isinstance(user, User):
         raise exceptions.NotAuthenticated
     return user
-
-
-def staff_client() -> APIClient:
-    """An in-process API client acting as the machine's staff account, for evals that drive
-    the chat without a browser."""
-    client = APIClient()
-    client.force_authenticate(machine_user())
-    return client

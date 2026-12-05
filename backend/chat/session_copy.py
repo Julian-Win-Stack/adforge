@@ -47,7 +47,7 @@ from jobs.models import (
     SceneStep,
 )
 
-from .models import Attachment, MarkedFix, MarkedVideo, Message, Passage, Session
+from .models import Attachment, MarkedFix, MarkedVideo, Message, Passage, Session, folders_of
 
 Model = type[models.Model]
 
@@ -280,8 +280,8 @@ def still_working(session: Session, *, ignore_paused_watch: bool = False) -> str
 def copy(session: Session, *, owner: User | None = None) -> Session:
     """A copy of `session`, with every row it has, idle and named "Copy of" its name, that
     belongs to `owner` (whoever copied it) when given. It stays in its folder only when that
-    folder is the new owner's. Raises StillWorking, with a notice kept, while anything in it
-    is still running."""
+    folder is in the new owner's sidebar. Raises StillWorking, with a notice kept, while
+    anything in it is still running."""
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
         why = still_working(locked)
@@ -289,7 +289,10 @@ def copy(session: Session, *, owner: User | None = None) -> Session:
             made = _copied(locked)
             if owner is not None:
                 made.owner = owner
-                if made.folder is not None and made.folder.owner_id != owner.pk:
+                if (
+                    made.folder_id is not None
+                    and not folders_of(owner).filter(pk=made.folder_id).exists()
+                ):
                     made.folder = None
                 made.save(update_fields=["owner", "folder"])
             return made

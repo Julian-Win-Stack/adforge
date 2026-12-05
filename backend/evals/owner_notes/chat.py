@@ -30,7 +30,7 @@ SAY_YES = "Yes"
 
 class Chat:
     def __init__(self, session_id: str | None = None) -> None:
-        from accounts.auth import staff_client
+        from evals.staff import staff_client
 
         self.api = staff_client()
         self.held: list[int] = []

@@ -1,9 +1,14 @@
 import uuid
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import User
 
 
 class Folder(models.Model):
@@ -564,3 +569,17 @@ class Attachment(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} {self.position}"
+
+
+def sessions_visible_to(user: User) -> models.QuerySet[Session]:
+    """The sessions `user` may see: their own, or every one for staff (spec #1211). Hidden
+    sessions are left out."""
+    visible = Session.objects.filter(deleted_at__isnull=True)
+    return visible if user.is_staff else visible.filter(owner=user)
+
+
+def folders_of(user: User) -> models.QuerySet[Folder]:
+    """The folders in `user`'s sidebar: their own, and for staff also the folders made before
+    accounts, which have no owner."""
+    own = Q(owner=user) | Q(owner__isnull=True) if user.is_staff else Q(owner=user)
+    return Folder.objects.filter(own)

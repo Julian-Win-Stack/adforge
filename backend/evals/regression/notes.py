@@ -210,7 +210,7 @@ def run_note_case(
             use_call_observer(PaidCalls(ledger, case.id, execution)),
             held_dispatch() as dispatch,
         ):
-            from accounts.auth import staff_client
+            from evals.staff import staff_client
 
             api = staff_client()
             _send(api, str(copied.pk), case.note)

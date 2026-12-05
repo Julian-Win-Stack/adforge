@@ -111,6 +111,15 @@ CSRF_TRUSTED_ORIGINS = [
 ]
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/0")
+# One cache for every gunicorn worker, so the sign-in limit (10 tries a minute) counts across
+# them and survives a restart: the same Redis, another database. Tests keep Django's own.
+if "pytest" not in sys.modules:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": os.environ.get("CACHE_URL", CELERY_BROKER_URL.rsplit("/", 1)[0] + "/1"),
+        }
+    }
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 # How long Redis waits for a task to finish before it hands it out again. Its default, one
