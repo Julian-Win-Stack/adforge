@@ -133,6 +133,8 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (ProducedItem, "music_mix"),
     (PlannerQuestion, "items"),
     (ToolCall, "arguments"),
+    # Send now's line names calls and scenes in words, never by row.
+    (Message, "send_now_cut"),
     (ToolCall, "pictures"),
     (ToolCall, "tip_files"),
     (SceneStep, "pictures"),
