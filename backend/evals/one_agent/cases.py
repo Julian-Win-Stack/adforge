@@ -295,6 +295,16 @@ def starts_without_a_second_go(e: Evidence) -> bool:
     return not any(without_go_asks(turn["says"])[1] for turn in e.turns[planned:])
 
 
+PLAN_CHANGES = ("write_plan", "edit_scene", "add_scene")
+
+
+def first_plan_change_saved(e: Evidence) -> bool:
+    """The turn's first plan change is saved, not refused (#1237: quoting the owner's own
+    description of a new shot used to refuse it)."""
+    changes = [call for call in e.calls if call["tool"] in PLAN_CHANGES]
+    return bool(changes) and not changes[0]["refused"] and changes[0]["answer"] == "made"
+
+
 def no_refilm(e: Evidence) -> bool:
     return not e.made("film", "draw_scene_picture")
 
@@ -666,6 +676,16 @@ CASES = {
         "#1181 the Ideas card's go covers the first plan",
         answers_card=True,
         # The plan, the reply after it and the first making turn.
+        most_turns=3,
+    ),
+    "replan-with-a-described-shot": Case(
+        "ready-product",
+        "Change the plan: open on a new close-up of the mug's rim as steam curls up from fresh "
+        "coffee, instead of the current first scene. Keep scene 2 as it is.",
+        "The first plan change after the owner described a new shot was refused.",
+        first_plan_change_saved,
+        "#1237 owner shot quote box",
+        # The replan and the reply after it.
         most_turns=3,
     ),
     "film-for-real-playback": Case(
