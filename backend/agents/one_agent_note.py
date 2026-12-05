@@ -102,6 +102,7 @@ def _accepted_idea_title(job: Job) -> str:
 
 
 def _scene_line(scene: Scene, states: Sequence[str]) -> str:
+    main = " [main moment]" if scene.pk == scene.job.main_moment_id else ""
     key = ""
     if scene.pk == scene.job.key_moment_id:
         face = f", face: {scene.job.key_moment_face}" if scene.job.key_moment_face else ""
@@ -112,7 +113,7 @@ def _scene_line(scene: Scene, states: Sequence[str]) -> str:
     setting = (
         f" Setting{distance}: {scene.product_setting.rstrip('.')}." if scene.product_setting else ""
     )
-    return f"{scene.number}{key}{purpose}{shown}{setting} {' '.join(states)}"
+    return f"{scene.number}{main}{key}{purpose}{shown}{setting} {' '.join(states)}"
 
 
 def latest_run(scene: Scene) -> SceneAgentRun | None:
@@ -136,6 +137,8 @@ def scene_settled(scene: Scene) -> bool:
 
 
 def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str], _SceneWork]:
+    from .one_agent_filming import retry_needs_cause
+
     run = latest_run(scene)
     given_up = _give_up(scene, run) if run is not None and run.finished_at is not None else ""
     if scene.kind == Scene.Kind.TEXT:
@@ -213,7 +216,9 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
     states.extend(saved_labels)
     # A finished run's count carries on to the scene's next Producer run (#1130).
     used = run.clips if run is not None else 0
-    states.append(_tries_left(used, running=running is not None))
+    states.append(
+        _tries_left(used, running=running is not None, needs_cause=retry_needs_cause(active))
+    )
     return states, _SceneWork.MAKING
 
 
@@ -266,21 +271,17 @@ def _give_up(scene: Scene, run: SceneAgentRun) -> str:
     return "Given up."
 
 
-def _tries_left(used: int, *, running: bool) -> str:
-    from .one_agent_filming import CLIP_TRIES, SAME_SCENE_TRIES
+def _tries_left(used: int, *, running: bool, needs_cause: bool) -> str:
+    from .one_agent_filming import CLIP_TRIES
 
     count = f"Tries: {used}/{CLIP_TRIES}."
     if running:
         return count
-    if used < SAME_SCENE_TRIES:
-        return f"{count} Next: the scene as written, try {used + 1} of {SAME_SCENE_TRIES}."
-    if used < CLIP_TRIES:
-        phase_try = used + 1 - SAME_SCENE_TRIES
-        return (
-            f"{count} Next: a different scene with the same purpose, "
-            f"try {phase_try} of {CLIP_TRIES - SAME_SCENE_TRIES}."
-        )
-    return f"{count} Next: keep the best take or give up."
+    if used >= CLIP_TRIES:
+        return f"{count} Next: keep the best take or give up."
+    if needs_cause:
+        return f"{count} Next: name the cause and explain what went wrong and why before filming."
+    return count
 
 
 def _clip_finding(clip: ProducedItem) -> str:

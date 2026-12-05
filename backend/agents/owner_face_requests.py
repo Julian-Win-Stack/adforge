@@ -53,11 +53,15 @@ def allows_no_face(
     scene_count: int,
     earlier: Scene | None,
     old_scene_count: int,
+    no_people_only: bool = False,
+    whole_ad_only: bool = False,
 ) -> bool:
     """A qualified request can waive the face only where its target is verifiable."""
     request = _normalized(quote) if quote else ""
     parsed = _REQUEST.fullmatch(request)
     if parsed is None or (request.endswith("?") and not parsed["polite_question"]):
+        return False
+    if no_people_only and not re.search(r"\bpeople\b", request):
         return False
     last_read = asked_changes.owner_message_for(call)
     if last_read is None or quote is None:
@@ -68,6 +72,8 @@ def allows_no_face(
         for field in ("leading", "object", "out", "desired", "trailing")
         if parsed[field] is not None
     ]
+    if whole_ad_only and any(re.match(_SCENE, scope) for scope in scopes):
+        return False
     scene = earlier.number if earlier is not None else key_moment if not old_scene_count else None
     count = old_scene_count or scene_count
     places = [_scene_number(scope, count) for scope in scopes]
@@ -84,6 +90,8 @@ def allows_no_face(
         positions = [place for place in [*places, source.step_scene] if place is not None]
         if not positions:
             return True
+        if whole_ad_only:
+            continue
         latest_layout = job.tool_calls.filter(
             tool__in=("write_plan", "reorder_scenes", "add_scene", "remove_scene"), answer="made"
         ).last()

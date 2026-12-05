@@ -7,7 +7,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Keep the line under about 10 words.
 - Use one speaker per clip.
 - Frame the speaker from the waist up or wider.
-- Give the speaker one action while talking.
+- Give the speaker natural movements that fit what they are saying.
 - Avoid a big laugh in close-up.
 
 ## Directing the speaker
@@ -51,7 +51,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 ## Speech
 
 - Write in short, plain words the way people talk. Keep each line to one thought and have the person say the script word for word without additions. Longer lines tend to garble in the middle, so use the limit code gives you and aim for fewer words when you can.
-- Frame the speaker from the waist up or wider. Give them one natural action, like a lean, a gesture or holding the product, since a moving mouth on a still body looks artificial.
+- Frame the speaker from the waist up or wider. Give them natural movements, like a lean followed by a small gesture, since a moving mouth on a still body looks artificial.
 - A big laugh or a wide grin in close-up can warp the mouth or teeth. Check an unusual name with the owner, since a pronunciation hint may be spoken out loud. Keep claims to what the shop supports.
 - Use the read-back to compare what the model said with the line. Redo a clip with a wrong word. Cut in the gaps and start the scene just before the first word so it stays whole.
 

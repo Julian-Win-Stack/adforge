@@ -258,6 +258,15 @@ class Job(models.Model):
     key_moment_face = models.CharField(
         max_length=100, blank=True, help_text="The cast member whose face shows the key moment."
     )
+    main_moment = models.ForeignKey(
+        "Scene",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+        help_text="The scene where the act the ad is about visibly happens.",
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,

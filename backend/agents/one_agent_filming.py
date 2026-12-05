@@ -1,6 +1,7 @@
 """Film and choose the Producer's own scene clips."""
 
 from decimal import Decimal
+from typing import Literal
 
 from django.db import transaction
 from django.db.models import QuerySet
@@ -39,6 +40,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.picture_rules import SIDE_RULE
+from jobs.plan_edits import protected_moment
 from jobs.plan_form import ShotPermission, restoring_archived_plan
 from jobs.recolour import recolour
 from jobs.scene_details import ScenePiece
@@ -76,22 +78,30 @@ from .scene_prompts import (
     prose_video_prompt,
 )
 
-SAME_SCENE_TRIES = 2
 CLIP_TRIES = lifecycle.DIRECT_CLIP_TRIES
 KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
 UNCHANGED_THIRD_TRY = (
-    "This third try used the same planned action as try 2. Change the angle, framing or "
-    "action for the next try and carry the same purpose."
+    "The same action has failed three times. Name the action as the cause and use the recipe above."
+)
+RETRY_CAUSE = (
+    'Before filming again, set cause to "bad luck" for a one-off flaw in a shot the model can '
+    'do, or "the action" if what the shot asks it to do caused the flaw. In cause_reason, '
+    "say what went wrong and why in one sentence. For bad luck you may film the same action again."
+)
+RETRY_RECIPE = (
+    "If the action caused the flaw, film the same moment another way. Keep the people, the "
+    "product, and what happens so the viewer still sees the same moment. Make the product bigger "
+    "in the frame. Hold it still and move the camera instead. Film a shorter clip between fixed "
+    "first and last pictures. In the new request, name what must stay true where you saw the "
+    "defect. Keep the full meaning of the moment. A shop photo or a shot without the person "
+    "cannot stand in for it."
 )
 LAST_FRAME_RETRY = (
-    "\nIf the move jumps or rushes near the end, go less close or film a longer clip."
-    "\nIf the picture holds still or arrives early, name a motion that continues to the end."
-    "\nIf it bends or warps near the end, the two frames disagree. Remove anything that must "
-    "undo itself before the last frame, such as a moving hand, product or light, or go less "
-    "close. If only the last moments bend, use keep_clip for the clean seconds before them."
-    "\nChange one thing per try so you can tell what helped."
+    "\nIf the move jumps or rushes near the end, use a smaller change in framing."
+    "\nIf it holds still or arrives early, describe how the motion continues to the end."
+    "\nIf it bends or warps near the end, choose end frames where the action can finish "
+    "naturally. If only the last moments bend, use keep_clip for the clean seconds before them."
 )
-KEPT_PREVIOUS_CLIP = "The scene keeps its previous clip."
 
 
 # The paid request that films a clip.
@@ -170,6 +180,15 @@ class FilmScene(AdTool):
         description="Describe only what the camera sees in this shot. Put on-screen words on "
         "the words page, never in this description."
     )
+    cause: Literal["bad luck", "the action"] | None = Field(
+        default=None,
+        description="Required after a filmed try with a finding. Leave empty on the first film "
+        "or after a clean try.",
+    )
+    cause_reason: str = Field(
+        default="",
+        description="After a finding, say what went wrong and why in one sentence.",
+    )
     sounds: str = Field(description="The quiet sounds in the scene, apart from any speech.")
     product_movement: str = Field(
         default="",
@@ -234,6 +253,11 @@ class FilmScene(AdTool):
                 )
                 if run is not None and run.clips >= CLIP_TRIES:
                     raise ClipTriesUsed()
+                previous = latest_film_try(run)
+                if previous is not None and not _try_has_finding(previous):
+                    previous = None
+                if previous is not None and (self.cause is None or not self.cause_reason.strip()):
+                    raise Refused(RETRY_CAUSE)
                 if one_agent_note.shows_product_only(scene) and not (
                     restoring_archived_plan() or key_moment.replaying_archived_clip()
                 ):
@@ -266,6 +290,15 @@ class FilmScene(AdTool):
                     refuse_page_video(scene, ScenePiece.model_validate(scene.piece))
                 examples = self.example_items(scene)
                 picture = None if examples else self.starting_picture(scene)
+                if (
+                    previous is not None
+                    and self.cause == "the action"
+                    and not _different_shot(previous, picture, scene.shows, self.description)
+                ):
+                    raise Refused(
+                        "Change the starting picture or the shot description before filming again. "
+                        + RETRY_RECIPE
+                    )
                 source = None
                 if picture is not None:
                     _, _, end = self.frames(call, picture)
@@ -585,28 +618,8 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
     row = clip.agent_try
     run = step.tool_call.scene_run
     result = lifecycle._told(row, run, clip_limit=CLIP_TRIES)
-    words = ""
-    speech_has_finding = False
-    if step.line:
-        transcript = work.clip_transcript(clip)
-        if transcript is None:
-            words = "\nThe spoken words could not be read back."
-            speech_has_finding = True
-        else:
-            heard = transcript.text
-            match = script_words.tidy(heard) == script_words.tidy(step.line)
-            speech_has_finding = not match
-            read_back = (
-                "They match the planned line." if match else "They differ from the planned line."
-            )
-            words = f"\nWords heard: {heard!r}. {read_back}"
-    ruling = clip.ruling or {}
-    has_finding = (
-        speech_has_finding
-        or ruling.get("verdict") in {"fail", "unsure"}
-        or bool(ruling.get("detail_not_shown"))
-    )
-    notes = retry_notes(step, row, finding=has_finding)
+    words, speech_has_finding = _speech_result(clip, step.line)
+    notes = retry_notes(step, row, finding=speech_has_finding or _judge_has_finding(clip))
     filed = one_agent_changes.result(run, step)
     return ToolResult(
         f"Scene {step.scene.number}. {result.text}{words}{notes}{filed}",
@@ -614,14 +627,58 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
     )
 
 
+def _speech_result(clip: ProducedItem, line: str) -> tuple[str, bool]:
+    if not line:
+        return "", False
+    transcript = work.clip_transcript(clip)
+    if transcript is None:
+        return "\nThe spoken words could not be read back.", True
+    heard = transcript.text
+    match = script_words.tidy(heard) == script_words.tidy(line)
+    read_back = "They match the planned line." if match else "They differ from the planned line."
+    return f"\nWords heard: {heard!r}. {read_back}", not match
+
+
+def _judge_has_finding(clip: ProducedItem) -> bool:
+    ruling = clip.ruling or {}
+    return ruling.get("verdict") in {"fail", "unsure"} or bool(ruling.get("detail_not_shown"))
+
+
+def _try_has_finding(attempt: AgentFixTry) -> bool:
+    clip, step = attempt.clip, attempt.step
+    return clip is not None and (
+        _judge_has_finding(clip) or (step is not None and _speech_result(clip, step.line)[1])
+    )
+
+
+def latest_film_try(run: SceneAgentRun | None) -> AgentFixTry | None:
+    if run is None:
+        return None
+    return (
+        _tries(run)
+        .filter(tool_call__tool=FilmScene.name)
+        .select_related("picture", "tool_call")
+        .order_by("-number")
+        .first()
+    )
+
+
+def retry_needs_cause(run: SceneAgentRun | None) -> bool:
+    previous = latest_film_try(run)
+    return previous is not None and _try_has_finding(previous)
+
+
 def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
     """Report what the next try can address, including a third try with the same action."""
+    if not finding:
+        return ""
     run = step.tool_call.scene_run
-    advice = retry_advice(step.scene, _scene_try(run, row)) if finding else ""
-    if run is not None and _unchanged_third_try(step, row, run):
-        advice += f"\n{UNCHANGED_THIRD_TRY}"
-    if finding and row.clip_id is not None and (row.sent or {}).get("end_picture"):
+    number = _scene_try(run, row)
+    advice = retry_advice(step.scene, number)
+    if number < CLIP_TRIES and (row.sent or {}).get("end_picture"):
         advice += LAST_FRAME_RETRY
+    if number == 3 and _unchanged_third_try(step, row):
+        advice += f"\n{UNCHANGED_THIRD_TRY}"
     return advice
 
 
@@ -636,11 +693,12 @@ def _scene_try(run: SceneAgentRun | None, row: AgentFixTry) -> int:
     return clips - len(in_run) + in_run.index(row.pk) + 1
 
 
-def _unchanged_third_try(step: SceneStep, row: AgentFixTry, run: SceneAgentRun) -> bool:
-    if _scene_try(run, row) != SAME_SCENE_TRIES + 1:
-        return False
-    previous = _filmed_tries(step.scene).filter(pk__lt=row.pk).first()
-    return previous is not None and not _different_shot(row, previous)
+def _unchanged_third_try(step: SceneStep, row: AgentFixTry) -> bool:
+    previous = list(_filmed_tries(step.scene).filter(pk__lt=row.pk)[:2])
+    return len(previous) == 2 and all(
+        _try_has_finding(attempt) and _shot_description(attempt) == _shot_description(row)
+        for attempt in previous
+    )
 
 
 def _filmed_tries(scene: Scene) -> QuerySet[AgentFixTry]:
@@ -648,17 +706,26 @@ def _filmed_tries(scene: Scene) -> QuerySet[AgentFixTry]:
         AgentFixTry.objects.filter(
             agent_fix__step__scene=scene, tool_call__tool=FilmScene.name, step__isnull=False
         )
-        .select_related("step", "picture")
+        .select_related("step", "picture", "clip", "tool_call")
         .order_by("-pk")
     )
 
 
-def _different_shot(filmed: AgentFixTry, previous: AgentFixTry) -> bool:
-    assert filmed.step is not None and previous.step is not None
+def _shot_description(attempt: AgentFixTry) -> tuple[str, str]:
+    assert attempt.step is not None
+    return attempt.step.shows, str(attempt.tool_call.arguments.get("description", "")).strip()
+
+
+def _different_shot(
+    previous: AgentFixTry, picture: ProducedItem | None, shows: str, description: str
+) -> bool:
     # Reusing another scene's picture can create a new row for the same file.
-    starting_picture = filmed.picture.file if filmed.picture is not None else None
+    starting_picture = picture.file if picture is not None else None
     previous_picture = previous.picture.file if previous.picture is not None else None
-    return starting_picture != previous_picture or filmed.step.shows != previous.step.shows
+    return starting_picture != previous_picture or (
+        shows,
+        description.strip(),
+    ) != _shot_description(previous)
 
 
 def _require_different_shot(scene: Scene, run: SceneAgentRun) -> None:
@@ -670,16 +737,15 @@ def _require_different_shot(scene: Scene, run: SceneAgentRun) -> None:
     if not filmed or filmed[0].clip_id is None:
         return
     if any(
-        _different_shot(current, previous)
-        for offset, (current, previous) in enumerate(zip(filmed, filmed[1:], strict=False))
-        if run.clips - offset > SAME_SCENE_TRIES
+        _different_shot(previous, current.picture, *_shot_description(current))
+        for current, previous in zip(filmed, filmed[1:], strict=False)
     ):
         return
     tries = "try" if left == 1 else "tries"
     raise Refused(
-        f"Scene {scene.number} has {left} {tries} left. Before giving up, film a different "
-        "shot on try 3 or 4 with a different starting picture or a changed scene description "
-        "that serves the same purpose. Use keep_clip if the best try already shows the purpose."
+        f"Scene {scene.number} has {left} {tries} left. Before giving up, film the same moment "
+        "another way with a different starting picture or a changed shot description. "
+        "Use keep_clip if the best try already shows the purpose."
     )
 
 
@@ -703,23 +769,12 @@ def _require_enough_clean_seconds(
 
 def retry_advice(scene: Scene, number: int) -> str:
     """Advice for a failed or flawed filmed try, from the ad and scene as saved."""
-    if number <= SAME_SCENE_TRIES:
-        phase = f"the scene as written, try {number} of {SAME_SCENE_TRIES}"
-    else:
-        phase = f"a different scene with the same purpose, try {number - SAME_SCENE_TRIES} of 2"
-    if number < SAME_SCENE_TRIES:
-        action = (
-            "Fix what went wrong in this scene first. Try a smaller action, a bigger view "
-            "of the product, or an edit to the starting picture."
-        )
-    elif number < CLIP_TRIES:
-        action = (
-            "Try a different scene that shows the same purpose. A new angle, framing or "
-            "simpler action can carry it."
-        )
-    else:
-        action = "Keep the best take that shows the purpose, or give up if no take shows it."
-    return f"\nIdea: {scene.job.idea}\nPurpose: {scene.purpose}\nThis was {phase}. {action}"
+    action = (
+        f"{RETRY_CAUSE}\n{RETRY_RECIPE}"
+        if number < CLIP_TRIES
+        else "Keep the best take that shows the purpose, or give up if no take shows it."
+    )
+    return f"\nIdea: {scene.job.idea}\nPurpose: {scene.purpose}\n{action}"
 
 
 def _ready_run(scene: Scene) -> SceneAgentRun:
@@ -887,7 +942,7 @@ class KeepSceneClip(AdTool, KeepClip):
 
 class GiveUpScene(AdTool):
     """End this run when no take shows the scene's purpose. Say why and what you'll do
-    instead. You can reshape the ad or carry the purpose in another scene."""
+    instead. If the scene is a main or key moment, keep the moment in the ad's plan."""
 
     name = "give_up"
     scene: int
@@ -920,6 +975,13 @@ class GiveUpScene(AdTool):
                     Message.Level.PROBLEM,
                     scene=scene.number,
                 )
+            moment = protected_moment(scene.job, scene)
+            reminder = (
+                f" The plan still needs its {moment}. Film this moment another way or replan "
+                "and name where it happens now."
+                if moment
+                else ""
+            )
             return scene_agent.checkpoint_ending(
-                call, run, f"{outcome} {explanation}" + whole_ad_reminder(call, scene.job)
+                call, run, f"{outcome} {explanation}{reminder}" + whole_ad_reminder(call, scene.job)
             )

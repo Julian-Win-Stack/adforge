@@ -13,6 +13,7 @@ from jobs import (
     library_items,
     notices,
     photo_quality,
+    plan_edits,
     real_photo,
     scene_references,
     step_lines,
@@ -49,9 +50,10 @@ class UseShopPhoto(AdTool, PhotoFit):
     owner_photo_quote: str | None = Field(
         default=None,
         description=(
-            "For a photo under the detail line or marked not for on-screen use, quote the "
-            "owner's full latest message asking to use this library photo as the shot. The "
-            "request names the photo number and, when there are several, the scene or ad number."
+            "For a main or key moment, a photo under the detail line, or a photo marked not "
+            "for on-screen use, quote the owner's full latest message asking to use this "
+            "library photo as the shot. The request names the photo number and, when there "
+            "are several, the scene or ad number."
         ),
     )
 
@@ -90,6 +92,13 @@ class UseShopPhoto(AdTool, PhotoFit):
             )
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
+        scene.job.refresh_from_db(fields=["chosen_plan", "main_moment", "key_moment"])
+        if (
+            refusal := plan_edits.protected_moment_refusal(scene.job, scene)
+        ) and not shop_photo_detail.owner_asked_for_shot(
+            call, scene, self.library_item, self.owner_photo_quote
+        ):
+            raise Refused(refusal)
         original = self.photo(scene)
         if not shop_photo_detail.allowed_by_plan(scene, original):
             raise Refused(

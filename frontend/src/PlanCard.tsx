@@ -396,6 +396,16 @@ function IdeaRow({
       >
         <PickedWords text={choice.opens} place={`${place}:opens`} inButton={!readOnly} />
       </span>
+      {choice.feeling?.trim() && <span className="plan-card-opens">Feeling: {choice.feeling}</span>}
+      {!!choice.shots?.length && (
+        <span className="plan-card-opens" role="list">
+          {choice.shots.map((shot, index) => (
+            <span key={index} role="listitem" style={{ display: "block" }}>
+              {index + 1}. {shot.shows}
+            </span>
+          ))}
+        </span>
+      )}
       {why && (
         <span className="plan-card-why" data-passage-text={why} data-passage-place={`${place}:why`}>
           <PickedWords text={why} place={`${place}:why`} inButton={!readOnly} />

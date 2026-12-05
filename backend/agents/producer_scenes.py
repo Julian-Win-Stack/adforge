@@ -1,5 +1,6 @@
 """Plan, change and start work on scenes for the Producer."""
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -28,7 +29,7 @@ from jobs.models import (
 )
 from jobs.notices import post_notice
 from jobs.plan_checks import advice
-from jobs.plan_form import FreeScenePlan, NewFreeScenePlan, SavedPerson
+from jobs.plan_form import FreeScenePlan, NewFreeScenePlan, SavedPerson, ShotPermission
 from jobs.scene_details import (
     ScenePiece,
     pictures_missing,
@@ -43,10 +44,13 @@ from jobs.work import (
 )
 
 from . import (
+    asked_changes,
     cut,
     dropped_ads,
     hard_list,
     loop,
+    owner_face_requests,
+    owner_quotes,
     product_shot_request,
     snapshot,
     step_signals,
@@ -268,6 +272,11 @@ class OneAgentEditScene(_FreeSceneChanges):
     scene_plan: FreeScenePlan | None = Field(
         default=None, description="Give the whole changed scene. Leave its purpose null to keep it."
     )
+    owner_scene_quote: str | None = Field(
+        default=None,
+        description="The owner's exact request, if they asked to leave people or the product "
+        "out of a main or key moment. Name the scene as they did.",
+    )
     line_change_reason: str = Field(
         default="",
         description="When a model-written line must replace the owner's exact script, "
@@ -289,6 +298,57 @@ class OneAgentEditScene(_FreeSceneChanges):
             if current is None or current.pk != scene.pk:
                 raise Refused("The scene changed. Read the current plan and choose its scene.")
             proposed = self.scene_plan
+            shot_permissions = (
+                product_shot_request.checked(
+                    call,
+                    proposed.owner_shot_quote,
+                    job=job,
+                    scene=current.number,
+                    photo=proposed.start_photo,
+                )
+                if proposed is not None
+                else 0
+            )
+            replacement = (
+                proposed.for_storage(owner_shot_permissions=shot_permissions)
+                if proposed is not None
+                else None
+            )
+            text_only, shop_photo, no_people, no_product = plan_edits.moment_edit_changes(
+                job, current, replacement
+            )
+            owner_allows_moment_change = False
+            if text_only or shop_photo or no_people or no_product:
+                assert proposed is not None
+                if text_only:
+                    owner_allows_moment_change = (
+                        text_only_refusal(call, proposed.owner_text_only_quote) is None
+                    )
+                elif shop_photo:
+                    owner_allows_moment_change = bool(shot_permissions & ShotPermission.SETTING)
+                else:
+                    owner_allows_moment_change = (
+                        not no_people
+                        or owner_face_requests.allows_no_face(
+                            call,
+                            job,
+                            self.owner_scene_quote,
+                            key_moment=current.number,
+                            scene_count=job.scenes.count(),
+                            earlier=current,
+                            old_scene_count=job.scenes.count(),
+                            no_people_only=True,
+                        )
+                    ) and (
+                        not no_product
+                        or _owner_asks_for_scene_change(
+                            call, current, self.owner_scene_quote, _NO_PRODUCT
+                        )
+                    )
+                if not owner_allows_moment_change and (
+                    refusal := plan_edits.protected_moment_refusal(job, current)
+                ):
+                    raise Refused(refusal)
             if proposed is not None and proposed.text_only and current.kind != Scene.Kind.TEXT:
                 if refusal := text_only_refusal(call, proposed.owner_text_only_quote):
                     raise Refused(refusal)
@@ -297,22 +357,13 @@ class OneAgentEditScene(_FreeSceneChanges):
             edited = plan_edits.edit_form_scene(
                 job,
                 self.scene,
-                proposed.for_storage(
-                    owner_shot_permissions=product_shot_request.checked(
-                        call,
-                        proposed.owner_shot_quote,
-                        job=job,
-                        scene=current.number,
-                        photo=proposed.start_photo,
-                    )
-                )
-                if proposed is not None
-                else None,
+                replacement,
                 self.overlay,
                 line_change_reason=self.line_change_reason,
                 person=self.person,
                 voice=self.voice,
                 through=call.read_up_to,
+                owner_allows_moment_change=owner_allows_moment_change,
             )
             if record is not None and edited.changed:
                 current.refresh_from_db()
@@ -396,12 +447,80 @@ class RemoveScene(_OwnerChange):
     runs_on_hold = True
 
     scene: int = Field(description="The number of the scene.")
+    owner_scene_quote: str | None = Field(
+        default=None,
+        description="For removing a main or key moment, quote the owner's exact request "
+        "to remove this scene.",
+    )
 
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         return _run_form_edit(
-            call, scene.job, lambda: plan_edits.remove_scene(scene), owner_asked=self.owner_asked
+            call,
+            scene.job,
+            lambda: plan_edits.remove_scene(
+                scene,
+                owner_allows_moment_change=_owner_asks_for_scene_change(
+                    call, scene, self.owner_scene_quote, _REMOVE_SCENE
+                ),
+            ),
+            owner_asked=self.owner_asked,
         )
+
+
+_ASK_START = (
+    r"^(?:please )?(?:(?:could|can|would) you |"
+    r"(?:i|we) (?:want|would like) (?:you )?to )?"
+)
+_ASK_SCENE = r"(?:scene|shot)(?: (?:number )?#?\d+)?"
+_ASK_SCOPE = rf"(?: (?:in|from|for) (?:the )?(?:{_ASK_SCENE}|ad (?:number )?#?\d+))*"
+_ASK_END = _ASK_SCOPE + r"(?:,? please)?[.!?]?$"
+_REMOVE_SCENE = re.compile(
+    _ASK_START + r"(?:remove|drop|cut|take out|skip|leave out) (?:the )?"
+    rf"(?:{_ASK_SCENE}|main moment|key moment)" + _ASK_END
+)
+_NO_PRODUCT = re.compile(
+    _ASK_START + r"(?:"
+    r"(?:(?:show|use) )?no product|"
+    r"(?:hide|remove|leave out|take out|don't show|do not show) (?:the )?product|"
+    rf"(?:film|shoot|make|keep) (?:the )?{_ASK_SCENE} without (?:the )?product)" + _ASK_END
+)
+_SCENE_NUMBER = re.compile(r"\b(?:scene|shot) (?:number )?#?(\d+)\b")
+_AD_NUMBER = re.compile(r"\bad (?:number )?#?(\d+)\b")
+
+
+def _owner_asks_for_scene_change(
+    call: ToolCall, scene: Scene, quote: str | None, request: re.Pattern[str]
+) -> bool:
+    if not quote or (latest_owner_message := asked_changes.owner_message_for(call)) is None:
+        return False
+    words = " ".join(quote.casefold().replace("’", "'").split())
+    if not request.match(words):
+        return False
+    ads = _AD_NUMBER.findall(words)
+    scenes = _SCENE_NUMBER.findall(words)
+    job = scene.job
+    if (ads and ads != [str(job.number)]) or (scenes and scenes != [str(scene.number)]):
+        return False
+    if "main moment" in words and scene.pk != job.main_moment_id:
+        return False
+    if "key moment" in words and scene.pk != job.key_moment_id:
+        return False
+    return any(
+        source.step_ad in (None, job.number)
+        and source.step_scene in (None, scene.number)
+        and (ads or source.step_ad or call.session.jobs.count() == 1)
+        and (
+            scenes
+            or source.step_scene
+            or "main moment" in words
+            or "key moment" in words
+            or job.scenes.count() == 1
+        )
+        for source in owner_quotes.owner_sentence_sources(
+            call.session, quote, through=latest_owner_message.seq, typed_only=True
+        )
+    )
 
 
 class ReorderScenes(_OwnerChange):

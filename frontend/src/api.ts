@@ -205,6 +205,8 @@ export type CardPlan = (
   title: string;
   built_on: string;
   opens: string;
+  feeling?: string;
+  shots?: { shows: string }[];
   length_reason?: string;
 };
 

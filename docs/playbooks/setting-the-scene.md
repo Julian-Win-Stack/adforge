@@ -8,7 +8,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Put the action where the product is really used and match the shop's photos.
 - Use plain clothes without logos and keep the product the most noticeable thing.
 - Draw the moment just before the action so the clip can play it.
-- Give each clip one small action the viewer can see.
+- Give each clip a clear moment the viewer can see. A people moment can hold a few small actions.
 
 ## Set the place, time and light
 
@@ -36,7 +36,7 @@ One or two ordinary props that belong in the room can tell the story from a blur
 
 > Vertical phone picture in soft daylight from a window on the left, with neutral white balance. Frame the end of a kitchen table at a slight angle and keep the folding book stand whole and large in the foreground. A person in their early fifties wears a plain dark-green sweater and sits at the table. In the first reference photo, match the pale wood back, two brass hinges, shallow ledge and folding rear foot. The stand is open and their right hand is rising toward its lower edge, just before touching it. A second person's left hand rests on the far edge of the table. Exactly two hands and two connected forearms are visible. All other hands and arms are out of frame. One blurred plant sits in the background. There is no added text.
 
-## Direct one visible action
+## Direct the visible action
 
 Write what the body does and give the feeling a small, exact expression. “Waiting” or “anxious” can freeze the picture. A plain action can look like stock footage until a familiar detail follows it, for example a thumb that stops tapping after a latch clicks. When the idea gives them someone to react to, put that person in the scene or just off camera. The person can touch or point toward the product so it shares the picture with their reaction.
 
@@ -48,4 +48,4 @@ Examples that can break include a big hand turn near a tiny product, fast or fin
 
 ## When a clip fails
 
-An isolated glitch, like a hand warping once in an otherwise good clip, can justify trying the scene again. When the action is fiddly, there are too many moves, or the product is too small, change the action or framing that caused it. If the clip cannot be made, see whether another scene or a real photo with a camera move can carry its purpose.
+Name the cause before filming again. For a one-off glitch, try the same action again. When the action caused it, keep the people, the product and what happens. Make the product bigger in the frame, hold it still while the camera moves, or film a shorter clip with fixed first and last pictures. Say what must stay true where you saw a defect.

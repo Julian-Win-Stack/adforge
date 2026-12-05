@@ -6,7 +6,7 @@ again. The Producer chooses what to make after an edit.
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from django.db import transaction
 from django.db.models import Case, PositiveSmallIntegerField, Q, Value, When
@@ -52,6 +52,52 @@ from .work import _estimated_scene_seconds, person_shown_for
 class CantEdit(Exception):
     """The edit would break the plan, or what it edits is busy, and nothing was changed.
     Says why, for the producer."""
+
+
+def chosen_idea_kind(job: Job) -> Literal["people", "product"] | None:
+    chosen = job.chosen_plan or {}
+    idea = chosen.get("idea")
+    if chosen.get("owner_idea") or not isinstance(idea, dict):
+        return None
+    who = idea.get("who_is_on_screen")
+    if not isinstance(who, str) or not who.strip():
+        return None
+    return "product" if who.strip().casefold().startswith("no one") else "people"
+
+
+def protected_moment(job: Job, scene: Scene) -> str | None:
+    if chosen_idea_kind(job) != "people":
+        return None
+    if scene.pk == job.main_moment_id:
+        return "main moment and key moment" if scene.pk == job.key_moment_id else "main moment"
+    return "key moment" if scene.pk == job.key_moment_id else None
+
+
+def protected_moment_refusal(job: Job, scene: Scene) -> str | None:
+    if moment := protected_moment(job, scene):
+        purpose = " ".join(scene.purpose.split())
+        return (
+            f"Scene {scene.number} is the ad's {moment}. It must show: {purpose} "
+            "Keep the people, the product and what happens. Try a bigger product in the "
+            "frame, another angle or framing, holding the product still while the camera "
+            "moves, or a shorter clip. A shop photo or a shot without the person cannot "
+            "stand in for this moment."
+        )
+    return None
+
+
+def moment_edit_changes(
+    job: Job, scene: Scene, replacement: ScenePlan | None
+) -> tuple[bool, bool, bool, bool]:
+    """Whether an edit would leave the moment text-only, from a photo, without cast or product."""
+    if replacement is None or not protected_moment(job, scene):
+        return False, False, False, False
+    return (
+        replacement.on_screen == "text",
+        replacement.start_photo is not None,
+        not isinstance(replacement, SceneWithPurpose) or not replacement.people,
+        job.main_moment_id == scene.pk and replacement.product_motion in (None, "not shown"),
+    )
 
 
 def remember_video_scene_count(job: Job) -> None:
@@ -129,6 +175,7 @@ def edit_form_scene(
     person: SavedPerson | None,
     voice: str | None,
     through: int | None = None,
+    owner_allows_moment_change: bool = False,
 ) -> Edited:
     """Validate the whole plan with the replacement, then update just that scene."""
     with transaction.atomic():
@@ -136,6 +183,12 @@ def edit_form_scene(
         scenes = list(job.scenes.select_for_update().order_by("number"))
         index = _scene_index(scenes, number)
         scene = scenes[index]
+        if (
+            not owner_allows_moment_change
+            and any(moment_edit_changes(job, scene, replacement))
+            and (refusal := protected_moment_refusal(job, scene))
+        ):
+            raise CantEdit(refusal)
         fields: dict[str, Any] = {}
         warnings: list[str] = []
         old_plan = scene_plan(scene)
@@ -532,13 +585,15 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
     return edited
 
 
-def remove_scene(scene: Scene) -> Edited:
+def remove_scene(scene: Scene, *, owner_allows_moment_change: bool = False) -> Edited:
     """Take `scene` out of the plan, the scenes after it moved one earlier. What was made and
     paid for it is kept. CantEdit while one of its steps is being made, or when it is the
     plan's only scene."""
     with transaction.atomic():
         job = Job.with_dropped.select_for_update().get(pk=scene.job_id)
         scene = Scene.objects.get(pk=scene.pk)
+        if not owner_allows_moment_change and (refusal := protected_moment_refusal(job, scene)):
+            raise CantEdit(refusal)
         running = scene.steps.filter(status=SceneStep.Status.RUNNING).first()
         if running is not None:
             step_name = stale.STEP_NAMES.get(running.kind, "scene work")
@@ -555,6 +610,10 @@ def remove_scene(scene: Scene) -> Edited:
             warnings.append(
                 "The removed scene was the key moment. Choose a new key moment with write_plan."
             )
+        if remaining and job.main_moment_id == scene.pk:
+            warnings.append(
+                "The removed scene was the main moment. Choose a new main moment with write_plan."
+            )
         take_out(job, [scene])
         renumber(job, remaining)
         return Edited(changed={number: ["removed"]}, warnings=warnings)
@@ -568,6 +627,9 @@ def take_out(job: Job, scenes: Sequence[Scene]) -> None:
         job.key_moment_id = None
         job.key_moment_face = ""
         job.save(update_fields=["key_moment", "key_moment_face"])
+    if job.main_moment_id in removed:
+        job.main_moment_id = None
+        job.save(update_fields=["main_moment"])
     _move_chat_scenes(job, dict.fromkeys(scene.number for scene in scenes))
 
 

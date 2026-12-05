@@ -2,6 +2,7 @@
 picture made from one."""
 
 import logging
+from typing import Literal
 
 from django.conf import settings
 from pydantic import BaseModel, Field
@@ -11,7 +12,7 @@ from chat import waiting_messages
 from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, Handoff, Image, UnusableReply
-from jobs import notices, page, product_card, step_lines
+from jobs import cast, notices, page, product_card, step_lines
 from jobs.models import Job, Scene, SceneStep
 from jobs.presenter_words import presenter_words
 
@@ -34,11 +35,25 @@ colours, parts, printed words and contents? Where the photos don't show a part, 
 words say how it looks. Very tiny letters, such as the fine print on a label, don't fail \
 it. Big letters, such as the brand name and the main logo words, must still match. \
 If neither the photos nor the page shows what a part looks like, a plausible version passes.
+For either product bar, fail a missing, extra or moved part, a wrong shape, colour or \
+material, or wrong or garbled big lettering.
+{product_rule}
 2. Does anything in the picture break physics: something no real camera could film, such as \
 a person brushing hair with no head under it, a hand that isn't joined to an arm, an object \
 floating, or a thing passing through another? A slightly wrong hand doesn't fail it.
 {more}Fail a question only for what you can see in the picture, and name every wrong part \
 and where it is."""
+
+ProductBar = Literal["people", "product"]
+
+PRODUCT_RULES: dict[ProductBar, str] = {
+    "product": "Product bar: every visible part and detail must match the photos. "
+    "Keep the tiny-letter exception above.",
+    "people": "People bar: a fine surface detail such as an engraving, pierced pattern, "
+    "weave, texture or fine print may be drawn slightly differently if the product still "
+    "reads as the same piece at its size in this picture on a phone screen. Name any such "
+    "difference in your short passing answer for question 1.",
+}
 
 STARTING_PICTURE_CONTEXT = """\
 This is the starting picture: the first frame of the scene, which is filmed from it. You are \
@@ -62,12 +77,14 @@ picture.
 """
 
 
-def instructions(starting: bool, *, passed_start: bool = False) -> str:
+def instructions(
+    starting: bool, *, passed_start: bool = False, product_bar: ProductBar = "product"
+) -> str:
     """Check both pictures for fidelity and physics, and the start for action readiness."""
     more = END_PICTURE_FROM_PASSED_START if passed_start else ""
     if starting:
         more = STARTING_PICTURE_CONTEXT
-    return CHECK_INSTRUCTIONS.format(more=more)
+    return CHECK_INSTRUCTIONS.format(more=more, product_rule=PRODUCT_RULES[product_bar])
 
 
 class Answer(BaseModel):
@@ -93,6 +110,7 @@ class StartingPictureAnswers(PictureCheckAnswers):
 
 
 class PictureCheckHandoff(Handoff):
+    product_bar: ProductBar
     product_name: str
     product_colour: str
     page_text: str
@@ -132,6 +150,13 @@ def verdict(answer: PictureCheckAnswers) -> bool:
     )
 
 
+def findings(ruling: dict[str, object] | None) -> dict[str, object] | None:
+    """The picture check's result without the bar code selected for the check."""
+    if ruling is None:
+        return None
+    return {name: value for name, value in ruling.items() if name != "product_bar"}
+
+
 def check(
     job: Job,
     key: str,
@@ -149,7 +174,11 @@ def check(
     assert starting is None or passed_start is None
     if not settings.QUALITY_CHECKS:
         return {"status": "passed", "answers": None}
-    scene = scene_step.scene.number
+    planned_scene = scene_step.scene
+    scene = planned_scene.number
+    product_bar: ProductBar = (
+        "people" if planned_scene.saved_person_in_shot or cast.visible(planned_scene) else "product"
+    )
     owner = (
         "\n".join(
             message.text
@@ -167,6 +196,7 @@ def check(
         making=making or ("end picture" if starting is None else "starting picture"),
     )
     handoff = PictureCheckHandoff(
+        product_bar=product_bar,
         product_name=product_card.card_of(job).name,
         product_colour=product_colour,
         page_text=page.for_model(job.product.page_text),
@@ -187,7 +217,9 @@ def check(
                 job=job,
                 purpose="check_scene_picture",
                 instructions=instructions(
-                    starting is not None, passed_start=passed_start is not None
+                    starting is not None,
+                    passed_start=passed_start is not None,
+                    product_bar=product_bar,
                 )
                 + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else ""),
                 handoff=handoff,
@@ -243,5 +275,6 @@ def check(
         return {"status": "unchecked", "answers": None}
     return {
         "status": "passed" if verdict(answer) else "failed",
+        "product_bar": product_bar,
         "answers": answer.model_dump(),
     }

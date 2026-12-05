@@ -86,11 +86,21 @@ OWNER_LENGTH = pace.OWNER_LENGTH
 
 class OneAgentIdea(Idea):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
+    opens: str = Field(
+        description="The whole ad in one sentence, from start to finish: who does what with "
+        "the product, and how it ends."
+    )
     shots: list[Shot] = Field(
-        description="Write the idea's beats first, in the order they play: each beat is one "
-        "shot, as long as its action takes at real speed. Don't start from a length: the app "
+        description="Write the idea's shots first, in the order they play: each shot is one "
+        "moment at real speed. A people moment can include a few small actions. The app "
         "adds the end card to the shots, and that total is the idea's length. The end card is "
         "not a shot."
+    )
+    main_moment: int | None = Field(
+        default=None,
+        description="For an idea with people, the number (from 1) of the shot where the thing "
+        "the ad is about visibly happens with a person and the product in the shot. Name the "
+        "act itself, not just the reaction. Leave empty for a product-only idea.",
     )
     length_reason: str | None = Field(
         default=None,
@@ -218,11 +228,10 @@ class ShowPlanCard(Tool):
         if not all(text.strip() for text in (self.opening, self.buy, self.pick_why)):
             return "it needs an opening, the kind of buy and why you picked the idea."
         for number, idea in enumerate(self.ideas, start=1):
-            if not all(
-                text.strip()
-                for text in (idea.kind, idea.title, idea.built_on, idea.opens, idea.why)
-            ):
-                return f"idea {number} needs its kind, title, what it is built on, opening and why."
+            if not all(text.strip() for text in (idea.kind, idea.title, idea.built_on, idea.why)):
+                return f"idea {number} needs its kind, title, what it is built on and why."
+            if not idea.opens.strip():
+                return f"idea {number}, {idea.title!r}, needs its sentence about what the ad shows."
         named = _option(job, self.option_named)
         if self.option_named.strip() and not named:
             return f"{self.option_named!r} is not one of the page's product options."
@@ -319,6 +328,18 @@ class OneAgentShowPlanCard(ShowPlanCard):
                 return f"idea {number}, {idea.title!r}, needs {' and '.join(missing)}."
             if problem := _shots_problem(idea, given):
                 return f"idea {number}, {idea.title!r}, {problem}"
+            product_only = (idea.who_is_on_screen or "").strip().casefold().startswith("no one")
+            if product_only and idea.main_moment is not None:
+                return (
+                    f"idea {number}, {idea.title!r}, has no one on screen. "
+                    "Leave its main moment empty."
+                )
+            if not product_only and not 1 <= (idea.main_moment or 0) <= len(idea.shots):
+                return (
+                    f"idea {number}, {idea.title!r}, needs the main moment as a number from its "
+                    "shot list. This is where the act the ad is about visibly happens with a "
+                    "person and the product in the shot, not just the reaction."
+                )
         return None
 
     def _card(self, job: Job) -> dict[str, Any]:
@@ -361,7 +382,7 @@ def idea_seconds(idea: OneAgentIdea) -> int:
 
 def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
     if len(idea.shots) < 2:
-        return "needs at least two shots, each one action at real speed."
+        return "needs at least two shots, each one moment at real speed."
     for number, shot in enumerate(idea.shots, start=1):
         if not shot.shows.strip():
             return f"shot {number} needs what it shows."
@@ -370,7 +391,7 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
             return (
                 f"shot {number} is {shot.seconds:g} seconds; "
                 f"{'a first shot' if number == 1 else 'a shot'} needs at least {shortest:g} "
-                "seconds to read. Give it the time its action takes, or join it to the next shot."
+                "seconds to read. Give the moment enough time, or join it to the next shot."
             )
         if shot.seconds + 1e-6 < (
             needed := shot.spoken_words / pace.FIXED_WORDS_PER_SECOND + pace.SECONDS_AFTER_THE_LINE
@@ -382,7 +403,7 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
         if shot.seconds > pace.LONGEST_CLIP_SECONDS:
             return (
                 f"shot {number} is {shot.seconds:g} seconds; a shot is at most "
-                f"{pace.LONGEST_CLIP_SECONDS} seconds. Split it into two actions."
+                f"{pace.LONGEST_CLIP_SECONDS} seconds. Split the moment across two shots."
             )
     if given is not None:
         total = _shots_total(idea)
@@ -439,7 +460,7 @@ def shown(card: PlanCard) -> dict[str, object]:
                         **{
                             key: value
                             for key, value in idea.items()
-                            if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
+                            if key not in {"who_is_on_screen", "spoken_lines", "main_moment"}
                         },
                     }
                     for idea in question["choices"]
@@ -875,10 +896,13 @@ def _acknowledge(session: Session, card: PlanCard | None, job: Job) -> None:
         else session.jobs.exclude(pk=job.pk).exists()
     )
     ad = f"Ad {job.number}: " if numbered else ""
+    text = f"{ad}I'll make {title}{which}, about {job.target_seconds} seconds."
+    if idea and not plan.get("owner_idea") and (shots := _numbered_shots(idea)):
+        text += f"\n\n{idea['opens']}\n\n{shots}"
     messages.add(
         session,
         role=Message.Role.AGENT,
-        text=f"{ad}I'll make {title}{which}, about {job.target_seconds} seconds.",
+        text=text,
         answers_plan_card=card.pk if card is not None else None,
     )
 
@@ -892,18 +916,30 @@ def _idea_kind(idea: dict[str, Any]) -> str:
     return str(idea["kind"]) if "kind" in idea else _legacy_plan_label(idea["style"])
 
 
+def _numbered_shots(idea: dict[str, Any]) -> str:
+    return "\n".join(
+        f"{number}. {shot['shows']}" for number, shot in enumerate(idea.get("shots", ()), start=1)
+    )
+
+
 def _idea_detail(idea: dict[str, Any]) -> str:
     why = idea.get("why") or idea.get("doubt") or ""
     difference = idea.get("different_from_video", "")
+    shots = _numbered_shots(idea)
+    sentence = "Whole ad" if shots else "Opens"
     detail = (
         f"“{idea['title']}”, {_idea_kind(idea)}, {idea['seconds']} seconds; "
-        f"built on: {idea['built_on']} Opens: {idea['opens']} Why it fits: {why}"
+        f"built on: {idea['built_on']} {sentence}: {idea['opens']} Why it fits: {why}"
         + (f" Different from their video: {difference}" if difference else "")
     )
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
+    if shots:
+        detail += f"\nShots:\n{shots}"
+    if main_moment := idea.get("main_moment"):
+        detail += f"\nMain moment in this idea: shot {main_moment}."
     return detail
 
 
