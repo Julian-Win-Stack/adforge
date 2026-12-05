@@ -29,7 +29,11 @@ cd /srv/adforge && deploy/deploy.sh <branch-or-commit>
 
 ## Running ads on Azure
 
-Use the scripts in `scripts/ad-runs/` (README there). They drive the API on the VM, so the ads show in the Azure app:
+Use the scripts in `scripts/ad-runs/` (README there). They drive the API on the VM, so the ads show in the Azure app. Every call needs the machine key, so export it first (the scripts send it as `Authorization: Bearer`; without it the API answers 401):
+
+```sh
+export ADFORGE_MACHINE_KEY=$(grep '^ADFORGE_MACHINE_KEY=' /srv/adforge/deploy/.env | cut -d= -f2-)
+```
 
 | Call | What it does |
 |---|---|

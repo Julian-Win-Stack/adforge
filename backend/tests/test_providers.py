@@ -64,7 +64,7 @@ from jobs import page
 from jobs.models import Job
 from jobs.notices import warnings_for_ad
 
-from .conftest import openai_turn, picture
+from .conftest import openai_turn, picture, shop_owner
 from .test_assembly import generate
 
 pytestmark = pytest.mark.django_db
@@ -138,7 +138,7 @@ def test_openai_text_says_how_long_to_wait_when_busy(
 
     with use_model(OpenAIProvider()):
         said = take_turn(
-            session=Session.objects.create(),
+            session=Session.objects.create(owner=shop_owner()),
             purpose="produce",
             instructions="You are the producer.",
             conversation=[Said(by="user", text="Hi")],
@@ -1301,7 +1301,7 @@ def _second_azure_account_answers(
 def _producer_turn(provider: OpenAIProvider) -> str:
     with use_model(provider):
         return take_turn(
-            session=Session.objects.create(),
+            session=Session.objects.create(owner=shop_owner()),
             purpose="produce",
             instructions="You are the producer.",
             conversation=[Said(by="user", text="Hi")],
@@ -1780,7 +1780,7 @@ def test_creatify_out_of_credits_fails_the_clip_as_out_of_money(
 def test_music_fal_refuses_for_money_is_not_asked_again_and_the_developer_is_told(
     httpserver: HTTPServer, fal: FalProvider, slept: list[float]
 ) -> None:
-    job = Job.start(Session.objects.create())
+    job = Job.start(Session.objects.create(owner=shop_owner()))
     httpserver.expect_request("/fal-ai/lyria3/pro").respond_with_json(FAL_EXHAUSTED, status=403)
 
     with use_model(fal), pytest.raises(RefusedForMoney):
@@ -1807,7 +1807,7 @@ def test_openai_text_out_of_money_is_not_waited_out_like_a_rate_limit(
 
     with use_model(OpenAIProvider()), pytest.raises(RefusedForMoney, match="quota"):
         take_turn(
-            session=Session.objects.create(),
+            session=Session.objects.create(owner=shop_owner()),
             purpose="produce",
             instructions="You are the producer.",
             conversation=[Said(by="user", text="Hi")],
@@ -1864,7 +1864,7 @@ def test_another_service_out_of_money_never_moves_pictures_to_azure(
 ) -> None:
     settings.AZURE_PICTURES_KEY = "azure-key"
     settings.AZURE_PICTURES_BASE_URL = "https://ours.openai.azure.com/openai/v1/"
-    job = Job.start(Session.objects.create())
+    job = Job.start(Session.objects.create(owner=shop_owner()))
     ModelCall.objects.create(
         session=job.session,
         job=job,

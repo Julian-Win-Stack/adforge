@@ -154,7 +154,6 @@ def run_note_case(
     execution: str,
 ) -> CaseResult:
     """Fix one case in the caller's database, already restored from the source run."""
-    from rest_framework.test import APIClient
 
     from chat import session_copy
     from chat.models import Message, Session
@@ -211,7 +210,9 @@ def run_note_case(
             use_call_observer(PaidCalls(ledger, case.id, execution)),
             held_dispatch() as dispatch,
         ):
-            api = APIClient()
+            from evals.staff import staff_client
+
+            api = staff_client()
             _send(api, str(copied.pk), case.note)
             sent_at = copied.messages.filter(role=Message.Role.USER).latest("seq").created_at
             _settle(dispatch)

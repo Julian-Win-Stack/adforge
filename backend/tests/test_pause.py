@@ -35,6 +35,7 @@ from .conftest import (
     producer_turns,
     recorded,
     results_of,
+    shop_owner,
 )
 from .test_producer_messages import what_the_user_said
 from .test_producer_restarts import WorkerStopped, the_worker_stops
@@ -764,7 +765,7 @@ def test_pausing_while_another_session_works_holds_and_cancels_but_starts_no_pro
     three_scenes_started: None,
     session_id: str,
 ) -> None:
-    working = Session.objects.create()
+    working = Session.objects.create(owner=shop_owner())
     Session.objects.filter(pk=working.pk).update(producer_running=True)
     turns = producer_turns()
 

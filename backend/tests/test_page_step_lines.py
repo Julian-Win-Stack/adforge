@@ -28,6 +28,7 @@ from .conftest import (
     a_producer_last_beat,
     recorded,
     shampoo_picked,
+    signed_in_client,
 )
 from .test_producer_page import notices, reading
 from .test_product_videos import picks_videos, player, tiny_mp4  # noqa: F401
@@ -55,17 +56,17 @@ def test_a_first_page_read_reports_each_phase_until_it_ends(
 
     def during(answer: dict[str, Any]) -> Callable[[], dict[str, Any]]:
         def observe() -> dict[str, Any]:
-            seen.append(_line(APIClient(), session_id))
+            seen.append(_line(signed_in_client(), session_id))
             return answer
 
         return observe
 
     def copy(request: ModelRequest[Any]) -> dict[str, Any]:
-        seen.append(_line(APIClient(), session_id))
+        seen.append(_line(signed_in_client(), session_id))
         return KEEP_PAGE_TEXT
 
     def observe_video_step() -> None:
-        seen.append(_line(APIClient(), session_id))
+        seen.append(_line(signed_in_client(), session_id))
         video_lines.append(
             StepLine.objects.filter(session_id=session_id, active=True)
             .values_list("pk", flat=True)
@@ -101,7 +102,7 @@ def test_a_first_page_read_reports_each_phase_until_it_ends(
         _step("Watching the page's videos"),
     ]
     assert len(set(video_lines)) == 1 and video_lines[0] is not None
-    assert _line(APIClient(), session_id) is None
+    assert _line(signed_in_client(), session_id) is None
 
 
 def test_a_page_that_cannot_be_opened_clears_the_line_and_still_asks_for_the_page(
@@ -116,7 +117,7 @@ def test_a_page_that_cannot_be_opened_clears_the_line_and_still_asks_for_the_pag
     seen: list[dict[str, str] | None] = []
 
     def missing(_: Request) -> Response:
-        seen.append(_line(APIClient(), session_id))
+        seen.append(_line(signed_in_client(), session_id))
         return Response("Gone", status=404)
 
     httpserver.expect_request("/products/gone").respond_with_handler(missing)
@@ -153,7 +154,7 @@ def test_a_page_video_watched_after_the_read_shows_its_line_without_an_agent_rep
     seen: list[dict[str, str] | None] = []
 
     def observe() -> dict[str, Any]:
-        seen.append(_line(APIClient(), session_id, after=before[-1]["seq"]))
+        seen.append(_line(signed_in_client(), session_id, after=before[-1]["seq"]))
         return watched()
 
     fake_model.respond("watch_video", observe)

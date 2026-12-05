@@ -11,6 +11,8 @@ from jobs.ad_photos import photos_for_ad
 from jobs.models import Job, ProducedItem, SceneStep
 from jobs.notices import warnings_for_ad
 
+from .conftest import owners_back
+
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
@@ -161,6 +163,7 @@ def test_existing_variant_keeps_its_picture_and_round_trips_its_own_inputs(
                 "second": 0.2,
             }
             assert SceneStep.objects.get(pk=step.pk).photo_id == photo.pk
+            owners_back()
             response = api.get(f"/api/sessions/{session.pk}/")
             assert response.status_code == 200
             assert [

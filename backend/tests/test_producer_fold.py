@@ -50,6 +50,7 @@ from .conftest import (
     producer_turns,
     results_of,
     sent_list_in_the_store,
+    shop_owner,
 )
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_scene_pictures import draw
@@ -783,7 +784,7 @@ def test_the_whole_window_is_the_input_the_models_page_gives(settings: Settings)
 def test_short_oldest_calls_never_hold_back_long_newer_ones_from_folding(
     settings: Settings,
 ) -> None:
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     # Ten calls whose one-sentence answers would only grow as a line, then four long ones.
     for number in range(14):
         long = number >= 10

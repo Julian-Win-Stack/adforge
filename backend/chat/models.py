@@ -1,8 +1,14 @@
 import uuid
+from typing import TYPE_CHECKING
 
+from django.conf import settings
 from django.db import models
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import User
 
 
 class Folder(models.Model):
@@ -10,12 +16,29 @@ class Folder(models.Model):
     Removing it keeps its sessions; they go back to having no folder."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    name = models.CharField(max_length=100, help_text="Unique, whatever the letters' case.")
+    name = models.CharField(
+        max_length=100, help_text="Unique for its owner, whatever the letters' case."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="folders",
+        help_text="Whose sidebar it is in. Blank for folders made before accounts.",
+    )
 
     class Meta:
         ordering = ["created_at"]
-        constraints = [models.UniqueConstraint(Lower("name"), name="folder_name_unique_any_case")]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                "owner",
+                name="folder_name_unique_per_owner_any_case",
+                nulls_distinct=False,
+            )
+        ]
 
     def __str__(self) -> str:
         return self.name
@@ -51,6 +74,15 @@ class Session(models.Model):
         on_delete=models.SET_NULL,
         related_name="sessions",
         help_text="Where the user filed it in the sidebar. Blank for none.",
+    )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="sessions",
+        help_text="The account that made it. Blank for sessions made before accounts: only "
+        "staff see those.",
     )
     deleted_at = models.DateTimeField(
         null=True,
@@ -570,3 +602,17 @@ class Attachment(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} {self.position}"
+
+
+def sessions_visible_to(user: User) -> models.QuerySet[Session]:
+    """The sessions `user` may see: their own, or every one for staff (spec #1211). Hidden
+    sessions are left out."""
+    visible = Session.objects.filter(deleted_at__isnull=True)
+    return visible if user.is_staff else visible.filter(owner=user)
+
+
+def folders_of(user: User) -> models.QuerySet[Folder]:
+    """The folders in `user`'s sidebar: their own, and for staff also the folders made before
+    accounts, which have no owner."""
+    own = Q(owner=user) | Q(owner__isnull=True) if user.is_staff else Q(owner=user)
+    return Folder.objects.filter(own)

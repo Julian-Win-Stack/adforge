@@ -24,7 +24,6 @@ from django.conf import settings
 from django.db.models import Sum
 from pytest_django import Settings as SettingsWrapper
 from pytest_httpserver import HTTPServer
-from rest_framework.test import APIClient
 
 from adforge import settings as app_settings
 from agents import asked_changes
@@ -55,6 +54,7 @@ from .conftest import (
     picture,
     plan_for_scenes,
     shots_for,
+    signed_in_client,
 )
 from .test_free_scene_plan import free_from_checked
 from .test_one_agent_film import film as film_scene
@@ -288,7 +288,7 @@ def make_the_ad(
         turn(says="The plan is ready."),
     )
     say(f"Make an ad for {link}")
-    assert _answer_the_card(APIClient(), str(Session.objects.get().pk), None)
+    assert _answer_the_card(signed_in_client(), str(Session.objects.get().pk), None)
     _make_scenes_directly(fake_model, say, steps, plan)
     job = Job.objects.get()
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists(), "no finished ad"

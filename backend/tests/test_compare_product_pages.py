@@ -37,6 +37,7 @@ from .conftest import (
     paid_for,
     photo,
     shampoo_picked,
+    signed_in_client,
 )
 from .test_plan_card import CARD, _the_card
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
@@ -182,7 +183,7 @@ def test_the_pick_is_visible_while_the_compared_page_is_checked_and_photos_are_r
 
     def post_links() -> None:
         try:
-            sent = APIClient().post(
+            sent = signed_in_client().post(
                 url,
                 {"text": "Choose a product for me.\n" + "\n".join(product_links)},
                 format="json",

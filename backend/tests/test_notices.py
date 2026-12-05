@@ -21,6 +21,7 @@ from .conftest import (
     given_to_the_producer,
     labelled_by_the_call,
     results_of,
+    shop_owner,
 )
 from .test_write_plan import free_plan_from
 
@@ -76,7 +77,7 @@ def test_only_a_notice_for_the_owner_is_shown_with_its_level_and_every_one_is_ke
 def test_the_session_returns_a_shared_notice_once_along_with_each_ads_notice(
     api: APIClient,
 ) -> None:
-    session = Session.objects.create()
+    session = Session.objects.create(owner=shop_owner())
     first = Job.start(session)
     second = Job.start(session)
     answers = {"url": "https://shop.example/mug", "files": {"marked": "marked.json"}}
