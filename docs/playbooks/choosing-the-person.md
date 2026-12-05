@@ -1,6 +1,6 @@
 # Choosing the person
 
-This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
+This playbook gives advice, and the shop owner's ask wins over it. A line that code checks says so.
 
 ## Five reminders
 

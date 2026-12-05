@@ -1,10 +1,10 @@
 # Edit playbook
 
-This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
+This playbook gives advice, and the shop owner's ask wins over it. A line that code checks says so.
 
 ## Five reminders
 
-- Put a short hook on the first shot using the page's words.
+- Put a short hook on the first shot; any claim in it is one the page supports.
 - Keep words clear of faces, the product and app controls.
 - Cut after the action lands and before the picture drifts.
 - Land cuts on beats when that keeps spoken words whole.
@@ -18,7 +18,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## Words on screen
 
-- Put one short hook on the first shot within the first 3 seconds. Use the page's strongest words and make only claims the page supports.
+- Put one short hook on the first shot within the first 3 seconds. Make only product claims the page or the owner supports, in their wording; a line about the people or the moment may be your own.
 - Give each text one idea in 3 to 8 words. Let it play for 2.5 to 4 seconds, long enough to read aloud once. Give viewers one thing to read at a time.
 - Say less than the picture. Use a line for the feeling or what the picture cannot say. The facts and price can wait for the end card.
 - Use page facts where they help the ad's reason to buy. For social proof, quote a real review word for word and include the reviewer's name and rating as the page gives them. For quality, use material or warranty facts. For an offer, show the price and deadline.
@@ -42,7 +42,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 - Use the product-photo colours first and keep the shop's logo. Choose the website's colours only when they show a real brand colour. A white, black and grey website alone gives no brand colour. Use at most two shipped fonts and two or three sizes per ad. Size the opening line at about 6% of the frame height (115 px on a 1920 px frame) and later lines at about 3% (60 px). Keep placement consistent across shots.
 - When cropping a product photo on the words page, keep the full printed design and lettering in view. Cropped lettering can read as a misprint.
 - Use a soft dark gradient or a pill behind text over busy footage.
-- Use wording from the page or the owner verbatim. Leave unconfirmed details such as a sale price or size off.
+- Use the page's or the owner's wording for product facts. Leave unconfirmed details such as a sale price or size off.
 
 ### End card
 
@@ -58,10 +58,10 @@ Read the words-page findings before joining. Fix a missing end-card product phot
 
 ## Cutting
 
-- Stay within the clean seconds reported by the clip check.
+- Stay within the clean seconds reported by the clip check. Code checks this.
 - Start when things are already moving. Skip the moments when a hand or camera is getting going.
 - End when the action lands, before it drifts. Slide the trim window to keep the key moment on screen before moving a cut or refilming.
-- Use at least 2 clean seconds per shot. Use 1.5 seconds only for the opening hook.
+- Use at least 2 clean seconds per shot, or 1.5 seconds for the opening hook. Code checks this.
 - Hold each shot long enough to read its text once.
 - With music, move the cut within the clean time to land on a beat.
 - Keep each shot in one continuous piece. Several quick cuts within the same view look broken.

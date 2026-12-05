@@ -54,7 +54,10 @@ def test_in_the_christmas_season_the_producer_is_told_every_turn_to_offer_a_gift
         assert "gift moment" in note
         assert "Make the gift idea your pick whenever people often give" in note
         assert "say in pick_why why the gift idea is not the pick" in note
-        assert "only when the page states it" in note
+        packaging, wrapped_by_giver = note.split("wrapped by the giver", 1)[0], note
+        assert "shop's own" in packaging and "delivery" in packaging
+        assert "only when the page states" in packaging
+        assert "wrapped by the giver" in wrapped_by_giver
 
 
 @pytest.mark.parametrize("day", ["2026-10-31", "2026-12-25", "2027-03-10"])
