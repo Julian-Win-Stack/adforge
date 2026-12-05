@@ -188,6 +188,8 @@ export type Message = {
   plan_card?: PlanCard | null;
   /** On the shop owner's answer to a plan card: the card's id. */
   answers_plan_card?: number | null;
+  /** The owner used Send now on it: the agent reads it at once, and it can't be changed. */
+  sending_now?: boolean;
   /** The saved answer on a message that closes a card, even when the card was polled earlier. */
   plan_card_answer?: PlanCard["answer"];
 };
@@ -562,6 +564,16 @@ export async function editWaitingMessage(sessionId: string, seq: number, text: s
   return readJson<Message>(response);
 }
 
+/** Send now: the agent reads this waiting message at once, cutting what it is deciding;
+ * work being made keeps running. */
+export async function sendWaitingMessageNow(sessionId: string, seq: number) {
+  const response = await fetch(
+    `/api/sessions/${sessionId}/messages/${seq}/send-now/`,
+    jsonRequest("POST", {}),
+  );
+  return readJson<Message>(response);
+}
+
 export async function removeWaitingMessage(sessionId: string, seq: number) {
   const response = await apiFetch(`/api/sessions/${sessionId}/messages/${seq}/`, {
     method: "DELETE",
@@ -620,6 +632,8 @@ export type SendAs = {
   passages?: PassageReply[];
   fixes?: FixesRequest;
   photoFixes?: number[];
+  /** Send now: the agent reads it at once instead of after what it is deciding. */
+  sendNow?: boolean;
 };
 
 /** Whether a file the owner added is a video; anything else they add is a photo. */
@@ -641,6 +655,7 @@ export async function sendMessage(
     passages,
     fixes,
     photoFixes,
+    sendNow,
   }: SendAs = {},
 ): Promise<Sent> {
   const replies = passages?.length ? passages : undefined;
@@ -661,9 +676,16 @@ export async function sendMessage(
     for (const ad of photoAds ?? []) form.append("photo_ads", String(ad));
     for (const ad of videoAds ?? []) form.append("video_ads", String(ad));
     if (pastedPage) form.append("pasted_page", "true");
+    if (sendNow) form.append("send_now", "true");
     request = { method: "POST", body: form };
   } else {
-    request = jsonRequest("POST", { text, ad, passages: replies, fixes });
+    request = jsonRequest("POST", {
+      text,
+      ad,
+      passages: replies,
+      fixes,
+      ...(sendNow ? { send_now: true } : {}),
+    });
   }
   return readJson<Sent>(await apiFetch(`/api/sessions/${sessionId}/messages/`, request));
 }

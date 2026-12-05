@@ -52,6 +52,8 @@ class Creatify:
             headers={
                 "X-API-ID": os.environ["CREATIFY_API_ID"],
                 "X-API-KEY": os.environ["CREATIFY_API_KEY"],
+                # As gateway.creatify_adapter.USER_AGENT: Creatify counts our use by it.
+                "User-Agent": "adforge",
             },
         )
         self.fal = httpx.Client(

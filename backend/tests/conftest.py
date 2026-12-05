@@ -19,6 +19,7 @@ from uuid import UUID
 import PIL.Image
 import pytest
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from pydantic import BaseModel
@@ -535,9 +536,30 @@ def _ffmpeg_replayed(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
         monkeypatch.setattr(subprocess, "run", ffmpeg_replay.run)
 
 
+def signed_in_client(user: User | None = None) -> APIClient:
+    """An API client signed in as `user`, or as the shop owner every chat test uses (an
+    ordinary account, made on first use)."""
+    client = APIClient()
+    client.force_authenticate(user or shop_owner())
+    return client
+
+
+def shop_owner() -> User:
+    user, _ = User.objects.get_or_create(
+        username="owner@shop.test", defaults={"email": "owner@shop.test"}
+    )
+    return user
+
+
+def owners_back() -> None:
+    """Gives the shop owner back every chat without an owner. Migrating back before chats had
+    owners, as the migration tests do, drops every owner."""
+    Session.objects.filter(owner__isnull=True).update(owner=shop_owner())
+
+
 @pytest.fixture
 def api() -> APIClient:
-    return APIClient()
+    return signed_in_client()
 
 
 # What the watcher writes for a video, unless a test says: it shows the product, and no

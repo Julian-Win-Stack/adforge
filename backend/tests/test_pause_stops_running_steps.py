@@ -117,14 +117,19 @@ def test_a_message_sent_after_the_pause_does_not_let_the_running_draw_pay_again(
         say("Actually, carry on")
 
     step = a_draw_that_recolours_first(fake_model, say, monkeypatch, paused_then_written)
+    turns = producer_turns()
 
     steps.run_held()
 
     step.refresh_from_db()
     assert "draw_scene_picture" not in paid_for()
     assert step.status == SceneStep.Status.CANCELLED
-    # The owner has written since the pause, so the stop wakes the producer to read it.
-    told = [each.get("text", "") for each in given_to_the_producer(producer_turns())]
+    # The owner has written since, but the work is still on hold: the stop wakes nobody, and
+    # the producer reads it with the owner's next word. Its one turn answered their message.
+    assert producer_turns() == turns + 1
+    fake_model.respond("produce", turn(says="The picture stopped before paying again."))
+    say("What happened to the picture?")
+    told = [each.get("text", "") for each in given_to_the_producer(turns + 2)]
     assert any(step.result in text for text in told)
 
 

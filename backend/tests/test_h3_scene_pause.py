@@ -10,7 +10,7 @@ from jobs.models import SceneStep
 
 from .conftest import HeldSteps, handoffs, paid_for, results_of
 from .test_one_agent_scene_pictures import draw
-from .test_pause import pause
+from .test_pause import pause, resume
 from .test_producer_broll import calling, run
 from .test_scene_pictures import picture_checked  # noqa: F401
 from .test_scene_talking_agent import talking_ready  # noqa: F401
@@ -39,7 +39,11 @@ def test_an_owner_can_pause_a_queued_draw_and_continue_with_new_words(
     assert "draw_scene_picture" not in paid_for()
 
     current = "Keep its handle visible beside the presenter's face."
-    fake_model.respond("produce", turn(calls=[draw(1, description=current)]), turn())
+    fake_model.respond(
+        "produce",
+        turn(calls=[resume("Continue showing the handle"), draw(1, description=current)]),
+        turn(),
+    )
     say("Continue showing the handle")
     run(fake_model, steps)
 

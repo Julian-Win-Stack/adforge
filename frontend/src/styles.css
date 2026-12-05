@@ -991,6 +991,13 @@ button:disabled {
   opacity: 1;
 }
 
+/* Send now was used: the mark says so while the agent picks the message up, always shown. */
+.waiting-message.waiting-message-sending {
+  opacity: 1;
+  font-size: var(--font-size-12);
+  color: var(--text-2);
+}
+
 .waiting-message button {
   padding: 0 2px;
   border: 0;

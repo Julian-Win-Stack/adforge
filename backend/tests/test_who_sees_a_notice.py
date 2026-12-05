@@ -13,7 +13,7 @@ from jobs.models import Job
 from jobs.notices import post_notice, warnings_for_ad
 from jobs.work import NO_FIRECRAWL
 
-from .conftest import chat
+from .conftest import chat, shop_owner
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -72,7 +72,7 @@ def test_only_the_kinds_the_owner_can_act_on_are_for_the_owner() -> None:
 def test_each_kind_lands_in_the_chat_or_the_developer_record_never_both_never_neither(
     kind: notices.Kind, sentry_events: list[dict[str, Any]]
 ) -> None:
-    session = Session.objects.create(name="R8 a mug")
+    session = Session.objects.create(owner=shop_owner(), name="R8 a mug")
     job = Job.start(session, product_url="https://shop.example/mug")
 
     post_notice(job, kind, "What happened.", Message.Level.PROBLEM)
@@ -117,7 +117,7 @@ def test_a_fallback_leaves_the_owners_chat_but_is_kept_and_sent_to_sentry_by_kin
 def test_the_same_kind_in_other_words_is_one_group(
     sentry_events: list[dict[str, Any]],
 ) -> None:
-    session = Session.objects.create(name="R8 a mug")
+    session = Session.objects.create(owner=shop_owner(), name="R8 a mug")
     job = Job.start(session, product_url="https://shop.example/mug")
 
     for scene in (1, 2, 3):

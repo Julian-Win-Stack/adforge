@@ -21,14 +21,19 @@ There is no SSH. Two ways in:
 cd /srv/adforge && deploy/deploy.sh <branch-or-commit>
 ```
 
-- It refuses while ads are being made. Check nothing is running before `FORCE=1`: a restart kills running steps.
+- It builds first, then waits while ads are being made (checking every 30 s, up to `DEPLOY_WAIT_MINUTES`, default 60; then it exits 1 and restarts nothing), saves the database to `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (last 5 kept), and only then restarts. A run command that starts it must allow for the build plus the wait. An agent session on the VM (whose shell commands time out after about 10 min) starts it in the background (`nohup deploy/deploy.sh main > ~/deploy.log 2>&1 &`, or its tool's background mode) and reads the log; it never uses `FORCE=1` just because the wait is long.
+- `FORCE=1` skips the wait. Check nothing is running first: a restart kills running steps.
 - With no argument it builds what is checked out, local changes included (how a local-only test patch goes on).
 - A deploy that changes keys in `deploy/.env` only takes effect after `deploy.sh` restarts the containers.
 - Models the main Azure account's region can't deploy (`gpt-6.2-sol` in East US 2) run on a second Azure account in another region: set `AZURE_OPENAI_SECOND_KEY`, `AZURE_OPENAI_SECOND_BASE_URL` and `AZURE_OPENAI_SECOND_MODELS` in `deploy/.env`, then run `deploy.sh`. The startup log names the models that go there.
 
 ## Running ads on Azure
 
-Use the scripts in `scripts/ad-runs/` (README there). They drive the API on the VM, so the ads show in the Azure app:
+Use the scripts in `scripts/ad-runs/` (README there). They drive the API on the VM, so the ads show in the Azure app. Every call needs the machine key, so export it first (the scripts send it as `Authorization: Bearer`; without it the API answers 401):
+
+```sh
+export ADFORGE_MACHINE_KEY=$(grep '^ADFORGE_MACHINE_KEY=' /srv/adforge/deploy/.env | cut -d= -f2-)
+```
 
 | Call | What it does |
 |---|---|

@@ -6,6 +6,15 @@ A chat app that turns a product page link into a finished short UGC video ad. Th
 
 ### The conversation
 
+**Account**:
+A person's sign-in: their email and a password they chose from an invite. A shop owner's account sees only the sessions and folders it made.
+
+**Staff**:
+An account that sees and can act in every session, and makes invites. Scripts on the machine act as the staff account `machine`.
+
+**Invite**:
+A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.
+
 **Session**:
 One chat thread, named and returned to. Holds the whole conversation and every ad made in it.
 _Avoid_: Chat, thread, conversation, project
@@ -31,7 +40,7 @@ The product's or ad's warnings, with failures grouped in Sentry by kind.
 The short line in the waiting bubble that describes the newest operation still running. It names the scene for scene work. Page-reading lines belong to the chat and appear before there are scenes. A Step line is shown only while the operation runs.
 
 **Nudge**:
-A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message.
+A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message. None is given while the work is **On hold**.
 
 **Attachment**:
 A file a message carries: a photo the user attached, or a picture, sound or video the producer made. A scene's starting picture or clip carries its scene's number.
@@ -76,14 +85,22 @@ _Avoid_: Cancel, abort
 
 **Waiting message**:
 A shop owner's message whose number is past the session's Producer read mark. The chat shows “waiting” until the Producer has gathered it for its next model call. A pasted page waits until the page panel records its check result.
-The owner can edit its text or remove it and its files until the Producer or another reader has taken it. A passage reply or a message with marked fixes can only be removed.
+The owner can edit its text or remove it and its files until the Producer or another reader has taken it, or until they use **Send now** on it. A passage reply or a message with marked fixes can only be removed. Send now shows on it while it waits; once used, the mark says it is sending now until the Producer gathers it.
 
 **Pause**:
-The shop owner's button that stops the Producer at once and starts nothing until they write again. The Producer's turn in flight becomes a **Cut turn**; queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request. The chat's paused line is code's, and the Producer is not woken: it reads the pause's note and how far each step got with the owner's next message or plan card answer, which ends the pause.
+The shop owner's button that stops the Producer at once and starts nothing until they write again. The Producer's turn in flight becomes a **Cut turn**; queued scene steps are cancelled. A running step finishes the paid request it already sent, keeps what it made, and stops before its next paid request. The chat's paused line is code's, and the Producer is not woken: it reads the pause's note and how far each step got with the owner's next message or plan card answer, which ends the pause. Every Pause also puts the work **On hold**, which the owner writing does not end.
 _Avoid_: Stop, hold, cancel
 
+**On hold**:
+The state of a session's work from a **Pause** until the Producer's `resume` call succeeds. `resume` must quote the owner's own words from a message sent after the Pause; code checks them. While on hold every Producer tool that starts work is refused, a step that finishes is saved without a chat message or picture and wakes nobody, no **Nudge** is given, and a worker restart starts no turn. Each turn that reads a new owner message on hold ends with a line saying that message decides. Free changes to the plan (editing, adding, removing or reordering scenes, filing a scene change, dropping an ad) still run on hold, so the Producer can apply a change and ask whether to carry on.
+_Avoid_: Paused (that ends when the owner writes)
+
 **Cut turn**:
-A Producer turn whose reply and unstarted tool calls are thrown away because the owner pressed Pause after the turn began. Each Pause raises the session's cut stamp; a turn remembers the stamp it began under, so it stays cut even once the owner's next message has ended the pause. A developer record keeps what a turn cut before it was saved said and asked for.
+A Producer turn whose reply and unstarted tool calls are thrown away because the owner pressed Pause or used Send now after the turn began. Each Pause, and each Send now with a turn in flight, raises the session's cut stamp; a turn remembers the stamp it began under, so it stays cut even once the owner's next message has ended the pause. A developer record keeps what a turn cut before it was saved said and asked for.
+
+**Send now**:
+The shop owner's action that makes the Producer read a waiting message at once: a "Send now" on the waiting message, or Cmd/Ctrl+Enter in the message box while the Producer works. With a turn in flight it becomes a **Cut turn**, and the Producer starts a new turn that reads every waiting message in the order typed, with one line from the app before the message sent now naming the calls not run and the steps still being made. Nothing else stops: steps keep running, nothing is cancelled, the chat is not paused. With no turn in flight it is an ordinary send; during a Pause it lets the Producer run and read it.
+_Avoid_: Force send, interrupt
 
 ### The agents
 

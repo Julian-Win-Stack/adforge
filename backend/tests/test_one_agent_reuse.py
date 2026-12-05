@@ -16,7 +16,7 @@ from jobs import colours, stale, work
 from jobs.library import SentList, StartingPicture, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, results_of
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, results_of, shop_owner
 from .test_free_scene_plan import free_from_checked, free_plan
 from .test_one_agent_cast import CAST, shot
 from .test_one_agent_film import film, keep, product_plan, write_through_chat
@@ -171,7 +171,7 @@ def test_picture_and_kept_clip_numbers_from_another_chat_are_refused(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, product_plan())
-    foreign = Session.objects.create()
+    foreign = Session.objects.create(owner=shop_owner())
     other = Job.start(foreign)
     scene = Scene.objects.create(job=other, number=1, status=Scene.Status.FINISHED)
     call = ToolCall.objects.create(session=foreign, call_id="foreign", tool="film", arguments={})

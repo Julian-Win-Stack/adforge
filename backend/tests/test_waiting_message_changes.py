@@ -24,6 +24,7 @@ from .conftest import (
     chat,
     given_to_the_producer,
     producer_turns,
+    signed_in_client,
 )
 from .test_note_photos import sending_notes
 from .test_one_agent_scene_pictures import draw
@@ -220,7 +221,7 @@ def test_an_edit_started_during_conversation_building_is_refused(
 
         try:
             with connection.execute_wrapper(while_taking_the_lock):
-                changed = APIClient().patch(url, {"text": "Fifteen seconds."}, format="json")
+                changed = signed_in_client().patch(url, {"text": "Fifteen seconds."}, format="json")
                 return changed.status_code, str(changed.json().get("detail", ""))
         finally:
             connections.close_all()

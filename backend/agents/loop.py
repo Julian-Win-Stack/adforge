@@ -13,7 +13,7 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache, partial
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
 from django.conf import settings
@@ -192,6 +192,10 @@ class Tool(BaseModel):
     # other tool of an agent that can be paused answers paused, so a new tool spends nothing
     # while paused unless it says it is free.
     runs_while_paused: ClassVar[bool] = False
+    # Whether it may run while the work is on hold after a Pause (spec #1183) though not while
+    # paused: a free change to the plan, so the producer can apply what the owner asked for
+    # and ask whether to carry on. Only resume ends the hold for the tools that make things.
+    runs_on_hold: ClassVar[bool] = False
     # Whether an exhausted safety-filter block makes the whole ad impossible (#628).
     # Optional work still hands its failure back for the agent to decide what to do.
     stops_ad_when_filter_blocks: ClassVar[bool] = False
@@ -442,6 +446,8 @@ def _turns(
             if app_call is None:
                 if locked is not None:
                     _decide_which_arrived_mid_work(locked)
+                    if agent.pausable:
+                        _note_the_hold(locked)
                 conversation, read_up_to, steps, notes = _conversation(agent, session)
                 withdrawn_wake = (
                     locked is not None
@@ -856,6 +862,9 @@ def settle(
     # A tool may commit its answer with its work before the loop finishes the checkpoint.
     # A restart settles that same answer without running the tool or applying a newer pause.
     committed = call.result if restarted and call.answer == "made" else ""
+    # One that had started before a worker stopped carries on as running work does: the hold
+    # a Pause puts on the work only refuses work not started yet.
+    began = restarted and call.started_at is not None
     if restarted and not committed and call.tool == "show_plan_card":
         from .plan_card import saved_card_answer
 
@@ -888,8 +897,12 @@ def settle(
             )
         elif new and agent.asks_why and not call.why and not _asked_why_before(agent, call):
             answer = ToolAnswer.cant(f"{NO_WHY} Nothing was done.")
-        elif _held_by_the_pause(agent, call, tool):
-            answer = ToolAnswer.cant(f"{REFUSED} {PAUSED} Nothing was done.")
+        elif _held_by_the_pause(agent, call, tool, exempt=not counted or began):
+            answer = ToolAnswer.cant(
+                f"{REFUSED} {PAUSED} Nothing was done."
+                if paused(call.session)
+                else f"{REFUSED} {ON_HOLD_REFUSAL}"
+            )
         else:
             try:
                 answer = _run(agent, call, tool)
@@ -1343,8 +1356,9 @@ def _conversation(
     picture on it. A notice is left out too: it is code telling the shop owner about a
     fallback, which the tool's result already told the agent, and given as the agent's own
     words it would read as something it said. So is the page panel's message: code keeps
-    its pasted page as the page, and a system note tells the agent so."""
-    from . import producer_tips
+    its pasted page as the page, and a system note tells the agent so. A message sent now
+    that cut a turn comes with the app's line of that instead (`send_now.line`)."""
+    from . import producer_tips, send_now
 
     said = list(
         session.messages.select_related("answers_plan_card", "marked_video").prefetch_related(
@@ -1411,8 +1425,16 @@ def _conversation(
                     text=f"{SYSTEM_NOTE} The following owner message is for ad {each.step_ad}."
                 )
             )
-        if isinstance(each, Message) and each.role == Message.Role.USER and each.arrived_mid_work:
-            conversation.append(StepFinished(text=f"{SYSTEM_NOTE} {MID_WORK}"))
+        if isinstance(each, Message) and each.role == Message.Role.USER:
+            # A message sent now that cut a turn has its own line, which says it all.
+            if each.send_now_cut is not None:
+                conversation.append(
+                    StepFinished(
+                        text=f"{SYSTEM_NOTE} {send_now.line(cast(Any, each.send_now_cut))}"
+                    )
+                )
+            elif each.arrived_mid_work:
+                conversation.append(StepFinished(text=f"{SYSTEM_NOTE} {MID_WORK}"))
         conversation.append(
             _as_given(
                 each,
@@ -1516,19 +1538,92 @@ def paused(session: Session) -> bool:
     return Session.objects.filter(pk=session.pk, paused_at__isnull=False).exists()
 
 
-def _held_by_the_pause(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> bool:
+def _held_by_the_pause(
+    agent: Agent, call: ToolCall, tool: type[Tool] | None, *, exempt: bool = False
+) -> bool:
     """Whether the shop owner's pause holds `call`: the agent can be paused, the tool isn't
-    one that runs while paused, and the session is paused."""
-    return (
-        agent.pausable and tool is not None and not tool.runs_while_paused and paused(call.session)
+    one that runs while paused, and the session is paused or its work on hold. A call
+    `exempt` from the hold is held by the pause alone: one code made for what the owner sent
+    (as reading a link they pasted), which is their own action and not the producer starting
+    work, or one that had started before a worker stopped."""
+    if not agent.pausable or tool is None or tool.runs_while_paused:
+        return False
+    if paused(call.session):
+        return True
+    return not exempt and not tool.runs_on_hold and on_hold(call.session)
+
+
+# The producer's note of a Pause opens at the Pause's own place in time, says the chat told
+# the owner already, and ends saying the hold lasts until the producer resumes
+# (agents/pause.py:note, agents/resume_tool.py).
+PAUSE_NOTE_OPENS = "The shop owner pressed Pause here."
+PAUSE_NOTE_TOLD = "The chat already told the shop owner it paused, so don't say it again."
+PAUSE_NOTE_ENDS = "The work is on hold."
+
+# What a tool that starts work answers while the work is on hold (spec #1183): from the shop
+# owner's Pause until the producer's resume call succeeds, whatever the owner wrote since.
+ON_HOLD_REFUSAL = (
+    "the work is on hold since the shop owner's Pause. If their message since then means the "
+    "work should carry on, with or without changes, call resume first with their exact words. "
+    "If they want to talk, wait or decide something first, answer them and start nothing. "
+    "Nothing was done."
+)
+
+# How the answer of a resume call that ended the hold begins (agents/resume_tool.py).
+RESUMED = "The work carries on."
+
+# The line given after the first owner message the producer reads while the work is on hold,
+# as the last thing it reads that turn (`_note_the_hold`). A shorter line, without its last
+# sentence, left the producer neither carrying on nor asking when the owner only changed what
+# to make.
+ON_HOLD_LINE = (
+    "The work is still on hold since the Pause. The message above decides. If it means carry "
+    "on, with or without changes, or picks one of the options you offered, call resume with "
+    "their words, then call again what is still needed. If they want to talk or decide "
+    "first, answer them and start nothing. If it only changes what to make and does not say "
+    "whether to carry on, apply the change and ask them in one short question whether to "
+    "carry on with the rest."
+)
+
+
+def on_hold(session: Session) -> bool:
+    """Whether the work in `session` is on hold, as the database has it now: from the shop
+    owner's Pause until the producer's resume call succeeds."""
+    return Session.objects.filter(pk=session.pk, on_hold_since__isnull=False).exists()
+
+
+def owner_messages_since(session: Session, at: datetime) -> QuerySet[Message]:
+    """The shop owner's messages sent after `at`: written after it, or written before and sent
+    with Send now after it."""
+    return session.messages.filter(
+        Q(created_at__gt=at) | Q(sent_now_at__gt=at), role=Message.Role.USER
     )
 
 
+def _note_the_hold(locked: Session) -> None:
+    """While the work is on hold, give the on-hold line after the owner messages the producer
+    is about to read for the first time, as the last thing it reads: a note not given yet,
+    dated now so it comes after them. One line per turn that reads such a message; once given,
+    it keeps its place."""
+    if locked.on_hold_since is None:
+        return
+    if (
+        not owner_messages_since(locked, locked.on_hold_since)
+        .filter(seq__gt=locked.producer_read_up_to)
+        .exists()
+    ):
+        return
+    waiting = locked.system_notes.filter(kind=SystemNote.Kind.ON_HOLD, read_at__isnull=True)
+    if not waiting.update(created_at=timezone.now()):
+        SystemNote.objects.create(session=locked, kind=SystemNote.Kind.ON_HOLD, text=ON_HOLD_LINE)
+
+
 def _not_run(session: Session, calls: Sequence[ToolCall]) -> None:
-    """Answer each call of a cut turn as not run, starting nothing, and add them to the
-    pause's note."""
+    """Answer each call of a cut turn as not run, starting nothing, and add them to what the
+    agent reads next of the cut: the pause's note, or the line of the message sent now."""
+    not_run = cut.not_run(session.pk)
     for call in calls:
-        _answer_unrun(call, cut.NOT_RUN)
+        _answer_unrun(call, not_run)
     cut.note_not_run(session, [(call.tool, call.arguments) for call in calls])
 
 

@@ -9,6 +9,7 @@ urlpatterns = [
     path("sessions/<uuid:session_id>/", api.session),
     path("sessions/<uuid:session_id>/messages/", api.session_messages),
     path("sessions/<uuid:session_id>/messages/<int:seq>/", api.session_message),
+    path("sessions/<uuid:session_id>/messages/<int:seq>/send-now/", api.send_message_now),
     path("sessions/<uuid:session_id>/pause/", api.pause_session),
     path("sessions/<uuid:session_id>/copy/", api.copy_session),
     path("sessions/<uuid:session_id>/scenes/", api.scenes),
