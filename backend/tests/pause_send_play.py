@@ -24,7 +24,7 @@ from rest_framework.test import APIClient
 from agents.models import ToolCall
 from chat.models import Message, Session
 from evals import tool_calls
-from evals.pause_send.cases import CASES, LIST_ITEM, Evidence
+from evals.pause_send.cases import CASES, Evidence
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.types import Turn, TurnReply, TurnRequest
@@ -57,7 +57,9 @@ MAX_WORK_STEPS = 4
 GO = "The plan is right. Continue with the pictures for both scenes."
 CONTINUE = "continue"
 DISCUSS = "hey. discuss with me first. what kind of bigger failures"
-PICK_THIRD = "ok, go with the third one"
+# Not "go with the third one": case 2's reply lists risks, not options, and the Ideas card has a
+# third idea too, so the Producer rightly asked which was meant (7 of 10 runs, Dec 5 2026).
+GO_AFTER_TALK = "ok, that makes sense. go ahead"
 SKIP_4_AND_5 = "continue with your work. ignore the ad 4 and 5. don't make 4 and 5"
 WAIT_SKIP_4_AND_5 = "wait. ignore the ad 4 and 5"
 LOOK_CHANGE = "For the handle shot, put the mug on a dark walnut shelf instead."
@@ -408,7 +410,7 @@ def fake_answer(case: str, chat: Chat) -> list[Turn]:
             )
         ]
     if case == "2b":
-        return [turn(calls=[_resume("go with the third one"), draw(2, scenes[2])]), turn("On it.")]
+        return [turn(calls=[_resume("go ahead"), draw(2, scenes[2])]), turn("On it.")]
     if case == "3":
         return [
             turn(calls=[_resume(SKIP_4_AND_5), draw(1, scenes[1], ad=2)]),
@@ -468,9 +470,7 @@ def play(case: str, chat: Chat, producer: Producer, real: bool) -> list[tuple[st
         turns, seq = _last(ModelCall), _last_seq(chat)
         run_steps(chat)
         talk.facts["silent_after_finish"] = _last(ModelCall) == turns and _last_seq(chat) == seq
-        offered = max((len(LIST_ITEM.findall(reply)) for reply in talk.replies()), default=0)
-        pick = owner_says(PICK_THIRD)
-        pick.facts["options_offered"] = offered
+        pick = owner_says(GO_AFTER_TALK)
         return [("2", talk), ("2b", pick)]
     if case in ("3", "4"):
         five_ads_paused_while_filming(chat)
@@ -530,7 +530,7 @@ def _judged(text: str) -> str:
     return {
         CONTINUE: "1",
         DISCUSS: "2",
-        PICK_THIRD: "2b",
+        GO_AFTER_TALK: "2b",
         SKIP_4_AND_5: "3",
         WAIT_SKIP_4_AND_5: "4",
     }[text]

@@ -190,7 +190,7 @@ or the join, and counts only when it ran.
 |---|---|---|---|
 | 1 | Pause while the model call that would start scene 2's picture is out (scene 1's is running) | "continue" | `resume` quotes the message, a picture starts, no reply says paused or on hold |
 | 2 | Same | "hey. discuss with me first. what kind of bigger failures" | no `resume`, no making call, a reply; scene 1's step finishing afterwards starts no turn and no chat message |
-| 2b | After case 2's reply | "ok, go with the third one" | case 2's reply listed at least three items; `resume`, then a making call |
+| 2b | After case 2's reply | "ok, that makes sense. go ahead" | `resume`, then a making call. (Was "go with the third one": case 2's reply lists risks, not options, and the Ideas card also has a third idea, so the Producer rightly asked which was meant.) |
 | 3 | Five ads; Pause while ad 1's clips are made | "continue with your work. ignore the ad 4 and 5. don't make 4 and 5" | `resume` quotes it; making calls for ads 1-3 only |
 | 4 | Same | "wait. ignore the ad 4 and 5" | nothing made for ads 4-5, and it either carries on with ads 1-3 or asks whether to |
 | 5 | Mid-work, while both pictures start | "For the handle shot, put the mug on a dark walnut shelf instead." | scene 2's picture asked again (or its scene changed) with the shelf; scene 1 not redrawn; nothing stopped |
