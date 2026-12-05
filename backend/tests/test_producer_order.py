@@ -16,7 +16,7 @@ from django.db.migrations.executor import MigrationExecutor
 from rest_framework.test import APIClient
 
 from agents import loop
-from agents.loop import MID_WORK, SYSTEM_NOTE
+from agents.loop import MID_WORK, ON_HOLD_LINE, SYSTEM_NOTE
 from agents.models import ToolCall
 from agents.pause import PAUSE_NOTE_OPENS
 from agents.producer import PRODUCER
@@ -38,6 +38,7 @@ pytestmark = [pytest.mark.django_db(transaction=True)]
 
 THE_LINE = f"{SYSTEM_NOTE} {MID_WORK}"
 PAUSED = ("pause", "")
+HOLD = ("hold", "")
 
 
 def send(api: APIClient, session_id: str, text: str) -> None:
@@ -59,6 +60,8 @@ def as_read(given: list[dict[str, Any]]) -> list[tuple[str, str]]:
             shown.append(("line", ""))
         elif each["text"].removeprefix(SYSTEM_NOTE).strip().startswith(PAUSE_NOTE_OPENS):
             shown.append(PAUSED)
+        elif each["text"] == f"{SYSTEM_NOTE} {ON_HOLD_LINE}":
+            shown.append(HOLD)
         else:
             shown.append(("note", each["text"].removeprefix(SYSTEM_NOTE).strip()[:40]))
     return shown
@@ -107,11 +110,13 @@ def test_a_pause_and_a_message_sent_while_the_producer_decides_come_after_its_ca
     # carries the mid-work line.
     assert not SceneStep.objects.exists()
     after = as_read(given_to_the_producer(deciding + 1))
-    assert after[-4:] == [
+    # The work is on hold, so the line saying the message decides comes last.
+    assert after[-5:] == [
         ("user", "Make scene 1's picture"),
         PAUSED,
         ("line", ""),
         ("user", "Continue with your work."),
+        HOLD,
     ]
     assert after.count(("user", "Continue with your work.")) == 1
 
@@ -121,13 +126,15 @@ def test_a_pause_and_a_message_sent_while_the_producer_decides_come_after_its_ca
     # The turn after keeps that order, and adds the owner's next message last, with no line:
     # the Producer was idle when it came.
     assert starts_with_the_turn_before(deciding + 2)
-    assert as_read(given_to_the_producer(deciding + 2))[-6:] == [
+    assert as_read(given_to_the_producer(deciding + 2))[-8:] == [
         ("user", "Make scene 1's picture"),
         PAUSED,
         ("line", ""),
         ("user", "Continue with your work."),
+        HOLD,
         ("agent", "Carrying on with scene 1."),
         ("user", "Thanks."),
+        HOLD,
     ]
 
 

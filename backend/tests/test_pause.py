@@ -18,7 +18,7 @@ from rest_framework.test import APIClient
 
 from agents import cut, one_agent_scenes, producer_scenes, tasks
 from agents import pause as pause_module
-from agents.loop import MID_WORK, SYSTEM_NOTE
+from agents.loop import MID_WORK, ON_HOLD_LINE, SYSTEM_NOTE
 from agents.models import SystemNote, ToolCall
 from agents.pause import PAUSE_NOTE_OPENS, PAUSED_NOTICE
 from agents.producer import PRODUCER
@@ -54,6 +54,14 @@ def scene_call(scene: int, why: str) -> tuple[str, dict[str, Any]]:
     return (
         "draw_scene_picture",
         {"scene": scene, "description": why, "why": why},
+    )
+
+
+def resume(words: str, carries_on: str = "The work carries on.") -> tuple[str, dict[str, Any]]:
+    """The producer's call ending the hold, quoting the owner's `words`."""
+    return (
+        "resume",
+        {"owner_words": words, "carries_on": carries_on, "why": "The owner said to go on."},
     )
 
 
@@ -127,6 +135,11 @@ def notes_given(number: int) -> list[str]:
     ]
 
 
+def pause_note_given(number: int) -> str:
+    """The newest note of a pause the producer was given on its `number`th turn."""
+    return [note for note in notes_given(number) if PAUSE_NOTE_OPENS in note][-1]
+
+
 @pytest.fixture
 def three_scenes_started(
     fake_model: FakeModel, checked: None, steps: HeldSteps, say: Callable[..., None]
@@ -181,12 +194,17 @@ def test_pause_cancels_the_queued_steps_keeps_the_running_one_and_starts_nothing
     # each step and what it was for, with the finished picture, and calls what is needed.
     fake_model.respond(
         "produce",
-        turn(calls=[scene_call(2, "The owner wants scene 2 after all.")]),
+        turn(
+            calls=[
+                resume("Go on", "Scene 2 carries on, scene 3 is dropped."),
+                scene_call(2, "The owner wants scene 2 after all."),
+            ]
+        ),
         turn(says="Making scene 2's picture again."),
     )
     say("Go on, but only scene 2")
 
-    cancelled, running = notes_given(turns + 1)[-1].split("Still running")
+    cancelled, running = pause_note_given(turns + 1).split("Still running")
     assert "scene 2's starting picture" in cancelled
     assert "Scene 2 shows the mug in use." in cancelled
     assert "scene 3's starting picture" in cancelled
@@ -281,9 +299,11 @@ def test_a_message_sent_right_after_the_pause_still_holds_the_turns_calls_until_
     assert chat(api, session_id)[-1] == ("agent", "Sure. What should scene 1 show?")
     # Both are read on its next turn in the order they happened: the pause, then the message
     # with the line saying it came while the agent was working.
-    *_, paused_note, line = notes_given(producer_turns())
+    # The work stays on hold, and the line saying so is the last thing it reads.
+    *_, paused_note, line, held = notes_given(producer_turns())
     assert PAUSE_NOTE_OPENS in paused_note
     assert line == f"{SYSTEM_NOTE} {MID_WORK}"
+    assert held == f"{SYSTEM_NOTE} {ON_HOLD_LINE}"
     assert api.get(f"/api/sessions/{session_id}/").json()["paused"] is False
 
 
@@ -305,7 +325,7 @@ def test_after_reading_the_pause_and_a_go_on_message_the_agent_calls_again_and_i
     fake_model.respond(
         "produce",
         meanwhile(paused_then_written, turn(calls=[scene_call(1, "Scene 1 opens the ad.")])),
-        turn(calls=[scene_call(1, "Scene 1 opens the ad.")]),
+        turn(calls=[resume("Go on after all"), scene_call(1, "Scene 1 opens the ad.")]),
         turn(says="Making scene 1's picture."),
     )
 
@@ -770,7 +790,7 @@ def test_a_pause_with_nothing_waiting_or_running_tells_the_producer_so_with_the_
     fake_model.respond("produce", turn(says="What should I make?"))
     say("What now?")
 
-    told = notes_given(producer_turns())[-1]
+    told = pause_note_given(producer_turns())
     assert "No step was waiting, so none was cancelled." in told
     assert "Still running: none." in told
     # The chat said it paused, so the producer doesn't.
@@ -795,7 +815,7 @@ def test_the_pause_note_names_each_step_by_its_call_and_the_running_ones_oldest_
     fake_model.respond("produce", turn(says="What should change?"))
     say("Wait")
 
-    cancelled, running = notes_given(producer_turns())[-1].split("Still running")
+    cancelled, running = pause_note_given(producer_turns()).split("Still running")
     # The call that started it, with what it was asked.
     assert "draw_scene_picture {" in cancelled
     assert '"scene": 3' in cancelled
@@ -865,10 +885,10 @@ def test_the_scripted_producer_paused_with_two_steps_queued_and_one_running_re_c
     # step and what it was for, and re-calls the one still needed.
     producer.told(
         "Go on, but only scene 2",
-        scene_call(2, "The owner wants scene 2 after all."),
+        [resume("Go on"), scene_call(2, "The owner wants scene 2 after all.")],
         "Making scene 2's picture again.",
     )
-    cancelled, running = notes_given(turns + 1)[-1].split("Still running")
+    cancelled, running = pause_note_given(turns + 1).split("Still running")
     for scene, why in ((2, "Scene 2 shows the mug in use."), (3, "Scene 3 closes on the price.")):
         assert f"scene {scene}'s starting picture" in cancelled and why in cancelled
     assert "scene 1's starting picture" in running
