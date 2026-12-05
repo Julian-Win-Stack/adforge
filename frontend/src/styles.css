@@ -817,7 +817,8 @@ button:disabled {
   background: var(--glow);
 }
 
-.chat::after {
+.chat::after,
+.gate::after {
   z-index: -1;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23noise)'/%3E%3C/svg%3E");
   opacity: 0.07;
@@ -2113,7 +2114,9 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 
 @media (forced-colors: active) {
   .chat::before,
-  .chat::after {
+  .chat::after,
+  .gate::before,
+  .gate::after {
     background-image: none;
   }
 
@@ -5161,4 +5164,234 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 
 .mark-fix-thumbnail .mark-fix-box::before {
   inset: -2px;
+}
+
+/* ---------- Accounts ---------- */
+
+/* Holds the app, so it can stay underneath the sign-in page after a session ends. */
+.workspace:not([hidden]) {
+  display: contents;
+}
+
+/* The sign-in and invite pages: the chat's warm light and grain, and one lifted card. */
+.gate {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 24px 16px;
+  background: var(--bg);
+}
+
+.gate::before,
+.gate::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gate::before {
+  z-index: -2;
+  background: var(--glow);
+}
+
+.gate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(400px, 100%);
+  padding: 32px 28px 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-18);
+  background: var(--box-ground);
+  box-shadow: var(--shadow-box);
+  text-align: center;
+  animation: rise 400ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.gate-mark {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 14px;
+}
+
+.gate-title {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: var(--font-size-32);
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.gate-lead {
+  margin: 0 0 20px;
+  color: var(--text-2);
+  font-size: var(--font-size-15);
+  overflow-wrap: anywhere;
+}
+
+.gate-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+}
+
+.gate-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--font-size-13);
+  font-weight: 550;
+  color: var(--text-2);
+}
+
+.gate-field input,
+.invite-link-row input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-15);
+  font-weight: 400;
+}
+
+.gate-field input:focus,
+.invite-link-row input:focus {
+  border-color: var(--border-focus);
+}
+
+.gate-button {
+  min-height: 42px;
+  margin-top: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-15);
+  font-weight: 600;
+  transition: background 120ms;
+}
+
+.gate-button:hover:not(:disabled) {
+  background: var(--main-button-hover);
+}
+
+.gate-button:disabled {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.gate-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--font-size-13);
+}
+
+.gate-hint {
+  margin: -6px 0 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+.gate-note {
+  margin: 20px 0 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+/* Staff's invite dialog: it floats over the app, centred. */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg) 73%, transparent);
+}
+
+.invite-dialog {
+  width: min(440px, 100%);
+  padding: 18px 20px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.invite-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.invite-dialog-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-20);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.invite-dialog-text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  overflow-wrap: anywhere;
+}
+
+.invite-link-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.invite-link-row input {
+  flex: 1;
+  font-size: var(--font-size-13);
+}
+
+.invite-link-row .text-button {
+  padding: 8px 14px;
+}
+
+.invite-dialog .gate-error {
+  margin-top: 10px;
+}
+
+/* Staff see other owners' chats under each owner's email. */
+.owner-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The signed-in email and the account menu, at the foot of the sidebar. */
+.account-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  margin-top: 6px;
+  padding: 6px 4px 0 10px;
+  border-top: 1px solid var(--border);
+}
+
+.account-email {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
 }

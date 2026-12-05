@@ -88,6 +88,10 @@ function fakeBackend() {
     const method = init?.method ?? "GET";
     requests.push(`${method} ${url}`);
 
+    // Signed in as a shop owner, as /api/auth/me/ answers.
+    if (url === "/api/auth/me/")
+      return Response.json({ email: "owner@shop.example", is_staff: false });
+
     if (url === "/api/folders/" && method === "GET") return Response.json(folders);
 
     if (url === "/api/sessions/") {
@@ -372,6 +376,13 @@ function fakeBackend() {
   };
 }
 
+/** Renders the app and waits until it has asked who is signed in and shows the chats. */
+async function renderApp() {
+  const shown = render(<App />);
+  await screen.findByRole("navigation", { name: "Chats" });
+  return shown;
+}
+
 beforeEach(() => {
   // The clock still moves on its own (Testing Library waits on it); tests jump it ahead.
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
@@ -409,7 +420,7 @@ function sessionNames() {
 test("the first message starts a session, names it, and the agent's replies arrive as it polls", async () => {
   const backend = fakeBackend();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(screen.getByLabelText("Message"), "Make me an ad for https://shop.example/p/mug");
   await user.click(screen.getByRole("button", { name: "Send" }));
@@ -445,7 +456,7 @@ test("the first message starts a session, names it, and the agent's replies arri
 test("shows a picture, plays a sound and plays a video the agent made", async () => {
   const backend = fakeBackend();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.type(screen.getByLabelText("Message"), "Make me an ad for my mug");
   await user.click(screen.getByRole("button", { name: "Send" }));
   await findSaid("Make me an ad for my mug");
@@ -484,7 +495,7 @@ test("shows a picture, plays a sound and plays a video the agent made", async ()
 test("shows a scene's clip as it is made, after the notice that it started", async () => {
   const backend = fakeBackend();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.type(screen.getByLabelText("Message"), "Make scene 1's clip");
   await user.click(screen.getByRole("button", { name: "Send" }));
   await findSaid("Make scene 1's clip");
@@ -511,7 +522,7 @@ test("keeps the working dots going when a scene's clip lands before the agent an
   const mug = backend.existing("Mug ad", [["user", "Is scene 1 done yet?"]]);
   backend.setWorking(mug, true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Is scene 1 done yet?");
 
@@ -530,7 +541,7 @@ test("keeps the working dots going when a scene's clip lands before the agent an
 test("attaches photos to a message", async () => {
   const backend = fakeBackend();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(screen.getByLabelText("Message"), "This is my mug");
   await user.upload(screen.getByLabelText("Photos"), [
@@ -550,7 +561,7 @@ test("sends an attached video as a video", async () => {
   const backend = fakeBackend();
   const { revoke } = previewUrls();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(screen.getByLabelText("Message"), "Here is how the lid goes on");
   await user.upload(screen.getByLabelText("Photos"), [
@@ -577,7 +588,7 @@ test("renames a chat from its menu", async () => {
   const backend = fakeBackend();
   backend.existing("Make me an ad for my mug", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.click(await screen.findByRole("button", { name: "Make me an ad for my mug" }));
   const row = screen.getByRole("button", { name: "Make me an ad for my mug" }).closest("li")!;
@@ -601,7 +612,7 @@ test("lists sessions newest first and reopens one with its whole history", async
   ]);
   backend.existing("Kettle ad", [["user", "Make me an ad for my kettle"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await screen.findByRole("button", { name: "Kettle ad" });
   expect(sessionNames()).toEqual(["Kettle ad", "Mug ad"]);
@@ -635,7 +646,7 @@ test("takes a message while the agent is still working", async () => {
     ["agent", "Planning the ad"],
   ]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Planning the ad");
 
@@ -666,7 +677,7 @@ test("a message posted just before the owner sends still shows, in its place", a
     ["agent", "Planning the ad"],
   ]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Planning the ad");
 
@@ -691,7 +702,7 @@ test("a message posted while a poll is on its way, before the owner sends, still
     ["agent", "Planning the ad"],
   ]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Planning the ad");
 
@@ -717,7 +728,7 @@ test("shows a notice as its own line, marked or plain grey, never red, and keeps
   const mug = backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   backend.setWorking(mug, true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
 
@@ -761,7 +772,7 @@ test.each([
     const backend = fakeBackend();
     backend.refuseNextSend({ [field]: [reason] });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<App />);
+    await renderApp();
 
     await user.type(screen.getByLabelText("Message"), "This is my mug");
     if (photo) await user.upload(screen.getByLabelText("Photos"), photo);
@@ -785,7 +796,7 @@ test("says so when another session is making an ad, and keeps what was typed", a
   const busy = "Another ad is being made right now. Please try again once it's finished.";
   backend.refuseNextSendAsBusy(busy);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(screen.getByLabelText("Message"), "This is my mug");
   await user.click(screen.getByRole("button", { name: "Send" }));
@@ -799,7 +810,7 @@ test("says so when a message can't reach the server, keeps it, and sends it on t
   const backend = fakeBackend();
   backend.dropNextSend();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(screen.getByLabelText("Message"), "This is my mug");
   await user.click(screen.getByRole("button", { name: "Send" }));
@@ -825,7 +836,7 @@ test("the send button is off while a message is on its way, so a second tap send
   const mug = backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   backend.setWorking(mug, true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
   await user.type(screen.getByLabelText("Message"), "Faster");
@@ -852,7 +863,7 @@ test("says when polling loses the server, and stops saying so once it answers ag
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
 
@@ -876,7 +887,7 @@ test("a poll still on its way when another session is opened doesn't land in it"
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   backend.existing("Kettle ad", [["user", "Make me an ad for my kettle"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
 
@@ -902,7 +913,7 @@ test("a poll still on its way when another session is opened doesn't land in it"
 test("shift and enter start a new line without sending; enter alone sends", async () => {
   const backend = fakeBackend();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(
     screen.getByLabelText("Message"),
@@ -922,7 +933,7 @@ test("a photo taken off its chip isn't sent", async () => {
   const backend = fakeBackend();
   const { revoke } = previewUrls();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(screen.getByLabelText("Message"), "This is my mug");
   await user.upload(screen.getByLabelText("Photos"), [
@@ -966,7 +977,7 @@ test("a video keeps its name visible until its first frame has loaded", async ()
   fakeBackend();
   previewUrls();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.upload(
     screen.getByLabelText("Photos"),
@@ -988,7 +999,7 @@ test("a video the browser cannot picture shows its file name", async () => {
   fakeBackend();
   previewUrls();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.upload(
     screen.getByLabelText("Photos"),
@@ -1015,7 +1026,7 @@ function previewUrls() {
 test("the start screen offers one suggestion, and it fills the box", async () => {
   fakeBackend();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   expect(
     screen.queryByRole("button", { name: "Show the price and a promo code on screen" }),
@@ -1032,7 +1043,7 @@ test("the start screen offers one suggestion, and it fills the box", async () =>
 test("a suggestion goes after words already in the box", async () => {
   fakeBackend();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(screen.getByLabelText("Message"), "https://shop.example/mug");
   await user.click(
@@ -1052,7 +1063,7 @@ test("the chat is titled with the open session's name, Untitled without one, or 
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   backend.existing("", []);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   expect(chatTitle()).toBe("New chat");
 
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
@@ -1085,7 +1096,7 @@ test.each([
     const backend = fakeBackend();
     backend.existing(name, [["user", "Make me an ad"]]);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<App />);
+    await renderApp();
     await user.click(await screen.findByRole("button", { name: heading }));
     expect(chatTitle()).toBe(heading);
     expect(document.querySelector(".chat-title-site")?.textContent ?? null).toBe(site);
@@ -1095,7 +1106,7 @@ test.each([
 test("says so when the sessions can't be listed", async () => {
   const backend = fakeBackend();
   backend.cantListSessions();
-  render(<App />);
+  await renderApp();
 
   const told = await screen.findByRole("alert");
   expect(told.textContent).toBe("Couldn't load your chats.");
@@ -1138,7 +1149,7 @@ function scene(n: number, kind: Attachment["kind"], url: string): Attachment[] {
 /** Opens the session called `name`, as the owner would from the sidebar. */
 async function openSession(name: string) {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name }));
   return user;
 }
@@ -1534,7 +1545,7 @@ test("two photos pasted into the chat box with the same name can be removed sepa
   const backend = fakeBackend();
   previewUrls();
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
 
   await user.type(screen.getByLabelText("Message"), "This is my mug");
   pastePhotos(screen.getByLabelText("Message"), photoFile("front.png"));
@@ -2326,7 +2337,7 @@ test("the pause button stops the producer until the owner writes, and is offered
   const mug = backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   backend.setWorking(mug, true);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
   // A scene is still being made as the owner presses Pause.
@@ -2366,7 +2377,7 @@ test("a chat's row has one ⋯ button and no copy icon or pencil; its menu offer
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Mug ad" }));
   await findSaid("Make me an ad for my mug");
 
@@ -2389,7 +2400,7 @@ test("a chat's row has one ⋯ button and no copy icon or pencil; its menu offer
 
 test("a new chat with nothing said has nothing to copy", async () => {
   fakeBackend();
-  render(<App />);
+  await renderApp();
   await screen.findByRole("heading", { name: "What are we making today?" });
 
   expect(screen.queryByRole("button", { name: "Make a copy" })).toBeNull();
@@ -2404,7 +2415,7 @@ test("Duplicate asks nothing, shows it is working, and opens the copy below its 
   ]);
   backend.existing("Kettle ad", [["user", "Make me an ad for my kettle"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me an ad for my kettle");
 
@@ -2446,7 +2457,7 @@ test("the menu only offers Duplicate for chats with messages, even when their na
   backend.existing("Named but empty", []);
   backend.existing("", [["agent", "Send a product link when you're ready."]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await openRowMenu(user, "Named but empty");
   await waitFor(() =>
     expect(backend.requests).toContain(
@@ -2467,7 +2478,7 @@ test("duplicating an older chat keeps the copy in its source's day group", async
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
   vi.setSystemTime(new Date(NOW));
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await openRowMenu(user, "Mug ad");
   await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
 
@@ -2483,7 +2494,7 @@ test("a refused Duplicate shows the server's reason in the session list and chan
   backend.existing("Mug ad", [["user", "Make me a mug ad"]]);
   backend.existing("Kettle ad", [["user", "Make me a kettle ad"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(await screen.findByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me a kettle ad");
   const original = await openRowMenu(user, "Mug ad");
@@ -2507,7 +2518,7 @@ test("a chat can be duplicated by keyboard from its row's ⋯ button", async () 
   const backend = fakeBackend();
   backend.existing("Mug ad", [["user", "Make me a mug ad"]]);
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await screen.findByRole("button", { name: "Mug ad" });
   // Hide chats, New chat, New folder, then the chat and its ⋯ button.
   for (let i = 0; i < 5; i++) await user.tab();
@@ -2531,7 +2542,7 @@ test("on a phone a chat can be duplicated inside its folder without hovering or 
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(hover: none)" }));
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<App />);
+  await renderApp();
   await user.click(screen.getByRole("button", { name: "Show chats" }));
   await user.click(await screen.findByRole("button", { name: "Round 1, 1 chat" }));
   const row = screen.getByRole("button", { name: "Mug ad" }).closest("li")!;

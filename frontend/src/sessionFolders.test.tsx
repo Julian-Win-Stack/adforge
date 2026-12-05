@@ -20,6 +20,10 @@ function fakeBackend() {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ method, url, body });
 
+    // Signed in as a shop owner, as /api/auth/me/ answers.
+    if (url === "/api/auth/me/")
+      return Response.json({ email: "owner@shop.example", is_staff: false });
+
     if (url === "/api/sessions/" && method === "GET") return Response.json(sessions);
     if (url === "/api/folders/") {
       if (method === "GET") return Response.json(folders);
@@ -108,6 +112,13 @@ function fakeBackend() {
   };
 }
 
+/** Renders the app and waits until it has asked who is signed in and shows the chats. */
+async function renderApp() {
+  const shown = render(<App />);
+  await screen.findByRole("navigation", { name: "Chats" });
+  return shown;
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date(NOW));
@@ -127,7 +138,7 @@ function sidebar() {
 test("the chat header and sidebar follow a session name changed by a message edit", async () => {
   const server = fakeBackend();
   const id = server.session("Stoneware mug");
-  render(<App />);
+  await renderApp();
 
   const session = await sidebar().findByText("Stoneware mug");
   await act(async () => {
@@ -169,7 +180,7 @@ test("folders are listed in number order, closed, each saying how many sessions 
   backend.session("Kettle ad", round2);
   backend.session("Lamp ad", round10);
   backend.session("Teapot ad");
-  render(<App />);
+  await renderApp();
 
   await sidebar().findByRole("button", { name: "Round 2, 2 chats" });
   expect(folderNames()).toEqual(["Round 2, 2 chats", "Round 10, 1 chat"]);
@@ -183,7 +194,7 @@ test("a folder opens to show its sessions, newest first, and closes again", asyn
   backend.session("Mug ad", round2);
   backend.session("Kettle ad", round2);
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const toggle = await sidebar().findByRole("button", { name: "Round 2, 2 chats" });
   await user.click(toggle);
@@ -204,11 +215,11 @@ test("a folder stays open after the page is loaded again", async () => {
   const round2 = backend.folder("Round 2");
   backend.session("Mug ad", round2);
   const user = setup();
-  const { unmount } = render(<App />);
+  const { unmount } = await renderApp();
   await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 chat" }));
   unmount();
 
-  render(<App />);
+  await renderApp();
 
   await screen.findByRole("list", { name: "Round 2" });
 });
@@ -217,7 +228,7 @@ test("makes a new named folder", async () => {
   const backend = fakeBackend();
   backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await user.click(await sidebar().findByRole("button", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder name"), "Round 16{Enter}");
@@ -234,7 +245,7 @@ test("makes a new named folder", async () => {
 test("escape leaves a new folder unmade", async () => {
   fakeBackend();
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await user.click(await sidebar().findByRole("button", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder name"), "Round 16{Escape}");
@@ -247,7 +258,7 @@ test("says why a folder can't be made, and keeps what was typed", async () => {
   const backend = fakeBackend();
   backend.folder("Round 3");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await user.click(await sidebar().findByRole("button", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder name"), "round 3{Enter}");
@@ -277,7 +288,7 @@ test("a chat's menu offers Rename, Move to folder and Delete, in words, and no l
   backend.folder("Round 2");
   backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const row = await openMenu(user, "Mug ad");
   expect(menuEntries()).toEqual(["Rename", "Move to folder", "Delete"]);
@@ -292,7 +303,7 @@ test("Move to folder is offered only when a folder exists", async () => {
   const backend = fakeBackend();
   backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await openMenu(user, "Mug ad");
   expect(menuEntries()).toEqual(["Rename", "Delete"]);
@@ -304,7 +315,7 @@ test("moves a chat into a folder from its menu, and the folder opens to show it"
   const mug = backend.session("Mug ad");
   backend.session("Kettle ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await openMenu(user, "Mug ad");
   await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
@@ -321,7 +332,7 @@ test("takes a chat out of its folder", async () => {
   const round2 = backend.folder("Round 2");
   const mug = backend.session("Mug ad", round2);
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 chat" }));
   await openMenu(user, "Mug ad", within(screen.getByRole("list", { name: "Round 2" })));
@@ -340,7 +351,7 @@ test("the folder list ticks the chat's folder, and offers No folder only to a ch
   backend.session("Mug ad", round2);
   backend.session("Kettle ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await openMenu(user, "Kettle ad");
   await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
@@ -365,7 +376,7 @@ test("the folder list can be left without moving the chat", async () => {
   backend.folder("Round 2");
   const mug = backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const row = await openMenu(user, "Mug ad");
   await user.click(screen.getByRole("menuitem", { name: "Move to folder" }));
@@ -384,7 +395,7 @@ test("the arrow keys go into the folder list and back out of it", async () => {
   backend.folder("Round 2");
   const mug = backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await openMenu(user, "Mug ad");
   await user.keyboard("{ArrowDown}");
@@ -408,7 +419,7 @@ test("renames a chat from its menu in the row; Escape leaves the name as it was"
   const backend = fakeBackend();
   backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   let row = await openMenu(user, "Mug ad");
   await user.click(screen.getByRole("menuitem", { name: "Rename" }));
@@ -436,7 +447,7 @@ test("an open folder with nothing in it says Empty, and no helper lines show", a
   const backend = fakeBackend();
   backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
   await sidebar().findByRole("button", { name: "Mug ad" });
   const nav = screen.getByRole("navigation", { name: "Chats" });
   expect(nav.textContent).not.toMatch(/Group sessions|One agent|session/i);
@@ -454,7 +465,7 @@ test("drops a dragged session onto a folder to move it there", async () => {
   const backend = fakeBackend();
   backend.folder("Round 2");
   const mug = backend.session("Mug ad");
-  render(<App />);
+  await renderApp();
 
   const session = await sidebar().findByRole("button", { name: "Mug ad" });
   const folder = sidebar().getByRole("button", { name: "Round 2, 0 chats" });
@@ -475,7 +486,7 @@ test("drops a session from a folder onto the loose list to take it out", async (
   const mug = backend.session("Mug ad", round2);
   backend.session("Kettle ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await user.click(await sidebar().findByRole("button", { name: "Round 2, 1 chat" }));
   const session = within(screen.getByRole("list", { name: "Round 2" })).getByRole("button", {
@@ -493,7 +504,7 @@ test("renames a folder", async () => {
   const backend = fakeBackend();
   backend.folder("Rnd 2");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const row = (await sidebar().findByRole("button", { name: "Rnd 2, 0 chats" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Folder options" }));
@@ -516,7 +527,7 @@ test("removing a folder asks first, then keeps its sessions outside any folder",
   const round2 = backend.folder("Round 2");
   backend.session("Mug ad", round2);
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const row = (await sidebar().findByRole("button", { name: "Round 2, 1 chat" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Folder options" }));
@@ -538,7 +549,7 @@ test("deleting the open session asks first and leaves a new empty chat", async (
   const id = backend.session("Mug ad");
   backend.session("Kettle ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const session = await sidebar().findByRole("button", { name: "Mug ad" });
   const row = session.closest("li")!;
@@ -566,7 +577,7 @@ test("the folder menu can delete all its sessions after showing how many", async
   backend.session("Kettle ad", round);
   backend.session("Jacket ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const row = (await sidebar().findByRole("button", { name: "Round 2, 2 chats" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Folder options" }));
@@ -591,7 +602,7 @@ test("the list and open chat follow the server's folder membership when deleting
   const movedOut = backend.session("Mug ad", round);
   const movedIn = backend.session("Kettle ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await user.click(await sidebar().findByRole("button", { name: "Kettle ad" }));
   expect(document.querySelector(".chat-title")?.textContent).toBe("Kettle ad");
@@ -614,7 +625,7 @@ test("a delete refused by the server keeps the session and shows the reason", as
     "This session is still making an ad. Pause it first, then delete it once the running steps have finished.";
   backend.refuseDelete(detail);
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Chat options" }));
@@ -628,7 +639,7 @@ test("a delete refused by the server keeps the session and shows the reason", as
 test("a blank folder name makes no folder", async () => {
   const backend = fakeBackend();
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await user.click(await sidebar().findByRole("button", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder name"), "   {Enter}");
@@ -640,7 +651,7 @@ test("a blank folder name makes no folder", async () => {
 test("a second Enter while a folder is being made sends nothing more", async () => {
   const backend = fakeBackend();
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await user.click(await sidebar().findByRole("button", { name: "New folder" }));
   await user.type(screen.getByLabelText("Folder name"), "Round 16");
@@ -655,7 +666,7 @@ test("a second Enter while a folder is being made sends nothing more", async () 
 test("a session in a folder the list doesn't have shows outside any folder", async () => {
   const backend = fakeBackend();
   backend.session("Mug ad", "folder-gone");
-  render(<App />);
+  await renderApp();
 
   await sidebar().findByRole("button", { name: "Mug ad" });
   expect(looseSessions()).toEqual(["Mug ad"]);
@@ -668,7 +679,7 @@ test("says so when the folders can't be listed, and still lists the sessions", a
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
     url === "/api/folders/" ? Promise.reject(new TypeError("Failed to fetch")) : answer(url, init),
   );
-  render(<App />);
+  await renderApp();
 
   expect((await screen.findByRole("alert")).textContent).toBe("Couldn't load your folders.");
   expect(looseSessions()).toEqual(["Mug ad"]);
@@ -679,7 +690,7 @@ test("the chat scrolling leaves a session's menu open; the sidebar scrolling clo
   backend.folder("Round 2");
   backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   const row = (await sidebar().findByRole("button", { name: "Mug ad" })).closest("li")!;
   await user.click(within(row).getByRole("button", { name: "Chat options" }));
@@ -696,7 +707,7 @@ test("the menu works by keyboard: arrows move, Enter picks, Escape closes", asyn
   backend.folder("Round 3");
   const mug = backend.session("Mug ad");
   const user = setup();
-  render(<App />);
+  await renderApp();
 
   await openMenu(user, "Mug ad");
   await waitFor(() => expect(document.activeElement?.textContent).toBe("Rename"));

@@ -604,6 +604,8 @@ test("a session the owner named, or named from words, keeps its name", () => {
 test("the sidebar lists sessions named after a link by their product", () => {
   render(
     <SessionList
+      account={{ email: "owner@shop.example", is_staff: false }}
+      onSignOut={() => {}}
       sessions={[session("https://www.allbirds.com/products/mens-tree-runners")]}
       folders={[]}
       openId={null}

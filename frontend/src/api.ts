@@ -259,6 +259,9 @@ export type Session = {
   paused?: boolean;
   /** The folder the owner filed it in, or null for none. */
   folder?: string | null;
+  /** For staff, the email of the shop owner whose chat it is; null (or absent) for their own
+   * chats and for chats nobody owns. */
+  owner_email?: string | null;
 };
 
 /** A named folder the owner files sessions into in the sidebar. */
@@ -270,6 +273,98 @@ export type Sent = { session: Session; message: Message };
 
 /** A request the server refused. The message is the server's reason, ready to show. */
 export class ApiError extends Error {}
+
+/** Methods that change something, so Django wants the CSRF token with them. */
+const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+const signedOutListeners = new Set<() => void>();
+
+/** Calls `listener` whenever the server answers 401: the person's session has ended. Returns
+ * a way to stop listening. */
+export function onSignedOut(listener: () => void): () => void {
+  signedOutListeners.add(listener);
+  return () => signedOutListeners.delete(listener);
+}
+
+/** The CSRF token Django put in the `csrftoken` cookie, or null before it has. */
+function csrfToken(): string | null {
+  for (const part of document.cookie.split(";")) {
+    const [name, ...value] = part.trim().split("=");
+    if (name === "csrftoken") return decodeURIComponent(value.join("="));
+  }
+  return null;
+}
+
+/** Every call to the server goes through here: a call that changes something carries the
+ * CSRF token, and a 401 tells the page the person is signed out. */
+export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
+  const token = UNSAFE.has((init?.method ?? "GET").toUpperCase()) ? csrfToken() : null;
+  const response =
+    token === null
+      ? await fetch(url, init)
+      : await fetch(url, { ...init, headers: withHeader(init?.headers, "X-CSRFToken", token) });
+  if (response.status === 401) signedOutListeners.forEach((listener) => listener());
+  return response;
+}
+
+function withHeader(headers: HeadersInit | undefined, name: string, value: string): HeadersInit {
+  if (headers instanceof Headers) {
+    const copy = new Headers(headers);
+    copy.set(name, value);
+    return copy;
+  }
+  if (Array.isArray(headers)) return [...headers, [name, value]];
+  return { ...headers, [name]: value };
+}
+
+/** Who is signed in. */
+export type Account = { email: string; is_staff: boolean };
+
+/** The signed-in person, or null when nobody is. Asking also gives the page its CSRF cookie. */
+export async function me(): Promise<Account | null> {
+  const response = await fetch("/api/auth/me/");
+  if (response.status === 401) return null;
+  return readJson<Account>(response);
+}
+
+export async function signIn(email: string, password: string): Promise<Account> {
+  const response = await apiFetch("/api/auth/sign-in/", jsonRequest("POST", { email, password }));
+  if (response.status === 429) {
+    throw new ApiError("Too many tries. Wait a minute, then try again.");
+  }
+  return readJson<Account>(response);
+}
+
+export async function signOut(): Promise<void> {
+  const response = await apiFetch("/api/auth/sign-out/", jsonRequest("POST", {}));
+  if (!response.ok && response.status !== 401) await refused(response);
+}
+
+/** The email an invite link is for, or null when the link is unknown, used or expired. */
+export async function readInvite(token: string): Promise<string | null> {
+  const response = await fetch(`/api/auth/invites/${encodeURIComponent(token)}/`);
+  if (response.status === 404) return null;
+  return (await readJson<{ email: string }>(response)).email;
+}
+
+/** The invite link ran out between opening it and choosing a password. */
+export class InviteExpired extends Error {}
+
+/** Chooses a password through an invite link; the person is then signed in. */
+export async function acceptInvite(token: string, password: string): Promise<Account> {
+  const response = await apiFetch(
+    `/api/auth/invites/${encodeURIComponent(token)}/`,
+    jsonRequest("POST", { password }),
+  );
+  if (response.status === 404) throw new InviteExpired();
+  return readJson<Account>(response);
+}
+
+/** Staff only: a link that lets `email` choose a password and sign in. */
+export async function makeInvite(email: string): Promise<string> {
+  const response = await apiFetch("/api/auth/invites/", jsonRequest("POST", { email }));
+  return (await readJson<{ link: string }>(response)).link;
+}
 
 async function readJson<T>(response: Response): Promise<T> {
   if (response.ok) return (await response.json()) as T;
@@ -302,48 +397,50 @@ function jsonRequest(method: "POST" | "PATCH", body: unknown): RequestInit {
 
 /** Every session, newest first. */
 export async function listSessions(): Promise<Session[]> {
-  return readJson<Session[]>(await fetch("/api/sessions/"));
+  return readJson<Session[]>(await apiFetch("/api/sessions/"));
 }
 
 export async function startSession(): Promise<Session> {
-  return readJson<Session>(await fetch("/api/sessions/", jsonRequest("POST", {})));
+  return readJson<Session>(await apiFetch("/api/sessions/", jsonRequest("POST", {})));
 }
 
 export async function renameSession(sessionId: string, name: string): Promise<Session> {
   return readJson<Session>(
-    await fetch(`/api/sessions/${sessionId}/`, jsonRequest("PATCH", { name })),
+    await apiFetch(`/api/sessions/${sessionId}/`, jsonRequest("PATCH", { name })),
   );
 }
 
 /** Files a session in a folder, or in none with null. */
 export async function moveSession(sessionId: string, folder: string | null): Promise<Session> {
   return readJson<Session>(
-    await fetch(`/api/sessions/${sessionId}/`, jsonRequest("PATCH", { folder })),
+    await apiFetch(`/api/sessions/${sessionId}/`, jsonRequest("PATCH", { folder })),
   );
 }
 
 /** Every folder, oldest first. */
 export async function listFolders(): Promise<Folder[]> {
-  return readJson<Folder[]>(await fetch("/api/folders/"));
+  return readJson<Folder[]>(await apiFetch("/api/folders/"));
 }
 
 export async function makeFolder(name: string): Promise<Folder> {
-  return readJson<Folder>(await fetch("/api/folders/", jsonRequest("POST", { name })));
+  return readJson<Folder>(await apiFetch("/api/folders/", jsonRequest("POST", { name })));
 }
 
 export async function renameFolder(folderId: string, name: string): Promise<Folder> {
-  return readJson<Folder>(await fetch(`/api/folders/${folderId}/`, jsonRequest("PATCH", { name })));
+  return readJson<Folder>(
+    await apiFetch(`/api/folders/${folderId}/`, jsonRequest("PATCH", { name })),
+  );
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {
-  const response = await fetch(`/api/sessions/${sessionId}/`, { method: "DELETE" });
+  const response = await apiFetch(`/api/sessions/${sessionId}/`, { method: "DELETE" });
   if (!response.ok) await refused(response);
 }
 
 /** Removes a folder and keeps its sessions loose, or hides them when asked. */
 export async function removeFolder(folderId: string, withSessions = false): Promise<void> {
   const query = withSessions ? "?sessions=delete" : "";
-  const response = await fetch(`/api/folders/${folderId}/${query}`, { method: "DELETE" });
+  const response = await apiFetch(`/api/folders/${folderId}/${query}`, { method: "DELETE" });
   if (!response.ok) await refused(response);
 }
 
@@ -423,7 +520,7 @@ export async function getMessagesSince(
   const changes = changedAfter === null ? "" : `&changed_after=${changedAfter}`;
   const trackedPictures =
     pictureKeys.length > 0 ? `&picture_keys=${encodeURIComponent(pictureKeys.join(","))}` : "";
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${sessionId}/messages/?after=${after}${changes}&picture_progress=1${trackedPictures}`,
     {
       headers: { "X-Step-Line-Format": "parts" },
@@ -460,7 +557,7 @@ function numbersIn(response: Response, header: string): readonly number[] {
 }
 
 export async function editWaitingMessage(sessionId: string, seq: number, text: string) {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${sessionId}/messages/${seq}/`,
     jsonRequest("PATCH", { text }),
   );
@@ -478,7 +575,9 @@ export async function sendWaitingMessageNow(sessionId: string, seq: number) {
 }
 
 export async function removeWaitingMessage(sessionId: string, seq: number) {
-  const response = await fetch(`/api/sessions/${sessionId}/messages/${seq}/`, { method: "DELETE" });
+  const response = await apiFetch(`/api/sessions/${sessionId}/messages/${seq}/`, {
+    method: "DELETE",
+  });
   if (!response.ok) await refused(response);
 }
 
@@ -588,7 +687,7 @@ export async function sendMessage(
       ...(sendNow ? { send_now: true } : {}),
     });
   }
-  return readJson<Sent>(await fetch(`/api/sessions/${sessionId}/messages/`, request));
+  return readJson<Sent>(await apiFetch(`/api/sessions/${sessionId}/messages/`, request));
 }
 
 /** Answers a plan card: the shop owner's message saying what was chosen comes back, and the
@@ -599,7 +698,7 @@ export async function answerPlanCard(
   answer: PlanCardAnswer,
 ): Promise<Sent> {
   return readJson<Sent>(
-    await fetch(
+    await apiFetch(
       `/api/sessions/${sessionId}/plan-cards/${card}/answer/`,
       jsonRequest("POST", answer),
     ),
@@ -655,7 +754,7 @@ export type SceneVersions = {
 export async function getSceneVersions(
   sessionId: string,
 ): Promise<{ scenes: SceneVersions[]; scenePlan: ScenePlanRevision; stale: boolean }> {
-  const response = await fetch(`/api/sessions/${sessionId}/scenes/`);
+  const response = await apiFetch(`/api/sessions/${sessionId}/scenes/`);
   return {
     scenes: await readJson<SceneVersions[]>(response),
     scenePlan: scenePlanOf(response),
@@ -673,7 +772,7 @@ export async function putVersionInAd(
   ad?: number,
 ): Promise<SceneVersions> {
   return readJson<SceneVersions>(
-    await fetch(sceneAction(sessionId, scene, "use", ad), jsonRequest("POST", { version })),
+    await apiFetch(sceneAction(sessionId, scene, "use", ad), jsonRequest("POST", { version })),
   );
 }
 
@@ -682,7 +781,7 @@ export async function putVersionInAd(
  * told by a notice, and each poll says the pause holds until the owner's next message. */
 export async function pauseSession(sessionId: string): Promise<void> {
   await readJson<{ paused: boolean }>(
-    await fetch(`/api/sessions/${sessionId}/pause/`, jsonRequest("POST", {})),
+    await apiFetch(`/api/sessions/${sessionId}/pause/`, jsonRequest("POST", {})),
   );
 }
 
@@ -691,7 +790,7 @@ export async function pauseSession(sessionId: string): Promise<void> {
  * is still being made. */
 export async function copySession(sessionId: string): Promise<Session> {
   return readJson<Session>(
-    await fetch(`/api/sessions/${sessionId}/copy/`, jsonRequest("POST", {})),
+    await apiFetch(`/api/sessions/${sessionId}/copy/`, jsonRequest("POST", {})),
   );
 }
 
@@ -705,7 +804,7 @@ export async function checkClip(
   ad?: number,
 ): Promise<SceneVersions & { sent: Sent | null }> {
   return readJson(
-    await fetch(
+    await apiFetch(
       sceneAction(sessionId, scene, "check", ad),
       jsonRequest("POST", { clip, choice, note }),
     ),
