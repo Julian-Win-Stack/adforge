@@ -125,11 +125,11 @@ MUSIC_ADS = {
         "A bright snap-fit pinball kit comes with a spring launch lever and three metal balls.",
         "A quick build becomes a burst of delight when the first ball rockets across the board.",
         (
-            ("Hands snap two brightly coloured pieces together.", "Show the quick build.", 3),
-            ("The spring lever sends a ball through the bumpers.", "Reveal the fast play.", 4),
+            ("Hands snap two brightly coloured pieces together.", "Show the quick build.", 7),
+            ("The spring lever sends a ball through the bumpers.", "Reveal the fast play.", 6),
         ),
         "A playful launch at a brisk 135 BPM. Start at once with drums. "
-        "At 3 s, bring in trumpet. End with a clean hit at 9 seconds. Instrumental only.",
+        "At 7 s, bring in trumpet. End with a clean hit at 15 seconds. Instrumental only.",
     ),
 }
 
@@ -199,7 +199,12 @@ class Chat:
                 "purpose": "Show the mug's scale beside a hand."
                 if number == 1
                 else "Show the handle's shape.",
-                "seconds": h3_clip_seconds(len(line.split())) if speaking and number == 1 else 5,
+                # Ads run 15 to 30 seconds with their end card (#1177).
+                "seconds": h3_clip_seconds(len(line.split()))
+                if speaking and number == 1
+                else 8
+                if number == 1 or speaking
+                else 7,
                 "text_only": False,
                 "product_motion": "still",
                 "people": [CAST[number - 1]["name"]] if speaking else [],
@@ -324,7 +329,15 @@ def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
                 "music_mood": "",
                 "product_photos": [1],
                 "scenes": [
-                    {"shows": shows, "purpose": purpose, "seconds": seconds, "text_only": False}
+                    {
+                        "shows": shows,
+                        "purpose": purpose,
+                        "seconds": seconds,
+                        "text_only": False,
+                        "product_motion": "still",
+                        "product_setting": "On a table in soft lamp light, with a wall behind.",
+                        "distance": "close",
+                    }
                     for shows, purpose, seconds in ad.scenes
                 ],
             },
@@ -518,7 +531,7 @@ SIMPLE_SCENES: list[dict[str, Any]] = [
     {
         "shows": shows,
         "purpose": purpose,
-        "seconds": 5,
+        "seconds": seconds,
         "text_only": False,
         "product_motion": "still",
         "people": [],
@@ -527,10 +540,11 @@ SIMPLE_SCENES: list[dict[str, Any]] = [
         "product_setting": "On a table in side light, with a shelf behind.",
         "distance": "close",
     }
-    for shows, purpose in (
-        ("A mug sits beside a hand on a table.", "Show the mug's scale beside a hand."),
-        ("The mug's curved handle is seen from the side.", "Show the handle's shape."),
-        ("The mug sits on a shelf with steam rising.", "Close on the mug ready to use."),
+    # Any two of them, with the end card, make an ad of at least 15 seconds (#1177).
+    for shows, purpose, seconds in (
+        ("A mug sits beside a hand on a table.", "Show the mug's scale beside a hand.", 8),
+        ("The mug's curved handle is seen from the side.", "Show the handle's shape.", 7),
+        ("The mug sits on a shelf with steam rising.", "Close on the mug ready to use.", 7),
     )
 ]
 
