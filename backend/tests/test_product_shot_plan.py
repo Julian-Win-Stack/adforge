@@ -208,3 +208,75 @@ def test_the_owner_can_request_the_same_angle_twice_without_a_camera_only_clip(
         "The two views are planned.",
     )
     assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+
+
+GRANTS = ("plain shop photo or plain background", "same view", "still shot")
+
+
+def test_a_quoted_shot_request_that_allows_nothing_is_left_out_and_the_plan_is_saved(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    request = "Open on a new close-up of the rim with steam rising from it."
+    write_through_chat(producer, fake_model, product_page_url, free_plan(product_scene()))
+    owners = product_scene(owner_shot_quote=request)
+    producer.told(request, ("write_plan", free_plan(owners)), "The new opening is planned.")
+    saved = results_of("write_plan")[-1]
+    assert saved.startswith("Saved 1 scene")
+    assert "owner_shot_quote" in saved and "left out" in saved.casefold()
+    scene = Job.objects.get().scenes.get()
+    assert (scene.owner_shot_quote, scene.owner_shot_permissions) == ("", 0)
+
+    invented = product_scene(owner_shot_quote="Show the handle from the side.")
+    producer.told("Try another angle.", ("write_plan", free_plan(invented)), "Planned.")
+    saved = results_of("write_plan")[-1]
+    assert saved.startswith("Saved 1 scene") and "left out" in saved.casefold()
+    scene = Job.objects.get().scenes.get()
+    assert (scene.owner_shot_quote, scene.owner_shot_permissions) == ("", 0)
+
+    lifted = "Lift it off the shelf slowly."
+    producer.told(
+        lifted,
+        (
+            "edit_scene",
+            {
+                "scene": 1,
+                "scene_plan": invented
+                | {"owner_shot_quote": lifted, "shows": "A hand lifts it off the shelf."},
+            },
+        ),
+        "Changed.",
+    )
+    edited = results_of("edit_scene")[-1]
+    assert edited.startswith("Changed the plan") and "left out" in edited.casefold()
+    assert Job.objects.get().scenes.get().owner_shot_quote == ""
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told("Prepare its starting frame.", draw(ad=1), "Drawing the starting frame.")
+    producer.steps.run_next()
+    producer.told(lifted, film(ad=1, owner_shot_quote=lifted), "Filming.")
+    filmed = results_of("film")[-1]
+    assert filmed.startswith("Started filming") and "left out" in filmed.casefold()
+
+
+def test_a_quote_asking_for_a_plain_background_must_still_be_the_owners_sentence(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    unsaid = product_scene(owner_shot_quote="Use a plain background for this shot.")
+    write_through_chat(producer, fake_model, product_page_url, free_plan(unsaid))
+    [refusal] = results_of("write_plan")
+    assert refusal.startswith("Refused:") and "Quote the owner's exact request" in refusal
+    assert all(grant in refusal for grant in GRANTS)
+    assert not Job.objects.get().scenes.exists()
+
+
+def test_both_shot_quote_boxes_say_which_three_things_they_can_allow(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, free_plan(product_scene()))
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    plan = tools["write_plan"].arguments.model_json_schema()["$defs"]["OneAgentReplannedScene"]
+    filming = tools["film"].arguments.model_json_schema()
+    for box in (plan["properties"], filming["properties"]):
+        words = box["owner_shot_quote"]["description"]
+        assert all(grant in words for grant in GRANTS)
+        assert "leave this empty" in words
