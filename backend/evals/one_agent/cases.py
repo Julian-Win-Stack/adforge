@@ -283,15 +283,15 @@ LONGEST_SENTENCE_WORDS = 24
 LONGEST_SHOT_WORDS = 16
 
 
-def card_line_words(call: dict[str, Any]) -> list[tuple[str, int]]:
-    """Each idea's whole-ad sentence and shot lines on an Ideas card call, with word counts."""
+def card_line_words(call: dict[str, Any]) -> list[tuple[str, int, int]]:
+    """Each idea's whole-ad sentence and shot lines on an Ideas card call: name, words, limit."""
     lines = []
     for number, idea in enumerate(call["arguments"].get("ideas", []), start=1):
-        lines.append((f"idea {number} sentence", len(str(idea.get("opens", "")).split())))
+        words = len(str(idea.get("opens", "")).split())
+        lines.append((f"idea {number} sentence", words, LONGEST_SENTENCE_WORDS))
         for shot_number, shot in enumerate(idea.get("shots", []), start=1):
-            lines.append(
-                (f"idea {number} shot {shot_number}", len(str(shot.get("shows", "")).split()))
-            )
+            words = len(str(shot.get("shows", "")).split())
+            lines.append((f"idea {number} shot {shot_number}", words, LONGEST_SHOT_WORDS))
     return lines
 
 
@@ -300,10 +300,7 @@ def short_card_lines(e: Evidence) -> bool:
     if not cards:
         return False
     lines = card_line_words(cards[0])
-    return bool(lines) and all(
-        words <= (LONGEST_SENTENCE_WORDS if name.endswith("sentence") else LONGEST_SHOT_WORDS)
-        for name, words in lines
-    )
+    return bool(lines) and all(words <= limit for _, words, limit in lines)
 
 
 def starts_without_a_second_go(e: Evidence) -> bool:

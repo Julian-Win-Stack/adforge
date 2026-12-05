@@ -162,6 +162,12 @@ does, and passes when a first plan is saved and making starts after it with no g
 Producer's own words. It reads the model's text before code removes a go ask, so it measures
 the model. On Dec 4 2026 main asked in 5 of 5 chats and the fixed wording in 0 of 5.
 
+`short-ideas-card-lines` (#1235) asks a page-read chat for three ideas and measures the first
+`show_plan_card` call, refused or not: it passes when every idea's whole-ad sentence has at most
+24 words and every shot line at most 16. The app itself never counts words; the boxes'
+descriptions only advise. On Dec 5 2026 main passed 1 of 3 chats (shot lines up to 19 words)
+and the branch 3 of 3 (sentences 14 to 16 words, shot lines 9 to 14).
+
 ### Timed music briefs (#1143)
 
 The two cases give the Producer short plans for an invented paper lantern and a desk pinball

@@ -6,6 +6,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from gateway.fake import turn
+from jobs.models import PlanCard
 
 from .conftest import ScriptedProducer, chat, given_to_the_producer, results_of
 from .test_plan_card import CARD, OWNER_IDEA, _answer, _card_shown, _the_card
@@ -38,7 +39,7 @@ IDEAS = [
         "Someone is looking out for me.",
         [
             "Dad lifts the scarf out of a gift box on the bench.",
-            "He wraps it around his daughter's neck and tucks the end in.",
+            "He loops it around his daughter twice and smooths it flat.",
             "On the train, she pulls the scarf up to her chin and smiles.",
         ],
     ),
@@ -118,7 +119,7 @@ def test_after_the_go_each_ad_is_confirmed_with_its_own_sentence_and_the_produce
         assert IDEAS[2 - index]["opens"] not in message
     told = str(given_to_the_producer(3))
     for idea in (IDEAS[0], IDEAS[2]):
-        assert f"The whole ad: {idea['opens']}" in told
+        assert idea["opens"] in told
         for number, shot in enumerate(idea["shots"], start=1):
             assert f"{number}. {shot['shows']}" in told
 
@@ -142,3 +143,25 @@ def test_the_owners_own_typed_idea_is_confirmed_as_before(
 
     assert answered.status_code == 201, answered.json()
     assert ("agent", "I'll make “Morning commute”, about 30 seconds.") in chat(api, session_id)
+
+
+def test_a_card_saved_before_shows_and_confirms_as_it_did_though_it_has_shots_and_a_feeling(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    saved = PlanCard.objects.get(session_id=session_id)
+    saved.card.pop("whole_ad")
+    saved.save(update_fields=["card"])
+
+    [ideas, *_] = _the_card(api, session_id)["questions"]
+    assert all("feeling" not in idea and "shots" not in idea for idea in ideas["choices"])
+    assert ideas["choices"][0]["opens"] == IDEAS[0]["opens"]
+
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert _answer(api, session_id, saved.pk, ideas=[0]).status_code == 201
+
+    [message] = [text for role, text in chat(api, session_id) if "I'll make" in text]
+    assert "\n" not in message and IDEAS[0]["opens"] not in message
+    told = str(given_to_the_producer(3))
+    assert IDEAS[0]["opens"] in told and "The whole ad" not in told
+    assert f"1. {IDEAS[0]['shots'][0]['shows']}" not in told

@@ -22,8 +22,8 @@ from jobs.models import Job, ProducedItem, ProductVideo, ReferenceAdBreakdown, S
 
 from .conftest import (
     REVIEW_FIRST_AD,
+    SHOWN_SHOTS,
     ScriptedProducer,
-    as_the_owner_sees,
     chat,
     facts_ok,
     handoffs,
@@ -141,8 +141,10 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     ]
     assert shown["questions"][0]["pick"] == 1
     assert shown["questions"][0]["choices"][1] == {
-        **as_the_owner_sees(_card_idea(idea)),
-        "seconds": idea["seconds"],
+        **idea,
+        "shots": SHOWN_SHOTS,
+        "length_reason": "That gives the moment time to play at real speed.",
+        "feeling": "It feels easy to choose what fits.",
     }
     snapshot = handoffs("produce")[-1]["snapshot"]
     _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)

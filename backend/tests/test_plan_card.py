@@ -22,9 +22,9 @@ from .conftest import (
     LABELLED,
     PLAN,
     READABLE,
+    SHOWN_SHOTS,
     FakeFirecrawl,
     ScriptedProducer,
-    as_the_owner_sees,
     chat,
     checked_plan,
     given_to_the_producer,
@@ -206,8 +206,10 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
         "pick": 1,
         "choices": [
             {
-                **as_the_owner_sees(_card_idea(idea)),
-                "seconds": idea["seconds"],
+                **idea,
+                "shots": SHOWN_SHOTS,
+                "length_reason": "That gives the moment time to play at real speed.",
+                "feeling": "It feels easy to choose what fits.",
                 "different_from_video": "",
             }
             for idea in ideas

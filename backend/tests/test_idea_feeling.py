@@ -9,8 +9,8 @@ from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
 from .conftest import (
+    SHOWN_SHOTS,
     ScriptedProducer,
-    as_the_owner_sees,
     given_to_the_producer,
     handoffs,
     results_of,
@@ -107,7 +107,11 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     card = _the_card(api, session_id)
     assert card["questions"][0]["choices"] == [
         {
-            **as_the_owner_sees(idea),
+            **{
+                key: idea[key]
+                for key in ("kind", "title", "built_on", "opens", "why", "length_reason", "feeling")
+            },
+            "shots": SHOWN_SHOTS,
             "different_from_video": "",
             "seconds": 15,
         }

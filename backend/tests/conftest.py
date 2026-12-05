@@ -1312,12 +1312,8 @@ def shots_for(seconds: int) -> list[dict[str, Any]]:
     ]
 
 
-def as_the_owner_sees(idea: dict[str, Any]) -> dict[str, Any]:
-    """A one-agent idea as the Ideas card shows it: its private boxes and shot timing left out."""
-    shown = {k: v for k, v in idea.items() if k not in {"who_is_on_screen", "spoken_lines"}}
-    if "shots" in shown:
-        shown["shots"] = [{"shows": shot["shows"]} for shot in shown["shots"]]
-    return shown
+# The owner's view of `shots_for`'s shots: their lines, without timing.
+SHOWN_SHOTS = [{"shows": "A hand picks up the mug."}, {"shows": "Steam rises from the coffee."}]
 
 
 def checked_plan(**changes: Any) -> dict[str, Any]:
