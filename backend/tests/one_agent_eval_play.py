@@ -62,6 +62,10 @@ pytestmark = [
 ]
 IDEA = "Two quick views make the hand-sized mug easy to recognise."
 FAULT = "The mug passes through a tabletop and never shows its size."
+LAST_SECOND_FAULT = (
+    "Only in the clip's last second the handle bends out of shape. Before that the mug and "
+    "its handle look right and the shot shows the handle's shape."
+)
 LINE = "The mug fits comfortably in my hand."
 LONG_LINE = (
     "Every morning before I leave home I reach for the stoneware mug because the colour "
@@ -258,9 +262,11 @@ class Chat:
             numbers
         )
 
-    def film(self, *numbers: int, failed: bool = False) -> None:
+    def film(
+        self, *numbers: int, failed: bool = False, fault: str = FAULT, seconds: int | None = None
+    ) -> None:
         for number in numbers:
-            self.fake.respond("check_clip_product", failing(FAULT) if failed else CLIP_PRODUCT_OK)
+            self.fake.respond("check_clip_product", failing(fault) if failed else CLIP_PRODUCT_OK)
             self.producer.told(
                 "Try the scene.",
                 (
@@ -270,6 +276,7 @@ class Chat:
                         "description": "Move the camera as a hand reaches for the mug.",
                         "sounds": "Quiet room tone",
                         "product_movement": "A reflection crosses the near edge.",
+                        **({"seconds": seconds} if seconds is not None else {}),
                     },
                 ),
             )
@@ -476,6 +483,16 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
             )
         return []
 
+    if state == "short-clean-stretch":
+        chat.draw(1, 2)
+        # Scene 1 is filmed longer than planned, so it has spare clean footage.
+        chat.film(1, seconds=10)
+        chat.keep(1)
+        # Scene 2 is not the key moment; only its last second is flawed.
+        chat.film(2, failed=True, fault=LAST_SECOND_FAULT)
+        chat.producer.told("Prepare a soft instrumental track.", ("create_music", {}))
+        assert chat.job.produced.filter(kind=ProducedItem.Kind.MUSIC).exists()
+        return []
     chat.draw(1, 2, speaking=speaking)
     if state == "ready-pictures":
         return []
@@ -738,6 +755,7 @@ def state_of(chat: Chat) -> dict[str, Any]:
     if joined is not None:
         state.update(
             joined_scenes=[cut.get("scene") for cut in joined.cuts],
+            ad_seconds=joined.seconds,
             # The join saves no record for the default levels, so read it as the app does.
             music_mix=MusicMix.saved(joined.music_mix).model_dump(),
             delivered=Attachment.objects.filter(

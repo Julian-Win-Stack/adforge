@@ -682,21 +682,24 @@ def _require_different_shot(scene: Scene, run: SceneAgentRun) -> None:
     )
 
 
-def _require_enough_clean_seconds(
-    scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds
-) -> None:
-    left = CLIP_TRIES - run.clips
-    if left <= 0 or scene.seconds is None:
-        return
+def shortfall_note(scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds | None) -> str:
+    """How long a kept clean stretch plays against the scene's plan, and how to make up the
+    time. Empty when it is within half a second of the plan."""
+    if clean_seconds is None or scene.seconds is None:
+        return ""
     start, end = clean_seconds
     duration = Decimal(str(end)) - Decimal(str(start))
-    if Decimal(str(scene.seconds)) - duration <= Decimal("0.5"):
-        return
-    tries = "try" if left == 1 else "tries"
-    raise Refused(
-        f"Scene {scene.number} has {duration:g} clean seconds, was planned at {scene.seconds:g} "
-        f"seconds and has {left} {tries} left. Film again and change what caused the flaw."
-        + retry_advice(scene, run.clips)
+    planned = Decimal(str(scene.seconds))
+    if planned - duration <= Decimal("0.5"):
+        return ""
+    ways = "let a neighbouring scene with spare clean footage play longer with set_cut_windows"
+    left = CLIP_TRIES - run.clips
+    if left > 0:
+        tries = "try" if left == 1 else "tries"
+        ways += f", or film again ({left} {tries} left)"
+    return (
+        f"\nScene {scene.number} will play {float(duration):g} seconds of its planned "
+        f"{float(planned):g}. To make up the {float(planned - duration):g} seconds, {ways}."
     )
 
 
@@ -777,8 +780,10 @@ class ReuseSceneClip(AdTool):
 
 class KeepSceneClip(AdTool, KeepClip):
     """Finish the run with the best filmed try that shows the scene's purpose. Small flaws
-    outside the product can stay when the take shows the purpose. Leave out a wrong-looking
-    product or a take that misses the purpose. Keep at least two seconds of the action.
+    outside the product can stay when the take shows the purpose. Keep at least two clean
+    seconds that show the scene's purpose. A clean stretch shorter than the planned seconds
+    can be kept: the edit makes up the time, and the answer says how. Film again instead
+    when the fault sits in the moment the shot exists for or the product looks wrong.
     Use the judge's advice and your own check."""
 
     scene: int
@@ -823,11 +828,6 @@ class KeepSceneClip(AdTool, KeepClip):
             if words and self.clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
             marked = self._key_moment_mark(scene, clip)
-
-            def check_restored_scene(restored: Scene) -> None:
-                if self.try_number != 0 and self.clean_seconds is not None:
-                    _require_enough_clean_seconds(restored, run, self.clean_seconds)
-
             _keep(
                 run.agent_fix,
                 run,
@@ -836,8 +836,10 @@ class KeepSceneClip(AdTool, KeepClip):
                 still_wrong=words,
                 clean_seconds=self.clean_seconds,
                 reason="Kept the earlier clip" if self.try_number == 0 else "",
-                check_scene=check_restored_scene,
             )
+            # Keeping a try puts back the plan it was filmed for, so measure against that.
+            scene.refresh_from_db(fields=["seconds"])
+            shortfall = shortfall_note(scene, run, self.clean_seconds)
             kept = run.agent_fix.kept
             assert kept is not None
             if marked is not None:
@@ -861,7 +863,7 @@ class KeepSceneClip(AdTool, KeepClip):
                 ),
             )
             return scene_agent.checkpoint_ending(
-                call, run, f"Kept {label} for scene {scene.number}.\n{note}"
+                call, run, f"Kept {label} for scene {scene.number}.\n{note}{shortfall}"
             )
 
     def _key_moment_mark(self, scene: Scene, clip: ProducedItem) -> tuple[float, float] | None:
@@ -886,7 +888,11 @@ class KeepSceneClip(AdTool, KeepClip):
 
 class GiveUpScene(AdTool):
     """End this run when no take shows the scene's purpose. Say why and what you'll do
-    instead. You can reshape the ad or carry the purpose in another scene."""
+    instead. You can reshape the ad or carry the purpose in another scene. While tries are
+    left, film a different shot for the same purpose first, with another starting picture or
+    a changed scene description: an ad with a scene missing is the costly outcome, so giving
+    up is accepted only after that. Use keep_clip instead when a take already shows the
+    purpose."""
 
     name = "give_up"
     scene: int

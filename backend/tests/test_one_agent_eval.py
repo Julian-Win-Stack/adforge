@@ -129,3 +129,16 @@ def test_a_described_shot_passes_only_when_the_first_plan_change_is_saved() -> N
     retried = Evidence(before={}, after={}, calls=[refused, _call("write_plan")], replies=[])
     assert score(case, retried) == case.failure
     assert score(case, Evidence(before={}, after={}, calls=[], replies=[])) == case.failure
+
+
+def test_a_short_clean_stretch_passes_when_the_first_keep_is_accepted_and_the_ad_joins() -> None:
+    case = CASES["keep-a-short-clean-stretch"]
+    joined = {"joined_scenes": [1, 2]}
+    keep = _call("keep_clip", 2)
+    refused = keep | {"answer": "refused", "refused": True}
+    assemble = _call("assemble_ad")
+    assert score(case, Evidence({}, joined, [keep, assemble], [])) is None
+    assert score(case, Evidence({}, joined, [refused, keep, assemble], [])) == case.failure
+    assert score(case, Evidence({}, {}, [keep], [])) == case.failure
+    missing_scene = {"joined_scenes": [1]}
+    assert score(case, Evidence({}, missing_scene, [keep, assemble], [])) == case.failure
