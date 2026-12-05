@@ -19,6 +19,9 @@ function fakeBackend() {
   const invites = new Map<string, { email: string; used: boolean }>();
   const requests: { method: string; url: string; headers: Record<string, string> }[] = [];
   let signedIn: Account | null = null;
+  // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
+  // a server that can't be reached.
+  const once = new Map<string, number | "down">();
 
   const me = (account: Account) => ({ email: account.email, is_staff: account.is_staff });
   const json = (init?: RequestInit) => JSON.parse(String(init?.body ?? "{}"));
@@ -28,6 +31,12 @@ function fakeBackend() {
     const headers = { ...((init?.headers ?? {}) as Record<string, string>) };
     requests.push({ method, url, headers });
     const path = new URL(url, "http://app.example").pathname;
+    const forced = once.get(`${method} ${path}`);
+    if (forced !== undefined) {
+      once.delete(`${method} ${path}`);
+      if (forced === "down") throw new TypeError("Failed to fetch");
+      return Response.json({ detail: "Forced." }, { status: forced });
+    }
 
     if (path === "/api/auth/me/") {
       return signedIn ? Response.json(me(signedIn)) : Response.json({}, { status: 401 });
@@ -47,7 +56,7 @@ function fakeBackend() {
       signedIn = null;
       return new Response(null, { status: 204 });
     }
-    const invite = path.match(/^\/api\/auth\/invites\/([\w-]+)\/$/);
+    const invite = path.match(/^\/api\/auth\/invites\/([^/]+)\/$/);
     if (invite) {
       const found = invites.get(invite[1]);
       if (!found || found.used) return Response.json({ detail: "Not found." }, { status: 404 });
@@ -103,6 +112,10 @@ function fakeBackend() {
       signedIn = accounts.find((one) => one.email === email)!;
     },
     /** The session ends on the server, as when it runs out. */
+    /** The next `method path` call gets this status, or fails to reach the server. */
+    answerOnce(call: string, answer: number | "down") {
+      once.set(call, answer);
+    },
     endSession() {
       signedIn = null;
     },
@@ -334,4 +347,129 @@ test("the account's email shows in the sidebar", async () => {
   render(<App />);
 
   expect(await (await shownSidebar()).findByText("aryi@shop.example")).toBeTruthy();
+});
+
+test("a typed message survives the session ending and signing in again", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.session("Pearl studs", "aryi@shop.example");
+  backend.signIn("aryi@shop.example");
+  const user = setup();
+  render(<App />);
+
+  await user.click(await (await shownSidebar()).findByRole("button", { name: "Pearl studs" }));
+  await user.type(await screen.findByLabelText("Message"), "Make the earrings sparkle");
+  backend.endSession();
+  await vi.advanceTimersByTimeAsync(10_000);
+  await signInWith(user, "aryi@shop.example", "pearls-forever");
+
+  const box = (await screen.findByLabelText("Message")) as HTMLTextAreaElement;
+  expect(box.value).toBe("Make the earrings sparkle");
+  await waitFor(() => expect(chatTitle()).toBe("Pearl studs"));
+});
+
+test("someone else signing in after the session ended starts on a new chat", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.account("hilla@shop.example", "gold-hoops-99");
+  backend.session("Pearl studs", "aryi@shop.example");
+  backend.signIn("aryi@shop.example");
+  const user = setup();
+  render(<App />);
+
+  await user.click(await (await shownSidebar()).findByRole("button", { name: "Pearl studs" }));
+  backend.endSession();
+  await vi.advanceTimersByTimeAsync(10_000);
+  await signInWith(user, "hilla@shop.example", "gold-hoops-99");
+
+  expect(await (await shownSidebar()).findByText("hilla@shop.example")).toBeTruthy();
+  expect(sidebar().queryByRole("button", { name: "Pearl studs" })).toBeNull();
+  expect(chatTitle()).toBe("New chat");
+});
+
+test("too many sign-in tries says to wait", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.answerOnce("POST /api/auth/sign-in/", 429);
+  const user = setup();
+  render(<App />);
+
+  await signInWith(user, "aryi@shop.example", "pearls-forever");
+
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Too many tries. Wait a minute, then try again.",
+  );
+});
+
+test("an invite that runs out before Start says so", async () => {
+  const backend = fakeBackend();
+  backend.invite("tok-123", "hilla@shop.example");
+  backend.answerOnce("POST /api/auth/invites/tok-123/", 404);
+  window.history.replaceState(null, "", "/invite/tok-123");
+  const user = setup();
+  render(<App />);
+
+  await user.type(await screen.findByLabelText("Password"), "a-long-password");
+  await user.click(screen.getByRole("button", { name: "Start" }));
+
+  expect(
+    await screen.findByText("This invite link has expired or was already used. Ask for a new one."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+});
+
+test("a password under 8 characters is refused before it is sent", async () => {
+  const backend = fakeBackend();
+  backend.invite("tok-123", "hilla@shop.example");
+  window.history.replaceState(null, "", "/invite/tok-123");
+  const user = setup();
+  render(<App />);
+
+  const box = await screen.findByLabelText("Password");
+  // The browser's own length check is left out so the page's own shows.
+  box.removeAttribute("minLength");
+  await user.type(box, "short");
+  await user.click(screen.getByRole("button", { name: "Start" }));
+
+  expect((await screen.findByRole("alert")).textContent).toBe("Use at least 8 characters.");
+  expect(backend.requests.some((r) => r.method === "POST")).toBe(false);
+});
+
+test("a mangled invite link shows the expired words, not a blank page", async () => {
+  fakeBackend();
+  window.history.replaceState(null, "", "/invite/abc%E0%A4");
+  render(<App />);
+
+  expect(
+    await screen.findByText("This invite link has expired or was already used. Ask for a new one."),
+  ).toBeTruthy();
+});
+
+test("a server that can't be reached shows the sign-in page and says so", async () => {
+  const backend = fakeBackend();
+  backend.answerOnce("GET /api/auth/me/", "down");
+  render(<App />);
+
+  expect((await screen.findByRole("status")).textContent).toBe(
+    "Couldn't reach the server. Reload the page to try again.",
+  );
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+});
+
+test("a failed sign-out says so, and a second try that works clears it", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.signIn("aryi@shop.example");
+  backend.answerOnce("POST /api/auth/sign-out/", "down");
+  const user = setup();
+  render(<App />);
+
+  await user.click(await (await shownSidebar()).findByRole("button", { name: "Account options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn't sign out. Try again.");
+
+  await user.click(sidebar().getByRole("button", { name: "Account options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(screen.queryByText("Couldn't sign out. Try again.")).toBeNull();
 });

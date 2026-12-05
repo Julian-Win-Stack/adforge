@@ -20,14 +20,23 @@ const SIDEBAR_STEP = 16;
 /** The token in an invite link's address, `/invite/<token>`, or null on any other page. */
 function inviteToken(): string | null {
   const found = window.location.pathname.match(/^\/invite\/([^/]+)\/?$/);
-  return found ? decodeURIComponent(found[1]) : null;
+  if (!found) return null;
+  try {
+    return decodeURIComponent(found[1]);
+  } catch {
+    // A mangled link: the server answers that it isn't an invite, and the page says so.
+    return found[1];
+  }
 }
 
 /** Asks who is signed in, then shows the sign-in page, an invite page or the app. A 401 from
- * any call brings the sign-in page back; signing in again reopens the chat that was open. */
+ * any call brings the sign-in page back over the app, which stays as it was underneath:
+ * signing in again as the same person shows it again, typed words and open chat included. */
 export function App() {
   // undefined while asking the server, null when nobody is signed in.
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
+  // Whose app is kept: the last person signed in, until they sign out themselves.
+  const [kept, setKept] = useState<Account | null>(null);
   const [invite, setInvite] = useState(inviteToken);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +45,9 @@ export function App() {
     let stale = false;
     me()
       .then((found) => {
-        if (!stale) setAccount((now) => (now === undefined ? found : now));
+        if (stale) return;
+        setAccount((now) => (now === undefined ? found : now));
+        setKept((now) => now ?? found);
       })
       .catch(() => {
         if (stale) return;
@@ -54,6 +65,9 @@ export function App() {
     setError(null);
     setInvite(null);
     if (window.location.pathname !== "/") window.history.replaceState(null, "", "/");
+    // Someone else signing in gets a fresh app, not the last person's open chat.
+    if (kept !== null && kept.email !== who.email) setOpenId(null);
+    setKept(who);
     setAccount(who);
   }
 
@@ -64,32 +78,41 @@ export function App() {
       setError("Couldn't sign out. Try again.");
       return;
     }
+    setError(null);
     setOpenId(null);
+    setKept(null);
     setAccount(null);
   }
 
   if (invite !== null) return <InvitePage token={invite} onSignedIn={signedIn} />;
   if (account === undefined) return null;
-  if (account === null) {
-    return (
-      <>
-        {error && (
-          <p role="status" className="notice info app-error">
-            {error}
-          </p>
-        )}
-        <SignInPage onSignedIn={signedIn} />
-      </>
-    );
-  }
+  // The app shown, or kept hidden under the sign-in page after the session ended.
+  const workspace = account ?? kept;
   return (
-    <Workspace
-      account={account}
-      openId={openId}
-      setOpenId={setOpenId}
-      onSignOut={() => void leave()}
-      signOutError={error}
-    />
+    <>
+      {account === null && (
+        <>
+          {error && (
+            <p role="status" className="notice info app-error">
+              {error}
+            </p>
+          )}
+          <SignInPage onSignedIn={signedIn} />
+        </>
+      )}
+      {workspace && (
+        <div className="workspace" hidden={account === null}>
+          <Workspace
+            key={workspace.email}
+            account={workspace}
+            openId={openId}
+            setOpenId={setOpenId}
+            onSignOut={() => void leave()}
+            signOutError={error}
+          />
+        </div>
+      )}
+    </>
   );
 }
 

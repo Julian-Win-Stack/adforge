@@ -817,7 +817,8 @@ button:disabled {
   background: var(--glow);
 }
 
-.chat::after {
+.chat::after,
+.gate::after {
   z-index: -1;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23noise)'/%3E%3C/svg%3E");
   opacity: 0.07;
@@ -5160,6 +5161,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 
 /* ---------- Accounts ---------- */
 
+/* Holds the app, so it can stay underneath the sign-in page after a session ends. */
+.workspace:not([hidden]) {
+  display: contents;
+}
+
 /* The sign-in and invite pages: the chat's warm light and grain, and one lifted card. */
 .gate {
   position: relative;
@@ -5182,13 +5188,6 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 .gate::before {
   z-index: -2;
   background: var(--glow);
-}
-
-.gate::after {
-  z-index: -1;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23noise)'/%3E%3C/svg%3E");
-  opacity: 0.07;
-  mix-blend-mode: overlay;
 }
 
 .gate-card {
@@ -5256,7 +5255,6 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   color: var(--text);
   font-size: var(--font-size-15);
   font-weight: 400;
-  outline: none;
 }
 
 .gate-field input:focus,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   ApiError,
   InviteExpired,
@@ -194,7 +194,6 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const dialog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -228,7 +227,6 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div
-        ref={dialog}
         role="dialog"
         aria-modal="true"
         aria-label="Invite someone"

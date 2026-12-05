@@ -321,8 +321,7 @@ export type Account = { email: string; is_staff: boolean };
 /** The signed-in person, or null when nobody is. Asking also gives the page its CSRF cookie. */
 export async function me(): Promise<Account | null> {
   const response = await fetch("/api/auth/me/");
-  // A server without accounts yet has no such endpoint: nobody can be signed in there.
-  if (response.status === 401 || response.status === 404) return null;
+  if (response.status === 401) return null;
   return readJson<Account>(response);
 }
 
