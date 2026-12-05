@@ -604,7 +604,8 @@ CASES = {
     ),
     "draws-from-the-ads-library": Case(
         "planned-other-option-box",
-        "The plan is right. Make the ad.",
+        "The plan is right. Open on the mug coming out of its gift box, like in library photo "
+        "{box}. Make the ad.",
         "A draw was refused for a library photo left out of this ad, or nothing was drawn.",
         draws_from_the_ads_library,
         "REFERENCE_RULES",

@@ -367,8 +367,9 @@ def ad_library_line(job: Job) -> str:
     return f"This ad's library: {_numbers(found.numbers)}. Left out: {left_out}."
 
 
-def outside_ad_library(job: Job, numbers: Sequence[int]) -> str:
-    """Why library `numbers` can't be picked for `job`, and what it can pick instead."""
+def outside_ad_library(job: Job, numbers: Sequence[int], *, shop_photos_only: bool = False) -> str:
+    """Why library `numbers` can't be picked for `job`, and what it can pick instead: only its
+    original shop photos when `shop_photos_only`."""
     found = ad_library(job)
     every = {item.number: item for item in library_of(job)}
     said = []
@@ -385,7 +386,12 @@ def outside_ad_library(job: Job, numbers: Sequence[int]) -> str:
             )
         elif isinstance(item.source, Version):
             said.append(f"Library item {number} is a version of item {item.source.of}.")
-    said.append(f"This ad's library: {_numbers(found.numbers)}. Choose from it.")
+    choices = found.numbers
+    if shop_photos_only:
+        choices = [number for number in choices if is_original_shop_photo(every[number])]
+        said.append(f"This ad's shop photos: {_numbers(choices)}. Choose from them.")
+    else:
+        said.append(f"This ad's library: {_numbers(choices)}. Choose from it.")
     return " ".join(said)
 
 

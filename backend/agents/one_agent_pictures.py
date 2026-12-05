@@ -64,12 +64,13 @@ class UseShopPhoto(AdTool, PhotoFit):
             ),
             None,
         )
-        if (
-            original is None
-            and self.library_item not in library_items.ad_library(scene.job).numbers
-        ):
-            raise Refused(library_items.outside_ad_library(scene.job, [self.library_item]))
-        if original is None or not library_items.is_original_shop_photo(original):
+        if original is None:
+            raise Refused(
+                library_items.outside_ad_library(
+                    scene.job, [self.library_item], shop_photos_only=True
+                )
+            )
+        if not library_items.is_original_shop_photo(original):
             raise Refused(
                 f"Library item {self.library_item} is not an original shop photo for this ad. "
                 "Choose a photo from the shop page or supplied by the owner, or draw a picture."

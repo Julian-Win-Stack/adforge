@@ -226,7 +226,7 @@ def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owne
     [first] = results_of("write_plan")
     assert first.startswith("Saved 1 scene")
     assert 'does not show the chosen option, "Jade"' in first and "findings are advice" in first
-    assert "left out of this ad's library" in first
+    assert '"Rose quartz"' in first
     card = _the_card(api, producer.session_id)
     fake_model.respond("produce", turn(says="I will use Jade."))
     choices = {"plan": 0, "length": 1}

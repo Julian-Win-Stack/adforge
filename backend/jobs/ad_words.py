@@ -101,7 +101,8 @@ def assets_for(job: Job) -> Assets:
                 failing[name] = entry.on_screen_note
     product = job.product
     if logo := _logo(product):
-        pictures[logo[0]] = logo[1]
+        name, file = logo
+        pictures[name] = file
     colours = getattr(product, "brand_colours", None) or product.selling_facts.get("brand_colours")
     return Assets(
         pictures,
@@ -129,6 +130,9 @@ def screen_pictures(product: Product) -> str:
         name = _picture_name(f"picture-{item.number}", item.file)
         if name is None or cast.is_portrait_label(item.label):
             continue
+        # A picture of one product option is shown only in an ad featuring that option.
+        if item.option:
+            name += f" (shows {item.option})"
         if item.on_screen == on_screen_check.PASSES:
             passed.append(name)
         elif item.on_screen == on_screen_check.FAILS:
@@ -141,15 +145,16 @@ def screen_pictures(product: Product) -> str:
     if not (passed or failed or unchecked):
         return ""
     lines = [
-        "From the app, library pictures by their exact words-page names (use_shop_photo takes "
-        f"the number): may be shown: {', '.join(passed) or 'none yet'}."
+        "From the app, library pictures by their exact words-page names (picture-N is library "
+        f"item N): may be shown: {', '.join(passed) or 'none yet'}."
     ]
     if failed:
         lines.append(f"Failed the on-screen check, references only: {', '.join(failed)}.")
     if unchecked:
         lines.append(f"Not checked yet: {', '.join(unchecked)}.")
     if logo := _logo(product):
-        lines.append(f"Shop logo: {logo[0]}.")
+        name, _ = logo
+        lines.append(f"Shop logo: {name}.")
     return " ".join(lines)
 
 

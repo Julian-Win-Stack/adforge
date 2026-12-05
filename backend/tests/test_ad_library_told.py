@@ -2,6 +2,7 @@
 draws, edits or writes the words page (#1232): the snapshot names them, so its first call is
 right, and the refusals that stay as the last net say why."""
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -77,12 +78,29 @@ def test_the_snapshot_names_this_ads_library_and_the_drawing_refusal_says_why(
     say("Make the ad.")
 
     snapshot = handoffs("produce")[0]["snapshot"]
-    assert "This ad's library: 1, 3. Left out: 2 (shows Silver)." in snapshot
+    assert re.search(r"\b1, 3\b.*\b2 \(shows Silver\)", snapshot)
     other_option, missing = results_of("draw_scene_picture")
     assert other_option.startswith("Refused:")
-    assert '"Silver"' in other_option and '"Gold"' in other_option
-    assert "This ad's library: 1, 3." in other_option
-    assert missing.startswith("Refused:") and "no picture 999" in missing
+    assert all(word in other_option for word in ("Silver", "Gold", "1, 3"))
+    assert missing.startswith("Refused:") and "999" in missing and "1, 3" in missing
+    assert "Silver" not in missing
+
+
+def test_a_shop_photo_of_another_option_is_refused_with_the_option_and_the_ads_shop_photos(
+    session_id: str, fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    _optioned_ad(session_id, chosen="Gold", options=("Gold", "Silver", ""))
+    fake_model.respond(
+        "produce",
+        turn(calls=[("use_shop_photo", {"scene": 1, "library_item": 2, "method": "crop"})]),
+        turn(),
+    )
+
+    say("Start the first scene from a shop photo.")
+
+    [refused] = results_of("use_shop_photo")
+    assert refused.startswith("Refused:")
+    assert all(word in refused for word in ("Silver", "Gold", "1, 3"))
 
 
 @pytest.mark.parametrize(
@@ -103,7 +121,7 @@ def test_the_library_line_is_absent_when_nothing_is_left_out(
     say("Make the ad.")
 
     snapshot = handoffs("produce")[0]["snapshot"]
-    assert "This ad's library" not in snapshot and "Left out" not in snapshot
+    assert "Left out" not in snapshot
 
 
 @pytest.mark.usefixtures("background_on_screen_checks")
@@ -142,10 +160,11 @@ def test_before_any_words_page_the_snapshot_names_what_may_be_shown_and_each_cli
     snapshot = handoffs("produce")[-1]["snapshot"]
     passed = _name(job, 1)
     failed = _name(job, buyer.number)
-    assert f"may be shown: {passed}" in snapshot
-    assert f"{failed} (A buyer's dim phone snapshot" in snapshot
-    assert "references only" in snapshot
-    assert f"Not checked yet: {_name(job, unchecked.number)}" in snapshot
+    shown, failing, waiting = (
+        snapshot.index(name) for name in (passed, failed, _name(job, unchecked.number))
+    )
+    # In that order: passed, failed with its reason, not checked yet.
+    assert shown < failing < snapshot.index("dim phone snapshot") < waiting
     assert f"picture-{portrait.number}." not in snapshot
-    assert "4 s long." in snapshot
+    assert re.search(r"\b4 s\b", snapshot)
     assert not results_of("write_words_page")

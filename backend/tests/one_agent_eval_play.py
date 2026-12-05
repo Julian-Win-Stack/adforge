@@ -564,14 +564,9 @@ def add_other_option_box_photo(chat: Chat) -> None:
 
 
 def _left_out(job: Job) -> set[int]:
-    from jobs import library, library_items, product_options
+    from jobs import library_items
 
-    option = product_options.chosen(job)
-    return {
-        item.number
-        for item in library_items.originals_in(job, library.library_of(job), option="")
-        if option and item.option not in ("", option)
-    }
+    return set(library_items.ad_library(job).left_out)
 
 
 def _failing_names(job: Job) -> set[str]:
@@ -840,7 +835,9 @@ def recorded_case(
         return selected(request, on_openai=on_openai)
 
     chat.fake.take_turn = limited  # type: ignore[method-assign]
-    owner = case.owner.format(links=" and ".join(links))
+    # A case can name the first photo left out of the ad's library (#1232).
+    left_out = before.get("left_out_pictures") or [""]
+    owner = case.owner.format(links=" and ".join(links), box=left_out[0])
     if case.state == "paused":
         paused = chat.api.post(f"/api/sessions/{chat.session.pk}/pause/", {}, format="json")
         assert paused.status_code < 300

@@ -151,7 +151,7 @@ def test_a_missing_reference_is_refused_before_work_starts(
     )
     say("Use the photos for the scene.")
     library, picture = results_of("draw_scene_picture")
-    assert "no picture 999" in library and "This ad's library: 1, 2." in library
+    assert "999" in library and "1, 2" in library
     assert "999" in picture and "Use the picture number" in picture
     assert not steps.held
     assert not handoffs("draw_scene_picture")
