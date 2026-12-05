@@ -143,6 +143,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
     name = "write_plan"
     scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
     _own_length: int | None = PrivateAttr(default=None)
+    # Scenes whose owner_shot_quote asked for nothing it can allow, so it was left out.
+    _left_out_quotes: tuple[int, ...] = PrivateAttr(default=())
 
     def save_plan(
         self,
@@ -620,6 +622,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
         result = f"Saved {count} {scenes} with a total scene length of {total:g} seconds."
         # The card's go covers the Producer's own rewrites before the owner writes again.
         needs_go = bool(old) and owner_wrote_since_first_plan(job, call.session)
+        result += "".join(
+            f"\nScene {number}: {product_shot_request.LEFT_OUT}" for number in self._left_out_quotes
+        )
         if old:
             result += "\n" + _replan_result(kept, new_numbers, removed)
         if needs_go:
@@ -805,6 +810,11 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
                     for scene, permission in scenes
                 ]
             }
+        )
+        normalized._left_out_quotes = tuple(
+            number
+            for number, (scene, allowed) in enumerate(scenes, 1)
+            if product_shot_request.left_out(scene.owner_shot_quote, allowed)
         )
         return normalized.save_plan(
             call,

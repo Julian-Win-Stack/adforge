@@ -30,6 +30,16 @@ class ShotPermission(IntFlag):
     STILL_MOTION = 4
 
 
+def owner_shot_quote_help(shows: str) -> str:
+    """What an owner_shot_quote box is for, with `shows` naming the box for what a shot shows."""
+    return (
+        "Fill this only when the shop owner's own sentence asks for one of three things for "
+        "this shot: a plain shop photo or plain background as its setting, the same view as "
+        "another shot, or a still shot with no movement. Quote that sentence exactly. For "
+        f"anything else the owner asked of this shot, leave this empty and put it in {shows}."
+    )
+
+
 _restoring_archived_plan: ContextVar[bool] = ContextVar("restoring_archived_plan", default=False)
 
 
@@ -133,10 +143,7 @@ class ProductShotChoices(BaseModel):
         description="Why the shot needs a plain shop photo: the studio look is the idea, "
         "the original pixels preserve fine detail or lettering, or buyers must see it as shipped.",
     )
-    owner_shot_quote: str = Field(
-        default="",
-        description="If the owner requested this specific shot, quote their exact instruction.",
-    )
+    owner_shot_quote: str = Field(default="", description=owner_shot_quote_help("shows"))
 
 
 class SceneWithPurpose(ScenePlan, ProductShotChoices):

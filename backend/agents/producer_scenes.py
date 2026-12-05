@@ -1,6 +1,6 @@
 """Plan, change and start work on scenes for the Producer."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from django.db import IntegrityError, transaction
@@ -280,6 +280,7 @@ class OneAgentEditScene(_FreeSceneChanges):
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if self.scene_plan is None and self.overlay is None:
             raise Refused("Give the changed scene with scene_plan or the new overlay.")
+        notes: list[str] = []
 
         def edit() -> plan_edits.Edited:
             from . import one_agent_changes, one_agent_scenes
@@ -298,9 +299,10 @@ class OneAgentEditScene(_FreeSceneChanges):
                 job,
                 self.scene,
                 proposed.for_storage(
-                    owner_shot_permissions=product_shot_request.checked(
+                    owner_shot_permissions=_shot_permissions(
                         call,
                         proposed.owner_shot_quote,
+                        notes,
                         job=job,
                         scene=current.number,
                         photo=proposed.start_photo,
@@ -319,13 +321,27 @@ class OneAgentEditScene(_FreeSceneChanges):
                 one_agent_scenes.record_run_edit(record, before, current)
             return edited
 
-        return _run_form_edit(call, scene.job, edit, owner_asked=self.owner_asked)
+        return _run_form_edit(call, scene.job, edit, owner_asked=self.owner_asked, notes=notes)
+
+
+def _shot_permissions(call: ToolCall, quote: str, notes: list[str], **shot: Any) -> int:
+    """The permissions `quote` gives the shot, noting in `notes` when it was left out."""
+    allowed = product_shot_request.checked(call, quote, **shot)
+    if product_shot_request.left_out(quote, allowed):
+        notes.append(product_shot_request.LEFT_OUT)
+    return allowed
 
 
 def _run_form_edit(
-    call: ToolCall, job: Job, edit: Callable[[], plan_edits.Edited], *, owner_asked: bool = False
+    call: ToolCall,
+    job: Job,
+    edit: Callable[[], plan_edits.Edited],
+    *,
+    owner_asked: bool = False,
+    notes: Sequence[str] = (),
 ) -> str:
-    """Keep a completed form edit and its answer together for checkpoint recovery."""
+    """Keep a completed form edit and its answer together for checkpoint recovery, with any
+    `notes` the edit added on what it left out."""
     try:
         with transaction.atomic():
             changed = edit()
@@ -336,6 +352,7 @@ def _run_form_edit(
                 if changed.changed
                 else "The plan already is as asked, so nothing changed."
             )
+            result += "".join(f"\n{note}" for note in notes)
             result += advice(changed.warnings)
             call.result = result
             call.answer = "made"
@@ -364,6 +381,7 @@ class OneAgentAddScene(_FreeSceneChanges):
         if self.scene_plan.text_only:
             if refusal := text_only_refusal(call, self.scene_plan.owner_text_only_quote):
                 raise Refused(refusal)
+        notes: list[str] = []
         return _run_form_edit(
             call,
             job,
@@ -371,9 +389,10 @@ class OneAgentAddScene(_FreeSceneChanges):
                 job,
                 self.at,
                 self.scene_plan.for_storage(
-                    owner_shot_permissions=product_shot_request.checked(
+                    owner_shot_permissions=_shot_permissions(
                         call,
                         self.scene_plan.owner_shot_quote,
+                        notes,
                         job=job,
                         scene=self.at,
                         photo=self.scene_plan.start_photo,
@@ -385,6 +404,7 @@ class OneAgentAddScene(_FreeSceneChanges):
                 through=call.read_up_to,
             ),
             owner_asked=self.owner_asked,
+            notes=notes,
         )
 
 
