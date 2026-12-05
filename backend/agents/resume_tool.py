@@ -7,11 +7,19 @@ from datetime import datetime
 from django.db import transaction
 from pydantic import Field
 
-from chat.models import Message, Session
+from chat.models import Session
 from jobs.models import SceneStep
 
 from . import producer_history
-from .loop import PAUSE_NOTE_ENDS, PAUSE_NOTE_OPENS, PAUSE_NOTE_TOLD, RESUMED, Refused, Tool
+from .loop import (
+    PAUSE_NOTE_ENDS,
+    PAUSE_NOTE_OPENS,
+    PAUSE_NOTE_TOLD,
+    RESUMED,
+    Refused,
+    Tool,
+    owner_messages_since,
+)
 from .models import SystemNote, ToolCall
 from .owner_quotes import QuoteNotFound, check_quotes
 from .producer_scenes import STEP_NAMES
@@ -55,7 +63,7 @@ class Resume(Tool):
             ) or since
             try:
                 check_quotes(
-                    session.messages.filter(role=Message.Role.USER, created_at__gt=newest),
+                    owner_messages_since(session, newest),
                     [self.owner_words.strip()],
                 )
             except QuoteNotFound as error:

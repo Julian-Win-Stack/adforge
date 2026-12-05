@@ -1275,11 +1275,7 @@ def _owner_unanswered_on_hold(session: Session) -> bool:
     """Whether the owner's newest message since the hold began has no reply of the
     producer's after it: the read mark can't say, as a turn moves it before its model call."""
     assert session.on_hold_since is not None
-    newest = (
-        session.messages.filter(role=Message.Role.USER, created_at__gt=session.on_hold_since)
-        .order_by("-seq")
-        .first()
-    )
+    newest = loop.owner_messages_since(session, session.on_hold_since).order_by("-seq").first()
     return newest is not None and not (
         session.messages.filter(role=Message.Role.AGENT, seq__gt=newest.seq)
         .exclude(text="")

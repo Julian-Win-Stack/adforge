@@ -25,7 +25,7 @@ from agents.resume_tool import NOT_ON_HOLD, NOT_THEIR_WORDS
 from agents.snapshot import ON_HOLD_STATE
 from agents.tasks import FINISHED_ON_HOLD
 from chat.models import Session
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from jobs.models import SceneStep
 
@@ -45,6 +45,7 @@ from .test_pause import (
     step_of,
     three_scenes_started,
 )
+from .test_send_now import send_now, write
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -394,3 +395,37 @@ def test_a_link_the_owner_sends_on_hold_is_still_read(
     [read] = results_of("read_page")
     assert not read.startswith("Refused")
     assert on_hold(session_id)
+
+
+def test_send_now_on_a_message_waiting_through_the_pause_can_carry_the_work_on(
+    api: APIClient,
+    fake_model: FakeModel,
+    three_scenes_started: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    # Written while the producer worked and before the Pause, so it waited through it; Send
+    # now sends it after.
+    waiting: list[int] = []
+
+    def written_then_paused() -> None:
+        waiting.append(write(api, session_id, "Go on with scene 2."))
+        pause(api, session_id)
+
+    fake_model.respond("produce", meanwhile(written_then_paused, turn(says="On it.")))
+    say("How is it going?")
+    assert on_hold(session_id)
+    turns = producer_turns()
+    fake_model.respond(
+        "produce",
+        turn(calls=[resume("Go on with scene 2"), scene_call(2, "Scene 2 shows the mug.")]),
+        turn(says="Making scene 2's picture."),
+    )
+
+    send_now(api, session_id, waiting[0])
+
+    assert last_given(turns + 1) == f"{SYSTEM_NOTE} {ON_HOLD_LINE}"
+    assert results_of("resume")[-1].startswith(RESUMED)
+    assert results_of("draw_scene_picture")[-1].startswith("Started scene 2's starting picture")
+    assert not on_hold(session_id)

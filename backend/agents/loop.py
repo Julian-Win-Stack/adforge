@@ -1592,6 +1592,14 @@ def on_hold(session: Session) -> bool:
     return Session.objects.filter(pk=session.pk, on_hold_since__isnull=False).exists()
 
 
+def owner_messages_since(session: Session, at: datetime) -> QuerySet[Message]:
+    """The shop owner's messages sent after `at`: written after it, or written before and sent
+    with Send now after it."""
+    return session.messages.filter(
+        Q(created_at__gt=at) | Q(sent_now_at__gt=at), role=Message.Role.USER
+    )
+
+
 def _note_the_hold(locked: Session) -> None:
     """While the work is on hold, give the on-hold line after the owner messages the producer
     is about to read for the first time, as the last thing it reads: a note not given yet,
@@ -1599,11 +1607,11 @@ def _note_the_hold(locked: Session) -> None:
     it keeps its place."""
     if locked.on_hold_since is None:
         return
-    if not locked.messages.filter(
-        role=Message.Role.USER,
-        created_at__gt=locked.on_hold_since,
-        seq__gt=locked.producer_read_up_to,
-    ).exists():
+    if (
+        not owner_messages_since(locked, locked.on_hold_since)
+        .filter(seq__gt=locked.producer_read_up_to)
+        .exists()
+    ):
         return
     waiting = locked.system_notes.filter(kind=SystemNote.Kind.ON_HOLD, read_at__isnull=True)
     if not waiting.update(created_at=timezone.now()):
