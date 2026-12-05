@@ -31,7 +31,6 @@ OLD_PAUSE_NOTE_OPENS = "The shop owner pressed pause."
 
 # How resume tells the producer what became of each result that finished on hold (#1189).
 SHOWN_ON_HOLD = "Finished on hold and now shown to the shop owner:"
-READY_ON_HOLD = "Finished on hold, saved and ready to use:"
 KEPT_ON_HOLD = (
     "Finished on hold and not shown, as its scene, its ad or the ad's chosen plan changed "
     "since it started (or that can't be told); saved, and reusable if it still suits:"
@@ -59,8 +58,10 @@ class Resume(Tool):
     carries_on: str = Field(description="One line: what carries on and what is dropped.")
 
     def run(self, call: ToolCall) -> str:
+        from .tasks import lock_for_resume, show_held_results
+
         with transaction.atomic():
-            session = Session.objects.select_for_update().get(pk=call.session_id)
+            session = lock_for_resume(call.session_id)
             since = session.on_hold_since
             if since is None:
                 raise Refused(NOT_ON_HOLD)
@@ -80,9 +81,8 @@ class Resume(Tool):
                 raise Refused(NOT_THEIR_WORDS) from error
             session.on_hold_since = None
             session.save(update_fields=["on_hold_since"])
-        from .tasks import show_held_results
-
-        held = show_held_results(session.pk)
+            # In the same transaction, so a failure leaves the work on hold, nothing shown.
+            held = show_held_results(session)
         return " ".join([RESUMED, *_stopped(session, since), *_finished(held)])
 
 
@@ -108,7 +108,6 @@ def _finished(held: HeldResults) -> list[str]:
     said = []
     for opens, names in [
         (SHOWN_ON_HOLD, held.shown),
-        (READY_ON_HOLD, held.ready),
         (KEPT_ON_HOLD, held.kept),
     ]:
         if names:

@@ -687,7 +687,7 @@ def _start_step(
                 kind=kind,
                 tool_call=call,
                 **SceneStep.snapshot(scene),
-                plan_at_start=SceneStep.plan_print(scene),
+                plan_at_start=scene.plan_print(),
                 note=note,
                 made_from=made_from,
                 picture=picture,

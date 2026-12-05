@@ -745,6 +745,27 @@ PICTURE_PLAN_CHOICES = ("on_screen", "starts_from", "start_photo", "saved_person
 PRODUCT_FRAME_CHOICES = ("product_setting", "distance")
 
 
+# A scene's fields that are not its plan: where it stands, its progress and its checks. A
+# step's plan print leaves them out, so its own work never reads as a change of plan.
+NOT_THE_SCENES_PLAN = {
+    "id",
+    "job",
+    "number",
+    "status",
+    "removed_at",
+    "cut_window",
+    "clean_seconds",
+    "key_moment_seconds",
+    "owner_part_picture",
+    "owner_part_drawn",
+    "owner_part_approved_at",
+    "owner_part_approved_by",
+    "fact_checked",
+    "fact_check_input",
+    "fact_problems",
+}
+
+
 class Scene(models.Model):
     class Kind(models.TextChoices):
         TALKING = "talking"
@@ -1130,6 +1151,20 @@ class Scene(models.Model):
             )
         return choices
 
+    def plan_print(self) -> str:
+        """A fingerprint of the scene's plan and its ad's chosen plan: every field of the
+        scene but those in NOT_THE_SCENES_PLAN. Equal prints mean nothing planned changed. A
+        field left out of that list counts as plan, so a new field can only keep a result
+        that finished on hold unshown, never show one wrongly."""
+        planned = {
+            field.name: field.value_from_object(self)
+            for field in Scene._meta.concrete_fields
+            if field.name not in NOT_THE_SCENES_PLAN
+        }
+        chosen = Job.with_dropped.filter(pk=self.job_id).values_list("chosen_plan", flat=True)
+        both = {"scene": planned, "chosen_plan": chosen.first()}
+        return hashlib.sha256(json.dumps(both, sort_keys=True, default=str).encode()).hexdigest()
+
     def current_picture(self) -> ProducedItem | None:
         """The starting picture the scene's clip is made from: the newest version made for what
         the scene shows as it stands, or brought back (#143). A new line keeps its picture
@@ -1201,27 +1236,6 @@ class ReferencePhoto(models.Model):
 
 # The earlier worker used this value. It remains readable on saved steps and their versions.
 HISTORICAL_SCENE_WORK = "scene_agent"
-
-
-# A scene's fields that are not its plan: where it stands, its progress and its checks. A
-# step's plan print leaves them out, so its own work never reads as a change of plan.
-NOT_THE_SCENES_PLAN = {
-    "id",
-    "job",
-    "number",
-    "status",
-    "removed_at",
-    "cut_window",
-    "clean_seconds",
-    "key_moment_seconds",
-    "owner_part_picture",
-    "owner_part_drawn",
-    "owner_part_approved_at",
-    "owner_part_approved_by",
-    "fact_checked",
-    "fact_check_input",
-    "fact_problems",
-}
 
 
 class SceneStep(models.Model):
@@ -1455,8 +1469,9 @@ class SceneStep(models.Model):
     plan_at_start = models.CharField(
         max_length=64,
         blank=True,
+        db_default="",
         help_text="A fingerprint of the scene's plan and the ad's chosen plan when the step "
-        "started (plan_print). Blank for a step started before it was kept: then code can't "
+        "started (Scene.plan_print). Blank for a step started before it was kept: then code can't "
         "tell whether the plan changed since.",
     )
 
@@ -1464,15 +1479,17 @@ class SceneStep(models.Model):
         """What became of a result that finished while the work was on hold (#1189)."""
 
         WAITING = "waiting"
-        SHOWN = "shown"
+        CARRIED_ON = "carried_on"
         KEPT = "kept"
 
     held_result = models.CharField(
         max_length=10,
         choices=HeldResult.choices,
         blank=True,
+        db_default="",
         help_text="For a step that finished while the work was on hold: waiting until the "
-        "producer resumes the work, then shown in the chat or kept unshown. Blank otherwise.",
+        "producer resumes the work, then carried on (shown as if never held) or kept unshown. "
+        "Blank otherwise.",
     )
 
     class Meta:
@@ -1526,20 +1543,6 @@ class SceneStep(models.Model):
             **{STEP_BROLL_FIELDS[field]: getattr(scene, field) for field in BROLL_FIELDS},
             **{field: getattr(scene, field) for field in CLIP_ONLY_INPUTS},
         }
-
-    @staticmethod
-    def plan_print(scene: Scene) -> str:
-        """A fingerprint of `scene`'s plan and its ad's chosen plan: every planned field of the
-        scene, never its number, progress or checks. Equal prints mean nothing planned
-        changed."""
-        planned = {
-            field.name: field.value_from_object(scene)
-            for field in Scene._meta.concrete_fields
-            if field.name not in NOT_THE_SCENES_PLAN
-        }
-        chosen = Job.with_dropped.filter(pk=scene.job_id).values_list("chosen_plan", flat=True)
-        both = {"scene": planned, "chosen_plan": chosen.first()}
-        return hashlib.sha256(json.dumps(both, sort_keys=True, default=str).encode()).hexdigest()
 
     @staticmethod
     def picture_made_for(scene: Scene, through: str = "") -> dict[str, Any]:

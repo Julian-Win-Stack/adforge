@@ -967,16 +967,8 @@ def _finish(
             .exists()
         )
         silent = ad.dropped_at is not None or held
-        shown = None if silent else work.shown(step, made)
-        if shown:
-            posted = messages.add(
-                session,
-                role=Message.Role.AGENT,
-                carrying=shown,
-                step=step_signals.signal(step, Message.StepState.MADE),
-            )
-            if made is not None and made.kind == ProducedItem.Kind.STARTING_PICTURE:
-                picture_progress.land(step.tool_call, posted)
+        if not silent:
+            _post_made(step, work, made, session)
         step.status = SceneStep.Status.FINISHED
         # Inside the transaction: a picture's message plans its scene again.
         result = work.finished(step, made)
@@ -994,7 +986,7 @@ def _finish(
             ]
         if held:
             step.result = f"{FINISHED_ON_HOLD} {step.result}"
-            # Looked at when the producer resumes the work (held_results).
+            # Looked at when the producer resumes the work (show_held_results).
             step.held_result = SceneStep.HeldResult.WAITING
         step.finished_at = timezone.now()
         step.save(update_fields=["status", "result", "pictures", "finished_at", "held_result"])
@@ -1004,83 +996,11 @@ def _finish(
             wake_producer(str(session.pk))
 
 
-class HeldResults(NamedTuple):
-    """What resume did with the results that finished on hold, each as "scene N's work"."""
-
-    shown: list[str]
-    ready: list[str]
-    kept: list[str]
-
-
-def show_held_results(session_id: UUID) -> HeldResults:
-    """Look once at each result that finished while the work was on hold, oldest first, now
-    that the producer resumed it (spec #1183, #1189). One whose scene is still in the ad's plan
-    and whose plan, and the ad's chosen plan, are as when its step started is shown as `_finish`
-    would have shown it; any other stays saved, never shown. When code can't tell, it isn't
-    shown. A Pause pressed again leaves the rest for the next resume."""
-    looked = HeldResults([], [], [])
-    waiting = SceneStep.objects.filter(
-        tool_call__session_id=session_id, held_result=SceneStep.HeldResult.WAITING
-    ).order_by("finished_at", "id")
-    for step_id in list(waiting.values_list("pk", flat=True)):
-        with transaction.atomic():
-            # The job, then the chat, as `_finish` locks them.
-            step = SceneStep.objects.select_related("scene__job", "tool_call__session").get(
-                pk=step_id
-            )
-            ad = Job.with_dropped.select_for_update().get(pk=step.scene.job_id)
-            session = Session.objects.select_for_update().get(pk=session_id)
-            if session.on_hold_since is not None:
-                break
-            if (
-                not SceneStep.objects.select_for_update()
-                .filter(pk=step_id, held_result=SceneStep.HeldResult.WAITING)
-                .exists()
-            ):
-                continue
-            name = _step_name(step)
-            if (why := _why_not_shown(step, ad)) is not None:
-                step.held_result = SceneStep.HeldResult.KEPT
-                looked.kept.append(name)
-                post_notice(
-                    ad,
-                    notices.HELD_RESULT_KEPT,
-                    f"{name.capitalize()} finished while the work was on hold and isn't shown: "
-                    f"{why}. It stays saved.",
-                    Message.Level.INFO,
-                    scene=step.scene.number,
-                )
-            else:
-                step.held_result = SceneStep.HeldResult.SHOWN
-                if _show_held(step, session):
-                    looked.shown.append(name)
-                else:
-                    looked.ready.append(name)
-            step.save(update_fields=["held_result"])
-    return looked
-
-
-def _why_not_shown(step: SceneStep, ad: Job) -> str | None:
-    """Why a result that finished on hold isn't shown, or None when the work carries on
-    unchanged."""
-    scene = step.scene
-    if ad.dropped_at is not None:
-        return "its ad was dropped"
-    if scene.removed_at is not None:
-        return "its scene was removed from the plan"
-    if not step.plan_at_start:
-        return "code can't tell whether the plan changed since its step started"
-    if SceneStep.plan_print(scene) != step.plan_at_start:
-        return "the scene's plan or the ad's chosen plan changed since its step started"
-    return None
-
-
-def _show_held(step: SceneStep, session: Session) -> bool:
-    """Post what `_finish` would have posted for the step; whether anything was."""
-    made = step.produced.order_by("-id").first()
-    if made is None:
-        return False
-    shown = STEP_WORK.get(step.kind, RETIRED_STEP).shown(step, made)
+def _post_made(
+    step: SceneStep, work: StepWork, made: ProducedItem | None, session: Session
+) -> bool:
+    """Show in the chat what the step made, if the chat shows it; whether it posted."""
+    shown = work.shown(step, made)
     if not shown:
         return False
     posted = messages.add(
@@ -1089,9 +1009,98 @@ def _show_held(step: SceneStep, session: Session) -> bool:
         carrying=shown,
         step=step_signals.signal(step, Message.StepState.MADE),
     )
-    if made.kind == ProducedItem.Kind.STARTING_PICTURE:
+    if made is not None and made.kind == ProducedItem.Kind.STARTING_PICTURE:
         picture_progress.land(step.tool_call, posted)
     return True
+
+
+class HeldResults(NamedTuple):
+    """What resume did with the results that finished on hold, each as "scene N's work"."""
+
+    shown: list[str]
+    kept: list[str]
+
+
+def show_held_results(session: Session) -> HeldResults:
+    """Look once at each result that finished while the work was on hold, oldest first, as
+    the producer resumes it (spec #1183, #1189). One whose scene is still in the ad's plan,
+    whose plan and the ad's chosen plan are as when its step started, and that is still its
+    scene's newest is shown as `_finish` would have shown it; any other stays saved, never
+    shown. When code can't tell, it isn't shown. Called inside resume's transaction, with the
+    session's ads and then the session locked (`lock_for_resume`), so the hold ends and every
+    result is marked together."""
+    looked = HeldResults([], [])
+    waiting = (
+        SceneStep.objects.select_for_update()
+        .filter(tool_call__session=session, held_result=SceneStep.HeldResult.WAITING)
+        .select_related("scene__job", "tool_call__session")
+        .order_by("finished_at", "id")
+    )
+    for step in waiting:
+        name = _step_name(step)
+        made = _made_by(step)
+        if (why := _why_not_shown(step, made)) is not None:
+            step.held_result = SceneStep.HeldResult.KEPT
+            looked.kept.append(name)
+            post_notice(
+                step.scene.job,
+                notices.HELD_RESULT_KEPT,
+                f"{name.capitalize()} finished while the work was on hold and isn't shown: "
+                f"{why}. It stays saved.",
+                Message.Level.INFO,
+                scene=step.scene.number,
+            )
+        else:
+            step.held_result = SceneStep.HeldResult.CARRIED_ON
+            looked.shown.append(name)
+            work = STEP_WORK.get(step.kind, RETIRED_STEP)
+            if not _post_made(step, work, made, session):
+                # A clip or end picture: the chat shows nothing, but its card is told.
+                step_signals.say_made(step)
+        step.save(update_fields=["held_result"])
+    return looked
+
+
+def _made_by(step: SceneStep) -> ProducedItem | None:
+    """The picture or clip a finished step made: its own, or for a film step, its clip
+    step's, which runs under the same tool call."""
+    return (
+        ProducedItem.objects.filter(
+            scene=step.scene,
+            step__tool_call=step.tool_call,
+            kind__in=[
+                ProducedItem.Kind.STARTING_PICTURE,
+                ProducedItem.Kind.END_PICTURE,
+                ProducedItem.Kind.CLIP,
+            ],
+        )
+        .order_by("-id")
+        .first()
+    )
+
+
+def lock_for_resume(session_id: UUID) -> Session:
+    """Lock the session's ads, then the session, as `_finish` locks an ad and then its chat,
+    so resume can end the hold and show what finished on hold in one transaction."""
+    list(Job.with_dropped.select_for_update().filter(session_id=session_id).order_by("pk"))
+    return Session.objects.select_for_update().get(pk=session_id)
+
+
+def _why_not_shown(step: SceneStep, made: ProducedItem | None) -> str | None:
+    """Why a result that finished on hold isn't shown, or None when the work carries on
+    unchanged."""
+    scene = step.scene
+    if scene.job.dropped_at is not None:
+        return "its ad was dropped"
+    if scene.removed_at is not None:
+        return "its scene was removed from the plan"
+    if made is None or not step.plan_at_start:
+        return "code can't tell whether the plan changed since its step started"
+    if scene.plan_print() != step.plan_at_start:
+        return "the scene's plan or the ad's chosen plan changed since its step started"
+    if scene.produced.filter(kind=made.kind, created_at__gt=made.created_at).exists():
+        return "a newer one was made for the scene since"
+    return None
 
 
 def _still_running(step: SceneStep) -> bool:
