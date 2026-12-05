@@ -784,6 +784,24 @@ def test_a_b_roll_clip_from_a_starting_picture_is_asked_of_boreal_h3_at_768p(
     ]
 
 
+def test_every_request_to_creatifys_api_says_it_comes_from_adforge(
+    httpserver: HTTPServer, creatify: CreatifyProvider, tasked: list[dict[str, Any]], done: None
+) -> None:
+    # Creatify counts AdForge's use of its API by the user-agent "adforge".
+    with use_model(creatify):
+        asking_creatify()
+        collecting_from_creatify()
+
+    # The clip's own link is Creatify's too, so its download says so as well.
+    to_creatify = [
+        request
+        for request, _ in httpserver.log
+        if request.path.startswith(TASKS) or request.path == CLIP_LINK
+    ]
+    assert [request.method for request in to_creatify] == ["POST", "GET", "GET"]
+    assert {request.headers.get("User-Agent") for request in to_creatify} == {"adforge"}
+
+
 def test_a_b_roll_clip_sends_its_end_picture_in_h3s_dedicated_field(
     creatify: CreatifyProvider, tasked: list[dict[str, Any]], stored: list[dict[str, Any]]
 ) -> None:
