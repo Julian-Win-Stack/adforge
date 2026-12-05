@@ -256,6 +256,15 @@ def test_a_quoted_shot_request_that_allows_nothing_is_left_out_and_the_plan_is_s
     producer.told(lifted, film(ad=1, owner_shot_quote=lifted), "Filming.")
     filmed = results_of("film")[-1]
     assert filmed.startswith("Started filming") and "left out" in filmed.casefold()
+    closing = "End with the handle turned toward the camera."
+    producer.told(
+        closing,
+        ("add_scene", {"at": 2, "scene_plan": invented | {"owner_shot_quote": closing}}),
+        "Added.",
+    )
+    added = results_of("add_scene")[-1]
+    assert not added.startswith("Refused") and "left out" in added.casefold()
+    assert Job.objects.get().scenes.get(number=2).owner_shot_quote == ""
 
 
 def test_a_quote_asking_for_a_plain_background_must_still_be_the_owners_sentence(

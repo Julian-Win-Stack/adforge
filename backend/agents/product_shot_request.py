@@ -20,7 +20,17 @@ _SHORT_REQUEST = re.compile(
     r"(?:\s+twice|\s+(?:for|in|on)\b[^.!?]+)?(?:,?\s+please)?[.!?]*$",
     re.IGNORECASE,
 )
-_SETTING = re.compile(r"\b(?:photo|picture|background|studio|setting|place|surface)\b", re.I)
+# Asks for a plain shop photo or plain background as the setting; the bare words "background",
+# "place" or "surface" also describe an ordinary shot, so they ask for nothing alone.
+_SETTING = re.compile(
+    r"\b(?:plain|studio|white|blank|seamless)\s+(?:\w+\s+){0,2}"
+    r"(?:photo|picture|image|background|backdrop|setting)\b"
+    r"|\b(?:shop|product|original|catalog(?:ue)?|listing)\s+(?:photo|picture|image)s?\b"
+    r"|\b(?:this|that|my|our|the same)\s+(?:exact\s+)?(?:photo|picture|image)\b"
+    r"|\b(?:photo|picture|image)\s+#?\d+\b"
+    r"|\bstudio\b",
+    re.IGNORECASE,
+)
 _REPEATED = re.compile(
     r"\b(?:same|identical|repeat)\s+(?:\w+\s+){0,3}(?:view|angle|framing|photo|shot|scene)\b",
     re.IGNORECASE,
@@ -54,7 +64,7 @@ LEFT_OUT = (
 )
 
 
-def _asked_for(direction: str, *, scene: int, photo: int | None) -> ShotPermission:
+def asked_for(direction: str, *, scene: int, photo: int | None) -> ShotPermission:
     """What the quote's words ask for this shot, before checking whose words they are."""
     scenes = _numbers(_SCENES, direction)
     photos = _numbers(_PHOTOS, direction)
@@ -79,7 +89,7 @@ def checked(call: ToolCall, quote: str, *, job: Job, scene: int, photo: int | No
         return 0
     quote = quote.strip()
     direction = quote.replace("’", "'")
-    permission = _asked_for(direction, scene=scene, photo=photo)
+    permission = asked_for(direction, scene=scene, photo=photo)
     if not permission:
         return 0
     message = (
