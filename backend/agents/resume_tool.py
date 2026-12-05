@@ -3,12 +3,12 @@ message the shop owner sent after the Pause can carry the work on, so the produc
 owner's own words, and code checks they are there."""
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 from pydantic import Field
 
 from chat.models import Session
-from jobs.models import SceneStep
 
 from . import producer_history
 from .loop import (
@@ -22,10 +22,20 @@ from .loop import (
 )
 from .models import SystemNote, ToolCall
 from .owner_quotes import QuoteNotFound, check_quotes
-from .producer_scenes import STEP_NAMES
+
+if TYPE_CHECKING:
+    from .tasks import HeldResults
 
 # How a note of a Pause pressed before the hold existed opens.
 OLD_PAUSE_NOTE_OPENS = "The shop owner pressed pause."
+
+# How resume tells the producer what became of each result that finished on hold (#1189).
+SHOWN_ON_HOLD = "Finished on hold and now shown to the shop owner:"
+READY_ON_HOLD = "Finished on hold, saved and ready to use:"
+KEPT_ON_HOLD = (
+    "Finished on hold and not shown, as its scene, its ad or the ad's chosen plan changed "
+    "since it started (or that can't be told); saved, and reusable if it still suits:"
+)
 
 NOT_ON_HOLD = "the work is not on hold, so there is nothing to resume."
 NOT_THEIR_WORDS = (
@@ -70,7 +80,10 @@ class Resume(Tool):
                 raise Refused(NOT_THEIR_WORDS) from error
             session.on_hold_since = None
             session.save(update_fields=["on_hold_since"])
-        return " ".join([RESUMED, *_stopped(session, since), *_finished(session, since)])
+        from .tasks import show_held_results
+
+        held = show_held_results(session.pk)
+        return " ".join([RESUMED, *_stopped(session, since), *_finished(held)])
 
 
 def _stopped(session: Session, since: datetime) -> list[str]:
@@ -90,20 +103,14 @@ def _stopped(session: Session, since: datetime) -> list[str]:
     return [f"What the Pause stopped (call again what is still wanted): {said}"] if said else []
 
 
-def _finished(session: Session, since: datetime) -> list[str]:
-    """The steps that finished while the work was on hold: saved, never shown to the owner."""
-    held = (
-        SceneStep.objects.filter(
-            tool_call__session=session,
-            status=SceneStep.Status.FINISHED,
-            finished_at__gte=since,
-        )
-        .select_related("scene__job")
-        .order_by("finished_at", "id")
-    )
-    names = [f"scene {step.scene.number}'s {STEP_NAMES.get(step.kind, 'work')}" for step in held]
-    if not names:
-        return []
-    return [
-        "Finished while on hold, saved and not shown to the shop owner: " + "; ".join(names) + "."
-    ]
+def _finished(held: HeldResults) -> list[str]:
+    """What became of the steps that finished while the work was on hold."""
+    said = []
+    for opens, names in [
+        (SHOWN_ON_HOLD, held.shown),
+        (READY_ON_HOLD, held.ready),
+        (KEPT_ON_HOLD, held.kept),
+    ]:
+        if names:
+            said.append(f"{opens} {'; '.join(names)}.")
+    return said

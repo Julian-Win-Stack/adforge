@@ -121,6 +121,9 @@ STEP_NOT_MADE = _developer("step_not_made")
 STEP_NOT_WRAPPED_UP = _developer("step_not_wrapped_up")
 # The shop owner's pause stopped a running step before its next paid request (#1186).
 STEP_STOPPED_BY_PAUSE = _developer("step_stopped_by_pause", failure=False)
+# A result that finished on hold was not shown when the work carried on: its scene or the ad's
+# chosen plan changed, or code could not tell (#1189). It stays saved and reusable.
+HELD_RESULT_KEPT = _developer("held_result_kept", failure=False)
 # A completion or restore had no clip made for the live scene, so it awaits filming.
 SCENE_CLIP_NOT_CURRENT = _developer("scene_clip_not_current")
 SCENE_WITHOUT_CLIP = _developer("scene_without_clip")
