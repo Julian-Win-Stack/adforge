@@ -405,7 +405,11 @@ def _check_form(
         motion_warnings_for=() if motion_warning_for is None else (motion_warning_for,),
     )
     if own_length_problem:
-        checked.problems.append(own_length_problem)
+        checked.warnings.append(
+            own_length_problem.split(". ")[0]
+            + ". Advice: under 15 there is rarely room for the moment and what comes after it; "
+            "past 30 every extra clip costs the owner more and viewers leave."
+        )
     if product_checks:
         checked.problems.extend(
             product_shot_problems(scenes, library, checking=product_checks, reused=reused)
@@ -435,7 +439,7 @@ def _length_after_edit(job: Job, scenes: Sequence[ScenePlan]) -> tuple[int | Non
         return job.target_seconds, None
     own = pace.own_ad_seconds(sum(seconds for seconds in cuts if seconds is not None))
     if problem := pace.length_problem(own, "The scenes and end card add up to"):
-        return job.target_seconds, problem
+        return own, problem
     return own, None
 
 

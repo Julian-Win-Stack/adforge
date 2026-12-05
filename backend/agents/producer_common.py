@@ -86,7 +86,7 @@ def whole_ad_reminder(call: ToolCall, job: Job, *, saving_replan: bool = False) 
     idea = f"Ad idea: {job.idea}\n" if job.idea else ""
     return (
         f"\n\n{idea}Look at the whole ad against its idea. Reshape it if the change left a hole "
-        "or a repeat. Never add a filler scene to make up time."
+        "or a repeat. A scene added only to make up time weakens the ad."
     )
 
 

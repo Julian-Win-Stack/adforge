@@ -194,10 +194,6 @@ def _check_window_length(
 ) -> None:
     if clean is not None:
         first, last = (Decimal(str(point)) for point in clean)
-        if first - start > Decimal("0.1") or end - last > Decimal("0.1"):
-            raise Refused(
-                f"Scene {scene}'s cut must stay within its clean seconds {first:g} to {last:g}."
-            )
         start, end = max(start, first), min(end, last)
     minimum = assembly.minimum_film_seconds(opening=opening)
     if end - start < Decimal(str(minimum)):

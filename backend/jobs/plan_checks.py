@@ -25,7 +25,6 @@ from .plan_form import (
     PlanForm,
     ScenePlan,
     SceneWithPurpose,
-    ShotDistance,
     ShotPermission,
 )
 from .scene_paths import ScenePath, free_scene_path
@@ -108,7 +107,6 @@ def product_shot_problems(
 ) -> list[str]:
     """Check new product shots and repeated views involving a changed scene."""
     photos = {photo.number: photo for photo in library}
-    views: dict[tuple[int, ShotDistance], int] = {}
     problems = []
     for number, scene in enumerate(scenes, 1):
         if (
@@ -133,18 +131,6 @@ def product_shot_problems(
                 problems.append(
                     f"Scene {number}: Fill product_setting with the place, surface, light "
                     "and depth."
-                )
-        if (
-            scene.start_photo is not None
-            and scene.distance is not None
-            and not permission & ShotPermission.REPEAT_VIEW
-        ):
-            view = (scene.start_photo, scene.distance)
-            earlier = views.setdefault(view, number)
-            if earlier != number and (earlier in checking or number in checking):
-                problems.append(
-                    f"Scenes {earlier} and {number} start from the same shop photo at the same "
-                    "distance. Choose another photo or distance for one of them."
                 )
     return problems
 

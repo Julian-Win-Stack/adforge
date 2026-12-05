@@ -175,8 +175,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 own_length_problem = pace.length_problem(
                     own, "The plan's scenes and end card add up to"
                 )
-                if own_length_problem is None:
-                    target = self._own_length = own
+                target = self._own_length = own
             library = library_of(job)
             by_number = {item.number: item for item in library}
             checked = check_plan(
@@ -269,7 +268,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     )
                 )
             if own_length_problem:
-                checked.problems.append(own_length_problem)
+                checked.warnings.append(_length_advice(own_length_problem))
             key_moment = self._key_moment(job, kept, checked, key_moment)
             face = self._key_moment_face(
                 call,
@@ -820,3 +819,11 @@ def _replan_result(kept: dict[int, Scene], new_numbers: list[int], removed: list
         noun = "scene" if len(removed) == 1 else "scenes"
         lines.append(f"Took earlier {noun} {numbers} out of the plan.")
     return "\n".join(lines)
+
+
+def _length_advice(problem: str) -> str:
+    return (
+        problem.split(". ")[0]
+        + ". Advice: under 15 there is rarely room for the moment and what comes after it; "
+        "past 30 every extra clip costs the owner more and viewers leave."
+    )

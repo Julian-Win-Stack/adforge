@@ -75,12 +75,7 @@ class WriteWordsPage(AdTool):
             limits = _card_limits(job, clips, timeline)
             default, maximum = limits
             seconds = self.end_card_seconds if self.end_card_seconds is not None else default
-            if not pace.MIN_END_CARD_SECONDS <= seconds <= maximum:
-                raise Refused(
-                    f"the end card must be {pace.MIN_END_CARD_SECONDS:g} to {maximum:g} seconds "
-                    "for this ad. If the edit is short, let shots play longer with "
-                    "set_cut_windows."
-                )
+            seconds = min(max(seconds, pace.MIN_END_CARD_SECONDS), maximum)
             timeline = replace(timeline, end_card_seconds=seconds)
             timings = ad_words.timings_of(timeline)
             assets = ad_words.assets_for(job)

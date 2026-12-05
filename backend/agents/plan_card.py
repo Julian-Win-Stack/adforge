@@ -47,7 +47,9 @@ class Idea(BaseModel):
     kind: str = Field(description="The ad type chosen with the ad types playbook.")
     seconds: int = Field(description="How long the ad is, in seconds.")
     title: str = Field(description="A short title, a few words.")
-    built_on: str = Field(description="The one reason to buy that this idea is built on.")
+    built_on: str = Field(
+        description="The one reason to buy that this idea is built on. Ideas may share the same true reason from the page, told with different people or moments; never invent a reason to make them differ."
+    )
     opens: str = Field(description="What the ad's first seconds show.")
     why: str = Field(description="Why this idea fits the product and its buyer.")
     different_from_video: str = Field(
@@ -75,7 +77,8 @@ class Shot(BaseModel):
         description="How long this shot's action takes at real speed, in seconds: usually 4 to "
         "8. A shot where the camera travels or someone walks takes the longer end. A spoken "
         f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
-        "after."
+        "after. Under 2 seconds a shot is too short to read (the opening shot can go down to 1.5). "
+        f"At most {pace.LONGEST_CLIP_SECONDS}, the video model's longest clip."
     )
 
 
@@ -90,7 +93,9 @@ class OneAgentIdea(Idea):
         description="Write the idea's beats first, in the order they play: each beat is one "
         "shot, as long as its action takes at real speed. Don't start from a length: the app "
         "adds the end card to the shots, and that total is the idea's length. The end card is "
-        "not a shot."
+        "not a shot. Ads here usually land between 15 and 30 seconds: under 15 there is rarely "
+        "room for the moment and what comes after it; past 30 every extra clip costs the owner "
+        "more and viewers leave."
     )
     length_reason: str | None = Field(
         default=None,
@@ -144,7 +149,9 @@ class ShowPlanCard(Tool):
 
     opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
-    ideas: Sequence[Idea] = Field(description="Three ideas, each a different reason to buy.")
+    ideas: Sequence[Idea] = Field(
+        description="Three ideas. They may share one true reason to buy, told with different people or moments."
+    )
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
     reference_video: int | None = Field(
@@ -291,7 +298,7 @@ class OneAgentShowPlanCard(ShowPlanCard):
     End your turn here and wait for the shop owner's go. A new card replaces an open one."""
 
     ideas: Sequence[OneAgentIdea] = Field(
-        description="Three ideas, each a different reason to buy."
+        description="Three ideas. They may share one true reason to buy, told with different people or moments."
     )
     pick_why: str = Field(
         description="Why you recommend this idea. If the product isn't part of a real moment "
@@ -360,18 +367,11 @@ def idea_seconds(idea: OneAgentIdea) -> int:
 
 
 def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
-    if len(idea.shots) < 2:
-        return "needs at least two shots, each one action at real speed."
+    if not idea.shots:
+        return "needs at least one shot."
     for number, shot in enumerate(idea.shots, start=1):
         if not shot.shows.strip():
             return f"shot {number} needs what it shows."
-        shortest = SHORTEST_OPENER if number == 1 else SHORTEST_SHOT
-        if shot.seconds < shortest:
-            return (
-                f"shot {number} is {shot.seconds:g} seconds; "
-                f"{'a first shot' if number == 1 else 'a shot'} needs at least {shortest:g} "
-                "seconds to read. Give it the time its action takes, or join it to the next shot."
-            )
         if shot.seconds + 1e-6 < (
             needed := shot.spoken_words / pace.FIXED_WORDS_PER_SECOND + pace.SECONDS_AFTER_THE_LINE
         ):
@@ -394,7 +394,7 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
                 "seconds of it."
             )
         return None
-    return pace.length_problem(idea_seconds(idea), "its shots and end card add up to")
+    return None
 
 
 def _page_length(job: Job) -> int | None:
