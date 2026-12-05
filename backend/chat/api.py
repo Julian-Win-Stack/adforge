@@ -20,9 +20,14 @@ from rest_framework.response import Response
 from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
 from adforge import file_store
-from agents import card_picks, dropped_ads, one_agent_scenes, page_panel, pause, plan_card
+from agents import card_picks, dropped_ads, one_agent_scenes, page_panel, pause, plan_card, send_now
 from agents.models import REPLAN_GO, ToolCall
-from agents.tasks import another_session_is_busy, hold_one_at_a_time_lock, wake_producer
+from agents.tasks import (
+    another_session_is_busy,
+    hold_one_at_a_time_lock,
+    waits_for_a_new_message,
+    wake_producer,
+)
 from gateway.gateway import IMAGE_TYPE_NAMES, IMAGE_TYPES
 from jobs import card_versions, notices, owner_checks, scene_pictures, stale, step_lines, work
 from jobs.job_locks import PRODUCT_CARD_LOCK, try_one_at_a_time
@@ -236,6 +241,8 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
 
     def to_representation(self, instance: Message) -> dict[str, Any]:
         data = super().to_representation(instance)
+        # Send now was used on it: shown on its waiting mark until the Producer reads it.
+        data["sending_now"] = instance.sent_now_at is not None
         passages = list(instance.passages.all())
         data["passages"] = [
             {
@@ -571,6 +578,8 @@ class SendSerializer(serializers.Serializer[None]):
         help_text="For each photo in order, its fix's place in the send, starting at 1.",
     )
     ad = serializers.IntegerField(min_value=1, required=False)
+    # Send now from the composer (spec #1183): the Producer reads it at once.
+    send_now = serializers.BooleanField(default=False)
     photo_scenes = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         required=False,
@@ -923,6 +932,37 @@ def session_message(request: Request, session_id: str, seq: int) -> Response:
         return Response(MessageSerializer(message).data)
 
 
+# Send now refused because the agent stopped on a safety block: only a new message starts it.
+SEND_A_NEW_MESSAGE = (
+    "The agent stopped and waits for a new message from you. Send a new message to carry on."
+)
+
+
+@api_view(["POST"])
+def send_message_now(request: Request, session_id: str, seq: int) -> Response:
+    """Send now on a waiting message: the producer reads it at once (agents/send_now.py).
+    Its turn in flight is cut; work being made keeps running. During a pause it lets the
+    producer run and read it, as a message sent does. Like a message sent, it never lets a
+    chat start while another chat works."""
+    with transaction.atomic():
+        hold_one_at_a_time_lock()
+        locked = _session_for_view(session_id, lock=True)
+        message = get_object_or_404(locked.messages, role=Message.Role.USER, seq=seq)
+        if not send_now.is_waiting(message, locked):
+            return Response(
+                {"detail": waiting_messages.ALREADY_READ}, status=status.HTTP_409_CONFLICT
+            )
+        if another_session_is_busy(locked):
+            return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
+        if waits_for_a_new_message(locked):
+            return Response({"detail": SEND_A_NEW_MESSAGE}, status=status.HTTP_409_CONFLICT)
+        send_now.send_now(locked, message)
+        pause.clear(locked, message)
+        wake_producer(str(locked.pk))
+    message.refresh_from_db()
+    return Response(MessageSerializer(message).data)
+
+
 def _scene_plan_revisions(session: Session) -> dict[int, int]:
     """The latest saved replan checkpoint for each ad, even if still wrapping up."""
     rows = (
@@ -1030,6 +1070,8 @@ def _send(session: Session, sending: SendSerializer) -> Response:
         )
         if checked is not None:
             checked.save(message)
+        if sending.validated_data["send_now"] and not pasted:
+            send_now.send_now(session, message)
         # Whatever they sent, their message ends the pause: the producer reads it first.
         pause.clear(session, message)
         # Only once the message is saved: a producer about to stop either finds it, or has

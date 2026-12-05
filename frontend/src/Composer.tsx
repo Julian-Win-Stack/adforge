@@ -15,6 +15,12 @@ import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } fro
 import { ATTACHMENT_TYPES, AttachmentPreview, pastedPhotos } from "./photos";
 import { ArrowUpIcon, ChatIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
 
+/** The keys that send with Send now while the agent works, as this computer names them. */
+const SEND_NOW_KEYS =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform)
+    ? "⌘+Enter"
+    : "Ctrl+Enter";
+
 /** The one box the whole app is driven from: free text, photos when there are any, replies to
  * the agent's words and the scene notes added in the ads panel, all sent together.
  * It stays open while the agent works, so the user is never locked out of answering. Its one
@@ -82,12 +88,14 @@ export function Composer({
       : "send";
   const busy = sending || pausing;
 
-  async function submit(event?: FormEvent) {
+  /** Sends what is in the box; `sendNow` makes the agent read it at once (Send now). */
+  async function submit(event?: FormEvent, sendNow = false) {
     event?.preventDefault();
     if (!canSend) return;
     const passages = replies.replies.map(asPassage);
     const pickedFiles = photos.map(({ file }) => file);
-    let message: Parameters<typeof onSend> = [text, pickedFiles, { passages }];
+    const now = sendNow ? { sendNow: true } : {};
+    let message: Parameters<typeof onSend> = [text, pickedFiles, { passages, ...now }];
     const withNotes = notes !== undefined && sceneNotes.length > 0;
     if (notes && withNotes) {
       const { files, ...as } = noteFiles(sceneNotes, notes.multiAd);
@@ -99,7 +107,7 @@ export function Composer({
       message = [
         notesMessage(sceneNotes, text, notes.multiAd),
         files.length > 0 ? files : pickedFiles,
-        { passages, ...as },
+        { passages, ...as, ...now },
       ];
     }
     setSending(true);
@@ -135,7 +143,8 @@ export function Composer({
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      submit();
+      // Cmd+Enter (Mac) or Ctrl+Enter while the agent works: Send now. Plain Enter queues.
+      void submit(undefined, working && (event.metaKey || event.ctrlKey));
     }
   }
 
@@ -273,6 +282,11 @@ export function Composer({
             className="send"
             data-look={look}
             aria-label={look === "queue" ? "Send, the agent reads it next" : "Send"}
+            title={
+              look === "queue"
+                ? `The agent reads it next. ${SEND_NOW_KEYS} sends it now.`
+                : undefined
+            }
             disabled={busy || !canSend}
           >
             {sending ? (
