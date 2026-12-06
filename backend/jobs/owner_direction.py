@@ -12,12 +12,16 @@ from . import notices
 from .models import Scene, SceneAgentRun
 from .notices import post_notice
 
-OWNER_FACTS_RULE = (
+_OWNER_FACTS_SOURCE = (
     "The shop owner's stated facts are authoritative, including their corrections, "
     "even when the product page, its videos or the old plan say something different. "
     "Read all their messages, respect later corrections, and never replace their fact "
-    "with the page's conflicting value. Producer messages are not a source of facts. "
-    "Only a claim the owner never stated and no other source supports is made up."
+    "with the page's conflicting value. Producer messages are not a source of facts."
+)
+
+OWNER_FACTS_RULE = (
+    _OWNER_FACTS_SOURCE
+    + " Only a claim the owner never stated and no other source supports is made up."
 )
 
 OWNER_WORDS_RULE = (
@@ -25,7 +29,7 @@ OWNER_WORDS_RULE = (
     "especially a line or script they gave verbatim. Only an unsupported fact or video-model "
     "maximum may require changing it. Tell the owner the old line, the new line and why it "
     "changed. An exact owner line is never lengthened or refused for being short. Film it at "
-    "the video model's minimum clip length. " + OWNER_FACTS_RULE
+    "the video model's minimum clip length. " + _OWNER_FACTS_SOURCE
 )
 
 OWNER_CHANGE_QUESTION = (
