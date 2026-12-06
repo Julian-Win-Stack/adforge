@@ -848,9 +848,8 @@ def settle(
     the fixing agent's is, not an answer to the shop owner's message. A `new` call, just
     asked for, or one `restarted` after a worker stopped, runs as asked. When either runs
     without the required `why`, its answer reminds the agent and a warning is recorded.
-    A `new` call of a turn the shop
-    owner cut since it began is left unrun for the caller to answer, and settle gives False;
-    otherwise True."""
+    A `new` call from a turn the shop owner cut is left unrun for the caller to answer.
+    In that case settle returns False. Otherwise it returns True."""
     from . import producer_tips
 
     if new:

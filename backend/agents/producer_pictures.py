@@ -300,23 +300,34 @@ class AddToLibrary(Tool):
             )
         added = [item for _, each in taken for item in each.added]
         watched = [video for _, each in taken for video in each.watched]
+        # A watched video's look frames can enter the library too, but aren't owner photos.
+        photos_in = {
+            number
+            for number, (_, part) in zip(chosen, taken[: len(chosen)], strict=True)
+            if part.added
+        }
+        videos_in = {
+            number
+            for number, (_, part) in zip(chosen_videos, taken[len(chosen) :], strict=True)
+            if part.watched
+        }
         with transaction.atomic():
-            # A photo in is one whose clean picture was kept; a video's look frames join the
-            # library too, but are the video's, not photos of their own.
-            photos_in = sum(1 for _, each in taken[: len(chosen)] if each.added)
             if photos_in or watched:
                 post_notice(
-                    job, notices.REPLY, _what_went_in(photos_in, len(watched)), Message.Level.INFO
+                    job,
+                    notices.REPLY,
+                    _what_went_in(len(photos_in), len(watched)),
+                    Message.Level.INFO,
                 )
         said = "\n".join(
             named + line[:1].lower() + line[1:] for named, each in taken for line in each.said
         )
         changes = [
-            *_duplicate_files("owner photo", supplied_photos, "went in once"),
-            *_duplicate_files("owner video", self.videos, "went in once"),
+            *_duplicate_files("owner photo", supplied_photos, "went in once", photos_in),
+            *_duplicate_files("owner video", self.videos, "went in once", videos_in),
         ]
         if not added and not watched:
-            raise Failed(f"nothing was added to the library.\n{said}")
+            raise Failed("\n".join(["nothing was added to the library.", said, *changes]))
         handoff = (
             "Give scene-note pictures to draw_scene_picture by library number. "
             "Call see on a library_item by its number "
@@ -381,10 +392,12 @@ class CantUseOwnerFiles(Tool):
         return "\n".join([answer, *changes])
 
 
-def _duplicate_files(kind: str, numbers: list[int], outcome: str) -> list[str]:
+def _duplicate_files(
+    kind: str, numbers: list[int], outcome: str, succeeded: set[int] | None = None
+) -> list[str]:
     return [
         f"Code changed: {kind} {number} was named {'twice' if count == 2 else 'more than once'} "
-        f"and {outcome}."
+        f"and {outcome if succeeded is None or number in succeeded else 'was tried once'}."
         for number, count in Counter(numbers).items()
         if count > 1
     ]
