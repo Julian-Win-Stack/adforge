@@ -1438,7 +1438,8 @@ async def _draw(
                 else:
                     await write_frame(number, frame)
             if inspection is not None and (photo := inspection.card.photo) is not None:
-                if data := loaded.get(f"{_ORIGIN}/{photo['name']}"):
+                if loaded_photo := loaded.get(f"{_ORIGIN}/{photo['name']}"):
+                    data, _ = loaded_photo
                     with suppress(ValueError):
                         inspection.card.colour = words_card.main_colour(data)
             for cut in recoveries:
