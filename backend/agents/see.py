@@ -283,8 +283,6 @@ class See(AdTool):
                 "Code changed: number was ignored; "
                 "the clip, the person and the place take no number."
             )
-        if self.what == "library" and self.number is not None and self.number < 1:
-            changes.append("Code changed: the library starts at 1.")
         return changes
 
     def _show(self, call: ToolCall) -> ToolResult:
@@ -302,9 +300,14 @@ class See(AdTool):
         scene = _scene_of(job, self.scene, needed=self.what in _SCENE_MEDIA)
         if self.what == "library":
             first = 1 if self.number is None else max(1, self.number)
-            return page_for_producer.with_the_page(
+            shown = page_for_producer.with_the_page(
                 job, "The current library:", from_library_number=first
             )
+            if self.number is not None and self.number < first:
+                return ToolResult(
+                    f"{shown.text}\nCode changed: the library starts at 1.", shown.pictures
+                )
+            return shown
         title, shown, pictures = _what_is_shown(job, scene, self.what, self._view_number)
         parts = [f"Showing {title}.", shown]
         if scene is not None:

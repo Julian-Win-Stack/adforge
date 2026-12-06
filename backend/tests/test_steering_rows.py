@@ -641,7 +641,7 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
     fake_model.respond(
         "produce",
         *scripted_turns(
-            ("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": [1]}),
+            ("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": [1, 1]}),
             file_change(2, note),
             ("set_references", {"scene": 2, "piece": {"video": 1, "moment": 1}}),
             "I saved both references.",
@@ -657,6 +657,9 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
     assert drawn == {"prompt": clean_photo_of(LID_ON), "pictures": [raw]}
     assert handoffs("label_photo")[-1]["shows"] == LID_ON
     assert LID_ON in [each["keep"] for each in handoffs("check_cut_out")]
+    assert "Code changed: owner video 1 was named twice and went in once." in answer_of(
+        "add_to_library"
+    )
     [video] = job.product.videos.all()
     assert entries[frame_number].source == LookFrame(video=video.position, second=1.0)
     assert "Video moment: video 1, moment 1" in answer_of("set_references")

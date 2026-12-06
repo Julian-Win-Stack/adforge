@@ -203,7 +203,9 @@ def test_the_waiting_bubble_follows_a_look_at_a_clip(
 
     monkeypatch.setattr(file_store, "read", watch)
     owner_asks(
-        "Can you see the press opening?", turn(calls=[_see("clip", scene=2)]), after_the_look
+        "Can you see the press opening?",
+        turn(calls=[_see("clip", scene=2, number=9)]),
+        after_the_look,
     )
 
     action = _step_text("Looking at scene 2's clip")
@@ -215,6 +217,7 @@ def test_the_waiting_bubble_follows_a_look_at_a_clip(
         assert answer["result"].startswith("Failed:")
     else:
         assert any("Frame at" in picture["label"] for picture in answer["pictures"])
+        assert "the clip, the person and the place take no number." in answer["result"]
     assert _line(api, session_id) is None
 
 
