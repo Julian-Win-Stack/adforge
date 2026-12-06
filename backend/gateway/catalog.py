@@ -7,7 +7,7 @@ from django.conf import settings
 
 DRAW_SIZE = "720x1280"
 
-PRODUCER_MODEL = "gpt-6.2-sol"
+PRODUCER_MODEL = "gpt-6.2-astra"
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
 
@@ -182,6 +182,7 @@ class ContextWindow:
 # The producer's conversation folds past a share of it (settings.FOLD_PAST_SHARE_OF_WINDOW).
 CONTEXT_WINDOW: dict[str, ContextWindow] = {
     "gpt-6.2-sol": ContextWindow(context=1_050_000, max_input=922_000),
+    "gpt-6.2-astra": ContextWindow(context=1_050_000, max_input=922_000),
 }
 
 
@@ -198,6 +199,7 @@ PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
     "gpt-5-mini": (Decimal("0.25"), Decimal("2.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.50")),
     "gpt-6.2-sol": (Decimal("2.00"), Decimal("10.00")),
+    "gpt-6.2-astra": (Decimal("8.00"), Decimal("40.00")),
     "gpt-6.1-sol": (Decimal("2.00"), Decimal("10.00")),
     "gpt-5.6-sol": (Decimal("4.00"), Decimal("20.00")),
     "gpt-5.6-terra": (Decimal("2.00"), Decimal("12.00")),
