@@ -162,13 +162,14 @@ class FreeScenePlan(ProductShotChoices):
     )
     speaker: CastName | None = Field(
         default=None,
-        description="The one cast member who says the line. Outside people means off camera.",
+        description="The one cast member who says the line. Outside people means off camera. "
+        "Required when the scene shows people and has a line.",
     )
     line: str | None = Field(
         default=None,
         description="The words to say, or null for no speech. Said at about 2.8 words a second. "
-        "It must fit the scene's clip (14 words in a 5-second scene) and 14 seconds of speech "
-        "at most.",
+        "It must fit the scene's clip (14 words in a 5-second scene) and take under 14 seconds "
+        "to say, about 39 words.",
     )
     seconds: float = Field(
         description="The planned cut in seconds before the edit. More than 0, and at most 15 for "
