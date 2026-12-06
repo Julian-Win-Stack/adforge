@@ -95,7 +95,9 @@ def test_reasoning_returns_with_each_recent_turns_first_call(
     }
     records = list(ModelCall.objects.filter(purpose="produce").order_by("pk"))
     assert all(CIPHER not in json.dumps(row.handoff) for row in records)
-    assert [row.output.get("reasoning_items") for row in records] == [
+    outputs = [row.output for row in records]
+    assert all(output is not None for output in outputs)
+    assert [output.get("reasoning_items") for output in outputs if output is not None] == [
         [reason(1)],
         [reason(2)],
         None,
@@ -146,7 +148,7 @@ def test_reasoning_refused_by_the_provider_is_dropped_once(
         {
             "error": {
                 "code": "invalid_encrypted_content",
-                "message": "Could not decrypt the reasoning",
+                "message": f"Could not decrypt the reasoning: {CIPHER}-1",
             }
         },
         status=400,
@@ -158,11 +160,14 @@ def test_reasoning_refused_by_the_provider_is_dropped_once(
     _, refused, retry = given(httpserver)
     assert reason(1) in refused["input"]
     assert retry == {**refused, "input": [item for item in refused["input"] if item != reason(1)]}
-    assert ModelCall.objects.filter(purpose="produce").last().output["says"] == "The retry worked."
+    latest = ModelCall.objects.filter(purpose="produce").last()
+    assert latest is not None and latest.output is not None
+    assert latest.output["says"] == "The retry worked."
     assert "REASONING_DROPPED" in caplog.text
     assert "Could not decrypt the reasoning" in caplog.text
     [notice] = recorded(api, session_id, kind="reasoning_dropped")
     assert "produce" in notice[1] and "Could not decrypt the reasoning" in notice[1]
+    assert CIPHER not in notice[1] and CIPHER not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -300,7 +305,7 @@ def test_stored_turns_from_before_encrypted_reasoning_still_match(
     )
     (record,) = ModelCall.objects.filter(purpose="produce")
     assert "reasoning" not in record.handoff["conversation"][1]
-    assert "reasoning_items" not in record.output
+    assert record.output is not None and "reasoning_items" not in record.output
     conversation = [first, other.model_copy(update={"reasoning": [reason(1)]})]
 
     assert gateway.replay_turn(record, conversation, []) == paid
@@ -315,3 +320,54 @@ def test_stored_turns_from_before_encrypted_reasoning_still_match(
         == paid
     )
     assert len(given(httpserver)) == 1
+
+
+def test_azure_safety_fallback_does_not_restore_dropped_reasoning(
+    httpserver: HTTPServer,
+    settings: Settings,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+) -> None:
+    settings.OPENAI_TEXT_ON_AZURE = True
+    settings.OPENAI_API_KEY = "azure-test"
+    settings.OPENAI_BASE_URL = httpserver.url_for("/azure")
+    settings.OPENAI_PICTURES_KEY = "openai-test"
+    settings.OPENAI_PICTURES_BASE_URL = httpserver.url_for("/openai")
+    settings.AZURE_SECOND_KEY = ""
+    httpserver.expect_ordered_request("/azure/responses").respond_with_json(reply(1, "call_a"))
+    httpserver.expect_ordered_request("/azure/responses").respond_with_json(
+        {"error": {"code": "invalid_encrypted_content", "message": "Could not decrypt reasoning."}},
+        status=400,
+    )
+    httpserver.expect_ordered_request("/azure/responses").respond_with_json(
+        {"error": {"code": "content_filter", "message": "Blocked by Azure."}}, status=400
+    )
+    httpserver.expect_ordered_request("/openai/responses").respond_with_json(openai_turn("Done."))
+
+    with gateway.use_model(OpenAIProvider()):
+        say("Start here.")
+
+    _, refused, stripped, direct = given(httpserver)
+    assert reason(1) in refused["input"]
+    assert reason(1) not in stripped["input"] and direct == stripped
+    assert len(recorded(api, session_id, kind="reasoning_dropped")) == 1
+    assert recorded(api, session_id, kind="text_on_openai")
+
+
+def test_unwritable_debug_log_does_not_interrupt_a_paid_turn(
+    httpserver: HTTPServer,
+    openai_server: Callable[..., None],
+    say: Callable[..., None],
+    settings: Settings,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    settings.ADFORGE_RAW_ARGUMENTS_LOG = str(tmp_path)
+    openai_server(reply(1, "call_a"), openai_turn("Done."))
+
+    say("Start here.")
+
+    assert len(given(httpserver)) == 2
+    assert ToolCall.objects.get(call_id="call_a").reasoning_items == [reason(1)]
+    assert "Could not append raw tool arguments" in caplog.text

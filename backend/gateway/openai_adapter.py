@@ -203,7 +203,6 @@ class OpenAIProvider:
             tools=[_tool(spec) for spec in request.tools],
             **options,
         )
-        dropped = ""
         try:
             try:
                 raw = create(input=items)
@@ -217,6 +216,8 @@ class OpenAIProvider:
                         detail = detail.replace(secret, "[encrypted reasoning]")
                 dropped = f"REASONING_DROPPED for {request.purpose} on {request.model}: {detail}"
                 logger.warning("%s", dropped)
+                if request.on_reasoning_dropped is not None:
+                    request.on_reasoning_dropped(dropped)
                 raw = create(input=[each for each in items if each.get("type") != "reasoning"])
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
@@ -279,7 +280,6 @@ class OpenAIProvider:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             reasoning="\n\n".join(reasoning),
-            reasoning_dropped=dropped,
         )
 
     def draw(

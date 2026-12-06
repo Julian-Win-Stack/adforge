@@ -313,6 +313,19 @@ def take_turn(
     an earlier one, handed the same words, isn't this one's to take again. A `snapshot` of
     what the agent works on is given after its conversation."""
     handoff, shown = _turn_input(conversation, tools, snapshot=snapshot)
+    # The reasoning given back is sent, but neither recorded nor matched: it is the model's
+    # own, encrypted, and the same conversation without it is the same turn.
+    record_handoff = _without_reasoning(handoff)
+    reasoning_dropped = False
+
+    def drop_reasoning(detail: str) -> None:
+        from chat.models import Message
+        from jobs import notices
+
+        nonlocal reasoning_dropped
+        reasoning_dropped = True
+        notices.record(session, notices.REASONING_DROPPED, detail, Message.Level.PROBLEM)
+
     request = TurnRequest(
         purpose=purpose,
         model=catalog.MODEL_FOR_PURPOSE[purpose],
@@ -320,32 +333,27 @@ def take_turn(
         handoff=handoff,
         tools=tuple(tools),
         images=tuple(_load(image) for image in shown),
+        on_reasoning_dropped=drop_reasoning,
     )
     images = _shown(shown)
-    # The reasoning given back is sent, but neither recorded nor matched: it is the model's
-    # own, encrypted, and the same conversation without it is the same turn.
-    handoff = _without_reasoning(handoff)
     # A turn paid for before the worker stopped, but not yet kept, is taken again for free.
     answered = _answered_before(
-        handoff, purpose=purpose, session=session, images=images, since=since
+        record_handoff, purpose=purpose, session=session, images=images, since=since
     )
     if answered is not None:
         return _turn_from(answered)
     provider = _agents()
 
     def take(on_openai: bool) -> _Made[Turn]:
-        reply = (
-            provider.take_turn(request, on_openai=True)
-            if on_openai
-            else provider.take_turn(request)
+        # Any fallback after the provider discarded encrypted items uses the same input.
+        attempt = (
+            dataclasses.replace(request, handoff=record_handoff) if reasoning_dropped else request
         )
-        if reply.reasoning_dropped:
-            from chat.models import Message
-            from jobs import notices
-
-            notices.record(
-                session, notices.REASONING_DROPPED, reply.reasoning_dropped, Message.Level.PROBLEM
-            )
+        reply = (
+            provider.take_turn(attempt, on_openai=True)
+            if on_openai
+            else provider.take_turn(attempt)
+        )
         # Kept with what the turn did, so its record and its trace show why it chose.
         reasoning = {"reasoning": reply.reasoning} if reply.reasoning else {}
         turn = (
@@ -366,7 +374,7 @@ def take_turn(
         purpose,
         request.model,
         provider.name,
-        handoff,
+        record_handoff,
         take,
         images,
         session=session,

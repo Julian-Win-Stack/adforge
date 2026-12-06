@@ -221,6 +221,7 @@ def test_encrypted_reasoning_is_kept_in_the_model_record_and_left_out_of_the_tra
     say("Hi")
 
     first, second = ModelCall.objects.filter(purpose="produce").order_by("pk")
+    assert first.output is not None
     assert first.output["reasoning_items"][0]["encrypted_content"] == ciphertext
     assert all("reasoning" not in item for item in second.handoff["conversation"])
     (trace,) = traces.all()

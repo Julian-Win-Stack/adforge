@@ -1,6 +1,6 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
 
@@ -316,6 +316,9 @@ class TurnRequest:
     handoff: TurnHandoff
     tools: tuple[ToolSpec, ...]
     images: tuple[LoadedImage, ...] = ()
+    on_reasoning_dropped: Callable[[str], None] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True)
@@ -359,7 +362,6 @@ class TurnReply:
     input_tokens: int
     output_tokens: int
     reasoning: str = ""
-    reasoning_dropped: str = ""
 
 
 class AgentProvider(Protocol):
