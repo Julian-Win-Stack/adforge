@@ -31,22 +31,6 @@ class InvalidMark(ValueError):
 SHORTEST_MARK = Decimal("0.5")
 
 
-def checked_mark(
-    seconds: Sequence[float],
-    clip_length: float | None,
-    *,
-    clean_seconds: Sequence[float] | None = None,
-) -> tuple[float, float]:
-    start, end = seconds
-    if clip_length is None or not 0 <= start < end <= clip_length:
-        raise InvalidMark("Give key_moment_seconds within the clip's actual length.")
-    if Decimal(str(end)) - Decimal(str(start)) < Decimal("0.5"):
-        raise InvalidMark("Mark at least 0.5 seconds for the key moment.")
-    if clean_seconds is not None and not clean_seconds[0] <= start < end <= clean_seconds[1]:
-        raise InvalidMark("Mark the key moment within the clean seconds.")
-    return start, end
-
-
 def fixed_mark(
     seconds: Sequence[float],
     clip_length: float | None,

@@ -201,9 +201,14 @@ def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
     assert results_of("create_person")[-1].startswith("Refused:")
     assert "write_words_page" in results_of("film")[-1]
     assert "write_words_page" in results_of("set_place")[-1]
-    rejected, timeline = results_of("set_cut_windows")
-    assert rejected.startswith("Refused:") and "no clip" in rejected
-    assert "Scene 1 has no clip. In the ad it plays from 0 to 1.1." in timeline
+    skipped, timeline = results_of("set_cut_windows")
+    assert skipped.startswith(
+        "Scene 1 has no clip, so its window was skipped. Its text cut uses the planned length."
+    )
+    text_timing = "Scene 1 has no clip. In the ad it plays from 0 to 1.1."
+    assert text_timing in skipped and text_timing in timeline
+    scene.refresh_from_db()
+    assert scene.cut_window is None and scene.seconds == pytest.approx(1.1)
     assert "text" in results_of("read_ad")[-1] and "no clip" in results_of("read_ad")[-1]
     assert not scene.steps.exists()
     assert not scene.produced.exists()

@@ -519,6 +519,7 @@ def test_the_music_mix_is_kept_through_a_new_cut_and_can_reset(
     assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 3,")
     assert levels in results_of("assemble_ad")[-1]
     assert "1 from second 14 to 15.5." in results_of("assemble_ad")[-1]
+    assert Job.objects.get().music_mix == choice
 
     fake_model.respond(
         "produce",
@@ -528,40 +529,108 @@ def test_the_music_mix_is_kept_through_a_new_cut_and_can_reset(
     say("Put the music back to the starting levels.")
     assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 4,")
     assert "Music at 0.2 while someone talks and 0.9 alone." in results_of("assemble_ad")[-1]
+    assert Job.objects.get().music_mix is None
+
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "assemble_ad",
+                    {"music_mix": {"moments": [{"start": 21, "end": 22, "level": 0.4}]}},
+                )
+            ]
+        ),
+        turn(says="The mix is ready."),
+    )
+    say("Try adding a music moment after the ad.")
+    answer = results_of("assemble_ad")[-1]
+    assert answer.startswith("The ad was already assembled ")
+    assert "Music moment 1 was dropped" in answer
+    assert Job.objects.get().music_mix is None
+    assert [ad.version for ad in ads()] == [1, 2, 3, 4]
 
 
 @pytest.mark.parametrize(
-    ("choice", "fix"),
+    ("choice", "fix", "saved"),
     [
-        ({"under_voice": 1.1}, "choose a music level from 0 to 1"),
+        (
+            {"under_voice": 1.1},
+            "Music level under_voice 1.1 is outside 0 to 1, so code set it to 1.",
+            {"under_voice": 1, "alone": 0.9, "moments": []},
+        ),
         (
             {"moments": [{"start": 16, "end": 19, "level": 0.4}]},
-            "Choose a start and end between 0 and 18 seconds.",
+            "Music moment 1 plays from second 16 to 18, fitted by code into the 18-second ad.",
+            {"under_voice": 0.2, "alone": 0.9, "moments": [{"start": 16, "end": 18, "level": 0.4}]},
         ),
         (
             {"moments": [{"start": 10, "end": 9, "level": 0.4}]},
-            "Put the earlier second first.",
+            "Music moment 1 plays from second 9 to 10, fitted by code into the 18-second ad.",
+            {"under_voice": 0.2, "alone": 0.9, "moments": [{"start": 9, "end": 10, "level": 0.4}]},
+        ),
+        (
+            {"moments": [{"start": 19, "end": 20, "level": 0.4}]},
+            "Music moment 1 was dropped because it has no duration within the 18-second ad.",
+            None,
         ),
     ],
-    ids=["out-of-range-level", "outside-the-ad", "end-before-start"],
+    ids=["out-of-range-level", "outside-the-ad", "end-before-start", "empty"],
 )
-def test_join_refuses_an_invalid_music_choice_with_a_fix(
+def test_join_fits_the_music_choice_and_says_what_changed(
     fake_model: FakeModel,
     finished: None,
     say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
     choice: dict[str, Any],
     fix: str,
+    saved: dict[str, Any] | None,
 ) -> None:
     fake_model.respond(
         "produce",
         turn(calls=[("assemble_ad", {"music_mix": choice})]),
-        turn(says="I'll adjust the mix."),
+        turn(says="Here's the mix."),
     )
     say("Put the ad together with these music levels.")
 
-    (refusal,) = results_of("assemble_ad")
-    assert refusal.startswith("Refused:") and fix in refusal
-    assert ads() == []
+    (answer,) = results_of("assemble_ad")
+    assert answer.startswith("Assembled the ad ")
+    assert fix in answer
+    (ad,) = ads()
+    assert ad.music_mix == saved
+    assert Job.objects.get().music_mix == saved
+    assert recorded(api, session_id, kind=notices.MUSIC_MIX_FITTED.name) == [("info", fix)]
+
+
+@pytest.mark.parametrize("mood", ["", "   "])
+def test_blank_music_brief_uses_the_planned_mood(
+    fake_model: FakeModel, checked: None, say: Callable[..., None], mood: str
+) -> None:
+    Job.objects.update(music_mood="Upbeat guitar at 112 BPM")
+    fake_model.respond(
+        "produce", turn(calls=[("create_music", {"mood": mood})]), turn(says="Music is ready.")
+    )
+    say("Use the planned music.")
+    [answer] = results_of("create_music")
+    assert answer.startswith("Made the music ")
+    assert "Upbeat guitar at 112 BPM" in answer
+    assert "Upbeat guitar at 112 BPM" in str(ModelCall.objects.get(purpose="make_music").handoff)
+
+
+def test_blank_music_brief_needs_a_planned_mood(
+    fake_model: FakeModel,
+    checked: None,
+    say: Callable[..., None],
+) -> None:
+    Job.objects.update(music_mood=" ")
+    fake_model.respond(
+        "produce", turn(calls=[("create_music", {"mood": ""})]), turn(says="How should it sound?")
+    )
+    say("Make the music.")
+    [answer] = results_of("create_music")
+    assert answer.startswith("Refused: describe how the music should sound for this plan.")
+    assert not ModelCall.objects.filter(purpose="make_music").exists()
 
 
 def test_the_ad_isnt_assembled_before_the_music_is_made(

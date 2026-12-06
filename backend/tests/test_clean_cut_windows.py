@@ -88,13 +88,20 @@ def test_kept_clean_seconds_bound_the_join_and_its_beat_fit(
         ("assemble_ad", {}),
     )
     beyond, too_short, opening, inside, tolerance = results_of("set_cut_windows")
-    assert beyond.startswith("Refused") and "0.8 to 5" in beyond
-    assert too_short.startswith("Refused") and "2 seconds" in too_short
+    fitted_to_clean = (
+        "Scene 2's window plays clip seconds 0.8 to 5, fitted by code into its clean "
+        "seconds 0.8 to 5."
+    )
+    assert beyond.startswith(fitted_to_clean)
+    assert "Scene 2 uses clip seconds 0.8 to 4.8" in beyond
+    assert too_short.startswith("Refused:")
+    assert "key moment is at clip seconds 3.8 to 4.8, and the cut uses 1 to 3." in too_short
     assert "Scene 1 uses clip seconds" in opening
     assert "Scene 2 uses clip seconds 1 to 5" in inside
-    assert "within its clean seconds" in tolerance
+    assert tolerance.startswith(fitted_to_clean)
     last = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD, version=2)
     assert last.cuts[0]["clip_end"] >= 1.5
+    assert last.cuts[1]["window"] == [0.8, 5]
     assert (last.cuts[1]["clip_start"], last.cuts[1]["clip_end"]) == (0.8, 4.8)
 
 

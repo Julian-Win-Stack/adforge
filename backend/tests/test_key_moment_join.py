@@ -5,14 +5,21 @@ from typing import Any
 
 import pytest
 from pytest_django import Settings
+from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.producer_versions import (
+    JOIN_KEY_MOMENT,
+    JOIN_STALE_CLIP,
+    VERSION_NAME_AD,
+    VERSION_REASK_APPROVAL,
+)
 from gateway.fake import FakeModel, turn
-from jobs import assembly, key_moment, work
+from jobs import assembly, key_moment, notices, work
 from jobs.beats import Beats
 from jobs.models import Job, ProducedItem
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, results_of
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, recorded, results_of
 from .test_assembly import clip
 from .test_free_scene_plan import free_from_checked
 from .test_mixed_assembly import _finished_clip
@@ -119,14 +126,17 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     assert "clip seconds 0.5 to 1" in key_scene
     producer.told(
         "Mark the start of the clip instead.",
-        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [0, 1]}]}),
+        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [0, 1.2]}]}),
     )
-    assert "within the clean seconds" in results_of("set_cut_windows")[-1]
+    marked = results_of("set_cut_windows")[-1]
+    assert marked.startswith("Code moved the key moment mark to 0.5-1.2 s")
+    assert "inside the clip and its clean seconds" in marked
 
     scene = Job.objects.get().scenes.get(number=2)
     old_mark = scene.key_moment_seconds
     assert old_mark is not None
-    assert (old_mark["start"], old_mark["end"]) == (0.5, 1)
+    assert (old_mark["start"], old_mark["end"]) == (0.5, 1.2)
+    assert scene.cut_window is None
     change = "Show the action from a different angle."
     producer.told(
         change,
@@ -144,6 +154,67 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     note = handoffs("produce")[-1]["snapshot"]
     [key_scene] = [line for line in note.splitlines() if line.startswith("2 [key moment]")]
     assert "clip seconds 2 to 3" in key_scene and "clip seconds 1 to 2" not in key_scene
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("seconds", [float("nan"), float("inf")], ids=["nan", "infinite"])
+def test_a_mark_only_call_requires_a_measured_clip_length(
+    planned: None,
+    producer: ScriptedProducer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    seconds: float,
+) -> None:
+    job = Job.objects.get()
+    _footage(job, tmp_path, monkeypatch)
+    scene = job.scenes.get(number=2)
+    scene.produced.filter(kind=ProducedItem.Kind.CLIP).update(seconds=seconds)
+
+    producer.told(
+        "Mark the action on the clip.",
+        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [1, 2]}]}),
+    )
+
+    [answer] = results_of("set_cut_windows")
+    assert answer.startswith("Refused:") and "clip has no measured length" in answer
+    scene.refresh_from_db()
+    assert scene.key_moment_seconds is None and scene.cut_window is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_version_swap_reports_missing_footage_when_it_joins_again(
+    planned: None,
+    producer: ScriptedProducer,
+    tmp_path: Path,
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+) -> None:
+    job = Job.objects.get()
+    job.planned_video_scene_count = 5
+    job.save(update_fields=["planned_video_scene_count"])
+    _footage(job, tmp_path, monkeypatch)
+    _beat_track(job, fake_model)
+    opening = job.scenes.get(number=1)
+    replacement = clip(tmp_path, "replacement", seconds=5, colour="blue")
+    _finished_clip(opening, replacement, 5, last_word=1.8, version=2)
+    producer.told("Review the current cut.", ("assemble_ad", {}), REVIEW_FIRST_AD)
+    [original] = job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD)
+
+    producer.told("Use the other opening.", ("use_version", {"scene": 1, "version": 1}))
+
+    [answer] = results_of("use_version")
+    assert "The ad was assembled again" in answer
+    expected = (
+        "2 of 5 planned scenes are filmed. Tell the owner which idea could not be filmed "
+        "and why, and offer the closest idea that can be filmed."
+    )
+    assert expected in answer
+    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exclude(pk=original.pk).exists()
+    assert recorded(api, producer.session_id, kind=notices.TOO_FEW_FILMED_SCENES.name) == [
+        ("info", expected),
+        ("info", expected),
+    ]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -185,7 +256,16 @@ def test_the_chat_rejects_a_short_window_and_fits_to_the_next_beat(
     assert all(word in one_world for word in ["place", "light", "people", "movement"])
     assert one_world.endswith("?")
     assert "frames" in guidance and "cut" in guidance
-    assert guidance.index("trims") < guidance.index("refilm")
+    assert "re-join with other trims" not in joined
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    assert JOIN_STALE_CLIP in tools["assemble_ad"].description
+    assert JOIN_KEY_MOMENT in tools["assemble_ad"].description
+    version = tools["use_version"]
+    assert "If the voice or presenter changed" not in version.description
+    assert version.arguments.model_fields["approval"].description is not None
+    assert VERSION_REASK_APPROVAL in version.arguments.model_fields["approval"].description
+    assert version.arguments.model_fields["confirmation"].description is not None
+    assert VERSION_NAME_AD in version.arguments.model_fields["confirmation"].description
 
     producer.told("Check that same version.", ("assemble_ad", {}))
     reused = results_of("assemble_ad")[-1]
@@ -327,6 +407,11 @@ def test_the_join_refuses_a_cut_saved_before_the_moment_was_marked(
         ("assemble_ad", {}),
     )
 
+    _, marked = results_of("set_cut_windows")
+    assert "Scene 2 uses clip seconds 0 to 2" in marked
+    scene = job.scenes.get(number=2)
+    assert scene.cut_window is not None and scene.cut_window["end"] == 2
+    assert scene.key_moment_seconds is not None and scene.key_moment_seconds["start"] == 3.25
     answer = results_of("assemble_ad")[-1]
     assert answer.startswith("Refused") and all(
         part in answer for part in ("Scene 2", "3.25 to 4", "0 to 2", "all")
