@@ -129,9 +129,9 @@ KEEP_CLIP_RULE = (
     "with none open there is nothing to finish."
 )
 KEY_MOMENT_HELP = (
-    "For the key-moment scene, give the start and end in the clip where its "
-    "purpose is visible. Code moves the mark inside the clip and its clean seconds "
-    "and widens it to 0.5 seconds where possible. Null for other scenes."
+    "For the key-moment scene, give the start and end in the clip where what the plan says "
+    "happens at the key moment is on screen. Code moves the mark inside the clip and its "
+    "clean seconds and widens it to 0.5 seconds where possible. Null for other scenes."
 )
 GIVE_UP_ADVICE = (
     "While tries are left, film a different shot for the same purpose first, with another "

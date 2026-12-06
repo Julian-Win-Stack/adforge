@@ -34,8 +34,8 @@ class WindowChoice(BaseModel):
     )
     key_moment_seconds: CleanSeconds | None = Field(
         default=None,
-        description="Start and end of the key moment on its kept clip. To mark it without "
-        "changing the window, leave start and length null.",
+        description="Start and end, on its kept clip, of what the plan says happens at the "
+        "key moment. To mark it without changing the window, leave start and length null.",
     )
 
 

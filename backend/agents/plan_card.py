@@ -117,7 +117,7 @@ OWNER_LENGTH = pace.OWNER_LENGTH
 FaceOnScreen = Literal["face_shows_feeling", "people_without_face", "no_one"]
 # What the Producer reads about each kind with the owner's go.
 FACE_KINDS: dict[FaceOnScreen, str] = {
-    "face_shows_feeling": "a person's face is in view and shows the feeling",
+    "face_shows_feeling": "a person is in view with their face shown",
     "people_without_face": "people appear without a face in view",
     "no_one": "no one appears, only the product",
 }
@@ -197,10 +197,13 @@ class OneAgentIdea(Idea, _ReasonFirst):
         description="Who appears and what they do with the product, or 'no one' for a product-only "
         "idea.",
     )
+    key_moment: str = Field(
+        description="What happens on screen at the moment the feeling lands, and who does it."
+    )
     face_on_screen: FaceOnScreen = Field(
-        description="Whether a face carries the feeling. 'face_shows_feeling': a person's face "
-        "is in view and shows the feeling. 'people_without_face': people appear but no face is "
-        "in view (hands, a neck, a body, the product worn or held in a frame below the chin). "
+        description="Who is in view at that moment. 'face_shows_feeling': a person is in view "
+        "with their face shown. 'people_without_face': people appear but no face is in view "
+        "(hands, a neck, a body, the product worn or held in a frame below the chin). "
         "'no_one': only the product appears."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
@@ -718,6 +721,7 @@ _NOT_SHOWN = {
     "story",
     "who_is_on_screen",
     "face_on_screen",
+    "key_moment",
     "spoken_lines",
     "shots",
     "special_shot",
@@ -1204,8 +1208,10 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         )
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
+    if moment := idea.get("key_moment"):
+        detail += f" At the moment the feeling lands: {moment}"
     if (face := face_kind(idea)) is not None:
-        detail += f" Face: {FACE_KINDS[face]}."
+        detail += f" At that moment: {FACE_KINDS[face]}."
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
     if special:

@@ -46,6 +46,7 @@ DRAW_PURPOSE = "draw_scene_picture"
 SHOP_MODEL_PROMPT = (
     "Keep the shop model's clothes, setting and product, with the face out of frame where possible."
 )
+KEY_MOMENT_ACTION_LINE = "This scene holds the moment the feeling lands: {action}"
 KEY_MOMENT_FACE_LINE = (
     "Keep {person}'s face in frame, in focus and easy to read, with the product in the same frame."
 )
@@ -276,9 +277,15 @@ def draw_starting_picture(
                 if shop_models
                 else ""
             )
+            is_key = scene.pk == scene.job.key_moment_id
+            action = (
+                KEY_MOMENT_ACTION_LINE.format(action=scene.job.key_moment_action)
+                if is_key and scene.job.key_moment_action
+                else ""
+            )
             face = (
                 KEY_MOMENT_FACE_LINE.format(person=scene.job.key_moment_face)
-                if scene.pk == scene.job.key_moment_id and scene.job.key_moment_face
+                if is_key and scene.job.key_moment_face
                 else ""
             )
             prompt = (
@@ -286,7 +293,14 @@ def draw_starting_picture(
                 if isinstance(form, PictureEdit)
                 else "\n".join(
                     part
-                    for part in [*jobs, form.description, face, setting, PRODUCT_DESIGN_LINE]
+                    for part in [
+                        *jobs,
+                        form.description,
+                        action,
+                        face,
+                        setting,
+                        PRODUCT_DESIGN_LINE,
+                    ]
                     if part
                 )
             )

@@ -110,8 +110,10 @@ def _accepted_idea_title(job: Job) -> str:
 def _scene_line(scene: Scene, states: Sequence[str]) -> str:
     key = ""
     if scene.pk == scene.job.key_moment_id:
-        face = f", face: {scene.job.key_moment_face}" if scene.job.key_moment_face else ""
-        key = f" [key moment{face}]"
+        action = scene.job.key_moment_action
+        happens = f": {_short(action, words=20)}" if action else ""
+        face = f"; face in view: {scene.job.key_moment_face}" if scene.job.key_moment_face else ""
+        key = f" [key moment{happens}{face}]"
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
     distance = f" ({scene.distance})" if scene.distance else ""
