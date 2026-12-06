@@ -75,11 +75,10 @@ def test_a_product_clip_fills_blank_movement_for_a_pinned_frame(
         turn(),
     )
     preview = ToolCall.objects.get(tool="show_close_frame")
-    framing = {"move": "push in", "close_frame": preview.pk}
     producer.told(
         "Film the shot.",
-        film(product_movement="A hand raises the mug.", **framing),
-        film(product_movement="", **framing),
+        film(product_movement="A hand raises the mug.", move="push in", close_frame=preview.pk),
+        film(product_movement="", move="push in", close_frame=preview.pk),
         "Filming now.",
     )
     refused, started = results_of("film")
