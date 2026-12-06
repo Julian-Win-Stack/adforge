@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from django.db import transaction
 from PIL import Image as Picture
-from pydantic import Field, StrictFloat
+from pydantic import Field
 
 from adforge import file_store
 from chat.models import Message
@@ -18,54 +18,47 @@ from jobs.models import Job
 
 from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
-from .on_screen_gate import words_page_refusal
+from .on_screen_gate import words_page_failed_note
 from .producer_common import AdTool, _a_planned_job
 from .producer_versions import assembly_inputs
 
 WORDS_PAGE_RULES = f"""\
 After the scenes are made, set the cuts if needed, write the words page, then join the ad.
-write_words_page saves HTML with inline CSS that plays over the video. The frame is 9:16,
+The frame is 9:16,
 {assembly.FRAME_WIDTH} by {assembly.FRAME_HEIGHT} pixels at {assembly.FRAME_RATE} frames per second.
 Apps cover the top {words_page.SAFE_TOP}, bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM},
 and right {assembly.SAFE_RIGHT} pixels. Use the shipped fonts ({", ".join(words_page.FONT_NAMES)}),
 library pictures by the exact names the ad as it stands lists under "may be shown", and the shop
-logo and CSS brand colours when listed. There is no
+logo and CSS brand colours when listed. Put words in CSS content
+only as plain strings or attr(), so the page check can read them. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page.
 Its times can be named end-card:start and end-card:end. For ads planned at {pace.SHORT_AD_SECONDS}
 seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accepts
 {pace.MIN_END_CARD_SECONDS} to {pace.SHORT_END_CARD_MAX}. For longer ads, it defaults to
 {pace.END_CARD_SECONDS} seconds and accepts {pace.MIN_END_CARD_SECONDS} to {pace.LONG_END_CARD_MAX}.
-If the edit is short, let shots play longer with set_cut_windows. Keep the end card at its
-chosen length.
+When the owner named the ad's length and the edit is short, let shots play longer with
+set_cut_windows.
 For a text-only cut the owner asked for, the page draws its words and background for its duration.
-The app draws spoken captions above the page. Look at the returned frames before you
-finish. Run run_planning_checks with words_page set to true to check the page's facts.
-A library picture listed as failing the on-screen check can't be shown on the page; it can
-still be a reference for a picture you make.\n
+Run run_planning_checks with words_page set to true to check the page's facts.
+A library picture listed as failing the on-screen check looks poor on screen: show it only when
+nothing else fits. It can still be a reference for a picture you make.\n
 """
 
 
 class WriteWordsPage(AdTool):
-    """Save the words and graphics as HTML with inline CSS over the ad. Time elements
-    with data-start and data-end in ad seconds or relative to cuts (cut:2:start,
-    cut:2:end, cut:2:start+0.25). The last stretch is the end card. Use only the listed
-    fonts and brand colours, and pictures by the names the ad as it stands lists under "may
-    be shown". Speech captions are separate and automatic.
+    """Save the words and graphics as HTML with inline CSS over the ad. Speech captions
+    are separate and automatic.
     Inspect the returned timeline and pictures before joining. Replaces this ad's page
-    without filming anything. Leave the end-card length out to use the default.
+    without filming anything. Leave the end-card length out to use the default; a length
+    outside the allowed range is set to the nearest allowed one.
     """
 
     name = "write_words_page"
     runs_while_paused = True
 
     html: str = Field(description="The ad's HTML and inline CSS, including the end card.")
-    end_card_seconds: StrictFloat | None = Field(default=None, allow_inf_nan=False)
-    owner_picture_quote: str | None = Field(
-        default=None,
-        description="Only to show a library picture marked not for on-screen use: quote the "
-        "owner's full latest message asking to show that picture by its number.",
-    )
+    end_card_seconds: float | None = Field(default=None, allow_inf_nan=False)
 
     def run(self, call: ToolCall) -> ToolResult:
         if call.answer == "made" and call.result:
@@ -76,20 +69,22 @@ class WriteWordsPage(AdTool):
             timeline = work.ad_timeline(clips, music, job=job)
             limits = _card_limits(job, clips, timeline)
             default, maximum = limits
-            seconds = self.end_card_seconds if self.end_card_seconds is not None else default
-            if not pace.MIN_END_CARD_SECONDS <= seconds <= maximum:
-                raise Refused(
-                    f"the end card must be {pace.MIN_END_CARD_SECONDS:g} to {maximum:g} seconds "
-                    "for this ad. If the edit is short, let shots play longer with "
-                    "set_cut_windows."
-                )
+            asked = self.end_card_seconds if self.end_card_seconds is not None else default
+            seconds = min(maximum, max(pace.MIN_END_CARD_SECONDS, asked))
+            code_changed = (
+                [
+                    f"The end card is {seconds:g} seconds, the nearest allowed length to "
+                    f"{asked:g} ({pace.MIN_END_CARD_SECONDS:g} to {maximum:g} for this ad)."
+                ]
+                if seconds != asked
+                else []
+            )
             timeline = replace(timeline, end_card_seconds=seconds)
             timings = ad_words.timings_of(timeline)
             assets = ad_words.assets_for(job)
-            if refusal := words_page_refusal(
-                call, job, self.html, assets, self.owner_picture_quote
-            ):
-                raise Refused(refusal)
+            failed_note = words_page_failed_note(job, self.html, assets)
+            if failed_note:
+                code_changed.append(failed_note)
             with TemporaryDirectory(prefix="ad-words-") as folder:
                 with ad_words.drawing(job):
                     drafted = words_page.draw_words_draft(
@@ -109,6 +104,7 @@ class WriteWordsPage(AdTool):
                         raise Failed(detail)
                     raise Refused(detail)
                 draft = drafted.value
+                code_changed.extend(drafted.notes)
                 extra_pictures = _preview_pictures(job, draft, clips, timeline, Path(folder))
                 with transaction.atomic():
                     current = Job.with_dropped.select_for_update().get(pk=job.pk)
@@ -148,7 +144,7 @@ class WriteWordsPage(AdTool):
                         Image(label, file_store.save("words-preview.png", frame))
                         for label, frame in extra_pictures
                     )
-                    reply = ["Stored the words page. The ad needs a new join."]
+                    reply = ["Stored the words page. The ad needs a new join.", *code_changed]
                     if job.words_page and job.words_page["timings"] != timings:
                         reply.append(ad_words.TIMELINE_MOVED)
                     reply.extend(timeline.describe())
@@ -157,6 +153,13 @@ class WriteWordsPage(AdTool):
                         reply.extend(["Findings to fix before joining:", *findings])
                     current.words_page = page
                     current.save(update_fields=["words_page"])
+                    if failed_note:
+                        notices.post_notice(
+                            current,
+                            notices.ON_SCREEN_FAILED_SHOWN,
+                            f"write_words_page: {failed_note}",
+                            Message.Level.INFO,
+                        )
                     call.result = "\n".join(reply)
                     call.answer = "made"
                     call.pictures = [
