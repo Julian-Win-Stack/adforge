@@ -495,9 +495,23 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     given_page = _given_result(fake_model, page)
     assert playbooks.read("people") in given_page
     assert playbooks.read("talking-scene") in given_page
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Make the presenter's picture.", ("create_person", {"ad": 2}), "Ready.")
+    producer.told("Draw the scene.", draw(ad=2), "The picture is underway.")
+    producer.steps.run_held()
+    producer.told(
+        "Finish this scene.",
+        (
+            "give_up",
+            {"ad": 2, "scene": 1, "reason": "The angle failed.", "alternative": "Use words."},
+        ),
+        "The scene is finished.",
+    )
+    assert results_of("give_up")[-1].startswith("Scene 1's run ended")
     files = [
         book for names in ToolCall.objects.values_list("tip_files", flat=True) for book in names
     ]
+    assert files.count("sound") == files.count("edit") == 1
     assert len(files) == len(set(files))
     assert playbooks.read("people") not in results_of("write_plan")[-1]
     assert playbooks.read("talking-scene") not in results_of("write_plan")[-1]
