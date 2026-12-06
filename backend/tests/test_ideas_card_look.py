@@ -24,7 +24,18 @@ def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str
         "built_on": "It keeps someone warm on a cold trip.",
         "opens": sentence,
         "why": "A gift buyer can see the moment.",
-        "shots": [{"shows": shows, "spoken_words": 0, "seconds": 5} for shows in shots],
+        "reason_seen": f"The buyer sees how the scarf helps in {title}.",
+        "special_shot": f"The final shot of {title} shows how the scarf fits.",
+        "shots": [
+            {
+                "shows": shows,
+                "product_where": "In the buyer's hands." if number == 1 else "Around the neck.",
+                "differs_from_before": f"View {number} shows another part of the action.",
+                "spoken_words": 0,
+                "seconds": 5,
+            }
+            for number, shows in enumerate(shots, start=1)
+        ],
         "length_reason": "Three actions at real speed.",
         "who_is_on_screen": "A father and his daughter.",
         "face_on_screen": "face_shows_feeling",
@@ -98,11 +109,17 @@ def test_after_the_go_each_ad_is_confirmed_with_its_own_sentence_and_the_produce
         assert message.splitlines()[1] == idea["opens"]
         assert not any(shot["shows"] in message for shot in idea["shots"])
         assert IDEAS[2 - index]["opens"] not in message
-    told = str(given_to_the_producer(3))
+    told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
+    assert f"What is special about this item: {LOOK_CARD['special']}" in told
     for idea in (IDEAS[0], IDEAS[2]):
         assert f"The whole ad: {idea['opens']}" in told
+        assert f"The shot that shows it: {idea['special_shot']} Keep that shot in the plan." in told
         for number, shot in enumerate(idea["shots"], start=1):
-            assert f"{number}. {shot['shows']}" in told
+            assert f"{number}. {shot['shows']} (product: {shot['product_where']})" in told
+            assert shot["differs_from_before"] not in told
+    assert all(idea["reason_seen"] not in told for idea in IDEAS)
+    assert IDEAS[1]["special_shot"] not in told
+    assert LOOK_CARD["buyers"] not in told and LOOK_CARD["buy_reasons"] not in told
 
 
 def test_the_owners_own_typed_idea_is_confirmed_as_before(

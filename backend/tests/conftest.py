@@ -1307,8 +1307,20 @@ def shots_for(seconds: int) -> list[dict[str, Any]]:
     end_card = 2.4 if seconds <= 20 else 3
     half = (seconds - end_card) / 2
     return [
-        {"shows": "A hand picks up the mug.", "spoken_words": 0, "seconds": half},
-        {"shows": "Steam rises from the coffee.", "spoken_words": 0, "seconds": half},
+        {
+            "shows": "A hand picks up the mug.",
+            "product_where": "In the hand lifting it.",
+            "differs_from_before": "First shot.",
+            "spoken_words": 0,
+            "seconds": half,
+        },
+        {
+            "shows": "Steam rises from the coffee.",
+            "product_where": "On the counter, under the rising steam.",
+            "differs_from_before": "A closer view of the mug.",
+            "spoken_words": 0,
+            "seconds": half,
+        },
     ]
 
 
