@@ -12,6 +12,7 @@ from chat.messages import chat_pictures
 from gateway.fake import FakeModel, turn
 from jobs.library import OwnerPhoto, PictureLabel, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene
+from jobs.pace import LONGEST_BROLL_LINE_SECONDS
 from jobs.work import PORTRAIT_PROMPT, WORN_CAST_PROMPT
 
 from .conftest import ScriptedProducer, handoffs, photo, results_of
@@ -120,6 +121,12 @@ def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_pictur
         draw(picks=[{"person": "Kai", "take": "Keep Kai's styling and fit."}]),
         turn(),
     )
+    producer.told(
+        "Make Kai look older while the scene is being drawn.",
+        ("remake_person", {"name": "Kai", "remake": "look", "age": "late fifties"}),
+        turn(),
+    )
+    assert "Wait for scene 1 to finish before changing its cast." in results_of("remake_person")[-1]
     producer.steps.run_held()
     [scene_request] = handoffs("draw_scene_picture")
     portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
@@ -161,6 +168,108 @@ def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_pictur
     assert "late fifties" in ordinary["prompt"]
     job.refresh_from_db()
     assert job.cast == [person | {"age": "late fifties"}]
+
+    producer.told(
+        "Use the worn photo and make Kai 28.",
+        ("remake_person", replacement | {"age": " 28 ", "wears_product": False}),
+        turn(),
+    )
+    answer = results_of("remake_person")[-1]
+    assert '"Kai" is marked as wearing the product, to use the worn photo.' in answer
+    assert not answer.startswith("Refused")
+    job.refresh_from_db()
+    assert job.cast == [person | {"age": "28", "wears_product": True, "worn_photo": same_option}]
+
+
+def test_cast_voice_remakes_leave_out_look_boxes_and_can_do_nothing(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    person = CAST[0]
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(shot(["host"], "host", "I use it every day."), cast=[person]),
+    )
+    voice_change = {"name": "host", "remake": "voice", "voice": "a bright alto"}
+    producer.told(
+        "Change the host's voice.",
+        (
+            "remake_person",
+            voice_change | {"looks": "Short grey hair", "age": "28", "worn_photo": 99},
+        ),
+        turn(),
+    )
+
+    answer = results_of("remake_person")[-1]
+    assert "Only the voice is remade, so looks, age, worn_photo were left out." in answer
+    assert Job.objects.get().cast == [person | {"voice": "a bright alto"}]
+    assert not handoffs("draw_person")
+
+    producer.told("Keep that voice.", ("remake_person", voice_change), turn())
+    assert (
+        results_of("remake_person")[-1]
+        == 'The voice of "host" is the same as before: nothing changed.'
+    )
+
+
+def test_a_widened_cast_remake_still_needs_a_portrait(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    person = CAST[0]
+    write_through_chat(
+        producer, fake_model, product_page_url, free_plan(shot(["host"]), cast=[person])
+    )
+    producer.told(
+        "Use a man as the host.",
+        ("remake_person", {"name": "host", "remake": "voice", "gender": "man"}),
+        turn(),
+    )
+    assert (
+        'Use create_person to make the portrait of "host" first.' in results_of("remake_person")[-1]
+    )
+    assert Job.objects.get().cast == [person]
+    assert not handoffs("draw_person")
+
+
+def test_the_producer_is_told_cast_and_place_requirements_before_calling(
+    producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    producer.told("I'd like to make an ad.", "Which product?")
+    (request,) = fake_model.turns_taken
+    tools = {tool.name: tool for tool in request.tools}
+    create = tools["create_person"]
+    remake = tools["remake_person"]
+    place = tools["set_place"]
+
+    def box(tool_name: str, field: str) -> str:
+        properties = tools[tool_name].arguments.model_json_schema()["properties"]
+        return str(properties[field]["description"])
+
+    assert "If they already have a portrait, use remake_person to replace it." in box(
+        "create_person", "photo"
+    )
+    assert (
+        "With several ads or offers open, the owner's reply must say which ad it agrees to."
+        in box("remake_person", "confirmation")
+    )
+    create_description = " ".join(create.description.split())
+    remake_description = " ".join(remake.description.split())
+    place_description = " ".join(place.description.split())
+    assert "Needs the person's look in the plan or an owner photo." in create_description
+    assert "Wait until the person's scenes are no longer being made." in remake_description
+    assert (
+        f"A line over {LONGEST_BROLL_LINE_SECONDS} seconds can't be refilmed with a new voice; "
+        "shorten it first."
+    ) in remake_description
+    assert (
+        "get the owner's clear approval using the named proposal and exact reply"
+        not in remake_description
+    )
+    assert "A scene that shows a person needs their portrait first." in place_description
+    assert "Only when the scene already has a place picture; otherwise give a new place." in box(
+        "set_place", "edit"
+    )
 
 
 def test_an_earlier_named_person_can_still_be_drawn_and_filmed_without_an_age(

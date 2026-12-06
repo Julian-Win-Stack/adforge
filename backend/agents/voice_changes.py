@@ -19,7 +19,7 @@ from jobs.plan_form import EARLIER_PRESENTER
 
 from .ad_approvals import VOICE_CHANGED as _APPLIED
 from .ad_approvals import VOICE_OFFER as _QUOTE
-from .ad_approvals import confirms_offer, named_offer
+from .ad_approvals import confirms_offer, named_offer, voice_change_checkpoint
 from .loop import Refused
 from .models import ToolCall
 from .producer_common import _scenes
@@ -75,8 +75,8 @@ def _request(
     scenes: list[Scene],
     fingerprint: str,
     *,
+    description: str,
     reason: str = "",
-    description: str = "",
 ) -> str:
     try:
         for scene in scenes:
@@ -89,11 +89,9 @@ def _request(
             f"{error} Run the planning checks for shorter lines before changing the voice."
         ) from error
     scope = refilm_scope(job, scenes)
-    change = "look and voice" if any(scene.sound == "music" for scene in scenes) else "voice"
     question = named_offer(
         job,
-        reason + (description or f"Changing the {change}") + f" means filming {scope} again. "
-        "Would you like me to go ahead?",
+        reason + description + f" means filming {scope} again. Would you like me to go ahead?",
     )
     if not call.session.messages.filter(
         role=Message.Role.AGENT, text=question, created_at__gte=call.created_at
@@ -123,8 +121,10 @@ def consent(
     checkpoint, and the later call keeps the owner's full confirmation in its arguments.
     """
     fingerprint = _fingerprint(job, proposal, scenes)
+    change = "look and voice" if proposal.get("remake") == "both" else "voice"
+    offer_description = description or f"Changing the {change}"
     if request_id is None:
-        return _request(job, call, scenes, fingerprint, description=description)
+        return _request(job, call, scenes, fingerprint, description=offer_description)
     quoted = ToolCall.objects.filter(
         pk=request_id,
         session=call.session,
@@ -148,7 +148,7 @@ def consent(
                 if description
                 else "The proposed voice change or the scenes being filmed have changed. "
             ),
-            description=description,
+            description=offer_description,
         )
     replies = call.session.messages.filter(
         role=Message.Role.USER,
@@ -185,7 +185,7 @@ def checkpoint(call: ToolCall, *, voice_changed: bool, text: str) -> str:
     The producer commits this alongside the description and attachments. Its loop later
     keeps the same result when it marks the tool finished.
     """
-    call.result = _APPLIED + json.dumps({"voice_changed": voice_changed}) + "\n" + text
+    call.result = voice_change_checkpoint(voice_changed=voice_changed) + text
     call.save(update_fields=["result"])
     return call.result
 
@@ -196,7 +196,6 @@ def changed_after(job: Job, started: datetime) -> bool:
         Q(arguments__name__isnull=True) | Q(arguments__name=EARLIER_PRESENTER),
         job=job,
         tool="remake_person",
-        arguments__remake__in=["voice", "both"],
-        result__startswith=_APPLIED,
+        result__startswith=voice_change_checkpoint(voice_changed=True),
         created_at__gt=started,
     ).exists()
