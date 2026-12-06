@@ -29,6 +29,7 @@ def for_ad(
     date: str,
     chat_pictures: Mapping[str, int],
     editing: bool,
+    waits_after_filter: bool,
 ) -> str:
     """Give the Producer one short, current note for this ad."""
     name = product_card.card_of(job).name
@@ -37,6 +38,8 @@ def for_ad(
         part for part in (name, option, _price(job)) if isinstance(part, str) and part
     )
     lines = [f"Today: {date}." + (f" Product: {product}." if product else "")]
+    if waits_after_filter:
+        lines.append(f"Ad {job.number} waits for the owner after a safety-filter stop.")
     if library := library_items.ad_library_line(job):
         lines.append(library)
     if job.idea:

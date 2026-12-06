@@ -64,10 +64,7 @@ class CompareProductPages(Tool):
         text = "\n\n".join(result.text for result in results)
         text += "\n\nTell the owner which links could not be read and why."
         if Product.objects.filter(session=call.session).exclude(page_html_key="").exists():
-            text += (
-                " Use the comparison to answer their question. Keep this chat's ads on "
-                "the product whose page you already read."
-            )
+            text += " Use the comparison to answer their question."
         else:
             text += (
                 " If all links failed, ask for working links. Otherwise pick a product from "

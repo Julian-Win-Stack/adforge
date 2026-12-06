@@ -176,11 +176,7 @@ def in_the_photos(product: Product) -> str:
         f"{', '.join(shown) or 'none of the page options'}."
     ]
     if missing := [option for option in options if option not in photographed]:
-        lines.append(
-            f"No photo shows {_either(missing)}: a card's product_options or option_named can "
-            "name only an option the photos show, or all. A detail that does not change how "
-            "the product looks, such as a size, can still be asked in plain choices."
-        )
+        lines.append(f"No photo shows {_either(missing)}.")
     return " ".join(lines)
 
 

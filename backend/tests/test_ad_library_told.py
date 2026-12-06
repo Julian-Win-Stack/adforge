@@ -18,7 +18,7 @@ from jobs.models import Job, Scene
 
 from .conftest import MUG_FRONT, MUG_SIDE, ScriptedProducer, handoffs, picture, results_of
 from .test_ad_words import _ready_ad
-from .test_on_screen_check import BUYER_REASON, _answered, _buyer_photo, _name
+from .test_on_screen_check import BUYER_REASON, _answered, _buyer_photo, _card, _drawn, _name
 from .test_one_agent_scene_pictures import draw
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -165,6 +165,24 @@ def test_before_any_words_page_the_snapshot_names_what_may_be_shown_and_each_cli
     )
     # In that order: passed, failed with its reason, not checked yet.
     assert shown < failing < snapshot.index("dim phone snapshot") < waiting
+    assert f"Failed the on-screen check: {failed}" in snapshot
+    assert "references only" not in snapshot
     assert f"picture-{portrait.number}." not in snapshot
     assert re.search(r"\b4 s\b", snapshot)
     assert not results_of("write_words_page")
+
+    _drawn(monkeypatch)
+    producer.told(
+        "Check the listing again and make the end card.",
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        _card(passed),
+        "The words page is ready.",
+    )
+    page = results_of("read_page")[-1]
+    (words,) = results_of("write_words_page")
+    label = f"Not for on-screen use: {BUYER_REASON}"
+    assert label in page
+    assert f"{failed}: {label}" in words
+    for text in (snapshot, page, words):
+        assert "references only" not in text and "reference only" not in text
+        assert "Use it only as a reference" not in text

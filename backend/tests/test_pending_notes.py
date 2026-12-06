@@ -71,7 +71,10 @@ def test_a_note_filed_while_filming_stays_pending_through_pause(
             film(2, owner_asked=True),
             "I filed the note and will wait for this clip.",
         )
-        assert "A clip is already filming" in results_of("file_scene_change")[-1]
+        answer = results_of("file_scene_change")[-1]
+        assert "A clip is already filming" in answer
+        assert "Wait for it and inspect it against the owner's request." in answer
+        assert "Start the change only if it is still needed." in answer
         assert "in progress" in results_of("film")[-1]
         assert pause(api, producer.session_id) == {"paused": True}
         return CLIP_PRODUCT_OK
