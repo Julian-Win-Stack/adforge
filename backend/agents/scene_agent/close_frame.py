@@ -27,13 +27,26 @@ class ShowCloseFrame(Tool):
     picture: int | None = Field(
         default=None, description="Starting picture ID; omit for the current working picture."
     )
-    crop_x: int = Field(default=50, ge=0, le=100, description="Crop centre from the left, in %.")
-    crop_y: int = Field(default=50, ge=0, le=100, description="Crop centre from the top, in %.")
+    crop_x: int = Field(default=50, description="Crop centre from the left, in % (0-100).")
+    crop_y: int = Field(default=50, description="Crop centre from the top, in % (0-100).")
     closeness: float = Field(
-        ge=MIN_CLOSENESS,
-        le=MAX_CLOSENESS,
-        description="How many times closer than the whole frame.",
+        allow_inf_nan=False,
+        description=f"How many times closer than the whole frame, {MIN_CLOSENESS:g} to "
+        f"{MAX_CLOSENESS:g}.",
     )
+
+    def clamped(self) -> tuple[int, int, float, str]:
+        """The crop centre and closeness moved into range, and what code changed."""
+        x, y = min(max(self.crop_x, 0), 100), min(max(self.crop_y, 0), 100)
+        closeness = min(max(self.closeness, MIN_CLOSENESS), MAX_CLOSENESS)
+        if (x, y, closeness) == (self.crop_x, self.crop_y, self.closeness):
+            return x, y, closeness, ""
+        return (
+            x,
+            y,
+            closeness,
+            f"Code set the crop centre to {x}%, {y}% and the closeness to {closeness:g}.",
+        )
 
 
 def close_frame_images(

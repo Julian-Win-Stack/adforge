@@ -583,9 +583,11 @@ def _turns(
                         turn_stamp=stamp,
                         tool=asked.tool,
                         call_id=asked.call_id,
+                        # The turn's reasoning goes with its first call.
+                        reasoning_items=list(turn.reasoning_items) if number == 0 else [],
                         **_why_apart(agent, asked.arguments),
                     )
-                    for asked in turn.calls
+                    for number, asked in enumerate(turn.calls)
                 ]
             if not calls:
                 if agent.holds_the_turn is not None and agent.holds_the_turn(session):
@@ -1412,6 +1414,12 @@ def _conversation(
         )
         else None
     )
+    # The model's reasoning is given back for the turns since the owner last spoke: older
+    # reasoning isn't used by the model.
+    owner_spoke = max(
+        (message.created_at for message in said if message.role == Message.Role.USER),
+        default=None,
+    )
     conversation: list[Happened] = []
     for each in in_order:
         if (
@@ -1451,6 +1459,8 @@ def _conversation(
                 folded_advice=work.restore(each)
                 if work is not None and isinstance(each, ToolCall) and each.fold_line
                 else "",
+                reasoning=isinstance(each, ToolCall)
+                and (owner_spoke is None or each.created_at > owner_spoke),
             )
         )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
@@ -1714,6 +1724,7 @@ def _as_given(
     still_shown: bool = False,
     numbered_ads: bool = False,
     folded_advice: str = "",
+    reasoning: bool = False,
 ) -> Happened:
     if isinstance(happened, SceneStep):
         prefix = (
@@ -1773,6 +1784,7 @@ def _as_given(
             arguments={**arguments, "why": happened.why} if happened.why else arguments,
             result=result,
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
+            reasoning=happened.reasoning_items if reasoning else [],
         )
     text = messages.as_read(happened, numbered=True)
     if happened.role == Message.Role.AGENT:
