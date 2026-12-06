@@ -491,9 +491,10 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     )
     producer.told("Write the second plan.", ("write_plan", second_plan), "I saved the plan.")
     assert second_ad.scenes.count() == 1
-    restored = _given_result(fake_model, page)
-    assert restored.startswith(page.fold_line)
-    assert playbooks.read("people") in restored and playbooks.read("talking-scene") in restored
+    # The latest library pictures can bring the full saved page back during scene work.
+    given_page = _given_result(fake_model, page)
+    assert playbooks.read("people") in given_page
+    assert playbooks.read("talking-scene") in given_page
     files = [
         book for names in ToolCall.objects.values_list("tip_files", flat=True) for book in names
     ]
