@@ -11,6 +11,14 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import tasks
+from agents.one_agent_filming import (
+    FILM_END_PICTURE_HELP,
+    FILM_FIRST_LOOK_RULE,
+    FILM_PICTURE_HELP,
+    FILM_SECONDS_HELP,
+    REUSE_CLIP_RULE,
+    FilmScene,
+)
 from agents.producer import PRODUCER
 from agents.scene_prompts import (
     LIP_SYNC_LINE,
@@ -22,7 +30,7 @@ from gateway import call_observer
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import RefusedForMoney
-from jobs.models import Job, ProducedItem, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.plan_form import MUSIC_FROM_FEELING
 
@@ -34,6 +42,7 @@ from .conftest import (
     handoffs,
     results_of,
 )
+from .library_photos import label, page_photo
 from .test_free_scene_plan import free_from_checked
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
@@ -282,6 +291,43 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     assert version["in_ad"] and version["verdict"] == "fail"
 
 
+def test_a_spoken_scene_kept_short_says_its_line_will_be_cut(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+) -> None:
+    line = "I reach for the same cup before I open the curtains in the morning."
+    planned = h3_clip_seconds(len(line.split()))
+    spoken = {**MIXED_SCENES[0], "line": line, "seconds": planned}
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told(
+        "Make the presenter.", ("create_person", {"name": "presenter"}), "Portrait ready."
+    )
+    producer.told("Draw the opening.", draw(), "I started the drawing.")
+    producer.steps.run_next()
+    fake_model.respond("transcribe_line", {"text": line})
+    fault = "The hand drifts away from the handle at the end."
+    fake_model.respond("check_clip_product", failing(fault))
+    producer.told("Film the opening.", film(), "I started the clip.")
+    producer.steps.run_held()
+
+    clean_end = planned - 1.5
+    producer.told(
+        "Use the clean part of that clip.",
+        keep(1, still_wrong=fault, clean_seconds=[0, clean_end]),
+        "I kept the usable part.",
+    )
+    [kept] = results_of("keep_clip")
+    assert kept.startswith("Kept try 1 for scene 1")
+    [shortfall] = [said for said in kept.splitlines() if said.startswith("Scene 1 will play")]
+    # No other shot can bring back cut words, so only a new try is offered.
+    assert f"{clean_end:g}" in shortfall and "3 tries left" in shortfall
+    assert f"Words of its line after {clean_end:g} seconds are cut in the join." in shortfall
+    assert "set_cut_windows" not in shortfall
+
+
 @pytest.mark.parametrize("stopped_after", ["receipt", "clip", "receipt with missing file"])
 def test_a_later_film_recovers_its_collected_copy_of_an_earlier_paid_video(
     producer: ScriptedProducer,
@@ -449,7 +495,7 @@ def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
         assert attempts.count() == int(refused)
 
 
-def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
+def test_clip_lengths_are_fitted_and_the_agent_can_end_a_run_with_no_clip(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -475,19 +521,34 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
     assert results_of("draw_scene_picture")[-1].startswith("Started")
     producer.steps.run_next()
 
-    producer.told(
-        "Try some shorter clips.",
-        [film(seconds=4), film(seconds=16), film(seconds=5)],
-        "The line needs a longer clip.",
-    )
-    short, long, speech = results_of("film")
-    assert "5 to 15 whole seconds" in short and "5 to 15 whole seconds" in long
-    assert "spoken line cannot fit" in speech and "shorten or split" in speech
-    assert not producer.steps.held
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    film_tool = tools["film"]
+    assert FILM_FIRST_LOOK_RULE in film_tool.description
+    assert "Start independent films in one turn." not in film_tool.description
+    fields = film_tool.arguments.model_fields
+    assert fields["picture"].description == FILM_PICTURE_HELP
+    assert fields["end_picture"].description == FILM_END_PICTURE_HELP
+    assert fields["seconds"].description == FILM_SECONDS_HELP
+    assert REUSE_CLIP_RULE in tools["reuse_clip"].description
 
-    for _ in range(4):
-        producer.told("Try filming it now.", film(), "I started the clip.")
+    scene = Job.objects.get().scenes.get(number=1)
+    scene.line = " ".join([line, line, line])
+    scene.save(update_fields=["line"])
+    producer.told("Film the long line.", film(seconds=1), turn())
+    assert "Shorten the line or split it across scenes." in results_of("film")[-1]
+    assert not producer.steps.held
+    scene.line = line
+    scene.save(update_fields=["line"])
+
+    expected = h3_clip_seconds(len(line.split()))
+    for asked, length in (("4", expected), (16, 15), (5, expected)):
+        producer.told("Try filming the shot.", film(seconds=asked), "I started the clip.")
+        assert f"Code set the clip to {length} seconds" in results_of("film")[-1]
         producer.steps.run_next()
+        assert handoffs("make_broll_clip")[-1]["seconds"] == length
+
+    producer.told("Try filming it again.", film(), "I started the clip.")
+    producer.steps.run_next()
     producer.told(
         "Try again if you can.",
         film(),
@@ -502,3 +563,76 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
     [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
     assert len(card["versions"]) == 4
     assert not any(version["in_ad"] for version in card["versions"])
+
+
+@pytest.mark.parametrize(("planned", "expected"), [(None, 5), (0, 5), (19, 15)])
+def test_film_fits_an_unusable_planned_length(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    planned: float | None,
+    expected: int,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the scene.", draw(), turn())
+    producer.steps.run_held()
+    Job.objects.get().scenes.filter(number=1).update(seconds=planned)
+    producer.told("Film the scene.", film(seconds=None), turn())
+    [answer] = results_of("film")
+    assert answer.startswith("Started filming")
+    assert f"Code set the clip to {expected} seconds" in answer
+    producer.steps.run_held()
+    assert handoffs("make_broll_clip")[-1]["seconds"] == expected
+
+
+def test_example_film_removes_a_duplicate_and_makes_room_for_the_owners_part(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    job = Job.objects.get()
+    examples = [1, 2]
+    examples.extend(
+        page_photo(job, label("side", "front", "green", "The mug seen from the front."))
+        for _ in range(7)
+    )
+    producer.told(
+        "Our mug has a round wooden lid. Show it in the first shot.",
+        (
+            "set_owner_part",
+            {
+                "scenes": [1],
+                "part": {"what": "lid", "source": "owner's words", "looks": "A round wooden lid."},
+            },
+        ),
+        turn(),
+    )
+    producer.told(
+        "Check the example picks.",
+        film(examples=[*examples, examples[0]]),
+        film(examples=[str(examples[0]), examples[0], *examples[1:-1]]),
+        turn(),
+    )
+    limit, duplicate = results_of("film")
+    assert "at most 9 example pictures" in limit
+    assert "Code removed a repeated example picture" in duplicate
+    producer.steps.run_held()
+    producer.told("Use all nine examples.", film(examples=examples), turn())
+    assert f"Code left out example {examples[-1]} to make room" in results_of("film")[-1]
+    producer.steps.run_held()
+    before, after = handoffs("make_broll_clip")
+    assert len(before["example_pictures"]) == len(after["example_pictures"]) == 9
+    assert before["example_pictures"] == after["example_pictures"]
+
+
+def test_a_line_supplies_the_clip_length_when_no_length_is_planned() -> None:
+    line = "The morning light catches the glazed rim while the mug sits on the side table nearby."
+    tool = FilmScene(scene=1, description=ACTION, sounds=SOUNDS)
+    assert tool.clip_seconds(Scene(line=line, seconds=None)) == 7

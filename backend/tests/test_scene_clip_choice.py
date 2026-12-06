@@ -12,13 +12,16 @@ from rest_framework.test import APIClient
 
 from agents import pause, tasks
 from agents.models import ToolCall
+from agents.one_agent_filming import GIVE_UP_ADVICE, KEEP_CLIP_RULE, KEY_MOMENT_HELP
+from agents.scene_agent.keep_clip import CLEAN_SECONDS_HELP
 from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed
+from jobs.assembly import FRAME_RATE
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .archived_cards import edit_scene_fields
-from .conftest import ScriptedProducer, handoffs, paid_for, results_of
+from .conftest import ScriptedProducer, handoffs, paid_for, recorded, results_of
 from .test_one_agent_asked_changes import file_change
 from .test_one_agent_film import film, keep, product_plan
 from .test_one_agent_scene_pictures import recent_results
@@ -71,67 +74,89 @@ def test_the_producer_keeps_a_film_only_after_its_result(
     assert "Clean all the way." in str(handoffs("produce")[-1])
 
 
-def test_the_producer_validates_clean_seconds_before_keeping_a_clip(
+@pytest.mark.parametrize(
+    ("bounds", "finding", "notes", "clean"),
+    [
+        ([0, 1.5], "The handle is covered later.", ("at most 1.5 seconds",), (0, 1.5)),
+        ([0, 1 / FRAME_RATE], "", (f"at most {1 / FRAME_RATE:g} seconds",), (0, 1 / FRAME_RATE)),
+        ([99, -1], "The last moments drift.", ("Code set the clean seconds to 0-5 s",), (0, 5)),
+        ([0.5, 3.5], "", ("No flaw named outside the clean seconds.",), (0.5, 3.5)),
+    ],
+)
+def test_the_producer_fits_clean_seconds_and_keeps_the_clip(
     direct_plan: None,  # noqa: F811
     producer: ScriptedProducer,
     fake_model: FakeModel,
+    bounds: list[float],
+    finding: str,
+    notes: tuple[str, ...],
+    clean: tuple[float, float],
 ) -> None:
-    outside = "The first and last moments show the hand covering the handle."
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
-    tool = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "keep_clip")
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    tool = tools["keep_clip"]
     assert "clean_seconds" in tool.arguments.model_json_schema()["required"]
+    fields = tool.arguments.model_fields
+    assert fields["clean_seconds"].description == CLEAN_SECONDS_HELP
+    assert fields["key_moment_seconds"].description == KEY_MOMENT_HELP
+    assert KEEP_CLIP_RULE in tool.description
+    assert GIVE_UP_ADVICE in tools["give_up"].description
     producer.told(
         "Keep the useful stretch.",
-        keep(2, still_wrong=outside, clean_seconds=[0, 1.5]),
-        keep(2, still_wrong=outside, clean_seconds=[0, 99]),
-        keep(2, still_wrong=outside),
-        keep(2, clean_seconds=[0.5, 3.5]),
-        keep(2, still_wrong=outside, clean_seconds=[0.3, 4.8]),
+        keep(2, still_wrong="The end drifts."),
+        keep(2, clean_seconds=[99, 100]),
+        keep(2, clean_seconds=[0, 0.5 / FRAME_RATE]),
+        keep(2, still_wrong=finding, clean_seconds=bounds),
         "I kept the usable take.",
     )
-    too_short, outside_clip, missing, no_explanation, kept = results_of("keep_clip")
-    assert "at least 2 clean seconds" in too_short
-    assert "within the clip" in outside_clip
+    missing, outside, too_brief, answer = results_of("keep_clip")
     assert "mark the clean seconds" in missing
-    assert "what is wrong outside" in no_explanation
-    assert "Clean from 0.3 to 4.8 s." in kept and outside in kept
-    handed_back = str(handoffs("produce")[-1])
-    assert "Clean from 0.3 to 4.8 s." in handed_back and outside in handed_back
-    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
+    assert "within the clip" in outside
+    assert "at least one frame of the ad" in too_brief
+    assert answer.startswith("Kept try 1 for scene 2")
+    assert all(note in answer for note in notes)
+    scene = Scene.objects.get(number=2)
+    assert scene.status == Scene.Status.FINISHED
+    assert scene.clean_seconds is not None
+    assert (scene.clean_seconds["start"], scene.clean_seconds["end"]) == clean
     assert paid_for().count("make_broll_clip") == 1
 
 
-@pytest.mark.parametrize("budget_used", [False, True], ids=["tries-left", "no-tries-left"])
-def test_a_short_clean_stretch_needs_another_try_while_there_are_tries_left(
+@pytest.mark.parametrize(
+    ("end", "tries", "note"),
+    [
+        (3.8, 1, "film again (3 tries left)"),
+        (3.8, 4, "let a neighbouring scene"),
+        (4.5, 1, ""),
+    ],
+)
+def test_a_short_clean_stretch_can_be_kept_without_another_try(
     direct_plan: None,  # noqa: F811
     producer: ScriptedProducer,
     fake_model: FakeModel,
-    budget_used: bool,
+    end: float,
+    tries: int,
+    note: str,
 ) -> None:
-    Scene.objects.filter(number=2).update(seconds=4)
+    Scene.objects.filter(number=2).update(seconds=5, line="", sound="music")
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
-
-    outside = "The edge changes shape in the last moments."
-    short = keep(2, still_wrong=outside, clean_seconds=[0, 2.2])
-    if budget_used:
-        SceneAgentRun.objects.filter(agent_fix__step__scene__number=2).update(clips=4)
-        producer.told("Keep the best stretch.", short)
-        assert results_of("keep_clip")[-1].startswith("Kept try 1 for scene 2")
-        return
+    if tries == 4:
+        SceneAgentRun.objects.filter(agent_fix__step__scene__number=2).update(clips=tries)
     producer.told(
-        "Find a usable stretch.",
-        short,
-        keep(2, still_wrong=outside, clean_seconds=[0, 3.6]),
-        "I chose the usable footage.",
+        "Keep the best stretch.",
+        keep(2, still_wrong="The edge changes shape in the last moments.", clean_seconds=[0, end]),
     )
-
-    refused, kept = results_of("keep_clip")
-    assert refused.startswith("Refused: Scene 2")
-    assert all(detail in refused for detail in ("2.2", "4 seconds", "3 tries left"))
-    assert "Fix what went wrong" in refused
-    assert kept.startswith("Kept try 1 for scene 2")
+    [answer] = results_of("keep_clip")
+    assert answer.startswith("Kept try 1 for scene 2")
+    if note:
+        assert "Scene 2 will play 3.8 seconds of its planned 5." in answer
+        assert "set_cut_windows" in answer and note in answer
+    else:
+        assert "will play" not in answer
+    assert ("film again" in answer) == (end == 3.8 and tries == 1)
+    assert paid_for().count("make_broll_clip") == 1
 
 
 def test_an_earlier_try_is_kept_against_its_restored_planned_seconds(
@@ -161,16 +186,10 @@ def test_an_earlier_try_is_kept_against_its_restored_planned_seconds(
 
     finding = "The reflection covers the edge later."
     producer.told("Try the first take.", keep(2, still_wrong=finding, clean_seconds=[0, 2.2]))
-    refusal = results_of("keep_clip")[-1]
-    assert refusal.startswith("Refused: Scene 2")
-    assert all(detail in refusal for detail in ("2.2 clean seconds", "4 seconds", "2 tries left"))
-    scene.refresh_from_db()
-    assert (scene.seconds, scene.status, scene.clean_seconds) == (2.5, Scene.Status.PLANNED, None)
-
-    producer.told(
-        "Use more of the first take.", keep(2, still_wrong=finding, clean_seconds=[0, 3.6])
-    )
-    assert results_of("keep_clip")[-1].startswith("Kept try 1 for scene 2")
+    answer = results_of("keep_clip")[-1]
+    assert answer.startswith("Kept try 1 for scene 2")
+    assert "Scene 2 will play 2.2 seconds of its planned 4." in answer
+    assert "2 tries left" in answer
     scene.refresh_from_db()
     assert (scene.seconds, scene.status) == (4, Scene.Status.FINISHED)
 
@@ -201,6 +220,7 @@ def test_giving_up_requires_an_alternative_and_leaves_the_take_on_its_card(
     assert "Refused" in blank and "what you will do instead" in blank
     assert alternative in ended and reason in ended
     assert "ended without a new clip" in ended
+    assert recorded(api, producer.session_id, kind="scene_without_clip")
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     [rejected] = versions(api, producer)
     assert rejected["verdict"] == "fail" and not rejected["in_ad"]
@@ -347,7 +367,10 @@ def test_the_producer_can_look_at_and_keep_the_earlier_clip_after_a_remake(
         turn(),
     )
     assert results_of("see")[-1].startswith("Showing scene 2")
-    assert "Kept the earlier clip" in results_of("keep_clip")[-1]
+    answer = results_of("keep_clip")[-1]
+    assert "Kept the earlier clip" in answer
+    assert "will play 3 seconds" in answer
+    assert "film again" not in answer
     [selected] = [clip for clip in versions(api, producer) if clip["in_ad"]]
     assert selected["number"] == original["number"]
 

@@ -101,12 +101,16 @@ def test_a_page_video_moment_is_never_sent_to_filming(
     video_scene_ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
 ) -> None:
     # The archived plan gave scene 2 a page-video moment before page videos were barred.
     _make(fake_model, steps, say, draw(2))
-    calling(fake_model, say, _film(2, examples=[_example()]))
-    assert results_of("film")[-1].startswith("Refused:")
-    assert not steps.held
+    _make(fake_model, steps, say, _film(2))
+    answer = results_of("film")[-1]
+    assert answer.startswith("Started filming")
+    assert "Code films without the scene's page-video moment" in answer
+    assert any("page video 1" in text for _, text in recorded(api, session_id))
 
     calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
     assert (
@@ -114,9 +118,6 @@ def test_a_page_video_moment_is_never_sent_to_filming(
     )
     assert Scene.objects.get(number=3).piece is None
 
-    calling(fake_model, say, ("set_references", {"scene": 2, "no_piece": True}))
-    _make(fake_model, steps, say, draw(2))
-    _make(fake_model, steps, say, _film(2))
     (sent,) = handoffs("make_broll_clip")
     assert (
         sent["starting_picture"]

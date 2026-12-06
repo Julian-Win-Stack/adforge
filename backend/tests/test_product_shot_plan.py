@@ -3,12 +3,15 @@
 from typing import Any
 
 import pytest
+from rest_framework.test import APIClient
 
+from agents.models import ToolCall
+from agents.one_agent_filming import DEFAULT_PRODUCT_MOVEMENT
 from gateway.fake import FakeModel, turn
 from jobs.library import library_of
 from jobs.models import Job
 
-from .conftest import CLIP_PRODUCT_OK, ScriptedProducer, handoffs, results_of
+from .conftest import CLIP_PRODUCT_OK, ScriptedProducer, handoffs, recorded, results_of
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw
@@ -71,8 +74,8 @@ def test_a_plain_shop_photo_saves_with_advice_and_a_drawn_scene_keeps_its_settin
     assert SETTING in fake_model.turns_taken[-1].handoff.snapshot
 
 
-def test_a_product_clip_needs_a_visible_event_and_sends_it_to_filming(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+def test_a_product_clip_fills_blank_movement_for_a_pinned_frame(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, free_plan(product_scene()))
     fake_model.answer_unscripted("produce", lambda _: turn())
@@ -81,14 +84,30 @@ def test_a_product_clip_needs_a_visible_event_and_sends_it_to_filming(
     producer.told("Draw the shot.", draw(), "The picture is being drawn.")
     producer.steps.run_next()
     producer.told(
-        "Film the shot.", film(product_movement=""), film(product_movement=MOVEMENT), "Filming now."
+        "Preview the close frame.",
+        ("show_close_frame", {"scene": 1, "closeness": 2}),
+        turn(),
     )
-    declined, started = results_of("film")
-    assert declined.startswith("Refused:") and "product_movement" in declined
+    preview = ToolCall.objects.get(tool="show_close_frame")
+    producer.told(
+        "Film the shot.",
+        film(product_movement="A hand raises the mug.", move="push in", close_frame=preview.pk),
+        film(product_movement="", move="push in", close_frame=preview.pk),
+        "Filming now.",
+    )
+    refused, started = results_of("film")
+    assert "For a pinned move" in refused
     assert started.startswith("Started filming")
+    assert f"Code filled product_movement: '{DEFAULT_PRODUCT_MOVEMENT}'" in started
+    saved = ToolCall.objects.get(tool="film", answer="made")
+    assert saved.arguments["product_movement"] == DEFAULT_PRODUCT_MOVEMENT
+    assert any(
+        DEFAULT_PRODUCT_MOVEMENT in text
+        for _, text in recorded(api, producer.session_id, kind="film_arguments_fitted")
+    )
     producer.steps.run_next()
     [sent] = handoffs("make_broll_clip")
-    assert MOVEMENT in sent["prompt"]
+    assert DEFAULT_PRODUCT_MOVEMENT in sent["prompt"]
 
 
 def test_a_plain_photo_can_be_kept_for_detail_or_replaced_with_a_photo_in_a_place(
@@ -192,8 +211,9 @@ def test_plan_can_repeat_a_plain_view_and_filming_still_checks_the_owners_quote(
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     producer.told("Prepare its starting frame.", draw(ad=1), "Drawing the starting frame.")
     producer.steps.run_next()
-    producer.told("Use the planned framing.", film(ad=1, product_movement=""), "We need movement.")
-    assert "Fill product_movement" in results_of("film")[-1]
+    producer.told("Use the planned framing.", film(ad=1, product_movement=""), "Filming the shot.")
+    assert "Code filled product_movement" in results_of("film")[-1]
+    producer.steps.run_held()
     still = "Keep scene 1 in ad 1 still and let only the camera move."
     producer.told(
         still, film(ad=1, product_movement="", owner_shot_quote=still), "Filming the shot."

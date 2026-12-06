@@ -28,6 +28,9 @@ class InvalidMark(ValueError):
     pass
 
 
+SHORTEST_MARK = Decimal("0.5")
+
+
 def checked_mark(
     seconds: Sequence[float],
     clip_length: float | None,
@@ -42,6 +45,40 @@ def checked_mark(
     if clean_seconds is not None and not clean_seconds[0] <= start < end <= clean_seconds[1]:
         raise InvalidMark("Mark the key moment within the clean seconds.")
     return start, end
+
+
+def fixed_mark(
+    seconds: Sequence[float],
+    clip_length: float | None,
+    *,
+    clean_seconds: Sequence[float] | None = None,
+) -> tuple[tuple[float, float], str]:
+    """The mark moved inside the clip and its clean seconds and widened to 0.5 seconds,
+    and a line saying what code changed (empty when nothing)."""
+    if clip_length is None or clip_length <= 0:
+        raise InvalidMark("The clip's length isn't known, so the key moment can't be marked.")
+    low, high = Decimal(0), Decimal(str(clip_length))
+    narrowed = False
+    if clean_seconds is not None:
+        clean_low, clean_high = (Decimal(str(value)) for value in clean_seconds)
+        if clean_low < clean_high and clean_low < high and clean_high > low:
+            low, high = max(low, clean_low), min(high, clean_high)
+            narrowed = True
+    first, last = sorted(Decimal(str(value)) for value in seconds)
+    start, end = min(max(first, low), high), min(max(last, low), high)
+    if end - start < SHORTEST_MARK:
+        middle = (start + end) / 2
+        start = max(low, middle - SHORTEST_MARK / 2)
+        end = min(high, start + SHORTEST_MARK)
+        start = max(low, end - SHORTEST_MARK)
+    fixed = (float(start), float(end))
+    if fixed == (float(seconds[0]), float(seconds[1])):
+        return fixed, ""
+    return fixed, (
+        f"Code moved the key moment mark to {fixed[0]:g}-{fixed[1]:g} s, inside the clip"
+        + (" and its clean seconds" if narrowed else "")
+        + " and at least 0.5 seconds long where there was room."
+    )
 
 
 def kept_seconds(moment: tuple[float, float]) -> float:

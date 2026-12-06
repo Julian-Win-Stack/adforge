@@ -8,7 +8,7 @@ from pytest_django import Settings
 
 from adforge import file_store
 from gateway.fake import FakeModel, turn
-from jobs import assembly, work
+from jobs import assembly, key_moment, work
 from jobs.beats import Beats
 from jobs.models import Job, ProducedItem
 
@@ -67,6 +67,23 @@ def _beat_track(job: Job, fake_model: FakeModel) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("wanted", "clean", "expected", "changed"),
+    [
+        ([1, 2], None, (1, 2), False),
+        ([6, -1], None, (0, 5), True),
+        ([0, 0.2], [1, 4], (1, 1.5), True),
+        ([0, 0.2], [1, 1.25], (1, 1.25), True),
+    ],
+)
+def test_fixed_mark_respects_the_available_clean_footage(
+    wanted: list[float], clean: list[float] | None, expected: tuple[float, float], changed: bool
+) -> None:
+    fitted, note = key_moment.fixed_mark(wanted, 5, clean_seconds=clean)
+    assert fitted == expected
+    assert bool(note) is changed
+
+
 @pytest.mark.django_db(transaction=True)
 def test_keep_checks_when_the_key_moment_can_be_seen(
     planned: None, producer: ScriptedProducer, fake_model: FakeModel
@@ -79,27 +96,24 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     producer.told(
         "Choose the footage.",
         ("keep_clip", {"scene": 2, "try": 1, "still_wrong": "", "clean_seconds": None}),
-        keep(2, key_moment_seconds=[0, 30]),
-        keep(2, key_moment_seconds=[1, 1.4]),
-        keep(2, clean_seconds=[1, 4], still_wrong="The edge flickers.", key_moment_seconds=[0, 2]),
-        keep(1, key_moment_seconds=[1, 2]),
         keep(
-            2, clean_seconds=[0.5, 5], still_wrong="The edge flickers.", key_moment_seconds=[1, 2]
+            2,
+            clean_seconds=[0.5, 5],
+            still_wrong="The edge flickers.",
+            key_moment_seconds=[0.6, 0.8],
         ),
-        keep(1),
+        keep(1, key_moment_seconds=[1, 2]),
     )
 
-    missing, outside, too_short, flawed, other_scene, kept, other_kept = results_of("keep_clip")
+    missing, kept, other_kept = results_of("keep_clip")
     assert "key_moment_seconds" in missing and "key moment" in missing
-    assert "within the clip" in outside
-    assert "0.5" in too_short
-    assert "within the clean seconds" in flawed
-    assert "only" in other_scene and "key moment" in other_scene
     assert kept.startswith("Kept try 1 for scene 2")
+    assert "Code moved the key moment mark to 0.5-1 s" in kept
     assert other_kept.startswith("Kept try 1 for scene 1")
+    assert "Code ignored key_moment_seconds" in other_kept
     note = handoffs("produce")[-1]["snapshot"]
     [key_scene] = [line for line in note.splitlines() if line.startswith("2 [key moment]")]
-    assert "clip seconds 1 to 2" in key_scene
+    assert "clip seconds 0.5 to 1" in key_scene
     producer.told(
         "Mark the start of the clip instead.",
         ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [0, 1]}]}),
@@ -109,6 +123,7 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     scene = Job.objects.get().scenes.get(number=2)
     old_mark = scene.key_moment_seconds
     assert old_mark is not None
+    assert (old_mark["start"], old_mark["end"]) == (0.5, 1)
     change = "Show the action from a different angle."
     producer.told(
         change,

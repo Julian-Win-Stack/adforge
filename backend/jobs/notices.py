@@ -151,6 +151,8 @@ REFUSED_BY_THE_FILTER = _developer("refused_by_the_filter")
 END_PICTURE_UNCHECKED = _developer("end_picture_unchecked")
 END_PICTURE_CLIP_REFUSED = _developer("end_picture_clip_refused")
 FAILED_END_PICTURE_FILMED = _developer("failed_end_picture_filmed")
+FILM_ARGUMENTS_FITTED = _developer("film_arguments_fitted", failure=False)
+CLIP_SELECTION_FITTED = _developer("clip_selection_fitted", failure=False)
 # The clip judge could not answer its pass-through question.
 CLIP_PASS_THROUGH_UNAVAILABLE = _developer("clip_pass_through_unavailable")
 # A starting picture and end picture filmed again after the clip judge failed their clip:
