@@ -126,29 +126,29 @@ def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [
-        (0.55, 2.3),
+        (0.0, 2.3),
         (0, 2.5),
         (0, 3.5),
     ]
     assert [cut["sounded"] for cut in ad.cuts] == [True, True, False]
-    talking = [caption for caption in ad.captions if caption["start"] < 1.75]
-    voice_over = [caption for caption in ad.captions if caption["start"] >= 1.75]
+    talking = [caption for caption in ad.captions if caption["start"] < 2.3]
+    voice_over = [caption for caption in ad.captions if caption["start"] >= 2.3]
     assert " ".join(caption["text"] for caption in talking) == written["scenes"][0]["line"]
     assert " ".join(caption["text"] for caption in voice_over) == written["scenes"][1]["line"]
-    assert (talking[0]["start"], talking[-1]["end"]) == (0.05, 1.25)
-    assert (voice_over[0]["start"], voice_over[-1]["end"]) == (2.35, 3.75)
-    assert ad.seconds == 10.75
+    assert (talking[0]["start"], talking[-1]["end"]) == (0.6, 1.8)
+    assert (voice_over[0]["start"], voice_over[-1]["end"]) == (2.9, 4.3)
+    assert ad.seconds == 11.3
     sent = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
     assert any(
         attachment["kind"] == "video" for message in sent for attachment in message["attachments"]
     )
     rendered = file_store.read(ad.file)
-    assert video(rendered)[2] == pytest.approx(10.75, abs=0.09)
-    alone = loudness(rendered, "music", between=(4.8, 5.8))
-    for span in ((0.3, 0.8), (2.7, 3.2)):
+    assert video(rendered)[2] == pytest.approx(11.3, abs=0.09)
+    alone = loudness(rendered, "music", between=(5.35, 6.35))
+    for span in ((0.85, 1.35), (3.25, 3.75)):
         assert loudness(rendered, "voice", between=span) > -40
         assert loudness(rendered, "music", between=span) == pytest.approx(alone - 13, abs=1)
-    assert loudness(rendered, "voice", between=(4.8, 5.8)) < -45
+    assert loudness(rendered, "voice", between=(5.35, 6.35)) < -45
     assert any(
         "No clear beat" in text
         for _, text in recorded(api, producer.session_id, kind=BEATS_NOT_FOUND.name)
@@ -185,8 +185,8 @@ def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     voice, first_shot, second_shot = ad.cuts
-    assert (voice["clip_start"], voice["clip_end"], voice["end"]) == (0.55, 2.3, 1.75)
-    assert [first_shot["end"], second_shot["end"]] == pytest.approx([5.25, 9], abs=0.035)
+    assert (voice["clip_start"], voice["clip_end"], voice["end"]) == (0.0, 2.3, 2.3)
+    assert [first_shot["end"], second_shot["end"]] == pytest.approx([5.25, 9.75], abs=0.035)
     assert " ".join(caption["text"] for caption in ad.captions) == spoken["line"]
     rendered = file_store.read(ad.file)
     assert loudness(rendered, "voice", between=(0.9, 1.23)) > -40
@@ -232,7 +232,7 @@ def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
     )
     samples = np.abs(np.fromfile(knocks_file, dtype="<f4"))
     heard = []
-    for expected in (5.25, 9):
+    for expected in (5.25, 9.75):
         start = round((expected - 0.2) * sample_rate)
         end = round((expected + 0.2) * sample_rate)
         peak = start + int(np.argmax(samples[start:end]))
