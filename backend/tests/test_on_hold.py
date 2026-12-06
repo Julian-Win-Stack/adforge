@@ -115,6 +115,9 @@ def test_a_making_tool_is_refused_on_hold_and_runs_once_resume_quotes_the_owner(
     # every-turn state said the work is on hold.
     assert last_given(turns + 1) == f"{SYSTEM_NOTE} {ON_HOLD_LINE}"
     assert ON_HOLD_STATE in snapshot_given(turns + 1)
+    assert ON_HOLD_STATE == "The work is on hold since the shop owner's Pause."
+    assert "picks one of the options you offered, resume." in ON_HOLD_LINE
+    assert "then call again what is still needed" not in ON_HOLD_LINE
     # After resume, no new line: the old one keeps its place, and the state no longer says it.
     given = [str(each.get("text")) for each in given_to_the_producer(turns + 3)]
     assert given.count(f"{SYSTEM_NOTE} {ON_HOLD_LINE}") == 1

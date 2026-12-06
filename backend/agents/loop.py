@@ -1567,9 +1567,9 @@ RESUMED = "The work carries on."
 # to make.
 ON_HOLD_LINE = (
     "The work is still on hold since the Pause. The message above decides. If it means carry "
-    "on, with or without changes, or picks one of the options you offered, call resume with "
-    "their words, then call again what is still needed. If they want to talk or decide "
-    "first, answer them and start nothing. If it only changes what to make and does not say "
+    "on, with or without changes, or picks one of the options you offered, resume. If they "
+    "want to talk or decide first, answer them and start nothing. If it only changes what to "
+    "make and does not say "
     "whether to carry on, apply the change and ask them in one short question whether to "
     "carry on with the rest."
 )

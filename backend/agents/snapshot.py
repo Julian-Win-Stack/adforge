@@ -8,13 +8,14 @@ it (gateway._answered_before), as work running meanwhile may have changed it."""
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 
 from django.db.models import Q
 from django.utils import timezone
 
 from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
-from jobs import ad_words, product_card, product_options, work
+from jobs import ad_words, notices, product_card, product_options, work
 from jobs import cast as ad_cast
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
@@ -32,10 +33,7 @@ AD_AS_IT_STANDS = (
 )
 
 # Said while the work is on hold since the shop owner's Pause (spec #1183).
-ON_HOLD_STATE = (
-    "The work is on hold since the shop owner's Pause: every tool that starts work is refused "
-    "until resume succeeds with the owner's words that mean carry on."
-)
+ON_HOLD_STATE = "The work is on hold since the shop owner's Pause."
 
 
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
@@ -63,6 +61,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             shared.append(screen)
     breakdowns = _reference_ad_breakdowns(session, read_up_to, plans)
     numbers = {picture.file: number for number, picture in chat_files.items()}
+    waiting = _ads_waiting_after_filter(session, jobs, read_up_to)
     notes = []
     for job, scenes in plans:
         pending = (
@@ -70,7 +69,14 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             and all(scene.status == Scene.Status.FINISHED for scene in scenes)
             and _edit_pending(session, job, [(scene, work.versions(scene)) for scene in scenes])
         )
-        note = one_agent_note.for_ad(job, scenes, date=date, chat_pictures=numbers, editing=pending)
+        note = one_agent_note.for_ad(
+            job,
+            scenes,
+            date=date,
+            chat_pictures=numbers,
+            editing=pending,
+            waits_after_filter=job.number in waiting,
+        )
         notes.append(f"Ad {job.number}\n{note}" if multi else note)
     sections = (
         AD_AS_IT_STANDS,
@@ -83,6 +89,21 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         pictures,
     )
     return "\n\n".join(section for section in sections if section)
+
+
+def _ads_waiting_after_filter(session: Session, jobs: list[Job], read_up_to: int) -> set[int]:
+    """Use the same owner-message cutoff as the ad tools, looking up that message once."""
+    stops = [
+        (job.number, datetime.fromisoformat(warning["at"]))
+        for job in jobs
+        for warning in job.ad_warnings
+        if warning.get("kind") == notices.AD_WAITING_AFTER_FILTER.name
+    ]
+    if not stops:
+        return set()
+    latest = session.messages.filter(role=Message.Role.USER, seq__lte=read_up_to).last()
+    since = latest.created_at if latest is not None else session.created_at
+    return {number for number, stopped in stops if stopped > since}
 
 
 def _reference_ad_breakdowns(
