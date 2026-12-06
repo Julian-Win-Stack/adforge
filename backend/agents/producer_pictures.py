@@ -1,5 +1,7 @@
 """Make pictures and manage pictures and clips from the shop owner's messages."""
 
+from collections import Counter
+
 from django.db import transaction
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field
@@ -257,16 +259,16 @@ class AddToLibrary(Tool):
         job = _with_product_page(call, "their files go into its library")
         photos = messages.owner_photos(call.session, through=call.read_up_to)
         videos = messages.owner_videos(call.session, through=call.read_up_to)
-        numbers = [each.photo for each in self.photos]
-        if not numbers and not self.videos:
-            raise Refused("name at least one of the shop owner's photos or videos.")
-        if len(set(numbers)) != len(numbers) or len(set(self.videos)) != len(self.videos):
-            raise Refused("name each photo and video once.")
-        wrong = [n for n in numbers if n not in photos]
-        wrong_videos = [n for n in self.videos if n not in videos]
+        supplied_photos = [each.photo for each in self.photos]
+        chosen = {each.photo: each for each in self.photos}
+        chosen_videos = list(dict.fromkeys(self.videos))
+        if not chosen and not chosen_videos:
+            return "No photo or video was named, so nothing was added."
+        wrong = [number for number in chosen if number not in photos]
+        wrong_videos = [number for number in chosen_videos if number not in videos]
         if wrong or wrong_videos:
             raise Refused(f"the chat has {_owner_photos(photos)} and {_owner_videos(videos)}.")
-        if any(not each.shows.strip() for each in self.photos):
+        if any(not each.shows.strip() for each in chosen.values()):
             raise Refused("say what each photo shows.")
         taken: list[tuple[str, owner_answers.Taken]] = [
             (
@@ -280,9 +282,9 @@ class AddToLibrary(Tool):
                     without_it="the scene goes on without it",
                 ),
             )
-            for each in self.photos
+            for each in chosen.values()
         ]
-        for number in self.videos:
+        for number in chosen_videos:
             taken.append(
                 (
                     f"Owner video {number}: ",
@@ -301,7 +303,7 @@ class AddToLibrary(Tool):
         with transaction.atomic():
             # A photo in is one whose clean picture was kept; a video's look frames join the
             # library too, but are the video's, not photos of their own.
-            photos_in = sum(1 for _, each in taken[: len(self.photos)] if each.added)
+            photos_in = sum(1 for _, each in taken[: len(chosen)] if each.added)
             if photos_in or watched:
                 post_notice(
                     job, notices.REPLY, _what_went_in(photos_in, len(watched)), Message.Level.INFO
@@ -309,23 +311,25 @@ class AddToLibrary(Tool):
         said = "\n".join(
             named + line[:1].lower() + line[1:] for named, each in taken for line in each.said
         )
+        changes = [
+            *_duplicate_files("owner photo", supplied_photos, "went in once"),
+            *_duplicate_files("owner video", self.videos, "went in once"),
+        ]
         if not added and not watched:
             raise Failed(f"nothing was added to the library.\n{said}")
         handoff = (
-            "For a change the owner asked for, use file_scene_change before drawing or filming. "
-            "Give scene-note pictures to draw_scene_picture by library number."
-        )
-        return (
-            f"{said}\n{handoff} "
+            "Give scene-note pictures to draw_scene_picture by library number. "
             "Call see on a library_item by its number "
             "when you need to know what it shows. For a file you can't use, call "
             "cant_use_owner_files with a plain reason."
         )
+        return "\n".join([said, handoff, *changes])
 
 
 class CantUseOwnerFiles(Tool):
     """Tell the shop owner plainly why named photos or videos can't be used, and settle
-    those files. This runs while paused and leaves the turn open for other work."""
+    those files. A photo the owner sends with a scene note goes in that scene's picks, or
+    this tool says why not. This runs while paused and leaves the turn open for other work."""
 
     name = "cant_use_owner_files"
     runs_while_paused = True
@@ -343,19 +347,20 @@ class CantUseOwnerFiles(Tool):
         if not reason:
             raise Refused("say plainly why these files can't be used.")
         if not self.photos and not self.videos:
-            raise Refused("name at least one of the shop owner's photos or videos.")
+            return "No photo or video was named, so nothing was settled."
         named: list[str] = []
         files: list[Attachment] = []
+        changes: list[str] = []
         for kind, numbers, owned in (
             ("photo", self.photos, messages.owner_photos(call.session, through=call.read_up_to)),
             ("video", self.videos, messages.owner_videos(call.session, through=call.read_up_to)),
         ):
-            if len(set(numbers)) != len(numbers):
-                raise Refused(f"name each {kind} once.")
-            if any(number not in owned for number in numbers):
+            changes.extend(_duplicate_files(kind, numbers, "was settled once"))
+            unique = list(dict.fromkeys(numbers))
+            if any(number not in owned for number in unique):
                 raise Refused(f"the chat has {owner_file_names(kind, owned)}: name one it has.")
-            files.extend(owned[number] for number in numbers)
-            named.extend(f"{kind} {number}" for number in numbers)
+            files.extend(owned[number] for number in unique)
+            named.extend(f"{kind} {number}" for number in unique)
         job = _product_job(call)
         if job is None:
             raise Refused("the ad hasn't started yet.")
@@ -369,10 +374,20 @@ class CantUseOwnerFiles(Tool):
             Attachment.objects.filter(pk__in=[file.pk for file in files]).update(
                 settled_at=timezone.now()
             )
-        return (
+        answer = (
             "Told the shop owner why those files can't be used and settled them. "
             "Carry on with the rest of the work."
         )
+        return "\n".join([answer, *changes])
+
+
+def _duplicate_files(kind: str, numbers: list[int], outcome: str) -> list[str]:
+    return [
+        f"Code changed: {kind} {number} was named {'twice' if count == 2 else 'more than once'} "
+        f"and {outcome}."
+        for number, count in Counter(numbers).items()
+        if count > 1
+    ]
 
 
 def _what_went_in(photos_in: int, videos_in: int) -> str:
@@ -390,11 +405,15 @@ class CorrectOwnerPart(AdTool):
     """Draw the picture of a part of the product a scene shows that no photo shows again,
     once the shop owner said what to change in it, or sent a photo of that part. The part
     is one thing for the whole ad: every scene showing it without a clip yet takes the
-    change. The new picture is shown as information and can be filmed immediately."""
+    change. The new picture is shown as information and can be filmed immediately. Wait until
+    the scene's clip finishes before correcting it."""
 
     name = "correct_owner_part"
 
-    scene: int = Field(description="The number of the scene.")
+    scene: int = Field(
+        description="The number of the scene. Only a scene that holds an owner part "
+        "(set_owner_part) has a part to correct."
+    )
     words: str | None = Field(
         description="How the part should look now, as one sentence in the shop owner's own "
         "words. When they only said what to change, the part's look as it was, with their "

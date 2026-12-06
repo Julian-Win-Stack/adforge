@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from django.utils import timezone
+from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 from werkzeug import Response
@@ -27,7 +28,7 @@ from chat.models import Message, Session
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.types import ToolRequest, ToolUse, Turn
 from jobs.models import Job
-from jobs.notices import warnings_for_ad
+from jobs.notices import TOOL_WITHOUT_A_WHY, warnings_for_ad
 
 from .conftest import (
     READABLE,
@@ -92,7 +93,10 @@ def without_a_why(tool: str, arguments: dict[str, Any]) -> Turn:
     )
 
 
-def test_a_call_without_a_why_is_refused_once_with_the_reason_and_runs_when_made_again(
+WHY_REMINDER = "This call had no `why`: give one sentence saying why you make each call next time."
+
+
+def test_a_call_without_a_why_reads_the_page_on_its_first_call(
     api: APIClient,
     fake_model: FakeModel,
     product_page_url: str,
@@ -101,34 +105,20 @@ def test_a_call_without_a_why_is_refused_once_with_the_reason_and_runs_when_made
 ) -> None:
     read = {"link": product_page_url, "target_seconds": None}
     fake_model.respond(
-        "produce",
-        without_a_why("read_page", read),
-        without_a_why("read_page", read),
-        # Told once per tool: a third call without one isn't refused again.
-        without_a_why("read_page", read),
-        turn(says="I read your mug's page."),
+        "produce", without_a_why("read_page", read), turn(says="I read your mug's page.")
     )
     fake_model.respond("check_page", READABLE)
 
     say(f"Make an ad for {product_page_url}")
 
-    refused, ran, again = ToolCall.objects.order_by("id")
-    assert again.answer == "made"
-    # Told why, and nothing was done: nothing paid, no job yet.
-    assert refused.answer == "cant"
-    assert refused.result.startswith("Refused: the call has no `why`.")
-    assert refused.job is None
-    # Made again without one, it runs: a missing reason never stops the work, and it is
-    # recorded in red for the developer, never shown in the chat (spec #272).
-    assert (ran.answer, ran.why) == ("made", "")
-    assert "Kept 2 product photos" in ran.result
-    said = "The producer made its read_page call again without saying why"
+    call = ToolCall.objects.get()
+    assert (call.answer, call.why) == ("made", "")
+    assert call.job is not None and "Kept 2 product photos" in call.result
+    assert call.result.endswith("\n" + WHY_REMINDER)
+    assert call.pictures
+    said = "The producer made its read_page call without saying why, so it ran with no reason kept for it."
+    assert recorded(api, session_id, kind=TOOL_WITHOUT_A_WHY.name) == [("problem", said)]
     assert not [text for _, text in chat(api, session_id) if said in text]
-    # Each call run without one is recorded: the one made again, and the third.
-    assert [level for level, text in recorded(api, session_id) if said in text] == [
-        "problem",
-        "problem",
-    ]
 
 
 class Pick(Tool):
@@ -384,8 +374,10 @@ def test_a_call_with_no_why_run_again_after_a_restart_is_said_in_red(
 
     loop.run(PRODUCER, session)
 
-    assert ToolCall.objects.get().answer == "made"
-    said = "The producer made its read_page call again without saying why"
+    call = ToolCall.objects.get()
+    assert call.answer == "made"
+    assert call.result.endswith("\n" + WHY_REMINDER)
+    said = "The producer made its read_page call without saying why"
     assert not [text for _, text in chat(api, session_id) if said in text]
     assert [level for level, text in recorded(api, session_id) if said in text] == ["problem"]
 
@@ -463,8 +455,28 @@ def test_a_why_that_says_nothing_is_no_why(
     loop.run(PICKER, session)
 
     call = ToolCall.objects.get(agent="picker")
-    assert (call.answer, call.why) == ("cant", "")
-    assert call.result.startswith("Refused: the call has no `why`.")
+    assert (call.answer, call.why) == ("made", "")
+    assert call.result == f"Picked green.\n{WHY_REMINDER}"
+
+
+def test_a_call_past_the_limit_is_not_reminded_about_why(
+    fake_model: FakeModel, session_id: str, settings: Settings
+) -> None:
+    settings.MAX_TOOL_CALLS_PER_MESSAGE = 1
+    session = Session.objects.get(pk=session_id)
+    messages.add(session, role=Message.Role.USER, text="Pick a colour.")
+    fake_model.respond(
+        "produce",
+        turn(calls=[("pick", {"colour": "green"}), ("pick", {"colour": "blue", "why": ""})]),
+        turn(says="Picked green."),
+    )
+
+    loop.run(PICKER, session)
+
+    first, limited = ToolCall.objects.order_by("id")
+    assert first.answer == "made"
+    assert limited.answer == "cant" and "the limit is 1" in limited.result
+    assert WHY_REMINDER not in limited.result
 
 
 class Paint(Tool):
@@ -485,7 +497,6 @@ def test_without_a_job_a_call_run_with_no_why_goes_to_sentry_with_a_warning_line
     session_id: str,
     sentry_events: list[dict[str, Any]],
 ) -> None:
-    # Told once per tool: paint is refused too, though pick was refused before it.
     session = Session.objects.get(pk=session_id)
     messages.add(session, role=Message.Role.USER, text="Pick a colour and paint the wall.")
     painter = replace(PICKER, tools=[Pick, Paint])
@@ -501,18 +512,20 @@ def test_without_a_job_a_call_run_with_no_why_goes_to_sentry_with_a_warning_line
         loop.run(painter, session)
 
     assert [(call.tool, call.answer) for call in ToolCall.objects.order_by("id")] == [
-        ("pick", "cant"),
-        ("paint", "cant"),
+        ("pick", "made"),
+        ("paint", "made"),
         ("pick", "made"),
     ]
-    said = "The picker made its pick call again without saying why"
+    said = "The picker made its pick call without saying why"
     # With no job to record it on, it goes to Sentry alone, never to the chat (spec #272).
     assert not session.messages.filter(role=Message.Role.NOTICE, text__contains=said).exists()
-    assert [event["fingerprint"] for event in sentry_events] == [["notice", "tool_without_a_why"]]
+    assert [event["fingerprint"] for event in sentry_events] == [
+        ["notice", "tool_without_a_why"]
+    ] * 3
     assert [r for r in caplog.records if r.levelno == logging.WARNING and said in r.getMessage()]
 
 
-def test_another_agent_that_asks_why_is_told_once_itself(
+def test_each_agent_that_asks_why_is_reminded_when_its_call_runs(
     fake_model: FakeModel, session_id: str
 ) -> None:
     session = Session.objects.get(pk=session_id)
@@ -530,9 +543,10 @@ def test_another_agent_that_asks_why_is_told_once_itself(
     loop.run(replace(PICKER, name="second_picker"), session)
 
     assert [(call.agent, call.answer) for call in ToolCall.objects.order_by("id")] == [
-        ("picker", "cant"),
-        ("second_picker", "cant"),
+        ("picker", "made"),
+        ("second_picker", "made"),
     ]
+    assert all(call.result.endswith(WHY_REMINDER) for call in ToolCall.objects.all())
 
 
 def test_an_agent_that_asks_no_why_runs_its_calls_without_one_and_says_nothing(

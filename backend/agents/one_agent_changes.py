@@ -46,19 +46,13 @@ class FileSceneChange(AdTool):
             ) from error
         with transaction.atomic():
             scene = locked_scene(call, self.scene, ad=self.ad)
-            try:
-                with transaction.atomic():
-                    filing = asked_changes.file_note(
-                        call,
-                        scene,
-                        asked_change=self.asked_change,
-                        new_asked_change=self.new_asked_change,
-                        instruction=self.instruction.strip(),
-                    )
-            except asked_changes.BriefBeforeRepeat as brief:
-                answer = str(brief).replace("Send the note again", "File the change again")
-                asked_changes.record_repeat_brief(brief, answer)
-                return _checkpoint(call, answer)
+            filing = asked_changes.file_note(
+                call,
+                scene,
+                asked_change=self.asked_change,
+                new_asked_change=self.new_asked_change,
+                instruction=self.instruction.strip(),
+            )
             if filing.refusal:
                 return _checkpoint(call, filing.refusal)
             remember_earlier_clip(filing)
@@ -79,6 +73,8 @@ class FileSceneChange(AdTool):
             )
             if linked := asked_changes.linked_record(filing.coverage.change):
                 answer += "\n" + linked
+            if self.asked_change is not None and (history := asked_changes.repeat_history(filing)):
+                answer += "\n" + history
             return _checkpoint(call, answer)
 
 

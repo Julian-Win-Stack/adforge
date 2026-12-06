@@ -839,36 +839,62 @@ def test_a_clean_picture_the_checks_filter_refuses_is_kept_and_said_in_red(
 
 
 @pytest.mark.parametrize(
-    ("asked", "refused"),
+    ("asked", "result", "kind"),
     [
-        ({"photos": [], "videos": []}, "name at least one of the shop owner's photos or videos."),
         (
-            {
-                "photos": [{"photo": 1, "shows": LID_ON}, {"photo": 1, "shows": LID_ON}],
-                "videos": [],
-            },
-            "name each photo and video once.",
+            {"photos": [], "videos": []},
+            "No photo or video was named, so nothing was added.",
+            "made",
         ),
-        ({"photos": [{"photo": 1, "shows": " "}], "videos": []}, "say what each photo shows."),
+        (
+            {"photos": [{"photo": 1, "shows": " "}], "videos": []},
+            "Refused: say what each photo shows. Nothing was done.",
+            "cant",
+        ),
     ],
 )
-def test_an_attachment_asked_for_wrongly_is_refused_and_nothing_is_added(
+def test_empty_or_incomplete_attachment_choices_do_not_change_the_library(
     fake_model: FakeModel,
-    producer: ScriptedProducer,
     watched: Watched,
     api: APIClient,
     session_id: str,
     asked: dict[str, Any],
-    refused: str,
+    result: str,
+    kind: str,
 ) -> None:
     before = len(library_of(Job.objects.get()))
-    fake_model.respond("produce", *scripted_turns(("add_to_library", asked), "Sorry."))
+    fake_model.respond("produce", *scripted_turns(("add_to_library", asked), "I see."))
 
     sending(api, session_id, "The lid on.", photos=[photo(7)])
 
-    assert answer_of("add_to_library") == f"Refused: {refused} Nothing was done."
+    call = calls_of("add_to_library")[-1]
+    assert (call.result, call.answer) == (result, kind)
     assert len(library_of(Job.objects.get())) == before
     assert watched.paid_for() == []
+
+
+def test_an_attachment_named_twice_is_added_once_with_the_last_description(
+    producer: ScriptedProducer, page_read: str
+) -> None:
+    producer.told(
+        "Use the mug with the lid on.",
+        (
+            "add_to_library",
+            {
+                "photos": [{"photo": 1, "shows": "The lid alone"}, {"photo": 1, "shows": LID_ON}],
+                "videos": [],
+            },
+        ),
+        "It's saved for the ad.",
+        photos=[("lid.png", photo(7))],
+    )
+
+    answer = answer_of("add_to_library")
+    assert "Code changed: owner photo 1 was named twice and went in once." in answer
+    assert "use file_scene_change before drawing or filming." not in answer
+    assert Job.objects.get().product.library.filter(source__came_from="owner_photo").count() == 1
+    (drawn,) = handoffs("make_reference_photo_picture")
+    assert drawn["prompt"] == clean_photo_of(LID_ON)
 
 
 def test_an_attachment_can_join_the_product_library_before_any_ad_is_planned(

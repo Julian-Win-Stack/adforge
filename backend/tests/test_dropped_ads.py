@@ -219,27 +219,42 @@ def test_words_from_a_plan_card_answer_do_not_drop_an_ad(
     assert Session.objects.get(pk=session_id).jobs.count() == 2
 
 
-@pytest.mark.parametrize(
-    ("ads", "refusal"),
-    [([7], "this chat has no ad 7"), ([2, 2], "dropped already")],
-)
-def test_drop_ad_refuses_an_unknown_or_dropped_ad(
-    ad_1_planned: None,
-    producer: ScriptedProducer,
-    session_id: str,
-    ads: list[int],
-    refusal: str,
+def test_drop_ad_refuses_an_unknown_ad(
+    ad_1_planned: None, producer: ScriptedProducer, session_id: str
 ) -> None:
     more_ads(session_id, 1)
-    if refusal == "dropped already":
-        producer.told(
-            "drop ad 2", ("drop_ad", {"ads": [2], "owner_words": "drop ad 2"}), "Dropped."
-        )
-    producer.told(
-        "drop ad 2 again", ("drop_ad", {"ads": ads, "owner_words": "drop ad 2 again"}), "Hm."
-    )
+    producer.told("Drop ad 7.", ("drop_ad", {"ads": [7], "owner_words": "Drop ad 7."}), "Hm.")
 
-    assert refusal in results_of("drop_ad")[-1]
+    assert results_of("drop_ad")[-1] == "Refused: this chat has no ad 7. Nothing was done."
+
+
+def test_an_already_dropped_ad_does_not_stop_dropping_another(
+    ad_1_planned: None, producer: ScriptedProducer, session_id: str
+) -> None:
+    more_ads(session_id, 2)
+    producer.told("Drop ad 2.", ("drop_ad", {"ads": [2], "owner_words": "Drop ad 2."}), "Done.")
+    first_drop = Job.with_dropped.get(session_id=session_id, number=2).dropped_at
+    notices = Message.objects.filter(session_id=session_id, role=Message.Role.NOTICE).count()
+    producer.told(
+        "Which ads are left?",
+        ("drop_ad", {"ads": [2, 2], "owner_words": "Words the owner never said."}),
+        "Ad 2 is already gone.",
+    )
+    noop = ToolCall.objects.filter(tool="drop_ad").latest("id")
+    assert (noop.answer, noop.result) == ("made", "Ad 2 was dropped already. Nothing changed.")
+    assert (
+        Message.objects.filter(session_id=session_id, role=Message.Role.NOTICE).count() == notices
+    )
+    assert Job.with_dropped.get(session_id=session_id, number=2).dropped_at == first_drop
+
+    producer.told(
+        "Drop ad 3.",
+        ("drop_ad", {"ads": [2, 3], "owner_words": "Drop ad 3."}),
+        "Done.",
+    )
+    assert results_of("drop_ad")[-1].startswith("Ad 2 was dropped already. Dropped ad 3.")
+    assert Job.with_dropped.get(session_id=session_id, number=2).dropped_at == first_drop
+    assert Job.with_dropped.get(session_id=session_id, number=3).dropped_at is not None
 
 
 def test_every_tool_refuses_a_dropped_ad_also_from_a_turn_begun_before_the_drop(
@@ -368,7 +383,9 @@ def test_a_dropped_ad_is_brought_back_on_words_said_after_the_drop(
 
     first, not_dropped, fragment, back = results_of("bring_back_ad")
     assert "before" in first
-    assert "isn't dropped" in not_dropped
+    assert not_dropped == "Ad 1 isn't dropped, so there was nothing to bring back."
+    assert ToolCall.objects.filter(tool="bring_back_ad", result=not_dropped, answer="made").exists()
+    assert Job.with_dropped.get(session_id=session_id, number=1).dropped_at is None
     assert "whole sentences" in fragment
     assert back.startswith("Ad 2 is back as it was.")
     assert "Ad 2 is back." in notices_shown(api, session_id)
