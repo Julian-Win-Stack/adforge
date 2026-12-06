@@ -233,6 +233,9 @@ class ToolUse(Handoff):
     arguments: dict[str, Any]
     result: str
     pictures: list[Shown] = Field(default_factory=list)
+    # The model's reasoning items from the turn that made this call, given back right before
+    # it: only on a turn's first call, and only since the owner last spoke.
+    reasoning: list[dict[str, Any]] = Field(default_factory=list)
 
     @model_serializer(mode="wrap")
     def _no_pictures_left_out(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -240,6 +243,8 @@ class ToolUse(Handoff):
         dumped: dict[str, Any] = dump(self)
         if not self.pictures:
             dumped.pop("pictures", None)
+        if not self.reasoning:
+            dumped.pop("reasoning", None)
         return dumped
 
 
@@ -329,6 +334,9 @@ class Turn:
 
     says: str
     calls: tuple[ToolRequest, ...]
+    # The turn's reasoning output items whole (type, id, summary, encrypted_content), to be
+    # given back with its calls on later turns.
+    reasoning_items: tuple[dict[str, Any], ...] = ()
 
 
 def step_line_text(value: object) -> str | None:
@@ -351,6 +359,7 @@ class TurnReply:
     input_tokens: int
     output_tokens: int
     reasoning: str = ""
+    reasoning_dropped: str = ""
 
 
 class AgentProvider(Protocol):

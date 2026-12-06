@@ -1,8 +1,9 @@
 import base64
 import io
 import json
+import logging
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any
+from typing import Any, cast
 
 import openai
 import PIL.Image
@@ -39,12 +40,15 @@ from .types import (
     StepFinished,
     ToolRequest,
     ToolSpec,
+    ToolUse,
     Turn,
     TurnReply,
     TurnRequest,
     UnusableReply,
     broke_its_rules,
 )
+
+logger = logging.getLogger(__name__)
 
 # Errors that may pass if we try again. Anything else (bad request, bad key) will not.
 _WORTH_RETRYING = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)
@@ -187,14 +191,38 @@ class OpenAIProvider:
         )
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
+        create = self._text_client(on_openai, request.model).responses.with_raw_response.create
+        items = _conversation(request)
+        options = _reasoning()
+        if request.purpose == "produce":
+            options.update(store=False, include=["reasoning.encrypted_content"])
+        dropped = ""
         try:
-            raw = self._text_client(on_openai, request.model).responses.with_raw_response.create(
-                model=request.model,
-                instructions=request.instructions,
-                input=_conversation(request),
-                tools=[_tool(spec) for spec in request.tools],
-                **_reasoning(),
-            )
+            try:
+                raw = create(
+                    model=request.model,
+                    instructions=request.instructions,
+                    input=items,
+                    tools=[_tool(spec) for spec in request.tools],
+                    **options,
+                )
+            except openai.BadRequestError as error:
+                saved = [item for item in items if item.get("type") == "reasoning"]
+                if not saved or error.code != "invalid_encrypted_content":
+                    raise
+                detail = error.message
+                for item in saved:
+                    if isinstance(secret := item.get("encrypted_content"), str) and secret:
+                        detail = detail.replace(secret, "[encrypted reasoning]")
+                dropped = f"REASONING_DROPPED for {request.purpose} on {request.model}: {detail}"
+                logger.warning(dropped)
+                raw = create(
+                    model=request.model,
+                    instructions=request.instructions,
+                    input=[item for item in items if item.get("type") != "reasoning"],
+                    tools=[_tool(spec) for spec in request.tools],
+                    **options,
+                )
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
         except openai.BadRequestError as error:
@@ -220,15 +248,23 @@ class OpenAIProvider:
         says = []
         calls = []
         reasoning = []
+        reasoning_items: list[dict[str, Any]] = []
         for item in response.output:
             if item.type == "reasoning":
                 reasoning += [part.text for part in item.summary]
+                if request.purpose == "produce":
+                    reasoning_items.append(
+                        item.model_dump(include={"type", "id", "summary", "encrypted_content"})
+                    )
             elif item.type == "message":
                 for part in item.content:
                     if part.type == "refusal":
                         raise unusable(f"it refused: {part.refusal}")
                     says.append(part.text)
             elif item.type == "function_call":
+                if path := settings.ADFORGE_RAW_ARGUMENTS_LOG:
+                    with open(path, "a", encoding="utf-8") as log:
+                        log.write(json.dumps({"tool": item.name, "raw": item.arguments}) + "\n")
                 try:
                     arguments = json.loads(item.arguments)
                 except ValueError as error:
@@ -237,10 +273,15 @@ class OpenAIProvider:
                     raise unusable(f"its arguments for {item.name} aren't a JSON object")
                 calls.append(ToolRequest(call_id=item.call_id, tool=item.name, arguments=arguments))
         return TurnReply(
-            turn=Turn(says="\n\n".join(says), calls=tuple(calls)),
+            turn=Turn(
+                says="\n\n".join(says),
+                calls=tuple(calls),
+                reasoning_items=tuple(reasoning_items) if calls else (),
+            ),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             reasoning="\n\n".join(reasoning),
+            reasoning_dropped=dropped,
         )
 
     def draw(
@@ -445,6 +486,9 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
                     }
                 )
             continue
+        # Keep the reasoning items together before the turn's first function call.
+        if isinstance(each, ToolUse) and each.reasoning:
+            items.extend(cast(ResponseInputParam, each.reasoning))
         items.append(
             {
                 "type": "function_call",
