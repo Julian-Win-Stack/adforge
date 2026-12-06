@@ -20,6 +20,7 @@ from .test_free_scene_plan import free_from_checked
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import BROLL_PLAN, calling, check_broll_plan
+from .test_write_plan import with_plan_detail
 
 PICTURE_PASSES = {
     "product_same": {"passes": True, "says": "The product matches."},
@@ -34,7 +35,9 @@ def checked_cards(fake_model: FakeModel, page_read: str, say: Callable[..., None
     plan["idea"] = "Show how a familiar product fits into the morning."
     plan["key_moment"] = 1
     plan["scenes"] = [free_from_checked({"start_photo": None, **scene}) for scene in plan["scenes"]]
-    fake_model.respond("produce", turn(calls=[("write_plan", plan)]), turn(says="Plan ready."))
+    fake_model.respond(
+        "produce", turn(calls=[("write_plan", with_plan_detail(plan))]), turn(says="Plan ready.")
+    )
     say("Plan the ad.")
     assert results_of("write_plan")[-1].startswith("Saved 3 scenes")
     check_broll_plan(fake_model, say)

@@ -62,6 +62,7 @@ from .test_one_agent_film import keep
 from .test_one_agent_scene_pictures import draw
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import with_plan_detail
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -287,7 +288,7 @@ def make_the_ad(
     fake_model.respond(
         "produce",
         turn(calls=[("show_plan_card", card)]),
-        turn(calls=[("write_plan", plan)]),
+        turn(calls=[("write_plan", with_plan_detail(plan))]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(calls=[("create_music", {"mood": "light upbeat"})]),

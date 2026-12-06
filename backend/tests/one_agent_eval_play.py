@@ -55,7 +55,7 @@ from .test_producer_auto_fix import failing
 from .test_reference_ads import LABEL, two_shots  # noqa: F401
 from .test_reference_ads import answer as reference_labels
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import plan
+from .test_write_plan import plan, with_plan_detail
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -279,14 +279,16 @@ class Chat:
             ("take_owners_idea", {"idea": None, "idea_number": 1, "option_named": ""}),
             (
                 "write_plan",
-                plan(
-                    idea=IDEA,
-                    key_moment=1,
-                    key_moment_face=CAST[0]["name"] if speaking else None,
-                    scenes=scenes,
-                    person=None,
-                    voice=None,
-                    cast=CAST if speaking else [],
+                with_plan_detail(
+                    plan(
+                        idea=IDEA,
+                        key_moment=1,
+                        key_moment_face=CAST[0]["name"] if speaking else None,
+                        scenes=scenes,
+                        person=None,
+                        voice=None,
+                        cast=CAST if speaking else [],
+                    )
                 ),
             ),
             "The scenes are planned.",
@@ -376,24 +378,26 @@ def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
         ("read_page", {"link": url, "target_seconds": None}),
         (
             "write_plan",
-            {
-                "idea": ad.idea,
-                "key_moment": 2,
-                "music_mood": "",
-                "product_photos": [1],
-                "scenes": [
-                    {
-                        "shows": shows,
-                        "purpose": purpose,
-                        "seconds": seconds,
-                        "text_only": False,
-                        "product_motion": "still",
-                        "product_setting": "On a table in soft lamp light, with a wall behind.",
-                        "distance": "close",
-                    }
-                    for shows, purpose, seconds in ad.scenes
-                ],
-            },
+            with_plan_detail(
+                {
+                    "idea": ad.idea,
+                    "key_moment": 2,
+                    "music_mood": "",
+                    "product_photos": [1],
+                    "scenes": [
+                        {
+                            "shows": shows,
+                            "purpose": purpose,
+                            "seconds": seconds,
+                            "text_only": False,
+                            "product_motion": "still",
+                            "product_setting": "On a table in soft lamp light, with a wall behind.",
+                            "distance": "close",
+                        }
+                        for shows, purpose, seconds in ad.scenes
+                    ],
+                }
+            ),
         ),
         "Here is the plan.",
     )
@@ -789,17 +793,17 @@ def prepare_several_ads(chat: Chat, state: str) -> None:
             f"Plan ad {ad}.",
             (
                 "write_plan",
-                {
-                    **plan(
+                with_plan_detail(
+                    plan(
                         idea=IDEAS[ad - 1].get("built_on") or IDEA,
                         key_moment=1,
                         scenes=SIMPLE_SCENES if ad == 1 else SIMPLE_SCENES[1:],
                         person=None,
                         voice=None,
                         cast=[],
-                    ),
-                    "ad": ad,
-                },
+                        ad=ad,
+                    )
+                ),
             ),
             f"Ad {ad} is planned.",
         )

@@ -26,7 +26,7 @@ from .test_plan_card import CARD, _the_card
 from .test_producer_assemble import ads_shown
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import plan
+from .test_write_plan import plan, with_plan_detail
 
 
 @pytest.fixture(autouse=True)
@@ -156,15 +156,17 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         ("take_owners_idea", {"idea": None, "idea_number": 1, "option_named": ""}),
         (
             "write_plan",
-            plan(
-                idea=idea,
-                key_moment=2,
-                key_moment_face="Guest",
-                scenes=scenes,
-                person=None,
-                voice=None,
-                cast=cast,
-                look=look,
+            with_plan_detail(
+                plan(
+                    idea=idea,
+                    key_moment=2,
+                    key_moment_face="Guest",
+                    scenes=scenes,
+                    person=None,
+                    voice=None,
+                    cast=cast,
+                    look=look,
+                )
             ),
         ),
         [("create_person", {"name": person["name"]}) for person in cast],
