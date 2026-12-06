@@ -8,6 +8,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.producer_words import WORDS_PAGE_RULES
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import ModelRequestFailed
@@ -292,12 +293,42 @@ def test_the_page_reports_every_failing_picture_without_a_quote(
     tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
     tool = tools["write_words_page"]
     assert "owner_picture_quote" not in tool.arguments.model_fields
-    description = " ".join(tool.description.split())
-    assert "looks poor on screen: show it only when nothing else fits" in description
-    assert "Put words in CSS content only as plain strings or attr()" in description
-    assert "When the owner named the ad's length" in description
-    assert "can't be shown on the page" not in description
-    assert "Keep the end card at its chosen length" not in description
+    assert " ".join(WORDS_PAGE_RULES.split()) in " ".join(tool.description.split())
+
+
+def test_discarded_picture_references_do_not_warn_that_the_picture_was_drawn(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    buyer = _buyer_photo(job)
+    _answered(job, buyer.number, "no", BUYER_REASON)
+    failing = _name(job, buyer.number)
+    _drawn(monkeypatch)
+    producer.told(
+        "Render only the words on the end card.",
+        (
+            "write_words_page",
+            {
+                "ad": 1,
+                "html": f"""
+            <!-- {failing} -->
+            <object><img src="{failing}"></object>
+            <p data-start="100"><img src="{failing}"></p>
+            <p>Shop now</p>
+        """,
+            },
+        ),
+        "The end card is drawn.",
+    )
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Stored the words page")
+    assert BUYER_REASON not in answer
+    assert not recorded(api, producer.session_id, kind=ON_SCREEN_FAILED_SHOWN.name)
 
 
 def test_neither_end_card_picks_a_failing_photo_and_the_producer_reads_why(

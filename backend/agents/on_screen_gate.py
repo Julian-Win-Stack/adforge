@@ -3,31 +3,18 @@ A failed picture can start a clip only when the shop owner specifically asks for
 (jobs.on_screen_check).
 """
 
-import re
+from collections.abc import Mapping
 
 from chat.models import Message
-from jobs import ad_words, library, notices, on_screen_check
+from jobs import library, notices, on_screen_check
 from jobs.models import Job, Scene
 
 from . import shop_photo_detail
 from .models import ToolCall
 
 
-def shown_on_the_page(html: str, assets: ad_words.Assets) -> dict[str, str]:
-    """The library pictures, by name, that `html` shows: every named picture it refers to,
-    in an <img> or in CSS. The shop logo is no library picture."""
-    return {
-        name: file
-        for name, file in assets.pictures.items()
-        if name.startswith("picture-")
-        and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", html)
-    }
-
-
-def words_page_failed_note(job: Job, html: str, assets: ad_words.Assets) -> str | None:
-    """The answer's line naming the library pictures the words page `html` shows though they
-    failed the on-screen check, or None. Pictures not checked yet are checked now."""
-    shown = shown_on_the_page(html, assets)
+def words_page_failed_note(job: Job, shown: Mapping[str, str]) -> str | None:
+    """Report failing library references, checking any that are still unchecked."""
     if not shown:
         return None
     verdicts = on_screen_check.verdicts_for_files(job, shown.values())

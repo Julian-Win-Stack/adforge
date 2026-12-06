@@ -82,9 +82,16 @@ class WriteWordsPage(AdTool):
             timeline = replace(timeline, end_card_seconds=seconds)
             timings = ad_words.timings_of(timeline)
             assets = ad_words.assets_for(job)
-            failed_note = words_page_failed_note(job, self.html, assets)
-            if failed_note:
-                code_changed.append(failed_note)
+            files = ad_words.loads(assets.pictures)
+            referenced = words_page.referenced_pictures(
+                self.html, seconds=timeline.seconds, cuts=timeline.cuts, files=files
+            )
+            shown = {
+                name: file
+                for name, file in assets.pictures.items()
+                if name.startswith("picture-") and name in referenced
+            }
+            failed_note = words_page_failed_note(job, shown)
             with TemporaryDirectory(prefix="ad-words-") as folder:
                 with ad_words.drawing(job):
                     drafted = words_page.draw_words_draft(
@@ -92,7 +99,7 @@ class WriteWordsPage(AdTool):
                         seconds=timeline.seconds,
                         output=Path(folder) / "words.mov",
                         cuts=timeline.cuts,
-                        files=ad_words.loads(assets.pictures),
+                        files=files,
                         brand_colours=assets.colours,
                     )
                 if drafted.value is None:
@@ -145,6 +152,8 @@ class WriteWordsPage(AdTool):
                         for label, frame in extra_pictures
                     )
                     reply = ["Stored the words page. The ad needs a new join.", *code_changed]
+                    if failed_note:
+                        reply.append(failed_note)
                     if job.words_page and job.words_page["timings"] != timings:
                         reply.append(ad_words.TIMELINE_MOVED)
                     reply.extend(timeline.describe())
@@ -153,6 +162,13 @@ class WriteWordsPage(AdTool):
                         reply.extend(["Findings to fix before joining:", *findings])
                     current.words_page = page
                     current.save(update_fields=["words_page"])
+                    if code_changed:
+                        notices.post_notice(
+                            current,
+                            notices.WORDS_PAGE_FIXED,
+                            "write_words_page: " + " ".join(dict.fromkeys(code_changed)),
+                            Message.Level.INFO,
+                        )
                     if failed_note:
                         notices.post_notice(
                             current,

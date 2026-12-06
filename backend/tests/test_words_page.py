@@ -427,6 +427,15 @@ def test_page_draws_with_fixed_markup_fonts_timing_and_animated_picture(tmp_path
     assert _frame(output, 0.7).getpixel((15, 15)) == (255, 0, 0, 255)
 
 
+@pytest.mark.parametrize("time", ["NaN", "inf", "-inf"])
+def test_nonfinite_timing_is_refused_before_drawing(time: str) -> None:
+    result = draw_words_frame(f'<p data-start="{time}">Words</p>', seconds=1, at=0)
+    assert result.value is None
+    assert result.problems == (
+        f'The time "{time}" must be seconds or refer to a cut or the end card.',
+    )
+
+
 @pytest.mark.real_words_page
 def test_an_unshipped_system_font_uses_the_specified_fallback() -> None:
     markup = '<p style="font-size:64px;font-family:{family}">Wide letters</p>'

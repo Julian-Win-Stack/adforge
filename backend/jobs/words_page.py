@@ -152,10 +152,10 @@ _USE_SHIPPED_FONTS = r"""
 (fonts) => {
     const allowed = new Set(fonts);
     function family(value) {
-        if (!value || /\bvar\s*\(/i.test(value)) return value;
+        if (!value) return value;
         const font = /\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,]+)\s*(?:,|$)/g;
         const parts = Array.from(value.matchAll(font), match => match[1].trim());
-        if (!parts.length) return value;
+        if (!parts.length || parts.some(part => /^var\s*\(/i.test(part))) return value;
         const kept = parts.filter(part =>
             allowed.has(part.trim().replace(/^[\x22\x27]|[\x22\x27]$/g, "").toLowerCase())
         );
@@ -894,6 +894,7 @@ class _WordsPage:
     assets: Mapping[str, tuple[Path | Picture, str]]
     font_css: str
     notes: list[str] = field(default_factory=list)
+    referenced_pictures: set[str] = field(default_factory=set)
 
 
 def frame_count(seconds: float, frame_rate: int) -> int:
@@ -919,11 +920,12 @@ def _second(value: str, cuts: Sequence[TimelineCut], seconds: float) -> float:
         base = cuts[-1].end if point == "start" else seconds
         return float(Decimal(str(base)) + Decimal(offset or "0"))
     try:
-        return float(value)
+        second = float(value)
     except ValueError:
-        raise ValueError(
-            f'The time "{value}" must be seconds or refer to a cut or the end card.'
-        ) from None
+        second = math.nan
+    if math.isfinite(second):
+        return second
+    raise ValueError(f'The time "{value}" must be seconds or refer to a cut or the end card.')
 
 
 def _css_addresses(tokens: Iterable[Any], *, use_strings: bool = False) -> Iterator[str]:
@@ -960,7 +962,9 @@ def _font_families(tokens: list[Any], *, shorthand: bool) -> Iterator[str]:
     if shorthand:
         for index, token in enumerate(tokens):
             if (
-                token.type in {"dimension", "percentage"}
+                token.type == "dimension"
+                and token.lower_unit not in {"deg", "rad", "grad", "turn"}
+                or token.type == "percentage"
                 or token.type == "number"
                 and token.value == 0
                 or token.type == "ident"
@@ -998,11 +1002,12 @@ def _font_families(tokens: list[Any], *, shorthand: bool) -> Iterator[str]:
 
 def _unlisted_fonts(tokens: list[Any], *, shorthand: bool = False) -> Iterator[str]:
     """Notes on fonts the page can't draw as named: they are drawn with the fallback font."""
+    if any(token.type == "function" and token.lower_name == "var" for token in tokens):
+        yield "A font set through var() could not be checked."
+        return
     named = _GENERIC_FONTS | {name.casefold() for name in FONT_NAMES}
     for font in _font_families(_significant(tokens), shorthand=shorthand):
-        if not font:
-            yield "A font set through var() could not be checked."
-        elif font.casefold() not in named:
+        if font and font.casefold() not in named:
             yield f'The font "{font}" was not given, so the fallback font is drawn.'
 
 
@@ -1099,6 +1104,8 @@ def _prepare(
     notes: list[str] = []
     assets, font_css = _files(files, problems)
     intervals: list[tuple[float, float]] = []
+    visible_times: dict[int, tuple[float, float]] = {}
+    referenced_pictures: set[str] = set()
     for tag in soup.find_all(True):
         if tag.decomposed:
             continue
@@ -1117,6 +1124,7 @@ def _prepare(
             notes.append(f"A <{tag.name}> element was removed: external files are not loaded.")
             tag.decompose()
             continue
+        urls: list[str] = []
         for name, value in list(tag.attrs.items()):
             address = re.sub(r"[\r\t\n]", "", str(value)).strip().lower()
             if name.startswith("on") or (name in _URL_ATTRS and address.startswith("javascript:")):
@@ -1135,20 +1143,27 @@ def _prepare(
                 tag[name] = serialize(tokens)
                 problems.extend(_css_writing_problems(tokens, notes))
                 addresses = _css_addresses(tokens)
-            for resource in addresses:
-                if issue := _unlisted(resource, assets):
-                    problems.append(issue)
+            urls.extend(addresses)
         if tag.name == "style":
             tokens = _without_own_rules(parse_component_value_list(tag.get_text()), notes)
             tag.string = serialize(tokens)
             problems.extend(_css_writing_problems(tokens, notes))
-            for resource in _css_addresses(tokens):
-                if issue := _unlisted(resource, assets):
-                    problems.append(issue)
+            urls.extend(_css_addresses(tokens))
+        images: set[str] = set()
+        for resource in urls:
+            if issue := _unlisted(resource, assets):
+                problems.append(issue)
+                continue
+            address = re.sub(r"[\r\n\t]", "", resource).strip()
+            url = _asset_url(urljoin(_PAGE_URL, address))
+            if (asset := assets.get(url)) and asset[1].startswith("image/"):
+                images.add(unquote(urlsplit(url).path[1:]))
         if tag.name == "img":
             tag["loading"] = "eager"
         tag.attrs.pop(_DOM_ID, None)
         tag.attrs.pop("data-active", None)
+        parent_start, parent_end = visible_times.get(id(tag.parent), (0.0, seconds))
+        start, end = 0.0, seconds
         if tag.has_attr("data-start") or tag.has_attr("data-end"):
             bounds: list[float] = []
             for attribute, fallback in (("data-start", 0.0), ("data-end", seconds)):
@@ -1176,6 +1191,10 @@ def _prepare(
                     )
             tag[_DOM_ID] = str(len(intervals))
             intervals.append((start, end))
+        inherited = max(start, parent_start), min(end, parent_end)
+        visible_times[id(tag)] = inherited
+        if inherited[0] < inherited[1] or tag.name == "style":
+            referenced_pictures.update(images)
 
     # Pause CSS animations before the first paint, including ones that would finish
     # before the browser reports that resources have finished loading.
@@ -1200,7 +1219,16 @@ def _prepare(
         assets,
         font_css,
         notes,
+        referenced_pictures,
     )
+
+
+def referenced_pictures(
+    html: str, *, seconds: float, cuts: Sequence[TimelineCut], files: Mapping[str, Picture]
+) -> set[str]:
+    """Find named pictures left in renderable markup before opening the browser."""
+    source = _prepare(html, seconds, cuts, files)
+    return set() if source.problems else source.referenced_pictures
 
 
 def _resource_problem(address: str) -> str:
