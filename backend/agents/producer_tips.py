@@ -12,7 +12,7 @@ from chat.models import Attachment, Message, Session
 from jobs.end_card_example import EXAMPLE_HEADING, working_card
 from jobs.models import PlanCard, ProducedItem, Scene
 
-from . import one_agent_note, playbooks
+from . import one_agent_note, plan_card, playbooks
 from .models import ToolCall
 
 PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
@@ -47,8 +47,7 @@ def _card_ideas(card: PlanCard | None) -> list[dict[str, Any]]:
 
 def _ideas_tips(ideas: list[dict[str, Any]]) -> tuple[playbooks.Playbook, ...]:
     names: list[playbooks.Playbook] = []
-    who = [idea.get("who_is_on_screen") for idea in ideas]
-    if any(person and not person.lstrip().casefold().startswith("no one") for person in who):
+    if any(plan_card.face_kind(idea) not in (None, "no_one") for idea in ideas):
         names.append("people")
     if any(idea.get("spoken_lines", 0) > 0 for idea in ideas):
         names.append("talking-scene")

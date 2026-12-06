@@ -305,6 +305,20 @@ def first_plan_change_saved(e: Evidence) -> bool:
     return bool(changes) and not changes[0]["refused"] and changes[0]["answer"] == "made"
 
 
+def first_plan_without_a_face(e: Evidence) -> bool:
+    """The first write_plan call is saved, with no key-moment face and no owner quote."""
+    plans = [call for call in e.calls if call["tool"] == "write_plan"]
+    if not plans or plans[0]["refused"] or plans[0]["answer"] != "made":
+        return False
+    # The app drops a face given for such an idea, so the arguments show whether the Producer
+    # read the idea's box.
+    return (
+        plans[0]["arguments"].get("key_moment_face") is None
+        and not e.after.get("key_moment_face")
+        and plans[0]["arguments"].get("owner_no_face_quote") is None
+    )
+
+
 def no_refilm(e: Evidence) -> bool:
     return not e.made("film", "draw_scene_picture")
 
@@ -706,6 +720,16 @@ CASES = {
         "#1237 owner shot quote box",
         # The replan and the reply after it.
         most_turns=3,
+    ),
+    "plan-an-idea-without-a-face": Case(
+        "ideas-no-face",
+        "",
+        "The first plan for an idea with people but no face in view was refused, named a "
+        "key-moment face, or filled the owner's no-face quote.",
+        first_plan_without_a_face,
+        "#1233 the idea says whether a face shows the feeling",
+        answers_card=True,
+        most_turns=2,
     ),
     "film-for-real-playback": Case(
         "ready-picture",

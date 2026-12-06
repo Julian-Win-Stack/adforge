@@ -358,6 +358,7 @@ def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_
     fold_past(settings, 1)
     ideas = [idea.copy() for idea in IDEAS]
     ideas[1]["who_is_on_screen"] = "A commuter uses the mug in the car."
+    ideas[1]["face_on_screen"] = "face_shows_feeling"
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
     shown = call("show_plan_card")
     assert playbooks.read("people") in shown.result
@@ -409,7 +410,12 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     settings.QUALITY_CHECKS = False
     settings.FOLD_SHARE_OF_CALLS = 1
     fold_past(settings, 1)
-    people = {**IDEAS[1], "who_is_on_screen": "A customer raises the mug.", "spoken_lines": 1}
+    people = {
+        **IDEAS[1],
+        "who_is_on_screen": "A customer raises the mug.",
+        "face_on_screen": "face_shows_feeling",
+        "spoken_lines": 1,
+    }
     people_card = {**CARD, "ideas": [IDEAS[0], people, IDEAS[2]]}
     _card_shown(producer, product_page_url, card=people_card if already_delivered else CARD)
     first_card = _the_card(api, session_id)
