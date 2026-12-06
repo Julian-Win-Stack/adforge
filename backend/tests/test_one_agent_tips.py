@@ -11,7 +11,6 @@ from agents.loop import settle
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.plan_card import face_kind
-from agents.plan_tools import PLAN_QUESTIONS
 from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -153,7 +152,7 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     assert_ends_with_books(page.result, *PAGE)
     [plan] = results_of("write_plan")
     assert_ends_with_books(plan, *PRODUCT)
-    assert plan.index(PLAN_QUESTIONS) < plan.index(playbooks.read("checking"))
+    assert plan.index("Key moment:") < plan.index(playbooks.read("checking"))
 
     job = Job.objects.get()
     assert job.session is not None

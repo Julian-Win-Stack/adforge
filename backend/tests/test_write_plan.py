@@ -147,6 +147,20 @@ def free_plan_from(arguments: Mapping[str, Any]) -> dict[str, Any]:
     supplied["scenes"] = [free_scene_from(scene) for scene in supplied["scenes"]]
     supplied.setdefault("idea", "Show how the product fits into the shop owner's customer's day.")
     supplied.setdefault("key_moment", 1)
+    return with_plan_detail(supplied)
+
+
+def with_plan_detail(arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """Fill write-plan boxes while leaving shared edit and add scene fixtures alone."""
+    scene_detail = {"hands": "no people", "words_on_screen": "none", "carries": "nothing"}
+    supplied = {
+        "message": "The product makes the morning feel familiar.",
+        "place": "per shot:",
+        "riskiest_shot": "none",
+        "added": "nothing",
+        "cut": "nothing",
+    } | dict(arguments)
+    supplied["scenes"] = [scene_detail | scene for scene in supplied["scenes"]]
     return supplied
 
 
@@ -533,14 +547,20 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
     # The worker stopped after the plan committed, before the loop finished the checkpoint.
     saved = OneAgentWritePlan.model_validate(checkpoint.arguments).run(checkpoint)
     assert not checkpoint.finished
-    scenes_before = list(Job.objects.get().scenes.values_list("pk", flat=True))
+    job = Job.objects.get()
+    scenes_before = list(job.scenes.values_list("pk", flat=True))
+    assert job.chosen_plan is not None
+    detail_before = job.chosen_plan["plan_detail"]
+    assert detail_before["message"] == checkpoint.arguments["message"]
 
     fake_model.respond("produce", turn(says="The plan is ready."))
     loop.run(PRODUCER, session)
 
     checkpoint.refresh_from_db()
+    job.refresh_from_db()
     assert checkpoint.finished and checkpoint.answer == "made"
     assert checkpoint.result.startswith(saved)
+    assert job.chosen_plan == {"plan_detail": detail_before}
     producer.told(
         "Save another plan with the same scenes.",
         (

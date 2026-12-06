@@ -62,7 +62,7 @@ from .test_producer_restarts import (
 from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F401
 from .test_scene_step_lines import _line, _step
-from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan
+from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan, with_plan_detail
 
 
 def video_warnings(api: APIClient, session_id: str) -> list[tuple[str, str]]:
@@ -499,7 +499,7 @@ def test_a_first_plan_waits_for_the_page_video(
     def from_the_video() -> Turn:
         _assert_video_evidence(fake_model.turns_taken[-1].handoff.model_dump()["conversation"])
         revised = {**first_scene, "shows": "The presenter takes the lid off and shows the pump."}
-        return turn(calls=[("write_plan", {**arguments, "scenes": [revised]})])
+        return turn(calls=[("write_plan", with_plan_detail({**arguments, "scenes": [revised]}))])
 
     with ThreadPoolExecutor() as pool:
 

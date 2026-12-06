@@ -51,7 +51,7 @@ from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import BROLL_PLAN, assemble_through_the_chat
 from .test_producer_fold import fold_past, last_turn_tokens
 from .test_producer_fold import sized as sized  # a fixture
-from .test_write_plan import free_plan_from
+from .test_write_plan import free_plan_from, free_scene_from
 
 # The lines of the mug's plan with scene 2 showing the mug.
 BROLL_LINES = [scene["line"] for scene in BROLL_PLAN["plan"]["scenes"]]
@@ -106,13 +106,13 @@ def ad_made_through_the_chat(
     producer: ScriptedProducer,
 ) -> None:
     """The Producer addresses fact and length findings before filming."""
-    plan = free_plan_from(plan_for_scenes(PLANNED))
+    plan = plan_for_scenes(PLANNED)
     fake_model.respond("check_page", READABLE)
     fake_model.respond("fact_check", POUR_UNSUPPORTED, facts_ok(1, 2, 3))
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": 15}),
-        ("write_plan", plan),
+        ("write_plan", free_plan_from(plan)),
         ("run_planning_checks", NO_CHOICES),
         "The pour claim and the length need an edit.",
     )
@@ -126,7 +126,7 @@ def ad_made_through_the_chat(
                 {
                     "scene": number,
                     "scene_plan": {
-                        **scene,
+                        **free_scene_from(scene),
                         "line": line,
                         "shows": TURNED if number == 2 else scene["shows"],
                         "seconds": 5,

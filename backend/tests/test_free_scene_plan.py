@@ -17,7 +17,7 @@ from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, res
 from .test_picker_labels import labelled_page  # noqa: F401
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 from .test_planner_reads_video import video
-from .test_write_plan import PRODUCT_SHOT, plan, write_through_chat
+from .test_write_plan import PRODUCT_SHOT, plan, with_plan_detail, write_through_chat
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -46,7 +46,7 @@ def free_scene(**changes: Any) -> dict[str, Any]:
 
 
 def free_plan(*scenes: dict[str, Any], **changes: Any) -> dict[str, Any]:
-    return plan(
+    arguments = plan(
         **{
             "idea": "Make a familiar moment easier.",
             "key_moment": 1,
@@ -56,6 +56,7 @@ def free_plan(*scenes: dict[str, Any], **changes: Any) -> dict[str, Any]:
             **changes,
         }
     )
+    return with_plan_detail(arguments)
 
 
 def free_from_checked(scene: Mapping[str, Any]) -> dict[str, Any]:
@@ -157,7 +158,8 @@ def test_scene_choices_are_derived_from_the_free_plan(
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved 4 scenes")
     assert "advice" in saved.casefold() and "Choose a voice" in saved
-    assert saved.count("?") == 4
+    assert "Key moment: scene" in saved
+    assert "Does the first second stop the scroll?" not in saved
     tool = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "write_plan")
     shape = tool.arguments.model_json_schema()["$defs"]["OneAgentReplannedScene"]["properties"]
     assert not {"on_screen", "starts_from", "sound"} & set(shape)
@@ -303,7 +305,8 @@ def test_a_free_plan_saves_an_option_without_a_tagged_shop_photo(
     saved = results_of("write_plan")[-1]
     assert saved.startswith("Saved 1 scene")
     assert 'does not show the chosen option, "Jade"' in saved and "findings are advice" in saved
-    assert saved.count("?") == 4
+    assert "Key moment: scene" in saved
+    assert "Does the first second stop the scroll?" not in saved
     saved_job = Job.objects.get(pk=job.pk)
     assert saved_job.product_option == "Jade" and saved_job.product_photos == [2, 3]
     assert saved_job.scenes.count() == 1

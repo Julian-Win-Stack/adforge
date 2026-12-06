@@ -19,6 +19,7 @@ from .test_mixed_assembly import _finished_clip
 from .test_one_agent_asked_changes import file_change
 from .test_one_agent_film import film, keep, product_plan
 from .test_one_agent_scene_pictures import draw
+from .test_write_plan import with_plan_detail
 
 PURPOSE = "Show where the clasp catches and how the movement settles."
 
@@ -31,15 +32,17 @@ def one_agent(settings: Settings) -> None:
 @pytest.fixture
 def the_plan() -> dict[str, Any]:
     initial = product_plan()
-    return {
-        **initial,
-        "idea": "An everyday task gets easier when the clasp clicks into place.",
-        "key_moment": 2,
-        "scenes": [
-            free_from_checked(initial["scenes"][0]) | {"purpose": "Set up the movement."},
-            free_from_checked(initial["scenes"][1]) | {"purpose": PURPOSE},
-        ],
-    }
+    return with_plan_detail(
+        {
+            **initial,
+            "idea": "An everyday task gets easier when the clasp clicks into place.",
+            "key_moment": 2,
+            "scenes": [
+                free_from_checked(initial["scenes"][0]) | {"purpose": "Set up the movement."},
+                free_from_checked(initial["scenes"][1]) | {"purpose": PURPOSE},
+            ],
+        }
+    )
 
 
 def _footage(job: Job, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

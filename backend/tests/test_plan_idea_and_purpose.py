@@ -9,7 +9,14 @@ from gateway.fake import FakeModel
 from jobs.models import Job, SceneStep
 
 from .conftest import READABLE, ScriptedProducer, handoffs, results_of
-from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan, write_through_chat
+from .test_write_plan import (
+    MIXED_SCENES,
+    free_plan_from,
+    free_scene_from,
+    plan,
+    with_plan_detail,
+    write_through_chat,
+)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -160,7 +167,7 @@ def test_replanning_replaces_the_idea_and_keeps_the_purposes_of_kept_scenes(
     ]
     producer.told(
         "Keep the same shots and change how they fit together.",
-        ("write_plan", a_plan() | {"idea": new_idea, "scenes": kept}),
+        ("write_plan", with_plan_detail(a_plan() | {"idea": new_idea, "scenes": kept})),
         ("read_ad", {"scene": None}),
         "The plan now follows the new idea.",
     )

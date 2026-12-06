@@ -36,6 +36,7 @@ from .test_regression_runner import (
     read_and_offer_ideas,
     saved_scenario,  # noqa: F401
 )
+from .test_write_plan import with_plan_detail
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -148,7 +149,7 @@ def script_render(
     fake_model.respond(
         "produce",
         *read_and_offer_ideas(scenario),
-        turn(calls=[("write_plan", plan if plan is not None else eval_plan())]),
+        turn(calls=[("write_plan", with_plan_detail(plan) if plan is not None else eval_plan())]),
         turn(calls=[("create_person", {"name": name}) for name in ("Presenter", "Guest")]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         *(

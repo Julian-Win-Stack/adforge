@@ -20,6 +20,7 @@ from .test_one_agent_scene_pictures import draw, recent_results
 from .test_plan_card import CARD
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import with_plan_detail
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -30,14 +31,11 @@ FINDING = "The hand briefly moves away from the handle."
 
 def _approved_plan() -> dict[str, object]:
     plan = product_plan()
-    return {
-        **plan,
-        "idea": IDEA,
-        "scenes": [
-            free_from_checked(scene) | {"purpose": PURPOSE, "seconds": 7}
-            for scene in plan["scenes"]
-        ],
-    }
+    plan["idea"] = IDEA
+    plan["scenes"] = [
+        free_from_checked(scene) | {"purpose": PURPOSE, "seconds": 7} for scene in plan["scenes"]
+    ]
+    return with_plan_detail(plan)
 
 
 @pytest.mark.parametrize("change_scene", [False, True], ids=["same-scene", "changed-scene"])
