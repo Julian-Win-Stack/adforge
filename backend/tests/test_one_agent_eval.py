@@ -152,3 +152,18 @@ def test_the_ideas_card_lines_are_short_enough_to_scan() -> None:
     assert score(case, Evidence({}, {}, [], []))
     # Only the first card is measured, even if it was refused.
     assert score(case, Evidence({}, {}, [dict(long_shot, refused=True), short], []))
+def test_a_short_clean_stretch_passes_when_the_first_keep_is_accepted_and_the_ad_joins() -> None:
+    case = CASES["keep-a-short-clean-stretch"]
+    planned = {"scenes": [{"number": 2, "seconds": 7}]}
+    joined = {"joined_scenes": [1, 2]}
+    keep = _call("keep_clip", 2) | {"arguments": {"scene": 2, "clean_seconds": [0, 6]}}
+    refused = keep | {"answer": "refused", "refused": True}
+    assemble = _call("assemble_ad")
+    assert score(case, Evidence(planned, joined, [keep, assemble], [])) is None
+    assert score(case, Evidence(planned, joined, [refused, keep, assemble], [])) == case.failure
+    assert score(case, Evidence(planned, {}, [keep], [])) == case.failure
+    assert score(case, Evidence(planned, {"joined_scenes": [1]}, [keep, assemble], []))
+    nearly_full = keep | {"arguments": {"scene": 2, "clean_seconds": [0, 6.6]}}
+    assert score(case, Evidence(planned, joined, [nearly_full, assemble], [])) == case.failure
+    whole = keep | {"arguments": {"scene": 2, "clean_seconds": None}}
+    assert score(case, Evidence(planned, joined, [whole, assemble], [])) == case.failure

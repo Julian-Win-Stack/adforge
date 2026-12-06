@@ -63,10 +63,15 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    for a different scene that serves the same purpose. It can `keep_clip` with a finding and
    the clean seconds or `give_up` with a reason and an alternative. While tries remain and
    the latest try produced a clip, giving up without an earlier clip requires a different
-   starting picture or scene description on try three or four. A failed scene can prompt
+   starting picture or scene description on try three or four; the `give_up` description
+   says so before the call. A failed scene can prompt
    a change to the whole ad. [Filming](../backend/agents/one_agent_filming.py) · [Clip judge](../backend/jobs/clip_judge.py)
-   A flawed clip's clean stretch must be within half a second of the planned length while
-   tries remain, except when the owner asked for a remake and the Producer keeps the earlier take.
+   A flawed clip needs at least two clean seconds. A clean stretch more than half a second
+   shorter than planned is kept, and the answer says how long the scene will play and how to
+   make up the time: a neighbouring shot with spare clean footage plays longer, or a new
+   try while tries remain. For a scene whose line is in the clip's sound it says the words
+   after the stretch are cut and only a new try keeps them. Keeping the earlier take of an
+   owner-asked remake offers no new try (`one_agent_filming.py:shortfall_note`).
 5. **Edit and join.** The last settled scene triggers editing and sound tips when they are
    still due. A plan made entirely of text or already-kept footage can enter editing on save.
    The Producer sets cut windows, makes or reuses the music, saves a words page and joins.

@@ -282,6 +282,42 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     assert version["in_ad"] and version["verdict"] == "fail"
 
 
+def test_a_spoken_scene_kept_short_says_its_line_will_be_cut(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+) -> None:
+    line = "I reach for the same cup before I open the curtains in the morning."
+    planned = h3_clip_seconds(len(line.split()))
+    spoken = {**MIXED_SCENES[0], "line": line, "seconds": planned}
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told(
+        "Make the presenter.", ("create_person", {"name": "presenter"}), "Portrait ready."
+    )
+    producer.told("Draw the opening.", draw(), "I started the drawing.")
+    producer.steps.run_next()
+    fake_model.respond("transcribe_line", {"text": line})
+    fault = "The hand drifts away from the handle at the end."
+    fake_model.respond("check_clip_product", failing(fault))
+    producer.told("Film the opening.", film(), "I started the clip.")
+    producer.steps.run_held()
+
+    clean_end = planned - 1.5
+    producer.told(
+        "Use the clean part of that clip.",
+        keep(1, still_wrong=fault, clean_seconds=[0, clean_end]),
+        "I kept the usable part.",
+    )
+    [kept] = results_of("keep_clip")
+    assert kept.startswith("Kept try 1 for scene 1")
+    [shortfall] = [said for said in kept.splitlines() if said.startswith("Scene 1 will play")]
+    # No other shot can bring back cut words, so only a new try is offered.
+    assert f"{clean_end:g}" in shortfall and "3 tries left" in shortfall
+    assert "set_cut_windows" not in shortfall
+
+
 @pytest.mark.parametrize("stopped_after", ["receipt", "clip", "receipt with missing file"])
 def test_a_later_film_recovers_its_collected_copy_of_an_earlier_paid_video(
     producer: ScriptedProducer,

@@ -103,38 +103,50 @@ def test_the_producer_validates_clean_seconds_before_keeping_a_clip(
 
 
 @pytest.mark.parametrize("budget_used", [False, True], ids=["tries-left", "no-tries-left"])
-def test_a_short_clean_stretch_needs_another_try_while_there_are_tries_left(
+def test_a_short_clean_stretch_is_kept_and_the_answer_says_how_to_make_up_the_time(
     direct_plan: None,  # noqa: F811
     producer: ScriptedProducer,
     fake_model: FakeModel,
     budget_used: bool,
 ) -> None:
-    Scene.objects.filter(number=2).update(seconds=4)
+    # A scene with no spoken line, so a neighbour can make up its time.
+    Scene.objects.filter(number=2).update(seconds=4, line="", speaker="")
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    if budget_used:
+        SceneAgentRun.objects.filter(agent_fix__step__scene__number=2).update(clips=4)
+
+    outside = "The edge changes shape in the last second."
+    producer.told("Keep the clean part.", keep(2, still_wrong=outside, clean_seconds=[0, 3]))
+
+    [kept] = results_of("keep_clip")
+    assert kept.startswith("Kept try 1 for scene 2")
+    assert all(number in kept for number in (" 3 ", " 4.", " 1 "))
+    assert "set_cut_windows" in kept
+    assert ("3 tries left" in kept) is not budget_used
+    assert Scene.objects.get(number=2).status == Scene.Status.FINISHED
+    assert paid_for().count("make_broll_clip") == 1
+
+
+def test_a_clean_stretch_within_half_a_second_of_the_plan_gets_no_extra_line(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+) -> None:
+    # A scene with no spoken line, so a neighbour can make up its time.
+    Scene.objects.filter(number=2).update(seconds=4, line="", speaker="")
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
 
-    outside = "The edge changes shape in the last moments."
-    short = keep(2, still_wrong=outside, clean_seconds=[0, 2.2])
-    if budget_used:
-        SceneAgentRun.objects.filter(agent_fix__step__scene__number=2).update(clips=4)
-        producer.told("Keep the best stretch.", short)
-        assert results_of("keep_clip")[-1].startswith("Kept try 1 for scene 2")
-        return
-    producer.told(
-        "Find a usable stretch.",
-        short,
-        keep(2, still_wrong=outside, clean_seconds=[0, 3.6]),
-        "I chose the usable footage.",
-    )
+    outside = "The edge changes shape at the very end."
+    producer.told("Keep the clean part.", keep(2, still_wrong=outside, clean_seconds=[0, 3.5]))
 
-    refused, kept = results_of("keep_clip")
-    assert refused.startswith("Refused: Scene 2")
-    assert all(detail in refused for detail in ("2.2", "4 seconds", "3 tries left"))
-    assert "Fix what went wrong" in refused
+    kept = results_of("keep_clip")[-1]
     assert kept.startswith("Kept try 1 for scene 2")
+    assert "set_cut_windows" not in kept and "planned" not in kept
 
 
-def test_an_earlier_try_is_kept_against_its_restored_planned_seconds(
+def test_an_earlier_try_is_measured_against_its_restored_planned_seconds(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -161,18 +173,36 @@ def test_an_earlier_try_is_kept_against_its_restored_planned_seconds(
 
     finding = "The reflection covers the edge later."
     producer.told("Try the first take.", keep(2, still_wrong=finding, clean_seconds=[0, 2.2]))
-    refusal = results_of("keep_clip")[-1]
-    assert refusal.startswith("Refused: Scene 2")
-    assert all(detail in refusal for detail in ("2.2 clean seconds", "4 seconds", "2 tries left"))
-    scene.refresh_from_db()
-    assert (scene.seconds, scene.status, scene.clean_seconds) == (2.5, Scene.Status.PLANNED, None)
-
-    producer.told(
-        "Use more of the first take.", keep(2, still_wrong=finding, clean_seconds=[0, 3.6])
-    )
-    assert results_of("keep_clip")[-1].startswith("Kept try 1 for scene 2")
+    kept = results_of("keep_clip")[-1]
+    assert kept.startswith("Kept try 1 for scene 2")
+    assert all(detail in kept for detail in ("2.2", " 4.", "set_cut_windows", "2 tries left"))
     scene.refresh_from_db()
     assert (scene.seconds, scene.status) == (4, Scene.Status.FINISHED)
+
+
+def test_the_give_up_tool_says_when_giving_up_is_accepted(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+) -> None:
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    offered = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    give_up = " ".join(offered["give_up"].description.lower().split())
+    assert all(
+        words in give_up
+        for words in ("tries are left", "different shot", "starting picture", "keep_clip")
+    )
+    keeping = offered["keep_clip"]
+    described = " ".join(
+        (
+            keeping.description
+            + keeping.arguments.model_json_schema()["properties"]["clean_seconds"]["description"]
+        )
+        .lower()
+        .split()
+    )
+    assert all(words in described for words in ("shorter than", "film again"))
 
 
 def test_giving_up_requires_an_alternative_and_leaves_the_take_on_its_card(
@@ -330,6 +360,7 @@ def test_the_producer_can_look_at_and_keep_the_earlier_clip_after_a_remake(
     fake_model: FakeModel,
     api: APIClient,
 ) -> None:
+    Scene.objects.filter(number=2).update(seconds=5, line="", speaker="")
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
     keep_direct_clip(producer, 2, 1)
@@ -347,7 +378,10 @@ def test_the_producer_can_look_at_and_keep_the_earlier_clip_after_a_remake(
         turn(),
     )
     assert results_of("see")[-1].startswith("Showing scene 2")
-    assert "Kept the earlier clip" in results_of("keep_clip")[-1]
+    kept = results_of("keep_clip")[-1]
+    assert "Kept the earlier clip" in kept
+    # The owner asked for this take back, so the answer offers no new try.
+    assert "set_cut_windows" in kept and "tries left" not in kept
     [selected] = [clip for clip in versions(api, producer) if clip["in_ad"]]
     assert selected["number"] == original["number"]
 
