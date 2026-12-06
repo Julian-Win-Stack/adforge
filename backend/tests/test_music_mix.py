@@ -50,7 +50,9 @@ def test_fitting_music_reports_level_and_timing_changes_and_keeps_override_order
         "Music moment 2 plays from second 5 to 10, fitted by code into the 10-second ad.",
         "Music moment 3 was dropped because it has no duration within the 10-second ad.",
     ]
-    assert music_level([], fitted) == "if(gte(t,5.0)*lt(t,10.0),1,if(gte(t,0.0)*lt(t,8.0),0.3,1))"
+    assert (
+        music_level([], fitted) == "if(gte(t,5.0)*lt(t,10.0),1.0,if(gte(t,0.0)*lt(t,8.0),0.3,1.0))"
+    )
 
 
 def test_the_default_music_mix_needs_no_fitting() -> None:

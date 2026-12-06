@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import logging
+import math
 from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from typing import Any, cast
@@ -63,6 +64,12 @@ _BLOCKED_CODES = {"content_policy_violation", "content_filter", "moderation_bloc
 _FILTERED = "content_filter"
 # Upright, the shape of the clips the portrait becomes.
 _PORTRAIT_SIZE: Any = catalog.DRAW_SIZE
+
+
+def _decode_tool_float(number: str) -> float | str:
+    """Keep overflowing numeric arguments as JSON-safe text for tool validation."""
+    value = float(number)
+    return value if math.isfinite(value) else number
 
 
 class OpenAIProvider:
@@ -266,7 +273,9 @@ class OpenAIProvider:
                     except OSError as error:
                         logger.warning("Could not append raw tool arguments: %s", error)
                 try:
-                    arguments = json.loads(item.arguments)
+                    arguments = json.loads(
+                        item.arguments, parse_float=_decode_tool_float, parse_constant=str
+                    )
                 except ValueError as error:
                     raise unusable(f"its arguments for {item.name} aren't JSON") from error
                 if not isinstance(arguments, dict):

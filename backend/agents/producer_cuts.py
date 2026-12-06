@@ -83,6 +83,9 @@ class SetCutWindows(AdTool):
                         "Its text cut uses the planned length."
                     )
                     continue
+                seconds = clip.seconds
+                if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+                    raise Refused(f"scene {choice.scene}'s clip has no measured length.")
                 clean = work.clip_time_range(scene.clean_seconds, clip.pk)
                 if choice.key_moment_seconds is not None:
                     if scene.pk != job.key_moment_id:
@@ -93,7 +96,7 @@ class SetCutWindows(AdTool):
                     else:
                         try:
                             (start, end), note = key_moment.fixed_mark(
-                                choice.key_moment_seconds, clip.seconds, clean_seconds=clean
+                                choice.key_moment_seconds, seconds, clean_seconds=clean
                             )
                         except key_moment.InvalidMark as invalid:
                             raise Refused(str(invalid)) from invalid
@@ -104,7 +107,7 @@ class SetCutWindows(AdTool):
                     if choice.start is None and choice.length is None:
                         continue
                 window, lines = _fitted_window(
-                    choice, clip, clean, opening=scene.pk == parts[0].scene.pk
+                    choice, clip.pk, seconds, clean, opening=scene.pk == parts[0].scene.pk
                 )
                 fits.extend(lines)
                 if scene.pk == job.key_moment_id:
@@ -182,14 +185,12 @@ def _clearing_notes(numbers: set[int]) -> list[str]:
 
 def _fitted_window(
     choice: WindowChoice,
-    clip: ProducedItem,
+    clip_id: int,
+    seconds: float,
     clean: tuple[float, float] | None,
     *,
     opening: bool,
 ) -> tuple[dict[str, float | int], list[str]]:
-    seconds = clip.seconds
-    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
-        raise Refused(f"scene {choice.scene}'s clip has no measured length.")
     total = Decimal(str(seconds))
     first, last = Decimal(0), total
     if clean is not None:
@@ -237,4 +238,4 @@ def _fitted_window(
             + (f" and widened toward {float(minimum):g} seconds" if short else "")
             + "."
         )
-    return {"clip": clip.pk, "start": float(start), "end": float(end)}, notes
+    return {"clip": clip_id, "start": float(start), "end": float(end)}, notes

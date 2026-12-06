@@ -514,14 +514,16 @@ def assembled_again(session: Session, job: Job | None) -> str:
     if job is None or not job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists():
         return ""
     try:
-        ad, _, _ = assemble_the_ad(session, job)
+        ad, _, timeline = assemble_the_ad(session, job)
     except Refused as held:
         return f" The ad wasn't assembled again yet: {held} Assemble it once it can be."
     except Failed as failed:
         return f" The ad couldn't be assembled again with it: {failed}"
     return (
         f" The ad was assembled again with it (version {ad.version}, {ad.seconds:g} seconds) "
-        f"and shown to the shop owner. {_music_levels(ad)} Tell them in one line what changed."
+        f"and shown to the shop owner. {_music_levels(ad)}"
+        + "".join(f" {line}" for line in timeline.adjustments)
+        + " Tell them in one line what changed."
     )
 
 

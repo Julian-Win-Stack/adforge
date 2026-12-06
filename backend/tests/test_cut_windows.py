@@ -1,5 +1,6 @@
 """Editing the parts of saved clips that play in an ad."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -9,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.models import ToolCall
 from agents.producer_cuts import WINDOW_KEY_MOMENT
 from agents.snapshot import _edit_pending
 from chat.models import Attachment
@@ -21,6 +23,7 @@ from .conftest import (
     REVIEW_FIRST_AD,
     ScriptedProducer,
     loudness,
+    openai_turn,
     paid_for,
     picture_at,
     recorded,
@@ -367,6 +370,36 @@ def test_windows_fit_the_last_choice_and_use_only_playable_clean_seconds(
     assert (opening.cut_window["start"], opening.cut_window["end"]) == (1, 3)
     tool = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "set_cut_windows")
     assert tool.arguments.model_fields["windows"].description == WINDOW_KEY_MOMENT
+
+
+def test_model_window_numbers_that_overflow_are_saved_safely_and_fitted(
+    planned: None,
+    openai_server: Callable[..., None],
+    say: Callable[..., None],
+    tmp_path: Path,
+) -> None:
+    job = Job.objects.get()
+    source = clip(tmp_path, "decoder-fit", seconds=5)
+    for scene in job.scenes.all():
+        _finished_clip(scene, source, 5, last_word=1.8)
+    response = openai_turn("", ("fit", "set_cut_windows", {}))
+    response["output"][0]["arguments"] = (
+        '{"windows":[{"scene":1,"start":NaN,"length":2.5},{"scene":2,"start":1e309,"length":2.5}]}'
+    )
+    openai_server(response, openai_turn("I saved the corrected windows."))
+
+    say("Pick the opening cuts.")
+
+    [answer] = results_of("set_cut_windows")
+    assert "Code set scene 1's non-finite window start to second 0." in answer
+    assert "Code set scene 2's non-finite window start to second 0." in answer
+    assert ToolCall.objects.get(call_id="fit").arguments["windows"] == [
+        {"scene": 1, "start": "NaN", "length": 2.5},
+        {"scene": 2, "start": "1e309", "length": 2.5},
+    ]
+    for scene in job.scenes.filter(number__in=(1, 2)):
+        assert scene.cut_window is not None
+        assert (scene.cut_window["start"], scene.cut_window["end"]) == (0, 2.5)
 
 
 @pytest.mark.real_ffmpeg
