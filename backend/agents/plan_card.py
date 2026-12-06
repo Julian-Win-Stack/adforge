@@ -4,6 +4,7 @@ The Session owns the card and the owner can answer it once. Stored Plan cards st
 this endpoint and can be shown or answered using their original choices.
 """
 
+import math
 from collections.abc import Sequence
 from typing import Any, Literal, Self
 
@@ -27,6 +28,7 @@ from .producer_common import AdTool, _keep_job, _the_ad
 USE_THE_PICKS = "Use the agent's picks."
 ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
 MOST_IDEA_CHARACTERS = 2000
+_MAX_AD_RECORD_SECONDS = 32767
 LENGTH = "length"
 LENGTH_TARGET = "target_seconds"
 # Marks a card saved since it shows the whole ad: each idea's `opens` is the whole ad in one
@@ -67,7 +69,7 @@ class Idea(BaseModel):
     def fits_the_ad_record(cls, value: int | None) -> int | None:
         # Job.target_seconds is a PositiveSmallIntegerField. The app works out the one-agent
         # idea's length, so it may arrive empty.
-        if value is not None and not 0 < value <= 32767:
+        if value is not None and not 0 < value <= _MAX_AD_RECORD_SECONDS:
             raise ValueError("the ad length must be positive and fit in the ad record")
         return value
 
@@ -84,11 +86,14 @@ class Shot(BaseModel):
         description="How many words are said over this shot. 0 when no one speaks."
     )
     seconds: float = Field(
+        gt=0,
+        allow_inf_nan=False,
         description="How long this shot's action takes at real speed, in seconds: usually 4 to "
-        "8. A shot where the camera travels or someone walks takes the longer end. A spoken "
+        "8. Give a positive duration. A shot where the camera travels or someone walks takes "
+        "the longer end. A spoken "
         f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
         "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
-        f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip."
+        f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip.",
     )
 
 
@@ -240,8 +245,8 @@ class ShowPlanCard(Tool):
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
-        card_tool, changed = self._tidied()
-        if problem := card_tool._problem(job):
+        card_tool, changed, question_numbers = self._tidied()
+        if problem := card_tool._problem(job, question_numbers):
             notices.record(
                 call.session,
                 notices.PLAN_CARD_INVALID,
@@ -293,7 +298,7 @@ class ShowPlanCard(Tool):
                 notices.record(session, notices.PLAN_CARD_ADJUSTED, result, Message.Level.INFO)
         return result
 
-    def _tidied(self) -> tuple[Self, list[str]]:
+    def _tidied(self) -> tuple[Self, list[str], list[int]]:
         """The card with harmless slips fixed, and what was changed, in plain words."""
         changed: list[str] = []
         ideas = [self._tidied_idea(n, idea, changed) for n, idea in enumerate(self.ideas, 1)]
@@ -316,13 +321,13 @@ class ShowPlanCard(Tool):
                 **blank_lines,
                 "ideas": ideas,
                 "ideas_pick": pick,
-                "questions": questions,
+                "questions": [question for _, question in questions],
                 "option_named": option_named,
             }
         )
-        return tidy, changed
+        return tidy, changed, [number for number, _ in questions]
 
-    def _tidied_questions(self, changed: list[str]) -> tuple[list[Question], str]:
+    def _tidied_questions(self, changed: list[str]) -> tuple[list[tuple[int, Question]], str]:
         option_named = self.option_named
         prepared: list[tuple[int, Question]] = []
         for number, question in enumerate(self.questions, start=1):
@@ -378,7 +383,7 @@ class ShowPlanCard(Tool):
                     "not asked"
                 )
                 continue
-            questions.append(question.model_copy(update={"product_options": options}))
+            questions.append((number, question.model_copy(update={"product_options": options})))
         return questions, option_named
 
     def _tidied_idea(self, number: int, idea: Idea, changed: list[str]) -> Idea:
@@ -401,14 +406,14 @@ class ShowPlanCard(Tool):
             changed.append(f"idea {number} shows without its blank {', '.join(blank)}")
         return idea.model_copy(update=update) if update else idea
 
-    def _problem(self, job: Job) -> str | None:
+    def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if not self.ideas:
             return "it has no ideas."
         named = _option(job, self.option_named)
         if self.option_named.strip() and not named:
             return f"{self.option_named!r} is not one of the page's product options."
         options = [named] if named else []
-        for number, question in enumerate(self.questions, start=1):
+        for number, question in zip(question_numbers, self.questions, strict=True):
             if question.product_options is not None:
                 options = [_option(job, option) for option in question.product_options]
                 if len(options) != len(question.choices) or not all(options):
@@ -474,8 +479,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
         description="Your questions, each with your pick. The card asks about length itself."
     )
 
-    def _problem(self, job: Job) -> str | None:
-        if problem := super()._problem(job):
+    def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
+        if problem := super()._problem(job, question_numbers):
             return problem
         given = _page_length(job)
         for number, idea in enumerate(self.ideas, start=1):
@@ -552,8 +557,8 @@ def idea_seconds(idea: OneAgentIdea) -> int:
 def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
     if not idea.shots:
         return "needs at least one shot with what it shows: the card's length comes from them."
+    total = _shots_total(idea)
     if given is not None:
-        total = _shots_total(idea)
         end_card, _ = pace.end_card_limits(given, total)
         if abs(total + end_card - given) > pace.LENGTH_ALLOWANCE_SECONDS:
             return (
@@ -561,6 +566,8 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
                 f"asked for {given}. Fit the shots to within {pace.LENGTH_ALLOWANCE_SECONDS} "
                 "seconds of it."
             )
+    elif not math.isfinite(total) or pace.own_ad_seconds(total) > _MAX_AD_RECORD_SECONDS:
+        return "has a length too large to save in the ad record."
     return None
 
 

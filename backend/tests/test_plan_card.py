@@ -15,7 +15,7 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
-from jobs import product_options
+from jobs import pace, product_options
 from jobs.models import Job, PlanCard, ProducedItem
 from jobs.notices import warnings_for_ad
 
@@ -575,6 +575,28 @@ def test_the_card_shows_choices_about_taste_without_a_notice(
     assert results_of("show_plan_card") == ["The Ideas card is shown."]
     assert _the_card(api, session_id)["state"] == "open"
     assert not recorded(api, session_id, kind="plan_card_adjusted")
+
+
+def test_the_card_refuses_a_negative_shot_and_the_owner_can_approve_a_short_positive_shot(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    shot = {"shows": "Steam rises from the mug.", "spoken_words": 0, "seconds": -8}
+    revised = {**CARD, "ideas": _first_idea(shots=[{**shot, "seconds": 0.25}])}
+    _card_shown(
+        producer,
+        product_page_url,
+        turn(calls=[("show_plan_card", revised)]),
+        card={**CARD, "ideas": _first_idea(shots=[shot])},
+    )
+
+    refused, shown = results_of("show_plan_card")
+    assert refused.startswith("Refused:") and "ideas.0.shots.0.seconds" in refused
+    assert shown == "The Ideas card is shown."
+    card_id = _the_card(api, session_id)["id"]
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert _answer(api, session_id, card_id, ideas=[0]).status_code == 201
+    assert _chosen()["idea"]["shots"][0]["seconds"] == 0.25
+    assert Job.objects.get(session_id=session_id).target_seconds > 0
 
 
 @pytest.mark.parametrize(
@@ -1685,7 +1707,10 @@ def test_the_card_and_typed_go_tell_the_kept_rules_in_the_relevant_boxes() -> No
         in idea["$defs"]["Shot"]["properties"]["shows"]["description"]
     )
     assert "clothes" not in idea["properties"]["opens"]["description"]
-    assert "within 3 seconds" in idea["properties"]["shots"]["description"]
+    assert (
+        f"within {pace.LENGTH_ALLOWANCE_SECONDS} seconds"
+        in idea["properties"]["shots"]["description"]
+    )
     typed = plan_card.TakeOwnersIdea.model_json_schema()
     assert "One answer per question." in typed["properties"]["question_answers"]["description"]
 
@@ -1757,12 +1782,21 @@ def test_trimming_blank_choices_does_not_hide_a_broken_option_mapping(
         producer,
         labelled_page,
         ["Jade", "Rose quartz"],
-        ("show_plan_card", _option_card(question)),
+        (
+            "show_plan_card",
+            {
+                **CARD,
+                "questions": [
+                    {"asks": " ", "choices": ["Yes", "No"], "pick": 1, "product_options": None},
+                    question,
+                ],
+            },
+        ),
         "I'll fix which choice names each stone.",
     )
 
     [refused] = results_of("show_plan_card")
-    assert "question 1 needs one of the page's product options or all for each choice." in refused
+    assert "question 2 needs one of the page's product options or all for each choice." in refused
     assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
     assert not _cards(api, session_id)
 
