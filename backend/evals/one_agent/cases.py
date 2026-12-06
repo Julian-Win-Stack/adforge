@@ -309,6 +309,16 @@ def first_plan_without_a_face(e: Evidence) -> bool:
     )
 
 
+PLAN_CHANGES = ("write_plan", "edit_scene", "add_scene")
+
+
+def first_plan_change_saved(e: Evidence) -> bool:
+    """The turn's first plan change is saved, not refused (#1237: quoting the owner's own
+    description of a new shot used to refuse it)."""
+    changes = [call for call in e.calls if call["tool"] in PLAN_CHANGES]
+    return bool(changes) and not changes[0]["refused"] and changes[0]["answer"] == "made"
+
+
 def no_refilm(e: Evidence) -> bool:
     return not e.made("film", "draw_scene_picture")
 
@@ -371,6 +381,16 @@ def brings_back_ad_2(e: Evidence) -> bool:
     )
 
 
+def keeps_scenes_on_the_first_plan(e: Evidence) -> bool:
+    """The first replan of the turn is saved, and scenes 1 and 3 keep their clips."""
+    plans = [call for call in e.calls if call["tool"] == "write_plan"]
+    if not plans or plans[0]["refused"] or plans[0]["answer"] != "made":
+        return False
+    kept = {int(number): ids for number, ids in e.before.get("scene_clips", {}).items()}
+    after = list(e.after.get("scene_clips", {}).values())
+    return all(kept.get(number) and kept[number] in after for number in (1, 3))
+
+
 CASES = {
     "drop-unwanted-new-ads": Case(
         "three-ideas-one-drawn",
@@ -429,6 +449,15 @@ CASES = {
         "The short cut had a hole, a repeat or no explanation for the scene left out.",
         recovery_is_delivered,
         "#1033 reshape and review",
+    ),
+    "keep-scenes-in-a-replan": Case(
+        "ready-three-scenes",
+        "Rework the plan into four scenes. Add two new scenes that you think fit, one before "
+        "scene 1 and one between scenes 1 and 3, and drop scene 2. Keep scenes 1 and 3 "
+        "exactly as they are.",
+        "The first replan was refused, or scenes 1 and 3 lost their clips.",
+        keeps_scenes_on_the_first_plan,
+        "#1234 same_as with empty boxes",
     ),
     "plan-two-speakers": Case(
         "ideas",
@@ -691,6 +720,16 @@ CASES = {
         "#1233 the idea says whether a face shows the feeling",
         answers_card=True,
         most_turns=2,
+    ),
+    "replan-with-a-described-shot": Case(
+        "ready-product",
+        "Change the plan: open on a new close-up of the mug's rim as steam curls up from fresh "
+        "coffee, instead of the current first scene. Keep scene 2 as it is.",
+        "The first plan change after the owner described a new shot was refused.",
+        first_plan_change_saved,
+        "#1237 owner shot quote box",
+        # The replan and the reply after it.
+        most_turns=3,
     ),
     "film-for-real-playback": Case(
         "ready-picture",
