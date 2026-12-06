@@ -69,7 +69,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
 
 - **What H3 does:** A phone turns and shows cameras on both sides, or two fronts.
 - **How we get around it:**
-  - The draw and film tools tell the Producer that the model invents sides or parts it has not seen, so keeping a photographed side to the camera helps. It can still show the photographed side in a hand, on a table or in a parcel the giver wrapped (`jobs/picture_rules.py:SIDE_RULE`). The picture check fails a starting picture that shows a part that differs from the shop's photos or page description.
+  - The draw and film tools tell the Producer that the model invents sides or parts it has not seen, so keeping a photographed side to the camera helps. It can still show the photographed side in a hand, on a table or in a parcel the giver wrapped (`jobs/picture_rules.py:SIDE_RULE`). The picture check uses the shop's photos and page description to catch mismatches. It accepts a plausible part when the shop's evidence leaves its appearance unknown, and follows the owner's correction when they describe the part.
   - The planner never plans a hand turning, flipping or spinning the product (`jobs/planning.py`).
   - The talking-scene playbook suggests a small move tied to a sentence, with the photographed side facing the camera.
   - The clip judge's PRODUCT check catches a flip.
