@@ -383,11 +383,11 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
 
     answer = results_of("write_words_page")[-1]
     assert answer.startswith("Stored the words page")
-    assert "End card starts at 7.55" in answer
-    assert "The ad is 10.05 seconds long" in answer
+    assert "End card starts at 8.1" in answer
+    assert "The ad is 10.6 seconds long" in answer
     assert ToolCall.objects.get(tool="write_words_page").pictures
     [(given, options)] = drawn
-    assert given == html and options["seconds"] == 10.05
+    assert given == html and options["seconds"] == 10.6
     [args] = commands
     assert any("overlay=" in arg and "subtitles=" in arg for arg in args)
     assert not any(arg.endswith("end-card.png") for arg in args)
@@ -395,7 +395,7 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     assert "Old end card" not in captions[0]
     assert "Dialogue:" in captions[0]
     made = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert made.seconds == 10.05
+    assert made.seconds == 10.6
     assert made.end_card is not None
     assert made.end_card["end"] - made.end_card["start"] == pytest.approx(2.5)
     assert paid_for() == paid
@@ -874,10 +874,11 @@ def test_a_short_track_repeats_through_the_words_page_end_card(
     api: APIClient,
 ) -> None:
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
-    track = music(tmp_path, seconds=3)
-    job.produced.filter(kind=ProducedItem.Kind.MUSIC).update(
-        file=file_store.save("short-track.wav", track.read_bytes()), seconds=3
-    )
+    track = fake_model.compose(model="fake", prompt="Quiet strings", seconds=3)
+    saved = job.produced.get(kind=ProducedItem.Kind.MUSIC)
+    saved.file = file_store.save("short-track.wav", track)
+    saved.seconds = 3
+    saved.save(update_fields=["file", "seconds"])
     producer.told(
         "Keep these words on the end card.",
         ("write_words_page", {"html": "<p>See the mug</p>"}),
@@ -886,6 +887,7 @@ def test_a_short_track_repeats_through_the_words_page_end_card(
     producer.told("Join the ad.", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here is the ad.")
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert ad.made_from_id == saved.pk
     assert ad.end_card is not None and ad.end_card["words_page"]
     card = float(ad.end_card["start"])
     assert card > 3
@@ -926,7 +928,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
         second_cut = options["cuts"][1].start
         renders.append((second_cut, sample_frames))
         output.write_bytes(b"the current words layer")
-        texts = ("$900.00",) if second_cut < 1.4 else ()
+        texts = ("$900.00",) if second_cut < 2.0 else ()
         frames = {0.0: MUG_FRONT} if sample_frames else {}
         return words_page.Drawing(words_page.Draft(output, frames, texts))
 
@@ -935,7 +937,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
 
     monkeypatch.setattr(words_page, "draw_words_draft", draft)
     monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
-    html = '<div data-end="1.4"><span data-start="cut:2:start">$900.00</span></div>'
+    html = '<div data-end="2.0"><span data-start="cut:2:start">$900.00</span></div>'
     fake_model.respond("fact_check", failing(0, "The ad shows $900.00."))
     producer.told(
         "Move the cut and check the page which plays there now.",
@@ -954,7 +956,7 @@ def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
     assert "$24.00" in checked and checked_again == joined == checked
     assert len([ask for ask in fake_model.asked if ask.purpose == "fact_check"]) == 1
     [(old_cut, drafted), (new_cut, redrawn)] = renders
-    assert old_cut > 1.4 > new_cut and drafted and not redrawn
+    assert old_cut > 2.0 > new_cut and drafted and not redrawn
     job.refresh_from_db()
     assert job.words_page is not None
     assert job.words_page["html"] == html and job.words_page["text"] == []
