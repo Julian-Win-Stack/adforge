@@ -1180,7 +1180,7 @@ def test_a_typed_idea_can_keep_the_owners_whole_long_message(
     producer: ScriptedProducer, product_page_url: str
 ) -> None:
     _card_shown(producer, product_page_url)
-    words = "Make an ad with this story: " + "the mug stays warm on the train. " * 70
+    words = "Make an ad with this story: " + " ".join(["The mug stays warm on the train."] * 70)
     producer.told(
         words,
         ("take_owners_idea", {"idea": OWNER_IDEA, "idea_number": None, "option_named": ""}),
