@@ -106,11 +106,14 @@ class UseShopPhoto(AdTool, PhotoFit):
                 "this product shot a setting or distance."
             )
         one_agent_scenes.require_idle_scene(scene)
-        override, low_detail = self._check_detail(call, scene, original)
-        changes.append(low_detail)
-        # The gate's reason (its notice is kept) becomes a note: code fits the photo anyway.
+        # A photo that fails the on-screen check, or is too soft for a sharp starting picture,
+        # is refused as a starting picture (still fine as a drawing reference); the owner's ask
+        # wins (prototype entry 52, back as on main). Returned, so its notices are kept.
         if not_on_screen := shop_photo_refusal(call, original, self.owner_photo_quote, scene):
-            changes.append(f"Code fitted it anyway. {not_on_screen}")
+            return Refused(not_on_screen)
+        override, low_detail = self._check_detail(call, scene, original)
+        if low_detail:
+            return Refused(low_detail)
         note = " ".join(change for change in changes if change)
         try:
             # Roll back a failed fit without losing the notices from the measurement.
@@ -193,7 +196,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         reason = (
             f"Library photo {self.library_item} gives {int(detail)} real pixels across "
             f"the frame with the {self.method} fit, under the {floor} of a sharp starting "
-            "picture. Code fitted it anyway; it may look soft." + alternative
+            "picture, so it would look soft on screen. Use it as a reference in "
+            "draw_scene_picture instead." + alternative
         )
         notices.post_notice(
             scene.job,

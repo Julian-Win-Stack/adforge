@@ -440,6 +440,13 @@ About 140 refusals were removed (63 at the Ideas and planning stage, 78 at pictu
 - **Shown by ads**: barely: round 3, 3 kinds of move in product-only scenes by the agent's words (round 2: 2), still no push-in from a shop photo. On trial: kept only if round 3's six product-only scenes use more than 2 kinds of camera move.
 - **Done when**: the playbook holds the table and the every-time lines.
 
+#### 52. A soft or failed shop photo is refused as a starting picture again
+- **What**: `use_shop_photo` refuses, as on main, a shop photo that failed the on-screen check (#1203) or gives fewer real pixels across the frame than a sharp starting picture needs (#1166, 600), unless the shop owner asked for that photo as the shot. The refusal says why and that the photo can still be a reference in `draw_scene_picture` (the on-screen gate names a photo that passed). The Producer is told first by the library line ("not for on-screen use"). Entry 18's "Code fitted it anyway" notes for these two cases are gone. Entry 50's list of unused shop photos leaves out photos that failed the check. The words page drawing a failed picture (entry 24) is unchanged.
+- **Why**: Round 3 pearl ad 3 opened on a buyer's 600 x 600 try-on photo the check had failed ("uneven light and tight chin crop"); code fitted it anyway and Julian saw a blurred first shot. His Dec 3 2026 rule: a blurred picture may be a reference, never the starting picture. Julian, Dec 5 2026, 10:50 PM PT: "yes. put it back".
+- **Where**: `agents.one_agent_pictures.UseShopPhoto._run`, `_check_detail`; `agents.scene_agent.draw_starting_picture.unused_starts`.
+- **Shown by ads**: not tested (no ads run after it).
+- **Done when**: `use_shop_photo` with a photo that failed the check, or under 600 real pixels, is refused with the reason and the reference hint; the same call with the owner's quote asking for that photo fits it with its notice.
+
 ## Testing Decisions
 
 - Test external behaviour through the chat: a Producer turn faked with a scripted model, real tool code, outside services (OpenAI pictures, Creatify/H3, ElevenLabs, fal, Firecrawl) faked. Assert what the owner sees, what is saved, and the tool answer's text (the "Code changed" lines and tell-first lines), never private helpers.

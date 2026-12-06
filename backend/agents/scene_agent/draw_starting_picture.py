@@ -23,6 +23,7 @@ from jobs import (
     face_swap,
     library_items,
     notices,
+    on_screen_check,
     scene_references,
     side_photos,
     step_lines,
@@ -552,7 +553,7 @@ def unused_starts(made: ProducedItem) -> str:
     reused = sorted(
         {
             other
-            for other, in scene.job.scenes.exclude(pk=scene.pk)
+            for (other,) in scene.job.scenes.exclude(pk=scene.pk)
             .filter(produced__kind=ProducedItem.Kind.STARTING_PICTURE)
             .values_list("number")
         }
@@ -562,6 +563,7 @@ def unused_starts(made: ProducedItem) -> str:
         for item in library_items.originals(scene.job)
         if library_items.is_original_shop_photo(item)
         and item.number not in used
+        and item.on_screen != on_screen_check.FAILS
     ]
     lines = "\n".join(f"- {library_items.library_line(item)}" for item in free)
     taken = (
