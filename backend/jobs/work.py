@@ -5000,7 +5000,6 @@ def ad_timeline(
     heard = []
     timed = []
     last_words: list[float | None] = []
-    first_word: float | None = None
     warnings: list[tuple[notices.Kind, str]] = []
     for part in scenes:
         scene, clip, transcript = part.scene, part.clip, part.transcript
@@ -5048,9 +5047,6 @@ def ad_timeline(
                 speech = _words_in_window(speech, begin, end)
             lengths.append(end - begin)
             spoken = _words_in_window(words, begin, end) if limited else words
-            opening_words = spoken if window is not None else speech
-            if not measured and opening_words:
-                first_word = opening_words[0]["start"] - begin
             last_word = assembly.last_word_end(spoken)
             if spoken and not assembly.usable_last_word(last_word, held):
                 warnings.append(
@@ -5080,8 +5076,7 @@ def ad_timeline(
         frame = None
         if window is not None or clean is not None:
             assert clip is not None
-            opening = assembly.opening_silence(first_word, lengths[0]) if not measured else 0.0
-            frame = _first_window_frame(clip, begin + opening, end)
+            frame = _first_window_frame(clip, begin, end)
         source_frames.append(frame)
         clip_starts.append(begin)
         measured.append(
@@ -5095,7 +5090,6 @@ def ad_timeline(
     no_footage = [part.clip is None for part in scenes]
     align_with_words = bool(page) or any(no_footage)
     fixed = [text_only or sound for text_only, sound in zip(no_footage, sounded, strict=True)]
-    opening = assembly.opening_silence(first_word, lengths[0])
     end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
     repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
     # Beats are read only as far as the ad can reach, never the whole song.
@@ -5162,10 +5156,7 @@ def ad_timeline(
             for index, sound in enumerate(sounded):
                 if sound:
                     start, end = assembly.spoken_clip_bounds(
-                        clip_starts[index],
-                        lengths[index],
-                        opening if index == 0 else 0.0,
-                        last_words[index],
+                        clip_starts[index], lengths[index], last_words[index]
                     )
                     played_lengths[index] = round(end - start, 3)
             fitted, off_beat = on_the_beat(
@@ -5197,13 +5188,11 @@ def ad_timeline(
     for index, (_, _, held) in enumerate(measured):
         if keep_ends[index]:
             clip_starts[index] = max(0.0, held - lengths[index])
-    # Only a spoken opening trims its lead-in beyond the selected clip start.
     placed = assembly.planned_cuts(
         [
             (scene.number, clip, length, "" if page or clip is None else scene.overlay)
             for (scene, clip, _), length in zip(measured, lengths, strict=True)
         ],
-        opening_cut=opening,
         last_words=last_words,
         sounded=sounded,
         clip_starts=clip_starts,
@@ -5220,11 +5209,6 @@ def ad_timeline(
         if not (short or moved):
             continue
         changes = adjustments[index]
-        if index == 0 and opening > 0 and first_word is not None:
-            changes.append(
-                f"Scene {cut.scene}'s cut starts just before its first word at "
-                f"clip second {clip_starts[0] + first_word:g}."
-            )
         spoken_end = spoken_ends[index]
         if spoken_end is not None and round(cut.clip_end, 3) < round(spoken_end, 3):
             changes.append(
