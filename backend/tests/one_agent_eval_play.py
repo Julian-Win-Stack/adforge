@@ -1,10 +1,13 @@
 """Prepared chats for `python -m evals.one_agent`. Only the scored Producer turns can be real."""
 
 import dataclasses
+import io
 import json
 import os
 import re
 import subprocess
+import tempfile
+import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -357,6 +360,57 @@ def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
     assert not chat.job.music_mood
 
 
+def mug_clips(fake: FakeModel, monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
+    """Faked clips show the drawn mug with a slow push in, so a real model watching them sees
+    the product. The second clip made loses its handle in its last second, the flaw the
+    judge reports."""
+    download = fake.download
+
+    def filmed(*, url: str) -> bytes:
+        video_id = url.removeprefix("https://fake.fal/").removesuffix(".mp4")
+        if video_id in fake.clips or video_id not in fake._clip_audio:
+            return download(url=url)
+        fake.clips_downloaded.append(video_id)
+        fake.clips[video_id] = _mug_clip(
+            fake._clip_audio[video_id], settings.FFMPEG, flawed_end=video_id == "video-2"
+        )
+        return fake.clips[video_id]
+
+    monkeypatch.setattr(fake, "download", filmed)
+
+
+def _mug_clip(audio: bytes, ffmpeg: str, *, flawed_end: bool) -> bytes:
+    with wave.open(io.BytesIO(audio)) as heard:
+        seconds = heard.getnframes() / heard.getframerate()
+    with tempfile.TemporaryDirectory() as folder:
+        whole, broken, sound, made = (
+            f"{folder}/{name}" for name in ("whole.png", "broken.png", "sound.wav", "clip.mp4")
+        )
+        Path(whole).write_bytes(mug_scene(288, 512))
+        Path(broken).write_bytes(mug_scene(288, 512, handle=False))
+        Path(sound).write_bytes(audio)
+        last = 1.0 if flawed_end else 0.0
+        push = "zoompan=z='1+0.001*on':d=1:s=288x512:fps=25"
+        pictures = ["-loop", "1", "-t", str(seconds - last), "-i", whole]
+        joined = f"[0:v]{push}[v]"
+        if flawed_end:
+            pictures += ["-loop", "1", "-t", str(last), "-i", broken]
+            joined = f"[0:v]{push}[a];[1:v]fps=25[b];[a][b]concat=n=2:v=1[v]"
+        subprocess.run(
+            [
+                ffmpeg,
+                *("-hide_banner", "-loglevel", "error"),
+                *pictures,
+                *("-i", sound, "-filter_complex", joined),
+                *("-map", "[v]", "-map", f"{len(pictures) // 6}:a", "-t", str(seconds)),
+                *("-pix_fmt", "yuv420p", made),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return Path(made).read_bytes()
+
+
 def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]:
     chat.fake.answer_unscripted("produce", lambda _: turn())
     chat.fake.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -484,6 +538,9 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         return []
 
     if state == "short-clean-stretch":
+        mug_clips(
+            chat.fake, request.getfixturevalue("monkeypatch"), request.getfixturevalue("settings")
+        )
         chat.draw(1, 2)
         # Scene 1 is filmed longer than planned, so it has spare clean footage.
         chat.film(1, seconds=10)
@@ -713,7 +770,9 @@ def state_of(chat: Chat) -> dict[str, Any]:
     state.update(
         idea=job.idea,
         scenes=list(
-            scenes.values("number", "shows", "purpose", "line", "speaker", "status", "excluded")
+            scenes.values(
+                "number", "shows", "purpose", "line", "speaker", "status", "excluded", "seconds"
+            )
         ),
         selected_versions={
             scene.number: selected.number

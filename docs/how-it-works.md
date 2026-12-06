@@ -66,7 +66,9 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    A flawed clip needs at least two clean seconds. A clean stretch more than half a second
    shorter than planned is kept, and the answer says how long the scene will play and how to
    make up the time: a neighbouring shot with spare clean footage plays longer, or a new
-   try while tries remain (`one_agent_filming.py:shortfall_note`).
+   try while tries remain. For a scene whose line is in the clip's sound it says the words
+   after the stretch are cut and only a new try keeps them. Keeping the earlier take of an
+   owner-asked remake offers no new try (`one_agent_filming.py:shortfall_note`).
 5. **Edit and join.** The last settled scene triggers editing and sound tips when they are
    still due. A plan made entirely of text or already-kept footage can enter editing on save.
    The Producer sets cut windows, makes or reuses the music, saves a words page and joins.

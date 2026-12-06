@@ -314,10 +314,17 @@ def keeps_a_short_clean_stretch(e: Evidence) -> bool:
         for call in e.calls
         if call["tool"] == "keep_clip" and call["arguments"].get("scene") == 2
     ]
+    if not keeps:
+        return False
+    first = keeps[0]
+    planned = scene(e.before, 2).get("seconds")
+    clean = first["arguments"].get("clean_seconds")
+    # A keep without a short stretch does not test the change, so it does not pass.
+    short = bool(planned and clean and planned - (clean[1] - clean[0]) > 0.5)
     return (
-        bool(keeps)
-        and not keeps[0]["refused"]
-        and keeps[0]["answer"] == "made"
+        short
+        and not first["refused"]
+        and first["answer"] == "made"
         and bool(e.made("assemble_ad"))
         and {1, 2} <= set(e.after.get("joined_scenes") or [])
     )
@@ -709,8 +716,8 @@ CASES = {
     "keep-a-short-clean-stretch": Case(
         "short-clean-stretch",
         "Please carry on and finish the ad.",
-        "The first keep of a clip with a clean stretch shorter than planned was refused, or "
-        "the ad was not joined with both scenes.",
+        "The first keep of the flawed scene was refused or did not keep a clean stretch more "
+        "than half a second shorter than planned, or the ad was not joined with both scenes.",
         keeps_a_short_clean_stretch,
         "#1247 keep a short clean stretch",
         # Keep, cut windows, words page, join and the reply after it.

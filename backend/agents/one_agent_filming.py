@@ -682,7 +682,9 @@ def _require_different_shot(scene: Scene, run: SceneAgentRun) -> None:
     )
 
 
-def shortfall_note(scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds | None) -> str:
+def shortfall_note(
+    scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds | None, *, can_refilm: bool
+) -> str:
     """How long a kept clean stretch plays against the scene's plan, and how to make up the
     time. Empty when it is within half a second of the plan."""
     if clean_seconds is None or scene.seconds is None:
@@ -690,16 +692,28 @@ def shortfall_note(scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds
     start, end = clean_seconds
     duration = Decimal(str(end)) - Decimal(str(start))
     planned = Decimal(str(scene.seconds))
-    if planned - duration <= Decimal("0.5"):
+    missing = planned - duration
+    if missing <= Decimal("0.5"):
         return ""
-    ways = "let a neighbouring scene with spare clean footage play longer with set_cut_windows"
-    left = CLIP_TRIES - run.clips
-    if left > 0:
-        tries = "try" if left == 1 else "tries"
-        ways += f", or film again ({left} {tries} left)"
-    return (
+    plays = (
         f"\nScene {scene.number} will play {float(duration):g} seconds of its planned "
-        f"{float(planned):g}. To make up the {float(planned - duration):g} seconds, {ways}."
+        f"{float(planned):g}."
+    )
+    left = CLIP_TRIES - run.clips if can_refilm else 0
+    again = f"film again ({left} {'try' if left == 1 else 'tries'} left)" if left > 0 else ""
+    if scene.line and work._keeps_clip_sound(scene):
+        # The join cuts speech at the clean stretch's end, and no other shot can bring it back.
+        return (
+            plays
+            + f" Words of its line after {float(end):g} seconds are cut in the join."
+            + (f" To keep the whole line, {again}." if again else "")
+        )
+    ways = "let a neighbouring scene with spare clean footage play longer with set_cut_windows"
+    unit = "second" if missing == 1 else "seconds"
+    return (
+        plays
+        + f" To make up the {float(missing):g} {unit}, {ways}"
+        + (f", or {again}." if again else ".")
     )
 
 
@@ -839,7 +853,9 @@ class KeepSceneClip(AdTool, KeepClip):
             )
             # Keeping a try puts back the plan it was filmed for, so measure against that.
             scene.refresh_from_db(fields=["seconds"])
-            shortfall = shortfall_note(scene, run, self.clean_seconds)
+            shortfall = shortfall_note(
+                scene, run, self.clean_seconds, can_refilm=self.try_number != 0
+            )
             kept = run.agent_fix.kept
             assert kept is not None
             if marked is not None:
