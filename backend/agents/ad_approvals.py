@@ -1,5 +1,6 @@
 """Match a shop owner's reply to one of the offers posted in their chat."""
 
+import json
 import re
 from uuid import UUID
 
@@ -24,6 +25,11 @@ _AGREES = re.compile(
 _QUALIFIES = re.compile(
     r"\b(?:no|not|don['’]t|wait|unless|but|maybe|later|instead)\b", re.IGNORECASE
 )
+
+
+def voice_change_checkpoint(*, voice_changed: bool) -> str:
+    """Encode both the persisted result prefix and the lookup for an actual voice change."""
+    return VOICE_CHANGED + json.dumps({"voice_changed": voice_changed}) + "\n"
 
 
 def _several_ads(job: Job) -> bool:
@@ -75,8 +81,7 @@ def _outstanding_at(reply: Message) -> dict[UUID, int]:
     applied = prior.filter(
         Q(
             tool="remake_person",
-            arguments__remake__in=("voice", "both"),
-            result__startswith=VOICE_CHANGED,
+            result__startswith=voice_change_checkpoint(voice_changed=True),
         )
         | Q(tool="remake_person", arguments__has_key="name", result__startswith=VOICE_CHANGED)
         | Q(tool="use_version", result__contains=VERSION_RESTORED)

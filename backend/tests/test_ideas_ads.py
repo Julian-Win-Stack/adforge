@@ -27,6 +27,7 @@ from .test_owner_video_purpose import send_video
 from .test_plan_card import (
     CARD,
     IDEAS,
+    SHOWN_SHOTS,
     _answer,
     _card_idea,
     _card_shown,
@@ -132,10 +133,11 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         if (plan_card := message.get("plan_card")) and plan_card["state"] == "open"
     ]
     assert shown["questions"][0]["pick"] == 1
-    private = {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
     assert shown["questions"][0]["choices"][1] == {
-        **{key: value for key, value in _card_idea(idea).items() if key not in private},
-        "seconds": idea["seconds"],
+        **idea,
+        "shots": SHOWN_SHOTS,
+        "length_reason": "That gives the moment time to play at real speed.",
+        "feeling": "It feels easy to choose what fits.",
     }
     snapshot = handoffs("produce")[-1]["snapshot"]
     _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)
@@ -385,8 +387,18 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
         turn(says="I can keep making the other ads."),
     )
 
+    first_turn = len(handoffs("produce"))
     answered = _answer(api, session_id, _the_card(api, session_id)["id"], ideas=[0, 1, 2])
     assert answered.status_code == 201
+
+    stopped = "Ad 2 waits for the owner after a safety-filter stop."
+    before, after, *_ = handoffs("produce")[first_turn:]
+    assert stopped not in before["snapshot"]
+    assert after["snapshot"].count(stopped) == 1
+    assert "Ad 1 waits" not in after["snapshot"] and "Ad 3 waits" not in after["snapshot"]
+    assert results_of("write_plan")[3].startswith(
+        "Refused: ad 2 is waiting for the shop owner after a safety-filter stop."
+    )
 
     session = Session.objects.get(pk=session_id)
     first, second, third = session.jobs.order_by("number")
@@ -402,8 +414,10 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
     assert not any(w["kind"] == notices.AD_WAITING_AFTER_FILTER.name for w in third.ad_warnings)
 
     blocked = False
+    resumed = len(handoffs("produce"))
     producer.told(
         "Try ad 2 with a different opening.", ("write_plan", plan(ad=2)), "I have its plan."
     )
     assert second.scenes.count() == 3
     assert tried[-1] == 2
+    assert stopped not in handoffs("produce")[resumed]["snapshot"]
