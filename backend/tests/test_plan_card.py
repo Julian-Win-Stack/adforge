@@ -560,8 +560,19 @@ def test_the_card_accepts_harmless_slips_and_names_every_fix(
         [at_length(IDEAS[0], 12), *IDEAS[1:]],
         [*IDEAS[:2], at_length(IDEAS[2], 33)],
         _first_idea(length_reason=" "),
+        _first_idea(who_is_on_screen=" "),
+        _first_idea(feeling=" "),
     ],
-    ids=["one shot", "short shot", "long shot", "12 seconds", "33 seconds", "blank length reason"],
+    ids=[
+        "one shot",
+        "short shot",
+        "long shot",
+        "12 seconds",
+        "33 seconds",
+        "blank length reason",
+        "blank people",
+        "blank feeling",
+    ],
 )
 def test_the_card_shows_choices_about_taste_without_a_notice(
     ideas: list[dict[str, Any]],
