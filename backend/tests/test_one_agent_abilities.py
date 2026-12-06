@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
 from agents import tasks
+from agents.scene_agent.draw_starting_picture import SHOP_MODEL_PROMPT
 from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter
 from jobs import library
@@ -317,13 +318,18 @@ def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
         assert answer.startswith("Started"), answer
         assert f"Code cleared whole_shop_model for library photo {photo_number}" in answer
         producer.steps.run_held()
-        assert "Keep the shop model's clothes" not in handoffs("draw_scene_picture")[-1]["prompt"]
+        assert SHOP_MODEL_PROMPT not in handoffs("draw_scene_picture")[-1]["prompt"]
 
     producer.told(
         "Use the person in this photo.",
         draw(
             picks=[
-                {"library_item": shop_model, "take": "The shop model.", "whole_shop_model": True}
+                {"library_item": shop_model, "take": "The shop model.", "whole_shop_model": True},
+                {
+                    "library_item": product_only.number,
+                    "take": "Its shape.",
+                    "whole_shop_model": True,
+                },
             ]
         ),
         "The drawing is underway.",

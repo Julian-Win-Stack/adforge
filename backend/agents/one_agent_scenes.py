@@ -318,9 +318,13 @@ class DrawScenePicture(AdTool):
                 caution = reusable_media.failed_picture_notes(
                     sources[number] for number in numbers if number in sources
                 )
-        return f"Started scene {self.scene}'s starting picture. You'll see it when it's ready." + (
-            f" {caution}" if caution else ""
-        )
+            started_text = (
+                f"Started scene {self.scene}'s starting picture. You'll see it when it's ready."
+            )
+            call.result = f"{started_text} {caution}" if caution else started_text
+            call.answer = "made"
+            call.save(update_fields=["result", "answer"])
+        return call.result
 
     def references(
         self, scene: Scene

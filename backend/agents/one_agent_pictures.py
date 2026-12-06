@@ -175,10 +175,13 @@ class UseShopPhoto(AdTool, PhotoFit):
             call.pictures = [{"label": p.label, "key": p.key} for p in answer.pictures]
             call.save(update_fields=["result", "answer", "pictures"])
             return answer
-        return (
+        call.result = (
             f"Started fitting scene {self.scene}'s shop photo. You'll see the fitted picture."
             + suffix
         )
+        call.answer = "made"
+        call.save(update_fields=["result", "answer"])
+        return call.result
 
     def _check_detail(
         self, call: ToolCall, scene: Scene, original: library.LibraryEntry

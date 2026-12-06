@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from agents.one_agent_scenes import DEFAULT_TAKE
 from gateway.fake import FakeModel
 from jobs import scene_pictures
 from jobs.models import Job, ProducedItem, Product, Scene
@@ -394,7 +395,7 @@ def test_a_draw_supplies_a_take_for_a_reference_left_blank(
     assert "Code used the take 'Match this picture.'" in answer
     run(fake_model, steps)
     (request,) = handoffs("draw_scene_picture")
-    assert "Match this picture." in request["prompt"]
+    assert DEFAULT_TAKE in request["prompt"]
 
 
 def test_a_provider_safety_refusal_does_not_make_a_starting_picture(

@@ -41,6 +41,9 @@ from .picture_check import check
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
 SHOP_MODEL_REDRAW = "shop_model_redraw"
 DRAW_PURPOSE = "draw_scene_picture"
+SHOP_MODEL_PROMPT = (
+    "Keep the shop model's clothes, setting and product, with the face out of frame where possible."
+)
 KEY_MOMENT_FACE_LINE = (
     "Keep {person}'s face in frame, in focus and easy to read, with the product in the same frame."
 )
@@ -85,13 +88,6 @@ def refused_shop_models(window: SceneAgentRun, *, except_call: ToolCall | None =
         answer="cant",
         result__contains=_SHOP_MODEL_REFUSAL,
     )
-    prior_refusals = {
-        number
-        for arguments in calls.values_list("arguments", flat=True)
-        for pick in arguments.get("picks", [])
-        if pick.get("whole_shop_model")
-        and isinstance(number := pick.get("library_item", pick.get("item")), int)
-    }
     direct = lifecycle._calls(window.agent_fix).filter(
         scene_run=window,
         tool=DRAW_PURPOSE,
@@ -100,12 +96,25 @@ def refused_shop_models(window: SceneAgentRun, *, except_call: ToolCall | None =
     )
     if except_call is not None:
         direct = direct.exclude(pk=except_call.pk)
-    return prior_refusals | {
-        pick["library_item"]
-        for arguments in direct.values_list("arguments", flat=True)
+    legacy = calls.exclude(pk__in=direct.values("pk"))
+    prior_refusals = {
+        number
+        for arguments in legacy.values_list("arguments", flat=True)
         for pick in arguments.get("picks", [])
         if pick.get("whole_shop_model")
+        and isinstance(number := pick.get("library_item", pick.get("item")), int)
     }
+    for arguments, handoff in direct.values_list("arguments", "model_calls__handoff"):
+        # Older receipts lacked the IDs of the references actually sent.
+        sent = handoff.get("details", {}).get("whole_shop_model_numbers")
+        if sent is None:
+            sent = [
+                pick["library_item"]
+                for pick in arguments.get("picks", [])
+                if pick.get("whole_shop_model")
+            ]
+        prior_refusals.update(sent)
+    return prior_refusals
 
 
 def draw_starting_picture(
@@ -135,7 +144,7 @@ def draw_starting_picture(
     originals = {item.number: item for item in library_items.originals(scene.job)}
     photos: list[SelectedPhoto] = []
     pick_limit = page_views.MOST_PICTURES
-    used = len(picks) + len(earlier)
+    used = int(editing is not None) + len(picks) + len(earlier)
     if used > pick_limit:
         raise Refused(f"{pick_limit} at most, {used - pick_limit} left to remove from your picks.")
     if scene_references.excluded_among(scene, (pick.item for pick in picks)):
@@ -261,8 +270,7 @@ def draw_starting_picture(
             setting = (
                 "Draw the same action with a hand or a faceless person, without the shop model."
                 if fallback
-                else "Keep the shop model's clothes, setting and product, with the face out "
-                "of frame where possible."
+                else SHOP_MODEL_PROMPT
                 if shop_models
                 else ""
             )
@@ -313,7 +321,10 @@ def draw_starting_picture(
                         purpose=DRAW_PURPOSE,
                         prompt=prompt,
                         pictures=keys,
-                        details={"logo": logo_record},
+                        details={
+                            "logo": logo_record,
+                            "whole_shop_model_numbers": [photo.number for photo in shop_models],
+                        },
                     )
         if isinstance(key, BlockedBySafetyFilter):
             raise key

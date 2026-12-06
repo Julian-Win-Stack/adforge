@@ -295,6 +295,13 @@ def test_out_of_range_crops_are_fitted_and_previewed(
     assert cropped.sent is not None
     assert cropped.sent["form"]["focus_x"] == 100
     producer.told(
+        "Check an unusable crop.",
+        ("show_close_frame", {"scene": 1, "closeness": "NaN"}),
+        "I can preview a different crop.",
+    )
+    refused = results_of("show_close_frame")[-1]
+    assert refused.startswith("Refused:") and "closeness" in refused
+    producer.told(
         "Preview a closer view.",
         ("show_close_frame", {"scene": 1, "crop_y": -10, "closeness": 3}),
         "Here is the closer crop.",

@@ -7,6 +7,7 @@ from pytest_django import Settings
 
 from adforge import file_store
 from agents.models import ToolCall
+from agents.one_agent_scenes import WEARER_TAKE
 from agents.scene_prompts import BROLL_SOUND
 from chat.messages import chat_pictures
 from gateway.fake import FakeModel, turn
@@ -127,7 +128,7 @@ def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_pictur
     [scene_request] = handoffs("draw_scene_picture")
     portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
     assert portrait.file in scene_request["pictures"]
-    assert "Use their saved whole-person picture." in scene_request["prompt"]
+    assert WEARER_TAKE in scene_request["prompt"]
     assert worn["gender"] in scene_request["prompt"] and age in scene_request["prompt"]
 
     age_change = ("remake_person", {"name": "Kai", "remake": "look", "age": "late fifties"})

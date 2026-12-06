@@ -30,6 +30,7 @@ class ShowCloseFrame(Tool):
     crop_x: int = Field(default=50, description="Crop centre from the left, in % (0-100).")
     crop_y: int = Field(default=50, description="Crop centre from the top, in % (0-100).")
     closeness: float = Field(
+        allow_inf_nan=False,
         description=f"How many times closer than the whole frame, {MIN_CLOSENESS:g} to "
         f"{MAX_CLOSENESS:g}.",
     )
