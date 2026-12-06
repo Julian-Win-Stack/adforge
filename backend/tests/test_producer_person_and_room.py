@@ -303,11 +303,13 @@ def test_a_new_look_alone_keeps_voice_words_and_face_free_scene(
     assert stale_by_scene() == [every, [], every]
 
 
+@pytest.mark.parametrize("person_name", [None, "\t presenter "])
 def test_a_new_gender_widens_a_look_remake_and_keeps_the_approved_change_on_restart(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Say,
     session_id: str,
+    person_name: str | None,
 ) -> None:
     paid_before = len(paid_for())
     job = shown.job
@@ -317,7 +319,7 @@ def test_a_new_gender_widens_a_look_remake_and_keeps_the_approved_change_on_rest
     assert spoken_clip.scene is not None
     assert work.clip_voice_is_current(spoken_clip.scene, spoken_clip)
 
-    proposal = {"remake": "look", "gender": "man"}
+    proposal = {"remake": "look", "gender": "man", "name": person_name}
     owner_says(fake_model, say, "Make it a man.", ("remake_person", proposal))
 
     quote = ToolCall.objects.filter(tool="remake_person").latest("pk")

@@ -1,6 +1,6 @@
 """Create and change the presenter and the places where scenes are filmed."""
 
-from typing import Any, Literal, Self
+from typing import Literal, Self
 
 from django.db import transaction
 from pydantic import AliasChoices, Field, StrictInt
@@ -203,7 +203,7 @@ class RemakePerson(AdTool):
         voice = self.remake in ("voice", "both")
         photo = _presenter_photo(call, self.photo) if self.photo is not None else None
         instruction = (self.instruction or "").strip()
-        changed: dict[str, Any] = {
+        changed: dict[str, str] = {
             field: value.strip()
             for field, value in (
                 ("person_gender", self.gender),
@@ -462,6 +462,11 @@ class RemakeCastPerson(RemakePerson):
             return "\n".join(
                 [*notes, f'The voice of "{member.name}" is the same as before: nothing changed.']
             )
+        remake = self.remake
+        if look and voice and updated.voice == member.voice and updated.gender == member.gender:
+            remake = "look"
+            voice = False
+            notes.append("The voice and gender are the same as before, so only the look is remade.")
         affected = ad_cast.affected_scenes(job, member.name, look=look, voice=voice)
         refilm = []
         for scene in affected:
@@ -471,18 +476,23 @@ class RemakeCastPerson(RemakePerson):
                 refilm.append(scene)
         photo = _presenter_photo(call, self.photo) if self.photo is not None else None
         if refilm:
-            change = "look and voice" if self.remake == "both" else self.remake
+            change = "look and voice" if remake == "both" else remake
             excluded = {"ad", "approval", "confirmation", "person_name"}
             excluded.update(
                 name
                 for name in ("age", "wears_product", "worn_photo")
                 if getattr(self, name) is None
             )
-            proposal = self.model_dump(exclude=excluded)
+            proposal = self.model_dump(exclude=excluded) | {
+                "remake": remake,
+                "voice": self.voice if voice else None,
+                "name": member.name,
+                "photo_file": photo,
+            }
             quote = voice_changes.consent(
                 job,
                 call,
-                proposal | {"name": member.name, "photo_file": photo},
+                proposal,
                 refilm,
                 request_id=self.approval,
                 confirmation=self.confirmation,

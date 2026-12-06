@@ -17,7 +17,7 @@ from jobs.work import PORTRAIT_PROMPT, WORN_CAST_PROMPT
 
 from .conftest import ScriptedProducer, handoffs, photo, results_of
 from .test_free_scene_plan import free_plan, free_scene
-from .test_one_agent_film import film
+from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_write_plan import write_through_chat
 
@@ -211,6 +211,54 @@ def test_cast_voice_remakes_leave_out_look_boxes_and_can_do_nothing(
         results_of("remake_person")[-1]
         == 'The voice of "host" is the same as before: nothing changed.'
     )
+
+
+def test_a_both_remake_with_the_same_cast_voice_leaves_a_voice_only_clip_current(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    person = CAST[0]
+    line = "I use it every day."
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(shot(["host"]), shot([], "host", line), cast=[person]),
+    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told(
+        "Make the host and draw the narrated scene.",
+        ("create_person", {"name": "host"}),
+        draw(2),
+        turn(),
+    )
+    producer.steps.run_held()
+    fake_model.respond("transcribe_line", {"text": line})
+    producer.told("Film the narrated scene.", film(2), turn())
+    producer.steps.run_held()
+    producer.told("Keep the clip.", keep(2), turn())
+    job = Job.objects.get()
+    narrated = job.scenes.get(number=2)
+    assert narrated.status == Scene.Status.FINISHED
+
+    look = "A green jacket and short gray hair."
+    producer.told(
+        "Change the host's look while keeping the same voice.",
+        (
+            "remake_person",
+            {"name": "host", "remake": "both", "looks": look, "voice": person["voice"]},
+        ),
+        turn(),
+    )
+
+    answer = results_of("remake_person")[-1]
+    assert answer.startswith("voice-change-applied:v1 ")
+    assert "The voice and gender are the same as before, so only the look is remade." in answer
+    narrated.refresh_from_db()
+    job.refresh_from_db()
+    assert narrated.status == Scene.Status.FINISHED
+    assert job.cast == [person | {"looks": look}]
+    assert job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).count() == 2
 
 
 def test_a_widened_cast_remake_still_needs_a_portrait(

@@ -9,8 +9,6 @@ import json
 from datetime import datetime
 from typing import Any
 
-from django.db.models import Q
-
 from chat import messages
 from chat.models import Message
 from jobs.models import Job, Scene
@@ -192,10 +190,13 @@ def checkpoint(call: ToolCall, *, voice_changed: bool, text: str) -> str:
 
 def changed_after(job: Job, started: datetime) -> bool:
     """Whether an approved voice change supersedes work that started before it."""
-    return ToolCall.objects.filter(
-        Q(arguments__name__isnull=True) | Q(arguments__name=EARLIER_PRESENTER),
+    applied = ToolCall.objects.filter(
         job=job,
         tool="remake_person",
         result__startswith=voice_change_checkpoint(voice_changed=True),
         created_at__gt=started,
-    ).exists()
+    )
+    return any(
+        name is None or (isinstance(name, str) and name.strip() == EARLIER_PRESENTER)
+        for name in applied.values_list("arguments__name", flat=True)
+    )
