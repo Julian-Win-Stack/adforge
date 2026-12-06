@@ -168,17 +168,24 @@ def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
     for number, instruction in enumerate(instructions, 2):
         ask = f"Could you try again in scene 2 and {instruction.lower()}?"
         filing = file_change(ask, asked_change=1, instruction=instruction)
-        producer.told(ask, filing, filing, film(2, owner_asked=True), "I started a new angle.")
-        assert "Try history" in results_of("file_scene_change")[-2]
+        filings = (filing,) if number == 2 else (filing, filing)
+        producer.told(ask, *filings, film(2, owner_asked=True), "I started a new angle.")
+        answers = results_of("file_scene_change")[-len(filings) :]
+        assert answers[0].startswith("Filed the owner's change for scene 2.")
+        assert "Try history for asked change #1" in answers[0]
+        assert "A clearly different kind of action from every earlier try works best" in answers[0]
+        saved = AskedChangeFiling.objects.filter(owner_message__text=ask)
+        assert saved.count() == len(filings)
+        assert all(not filing.refusal for filing in saved)
+        assert all("Try history for asked change #1" not in reply for reply in answers[1:])
+        assert results_of("film")[-1].startswith("Started filming scene 2")
         assert len(asked_changes.tries_for(coverage)) == number - 1
         if number < limit:
             producer.woken(keep(2), "I kept the usable take.")
 
     ask = "Please try one more angle so the mug fills the frame."
     filing = file_change(ask, asked_change=1)
-    producer.told(
-        ask, filing, filing, film(2, owner_asked=True), "I’ll wait for the shot already filming."
-    )
+    producer.told(ask, filing, film(2, owner_asked=True), "I’ll wait for the shot already filming.")
     queued = results_of("file_scene_change")[-1]
     assert "Filed" in queued
     assert "inspect" in queued and "only if it is still needed" in queued

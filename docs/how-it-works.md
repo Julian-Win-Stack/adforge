@@ -209,11 +209,11 @@ count, even if it moves to a different position in the ad.
   keeps the previous clip. A technical breakdown with no clip leaves the try available in the
   same message. Filming another try after a counted run needs another owner request.
   [Counting and opening an asked-change run](../backend/agents/one_agent_changes.py)
-- **Before a repeat films.** The first repeat filing with tries left returns the earlier
-  instructions and results. The producer sends a clearly different action, or resends the
-  note as it is if the action already differs. If a try failed and tries remain, the producer
-  explains what's still wrong and what it tried.
-  [`_brief_repeat` and `run_ended`](../backend/agents/asked_changes.py)
+- **Before a repeat films.** The first repeat filing with tries left goes through and returns
+  earlier instructions and results once per scene and owner message. The Producer can film from
+  that filing. A clearly different action works best. If a try failed and tries remain, the
+  Producer explains what's still wrong and what it tried.
+  [Repeat history and run results](../backend/agents/asked_changes.py)
 - **After three tries by default.** The result of the last try tells the producer the change
   is closed on that scene. If the owner still wants it, the producer says plainly that it
   couldn't make the change, explains what it tried and offers the closest alternative.

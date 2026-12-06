@@ -36,7 +36,7 @@ KEPT_ON_HOLD = (
     "since it started (or that can't be told); saved, and reusable if it still suits:"
 )
 
-NOT_ON_HOLD = "the work is not on hold, so there is nothing to resume."
+NOT_ON_HOLD = "The work is not on hold, so there was nothing to resume."
 NOT_THEIR_WORDS = (
     "those words are not in a message the shop owner sent after the Pause. Copy their exact "
     "words that mean the work carries on; if no message of theirs says so, answer them and "
@@ -64,7 +64,7 @@ class Resume(Tool):
             session = lock_for_resume(call.session_id)
             since = session.on_hold_since
             if since is None:
-                raise Refused(NOT_ON_HOLD)
+                return NOT_ON_HOLD
             # Only words sent after the newest Pause carry the work on.
             newest = (
                 session.system_notes.filter(kind=SystemNote.Kind.PAUSED, created_at__gte=since)

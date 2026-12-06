@@ -848,11 +848,10 @@ def settle(
     handed back, as a ToolAnswer: whatever the tool does, refuses or raises, the agent is
     answered and the run goes on. A call not `counted` against the limit is code's work, as
     the fixing agent's is, not an answer to the shop owner's message. A `new` call, just
-    asked for, of an agent that asks why is refused when it has no `why`, once per tool in
-    the session; one `restarted`, left unfinished by a worker that stopped, is run as it was
-    asked. Either one run with no `why` is said in red. A `new` call of a turn the shop
-    owner cut since it began is left unrun for the caller to answer, and settle gives False;
-    otherwise True."""
+    asked for, or one `restarted` after a worker stopped, runs as asked. When either runs
+    without the required `why`, its answer reminds the agent and a warning is recorded.
+    A `new` call from a turn the shop owner cut is left unrun for the caller to answer.
+    In that case settle returns False. Otherwise it returns True."""
     from . import producer_tips
 
     if new:
@@ -876,6 +875,7 @@ def settle(
         None if committed else next((tool for tool in agent.tools if tool.name == call.tool), None)
     )
     blocked = None
+    ran_without_why = False
     with tracing.tool(call.tool, call.arguments, why=call.why) as traced:
         # Kept before the tool runs, for the scene steps it starts to find. A tool run again
         # after a restart is traced again, and the steps it starts then go inside that run.
@@ -897,8 +897,6 @@ def settle(
                 "plainly that you hit the limit of work for one message, what is done so far, "
                 "and that sending a message lets you carry on."
             )
-        elif new and agent.asks_why and not call.why and not _asked_why_before(agent, call):
-            answer = ToolAnswer.cant(f"{NO_WHY} Nothing was done.")
         elif _held_by_the_pause(agent, call, tool, exempt=not counted or began):
             answer = ToolAnswer.cant(
                 f"{REFUSED} {PAUSED} Nothing was done."
@@ -912,7 +910,8 @@ def settle(
                 blocked = error
                 answer = ToolAnswer.cant(f"{FAILED} {why_it_failed(error.error, 'the tool')}")
             # Said once it ran, so a tool that starts the ad's job keeps the line with it.
-            if (new or restarted) and agent.asks_why and not call.why:
+            ran_without_why = (new or restarted) and agent.asks_why and not call.why
+            if ran_without_why:
                 _say_it_ran_without_a_why(call)
         call.result = answer.text
         call.answer = answer.kind
@@ -933,6 +932,9 @@ def settle(
                 if call.answer == "made":
                     producer_tips.append_to(call)
                     fields.append("tip_files")
+            if ran_without_why:
+                answer = replace(answer, text=f"{call.result}\n{NO_WHY}")
+                call.result = answer.text
             call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
     if agent.name == "producer":
@@ -952,27 +954,13 @@ def settle(
     return True
 
 
-# What an agent that asks why is told of a call made without one. Said once per tool: the
-# same call made again without one runs, so a missing reason never stops the work.
-NO_WHY = (
-    f"{REFUSED} the call has no `why`. Every call takes one sentence saying why you are "
-    "making it now: call the tool again with it."
-)
-
-
-def _asked_why_before(agent: Agent, call: ToolCall) -> bool:
-    """Whether a call of the same tool before `call` in the session was refused for having
-    no `why`: the agent was told once, and isn't refused for it again."""
-    return call.session.tool_calls.filter(
-        agent=agent.name, tool=call.tool, id__lt=call.pk, result__startswith=NO_WHY
-    ).exists()
+NO_WHY = "This call had no `why`: give one sentence saying why you make each call next time."
 
 
 def _say_it_ran_without_a_why(call: ToolCall) -> None:
-    """Record, with a warning line, that a call ran with no reason kept for it, after the
-    agent was told once."""
+    """Record a warning when a call ran with no reason kept for it."""
     text = (
-        f"The {call.agent} made its {call.tool} call again without saying why, so it ran with "
+        f"The {call.agent} made its {call.tool} call without saying why, so it ran with "
         "no reason kept for it."
     )
     logger.warning("Session %s: %s", call.session_id, text)

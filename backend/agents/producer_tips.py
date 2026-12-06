@@ -13,6 +13,7 @@ from jobs.end_card_example import EXAMPLE_HEADING, working_card
 from jobs.models import PlanCard, ProducedItem, Scene
 
 from . import one_agent_note, plan_card, playbooks
+from .loop import NO_WHY
 from .models import ToolCall
 
 PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
@@ -131,7 +132,7 @@ def has_restorable_advice(call: ToolCall) -> bool:
 
 def _saved_advice(call: ToolCall, names: frozenset[playbooks.Playbook]) -> str:
     """Keep only the original files that the current ad work needs in a folded answer."""
-    _, separator, appendix = call.result.rpartition(_ADVICE_HEADING)
+    _, separator, appendix = call.result.removesuffix(f"\n{NO_WHY}").rpartition(_ADVICE_HEADING)
     if not separator:
         return ""
     books = [piece.strip() for piece in re.split(r"(?m)(?=^# )", appendix) if piece.strip()]
