@@ -9,11 +9,12 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents import tasks
 from agents.models import ToolCall
+from agents.scene_agent import draw_starting_picture
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import StepFinished
-from jobs import notices
+from jobs import library_items, notices, on_screen_check, plan_form
 from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
@@ -27,6 +28,7 @@ from .conftest import (
     recorded,
     results_of,
 )
+from .test_photo_quality import _detailed_photo, _png
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("saved_plan")]
@@ -144,6 +146,122 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     )
     assert '"status": "passed"' in second.text
     assert fake_model.left("produce") == 0
+
+
+@pytest.mark.parametrize("second_fails", [True, False], ids=["second-fails", "second-passes"])
+def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    settings: Settings,
+    second_fails: bool,
+) -> None:
+    settings.PRODUCER_MOST_NUDGES = 1
+    job = Job.objects.get()
+    # Scene 2 takes a different shop photo from the one its plan names.
+    job.scenes.filter(number=2).update(start_photo=1)
+    detail = file_store.save("detailed-shop-photo.png", _png(_detailed_photo(2000)))
+    job.product.library.filter(number=2).update(file=detail)
+    job.product.photos.filter(position=2).update(file=detail)
+    photos = []
+    for number, description in enumerate(
+        ("Former fitted view.", "Uneven light.", "Clear overhead view."), start=3
+    ):
+        job.product.photos.create(position=number, file=detail)
+        label = PictureLabel(
+            kind="side", side="side", alone="yes", colour="green", label=description
+        )
+        photos.append(add_to_library(job, detail, label, PagePhoto(photo=number)))
+    first_fit, failed, passed = photos
+    job.product.library.filter(number=failed.number).update(on_screen=on_screen_check.FAILS)
+    job.product.library.filter(number=passed.number).update(on_screen=on_screen_check.PASSES)
+    job.scenes.filter(number=1).update(start_photo=passed.number)
+
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond(
+        "check_scene_picture",
+        PICTURE_PASSES,
+        PICTURE_PASSES,
+        PICTURE_FAILS,
+        PICTURE_FAILS if second_fails else PICTURE_PASSES,
+        PICTURE_PASSES,
+    )
+    for number in (first_fit.number, 2):
+        fake_model.respond(
+            "produce",
+            turn(
+                calls=[("use_shop_photo", {"scene": 2, "library_item": number, "method": "crop"})]
+            ),
+        )
+        say(f"Fit library photo {number} for scene 2.")
+        assert results_of("use_shop_photo")[-1].startswith("Started fitting")
+        steps.run_next()
+
+    offered_photos = "Shop photos no scene of this ad starts from yet"
+    close_view = "The picture model tends to redraw small fine detail wrong"
+    for attempt in range(1, 4 if second_fails else 3):
+        fake_model.respond("produce", turn(calls=[draw()]))
+        say(f"Draw scene 1, attempt {attempt}.")
+        steps.run_next()
+        latest = [
+            event
+            for event in recent_results(fake_model)
+            if event.pictures and event.text.startswith("Scene 1's starting picture")
+        ][-1]
+        assert f"starting pictures {attempt} of 6" in latest.text
+        status = "failed" if attempt == 1 or (attempt == 2 and second_fails) else "passed"
+        assert f'"status": "{status}"' in latest.text.split("Compared with")[0]
+        if attempt == 1 or not second_fails:
+            assert all(
+                phrase not in latest.text
+                for phrase in ("has now failed", close_view, offered_photos)
+            )
+            continue
+        assert "This scene's starting picture has now failed 2 times." in latest.text
+        assert (
+            "Starting pictures of scenes 2 are already those scenes' own; "
+            "filmed again here, two scenes would look the same."
+        ) in latest.text
+        assert plan_form.CLOSE_VIEW_FACT in latest.text
+        assert (
+            offered_photos
+            + (" (use_shop_photo, or the end of a pinned push-in with show_close_frame):")
+            in latest.text
+        )
+        assert [line for line in latest.text.splitlines() if line.startswith("- ")] == [
+            f"- {library_items.library_line(item)}"
+            for item in library_of(job)
+            if item.number in (first_fit.number, passed.number)
+        ]
+        shown = latest.pictures[-1]
+        cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
+        assert any(picture["url"].endswith(shown.key) for picture in cards[0]["pictures"])
+
+    if second_fails:
+        scene = job.scenes.get(number=1)
+        second = scene.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE, version=2)
+        assert "has now failed 2 times." in draw_starting_picture.result(second).text
+
+
+def test_the_second_failure_says_when_every_shop_photo_is_claimed(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    job = Job.objects.get()
+    job.scenes.filter(number=2).update(start_photo=1)
+    job.scenes.create(number=3, kind=Scene.Kind.SILENT, start_photo=2)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_FAILS, PICTURE_FAILS)
+    for _ in range(2):
+        fake_model.respond("produce", turn(calls=[draw()]))
+        say("Draw scene 1.")
+        steps.run_next()
+
+    finished = [event for event in recent_results(fake_model) if event.pictures][-1]
+    assert finished.text.endswith("Every shop photo is already some scene's start.")
+    assert "Starting pictures of scenes" not in finished.text
+    assert "Shop photos no scene" not in finished.text
 
 
 def test_picture_tools_tell_the_producer_their_limits(

@@ -47,6 +47,8 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    check. If the Producer leaves out a visible wearer, the draw adds their saved whole-person
    picture and says so in the tool answer. The tool labels those references with their gender
    and age.
+   A scene's second failed starting picture lists shop photos no other scene starts from and
+   explains why a close view keeps small details better as a crop of a real shop photo.
    `use_shop_photo` fits original shop pixels. A shop photo needs at least 600 real pixels
    across the fitted frame to start a scene, unless the owner asks for that photo as the shot.
    Photos below the line can still be drawing references. `edit_scene_picture`,

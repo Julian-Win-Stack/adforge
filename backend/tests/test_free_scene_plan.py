@@ -180,6 +180,31 @@ def test_scene_choices_are_derived_from_the_free_plan(
     ]
 
 
+def test_the_planning_tools_explain_how_to_get_a_close_view(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, free_plan(free_scene()))
+
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    for name, scene in (
+        ("write_plan", "OneAgentReplannedScene"),
+        ("edit_scene", "FreeScenePlan"),
+        ("add_scene", "NewFreeScenePlan"),
+    ):
+        distance = tools[name].arguments.model_json_schema()["$defs"][scene]["properties"][
+            "distance"
+        ]
+        assert distance["description"] == (
+            "For a product shot, wide shows it in its setting, close fills the frame with "
+            "the product, and detail fills the frame with one part. "
+            "The picture model tends to redraw small fine detail wrong "
+            "(thin chains, small charms, fine print come out heavier or changed) "
+            "when asked for a new close view. So a close view is best a crop of the shop "
+            "photo's real pixels, used as the end of a pinned push-in (show_close_frame): "
+            "wide plus close is one shot, not two."
+        )
+
+
 def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:

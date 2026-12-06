@@ -149,6 +149,14 @@ class ScenePlan(BaseModel):
     product_motion: ProductMotion | None = None
 
 
+CLOSE_VIEW_FACT = (
+    "The picture model tends to redraw small fine detail wrong "
+    "(thin chains, small charms, fine print come out heavier or changed) when asked for a "
+    "new close view. So a close view is best a crop of the shop photo's real pixels, used "
+    "as the end of a pinned push-in (show_close_frame): wide plus close is one shot, not two."
+)
+
+
 class ProductShotChoices(BaseModel):
     product_setting: str = Field(
         default="",
@@ -158,7 +166,7 @@ class ProductShotChoices(BaseModel):
     distance: ShotDistance | None = Field(
         default=None,
         description="For a product shot, wide shows it in its setting, close fills the frame with "
-        "the product, and detail fills the frame with one part.",
+        "the product, and detail fills the frame with one part. " + CLOSE_VIEW_FACT,
     )
     plain_photo_reason: str = Field(
         default="",

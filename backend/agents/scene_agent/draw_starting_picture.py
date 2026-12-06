@@ -23,12 +23,14 @@ from jobs import (
     face_swap,
     library_items,
     notices,
+    on_screen_check,
     scene_references,
     side_photos,
     step_lines,
 )
 from jobs.library import LibraryEntry
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.plan_form import CLOSE_VIEW_FACT
 from jobs.recolour import recolour
 from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
@@ -539,6 +541,50 @@ def current_picture(call: ToolCall) -> ProducedItem | None:
     return picture
 
 
+def unused_starts(made: ProducedItem) -> str:
+    scene = made.scene
+    assert scene is not None
+    kind = ProducedItem.Kind.STARTING_PICTURE
+    failures = scene.produced.filter(kind=kind, version__lt=made.version).count()
+    if (made.ruling or {}).get("status") == "failed":
+        failures += 1
+    if failures < 2:
+        return ""
+
+    others = scene.job.scenes.exclude(pk=scene.pk)
+    claimed = set(others.values_list("start_photo", flat=True))
+    latest_starts = list(
+        scene.job.produced.filter(kind=kind, scene__in=others)
+        .order_by("scene_id", "-version")
+        .distinct("scene_id")
+        .values_list("scene__number", "sent__form__real_photo")
+    )
+    claimed.update(photo for _, photo in latest_starts if isinstance(photo, int))
+    lines = [
+        f"- {library_items.library_line(item)}"
+        for item in library_items.originals(scene.job)
+        if library_items.is_original_shop_photo(item)
+        and item.on_screen != on_screen_check.FAILS
+        and item.number not in claimed
+    ]
+
+    answer = f"\nThis scene's starting picture has now failed {failures} times."
+    if latest_starts:
+        numbers = ", ".join(str(number) for number in sorted(n for n, _ in latest_starts))
+        answer += (
+            f" Starting pictures of scenes {numbers} are already those scenes' own; "
+            "filmed again here, two scenes would look the same."
+        )
+    answer += f" {CLOSE_VIEW_FACT}"
+    if not lines:
+        return answer + " Every shop photo is already some scene's start."
+    return (
+        answer + " Shop photos no scene of this ad starts from yet "
+        "(use_shop_photo, or the end of a pinned push-in with show_close_frame):\n"
+        + "\n".join(lines)
+    )
+
+
 def result(made: ProducedItem) -> ToolResult:
     assert made.scene_id is not None
     previous_id = (made.sent or {}).get("compared_with")
@@ -569,6 +615,7 @@ def result(made: ProducedItem) -> ToolResult:
             f"Starting picture {made.pk}: {json.dumps(made.ruling)}{comparison}{dropped}"
             + lifecycle.picture_words(made)
             + (f" {changes}" if changes else "")
+            + unused_starts(made)
         ),
         pictures=pictures,
     )
