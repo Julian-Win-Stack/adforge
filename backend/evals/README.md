@@ -170,6 +170,12 @@ not refused, and the ad joins with both scenes. A chat costs about $1 of text: p
 `--usd-per-chat 1.20`. On Dec 6 2026, main refused that keep in 3 of 3 chats and the
 Producer filmed scene 2 again; with the change all 3 keeps were accepted with no new film.
 
+`short-ideas-card-lines` (#1257) asks a page-read chat for three ideas and measures the first
+`show_plan_card` call, refused or not: it passes when every idea's whole-ad sentence has at most
+24 words and every shot line at most 16. The app itself never counts words; the boxes'
+descriptions only advise. On Dec 5 2026 main passed 1 of 3 chats (shot lines up to 19 words)
+and the branch 3 of 3 (sentences 14 to 16 words, shot lines 9 to 14).
+
 ### Timed music briefs (#1143)
 
 The two cases give the Producer short plans for an invented paper lantern and a desk pinball
