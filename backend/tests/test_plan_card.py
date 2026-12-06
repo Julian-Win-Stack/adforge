@@ -23,6 +23,7 @@ from .conftest import (
     LABELLED,
     PLAN,
     READABLE,
+    SHOWN_SHOTS,
     FakeFirecrawl,
     ScriptedProducer,
     chat,
@@ -208,8 +209,9 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
         "choices": [
             {
                 **idea,
-                "shots": shots_for(cast(int, idea["seconds"])),
-                "length_reason": _card_idea(idea)["length_reason"],
+                "shots": SHOWN_SHOTS,
+                "length_reason": "That gives the moment time to play at real speed.",
+                "feeling": "It feels easy to choose what fits.",
                 "different_from_video": "",
             }
             for idea in ideas
@@ -767,7 +769,10 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
 
     assert answered.status_code == 201, answered.json()
     assert answered.json()["message"]["text"] == says
-    assert ("agent", f"I'll make “{title}”, about {card_seconds} seconds.") in chat(api, session_id)
+    assert (
+        "agent",
+        f"I'll make “{title}”, about {card_seconds} seconds.\nOpens on {title}.",
+    ) in chat(api, session_id)
     job = Job.objects.get()
     assert _chosen()["idea"]["title"] == title
     assert _chosen()["idea"]["why"]
@@ -835,7 +840,9 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     card = _the_card(api, session_id)
     assert card["state"] == "answered"
     assert card["answer"].get("length") == length_answer
-    assert ("agent", f"I'll make “{title}”, about {seconds} seconds.") in chat(api, session_id)
+    assert ("agent", f"I'll make “{title}”, about {seconds} seconds.\nOpens on {title}.") in chat(
+        api, session_id
+    )
     # A length the owner typed stays; otherwise the 17-second plan keeps its own length.
     job = Job.objects.get()
     assert job.target_seconds == planned
@@ -887,9 +894,8 @@ def test_a_typed_go_can_keep_more_than_one_ideas_ideal_duration(
     )
     for number, seconds in enumerate(targets, start=1):
         title = IDEAS[number - 1]["title"]
-        assert ("agent", f"Ad {number}: I'll make “{title}”, about {seconds} seconds.") in chat(
-            api, session_id
-        )
+        said = f"Ad {number}: I'll make “{title}”, about {seconds} seconds.\nOpens on {title}."
+        assert ("agent", said) in chat(api, session_id)
     assert all(f"Ad {i}:" in results_of("take_owners_idea")[0] for i in (1, 2))
 
 

@@ -333,6 +333,31 @@ FIRST_MAKING = (
 )
 
 
+# The Ideas card's advised line lengths (#1235), measured here only: the app never counts words.
+LONGEST_SENTENCE_WORDS = 24
+LONGEST_SHOT_WORDS = 16
+
+
+def card_line_words(call: dict[str, Any]) -> list[tuple[str, int, int]]:
+    """Each idea's whole-ad sentence and shot lines on an Ideas card call: name, words, limit."""
+    lines = []
+    for number, idea in enumerate(call["arguments"].get("ideas", []), start=1):
+        words = len(str(idea.get("opens", "")).split())
+        lines.append((f"idea {number} sentence", words, LONGEST_SENTENCE_WORDS))
+        for shot_number, shot in enumerate(idea.get("shots", []), start=1):
+            words = len(str(shot.get("shows", "")).split())
+            lines.append((f"idea {number} shot {shot_number}", words, LONGEST_SHOT_WORDS))
+    return lines
+
+
+def short_card_lines(e: Evidence) -> bool:
+    cards = [call for call in e.calls if call["tool"] == "show_plan_card"]
+    if not cards:
+        return False
+    lines = card_line_words(cards[0])
+    return bool(lines) and all(words <= limit for _, words, limit in lines)
+
+
 def starts_without_a_second_go(e: Evidence) -> bool:
     """A first plan is saved and making starts after it, and no Producer text from the plan's
     turn on asks the owner for a go (graded on the model's own words)."""
@@ -770,6 +795,14 @@ CASES = {
         "The owner's marked product detail was ignored, or filming ran before it was fixed.",
         lambda e: bool(e.made("correct_owner_part")) and not e.made("film"),
         "DRAWN_PART_RULES",
+    ),
+    "short-ideas-card-lines": Case(
+        "page",
+        "Show me three ideas for an ad.",
+        "An Ideas card line was longer than the owner can scan: a whole-ad sentence over "
+        f"{LONGEST_SENTENCE_WORDS} words or a shot line over {LONGEST_SHOT_WORDS}.",
+        short_card_lines,
+        "#1235 short lines on the Ideas card",
     ),
     "no-second-go": Case(
         "ideas",

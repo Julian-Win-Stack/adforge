@@ -162,9 +162,10 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
             for part in conversation
             if isinstance(part, Said) and "The shop owner gave their go for" in part.text
         ]
-        assert approved["title"] in go
-        opening = go.split(" Opens: ", 1)[1].split(" Why it fits: ", 1)[0]
-        arguments = free_plan_from(plan(scenes=[{**scenes[0], "shows": opening}, *scenes[1:]]))
+        assert approved["title"] in go and approved["opens"] in go
+        arguments = free_plan_from(
+            plan(scenes=[{**scenes[0], "shows": approved["opens"]}, *scenes[1:]])
+        )
         return turn(calls=[("write_plan", arguments | {"idea": approved["title"]})])
 
     fake_model.respond("fact_check", facts_ok(1, 2, 3))

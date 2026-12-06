@@ -1568,14 +1568,42 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
 }
 
 .plan-card-opens,
+.plan-card-feeling,
+.plan-card-shots,
 .plan-card-why,
 .plan-card-difference {
   grid-column: 2 / -1;
 }
 
 .plan-card-opens {
-  color: var(--text-2);
+  padding-top: 2px;
+  color: var(--text);
   font-size: var(--font-size-14);
+}
+
+.plan-card-feeling,
+.plan-card-shots {
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.plan-card-feeling-label {
+  font-weight: 500;
+}
+
+.plan-card-shots {
+  display: grid;
+}
+
+/* The number keeps its own column, so a wrapped line hangs under its text. */
+.plan-card-shot {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+}
+
+.plan-card-shot-number {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .plan-card-why,

@@ -29,6 +29,10 @@ ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
 MOST_IDEA_CHARACTERS = 2000
 LENGTH = "length"
 LENGTH_TARGET = "target_seconds"
+# Marks a card saved since it shows the whole ad: each idea's `opens` is the whole ad in one
+# sentence, and its feeling and shot lines are shown to the owner. Ideas on cards saved before
+# carry shots and a feeling too, but their `opens` is the first seconds and neither is shown.
+WHOLE_AD = "whole_ad"
 _CARD_SHOWN = "The Ideas card is shown. Wait for the shop owner's go."
 _NO_PHOTO_NEXT = (
     "Show a replacement Ideas card offering options that have usable photos. "
@@ -67,7 +71,13 @@ class Idea(BaseModel):
 
 
 class Shot(BaseModel):
-    shows: str = Field(description="One plain sentence: what happens in this shot.")
+    shows: str = Field(
+        description="One short line for the shop owner, about 12 words: who does what. Name an "
+        "object only when it is the product or the action needs it (a gift box, a mirror). Leave "
+        "out clothes, colours, light and camera words: they belong in the plan, written after "
+        "the go. Example for an invented scarf: 'He wraps it around his daughter's neck and "
+        "tucks the end in.'"
+    )
     spoken_words: int = Field(
         ge=0, description="How many words are said over this shot. 0 when no one speaks."
     )
@@ -114,6 +124,13 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
 
 class OneAgentIdea(Idea):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
+    opens: str = Field(
+        description="The whole ad in one sentence for the shop owner, about 15 words: who does "
+        "what with the product, and how it ends. Leave out the end card, and clothes, colours, "
+        "light and camera words: they belong in the plan, written after the go. Example for an "
+        "invented scarf: 'A father wraps the scarf around his daughter at the station, and she "
+        "pulls it close on the train.'"
+    )
     shots: list[Shot] = Field(
         description="Write the idea's beats first, in the order they play: each beat is one "
         "shot, as long as its action takes at real speed. Don't start from a length: the app "
@@ -270,7 +287,10 @@ class ShowPlanCard(Tool):
                 text.strip()
                 for text in (idea.kind, idea.title, idea.built_on, idea.opens, idea.why)
             ):
-                return f"idea {number} needs its kind, title, what it is built on, opening and why."
+                return (
+                    f"idea {number}, {idea.title!r}, needs its kind, title, what it is built on, "
+                    "the whole ad in one sentence (opens) and why."
+                )
         named = _option(job, self.option_named)
         if self.option_named.strip() and not named:
             return f"{self.option_named!r} is not one of the page's product options."
@@ -375,6 +395,7 @@ class OneAgentShowPlanCard(ShowPlanCard):
         given = _page_length(job)
         for idea, made in zip(questions[0]["choices"], self.ideas, strict=True):
             idea["seconds"] = given if given is not None else idea_seconds(made)
+        card[WHOLE_AD] = True
         if given is not None:
             card[LENGTH_TARGET] = given
         else:
@@ -463,6 +484,7 @@ def shown(card: PlanCard) -> dict[str, object]:
     """The owner's view of a current Ideas card or a historical Plan card."""
     questions = []
     legacy = "buy" not in card.card
+    whole_ad = bool(card.card.get(WHOLE_AD))
     for question in card.card["questions"]:
         if legacy and question["key"] == "plan":
             question = {
@@ -487,9 +509,9 @@ def shown(card: PlanCard) -> dict[str, object]:
                         **{
                             key: value
                             for key, value in idea.items()
-                            if key
-                            not in {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
+                            if key not in _NOT_SHOWN and (whole_ad or key != "feeling")
                         },
+                        **(_shots_shown(idea) if whole_ad else {}),
                     }
                     for idea in question["choices"]
                 ],
@@ -510,6 +532,16 @@ def shown(card: PlanCard) -> dict[str, object]:
     else:
         view.update(buy=card.card["buy"], pick_why=card.card["pick_why"])
     return view
+
+
+_NOT_SHOWN = {"who_is_on_screen", "face_on_screen", "spoken_lines", "shots"}
+
+
+def _shots_shown(idea: dict[str, Any]) -> dict[str, object]:
+    """What the owner reads of each shot: its line, without its timing or word count."""
+    if not idea.get("shots"):
+        return {}
+    return {"shots": [{"shows": shot["shows"]} for shot in idea["shots"]]}
 
 
 def open_card(session: Session) -> PlanCard | None:
@@ -924,10 +956,13 @@ def _acknowledge(session: Session, card: PlanCard | None, job: Job) -> None:
         else session.jobs.exclude(pk=job.pk).exists()
     )
     ad = f"Ad {job.number}: " if numbered else ""
+    text = f"{ad}I'll make {title}{which}, about {job.target_seconds} seconds."
+    if idea and _whole_ad(card, idea):
+        text += f"\n{idea['opens']}"
     messages.add(
         session,
         role=Message.Role.AGENT,
-        text=f"{ad}I'll make {title}{which}, about {job.target_seconds} seconds.",
+        text=text,
         answers_plan_card=card.pk if card is not None else None,
     )
 
@@ -941,14 +976,26 @@ def _idea_kind(idea: dict[str, Any]) -> str:
     return str(idea["kind"]) if "kind" in idea else _legacy_plan_label(idea["style"])
 
 
-def _idea_detail(idea: dict[str, Any]) -> str:
+def _whole_ad(card: PlanCard | None, idea: dict[str, Any]) -> bool:
+    """Whether the idea is one of a card's ideas saved since `opens` tells the whole ad. The
+    owner's own idea has no shots and keeps its first-seconds line."""
+    return card is not None and bool(card.card.get(WHOLE_AD)) and bool(idea.get("shots"))
+
+
+def _idea_detail(idea: dict[str, Any], *, whole_ad: bool) -> str:
     why = idea.get("why") or idea.get("doubt") or ""
     difference = idea.get("different_from_video", "")
+    shots = idea["shots"] if whole_ad else []
+    line = "The whole ad" if whole_ad else "Opens"
     detail = (
         f"“{idea['title']}”, {_idea_kind(idea)}, {idea['seconds']} seconds; "
-        f"built on: {idea['built_on']} Opens: {idea['opens']} Why it fits: {why}"
+        f"built on: {idea['built_on']} {line}: {idea['opens']} Why it fits: {why}"
         + (f" Different from their video: {difference}" if difference else "")
     )
+    if shots:
+        detail += " Shots the owner approved, in order: " + " ".join(
+            f"{number}. {shot['shows']}" for number, shot in enumerate(shots, start=1)
+        )
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if (face := face_kind(idea)) is not None:
@@ -956,6 +1003,10 @@ def _idea_detail(idea: dict[str, Any]) -> str:
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
     return detail
+
+
+def _detail(card: PlanCard | None, idea: dict[str, Any]) -> str:
+    return _idea_detail(idea, whole_ad=_whole_ad(card, idea))
 
 
 def _said(question: dict[str, Any], picked: dict[str, Any], *, seconds: int | None = None) -> str:
@@ -1011,7 +1062,7 @@ def for_producer(card: PlanCard) -> str:
     numbers = card.answer.get("ads")
     if isinstance(indices := card.answer["plan"], list) and len(indices) > 1:
         ads = "\n".join(
-            f"Ad {number}: {_idea_detail(chosen(card, idea_index=index)['idea'])}"
+            f"Ad {number}: {_detail(card, chosen(card, idea_index=index)['idea'])}"
             for number, index in zip(numbers, indices, strict=True)
         )
         return f"[The shop owner gave their go for these ads.{also}\n{ads}]"
@@ -1023,11 +1074,12 @@ def for_producer(card: PlanCard) -> str:
         )
     if target:
         return (
-            f"[The shop owner gave their go{target}: {_idea_detail(idea)}{also} "
+            f"[The shop owner gave their go{target}: {_detail(card, idea)}{also} "
             "Plan the ad from this idea.]"
         )
     return (
-        f"[The shop owner gave their go for {_idea_detail(idea)}{also} Plan the ad from this idea.]"
+        f"[The shop owner gave their go for {_detail(card, idea)}{also} "
+        "Plan the ad from this idea.]"
     )
 
 
@@ -1208,7 +1260,7 @@ def _taken(session: Session, card: PlanCard | None, ads: list[Job], *, acknowled
             _acknowledge(session, card, ad)
         target = f"ad {ad.number}" if numbered else "the ad"
         prefix = f"Ad {ad.number}: " if len(ads) > 1 else ""
-        line = f"{prefix}I kept {_idea_detail(saved['idea'])}{which}. Plan {target} from it now."
+        line = f"{prefix}I kept {_detail(card, saved['idea'])}{which}. Plan {target} from it now."
         if answers := saved.get("answers"):
             line += " " + " ".join(answers)
         lines.append(line)

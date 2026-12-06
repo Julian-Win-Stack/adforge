@@ -1312,6 +1312,10 @@ def shots_for(seconds: int) -> list[dict[str, Any]]:
     ]
 
 
+# The owner's view of `shots_for`'s shots: their lines, without timing.
+SHOWN_SHOTS = [{"shows": "A hand picks up the mug."}, {"shows": "Steam rises from the coffee."}]
+
+
 def checked_plan(**changes: Any) -> dict[str, Any]:
     """The Producer's usual test ad, written directly on the checked plan form."""
     return plan_for_scenes(PLAN, seconds=5, **changes)

@@ -129,3 +129,26 @@ def test_a_described_shot_passes_only_when_the_first_plan_change_is_saved() -> N
     retried = Evidence(before={}, after={}, calls=[refused, _call("write_plan")], replies=[])
     assert score(case, retried) == case.failure
     assert score(case, Evidence(before={}, after={}, calls=[], replies=[])) == case.failure
+
+
+def _card(sentence: str, shot: str) -> dict[str, object]:
+    idea = {"title": "Gift", "opens": sentence, "shots": [{"shows": shot}, {"shows": shot}]}
+    return {
+        "tool": "show_plan_card",
+        "arguments": {"ideas": [idea, idea, idea]},
+        "answer": "made",
+        "refused": False,
+    }
+
+
+def test_the_ideas_card_lines_are_short_enough_to_scan() -> None:
+    case = CASES["short-ideas-card-lines"]
+    short = _card(" ".join(["word"] * 24), " ".join(["word"] * 16))
+    long_shot = _card("A dad wraps a scarf.", " ".join(["word"] * 17))
+    long_sentence = _card(" ".join(["word"] * 25), "He tucks it in.")
+    assert score(case, Evidence({}, {}, [short], [])) is None
+    assert score(case, Evidence({}, {}, [long_shot], []))
+    assert score(case, Evidence({}, {}, [long_sentence], []))
+    assert score(case, Evidence({}, {}, [], []))
+    # Only the first card is measured, even if it was refused.
+    assert score(case, Evidence({}, {}, [dict(long_shot, refused=True), short], []))

@@ -8,7 +8,14 @@ from rest_framework.test import APIClient
 from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
-from .conftest import ScriptedProducer, given_to_the_producer, handoffs, results_of, shots_for
+from .conftest import (
+    SHOWN_SHOTS,
+    ScriptedProducer,
+    given_to_the_producer,
+    handoffs,
+    results_of,
+    shots_for,
+)
 from .test_plan_card import CARD, _answer, _card_shown, _messages, _the_card
 from .test_plan_idea_and_purpose import a_plan
 
@@ -32,7 +39,6 @@ def _directions() -> list[dict[str, Any]]:
             "why": "It gives the buyer a way to imagine the product in use.",
             "length_reason": "The idea shows one change.",
             "who_is_on_screen": people,
-            "face_on_screen": "no_one" if people.startswith("No one") else "face_shows_feeling",
             "spoken_lines": lines,
             "feeling": feeling,
         }
@@ -102,10 +108,10 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     assert card["questions"][0]["choices"] == [
         {
             **{
-                key: value
-                for key, value in idea.items()
-                if key not in {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
+                key: idea[key]
+                for key in ("kind", "title", "built_on", "opens", "why", "length_reason", "feeling")
             },
+            "shots": SHOWN_SHOTS,
             "different_from_video": "",
             "seconds": 15,
         }
