@@ -88,6 +88,7 @@ from . import (
     page_source,
     page_text,
     photo_quality,
+    photo_urls,
     photos,
     picker_grids,
     product_card,
@@ -1021,13 +1022,12 @@ def save_photos(
     kept_for: dict[str, ProductPhoto] = {}
     for had in page_photos:
         _keep_for_its_copies(kept_for, had, [had.source_url, *had.copy_links])
-    # Each kept photo's fingerprint: only needed when a link was seen small, so a read with
-    # none reads no kept file again.
-    prints: list[tuple[int, ProductPhoto]] = []
-    if seen_small:
-        for had in page_photos:
-            if (kept_print := photos.fingerprint_of(file_store.read(had.file))) is not None:
-                prints.append((kept_print, had))
+    # Each kept photo's look, so a picture that is the same photo at another size (or a
+    # thumbnail cut from it) is kept once, judged by the pictures, not the picker.
+    looks: list[tuple[photos.Look, ProductPhoto]] = []
+    for had in page_photos:
+        if (kept_look := photos.look_of(file_store.read(had.file))) is not None:
+            looks.append((kept_look, had))
     this_read: list[tuple[ProductPhoto, bool, tuple[int, int] | None]] = []
     count = page_photos.count()
     skipped = []
@@ -1035,6 +1035,10 @@ def save_photos(
         if count >= page.MAX_PHOTOS:
             break
         if url in links:
+            continue
+        # A buyer's photo from a review section is never the shop's own, whatever the
+        # picker said.
+        if photo_urls.from_reviews(url) or photo_urls.from_reviews((as_given or {}).get(url, "")):
             continue
         group = list(copies.get(url, (url,))) if copies is not None else []
         if url in seen_small:
@@ -1070,12 +1074,19 @@ def save_photos(
                 )
             )
             continue
-        fingerprint = photos.fingerprint_of(content) if seen_small else None
-        if (
-            fingerprint is not None
-            and (copy := _alike_kept(prints, fingerprint, any_kept=url in seen_small)) is not None
-        ):
+        look = photos.look_of(content)
+        if look is not None and (found := _same_photo_kept(looks, look)) is not None:
+            kept_look, copy = found
             _merge_face(copy, url, faces)
+            if copy.pk is None and photos.bigger(look, kept_look):
+                # The bigger copy is kept: the one being saved in this read takes its file.
+                _take_bigger_copy(job, copy, url, content, look)
+                looks[looks.index(found)] = (look, copy)
+                this_read = [
+                    (photo, note, look.size if photo is copy else had_size)
+                    for photo, note, had_size in this_read
+                ]
+            links.add(url)
             continue
         count += 1
         links.add(url)
@@ -1093,8 +1104,8 @@ def save_photos(
         )
         this_read.append((kept, has_face is None, size))
         _keep_for_its_copies(kept_for, kept, [url, *group])
-        if fingerprint is not None:
-            prints.append((fingerprint, kept))
+        if look is not None:
+            looks.append((look, kept))
     to_note = [photo for photo, needs_note, _ in this_read if needs_note]
 
     def face_in(photo: ProductPhoto) -> bool:
@@ -1110,20 +1121,24 @@ def save_photos(
     return skipped
 
 
-def _alike_kept(
-    prints: Sequence[tuple[int, ProductPhoto]], fingerprint: int, *, any_kept: bool
-) -> ProductPhoto | None:
-    """The kept photo whose file looks like the one with `fingerprint`, if one does: among
-    every kept photo when `any_kept` (the new one was seen small), else among the kept photos
-    seen small only, as the picker's copy groups decide the rest."""
-    return next(
-        (
-            kept
-            for kept_print, kept in prints
-            if (any_kept or kept.seen_small) and photos.alike(fingerprint, kept_print)
-        ),
-        None,
-    )
+def _same_photo_kept(
+    looks: Sequence[tuple[photos.Look, ProductPhoto]], look: photos.Look
+) -> tuple[photos.Look, ProductPhoto] | None:
+    """The kept photo, with its look, that is the same photo as the one with `look` at
+    another size or as a thumbnail cut from it, if one is."""
+    return next((found for found in looks if photos.same_photo(look, found[0])), None)
+
+
+def _take_bigger_copy(
+    job: Job, kept: ProductPhoto, url: str, content: bytes, look: photos.Look
+) -> None:
+    """Give a photo being saved in this read the file of a bigger copy of it, fetched from
+    `url`; the smaller copy's link stays among its copies."""
+    extension = Path(kept.file).suffix
+    kept.file = file_store.save(f"jobs/{job.pk}/photos/{uuid4().hex}{extension}", content)
+    kept.pixel_note = photo_quality.pixel_note(job, kept.file, content)
+    kept.copy_links = [*dict.fromkeys([*kept.copy_links, kept.source_url])]
+    kept.source_url = url
 
 
 def _keep_for_its_copies(

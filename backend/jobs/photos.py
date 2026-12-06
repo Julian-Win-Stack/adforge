@@ -11,7 +11,7 @@ import io
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, NamedTuple, Self
+from typing import Any, Literal, NamedTuple, Self
 from urllib.parse import urlparse
 
 from PIL import Image, ImageOps, ImageStat
@@ -25,8 +25,13 @@ from . import colours, product_options
 from .colours import NONE, entries, entry
 from .library import Alone, Kind, PictureLabel, PrintedText, Side
 from .models import Job
+from .photo_urls import from_reviews as from_reviews
 from .photo_urls import full_size as full_size
 from .photo_urls import same_key as same_key
+
+# Where a picked picture sits on the page. A picture in a reviews section is a buyer's photo
+# and is never kept (picked_links), whatever list the picker put it in.
+type Place = Literal["gallery", "description", "reviews", "elsewhere"]
 
 # Old saved answers can omit this field. New calls offer the model the three categories.
 type PrintedTextAnswer = PrintedText | SkipJsonSchema[None]
@@ -76,7 +81,7 @@ the numbered pictures (alt text, and where the picture links to if it links to a
 and a list of the numbered text pieces (the piece's first line or heading, and its text, \
 including text a visitor has to click open).
 
-Keep every selling picture, wherever it sits: the big photo at the top, the gallery and its \
+Keep every picture the shop uses to sell: the big photo at the top, the gallery and its \
 thumbnails, photos in the description, lifestyle and in-use photos, how-to pictures, size \
 charts, packaging and pictures of every version the shopper can choose. If the page sells \
 two products together, keep the pictures of both. Keep pictures that show what this page \
@@ -86,6 +91,10 @@ Leave out only cards made of words alone and distractions: rows sending the shop
 products, any picture linking to another product's page, ads for something else, the shop logo, \
 icons, badges, payment marks, and pictures in pop-ups and sign-up forms. If you're unsure \
 whether a photo is a distraction, keep it.
+
+Leave out every picture in a reviews, customer photos, buyer, creator, "shop the look", social \
+or shoppable section, even when it shows this product: those are buyers' photos, not the \
+shop's. A picture inside a review, next to a buyer's name, stars or a review's words is one.
 
 Answer gallery_images with the I numbers you kept from the product's own gallery and \
 more_images with the I numbers you kept from elsewhere on the page.
@@ -104,6 +113,10 @@ version only. Give colours in the colour chooser's own names whenever it has one
 Last, pictures: one entry for every picture you picked, in gallery_images, more_images or \
 record_images, each with these fields:
 - picture: its mark, "I<n>", or "R<n>" for an official photo.
+- place: where the picture sits on the page: gallery (the product's own photo gallery or \
+its thumbnails), description (the product's description or details), reviews (a reviews, \
+customer photos, buyer, creator or social section), or elsewhere. An official photo R<n> is \
+gallery.
 - copy_group: a number shared by every copy of one photo: the same shot at another size, crop \
 or file, on the page or among the official photos. Every other photo gets a number of its own. \
 Pick every copy as usual; the group says they are one photo, and one copy is kept.
@@ -199,6 +212,11 @@ class PickedPicture(BaseModel):
 
     picture: str = Field(
         description='The picture\'s mark: "I<n>", or "R<n>" for an official photo.'
+    )
+    place: Place = Field(
+        default="gallery",
+        description="Where the picture sits on the page: gallery, description, reviews or "
+        "elsewhere.",
     )
     copy_group: int = Field(
         description="The same number for every copy of one photo (another size, crop or file "
@@ -477,9 +495,11 @@ def picked_links(
 ) -> list[PickedLink]:
     """The picked photos' links, the gallery's, then the rest of the page's, then the
     record's official photos. Numbers the page or record didn't show are dropped, and so are
-    marks of pictures that weren't picked."""
+    marks of pictures that weren't picked, pictures the picker placed in a reviews section and
+    links known to be buyers' review photos (photo_urls.from_reviews)."""
     by_number = {picture["n"]: picture for picture in numbered(marks)}
-    return [
+    in_reviews = {picture.picture for picture in picked.pictures if picture.place == "reviews"}
+    links = [
         PickedLink(
             best_url(by_number[number]),
             widest_url(by_number[number]),
@@ -492,6 +512,13 @@ def picked_links(
         PickedLink(full_size(record_urls[number - 1]), record_urls[number - 1], None, f"R{number}")
         for number in picked.record_images
         if 1 <= number <= len(record_urls)
+    ]
+    return [
+        link
+        for link in links
+        if link.mark not in in_reviews
+        and not from_reviews(link.url)
+        and not from_reviews(link.as_given)
     ]
 
 
@@ -700,6 +727,89 @@ def dhash(content: bytes) -> int:
         for x in range(16):
             bits = (bits << 1) | (pixels[y * 17 + x] > pixels[y * 17 + x + 1])
     return bits
+
+
+# Two pictures are the same photo at two sizes only when their average colours are at most
+# this far apart on every channel (0 to 255), since the fingerprint ignores colour.
+MOST_COLOUR_APART = 10
+# A smaller picture is tried as a crop of the bigger one at this many places along the side it
+# was cut from, as a thumbnail is often a crop of the photo (Etsy's 340 x 270 of a square).
+CROP_PLACES = 9
+# Pictures whose shapes (width / height) differ by at most this much are compared whole.
+SAME_SHAPE = 0.03
+
+
+class Look(NamedTuple):
+    """What is kept of a picture to tell whether another is the same photo at another size:
+    its size in pixels and a small copy of it."""
+
+    size: tuple[int, int]
+    small: Image.Image
+
+
+def look_of(content: bytes) -> Look | None:
+    """A picture's Look, or None when it can't be read as a picture."""
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            flat = Image.new("RGBA", image.size, "white")
+            flat.alpha_composite(image.convert("RGBA"))
+            small = flat.convert("RGB")
+            small.thumbnail((256, 256))
+            return Look(image.size, small)
+    except OSError, ValueError, Image.DecompressionBombError:
+        return None
+
+
+def _bits(image: Image.Image) -> int:
+    pixels = image.convert("L").resize((17, 16)).tobytes()
+    bits = 0
+    for y in range(16):
+        for x in range(16):
+            bits = (bits << 1) | (pixels[y * 17 + x] > pixels[y * 17 + x + 1])
+    return bits
+
+
+def _crops(image: Image.Image, shape: float) -> Iterator[Image.Image]:
+    """`image` whole when its shape is near `shape`, else cut to `shape` at CROP_PLACES places
+    along its longer side."""
+    width, height = image.size
+    if abs(width / height - shape) <= SAME_SHAPE * shape:
+        yield image
+        return
+    if width / height > shape:
+        cut = max(1, round(height * shape))
+        for place in range(CROP_PLACES):
+            left = round((width - cut) * place / (CROP_PLACES - 1))
+            yield image.crop((left, 0, left + cut, height))
+    else:
+        cut = max(1, round(width / shape))
+        for place in range(CROP_PLACES):
+            top = round((height - cut) * place / (CROP_PLACES - 1))
+            yield image.crop((0, top, width, top + cut))
+
+
+def _colours_near(one: Image.Image, other: Image.Image) -> bool:
+    means = zip(ImageStat.Stat(one).mean, ImageStat.Stat(other).mean, strict=True)
+    return all(abs(a - b) <= MOST_COLOUR_APART for a, b in means)
+
+
+def same_photo(one: Look, other: Look) -> bool:
+    """Whether two pictures are one photo at two sizes, or the smaller a crop of the bigger
+    (a thumbnail): the smaller one's fingerprint is near the bigger one's, whole or cut to
+    the smaller one's shape, and their colours are near. Judged by the pictures alone, not
+    their links or what the picker said."""
+    small, big = sorted((one, other), key=lambda look: look.size[0] * look.size[1])
+    shape = small.size[0] / small.size[1]
+    small_bits = _bits(small.small)
+    return any(
+        alike(small_bits, _bits(crop)) and _colours_near(small.small, crop)
+        for crop in _crops(big.small, shape)
+    )
+
+
+def bigger(one: Look, other: Look) -> bool:
+    """Whether `one` has more pixels than `other`."""
+    return one.size[0] * one.size[1] > other.size[0] * other.size[1]
 
 
 def fingerprint_of(content: bytes) -> int | None:

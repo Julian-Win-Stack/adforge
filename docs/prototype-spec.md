@@ -163,6 +163,30 @@ Each entry: **What** changes for the Producer, **Why** (the evidence), **Where**
 - **Shown by ads.** Not yet run. Not proven that this alone changes the stories. Count in the next run: people key moments where a hand touches the product or the other person (round 4: 0).
 - **Done when.** Both lines are gone, nothing replaces them, and the kept sentence reads well alone.
 
+### 15. Photos from a customer review section never enter the photo library
+
+- **What.** (1) The photo picker's instructions (`PICK_INSTRUCTIONS`) no longer say "keep every selling picture, wherever it sits". They now tell it to leave out every picture in a reviews, customer photos, buyer, creator, "shop the look", social or shoppable section, even when it shows the product, as they already did for videos there. (2) The picker says where each kept picture sits, in a new `place` field: gallery, description, reviews or elsewhere. Code drops any picture it placed in reviews. (3) Code also drops links known to be buyers' review photos, whatever the picker says: Etsy review photos (`/iap/` links) and photos served by review apps (Vitals, Judge.me, Loox, Stamped, Okendo, Yotpo, Reviews.io, Trustpilot, Junip, Opinew, Air Reviews, Ali Reviews, Rivyo). This check runs both on the picker's links and when photos are saved, so the page's declared photos are covered too.
+- **Why.** In round 6 (runs/cleanup-proto-dec5/round-6-astra/round6-full.json), pearl page photos 3 and 4 and bird page photos 2 and 3 were Etsy `/iap/` review photos. The picker put them in the library as ordinary page photos. Pearl photo 4 reached ad 3's opening and two end cards. The only guard was the looks check guessing who took a photo, and it flipped between runs (round 5 no, round 6 yes). Julian, Dec 6 2026: "why is a buyer's review photo in the library? There is a logic bug there." He approved this fix on Dec 6.
+- **Where.** `backend/jobs/photos.py`: `PICK_INSTRUCTIONS`, `Place`, `PickedPicture.place`, `picked_links`. `backend/jobs/photo_urls.py`: `REVIEW_PHOTO_HOSTS`, `from_reviews`. `backend/jobs/work.py`: `save_photos`.
+- **Shown by ads.** Not yet run. Count in the next run: library photos with an `/iap/` or review-app link (round 6: pearl 2, bird 2).
+- **Done when.** No review-section photo is in the library of either test product, and the shop's own photos are all still there.
+
+### 16. Always fetch the shop's biggest copy of a photo, Etsy included
+
+- **What.** `full_size` now turns Etsy's sized links (`il_794xN.`, `il_340x270.` and the like) into `il_fullxfull.`, the photo at the size the shop uploaded, and turns a cropped copy's link (`/c/<x>/<y>/<w>/<h>/il/`) into the photo's own link (`/r/il/`). If the bigger link can't be fetched, the photo is fetched from the page's own link, as for every other shop (`jobs.work._photo_at`).
+- **Why.** `full_size` knew Shopify, Amazon, BigCommerce and WordPress, but not Etsy, so Etsy photos were kept at the page's display size. The bird gallery photo was saved at 794 x 1059 while Etsy serves it at 2250 x 3000 (checked on the public links, Dec 6). Julian approved this fix on Dec 6.
+- **Where.** `backend/jobs/photo_urls.py`: `full_size`, `ETSY_SIZE`.
+- **Shown by ads.** Not yet run. Count in the next run: pixel size of each kept Etsy photo (round 6: bird photo 1 at 794 x 1059).
+- **Done when.** Every kept Etsy gallery photo is the `il_fullxfull` copy.
+
+### 17. Keep one photo when the library would hold it twice at two sizes
+
+- **What.** When photos are saved, each downloaded picture is compared with every photo already kept, by the pictures themselves and not by the picker's copy groups: the smaller one's fingerprint is compared with the bigger one's, whole or cut to the smaller one's shape at nine places (a thumbnail is often a crop), and their average colours must also be close (the fingerprint ignores colour). When two are the same photo, one is kept, at the bigger size. If the photo being kept in this read is the smaller one, it takes the bigger one's file and link, and the small link stays among its copies. A photo kept in an earlier read is never changed. Two links that lead to the same full-size file after entry 16 are kept once as well.
+- **Why.** In round 6, pearl photo 2 was a 340 x 270 thumbnail of photo 1 (same Etsy picture id 5113769584). The picker's copy groups missed it, and the looks check called it "sharp" because it is never told a photo's pixel size. Before, files were compared only for photos the picker saw small. Checked on the round 6 Etsy photos: all 20 thumbnails were matched to their own full photo, with 0 wrong matches among 400 thumbnail pairs and 190 pairs of different full photos. Julian approved this fix on Dec 6.
+- **Where.** `backend/jobs/photos.py`: `Look`, `look_of`, `same_photo`, `bigger`. `backend/jobs/work.py`: `save_photos`, `_same_photo_kept`, `_take_bigger_copy` (replaces `_alike_kept`).
+- **Shown by ads.** Not yet run. Count in the next run: photos in each library that are another photo's smaller copy (round 6: pearl 1).
+- **Done when.** No library holds the same photo twice, and the copy it keeps is the biggest one fetched.
+
 ## Testing Decisions
 
 This is a prototype: no new tests, existing tests may break. The proof is one real run:
