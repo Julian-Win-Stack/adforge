@@ -115,15 +115,27 @@ NO_FACE_IDEA = {
     "title": "Light across the glaze",
     "built_on": "The glaze and the hand-sized shape.",
     "opens": "Morning light slides across the mug's glaze.",
+    "reason_seen": "The mug's shape is visible as both hands settle around it.",
+    "special_shot": "A close shot shows the mug's curved handle and finish.",
     "shots": [
         {
             "shows": "Morning light slides across the mug on a table.",
+            "product_where": "On the table.",
+            "differs_from_before": "First shot.",
             "seconds": 4,
             "spoken_words": 0,
         },
-        {"shows": "A slow close pass along the curved handle.", "seconds": 4, "spoken_words": 0},
+        {
+            "shows": "A slow close pass along the curved handle.",
+            "product_where": "The mug sits on the table, with the handle in close-up.",
+            "differs_from_before": "Closer to the handle.",
+            "seconds": 4,
+            "spoken_words": 0,
+        },
         {
             "shows": "The mug held in both hands, framed from the shoulders down.",
+            "product_where": "In the drinker's hands.",
+            "differs_from_before": "The mug is lifted from the table.",
             "seconds": 5,
             "spoken_words": 0,
         },

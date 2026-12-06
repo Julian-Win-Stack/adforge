@@ -7,6 +7,7 @@ clips are real tiny videos."""
 
 from collections.abc import Callable
 from dataclasses import asdict
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models import Sum
+from django.utils import timezone
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
@@ -27,7 +29,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import stale, work
 from jobs.library import PAGE_VIEW_TIER, LookFrame, OwnerPhoto, library_of
-from jobs.models import Job, ProducedItem, Product, Scene
+from jobs.models import Job, PlanCard, ProducedItem, Product, Scene
 from jobs.notices import warnings_for_ad
 from jobs.reference_photos import clean_photo_of
 
@@ -641,7 +643,7 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
     fake_model.respond(
         "produce",
         *scripted_turns(
-            ("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": [1]}),
+            ("add_to_library", {"photos": [{"photo": 1, "shows": LID_ON}], "videos": [1, 1]}),
             file_change(2, note),
             ("set_references", {"scene": 2, "piece": {"video": 1, "moment": 1}}),
             "I saved both references.",
@@ -657,6 +659,9 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
     assert drawn == {"prompt": clean_photo_of(LID_ON), "pictures": [raw]}
     assert handoffs("label_photo")[-1]["shows"] == LID_ON
     assert LID_ON in [each["keep"] for each in handoffs("check_cut_out")]
+    assert "Code changed: owner video 1 was named twice and went in once." in answer_of(
+        "add_to_library"
+    )
     [video] = job.product.videos.all()
     assert entries[frame_number].source == LookFrame(video=video.position, second=1.0)
     assert "Video moment: video 1, moment 1" in answer_of("set_references")
@@ -839,36 +844,111 @@ def test_a_clean_picture_the_checks_filter_refuses_is_kept_and_said_in_red(
 
 
 @pytest.mark.parametrize(
-    ("asked", "refused"),
+    ("asked", "result", "kind"),
     [
-        ({"photos": [], "videos": []}, "name at least one of the shop owner's photos or videos."),
         (
-            {
-                "photos": [{"photo": 1, "shows": LID_ON}, {"photo": 1, "shows": LID_ON}],
-                "videos": [],
-            },
-            "name each photo and video once.",
+            {"photos": [], "videos": []},
+            "No photo or video was named, so nothing was added.",
+            "made",
         ),
-        ({"photos": [{"photo": 1, "shows": " "}], "videos": []}, "say what each photo shows."),
+        (
+            {"photos": [{"photo": 1, "shows": " "}], "videos": []},
+            "Refused: say what each photo shows. Nothing was done.",
+            "cant",
+        ),
     ],
 )
-def test_an_attachment_asked_for_wrongly_is_refused_and_nothing_is_added(
+def test_empty_or_incomplete_attachment_choices_do_not_change_the_library(
     fake_model: FakeModel,
-    producer: ScriptedProducer,
     watched: Watched,
     api: APIClient,
     session_id: str,
     asked: dict[str, Any],
-    refused: str,
+    result: str,
+    kind: str,
 ) -> None:
     before = len(library_of(Job.objects.get()))
-    fake_model.respond("produce", *scripted_turns(("add_to_library", asked), "Sorry."))
+    fake_model.respond("produce", *scripted_turns(("add_to_library", asked), "I see."))
 
     sending(api, session_id, "The lid on.", photos=[photo(7)])
 
-    assert answer_of("add_to_library") == f"Refused: {refused} Nothing was done."
+    call = calls_of("add_to_library")[-1]
+    assert (call.result, call.answer) == (result, kind)
     assert len(library_of(Job.objects.get())) == before
     assert watched.paid_for() == []
+
+
+def test_an_attachment_named_twice_is_added_once_with_the_last_description(
+    producer: ScriptedProducer, page_read: str
+) -> None:
+    producer.told(
+        "Use the mug with the lid on.",
+        (
+            "add_to_library",
+            {
+                "photos": [{"photo": 1, "shows": "The lid alone"}, {"photo": 1, "shows": LID_ON}],
+                "videos": [],
+            },
+        ),
+        "It's saved for the ad.",
+        photos=[("lid.png", photo(7))],
+    )
+
+    answer = answer_of("add_to_library")
+    assert "Code changed: owner photo 1 was named twice and went in once." in answer
+    assert "use file_scene_change before drawing or filming." not in answer
+    assert Job.objects.get().product.library.filter(source__came_from="owner_photo").count() == 1
+    (drawn,) = handoffs("make_reference_photo_picture")
+    assert drawn["prompt"] == clean_photo_of(LID_ON)
+
+
+def test_an_empty_library_call_still_requires_a_product_page(producer: ScriptedProducer) -> None:
+    producer.told(
+        "I have no files yet.",
+        ("add_to_library", {"photos": [], "videos": []}),
+        "Send a product page first.",
+    )
+    assert answer_of("add_to_library") == (
+        "Refused: the product page hasn't been read yet, and their files go into its library. "
+        "Nothing was done."
+    )
+    assert not Job.objects.exists()
+
+
+def test_an_empty_library_call_leaves_the_ideas_card_open_for_an_idle_ad(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    from .test_plan_card import CARD, _answer, _card_shown, _the_card
+
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert (
+        _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True).status_code
+        == 201
+    )
+    first = Job.objects.get(session_id=session_id)
+    music = first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
+    long_ago = timezone.now() - timedelta(minutes=31)
+    ProducedItem.objects.filter(pk=music.pk).update(created_at=long_ago)
+    ToolCall.objects.filter(job=first).update(finished_at=long_ago)
+    producer.told("Show more ideas.", turn(calls=[("show_plan_card", CARD)]))
+    newer = PlanCard.objects.filter(session_id=session_id).latest("id")
+    assert newer.replaced_at is None
+
+    producer.told(
+        "I have no new files.",
+        ("add_to_library", {"photos": [], "videos": []}),
+        "We can keep the current library.",
+    )
+
+    call = calls_of("add_to_library")[-1]
+    assert (call.answer, call.result) == (
+        "made",
+        "No photo or video was named, so nothing was added.",
+    )
+    assert call.job_id is None
+    newer.refresh_from_db()
+    assert newer.replaced_at is None
 
 
 def test_an_attachment_can_join_the_product_library_before_any_ad_is_planned(

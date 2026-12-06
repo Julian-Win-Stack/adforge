@@ -148,13 +148,10 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
     during_scene = (1.0, 6.0)
     during_end_card = (7.0, 8.5)
     assert loudness(movie, "music", between=during_scene) > -40
-    assert loudness(movie, "voice", between=during_scene) == pytest.approx(
-        loudness(movie, "voice", between=during_end_card), abs=2
-    )
-    assert (
-        loudness(movie, "voice", between=during_scene)
-        < loudness(fake_model.clips["video-1"], "voice", between=during_scene) - 20
-    )
+    # Music leaks a little into the voice band. Its end-card fade lowers that noise floor.
+    source_voice = loudness(fake_model.clips["video-1"], "voice", between=during_scene)
+    for span in (during_scene, during_end_card):
+        assert loudness(movie, "voice", between=span) < source_voice - 20
     producer.told("Show the ad again.", ("assemble_ad", {}), "Here it is again.")
     assert job.produced.get(kind=ProducedItem.Kind.FINISHED_AD) == ad
 

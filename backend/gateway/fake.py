@@ -97,6 +97,7 @@ def _as_the_tools_take(outcome: Turn, tools: Sequence[ToolSpec]) -> Turn:
         return outcome
     return Turn(
         says=outcome.says,
+        reasoning_items=outcome.reasoning_items,
         calls=tuple(
             ToolRequest(
                 call_id=call.call_id,

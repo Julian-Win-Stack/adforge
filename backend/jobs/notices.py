@@ -225,6 +225,7 @@ EVAL_JUDGE_UNAVAILABLE = _developer("eval_judge_unavailable")
 PAGE_READ_AGAIN = _developer("page_read_again", product_wide=True)
 PICTURES_ON_AZURE = _developer("pictures_on_azure")
 TEXT_ON_OPENAI = _developer("text_on_openai")
+REASONING_DROPPED = _developer("reasoning_dropped")
 JUDGE_FIRST_QUESTION = _developer("judge_first_question")
 CLIP_DESCRIPTION_UNAVAILABLE = _developer("clip_description_unavailable")
 PART_CHECK_UNCHECKED = _developer("part_check_unchecked")
@@ -271,8 +272,6 @@ BEATS_NOT_FOUND = _developer("beats_not_found")
 # An earlier track was too short for a music-only ad's full timeline.
 MUSIC_REPEATED_FOR_AD = _developer("music_repeated_for_ad")
 MUSIC_REFUSED = _developer("music_refused")
-# The ad's music faded at its end instead of ending on its song's own final hit (#1180).
-MUSIC_ENDING_NOT_FOUND = _developer("music_ending_not_found")
 ANSWER_BROKE_A_RULE = _developer("answer_broke_a_rule")
 FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.

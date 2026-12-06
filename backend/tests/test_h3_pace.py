@@ -1,5 +1,5 @@
 """She speaks in a natural chatty voice (#451): unsuitable voices are planned again, each pace is
-measured and kept without filming it again, and the ad opens on its first word."""
+measured and kept without filming it again, and the ad keeps the action before its first word."""
 
 import json
 from collections.abc import Callable
@@ -116,7 +116,7 @@ def test_a_slow_clip_has_its_pace_recorded_and_is_kept_without_filming_again(
     assert not any("words_per_second" in text for _, text in chat(api, session_id))
 
 
-def test_the_ad_opens_on_its_first_word_not_on_the_silence_before_it(
+def test_the_ad_keeps_the_action_before_its_first_word(
     fake_model: FakeModel,
     talking_scene_2: Job,
     producer: ScriptedProducer,
@@ -139,9 +139,9 @@ def test_the_ad_opens_on_its_first_word_not_on_the_silence_before_it(
     assert clip.seconds is not None
     ad = talking_scene_2.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert ad.cuts[0]["clip"] == clip.pk
-    assert ad.cuts[0]["clip_start"] == pytest.approx(1.15, abs=0.001)
-    assert ad.cuts[0]["voice_clip_start"] == pytest.approx(1.15, abs=0.001)
-    assert ad.seconds == pytest.approx(clip.seconds - 1.15 + END_CARD_SECONDS, abs=0.001)
-    # The first word, and its caption, come within 0.3 seconds of the ad's start.
-    assert 0 < ad.captions[0]["start"] <= 0.3
+    assert ad.cuts[0]["clip_start"] == ad.cuts[0]["voice_clip_start"] == 0
+    transcript = talking_scene_2.produced.get(kind=ProducedItem.Kind.TRANSCRIPT)
+    cut_end = min(clip.seconds, float(transcript.words[-1]["end"]) + 0.5)
+    assert ad.seconds == pytest.approx(cut_end + END_CARD_SECONDS, abs=0.001)
+    assert ad.captions[0]["start"] == pytest.approx(1.2, abs=0.01)
     assert " ".join(row["text"] for row in ad.captions) == LINE

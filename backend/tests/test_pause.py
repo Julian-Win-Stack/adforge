@@ -355,13 +355,14 @@ def test_a_pause_pressed_while_a_turns_calls_run_lets_the_running_one_finish_and
 
     monkeypatch.setattr(read_ad, "run", pressed_while_reading)
     why = "Scene 1 opens the ad."
+    draw, arguments = scene_call(1, why)
     fake_model.respond(
         "produce",
         turn(
             says="Reading the ad, then drawing.",
             calls=[
                 ("read_ad", {"scene": None, "why": why}),
-                scene_call(1, why),
+                (draw, arguments | {"why": ""}),
                 ("create_music", {"mood": "calm", "why": why}),
             ],
         ),

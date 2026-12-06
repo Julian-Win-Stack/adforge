@@ -359,6 +359,35 @@ def test_a_page_pasted_in_the_panel_is_shown_to_the_producer_when_it_looks(
     assert seen["result"].count(advice) == 1
 
 
+def test_see_page_fits_a_library_start_before_one(
+    read: None, producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    producer.told(
+        "Show the page and the first library photos.",
+        ("see_page", {"from_library_number": 0}),
+        "Here they are.",
+    )
+    call = ToolCall.objects.get(tool="see_page")
+    assert call.answer == "made"
+    assert "Code changed: the library starts at 1." in call.result
+    assert any("Library pictures 1" in picture["label"] for picture in call.pictures)
+    offered = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    product_fields = offered["correct_product_card"].arguments.model_fields
+    part_fields = offered["correct_owner_part"].arguments.model_fields
+    assert "A name or brand fits in 200 characters, a real size in 300." in (
+        product_fields["value"].description or ""
+    )
+    assert "Only a scene that holds an owner part (set_owner_part)" in (
+        part_fields["scene"].description or ""
+    )
+    assert "Wait until the scene's clip finishes before correcting it." in " ".join(
+        offered["correct_owner_part"].description.split()
+    )
+    assert "scene note goes in that scene's picks, or this tool says why not" in " ".join(
+        offered["cant_use_owner_files"].description.split()
+    )
+
+
 def test_see_page_before_any_page_is_read_is_refused(producer: ScriptedProducer) -> None:
     producer.told("Hi", ("see_page", {}), "Send me your product link.")
 

@@ -71,6 +71,7 @@ from .types import (
     RefusedForMoney,
     ToolRequest,
     ToolSpec,
+    ToolUse,
     Transcription,
     TranscriptionHandoff,
     TranscriptionProvider,
@@ -312,6 +313,19 @@ def take_turn(
     an earlier one, handed the same words, isn't this one's to take again. A `snapshot` of
     what the agent works on is given after its conversation."""
     handoff, shown = _turn_input(conversation, tools, snapshot=snapshot)
+    # The reasoning given back is sent, but neither recorded nor matched: it is the model's
+    # own, encrypted, and the same conversation without it is the same turn.
+    record_handoff = _without_reasoning(handoff)
+    reasoning_dropped = False
+
+    def drop_reasoning(detail: str) -> None:
+        from chat.models import Message
+        from jobs import notices
+
+        nonlocal reasoning_dropped
+        reasoning_dropped = True
+        notices.record(session, notices.REASONING_DROPPED, detail, Message.Level.PROBLEM)
+
     request = TurnRequest(
         purpose=purpose,
         model=catalog.MODEL_FOR_PURPOSE[purpose],
@@ -319,21 +333,26 @@ def take_turn(
         handoff=handoff,
         tools=tuple(tools),
         images=tuple(_load(image) for image in shown),
+        on_reasoning_dropped=drop_reasoning,
     )
     images = _shown(shown)
     # A turn paid for before the worker stopped, but not yet kept, is taken again for free.
     answered = _answered_before(
-        handoff, purpose=purpose, session=session, images=images, since=since
+        record_handoff, purpose=purpose, session=session, images=images, since=since
     )
     if answered is not None:
         return _turn_from(answered)
     provider = _agents()
 
     def take(on_openai: bool) -> _Made[Turn]:
+        # Any fallback after the provider discarded encrypted items uses the same input.
+        attempt = (
+            dataclasses.replace(request, handoff=record_handoff) if reasoning_dropped else request
+        )
         reply = (
-            provider.take_turn(request, on_openai=True)
+            provider.take_turn(attempt, on_openai=True)
             if on_openai
-            else provider.take_turn(request)
+            else provider.take_turn(attempt)
         )
         # Kept with what the turn did, so its record and its trace show why it chose.
         reasoning = {"reasoning": reply.reasoning} if reply.reasoning else {}
@@ -355,7 +374,7 @@ def take_turn(
         purpose,
         request.model,
         provider.name,
-        handoff,
+        record_handoff,
         take,
         images,
         session=session,
@@ -368,8 +387,24 @@ def replay_turn(
 ) -> Turn | None:
     """Read this paid turn only if its conversation, tools and pictures still match."""
     handoff, shown = _turn_input(conversation, tools)
-    answered = _answered_before(handoff, purpose=record.purpose, images=_shown(shown), pk=record.pk)
+    answered = _answered_before(
+        _without_reasoning(handoff), purpose=record.purpose, images=_shown(shown), pk=record.pk
+    )
     return _turn_from(answered) if answered is not None else None
+
+
+def _without_reasoning(handoff: TurnHandoff) -> TurnHandoff:
+    """`handoff` without the reasoning items given back with its tool uses."""
+    return handoff.model_copy(
+        update={
+            "conversation": [
+                each.model_copy(update={"reasoning": []})
+                if isinstance(each, ToolUse) and each.reasoning
+                else each
+                for each in handoff.conversation
+            ]
+        }
+    )
 
 
 def _turn_input(
@@ -398,13 +433,16 @@ def last_turn_given(session: Session, purpose: str) -> list[Happened] | None:
 
 def _turn_output(turn: Turn) -> dict[str, Any]:
     """A turn as its model call records it."""
-    return {
+    output: dict[str, Any] = {
         "says": turn.says,
         "calls": [
             {"call_id": call.call_id, "tool": call.tool, "arguments": call.arguments}
             for call in turn.calls
         ],
     }
+    if turn.reasoning_items:
+        output["reasoning_items"] = list(turn.reasoning_items)
+    return output
 
 
 def _without_unrecordable_step_lines(turn: Turn) -> Turn:
@@ -422,7 +460,11 @@ def _without_unrecordable_step_lines(turn: Turn) -> Turn:
 
 def _turn_from(output: dict[str, Any]) -> Turn:
     """The turn a model call recorded."""
-    return Turn(says=output["says"], calls=tuple(ToolRequest(**call) for call in output["calls"]))
+    return Turn(
+        says=output["says"],
+        calls=tuple(ToolRequest(**call) for call in output["calls"]),
+        reasoning_items=tuple(output.get("reasoning_items") or ()),
+    )
 
 
 @text_step(if_unset=True)
@@ -1550,8 +1592,11 @@ def _send_to_trace(traced: tracing.Traced, call: ModelCall) -> None:
         "audio_seconds": call.audio_seconds,
         "video_seconds": call.video_seconds,
     }
+    output = call.output
+    if isinstance(output, dict) and call.purpose == "produce" and "reasoning_items" in output:
+        output = {key: value for key, value in output.items() if key != "reasoning_items"}
     traced.made(
-        output=call.output,
+        output=output,
         files=[made] if isinstance(made, str) else [],
         input_tokens=call.input_tokens,
         output_tokens=call.output_tokens,

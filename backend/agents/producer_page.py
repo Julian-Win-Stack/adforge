@@ -114,7 +114,8 @@ class CorrectProductCard(Tool):
     line: product_card.CardLine = Field(description="The one Product card line to correct.")
     value: str = Field(
         description="The exact replacement words from the owner's quote, including units. Use an "
-        "empty string when the owner asks to clear this line or says it is unknown."
+        "empty string when the owner asks to clear this line or says it is unknown. A name or "
+        "brand fits in 200 characters, a real size in 300."
     )
     owner_quote: str = Field(
         description="The exact clause in the shop owner's message that states the corrected fact "
@@ -248,8 +249,7 @@ def start_owner_link(session: Session) -> ToolCall | None:
 
 class ReadPage(Tool):
     """Start a job for an ad, from the link to the product's page. Reads the page and keeps
-    its text and its product photos: everything the ad says and shows comes from them. Says
-    which photos were skipped and why."""
+    its text and its product photos. Says which photos were skipped and why."""
 
     name = "read_page"
     stops_ad_when_filter_blocks = True
@@ -589,12 +589,15 @@ class SeePage(Tool):
         job = _product_job(call)
         if job is None or not _page_read(job):
             raise Refused("no product page has been read yet, so there is nothing to see.")
-        first = 1 if self.from_library_number is None else self.from_library_number
-        if first < 1:
-            raise Refused("the first library number must be at least 1.")
-        return page_for_producer.with_the_page(
-            job, "The product page as it stands:", from_library_number=first
+        requested = 1 if self.from_library_number is None else self.from_library_number
+        shown = page_for_producer.with_the_page(
+            job, "The product page as it stands:", from_library_number=max(1, requested)
         )
+        if requested < 1:
+            return ToolResult(
+                f"{shown.text}\nCode changed: the library starts at 1.", shown.pictures
+            )
+        return shown
 
 
 def _not_downloaded(skipped: list[SkippedPhoto]) -> str:

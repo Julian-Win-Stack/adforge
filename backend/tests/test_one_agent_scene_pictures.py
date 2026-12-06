@@ -13,10 +13,20 @@ from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import StepFinished
+from jobs import notices
 from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, WorkerStopped, chat, handoffs, results_of
+from .conftest import (
+    MUG_FRONT,
+    MUG_SIDE,
+    HeldSteps,
+    WorkerStopped,
+    chat,
+    handoffs,
+    recorded,
+    results_of,
+)
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("saved_plan")]
@@ -134,6 +144,63 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     )
     assert '"status": "passed"' in second.text
     assert fake_model.left("produce") == 0
+
+
+def test_picture_tools_tell_the_producer_their_limits(
+    fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn())
+    say("What picture can we draw?")
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    drawing = tools["draw_scene_picture"]
+    assert "takes at most 16 references" in drawing.description
+    assert "Send draws for independent scenes in the same turn" not in drawing.description
+    picks = drawing.arguments.model_json_schema()["properties"]["picks"]["description"]
+    assert all(phrase in picks for phrase in ("how-to photo", "owner part", "excluded"))
+    assert "A scene holds one owner part; to change a saved part use correct_owner_part." in (
+        tools["set_owner_part"].description
+    )
+    for tool, fields in (
+        ("use_shop_photo", {"focus_x": "0-100", "focus_y": "0-100"}),
+        ("show_close_frame", {"crop_x": "0-100", "crop_y": "0-100", "closeness": "1.5 to 2.5"}),
+    ):
+        properties = tools[tool].arguments.model_json_schema()["properties"]
+        for field, span in fields.items():
+            assert span in properties[field]["description"]
+            assert not ({"minimum", "maximum"} & properties[field].keys())
+
+
+def test_a_full_draw_reports_the_packaging_photo_it_could_not_send(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+) -> None:
+    job = Job.objects.get()
+    job.scenes.filter(number=1).update(
+        kind=Scene.Kind.TALKING, product_state="in its box", packaging_photo=2
+    )
+    packaging = job.product.photos.get(position=2).file
+    fake_model.respond(
+        "produce",
+        turn(calls=[draw(picks=[{"library_item": 1, "take": "Match the cup."}] * 16)]),
+        turn(),
+    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+
+    say("Draw a person holding the boxed cup.")
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    steps.run_held()
+
+    (request,) = handoffs("draw_scene_picture")
+    assert packaging not in request["pictures"]
+    (finished,) = recent_results(fake_model)
+    reason = "Code left out packaging photo 2: the picture model's 16 references were full."
+    assert reason in finished.text
+    ((_, notice),) = recorded(api, session_id, kind=notices.PACKAGING_PHOTO_NOT_SENT.name)
+    assert reason in notice
 
 
 def test_a_missing_reference_is_refused_before_work_starts(

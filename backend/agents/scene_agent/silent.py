@@ -53,10 +53,10 @@ class PhotoFit(BaseModel):
         "Choose extend if they would be cut off and the background can continue cleanly.",
     )
     focus_x: int = Field(
-        default=50, ge=0, le=100, description="Crop centre as a percent of the width from the left."
+        default=50, description="Crop centre as a percent (0-100) of the width from the left."
     )
     focus_y: int = Field(
-        default=50, ge=0, le=100, description="Crop centre as a percent of the height from the top."
+        default=50, description="Crop centre as a percent (0-100) of the height from the top."
     )
     continues_above: str | None = Field(
         default=None, description="For extend, one short line on what continues above the photo."
@@ -64,6 +64,17 @@ class PhotoFit(BaseModel):
     continues_below: str | None = Field(
         default=None, description="For extend, one short line on what continues below the photo."
     )
+
+    def focus(self) -> tuple[int, int]:
+        """The crop centre, moved inside 0-100."""
+        return min(max(self.focus_x, 0), 100), min(max(self.focus_y, 0), 100)
+
+    def focus_note(self) -> str:
+        """What code changed in the crop centre (empty when nothing)."""
+        x, y = self.focus()
+        if (x, y) == (self.focus_x, self.focus_y):
+            return ""
+        return f"Code moved the crop centre to {x}%, {y}%."
 
     def fit_photo(
         self,
@@ -78,6 +89,7 @@ class PhotoFit(BaseModel):
         number = original.number
         above = " ".join((self.continues_above or "").split())
         below = " ".join((self.continues_below or "").split())
+        x, y = self.focus()
         with step_lines.showing(
             scene.job,
             step_lines.MAKING_STARTING_PICTURE,
@@ -90,8 +102,8 @@ class PhotoFit(BaseModel):
                 fitted = real_photo.fit(
                     scene.job,
                     original.file,
-                    self.focus_x,
-                    self.focus_y,
+                    x,
+                    y,
                     extended=str(drawn.output["file"]) if drawn and drawn.output else None,
                     method=self.method,
                     continues_above=above,
@@ -168,8 +180,8 @@ class PhotoFit(BaseModel):
             form={
                 "real_photo": number,
                 "how": fitted.how,
-                "focus_x": self.focus_x,
-                "focus_y": self.focus_y,
+                "focus_x": x,
+                "focus_y": y,
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
             },
             previous_picture=current_picture(call),

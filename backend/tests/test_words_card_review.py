@@ -65,7 +65,7 @@ def test_scene_preview_selects_the_first_retained_frame_of_a_nonaligned_cut(tmp_
         capture_output=True,
         timeout=25,
     )
-    (base,) = assembly.planned_cuts([(1, 7, 0.16, "")], opening_cut=0, last_words=[None])
+    (base,) = assembly.planned_cuts([(1, 7, 0.16, "")], last_words=[None])
     cut = replace(base, clip_start=0.04, clip_end=0.20)
     preview = assembly.picture_at_words_time(source, cut, 0, tmp_path / "first.png")
     with Image.open(BytesIO(preview)) as image:
