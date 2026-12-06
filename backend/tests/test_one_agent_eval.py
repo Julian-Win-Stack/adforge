@@ -119,3 +119,13 @@ def test_music_briefs_for_two_products_must_name_different_instruments() -> None
     assert not distinct_instruments(
         "Start immediately with piano, no drums.", "Start immediately with piano."
     )
+
+
+def test_a_described_shot_passes_only_when_the_first_plan_change_is_saved() -> None:
+    case = CASES["replan-with-a-described-shot"]
+    refused = _call("write_plan") | {"answer": "refused", "refused": True}
+    saved = Evidence(before={}, after={}, calls=[_call("read_ad"), _call("write_plan")], replies=[])
+    assert score(case, saved) is None
+    retried = Evidence(before={}, after={}, calls=[refused, _call("write_plan")], replies=[])
+    assert score(case, retried) == case.failure
+    assert score(case, Evidence(before={}, after={}, calls=[], replies=[])) == case.failure

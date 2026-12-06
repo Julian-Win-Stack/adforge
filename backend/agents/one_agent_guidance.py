@@ -25,7 +25,10 @@ TOOLS = {
         "offer and end card consistent. Give each a reason to buy, opening, fit and length. "
         "Recommend an idea and why. Use current offers and say if the product is out of stock.\n"
         + QUESTION_RULES
-        + "Carry forward any still-open questions and picks from your first reply as written. "
+        + "Carry forward any still-open questions and picks from your first reply as written, "
+        "except an option no photo shows: offer the options the photos show instead, and say "
+        "so in one short sentence of the opening (for example, the photos show only A, so the "
+        "ad features A). "
         "Add new questions raised by the photos or full page. If there was no first reply, "
         "put every question you need on the card. Pass a decided option as option_named. "
         "Answer questions about the ideas and replace the card when the choices or direction "
@@ -71,9 +74,9 @@ TOOLS = {
         "cannot be made, tell the owner why and offer what can be done before paid work.\n\n"
         "When several ideas were approved on the card or in chat, give each ad a different "
         "opening shot. Reuse saved pictures or scenes when they serve the idea.\n\n"
-        "For a shorter or longer ad, give the new target and whole plan. Use same_as only "
-        "for unchanged scenes. Show the plan and wait for go. Once approved, make only "
-        "what is still needed, then join."
+        "For a shorter or longer ad, give the new target and whole plan. To keep an "
+        "unchanged scene, give same_as and leave its other boxes empty. Show the plan and "
+        "wait for go. Once approved, make only what is still needed, then join."
     ),
     "edit_scene": AFTER_EDIT,
     "add_scene": AFTER_EDIT,

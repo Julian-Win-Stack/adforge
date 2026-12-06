@@ -39,7 +39,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.picture_rules import SIDE_RULE
-from jobs.plan_form import ShotPermission, restoring_archived_plan
+from jobs.plan_form import ShotPermission, owner_shot_quote_help, restoring_archived_plan
 from jobs.recolour import recolour
 from jobs.scene_details import ScenePiece
 
@@ -177,10 +177,7 @@ class FilmScene(AdTool):
         "product stays still. In a pinned push in or pull back, describe only movement in the "
         "light or background.",
     )
-    owner_shot_quote: str = Field(
-        default="",
-        description="Quote the owner's exact instruction if they requested this specific shot.",
-    )
+    owner_shot_quote: str = Field(default="", description=owner_shot_quote_help("description"))
     picture: int | None = Field(
         default=None,
         description="Starting picture number in this chat. Null uses this scene's last draw.",
@@ -224,6 +221,7 @@ class FilmScene(AdTool):
             raise
 
     def _film(self, call: ToolCall) -> str:
+        quote_left_out = False
         with transaction.atomic():
             step = call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).first()
             if step is None:
@@ -237,16 +235,15 @@ class FilmScene(AdTool):
                 if one_agent_note.shows_product_only(scene) and not (
                     restoring_archived_plan() or key_moment.replaying_archived_clip()
                 ):
-                    permission = (
-                        product_shot_request.checked(
-                            call,
-                            self.owner_shot_quote,
-                            job=scene.job,
-                            scene=scene.number,
-                            photo=scene.start_photo,
-                        )
-                        | scene.owner_shot_permissions
+                    quoted = product_shot_request.checked(
+                        call,
+                        self.owner_shot_quote,
+                        job=scene.job,
+                        scene=scene.number,
+                        photo=scene.start_photo,
                     )
+                    quote_left_out = product_shot_request.left_out(self.owner_shot_quote, quoted)
+                    permission = quoted | scene.owner_shot_permissions
                     movement = self.product_movement.strip()
                     if not movement and not permission & ShotPermission.STILL_MOTION:
                         raise Refused(
@@ -302,6 +299,8 @@ class FilmScene(AdTool):
                 )
                 scene.plan_again()
         answer = f"Started filming scene {self.scene}. You'll see the clip when it is ready."
+        if quote_left_out:
+            answer += f" {product_shot_request.LEFT_OUT}"
         if step.made_from is None:
             return answer
         caution = reusable_media.failed_picture_notes([step.made_from])

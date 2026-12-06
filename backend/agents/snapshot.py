@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
-from jobs import ad_words, product_card, work
+from jobs import ad_words, product_card, product_options, work
 from jobs import cast as ad_cast
 from jobs.library import PictureRef, SentList, sent_list_of
 from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
@@ -56,6 +56,8 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             shared.extend(page_words(product))
         if card := product_card.for_producer(product):
             shared.append(card)
+        if options := product_options.in_the_photos(product):
+            shared.append(options)
         # Once for the chat: its ads share the library (#1232).
         if screen := ad_words.screen_pictures(product):
             shared.append(screen)

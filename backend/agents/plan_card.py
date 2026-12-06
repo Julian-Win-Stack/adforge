@@ -5,7 +5,7 @@ this endpoint and can be shown or answered using their original choices.
 """
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -84,6 +84,34 @@ SHORTEST_SHOT = 2
 OWNER_LENGTH = pace.OWNER_LENGTH
 
 
+FaceOnScreen = Literal["face_shows_feeling", "people_without_face", "no_one"]
+# What the Producer reads about each kind with the owner's go.
+FACE_KINDS: dict[FaceOnScreen, str] = {
+    "face_shows_feeling": "a person's face is in view and shows the feeling",
+    "people_without_face": "people appear without a face in view",
+    "no_one": "no one appears, only the product",
+}
+FACE_IN_PLAN: dict[FaceOnScreen, str] = {
+    "face_shows_feeling": "name the key-moment face: the cast member whose face the viewer "
+    "reads in the key-moment scene",
+    "people_without_face": "leave the key-moment face empty",
+    "no_one": "leave the key-moment face empty",
+}
+
+
+def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
+    """Whether a chosen idea shows a face. Ideas saved before the box are read from their words.
+    None when the idea says nothing about who is on screen."""
+    box = idea.get("face_on_screen")
+    for kind in FACE_KINDS:
+        if box == kind:
+            return kind
+    who = idea.get("who_is_on_screen")
+    if not isinstance(who, str) or not who.strip():
+        return None
+    return "no_one" if who.strip().casefold().startswith("no one") else "face_shows_feeling"
+
+
 class OneAgentIdea(Idea):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
     shots: list[Shot] = Field(
@@ -102,6 +130,13 @@ class OneAgentIdea(Idea):
         description="Who appears and what they do with the product, or 'no one' for a product-only "
         "idea.",
     )
+    face_on_screen: FaceOnScreen = Field(
+        description="Whether a face carries the feeling. 'face_shows_feeling': a person's face "
+        "is in view and shows the feeling; the plan must then name whose face the viewer reads "
+        "at the key moment. 'people_without_face': people appear but no face is in view (hands, "
+        "a neck, a body, the product worn or held in a frame below the chin); the plan names no "
+        "face. 'no_one': only the product appears; the plan names no face."
+    )
     spoken_lines: int = Field(ge=0, description="How many spoken lines this idea has.")
     feeling: str | None = Field(
         default=None,
@@ -111,6 +146,17 @@ class OneAgentIdea(Idea):
     )
 
 
+# How the card's option boxes work, told in both so the first card passes (see _problem).
+OPTION_RULES = (
+    "At most one question on a card sets the product option. When the page sells two kinds "
+    "of option, such as a material and a size, the question that changes how the product "
+    "looks carries product_options; ask the other in plain choices with product_options null. "
+    "Offer and pick only options the photos show (the ad as it stands lists them), or 'all'. "
+    "A detail that does not change how the product looks, such as a pack or clothing size, "
+    "stays in the choice's words with product_options null."
+)
+
+
 class Question(BaseModel):
     """One thing the page and the shop owner's messages do not answer."""
 
@@ -118,9 +164,9 @@ class Question(BaseModel):
     choices: list[str] = Field(description="Choices the shop owner can select.")
     pick: int = Field(description="Your pick: the number of its choice, from 1.")
     product_options: list[str] | None = Field(
-        description="For a question choosing a product option, the page's exact option name "
+        description="For the question choosing a product option, the page's exact option name "
         "for each choice in the same order, or 'all' for a choice that uses every option. "
-        "Null for every other question."
+        "Null for every other question. " + OPTION_RULES
     )
 
 
@@ -155,7 +201,9 @@ class ShowPlanCard(Tool):
     questions: list[Question] = Field(description="All your questions, each with your pick.")
     option_named: str = Field(
         description="When no question picks an option, the option already decided. Use its exact "
-        "name from the page, 'all' for every option, or an empty string when none is decided."
+        "name from the page, 'all' for every option, or an empty string when none is decided. "
+        "A decided option counts as the card's one: leave this empty when a question carries "
+        "product_options. " + OPTION_RULES
     )
 
     def run(self, call: ToolCall) -> str:
@@ -439,7 +487,8 @@ def shown(card: PlanCard) -> dict[str, object]:
                         **{
                             key: value
                             for key, value in idea.items()
-                            if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
+                            if key
+                            not in {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
                         },
                     }
                     for idea in question["choices"]
@@ -902,6 +951,8 @@ def _idea_detail(idea: dict[str, Any]) -> str:
     )
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
+    if (face := face_kind(idea)) is not None:
+        detail += f" Face: {FACE_KINDS[face]}; in write_plan, {FACE_IN_PLAN[face]}."
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
     return detail

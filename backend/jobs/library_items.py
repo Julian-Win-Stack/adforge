@@ -451,9 +451,11 @@ def library_line(item: LibraryEntry) -> str:
     """One library item as a line of the text list."""
     target = f" ({item.target})" if item.target else ""
     printed_text = f" Printed text: {item.printed_text}." if item.printed_text else ""
+    option = f" Option: {item.option}." if item.option else ""
     return (
         f"{item.number}. {item.display_label} Kind {item.kind}{target}, side {item.side}, alone "
-        f"{item.alone}. Colour {item.colour}.{printed_text} From {came_from(item.source)}."
+        f"{item.alone}. Colour {item.colour}.{option}{printed_text} From "
+        f"{came_from(item.source)}."
         f"{not_for_on_screen_use(item.on_screen, item.on_screen_note)}"
     )
 
