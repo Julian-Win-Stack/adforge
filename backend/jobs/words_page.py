@@ -2,7 +2,8 @@
 
 Write HTML and inline CSS. A timed element has data-start and/or data-end. Values are
 seconds (such as "1.5") or refer to a cut, numbered from 1 ("cut:2:start",
-"cut:2:end", "cut:2:start+0.25") or the end card ("end-card:start", "end-card:end").
+"cut:2:end", "cut:2:start+0.25", "cut:2:end-0.2") or the end card ("end-card:start",
+"end-card:end").
 The element shows from its start up to its end, excluding the end. Omitted bounds default
 to the ad's start and end.
 
@@ -74,7 +75,7 @@ _MOV_HEADER_BYTES = 64 * 1024
 _MOV_SAMPLE_BYTES = 128
 _ORIGIN = "https://words-page.invalid"
 _PAGE_URL = f"{_ORIGIN}/"
-_TIMING = re.compile(r"cut:([1-9][0-9]*):(start|end)([+][0-9]+(?:\.[0-9]+)?)?")
+_TIMING = re.compile(r"cut:([1-9][0-9]*):(start|end)([+-][0-9]+(?:\.[0-9]+)?)?")
 _END_CARD_TIMING = re.compile(r"end-card:(start|end)([+][0-9]+(?:\.[0-9]+)?)?")
 _DOM_ID = "data-words-page-item"
 _CSP = (
@@ -188,7 +189,7 @@ _USE_SHIPPED_FONTS = r"""
 """
 
 _VISIBLE_CONTENT = r"""
-async (onCard) => {
+async ({onCard, reportWords}) => {
     const elements = [document.body, ...document.body.querySelectorAll("*")];
     // Hit-test paint even when an author disabled interaction on a foreground layer.
     const restored = elements.filter(element => getComputedStyle(element).pointerEvents === "none")
@@ -265,6 +266,8 @@ async (onCard) => {
         ).join(""));
     };
     const text = [], withoutEntrance = [], landed = [], photos = [];
+    const readableNodes = reportWords ? new Map() : null;
+    const readableAdditions = reportWords ? new Map() : null;
     const nearOpaque = (element, pseudo = "") => {
         let opacity = pseudo ? Number(getComputedStyle(element, pseudo).opacity) : 1;
         for (let node = element; node; node = node.parentElement) {
@@ -289,6 +292,12 @@ async (onCard) => {
         if (nearOpaque(element, pseudo) && style.color !== "rgba(0, 0, 0, 0)") {
             hasPaintedText = true;
             partLanded(element, identity, words, pseudo, rects);
+            if (readableNodes && identity instanceof Text) {
+                readableNodes.set(identity, identity.data);
+            } else if (readableAdditions) {
+                if (!readableAdditions.has(element)) readableAdditions.set(element, {});
+                readableAdditions.get(element)[pseudo] = words;
+            }
         }
         if (!seen.has(identity)) seen.set(identity, new Set());
         const appearances = seen.get(identity);
@@ -439,12 +448,44 @@ async (onCard) => {
             if (shown && clean(shown)) noteText(clean(shown), element, element);
         }
     }
+    // Rejoin painted text nodes in DOM order. A timed child owns its words, even when
+    // its parent has timing too. Inline markup alone must not split a word.
+    const byItem = new Map();
+    const add = (item, words) => {
+        if (!words) return;
+        if (!byItem.has(item)) byItem.set(item, []);
+        byItem.get(item).push(words);
+    };
+    const walkWords = (node, inherited) => {
+        if (node instanceof Text) {
+            add(inherited, readableNodes.get(node) ?? (/^\s+$/.test(node.data) ? " " : ""));
+            return;
+        }
+        if (!(node instanceof Element)) return;
+        const display = getComputedStyle(node).display;
+        if (display === "none") return;
+        const timed = node.getAttribute("data-words-page-item");
+        const item = timed === null ? inherited : Number(timed);
+        const separates = item !== inherited || node.tagName === "BR" ||
+            (display !== "contents" && !display.startsWith("inline"));
+        if (separates) add(inherited, " ");
+        const extras = readableAdditions.get(node);
+        add(item, extras?.["::marker"]);
+        add(item, extras?.["::before"]);
+        add(item, extras?.[""]);
+        for (const child of node.childNodes) walkWords(child, item);
+        add(item, extras?.["::after"]);
+        if (separates) add(inherited, " ");
+    };
+    if (reportWords) walkWords(document.body, null);
+    const wordsByItem = [...byItem].map(([item, parts]) => [item, clean(parts.join(""))])
+        .filter(([, words]) => words);
     for (const [element, style] of restored) {
         if (style === null) element.removeAttribute("style");
         else element.setAttribute("style", style);
     }
     return {text, withoutEntrance, productPictures: [...productPictures], landed, photos,
-        hasGraphic, hasPaintedText};
+        hasGraphic, hasPaintedText, wordsByItem};
 }
 """
 
@@ -721,6 +762,19 @@ class Drawing[Value]:
 
 
 @dataclass(frozen=True)
+class TimedText:
+    text: str
+    start: float
+    end: float
+
+
+@dataclass(frozen=True)
+class RenderedText:
+    visible: tuple[str, ...]
+    timed: tuple[TimedText, ...]
+
+
+@dataclass(frozen=True)
 class Draft:
     path: Path
     frames: dict[float, bytes]
@@ -728,6 +782,7 @@ class Draft:
     review: Review | None = None
     card_previews: tuple[tuple[str, bytes], ...] = ()
     scene_previews: tuple[tuple[int, float, bytes], ...] = ()
+    rendered_text: RenderedText | None = None
 
 
 @dataclass(frozen=True)
@@ -767,6 +822,7 @@ class _Content(TypedDict):
     photos: list[words_card.Photo]
     hasGraphic: bool
     hasPaintedText: bool
+    wordsByItem: list[tuple[int | None, str]]
 
 
 @dataclass
@@ -776,7 +832,9 @@ class _Inspection:
     silent_cuts: dict[int, tuple[float, float]]
     cut_times: tuple[tuple[int, float, float], ...]
     preview: bool = False
+    report_words: bool = False
     text: dict[str, None] = field(default_factory=dict)
+    words_by_item: dict[tuple[int | None, str], None] = field(default_factory=dict)
     card_text: dict[str, None] = field(default_factory=dict)
     without_entrance: dict[str, None] = field(default_factory=dict)
     product_pictures: dict[str, None] = field(default_factory=dict)
@@ -876,6 +934,16 @@ class _Inspection:
             self.card.findings(),
         )
 
+    def rendered_text(self, intervals: tuple[tuple[float, float], ...]) -> RenderedText:
+        timed = [(item, text) for item, text in self.words_by_item if item is not None]
+        return RenderedText(
+            tuple(dict.fromkeys(text for _, text in self.words_by_item)),
+            tuple(
+                TimedText(text, *intervals[item])
+                for item, text in sorted(timed, key=lambda row: row[0])
+            ),
+        )
+
 
 @dataclass(frozen=True)
 class RecoveredCut:
@@ -890,6 +958,7 @@ class RecoveredCut:
 class _WordsPage:
     html: str
     intervals: tuple[tuple[float, float], ...]
+    visible_intervals: tuple[tuple[float, float], ...]
     problems: tuple[str, ...]
     assets: Mapping[str, tuple[Path | Picture, str]]
     font_css: str
@@ -904,7 +973,8 @@ def frame_count(seconds: float, frame_rate: int) -> int:
     return frames_before(seconds, frame_rate)
 
 
-def _second(value: str, cuts: Sequence[TimelineCut], seconds: float) -> float:
+def resolve_time(value: str, cuts: Sequence[TimelineCut], seconds: float) -> float:
+    """Resolve a words-page timing value against the ad timeline."""
     if matched := _TIMING.fullmatch(value):
         number, point, offset = matched.groups()
         index = int(number) - 1
@@ -1112,6 +1182,7 @@ def _prepare(
     notes: list[str] = []
     assets, font_css = _files(files, problems)
     intervals: list[tuple[float, float]] = []
+    visible_intervals: list[tuple[float, float]] = []
     visible_times: dict[int, tuple[float, float]] = {}
     referenced_pictures: set[str] = set()
     for tag in soup.find_all(True):
@@ -1177,7 +1248,7 @@ def _prepare(
             for attribute, fallback in (("data-start", 0.0), ("data-end", seconds)):
                 try:
                     bounds.append(
-                        _second(str(tag[attribute]), cuts, seconds)
+                        resolve_time(str(tag[attribute]), cuts, seconds)
                         if tag.has_attr(attribute)
                         else fallback
                     )
@@ -1200,6 +1271,8 @@ def _prepare(
             tag[_DOM_ID] = str(len(intervals))
             intervals.append((start, end))
         inherited = max(start, parent_start), min(end, parent_end)
+        if tag.has_attr(_DOM_ID):
+            visible_intervals.append(inherited)
         visible_times[id(tag)] = inherited
         if inherited[0] < inherited[1] or tag.name == "style":
             referenced_pictures.update(images)
@@ -1223,6 +1296,7 @@ def _prepare(
     return _WordsPage(
         f"<!doctype html>{soup}",
         tuple(intervals),
+        tuple(visible_intervals),
         tuple(dict.fromkeys(problems)),
         assets,
         font_css,
@@ -1445,7 +1519,16 @@ async def _draw(
                 if inspection is not None:
                     on_card = second >= inspection.card_start
                     if content is None or changed or on_card != inspected_card:
-                        content = cast(_Content, await page.evaluate(_VISIBLE_CONTENT, on_card))
+                        content = cast(
+                            _Content,
+                            await page.evaluate(
+                                _VISIBLE_CONTENT,
+                                {"onCard": on_card, "reportWords": inspection.report_words},
+                            ),
+                        )
+                        inspection.words_by_item.update(
+                            dict.fromkeys((item, text) for item, text in content["wordsByItem"])
+                        )
                         inspected_card = on_card
                     inspection.note(second, content)
                     ground, strip, scene = inspection.sample(number, second, content)
@@ -1634,7 +1717,11 @@ def inspect_words_page(
 
 
 def _inspection_for(
-    cuts: Sequence[TimelineCut], seconds: float, *, preview: bool = False
+    cuts: Sequence[TimelineCut],
+    seconds: float,
+    *,
+    preview: bool = False,
+    report_words: bool = False,
 ) -> _Inspection:
     return _Inspection(
         cuts[-1].end if cuts else seconds,
@@ -1650,6 +1737,7 @@ def _inspection_for(
             if isinstance(cut, AssemblyCut) and cut.start < cut.end
         ),
         preview,
+        report_words,
     )
 
 
@@ -1682,7 +1770,9 @@ def _draw_movie(
                 problems: list[str], codec: Literal["qtrle", "copy"]
             ) -> Draft | None:
                 inspection = (
-                    _inspection_for(cuts, seconds, preview=sample_frames) if inspect else None
+                    _inspection_for(cuts, seconds, preview=sample_frames, report_words=True)
+                    if inspect
+                    else None
                 )
                 frames: dict[float, bytes] = {}
                 sample_indices = (
@@ -1743,6 +1833,7 @@ def _draw_movie(
                     inspection.review() if inspection else None,
                     inspection.card_previews() if inspection else (),
                     tuple(inspection.scene_frames) if inspection else (),
+                    inspection.rendered_text(source.visible_intervals) if inspection else None,
                 )
 
             async def draw(problems: list[str]) -> Draft | None:

@@ -11,12 +11,14 @@ from agents.loop import settle
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.plan_card import face_kind
+from agents.plan_words import WORDS_ADVICE
 from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import ToolUse
+from jobs.end_card_example import EXAMPLE_HEADING
 from jobs.models import Job, ProducedItem, Scene
 from jobs.plan_form import EARLIER_PRESENTER
 
@@ -219,7 +221,14 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     give_up: bool,
 ) -> None:
     write_through_chat(
-        producer, fake_model, product_page_url, free_plan(free_scene(), free_scene())
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(
+            free_scene() | {"words_on_screen": "For early mornings."},
+            free_scene() | {"words_on_screen": "None."},
+            free_scene() | {"words_on_screen": "Make the moment yours."},
+        ),
     )
     job = Job.objects.get()
     assert job.session is not None
@@ -227,7 +236,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     page = job.session.tool_calls.get(tool="read_page")
     fake_model.answer_unscripted("produce", lambda _: turn())
 
-    producer.told("Draw the scenes.", [draw(), draw(2)], "The pictures are underway.")
+    producer.told("Draw the scenes.", [draw(), draw(2), draw(3)], "The pictures are underway.")
     producer.steps.run_held()
     settings.FOLD_SHARE_OF_CALLS = 1
     last = ModelCall.objects.filter(session=job.session, purpose="produce").last()
@@ -243,7 +252,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     assert books_in(plan.result) == PRODUCT
 
     if not give_up:
-        producer.told("Film the scenes.", [film(), film(2)], "The clips are underway.")
+        producer.told("Film the scenes.", [film(), film(2), film(3)], "The clips are underway.")
         [early] = [
             each
             for each in fake_model.turns_taken[-1].handoff.conversation
@@ -264,8 +273,23 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
 
     producer.told("Finish the first scene.", finish(1), "One scene is finished.")
     assert not books_in(results_of(finish(1)[0])[-1])
-    producer.told("Finish the second scene.", finish(2), "Both scenes are settled.")
-    assert_ends_with_books(results_of(finish(2)[0])[-1], *EDIT)
+    producer.told("Finish the second scene.", finish(2), "Two scenes are settled.")
+    assert EXAMPLE_HEADING not in results_of(finish(2)[0])[-1]
+    producer.told("Finish the third scene.", finish(3), "All three scenes are settled.")
+    answer = results_of(finish(3)[0])[-1]
+    assert_ends_with_books(answer, *EDIT)
+    expected = (
+        EXAMPLE_HEADING,
+        "The on-screen words you planned, each tied to its scene.",
+        '- Scene 1: "For early mornings." with data-start="cut:1:start" data-end="cut:1:end-0.2"',
+        "- Scene 2: no words.",
+        '- Scene 3: "Make the moment yours." with data-start="cut:3:start" '
+        'data-end="cut:3:end-0.2"',
+        WORDS_ADVICE,
+    )
+    positions = [answer.index(line) for line in expected]
+    assert positions == sorted(positions)
+    assert len([result for result in results_of(finish(3)[0]) if expected[1] in result]) == 1
 
     last = ModelCall.objects.filter(session=job.session, purpose="produce").last()
     assert last is not None
@@ -277,22 +301,30 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     plan.refresh_from_db()
     assert plan.fold_line
     assert books_in(plan.result) == PRODUCT
-    delivered = job.session.tool_calls.filter(tool=finish(2)[0]).last()
+    delivered = job.session.tool_calls.filter(tool=finish(3)[0]).last()
     assert delivered is not None and delivered.fold_line == ""
     assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
 
     second = Job.start(job.session)
     request = "Make the second ad a text-only screen."
+    second_words = "Start here." if give_up else "none"
     producer.told(
         request,
         (
             "write_plan",
-            free_plan(free_scene(text_only=True), ad=second.number),
+            free_plan(
+                free_scene(text_only=True) | {"words_on_screen": second_words}, ad=second.number
+            ),
         ),
         "The second plan is saved.",
     )
     assert second.scenes.count() == 1
-    assert not books_in(results_of("write_plan")[-1])
+    second_answer = results_of("write_plan")[-1]
+    assert not books_in(second_answer)
+    assert EXAMPLE_HEADING in second_answer
+    assert (expected[1] in second_answer) is give_up
+    if give_up:
+        assert '- Scene 1: "Start here." with data-start="cut:1:start"' in second_answer
 
     ad = job.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="joined.mp4", version=1)
     messages.add(
@@ -377,14 +409,21 @@ def test_the_last_needed_scene_is_resolved_by_a_plan_change(
         producer,
         fake_model,
         product_page_url,
-        free_plan(free_scene(), words),
+        free_plan(
+            free_scene() | {"words_on_screen": "The opening line."},
+            words | {"words_on_screen": "The second line."},
+        ),
         owner_request=request,
     )
     assert books_in(results_of("write_plan")[-1]) == PRODUCT
     request = "Replace the remaining footage with a text-only screen."
     args = {"scene": 1, "scene_plan": words} if change == "edit_scene" else {"scene": 1}
     producer.told(request, (change, args), "The plan is ready to edit.")
-    assert_ends_with_books(results_of(change)[-1], *EDIT)
+    answer = results_of(change)[-1]
+    assert_ends_with_books(answer, *EDIT)
+    # The last write_plan still describes the original scene order after an edit or removal.
+    assert '- Scene 1: "The opening line." with data-start="cut:1:start"' in answer
+    assert '- Scene 2: "The second line." with data-start="cut:2:start"' in answer
 
 
 @pytest.mark.parametrize(

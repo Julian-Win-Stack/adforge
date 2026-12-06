@@ -437,6 +437,76 @@ def test_nonfinite_timing_is_refused_before_drawing(time: str) -> None:
 
 
 @pytest.mark.real_words_page
+def test_words_draw_between_cut_anchors_with_offsets() -> None:
+    cuts = (Cut(0, 0.4), Cut(0.4, 0.8), Cut(0.8, 1.4))
+    html = '<p data-start="cut:2:start+0.25" data-end="cut:3:end-0.2">Words</p>'
+    for second, visible in [(0.6, False), (0.7, True), (1.16, True), (1.2, False)]:
+        drawing = draw_words_frame(html, seconds=2, cuts=cuts, at=second)
+        assert drawing.problems == ()
+        assert (_picture(drawing.value).getbbox() is not None) is visible
+
+
+@pytest.mark.parametrize(
+    ("time", "problem"),
+    [
+        (
+            "end-card:start-0.2",
+            'The time "end-card:start-0.2" must be seconds or refer to a cut or the end card.',
+        ),
+        ("cut:2:end-0.2", "There is no cut 2 on the ad's timeline."),
+    ],
+)
+def test_an_invalid_anchor_still_stops_the_draw(time: str, problem: str) -> None:
+    drawing = draw_words_frame(
+        f'<p data-end="{time}">Words</p>', seconds=2, cuts=(Cut(0, 1),), at=0
+    )
+    assert drawing.value is None
+    assert drawing.problems == (problem,)
+
+
+@pytest.mark.real_words_page
+def test_the_draft_reports_visible_words_with_rendered_line_breaks_and_intervals(
+    tmp_path: Path,
+) -> None:
+    html = """
+    <style>
+      .hidden { display: none; }
+      .generated::before { content: attr(data-label); }
+    </style>
+    <p hidden data-start="0">Hidden attribute</p>
+    <p class="hidden" data-start="0">Hidden in CSS</p>
+    <p data-start=".12" data-end=".16">Two<br>lines</p>
+    <p data-start=".2" data-end=".32">mor<strong>ning</strong></p>
+    <p class="generated" data-label="Made with CSS" data-start=".36" data-end=".48"></p>
+    <section data-start=".52" data-end=".76">Parent words
+      <p data-start=".64" data-end=".9">Child words</p>
+    </section>
+    <p>Untimed words</p>
+    """
+    drawing = draw_words_draft(
+        html, seconds=1, cuts=(Cut(0, 0.8),), output=tmp_path / "words.mov", files={}
+    )
+    assert drawing.value is not None, drawing.problems
+    rendered = drawing.value.rendered_text
+    assert rendered is not None
+    assert {(line.text, line.start, line.end) for line in rendered.timed} == {
+        ("Two lines", 0.12, 0.16),
+        ("morning", 0.2, 0.32),
+        ("Made with CSS", 0.36, 0.48),
+        ("Parent words", 0.52, 0.76),
+        ("Child words", 0.64, 0.76),
+    }
+    assert set(rendered.visible) == {
+        "Untimed words",
+        "Two lines",
+        "morning",
+        "Made with CSS",
+        "Parent words",
+        "Child words",
+    }
+
+
+@pytest.mark.real_words_page
 def test_an_unshipped_system_font_uses_the_specified_fallback() -> None:
     markup = '<p style="font-size:64px;font-family:{family}">Wide letters</p>'
     supplied = draw_words_frame(markup.format(family="DejaVu Sans Mono, serif"), seconds=1, at=0)
