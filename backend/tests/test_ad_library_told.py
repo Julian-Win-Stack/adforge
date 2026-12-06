@@ -10,6 +10,7 @@ import pytest
 from django.db.models import Max
 
 from adforge import file_store
+from agents.models import ToolCall
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from jobs import cast, library
@@ -178,7 +179,7 @@ def test_before_any_words_page_the_snapshot_names_what_may_be_shown_and_each_cli
         _card(passed),
         "The words page is ready.",
     )
-    page = results_of("read_page")[-1]
+    page = ToolCall.objects.filter(tool="read_page").latest("pk").result
     (words,) = results_of("write_words_page")
     label = f"Not for on-screen use: {BUYER_REASON}"
     assert label in page
