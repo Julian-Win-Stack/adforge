@@ -162,7 +162,7 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     assert "The owner video's chat number when your pick follows its breakdown." in field(
         "show_plan_card", "reference_video"
     )
-    idea = schemas["show_plan_card"]["$defs"]["Idea"]["properties"]
+    idea = schemas["show_plan_card"]["$defs"]["OneAgentIdea"]["properties"]
     assert (
         "Empty when there is no difference or no reference ad"
         in idea["different_from_video"]["description"]
