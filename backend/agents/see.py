@@ -255,8 +255,7 @@ class See(AdTool):
         return _product_job(call) if self._shared_library else _the_ad(call, self.ad)
 
     def _finished_ad_job(self, call: ToolCall) -> Job:
-        if self.scene is not None or self.number is not None:
-            raise Refused("use the ad field alone to name the finished ad.")
+        # Any scene or number given with finished_ad is ignored.
         job = self._job(call)
         if job is None:
             raise Refused("there is no ad yet. Join one before asking to see it.")
@@ -265,8 +264,6 @@ class See(AdTool):
     def run(self, call: ToolCall) -> ToolResult:
         if self.what == "marked_fixes":
             return self._marked_fixes(call)
-        if self.fix_number is not None:
-            raise Refused("fix_number is only for marked fixes.")
         if self.what == "finished_ad":
             return _finished_ad_shown(self._finished_ad_job(call))
         job = self._job(call)
@@ -276,17 +273,15 @@ class See(AdTool):
             raise Refused(
                 "name the version, try, library item or scene-card picture by its number."
             )
-        if self.what not in (*_NUMBERED, "library") and self.number is not None:
-            raise Refused("the clip, the person and the place take no number.")
+        # The clip, the person and the place take no number: one given is ignored.
+        number = self.number if self.what in (*_NUMBERED, "library") else None
         scene = _scene_of(job, self.scene, needed=self.what in _SCENE_MEDIA)
         if self.what == "library":
-            first = self.number if self.number is not None else 1
-            if first < 1:
-                raise Refused("the first library number must be at least 1.")
+            first = max(1, number) if number is not None else 1
             return page_for_producer.with_the_page(
                 job, "The current library:", from_library_number=first
             )
-        title, shown, pictures = _what_is_shown(job, scene, self.what, self.number)
+        title, shown, pictures = _what_is_shown(job, scene, self.what, number)
         parts = [f"Showing {title}.", shown]
         if scene is not None:
             parts.append(scene_facts(scene))
@@ -339,8 +334,7 @@ class OneAgentSee(See):
             if self.scene is not None:
                 _scene_of(job, self.scene, needed=False)
             return watched_moment(job, self.video, self.number)
-        if self.scene_run is not None and self.what != "try":
-            raise Refused("Use the scene run number only when looking at a try.")
+        # A scene run given for anything but a try is ignored.
         if self.what != "try":
             return super().run(call)
         job = self._job(call)
