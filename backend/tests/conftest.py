@@ -536,6 +536,7 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = "http://openai.invalid/v1"
     settings.OPENAI_TEXT_ON_AZURE = False
+    settings.ADFORGE_RAW_ARGUMENTS_LOG = ""
     # The other providers hold no real key either, as on CI. A test that calls one sets its
     # key and points its address at a stand-in.
     settings.ELEVENLABS_API_KEY = ""

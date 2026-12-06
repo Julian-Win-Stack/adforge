@@ -544,7 +544,7 @@ def _refused_reasoning(code: str | None, message: str, ids: Sequence[str]) -> bo
     if code not in (None, "invalid_request_error"):
         return False
     # A pairing or missing-item error must identify reasoning we actually sent.
-    normalized = message.translate(str.maketrans({"’": "'", "‘": "'", '"': "'"}))
+    normalized = message.replace("’", "'").replace("‘", "'").replace('"', "'")
     return any(
         f"Item '{id_}' of type 'reasoning' was provided without its required following item"
         in normalized
