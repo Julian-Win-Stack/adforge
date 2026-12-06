@@ -260,14 +260,14 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     )
     say("What is in the plan?")
     point = last_turn_tokens()
+    settings.FOLD_SHARE_OF_CALLS = 0.25
     fold_past(settings, point)
     before = chat(api, session_id)
     fake_model.respond("produce", turn(says="The script is checked and ready."))
 
     say("How is it going?")
 
-    # The oldest half of the calls given in full folded, as each row keeps it: tool,
-    # and outcome.
+    # The oldest eligible call folded. The row keeps its tool and outcome.
     page = call("read_page")
     assert not page.fold_line
     assert page.cost_usd() == Decimal("0.0126")
