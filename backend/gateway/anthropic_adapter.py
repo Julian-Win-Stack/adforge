@@ -146,7 +146,8 @@ def _tool(spec: ToolSpec) -> dict[str, Any]:
         "name": spec.name,
         "description": spec.description,
         "input_schema": to_strict_json_schema(spec.arguments),
-        "strict": True,
+        # Not strict: the API allows at most 20 strict tools and the Producer has 47.
+        # Our own code checks every call's arguments, as it does for GPT.
     }
 
 
