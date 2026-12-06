@@ -1,5 +1,6 @@
 """Advice given only to the agent doing the work it describes."""
 
+import re
 from functools import cache
 from pathlib import Path
 from typing import Literal, get_args
@@ -40,7 +41,7 @@ def reminders(name: Playbook) -> tuple[str, ...]:
     if len(sections) == 4 and sections[2] in ("## Reminders", "## Five reminders"):
         lines = []
         for line in sections[3].splitlines():
-            if line.startswith("#"):
+            if re.match(r"^#{1,6}(?:[ \t]+|$)", line):
                 break
             if line.strip():
                 lines.append(line)

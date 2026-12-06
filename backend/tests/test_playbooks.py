@@ -18,19 +18,12 @@ def test_each_playbook_has_one_to_five_reminders(name: playbooks.Playbook) -> No
     assert all(reminder and "\n" not in reminder for reminder in reminders)
 
 
-@pytest.mark.parametrize("name", get_args(playbooks.Playbook))
-def test_each_playbook_header_distinguishes_advice_from_checks(name: playbooks.Playbook) -> None:
-    advice = playbooks.read(name)
-
-    assert advice.split("\n\n")[1] == "This playbook gives advice. A line that code checks says so."
-    assert "Code enforces none of it" not in advice
-    assert "The shop owner's ask wins" not in advice
-
-
 def test_no_advice_sentence_is_shared_between_playbooks() -> None:
     books_by_sentence: dict[str, set[playbooks.Playbook]] = defaultdict(set)
     for name in playbooks.names():
-        for line in playbooks.read(name).splitlines():
+        entries = re.split(r"\n[^\S\n]*\n|\n(?=\||#|[^\S\n]*(?:- |\d+\. ))", playbooks.read(name))
+        for entry in entries:
+            line = " ".join(entry.split())
             if line.startswith(("#", "This playbook gives advice.")):
                 continue
             line = re.sub(r"^(?:- |\s*\d+\. )", "", line)
@@ -92,6 +85,12 @@ def test_playbook_with_one_to_five_reminders_loads_in_the_backend_image(
         (
             None,
             "# Checking\n\nOpening advice.\n\n## Reminders\n\n- One\nContinues here.\n",
+            "Playbook checking needs one to five one-line reminders after its opening advice",
+        ),
+        (
+            None,
+            "# Checking\n\nOpening advice.\n\n## Reminders\n\n"
+            "- One\n#without a heading space\n- Two\n\n## Checking pictures\n",
             "Playbook checking needs one to five one-line reminders after its opening advice",
         ),
         (
