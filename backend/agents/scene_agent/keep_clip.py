@@ -9,7 +9,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
-from pydantic import BaseModel, Field, FiniteFloat, create_model
+from pydantic import BaseModel, Field, FiniteFloat, PrivateAttr, create_model
 
 from agents.loop import Refused, Tool
 from agents.models import ToolCall
@@ -40,6 +40,13 @@ class KeepClip(Tool):
             "than the scene's planned seconds is accepted. Null when clean all the way."
         ),
     )
+
+    # The clean seconds as kept, moved inside the clip by _clean_note.
+    _kept_clean: list[float] | None = PrivateAttr(default=None)
+
+    @property
+    def kept_clean_seconds(self) -> list[float] | None:
+        return self._kept_clean if self._kept_clean is not None else self.clean_seconds
 
     @classmethod
     def spec(cls, *, asks_why: bool = False) -> ToolSpec:
@@ -87,14 +94,20 @@ class KeepClip(Tool):
             if words and "clean_seconds" in self.model_fields_set:
                 raise Refused("mark the clean seconds when keeping a clip with findings.")
             return f"What is still wrong: {words}" if words else "Clean all the way."
-        start, end = self.clean_seconds
-        if clip.seconds is None or not 0 <= start < end <= clip.seconds:
+        asked = sorted(self.clean_seconds)
+        start, end = asked
+        if clip.seconds is not None:
+            start, end = min(max(start, 0), clip.seconds), min(max(end, 0), clip.seconds)
+        if start >= end:
             raise Refused("give clean seconds within the clip's actual length.")
+        changed = []
+        self._kept_clean = [start, end]
+        if [start, end] != list(self.clean_seconds):
+            changed.append(f"Code set the clean seconds to {start:g}-{end:g} s, inside the clip.")
         if Decimal(str(end)) - Decimal(str(start)) < 2:
-            raise Refused("choose a stretch with at least 2 clean seconds.")
-        if not words:
-            raise Refused("say what is wrong outside the clean seconds.")
-        return f"Clean from {start:g} to {end:g} s. {words}"
+            changed.append(f"The scene will play at most {end - start:g} seconds of this clip.")
+        flaw = words or "No flaw named outside the clean seconds."
+        return " ".join([f"Clean from {start:g} to {end:g} s. {flaw}", *changed])
 
 
 def kept_note(run: SceneAgentRun) -> str:

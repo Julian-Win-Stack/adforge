@@ -5,7 +5,7 @@ from typing import Any
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, Field, PrivateAttr, StrictInt
 
 from chat import messages
 from chat.models import Attachment
@@ -47,6 +47,8 @@ MAKING_STEPS = (
     SceneStep.Kind.END_SCENE_PICTURE,
     SceneStep.Kind.FILM_SCENE,
 )
+DEFAULT_TAKE = "Match this picture."
+WEARER_TAKE = "Use their saved whole-person picture."
 CLIP_LIMIT_REACHED = (
     "All four clip tries of this scene have been used. Keep the best take that shows the "
     "scene's purpose, give up the scene and reshape the ad, or ask the shop owner. Only a "
@@ -79,7 +81,8 @@ def require_idle_scene(scene: Scene) -> None:
 
 class SetOwnerPart(AdTool):
     """Save one part no product photo shows for the scenes that show it. Use the owner's
-    description when given. The next draw or example film prepares and shares its picture."""
+    description when given. The next draw or example film prepares and shares its picture.
+    A scene holds one owner part; to change a saved part use correct_owner_part."""
 
     name = "set_owner_part"
     scenes: list[StrictInt] = Field(min_length=1, description="The scenes that show this part.")
@@ -268,8 +271,10 @@ class CastPick(BaseModel):
 class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
-        "picture and its check findings. Send draws for independent scenes in the same turn. "
-        "Code adds the ad's product photos and labels the references. Pick each cast member who "
+        "picture and its check findings. "
+        "Code adds the ad's product photos and labels the references. The picture model takes at "
+        "most 16 references, counting the product photos, portraits and place code adds. "
+        "Pick each cast member who "
         "wears the product in this scene so a close or cropped shot comes from their saved "
         "whole-person picture. Give the picture in your own words, including what's visible "
         f"at the start. {SIDE_RULE} {OPEN_RULE}"
@@ -278,7 +283,14 @@ class DrawScenePicture(AdTool):
     name = DRAW_PURPOSE
     scene: int
     description: str = Field(description="The picture in your own words.")
-    picks: list[LibraryPick | EarlierPicturePick | CastPick] = Field(default_factory=list)
+    picks: list[LibraryPick | EarlierPicturePick | CastPick] = Field(
+        default_factory=list,
+        description="Never pick a how-to photo (Kind how-to): the picture model copies its "
+        "pose. Follow its steps in words. An owner part's picture, or one made from it, goes "
+        "only to the scenes that hold that part. A picture made from a photo the owner "
+        "excluded for this scene can't be used in it.",
+    )
+    _code_changes: list[str] = PrivateAttr(default_factory=list)
 
     def run(self, call: ToolCall) -> str:
         caution = ""
@@ -291,7 +303,12 @@ class DrawScenePicture(AdTool):
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
                     raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
                 _, earlier = self.references(locked)
-                caution = reusable_media.failed_picture_notes(picture for picture, _ in earlier)
+                caution = " ".join(
+                    [
+                        *self._code_changes,
+                        reusable_media.failed_picture_notes(picture for picture, _ in earlier),
+                    ]
+                ).strip()
                 start_making_step(
                     call,
                     locked,
@@ -313,6 +330,7 @@ class DrawScenePicture(AdTool):
         )
 
     def references(self, scene: Scene) -> tuple[list[Pick], tuple[tuple[ProducedItem, str], ...]]:
+        self._code_changes = []
         originals = {item.number: item for item in library_items.originals(scene.job)}
         library_picks = [pick for pick in self.picks if isinstance(pick, LibraryPick)]
         earlier_picks = [pick for pick in self.picks if isinstance(pick, EarlierPicturePick)]
@@ -324,18 +342,23 @@ class DrawScenePicture(AdTool):
             raise Refused("The owner excluded a picked photo. Choose another library photo.")
         hard_list.refuse_part_picture_elsewhere(scene, list(named))
         hard_list.refuse_how_to_photo(scene.job, list(named))
-        if any(
-            pick.whole_shop_model
+        cleared = [
+            pick
+            for pick in library_picks
+            if pick.whole_shop_model
             and (
                 not can_redraw_shop_model(scene)
                 or not library_items.is_original_shop_photo(originals[pick.library_item])
                 or originals[pick.library_item].alone == "yes"
             )
-            for pick in library_picks
-        ):
-            raise Refused(
-                "Choose an original shop photo of a person using the product for a drawn scene "
-                "without the ad's saved person, or clear whole_shop_model."
+        ]
+        for pick in cleared:
+            pick.whole_shop_model = False
+        if cleared:
+            numbers = ", ".join(str(pick.library_item) for pick in cleared)
+            self._code_changes.append(
+                f"Code cleared whole_shop_model for library photo {numbers}: only an original "
+                "shop photo of a person, in a scene without the ad's saved person, can carry it."
             )
 
         session_id = scene.job.session_id
@@ -349,8 +372,13 @@ class DrawScenePicture(AdTool):
                 "Use the picture number returned for a finished draw or listed in the note."
             )
         reusable_media.check_ancestry(scene, (item.file for item in by_number.values()))
-        if any(not pick.take.strip() for pick in self.picks):
-            raise Refused("Say what to take from each reference photo or picture.")
+        blank = [pick for pick in self.picks if not pick.take.strip()]
+        for chosen in blank:
+            chosen.take = DEFAULT_TAKE
+        if blank:
+            self._code_changes.append(
+                f"Code used the take '{DEFAULT_TAKE}' for picks left without one."
+            )
 
         planned = [
             number
@@ -401,9 +429,11 @@ class DrawScenePicture(AdTool):
         required = set(ad_cast.visible(scene)) if scene.people is not None else set()
         wearing = {name for name in required & cast.keys() if cast[name].wears_product}
         if omitted := wearing - directions.keys():
-            names = ", ".join(sorted(omitted))
-            raise Refused(
-                f"Pick the saved cast member wearing the product for this scene: {names}."
+            for name in omitted:
+                directions[name] = WEARER_TAKE
+            self._code_changes.append(
+                f"Code picked {', '.join(sorted(omitted))} (wears the product) with the take "
+                f"'{WEARER_TAKE}'."
             )
         missing_people = (required | directions.keys()) - portraits.keys()
         if missing_people:
