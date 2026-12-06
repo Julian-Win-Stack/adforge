@@ -487,7 +487,13 @@ def findings_for(job: Job, review: words_page.ReviewRecord | None) -> list[str]:
         return []
     findings = []
     if not review["product_picture"]:
-        findings.append("The end card has no product picture from the library.")
+        findings.append(
+
+                "The end card has no product picture from the library. The end card always "
+                "shows a photo of the product, even when the filmed shots show no people; a "
+                "worn photo can be cropped to the product."
+
+        )
     known, without_currency = _product_prices(job)
     if known and not _shows_price(review["card_text"], known, without_currency):
         findings.append("The end card has no price matching the product information.")

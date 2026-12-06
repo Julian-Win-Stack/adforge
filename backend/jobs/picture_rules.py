@@ -11,8 +11,13 @@ OPEN_RULE = (
 SIDE_RULE = (
     "The model invents any side or part of the product that no photo shows (a back, an "
     "inside, a clasp, an open state), so keep a photographed side to the camera. The product "
-    "as photographed can be shown in a new situation, such as in a hand, on a table or lying "
-    "in a parcel the giver wrapped."
+    "as photographed can be shown in a new situation, such as in a hand or on a table."
+)
+# Prototype entry 10 (Dec 6, 2026): the one packaging fact, told only where a picture is drawn.
+PACKAGING_FACT = (
+    "The picture model prints made-up names and logos on boxes, wrap, bags, cards and tags, "
+    "so any packaging drawn carries no shop name, logo or printing unless it is drawn from a "
+    "library photo of the shop's own packaging."
 )
 # Ticket #477: what a page's how-to photo (a guide, steps, a recipe card) is followed for, by
 # the planner and the scene agent alike.

@@ -34,7 +34,11 @@ logo and CSS brand colours when listed. Put words in CSS content
 only as plain strings or attr(), so the page check can read them. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end, cut:2:start+0.25 or cut:2:end-0.2. The end card is the final
-stretch of the page.
+stretch of the page. It always shows a photo of the product: the best-looking library picture of
+this product, in the ad's option, among those listed under "may be shown". What the idea says
+about people, hands or faces is about the filmed shots and does not apply to the end card; a worn
+photo can be cropped to the product. Only when no library photo of the product may be shown, make
+one with make_picture from the shop's photos and show that.
 Its times can be named end-card:start and end-card:end. For ads planned at {pace.SHORT_AD_SECONDS}
 seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accepts
 {pace.MIN_END_CARD_SECONDS} to {pace.SHORT_END_CARD_MAX}. For longer ads, it defaults to

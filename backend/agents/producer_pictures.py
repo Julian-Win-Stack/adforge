@@ -22,6 +22,7 @@ from jobs.models import (
     Scene,
 )
 from jobs.notices import post_notice
+from jobs.picture_rules import PACKAGING_FACT
 from jobs.reference_photos import ReferencePhotoUnusable
 
 from . import (
@@ -55,7 +56,7 @@ class MakePicture(Tool):
 
     prompt: str = Field(
         description="What to draw, in full: the picture model reads only this and the "
-        "references, as pictures 1, 2, 3... in the order given."
+        "references, as pictures 1, 2, 3... in the order given. " + PACKAGING_FACT
     )
     references: list[int] = Field(
         default_factory=list,
