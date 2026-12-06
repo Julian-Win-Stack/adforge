@@ -1,5 +1,5 @@
 """Join scene clips with their own sound, written captions, overlays and music, each cut
-short of the silence before the ad's first word and after a clip's last."""
+short of the silence after a clip's last word."""
 
 import difflib
 import functools
@@ -602,25 +602,9 @@ class InvalidCutWindow(AssemblyFailed):
     """The selected part of a saved clip has no picture the ad can draw."""
 
 
-# The ad's first word is said within this many seconds of its start: a longer silence at the
-# start of the first clip is cut, leaving OPENING_BREATH_SECONDS before the word (spec #401).
-FIRST_WORD_WITHIN_SECONDS = 0.3
-OPENING_BREATH_SECONDS = 0.05
-
-
 def minimum_film_seconds(*, opening: bool) -> float:
     """The shortest window for a filmed scene, before trimming a spoken line."""
     return 1.5 if opening else 2.0
-
-
-def opening_silence(first_word_start: float | None, clip_seconds: float) -> float:
-    """How much of the first clip's start to cut so the ad's first word comes within
-    FIRST_WORD_WITHIN_SECONDS: none when it already does, or when no word time is known."""
-    if first_word_start is None or not math.isfinite(first_word_start):
-        return 0.0
-    if first_word_start <= FIRST_WORD_WITHIN_SECONDS or first_word_start >= clip_seconds:
-        return 0.0
-    return round(first_word_start - OPENING_BREATH_SECONDS, 3)
 
 
 # A clip plays at most this long after its last word, picture and sound alike: longer is dead
@@ -640,10 +624,10 @@ def closing_silence_end(last_word_end: float | None, clip_seconds: float) -> flo
 
 
 def spoken_clip_bounds(
-    begin: float, seconds: float, opening_cut: float, last_word: float | None
+    begin: float, seconds: float, last_word: float | None
 ) -> tuple[float, float]:
-    """The source window after removing the silence before and after a spoken cut."""
-    return begin + opening_cut, closing_silence_end(last_word, begin + seconds)
+    """The source window after removing the silence after a spoken cut."""
+    return begin, closing_silence_end(last_word, begin + seconds)
 
 
 def last_word_end(words: Sequence[Mapping[str, Any]]) -> float | None:
@@ -689,19 +673,18 @@ def whole_word_window(
 def planned_cuts(
     scenes: Sequence[tuple[int, int | None, float, str]],
     *,
-    opening_cut: float = 0.0,
     last_words: Sequence[float | None] = (),
     sounded: Sequence[bool] = (),
     clip_starts: Sequence[float] = (),
     clip_end_limits: Sequence[float | None] = (),
 ) -> list[Cut]:
     """Each scene's number, clip, duration and overlay, played with its own sound one after
-    another: the first clip from `opening_cut` seconds in, and each clip up to
+    another: each clip up to
     AFTER_LAST_WORD_SECONDS after its last word, from `last_words` (the end of each clip's
     last word, None when unknown), picture and sound alike. A clip with no word time plays to
     its end. For a music-only cut the duration is already fitted to its plan, and
     `sounded` marks it for silence. `clip_starts` can move each cut into its saved clip;
-    durations and the opening trim are then measured from that point. `clip_end_limits`
+    durations are then measured from that point. `clip_end_limits`
     caps the final source cut at a known clean end, including after rounding."""
     planned = []
     start = 0.0
@@ -710,9 +693,7 @@ def planned_cuts(
         begin = clip_starts[number] if clip_starts else 0.0
         last_word = last_words[number] if number < len(last_words) else None
         if sound:
-            cut_from, cut_to = spoken_clip_bounds(
-                begin, seconds, opening_cut if number == 0 else 0.0, last_word
-            )
+            cut_from, cut_to = spoken_clip_bounds(begin, seconds, last_word)
         else:
             cut_from, cut_to = begin, round(begin + seconds, 3)
         if clip_end_limits and (limit := clip_end_limits[number]) is not None:

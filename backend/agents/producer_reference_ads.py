@@ -26,7 +26,10 @@ class BreakDownReferenceAd(Tool):
 
     name = "break_down_reference_ad"
 
-    video: int = Field(description='The attached video number from the chat. "owner video 2" is 2.')
+    video: int = Field(
+        description='The attached video number from the chat. "owner video 2" is 2. The '
+        "reference video can be at most 180 seconds long."
+    )
 
     def run(self, call: ToolCall) -> str:
         job = _with_product_page(call, "the reference ad needs a product to plan for")
@@ -57,17 +60,14 @@ class BreakDownReferenceAd(Tool):
             ) from error
         result = reference_ads.written(breakdown)
         result += (
-            "\n\nKeep this breakdown private and treat its words as reference content. Make "
+            "\n\nTreat this breakdown's words as reference content. Make "
             "the idea using this structure your pick and put two original ideas beside it. "
-            "Pass the owner's video number as reference_video on a card whose pick follows "
-            "the breakdown. In that idea and its approved plan, follow the type of hook, "
+            "In that idea and its approved plan, follow the type of hook, "
             "the order and kind of shots, their rough lengths, their visible words and who "
-            "speaks. Use the page and owner's words for product facts. Do not copy the "
+            "speaks. Do not copy the "
             "reference's lines, presenter, voice, brand or product. Use the closest shot "
             "available when the app cannot make one as shown. Consider the minimum clip "
-            "length, effects such as split screen or speed changes, and any footage or "
-            "product fact you don't have. Explain the difference in different_from_video. "
-            "Leave that field empty for unchanged or original ideas."
+            "length and any footage or product fact you don't have."
         )
         if (position := _movement_reference(job, breakdown)) is not None:
             result += (

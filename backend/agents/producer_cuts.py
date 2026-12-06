@@ -4,7 +4,7 @@ import math
 from decimal import Decimal
 
 from django.db import transaction
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
+from pydantic import BaseModel, ConfigDict, Field
 
 from jobs import ad_words, assembly, key_moment, work
 from jobs.models import Job, ProducedItem, Scene
@@ -19,11 +19,11 @@ from .scene_agent.keep_clip import CleanSeconds
 class WindowChoice(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    scene: StrictInt = Field(description="The scene whose saved clip this range plays from.")
-    start: StrictFloat | None = Field(
+    scene: int = Field(description="The scene whose saved clip this range plays from.")
+    start: float | None = Field(
         default=None, description="Where the window starts inside the clip, in seconds."
     )
-    length: StrictFloat | None = Field(
+    length: float | None = Field(
         default=None, description="How many seconds of the clip the window should play."
     )
     key_moment_seconds: CleanSeconds | None = Field(
@@ -41,7 +41,11 @@ class SetCutWindows(AdTool):
     name = "set_cut_windows"
     runs_while_paused = True
 
-    windows: list[WindowChoice] = Field(default_factory=list)
+    windows: list[WindowChoice] = Field(
+        default_factory=list,
+        description="The key-moment scene's window keeps at least 1 second of its marked "
+        "moment (all of it if shorter).",
+    )
 
     def run(self, call: ToolCall) -> str:
         if call.answer == "made" and call.result:
@@ -62,23 +66,29 @@ class SetCutWindows(AdTool):
             requested: dict[int, dict[str, float | int]] = {}
             key_window = None
             marked = []
-            seen = set()
-            for choice in self.windows:
-                if choice.scene in seen:
-                    raise Refused(f"give one cut window for scene {choice.scene}.")
-                seen.add(choice.scene)
+            code_changed: list[str] = []
+            # A scene named twice plays its last window.
+            choices = {choice.scene: choice for choice in self.windows}
+            if len(choices) < len(self.windows):
+                code_changed.append("A scene named twice uses its last window.")
+            for choice in choices.values():
                 if choice.scene not in by_number:
                     raise Refused(f"this ad has no scene {choice.scene}.")
                 part = by_number[choice.scene]
                 scene, clip = part.scene, part.clip
                 if clip is None:
-                    raise Refused(
-                        f"scene {choice.scene} has no clip. Its text cut uses the planned length."
+                    code_changed.append(
+                        f"Scene {choice.scene} has no clip, so its window was skipped. Its text "
+                        "cut uses the planned length."
                     )
+                    continue
                 clean = work.clip_time_range(scene.clean_seconds, clip.pk)
-                if choice.key_moment_seconds is not None:
-                    if scene.pk != job.key_moment_id:
-                        raise Refused("Give key_moment_seconds only for the key moment scene.")
+                if choice.key_moment_seconds is not None and scene.pk != job.key_moment_id:
+                    code_changed.append(
+                        f"Scene {choice.scene} is not the key moment, so its key_moment_seconds "
+                        "were ignored."
+                    )
+                elif choice.key_moment_seconds is not None:
                     try:
                         start, end = key_moment.checked_mark(
                             choice.key_moment_seconds, clip.seconds, clean_seconds=clean
@@ -89,7 +99,10 @@ class SetCutWindows(AdTool):
                     marked.append(scene)
                     if choice.start is None and choice.length is None:
                         continue
-                window = _window_of(choice, clip, clean, opening=scene.pk == parts[0].scene.pk)
+                window, notes = _window_of(
+                    choice, clip, clean, opening=scene.pk == parts[0].scene.pk
+                )
+                code_changed.extend(notes)
                 if scene.pk == job.key_moment_id:
                     key_window = window
                     if (moment := work.clip_time_range(scene.key_moment_seconds, clip.pk)) and (
@@ -126,7 +139,7 @@ class SetCutWindows(AdTool):
                 )
             Scene.objects.bulk_update(changed, ["cut_window"])
             Scene.objects.bulk_update(marked, ["key_moment_seconds"])
-            reply = _clearing_notes(expired)
+            reply = [*_clearing_notes(expired), *code_changed]
             ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
             if music is None:
                 reply.append("Make the music before joining the ad.")
@@ -165,40 +178,46 @@ def _window_of(
     clean: tuple[float, float] | None,
     *,
     opening: bool,
-) -> dict[str, float | int]:
-    if choice.start is None or choice.length is None:
-        raise Refused("Give both start and length to choose a cut window.")
+) -> tuple[dict[str, float | int], list[str]]:
+    """The window to save, fitted by code into the clip and its clean seconds, with a line
+    for each change code made."""
     seconds = clip.seconds
     if seconds is None:
         raise Refused(f"scene {choice.scene}'s clip has no measured length.")
-    if math.isfinite(choice.start) and math.isfinite(choice.length):
-        start = Decimal(str(choice.start))
-        end = start + Decimal(str(choice.length))
-        if 0 <= start < end <= Decimal(str(seconds)):
-            _check_window_length(choice.scene, start, end, clean, opening=opening)
-            return {"clip": clip.pk, "start": choice.start, "end": float(end)}
-    raise Refused(
-        f"Scene {choice.scene}'s clip is {seconds:g} seconds long. "
-        f"Choose a positive window starting at or after 0 and ending by {seconds:g} seconds."
-        + (f" Its clean seconds are {clean[0]:g} to {clean[1]:g}." if clean is not None else "")
+    total = Decimal(str(seconds))
+    first, last = (
+        (Decimal(str(clean[0])), Decimal(str(clean[1])))
+        if clean is not None
+        else (Decimal(0), total)
     )
-
-
-def _check_window_length(
-    scene: int,
-    start: Decimal,
-    end: Decimal,
-    clean: tuple[float, float] | None,
-    *,
-    opening: bool,
-) -> None:
-    if clean is not None:
-        first, last = (Decimal(str(point)) for point in clean)
-        if first - start > Decimal("0.1") or end - last > Decimal("0.1"):
-            raise Refused(
-                f"Scene {scene}'s cut must stay within its clean seconds {first:g} to {last:g}."
-            )
-        start, end = max(start, first), min(end, last)
-    minimum = assembly.minimum_film_seconds(opening=opening)
-    if end - start < Decimal(str(minimum)):
-        raise Refused(f"Scene {scene}'s cut window must be at least {minimum:g} seconds long.")
+    given_start = choice.start if choice.start is not None and math.isfinite(choice.start) else None
+    given_length = (
+        choice.length if choice.length is not None and math.isfinite(choice.length) else None
+    )
+    start = Decimal(str(given_start)) if given_start is not None else first
+    end = start + Decimal(str(given_length)) if given_length is not None else last
+    asked = (start, end)
+    start, end = sorted((start, end))
+    start, end = max(start, first, Decimal(0)), min(end, last, total)
+    if start >= end:
+        start, end = first, last
+    minimum = Decimal(str(assembly.minimum_film_seconds(opening=opening)))
+    short = end - start < minimum
+    if short:
+        # Widen inside the clean stretch when there is room: later first, then earlier.
+        end = min(last, start + minimum)
+        start = max(first, end - minimum)
+    notes = []
+    if (start, end) != asked:
+        where = (
+            f"its clean seconds {first:g} to {last:g}"
+            if clean is not None
+            else f"its {seconds:g}-second clip"
+        )
+        notes.append(
+            f"Scene {choice.scene}'s window plays clip seconds {start:g} to {end:g}, fitted by "
+            f"code into {where}"
+            + (f" and widened toward {minimum:g} seconds" if short else "")
+            + "."
+        )
+    return {"clip": clip.pk, "start": float(start), "end": float(end)}, notes

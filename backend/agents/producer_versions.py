@@ -1,5 +1,6 @@
 """Make music, assemble the ad, and restore or report on earlier versions."""
 
+from dataclasses import replace
 from typing import Any, Literal
 from uuid import UUID
 
@@ -73,7 +74,6 @@ class CreateMusic(AdTool):
 
     mood: str | None = Field(
         default=None,
-        min_length=1,
         description="The full music brief: length, tempo, instruments, structure including "
         "where the music lifts, whether to leave out vocals, and what to avoid. "
         "Leave empty to use the brief from the plan.",
@@ -83,7 +83,7 @@ class CreateMusic(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the music is as long as its script.")
-        mood = music_mood(self.mood if self.mood is not None else job.music_mood)
+        mood = music_mood(self.mood if self.mood and self.mood.strip() else job.music_mood)
         if not mood:
             raise Refused("describe how the music should sound for this plan.")
         seconds = music_seconds(job)
@@ -119,7 +119,7 @@ class CreateMusic(AdTool):
 class OneAgentCreateMusic(CreateMusic):
     __doc__ = CreateMusic.__doc__
 
-    mood: str | None = Field(default=None, min_length=1, description=MUSIC_FROM_FEELING)
+    mood: str | None = Field(default=None, description=MUSIC_FROM_FEELING)
 
 
 def _clip_with_the_photos_in_use(
@@ -144,7 +144,9 @@ class AssembleAd(AdTool):
     as soon as they are joined. Speaking and voice-over clips keep their sound
     and have captions timed from the words. Music-only clips end on the closest beats they
     can reach, and text-only cuts keep their planned lengths. Call once the footage and
-    music are ready."""
+    music are ready. A clip made before the scene's line, voice, person or place changed
+    can't be kept: film again. The key-moment scene must be marked and keep at least 1 second of its
+    mark; new footage for it needs a new mark."""
 
     name = "assemble_ad"
     runs_while_paused = True
@@ -248,38 +250,27 @@ def _beat_report(ad: ProducedItem) -> str:
     return "".join(f" {sentence}" for sentence in result)
 
 
-class _TooFewFilmedScenes(Refused):
-    """Keep the refusal notice after the join transaction rolls back."""
-
-
-def _check_filmed_scene_floor(job: Job, scenes: list[Scene]) -> None:
+def _filmed_scene_floor_note(job: Job, scenes: list[Scene]) -> str | None:
+    """A line for the join's answer when fewer than half the planned video scenes are
+    filmed (the join goes ahead), or None."""
     planned = job.planned_video_scene_count
     if not planned:
-        return
+        return None
     video_scenes = [scene for scene in scenes if scene.kind != Scene.Kind.TEXT]
-    missing = [
-        scene
+    filmed = sum(
+        1
         for scene in video_scenes
-        if scene.status != Scene.Status.FINISHED or _clip_for_join(scene)[1] is None
-    ]
-    filmed = len(video_scenes) - len(missing)
-    if 2 * filmed >= planned:
-        return
-    verb = "is" if filmed == 1 else "are"
-    lines = [f"{filmed} of {planned} planned scenes {verb} filmed."]
-    for scene in missing:
-        tries = one_agent_scenes.review_tries_left(scene)
-        unit = "try" if tries == 1 else "tries"
-        lines.append(f"Scene {scene.number} has {tries} {unit} left.")
-    lines.extend(
-        [
-            "Re-plan the missing scenes as shots that can be filmed and make them. "
-            "A scene added with add_scene has its own tries.",
-            "If that cannot be done, tell the owner which idea could not be filmed and why, "
-            "and offer the closest idea that can be filmed. Do not say the ad is ready.",
-        ]
+        if scene.status == Scene.Status.FINISHED and _clip_for_join(scene)[1] is not None
     )
-    raise _TooFewFilmedScenes("\n".join(lines))
+    if 2 * filmed >= planned:
+        return None
+    verb = "is" if filmed == 1 else "are"
+    note = (
+        f"{filmed} of {planned} planned scenes {verb} filmed. Tell the owner which idea could "
+        "not be filmed and why, and offer the closest idea that can be filmed."
+    )
+    post_notice(job, notices.TOO_FEW_FILMED_SCENES, note, Message.Level.INFO)
+    return note
 
 
 def _music_levels(ad: ProducedItem) -> str:
@@ -304,8 +295,7 @@ def _first_review(job: Job) -> str:
         "Use see with what finished_ad and the ad number to look at the first join once.",
         f"Ad idea: {job.idea}" if job.idea else "",
         "Look for words over a face or the product, cut off, outside the safe area, or blinking "
-        "off for a frame or two. Look for a product's printed design or lettering cut off by a "
-        "photo crop on the words page. Check for black or frozen frames and a length more than "
+        "off for a frame or two. Check for black or frozen frames and a length more than "
         "half a second off the target.",
         "You can fix the words page or the cuts, or re-make a scene with tries left in its run. "
         "Keep the chosen footage and join again if you changed the ad.",
@@ -329,8 +319,7 @@ def _first_review(job: Job) -> str:
 
 def _join_questions() -> str:
     return (
-        "\n\nLook at frames on both sides of each cut. If something feels off, re-join with other "
-        "trims before you refilm one scene.\n"
+        "\n\nLook at frames on both sides of each cut.\n"
         "Does the ad feel like one world across the cuts, with the same place, light and people "
         "unless the idea changes them on purpose, and does movement carry from shot to shot?"
     )
@@ -340,8 +329,7 @@ class UseVersion(AdTool):
     """Use one of a scene's versions again, numbered as the scene's card and read_ad number
     them (v1 is its first). Its clip is brought back as the scene's newest version without
     making or judging it again. Once an ad has been shown it is
-    assembled again with it. Restores the original scene row too. If the voice or presenter
-    changed, ask for approval before restoring it for filming."""
+    assembled again with it. Restores the original scene row too."""
 
     name = "use_version"
     # Spends nothing.
@@ -356,11 +344,13 @@ class UseVersion(AdTool):
     approval: int | None = Field(
         default=None,
         validation_alias=AliasChoices("approval", "cost_quote"),
-        description="The earlier use_version approval request, after the owner agrees to refilm.",
+        description="The earlier use_version approval request, after the owner agrees to refilm. "
+        "If the scene or the offer changes after you ask, ask the owner again.",
     )
     confirmation: str | None = Field(
         default=None,
-        description="The full later owner reply agreeing to refilm this version.",
+        description="The full later owner reply agreeing to refilm this version. With several "
+        "ads or offers open, the owner's reply must say which ad it agrees to.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -552,9 +542,6 @@ def assemble_the_ad(
             return ad_words.with_current_drawing(
                 lambda: _assemble_current(session, job, made_for, defer_first_delivery, music_mix)
             )
-    except _TooFewFilmedScenes as refused:
-        post_notice(job, notices.TOO_FEW_FILMED_SCENES, str(refused), Message.Level.INFO)
-        raise
     except ad_words.DrawingFailed as failed:
         post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, str(failed), Message.Level.PROBLEM)
         raise Failed(
@@ -584,12 +571,17 @@ def _assemble_current(
             # cut-window edits and card swaps.
             job = Job.with_dropped.select_for_update().get(pk=job.pk)
             show_now = not defer_first_delivery or _last_shown_file(session, job) is not None
-            scenes, music = assembly_inputs(job, require_filmed_floor=True)
+            scenes, music = assembly_inputs(job)
             assert music is not None
             timeline = work.ad_timeline(scenes, music, job=job)
             if problem := work.key_moment_cut_problem(job, scenes, timeline):
                 raise Refused(problem)
-            mix = _mix_for_join(job, timeline.seconds, music_mix)
+            mix, mix_notes = _mix_for_join(job, timeline.seconds, music_mix)
+            floor_note = _filmed_scene_floor_note(job, [part.scene for part in scenes])
+            timeline = replace(
+                timeline,
+                adjustments=[*timeline.adjustments, *mix_notes, *filter(None, [floor_note])],
+            )
             mix_record = mix.record()
             layer = ad_words.layer_of(job.words_page)
             # Only compared here. The card's photo is described when the ad is joined.
@@ -653,27 +645,24 @@ def _assemble_current(
         ) from failed
 
 
-def _mix_for_join(job: Job, seconds: float, choice: MusicMixChoice) -> MusicMix:
+def _mix_for_join(job: Job, seconds: float, choice: MusicMixChoice) -> tuple[MusicMix, list[str]]:
     if choice is None:
-        return MusicMix.saved(job.music_mix).through(seconds)
+        return MusicMix.saved(job.music_mix).through(seconds), []
     if choice == "reset":
         choice = DEFAULT_MUSIC_MIX
-    if problem := choice.timing_problem(seconds):
-        raise Refused(problem)
+    choice, notes = choice.fitted(seconds)
     record = choice.record()
     if record != job.music_mix:
         job.music_mix = record
         job.save(update_fields=["music_mix"])
-    return choice.through(seconds)
+    return choice.through(seconds), notes
 
 
 def assembly_inputs(
-    job: Job, *, music_required: bool = True, require_filmed_floor: bool = False
+    job: Job, *, music_required: bool = True
 ) -> tuple[list[work.SceneCut], ProducedItem | None]:
     """The scenes, any kept footage and music, shared by previewing cuts and joining."""
     scenes = list(job.scenes.all())
-    if require_filmed_floor:
-        _check_filmed_scene_floor(job, scenes)
     being_made = [
         scene.number
         for scene in scenes

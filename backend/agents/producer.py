@@ -5,6 +5,7 @@ from decimal import Decimal as Decimal
 from typing import Any as Any
 from typing import Literal as Literal
 
+from django.conf import settings
 from django.core.exceptions import ValidationError as ValidationError
 from django.core.validators import URLValidator as URLValidator
 from django.db import IntegrityError as IntegrityError
@@ -238,7 +239,10 @@ INSTRUCTIONS = (
     "You are the Producer at AdForge. Make short vertical video ads for a shop owner's "
     "product in one chat. Make a creative ad that sells, so they don't have to think "
     "through the work themselves.\n\n"
-    + OWNER_WORDS_RULE
+    # The fact check keeps the owner facts rule's last sentence; the line below says it.
+    + OWNER_WORDS_RULE.replace(
+        " Only a claim the owner never stated and no other source supports is made up.", ""
+    )
     + "\n"
     + OWNER_CHANGE_QUESTION
     + "\nEvery product fact comes from the page or the shop owner. Leave out anything "
@@ -248,11 +252,10 @@ INSTRUCTIONS = (
     "with the finished videos.\n\n"
     "Start work that does not depend on other work at the same time. Making tools start in "
     "the background and answer at once. The app hands you each result, so never call a tool "
-    "again to see whether the work finished.\n\n"
+    "again to see whether the work finished. You have "
+    f"{settings.MAX_TOOL_CALLS_PER_MESSAGE} tool calls per owner message.\n\n"
     "Answer the owner's questions right away while work continues. During work, tell them "
-    "only what they can act on.\n\n"
-    "With several ads, give the ad number in every call about an ad. Give the ad and scene "
-    "numbers in every call about a scene.\n\n" + PRODUCTION_AMOUNTS_RULE
+    "only what they can act on.\n\n" + PRODUCTION_AMOUNTS_RULE
 )
 
 

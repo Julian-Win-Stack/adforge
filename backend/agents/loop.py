@@ -895,8 +895,6 @@ def settle(
                 "plainly that you hit the limit of work for one message, what is done so far, "
                 "and that sending a message lets you carry on."
             )
-        elif new and agent.asks_why and not call.why and not _asked_why_before(agent, call):
-            answer = ToolAnswer.cant(f"{NO_WHY} Nothing was done.")
         elif _held_by_the_pause(agent, call, tool, exempt=not counted or began):
             answer = ToolAnswer.cant(
                 f"{REFUSED} {PAUSED} Nothing was done."
@@ -912,6 +910,7 @@ def settle(
             # Said once it ran, so a tool that starts the ad's job keeps the line with it.
             if (new or restarted) and agent.asks_why and not call.why:
                 _say_it_ran_without_a_why(call)
+                answer = replace(answer, text=f"{answer.text}\n{NO_WHY}")
         call.result = answer.text
         call.answer = answer.kind
         call.pictures = [
@@ -950,27 +949,14 @@ def settle(
     return True
 
 
-# What an agent that asks why is told of a call made without one. Said once per tool: the
-# same call made again without one runs, so a missing reason never stops the work.
-NO_WHY = (
-    f"{REFUSED} the call has no `why`. Every call takes one sentence saying why you are "
-    "making it now: call the tool again with it."
-)
-
-
-def _asked_why_before(agent: Agent, call: ToolCall) -> bool:
-    """Whether a call of the same tool before `call` in the session was refused for having
-    no `why`: the agent was told once, and isn't refused for it again."""
-    return call.session.tool_calls.filter(
-        agent=agent.name, tool=call.tool, id__lt=call.pk, result__startswith=NO_WHY
-    ).exists()
+# The line added to the answer of a call made without a `why`: the call runs anyway.
+NO_WHY = "This call had no `why`: give one sentence saying why you make each call next time."
 
 
 def _say_it_ran_without_a_why(call: ToolCall) -> None:
-    """Record, with a warning line, that a call ran with no reason kept for it, after the
-    agent was told once."""
+    """Record, with a warning line, that a call ran with no reason kept for it."""
     text = (
-        f"The {call.agent} made its {call.tool} call again without saying why, so it ran with "
+        f"The {call.agent} made its {call.tool} call without saying why, so it ran with "
         "no reason kept for it."
     )
     logger.warning("Session %s: %s", call.session_id, text)
@@ -1578,9 +1564,9 @@ RESUMED = "The work carries on."
 # to make.
 ON_HOLD_LINE = (
     "The work is still on hold since the Pause. The message above decides. If it means carry "
-    "on, with or without changes, or picks one of the options you offered, call resume with "
-    "their words, then call again what is still needed. If they want to talk or decide "
-    "first, answer them and start nothing. If it only changes what to make and does not say "
+    "on, with or without changes, or picks one of the options you offered, resume. If they "
+    "want to talk or decide first, answer them and start nothing. If it only changes what to "
+    "make and does not say "
     "whether to carry on, apply the change and ask them in one short question whether to "
     "carry on with the rest."
 )

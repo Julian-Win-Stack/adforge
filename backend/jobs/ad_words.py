@@ -149,7 +149,7 @@ def screen_pictures(product: Product) -> str:
         f"item N): may be shown: {', '.join(passed) or 'none yet'}."
     ]
     if failed:
-        lines.append(f"Failed the on-screen check, references only: {', '.join(failed)}.")
+        lines.append(f"Failed the on-screen check: {', '.join(failed)}.")
     if unchecked:
         lines.append(f"Not checked yet: {', '.join(unchecked)}.")
     if logo := _logo(product):
