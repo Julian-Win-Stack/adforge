@@ -1,6 +1,8 @@
+import re
 import shutil
 import subprocess
 import sys
+from collections import defaultdict
 from pathlib import Path
 from typing import get_args
 
@@ -10,10 +12,33 @@ from agents import playbooks
 
 
 @pytest.mark.parametrize("name", get_args(playbooks.Playbook))
-def test_each_playbook_has_five_reminders(name: playbooks.Playbook) -> None:
+def test_each_playbook_has_one_to_five_reminders(name: playbooks.Playbook) -> None:
     reminders = playbooks.reminders(name)
-    assert len(reminders) == 5
+    assert 1 <= len(reminders) <= 5
     assert all(reminder and "\n" not in reminder for reminder in reminders)
+
+
+def test_no_advice_sentence_is_shared_between_playbooks() -> None:
+    books_by_sentence: dict[str, set[playbooks.Playbook]] = defaultdict(set)
+    for name in playbooks.names():
+        entries = re.split(r"\n[^\S\n]*\n|\n(?=\||#|[^\S\n]*(?:- |\d+\. ))", playbooks.read(name))
+        for entry in entries:
+            line = " ".join(entry.split())
+            if line.startswith(("#", "This playbook gives advice.")):
+                continue
+            line = re.sub(r"^(?:- |\s*\d+\. )", "", line)
+            cells = line.split("|") if line.startswith("|") else [line]
+            for cell in cells:
+                for sentence in re.split(r'(?<=[.!?]["”])\s+|(?<=[.!?])\s+', cell.strip()):
+                    sentence = sentence.strip(' .!?"“”')
+                    if len(sentence.split()) >= 5:
+                        books_by_sentence[sentence].add(name)
+
+    repeated = {
+        sentence: sorted(names) for sentence, names in books_by_sentence.items() if len(names) > 1
+    }
+
+    assert not repeated
 
 
 @pytest.mark.parametrize("name", ["planning", "edit"])
@@ -25,6 +50,18 @@ def test_shared_advice_uses_the_tools_for_each_path(name: playbooks.Playbook) ->
     assert all(reminder in direct for reminder in playbooks.reminders(name))
 
 
+@pytest.mark.parametrize("count", [1, 5])
+def test_playbook_with_one_to_five_reminders_loads_in_the_backend_image(
+    tmp_path: Path, count: int
+) -> None:
+    items = "\n".join(f"- Read this reminder {number}." for number in range(1, count + 1))
+    result = load_in_backend_image(
+        tmp_path, content=f"# Checking\n\nOpening advice.\n\n## Reminders\n\n{items}\n"
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize(
     ("missing_file", "malformed_content", "error"),
     [
@@ -32,19 +69,49 @@ def test_shared_advice_uses_the_tools_for_each_path(name: playbooks.Playbook) ->
         (
             None,
             "# A playbook without reminders\n",
-            "Playbook checking needs five one-line reminders",
+            "Playbook checking needs one to five one-line reminders after its opening advice",
         ),
         (
             None,
-            "# Checking\n\nOpening advice.\n\n## Five reminders\n\n"
+            "# Checking\n\nOpening advice.\n\n## Reminders\n\n## Checking pictures\n",
+            "Playbook checking needs one to five one-line reminders after its opening advice",
+        ),
+        (
+            None,
+            "# Checking\n\nOpening advice.\n\n## Reminders\n\n"
             "- One\n- Two\n- Three\n- Four\n- Five\n\n- Six\n\n## Checking pictures\n",
-            "Playbook checking needs five one-line reminders",
+            "Playbook checking needs one to five one-line reminders after its opening advice",
+        ),
+        (
+            None,
+            "# Checking\n\nOpening advice.\n\n## Reminders\n\n- One\nContinues here.\n",
+            "Playbook checking needs one to five one-line reminders after its opening advice",
+        ),
+        (
+            None,
+            "# Checking\n\nOpening advice.\n\n## Reminders\n\n"
+            "- One\n#without a heading space\n- Two\n\n## Checking pictures\n",
+            "Playbook checking needs one to five one-line reminders after its opening advice",
+        ),
+        (
+            None,
+            "# Checking\n\nOpening advice.\n\n## Reminders\n\n- One\n- \n\n## Checking pictures\n",
+            "Playbook checking needs one to five one-line reminders after its opening advice",
         ),
     ],
 )
 def test_invalid_playbook_stops_startup_in_the_backend_image(
     tmp_path: Path, missing_file: str | None, malformed_content: str | None, error: str
 ) -> None:
+    result = load_in_backend_image(tmp_path, content=malformed_content, missing_file=missing_file)
+
+    assert result.returncode != 0
+    assert error in result.stderr
+
+
+def load_in_backend_image(
+    tmp_path: Path, *, content: str | None = None, missing_file: str | None = None
+) -> subprocess.CompletedProcess[str]:
     backend = Path(__file__).resolve().parents[1]
     image = tmp_path / "app"
     (image / "agents").mkdir(parents=True)
@@ -56,16 +123,13 @@ def test_invalid_playbook_stops_startup_in_the_backend_image(
         image_docs,
         ignore=shutil.ignore_patterns(missing_file) if missing_file else None,
     )
-    if malformed_content:
-        (image_docs / "checking.md").write_text(malformed_content, encoding="utf-8")
+    if content:
+        (image_docs / "checking.md").write_text(content, encoding="utf-8")
 
-    result = subprocess.run(
+    return subprocess.run(
         [sys.executable, "-c", "from agents import playbooks; playbooks.load()"],
         cwd=image,
         capture_output=True,
         text=True,
         check=False,
     )
-
-    assert result.returncode != 0
-    assert error in result.stderr

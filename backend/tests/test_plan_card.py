@@ -1375,7 +1375,7 @@ def test_before_the_card_the_producer_is_told_which_options_the_photos_show(
     shown, missing = told.split("No photo shows")
     assert "Jade (library 1)" in shown and "Rose quartz (library 2)" in shown
     assert "Onyx" not in shown and "Opal" not in shown
-    assert "Onyx" in missing and "Opal" in missing
+    assert missing == " Onyx or Opal."
     # A label kept only on the product photo still counts, without a library number.
     job.product.library.filter(option="Rose quartz").update(option="")
     shown = product_options.in_the_photos(job.product).split("No photo shows")[0]
