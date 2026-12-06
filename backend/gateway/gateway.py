@@ -343,6 +343,11 @@ def take_turn(
     if answered is not None:
         return _turn_from(answered)
     provider = _agents()
+    if purpose == "produce" and settings.PRODUCER_ON_CLAUDE and _override is None:
+        from .anthropic_adapter import CLAUDE_MODEL, AnthropicProvider
+
+        provider = AnthropicProvider()
+        request = dataclasses.replace(request, model=CLAUDE_MODEL)
 
     def take(on_openai: bool) -> _Made[Turn]:
         # Any fallback after the provider discarded encrypted items uses the same input.
@@ -363,7 +368,9 @@ def take_turn(
             result=turn,
             output={**_turn_output(turn), **reasoning},
             bill=_Bill(
-                cost_usd=catalog.cost_usd(request.model, reply.input_tokens, reply.output_tokens),
+                cost_usd=reply.cost_usd
+                if reply.cost_usd is not None
+                else catalog.cost_usd(request.model, reply.input_tokens, reply.output_tokens),
                 input_tokens=reply.input_tokens,
                 output_tokens=reply.output_tokens,
             ),
