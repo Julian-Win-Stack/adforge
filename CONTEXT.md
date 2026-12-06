@@ -134,7 +134,7 @@ The Producer tool that shows requested pictures or time-labelled clip frames in 
 The record of the one product a session is about. It holds the page, its photos and videos, the library, product facts, and notices shared by every ad.
 
 **On-screen check**:
-One vision answer per library picture: whether a shop would show that exact picture, as it is, on screen in a paid ad. A picture that fails (a buyer's casual snapshot, a text-covered graphic) is never shown as itself, but can still be a reference for drawing.
+One vision answer per library picture: whether a shop would show that exact picture, as it is, on screen in a paid ad. A picture that fails (a buyer's casual snapshot, a text-covered graphic) can guide a drawing. It starts a clip only on the owner's explicit ask. The words page can draw it and tells the Producer why it failed.
 _Avoid_: quality check, photo grade
 
 **Job**:

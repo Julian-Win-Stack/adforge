@@ -13,6 +13,7 @@ import re
 import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from copy import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -1773,12 +1774,16 @@ class PlanReview:
     fact_error: Exception | None
 
 
-def run_checks(job: Job) -> PlanReview:
+def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
     """Review facts and report timing from the current plan, even if facts are unverified."""
 
     fact_error = None
     try:
-        facts = fact_findings(job, overlays_only=job.words_page is None and legacy_silent_plan(job))
+        facts = fact_findings(
+            job,
+            overlays_only=job.words_page is None and legacy_silent_plan(job),
+            save_review=save_review,
+        )
     except (
         BlockedBySafetyFilter,
         UnusableReply,
@@ -1797,7 +1802,7 @@ def run_checks(job: Job) -> PlanReview:
         end_card_seconds=job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS,
     )
     timing = [finding for scene in scenes if (finding := _line_length_finding(scene))]
-    if not timing and job.status != Job.Status.READY_TO_RENDER:
+    if save_review and not timing and job.status != Job.Status.READY_TO_RENDER:
         job.status = Job.Status.READY_TO_RENDER
         job.save(update_fields=["status"])
     if length_finding := target_length_finding(duration, job.target_seconds):
@@ -1811,7 +1816,9 @@ def run_checks(job: Job) -> PlanReview:
     return PlanReview([*facts, *timing], duration, fact_error)
 
 
-def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProblem]:
+def fact_findings(
+    job: Job, *, overlays_only: bool = False, save_review: bool = True
+) -> list[PlanningProblem]:
     """Check current unreviewed work and return all outstanding factual findings."""
     conversation = _conversation(job, for_fact_check=True)
     excluded_videos = _reference_video_positions(job)
@@ -1846,9 +1853,10 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
     if pending:
         # Keep the paid receipt outside this transaction. If saving stops halfway, the same
         # full batch is still pending and replays that receipt. A concurrent edit is left alone.
-        with transaction.atomic():
-            current = Job.with_dropped.select_for_update().get(pk=job.pk)
-            scenes = list(current.scenes.select_for_update().order_by("number"))
+        with transaction.atomic() if save_review else nullcontext():
+            if save_review:
+                current = Job.with_dropped.select_for_update().get(pk=job.pk)
+                scenes = list(current.scenes.select_for_update().order_by("number"))
             for scene in scenes:
                 asked = pending.get(scene.pk)
                 if asked is None:
@@ -1869,7 +1877,8 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
                             "owner_evidence": evidence,
                         }
                     )
-                scene.save(update_fields=["fact_checked", "fact_check_input", "fact_problems"])
+                if save_review:
+                    scene.save(update_fields=["fact_checked", "fact_check_input", "fact_problems"])
 
     findings = []
     for scene in scenes:

@@ -120,8 +120,6 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
     }
     if "same_as" in scene:
         choices["same_as"] = scene["same_as"]
-    if "owner_text_only_quote" in scene:
-        choices["owner_text_only_quote"] = scene["owner_text_only_quote"]
     if not text_only and not scene.get("saved_person_in_shot") and not scene.get("same_as"):
         choices.update(PRODUCT_SHOT)
     return choices

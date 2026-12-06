@@ -201,7 +201,9 @@ def test_the_producer_films_the_edited_start_and_its_end_frame(
         ("set_references", {"scene": 1, "piece": {"video": 1, "moment": 1}}),
         "The shop's own video is only for watching.",
     )
-    assert results_of("set_references")[-1].startswith("Refused:")
+    answer = results_of("set_references")[-1]
+    assert answer.startswith("Code changed: page video 1 is the shop's own footage")
+    assert "no video moment was kept; the scene films from its pictures" in answer
     assert Job.objects.get().scenes.get(number=1).piece is None
     producer.told(
         "Film that exact end.",

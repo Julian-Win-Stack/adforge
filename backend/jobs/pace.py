@@ -32,6 +32,8 @@ LONG_END_CARD_MAX = 4
 # An ad the owner gave no length is as long as its shots need, within these bounds.
 SHORTEST_AD = 15
 LONGEST_AD = 30
+# PositiveSmallIntegerField storage limit for the ad's target.
+MAX_AD_TARGET_SECONDS = 32_767
 # In a job's saved choice: True when the owner set the ad's length, False when the length
 # is what the idea's plan needs. Absent on choices saved before the Ideas card offered the
 # length the idea needs; their length stays fixed.

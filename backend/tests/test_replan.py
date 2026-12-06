@@ -581,8 +581,6 @@ LEFT_EMPTY: dict[str, Any] = {
     "product_setting": "",
     "distance": None,
     "plain_photo_reason": "",
-    "owner_shot_quote": "",
-    "owner_text_only_quote": None,
 }
 NEW_MIDDLE = {
     **MIXED_SCENES[1],
@@ -614,12 +612,18 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
     job = Job.objects.get()
     filmed = _film_every_scene(job)
     before = {scene.number: scene for scene in job.scenes.all()}
+    job.scenes.filter(number=3).update(
+        purpose="",
+        owner_shot_quote="Keep the mug still in scene 3.",
+        owner_shot_permissions=int(ShotPermission.STILL_MOTION),
+    )
 
     answer = _replan(producer, [_kept(1, seconds=seconds), NEW_MIDDLE, _kept(3)])
 
     assert answer.startswith("Saved 3 scenes"), answer
     assert "Scene 1 kept earlier scene 1 and its versions." in answer
     assert "Scene 3 kept earlier scene 3 and its versions." in answer
+    assert "Code changed: Scene 3 had no purpose" in answer
     assert "Scene 2 is new and needs making." in answer
     current = {scene.number: scene for scene in job.scenes.all()}
     for number in (1, 3):
@@ -630,6 +634,9 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
         assert current[number].product_motion
     assert current[2].pk not in {pk for pk, _ in filmed.values()}
     assert current[2].shows == NEW_MIDDLE["shows"]
+    assert current[3].purpose == before[3].shows
+    assert current[3].owner_shot_quote == "Keep the mug still in scene 3."
+    assert current[3].owner_shot_permissions == int(ShotPermission.STILL_MOTION)
 
 
 def test_a_filled_box_that_differs_still_makes_the_kept_scene_new(
@@ -645,9 +652,12 @@ def test_a_filled_box_that_differs_still_makes_the_kept_scene_new(
     )
 
     assert "It is different from earlier scene 1 in what happens in the shot." in answer
-    assert "Give the new scene a purpose." in answer
-    assert "Scene 3" not in answer
-    assert [scene.pk for scene in job.scenes.all()] == [pk for pk, _ in filmed.values()]
+    assert "Saved as a new scene." in answer
+    assert "Code changed: Scene 1 had no purpose" in answer
+    first = job.scenes.get(number=1)
+    assert first.pk != filmed[1][0]
+    assert first.purpose == first.shows == "The presenter pours tea into the mug."
+    assert job.scenes.get(number=3).pk == filmed[3][0]
 
 
 def test_a_changed_product_choice_still_unkeeps_scenes_left_empty(
@@ -716,5 +726,5 @@ def test_same_as_without_a_scene_to_keep_asks_for_what_a_new_scene_needs(
     answer = _replan(producer, [_kept(1), NEW_MIDDLE, _kept(7, purpose="Close on the mug.")])
 
     assert "Scene 3: earlier scene 7 can't be kept as it was" in answer
-    assert "give its seconds" in answer and "choose product_motion" in answer
+    assert "give its seconds" in answer and "choose product_motion" not in answer
     assert list(job.scenes.values_list("pk", flat=True)) == before
