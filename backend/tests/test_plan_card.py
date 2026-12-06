@@ -1717,7 +1717,11 @@ def test_fixing_option_questions_keeps_the_first_and_drops_blank_choices_with_th
         producer,
         labelled_page,
         ["Jade", "Rose quartz"],
-        ("show_plan_card", {**CARD, "questions": [first, second], "option_named": "all"}),
+        turn(
+            calls=[
+                ("show_plan_card", {**CARD, "questions": [first, second], "option_named": "all"})
+            ]
+        ),
     )
 
     [answer] = results_of("show_plan_card")
