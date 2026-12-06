@@ -509,6 +509,8 @@ IDEAS = [
         "shots": shots_for(seconds),
         "title": title,
         "built_on": f"{title} is what sets it apart.",
+        "reason_seen": "The presenter shows how the product fits their routine.",
+        "special_shot": "A close view shows the product as they use it.",
         "opens": f"Opens on {title}.",
         "why": "The buyer can see how it fits their routine.",
         "length_reason": "The product demonstration needs room for each step.",
@@ -526,6 +528,9 @@ IDEAS = [
 CARD = {
     "opening": "Here are three ideas.",
     "buy": "A considered buy for someone's usual routine.",
+    "special": "A sulphate-free wash.",
+    "buyers": "People who want a simpler hair routine.",
+    "buy_reasons": "They look for softer hair.",
     "option_named": "",
     "ideas": IDEAS,
     "ideas_pick": 1,
