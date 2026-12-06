@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any, ClassVar
 
 from django.db import transaction
-from pydantic import Field, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from jobs import cast as ad_cast
 from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
@@ -63,6 +63,24 @@ class OneAgentReplannedScene(FreeScenePlan):
         default=None,
         description="The planned cut in seconds before the edit. Null on a kept scene keeps "
         "its length.",
+    )
+
+    hands: str = Field(
+        default="",
+        description="What each person's hands do in this scene, whose hand is which, or "
+        '"no people". Blank on a kept scene keeps what it said.',
+    )
+    words_on_screen: str = Field(
+        default="",
+        description='The words shown on screen during this scene, or "none". The words page '
+        "shows them over this scene. Words say what the picture cannot, such as who it is "
+        "for or what it means; when the action explains itself, it needs none. Blank on a "
+        "kept scene keeps what it said.",
+    )
+    carries: str = Field(
+        default="",
+        description="Which part of the ad's message this scene carries, in a few words, or "
+        '"nothing". Blank on a kept scene keeps what it said.',
     )
 
     @model_validator(mode="after")
@@ -571,7 +589,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
         if key_scene is not None:
             assert key_moment is not None
-            result += advice(checked.warnings) + PLAN_QUESTIONS
+            result += advice(checked.warnings)
             purpose = " ".join(key_scene.purpose.split())
             result += (
                 f"\nKey moment: scene {key_moment} ({purpose}). "
@@ -598,17 +616,31 @@ class _SavedPlan(_PlanTarget, PlanForm):
         return result
 
 
-PLAN_QUESTIONS = (
-    "\n\nDoes the first second stop the scroll?\n"
-    "Can you say the idea in one sentence?\n"
-    "Does the product cause the ending?\n"
-    "Would the buyer see themselves in it?"
-)
+PLAN_DETAIL = "plan_detail"
 
 
-class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
-    """Save a new plan or replan the ad. Give the ad's idea and each new scene's purpose.
-    Saving a plan does not make anything. A replan waits until no scene is being made."""
+class _PlanMessage(BaseModel):
+    message: str = Field(
+        description="Write this first. The one sentence a stranger should understand and feel "
+        "after watching this ad with the sound off. Build it on what is special about this "
+        "item, and say what the viewer takes away rather than repeating that box."
+    )
+    place: str = Field(
+        description="The one place and light the whole ad happens in, in a few words (a room, "
+        "a time of day). The app adds it to every drawn picture request with the look, so the "
+        "shots match. Name more than one place only when the idea moves on purpose."
+    )
+    riskiest_shot: str = Field(
+        description="The scene the picture or video model is most likely to get wrong, why, "
+        'and what is filmed instead if it fails twice. "none" when no shot is risky.'
+    )
+
+
+class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
+    """Save a new plan or replan the ad. Give the ad's message first, then its idea and each
+    scene. After the scenes, check the plan once against the message: add what a part of the
+    message was missing, cut a scene that carries nothing, and say what you did in `added` and
+    `cut`. Saving a plan does not make anything. A replan waits until no scene is being made."""
 
     name = "write_plan"
     look: AdLook | None = Field(
@@ -637,6 +669,13 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
         "lists that person.",
     )
     scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
+    added: str = Field(
+        description="The check, once: read the message against the scenes. What you added "
+        'because a part of the message had no action or words, or "nothing".'
+    )
+    cut: str = Field(
+        description='What you cut because a scene carried nothing of the message, or "nothing".'
+    )
     cast: list[PlannedCastMember] = Field(
         default_factory=list,
         description="The named people in the ad. To change a person who already has a portrait "
@@ -675,6 +714,48 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
 
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
+        for box in ("message", "place", "riskiest_shot", "added", "cut"):
+            if not getattr(self, box).strip():
+                raise Refused(f"the {box} box is blank.")
+        earlier_detail = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
+        earlier_scenes = earlier_detail.get("scenes") or []
+        scene_detail = []
+        for number, scene in enumerate(self.scenes, 1):
+            before = (
+                earlier_scenes[scene.same_as - 1]
+                if scene.same_as is not None and 0 < scene.same_as <= len(earlier_scenes)
+                else {}
+            )
+            detail = {
+                box: getattr(scene, box).strip() or before.get(box, "")
+                for box in ("hands", "words_on_screen", "carries")
+            }
+            for box, blank in detail.items():
+                if not blank:
+                    raise Refused(f"Scene {number}: the {box} box is blank.")
+            scene_detail.append(detail)
+        answer = self._save_plan(call, job)
+        if call.answer == "made":
+            job.refresh_from_db(fields=["chosen_plan", "look"])
+            job.chosen_plan = (job.chosen_plan or {}) | {
+                PLAN_DETAIL: {
+                    "message": self.message.strip(),
+                    "place": self.place.strip(),
+                    "riskiest_shot": self.riskiest_shot.strip(),
+                    "added": self.added.strip(),
+                    "cut": self.cut.strip(),
+                    "scenes": scene_detail,
+                }
+            }
+            place = self.place.strip().rstrip(".")
+            updated = ["chosen_plan"]
+            if place and place.lower() not in job.look.lower():
+                job.look = f"{job.look} Place: {place}.".strip()
+                updated.append("look")
+            job.save(update_fields=updated)
+        return answer
+
+    def _save_plan(self, call: ToolCall, job: Job) -> str:
         changed: list[str] = []
         idea = self.idea
         if not idea.strip():
@@ -708,7 +789,20 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
                 changed.append(f"Scene {number} had no purpose, so its shows words are used.")
             scenes.append((scene, 0))
         normalized = _SavedPlan.model_validate(
-            self.model_dump(exclude={"idea", "scenes", "cast", "key_moment", "key_moment_face"})
+            self.model_dump(
+                exclude={
+                    "idea",
+                    "scenes",
+                    "cast",
+                    "key_moment",
+                    "key_moment_face",
+                    "message",
+                    "place",
+                    "riskiest_shot",
+                    "added",
+                    "cut",
+                }
+            )
             | {
                 "scenes": [
                     scene.for_storage(owner_shot_permissions=permission)

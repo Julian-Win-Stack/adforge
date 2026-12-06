@@ -294,8 +294,9 @@ def _first_review(job: Job) -> str:
     review = [
         "Use see with what finished_ad and the ad number to look at the first join once.",
         f"Ad idea: {job.idea}" if job.idea else "",
-        "Look for words over a face or the product, cut off, outside the safe area, or blinking "
-        "off for a frame or two. Check for black or frozen frames and a length more than "
+        *_message_check(job),
+        "Then look for words over a face or the product, cut off, outside the safe area, or "
+        "blinking off for a frame or two. Check for black or frozen frames and a length more than "
         "half a second off the target.",
         "You can fix the words page or the cuts, or re-make a scene with tries left in its run. "
         "Keep the chosen footage and join again if you changed the ad.",
@@ -315,6 +316,23 @@ def _first_review(job: Job) -> str:
         "Tell them what you changed and what you could not fix."
     )
     return "\n\n" + "\n".join(filter(None, review))
+
+
+def _message_check(job: Job) -> list[str]:
+    """The plan's message and what each scene carries, asked about first on the first look."""
+    detail = (job.chosen_plan or {}).get("plan_detail") or {}
+    message = detail.get("message")
+    if not message:
+        return []
+    lines = [f"The message: {message}"]
+    for number, scene in enumerate(detail.get("scenes") or [], 1):
+        if carries := scene.get("carries"):
+            lines.append(f"Scene {number} carries: {carries}")
+    lines.append(
+        "First, with the sound off: is each part of the message on screen in this ad? Where a "
+        "part is missing, fix the words page or re-make the scene that carries it."
+    )
+    return lines
 
 
 def _join_questions() -> str:
