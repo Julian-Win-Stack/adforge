@@ -4,7 +4,8 @@ import pytest
 
 from agents.producer import PRODUCER
 from agents.producer_versions import CreateMusic
-from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
+from jobs.checks import FACT_CHECK_INSTRUCTIONS
+from jobs.owner_direction import OWNER_CHANGE_QUESTION
 from jobs.plan_form import PlanForm
 
 APP_LIMITS = {
@@ -50,8 +51,13 @@ def test_the_music_forms_allow_an_owner_to_describe_the_music() -> None:
 
 @pytest.mark.parametrize("rule", OWNER_RULES.values(), ids=OWNER_RULES)
 def test_the_producer_gets_the_retained_owner_rules(rule: str) -> None:
-    assert rule in OWNER_WORDS_RULE
-    assert OWNER_WORDS_RULE in PRODUCER.instructions
+    assert rule in PRODUCER.instructions
+
+
+def test_the_last_owner_fact_rule_is_kept_only_in_the_fact_check() -> None:
+    line = "Only a claim the owner never stated and no other source supports is made up."
+    assert line in FACT_CHECK_INSTRUCTIONS
+    assert line not in PRODUCER.instructions
 
 
 def test_the_producer_alone_can_clarify_a_blocking_change_request() -> None:

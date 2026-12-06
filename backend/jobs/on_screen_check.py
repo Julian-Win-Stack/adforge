@@ -117,7 +117,7 @@ def passing_files(job: Job, files: Iterable[str]) -> set[str]:
 
 def not_for_on_screen_use(reason: str) -> str:
     """What the Producer reads about a picture that failed the check."""
-    return f"Not for on-screen use: {reason} Use it only as a reference."
+    return f"Not for on-screen use: {reason}"
 
 
 def _verdict(job: Job, item: LibraryItem) -> Verdict:
