@@ -67,7 +67,7 @@ Each entry: **What** changes for the Producer, **Why** (the evidence), **Where**
 
 - **What.** Delete this one sentence: "Passing a product between hands can add a third hand, so name each hand and what it does at each moment of the pass." The rest of its paragraph stays.
 - **Why.** Julian, Dec 6 2026: "I don't think this problem is real." It was the only line about a hand-over the Producer read, and it is a warning.
-- **Where.** `docs/playbooks/setting-the-scene.md`, the paragraph starting "Examples that can break include".
+- **Where.** `docs/playbooks/setting-the-scene.md`, the paragraph that now starts "A large turn can hide parts the model will guess at" (its old opening sentence was deleted by entry 14).
 - **Done when.** The sentence is gone and the paragraph still reads well.
 
 ### 4. Remove the fact check
@@ -154,6 +154,14 @@ Each entry: **What** changes for the Producer, **Why** (the evidence), **Where**
 - **Where.** `backend/agents/scene_prompts.py`: `prose_video_prompt`, `camera_sentence`, `pinned_camera`, `CameraTerm`, `CameraSize`, `ONE_SHOT`, `product_clip_direction`; `backend/agents/one_agent_filming.py`: `ClipCamera`, `FilmScene.camera`, `FilmScene.actions`, `film`; `backend/agents/plan_tools.py`: `_PlanMessage.clip_look`, `_plan_detail`. No migration. The Claude-agent test branch `claude/project-thread-899ksh` does not have entries 12 and 13 yet.
 - **Shown by ads.** Not yet run. Nothing was filmed for this entry.
 - **Done when.** Every clip request (talking, off-camera voice, end picture, pinned, product-only, example pictures) is the three labeled parts; a call with no camera box, no actions box or a plan with no clip look still builds a valid request.
+
+### 14. Delete two advice lines that make the agent avoid hands on the product
+
+- **What.** Delete two lines and add nothing in their place. (1) In `docs/playbooks/planning.md`, the bullet "Hold a small, detailed product still and move the camera. A moving hand can blur the detail." (2) In `docs/playbooks/setting-the-scene.md`, the sentence "Examples that can break include a big hand turn near a tiny product, fast or fine finger work, real tears and walking filmed at foot level." The next sentence stays, starting "A large turn can hide parts the model will guess at" (only "also" dropped). The `product-shot.md` line about sides or parts no photo shows stays word for word; it has graded fails behind it (13 of 14 hidden-part fails, #706).
+- **Why.** In round 4 the Producer wrote, in its own words, "already wearing... with no fiddly clasp handling" and "nobody touches the necklace"; 0 of about 43 picture and clip requests with people had a hand touch the necklace or the other person. The story is fixed at the Ideas card, before any picture fails, so the caution comes from what it reads before the story. Both lines came from another company's agent's advice, not from a graded ad of ours (planning bullet #1126, Dec 3; examples sentence #1122, Dec 2); no graded or measured failure of ours is tied to either. That company's own gift ads land the feeling on hands (3 of 3). Julian, Dec 6 2026: "delete the rule so that the agent don't even know that it has to afraid", then "delete advice one and advice two completely". If a later ad breaks on real tears, foot-level walking or fine finger work, that fact comes back with that ad as its proof.
+- **Where.** `docs/playbooks/planning.md` ("From the idea to the script"); `docs/playbooks/setting-the-scene.md` (the paragraph after "Examples to try at real-time speed"). No code or test names either line.
+- **Shown by ads.** Not yet run. Not proven that this alone changes the stories. Count in the next run: people key moments where a hand touches the product or the other person (round 4: 0).
+- **Done when.** Both lines are gone, nothing replaces them, and the kept sentence reads well alone.
 
 ## Testing Decisions
 
