@@ -202,10 +202,19 @@ class FreeScenePlan(ProductShotChoices):
                 value.setdefault("speaker", EARLIER_PRESENTER)
         return value
 
+    def _keeps_earlier_choices(self) -> bool:
+        """Whether empty boxes take a kept earlier scene's saved choices."""
+        return False
+
     @model_validator(mode="after")
     def _filmed_scene_names_product_motion(self) -> Self:
         archived = self._reads_archived_motion and restoring_archived_plan()
-        if not archived and not self.text_only and self.product_motion is None:
+        if (
+            not archived
+            and not self._keeps_earlier_choices()
+            and not self.text_only
+            and self.product_motion is None
+        ):
             raise ValueError(
                 "choose product_motion for this filmed scene: not shown, still or moved"
             )
