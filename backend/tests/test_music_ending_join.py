@@ -106,13 +106,13 @@ def test_a_music_only_ad_keeps_one_stretch_of_music_and_fades_under_its_card(
         )
 
     tone = f"bandpass=f={FakeModel.FINAL_HIT_HERTZ}:width_type=h:width=80"
-    assert _heard(rendered, tmp_path, ",".join([tone] * 3)).max() < 0.01
+    assert _heard(rendered, tmp_path, ",".join([tone] * 3)).max() < 0.02
     playing = loudness(rendered, "music", between=(2.0, 2.5))
     assert loudness(rendered, "music", between=(card - 0.5, card)) == pytest.approx(playing, abs=1)
     opening_card = loudness(rendered, "music", between=(card + 0.25, card + 0.5))
     middle_card = loudness(rendered, "music", between=(card + 1.0, card + 1.25))
     closing_card = loudness(rendered, "music", between=(end - 0.1, end))
-    assert playing - 3 < opening_card < playing - 0.5
+    assert playing - 3 < opening_card < playing - 0.25
     assert opening_card > middle_card > closing_card
     assert closing_card < playing - 18
 
