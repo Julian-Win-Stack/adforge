@@ -125,6 +125,26 @@ def test_a_page_video_moment_is_never_sent_to_filming(
     assert not sent.get("reference_videos")
 
 
+@pytest.mark.parametrize("video_scene_ready", ["colours"], indirect=True)
+def test_a_page_video_reference_keeps_the_earlier_owner_video_moment(
+    fake_model: FakeModel, video_scene_ready: None, say: Callable[..., None]
+) -> None:
+    job = Job.objects.get()
+    page_video = job.product.videos.get(position=2)
+    Attachment.objects.filter(kind=Attachment.Kind.VIDEO, file=page_video.file).delete()
+    scene = job.scenes.get(number=2)
+    previous = scene.piece
+    assert previous == {"video": 1, "moment": 1}
+
+    calling(fake_model, say, ("set_references", {"scene": 2, "piece": {"video": 2, "moment": 1}}))
+
+    [answer] = results_of("set_references")
+    assert "Code changed: page video 2 is the shop's own footage" in answer
+    assert "the earlier video moment was kept" in answer
+    scene.refresh_from_db()
+    assert scene.piece == previous
+
+
 @pytest.mark.without_end_card_rules
 def test_a_film_queued_with_a_page_video_moment_leaves_the_moment_out_with_a_notice(
     fake_model: FakeModel,

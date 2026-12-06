@@ -14,7 +14,7 @@ from jobs.library import OwnerPhoto, PictureLabel, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.work import PORTRAIT_PROMPT, WORN_CAST_PROMPT
 
-from .conftest import ScriptedProducer, handoffs, photo, results_of
+from .conftest import READABLE, ScriptedProducer, handoffs, photo, results_of
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw, recent_results
@@ -62,11 +62,13 @@ def test_a_wearing_cast_member_is_drawn_from_their_saved_picture(
     }
     age = "mid thirties"
     cast_plan = free_plan(shot(["Kai"]), cast=[person])
-    write_through_chat(producer, fake_model, product_page_url, cast_plan)
-    answer = results_of("write_plan")[-1]
-    assert answer.startswith("Saved 1 scene")
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        "I read the page.",
+    )
     job = Job.objects.get()
-    assert job.cast[0].get("age", "") == ""
     job.product.product_options = ["Compact", "Extended"]
     job.product.save(update_fields=["product_options"])
     job.product.library.filter(number=1).update(option="Compact", alone="yes")

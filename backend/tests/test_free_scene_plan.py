@@ -183,6 +183,7 @@ def test_scene_choices_are_derived_from_the_free_plan(
 def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
+    member = {"name": "Mia", "gender": "woman", "looks": "Dark curls", "voice": ""}
     fake_model.respond("check_page", READABLE)
     producer.told(
         f"Plan an ad for {product_page_url}.",
@@ -193,6 +194,7 @@ def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
         ("write_plan", free_plan(free_scene(), idea=" ")),
         ("write_plan", free_plan()),
         ("write_plan", free_plan(free_scene(), key_moment=2)),
+        ("write_plan", free_plan(free_scene(people=["Mia"]), cast=[member, member])),
         "The plan needs a few fixes.",
     )
 
@@ -204,6 +206,7 @@ def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
     assert "idea box" in answers[3]
     assert "Add a scene" in answers[4]
     assert "Key moment: Choose scene 1" in answers[5]
+    assert "Give every cast member a different name" in answers[6]
     assert not Job.objects.get().scenes.exists()
 
 
