@@ -251,7 +251,8 @@ def test_an_other_colour_picks_crop_is_recoloured(
         "Try picking the recoloured crop.",
         page_draw(picks=[{"library_item": painted.number, "take": "Show its shape."}]),
     )
-    assert "Choose existing photos" in results_of("draw_scene_picture")[-1]
+    refused = results_of("draw_scene_picture")[-1]
+    assert refused.startswith("Refused:") and str(crop.number) in refused
     assert not producer.steps.held
     assert job.session is not None
     other = Job.start(job.session)
@@ -313,7 +314,7 @@ def test_a_crop_is_never_offered_as_a_direct_library_pick(
     )
     [started, refused] = results_of("draw_scene_picture")
     assert started.startswith("Started")
-    assert "Choose existing photos" in refused
+    assert refused.startswith("Refused:") and str(number) in refused
     assert not producer.steps.held
     sheets = library_sheets.sheets_of(Job.objects.get(), drawn=False)
     assert crop.number not in sheets.entries and number in sheets.entries

@@ -319,10 +319,7 @@ class DrawScenePicture(AdTool):
         cast_picks = [pick for pick in self.picks if isinstance(pick, CastPick)]
         named = {pick.library_item for pick in library_picks}
         if missing := sorted(named - originals.keys()):
-            raise Refused(
-                f"Library photos {', '.join(map(str, missing))} are unavailable for this ad. "
-                "Choose existing photos from the ad's library."
-            )
+            raise Refused(library_items.outside_ad_library(scene.job, missing))
         if scene_references.excluded_among(scene, named):
             raise Refused("The owner excluded a picked photo. Choose another library photo.")
         hard_list.refuse_part_picture_elsewhere(scene, list(named))

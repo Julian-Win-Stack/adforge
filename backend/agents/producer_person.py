@@ -283,7 +283,7 @@ def _cast_member(job: Job, name: str | None) -> CastMember:
 
 
 def _show_cast_portrait(call: ToolCall, job: Job, member: CastMember, picture: ProducedItem) -> int:
-    label = f"Portrait of cast member {member.name}."
+    label = ad_cast.portrait_label(member.name)
     number = (
         job.product.library.filter(file=picture.file, label=label)
         .values_list("number", flat=True)

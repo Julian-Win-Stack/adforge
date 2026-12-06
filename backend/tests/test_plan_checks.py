@@ -148,8 +148,11 @@ def test_a_photo_can_fail_the_option_source_and_colour_checks_together() -> None
     checked = check_plan(form, [photo(1, "green"), made], listed_options=["Small", "Large"])
     [problem] = checked.problems
     assert problem.startswith("Scene 3: Library picture 2 is not an original shop photo.")
-    assert checked.warnings == [
-        'Scene 3: Library picture 2 does not show the chosen option, "Small".',
+    other_option, *rest = checked.warnings
+    # The finding names the option the photo shows as well as the chosen one.
+    assert other_option.startswith("Scene 3: Library picture 2 ")
+    assert '"Small"' in other_option and '"Large"' in other_option
+    assert rest == [
         'Scene 3: Library picture 2 shows the product in "pink". '
         'Choose a shop photo in "green" for this shot.',
     ]
