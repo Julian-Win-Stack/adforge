@@ -117,16 +117,24 @@ def test_the_producer_can_choose_end_card_lengths_for_the_planned_ad(
     producer.told(
         "Adjust the length of the end card.",
         page,
-        *((page[0], page[1] | {"end_card_seconds": length}) for length in (*valid, *invalid)),
+        *(
+            (page[0], page[1] | {"end_card_seconds": length})
+            for length in (*valid, *map(str, invalid))
+        ),
         "The end card is saved.",
     )
 
-    assert lengths == pytest.approx([default, *valid])
+    assert lengths == pytest.approx([default, *valid, *valid])
     answers = results_of("write_words_page")
-    assert all(answer.startswith("Stored") for answer in answers[:3])
-    for answer in answers[3:]:
-        assert answer.startswith(f"Refused: the end card must be {valid[0]:g} to {valid[1]:g}")
-        assert "set_cut_windows" in answer
+    assert all(answer.startswith("Stored") for answer in answers)
+    assert all("nearest allowed length" not in answer for answer in answers[:3])
+    for answer, fitted, asked in zip(answers[3:], valid, invalid, strict=True):
+        assert f"The end card is {fitted:g} seconds, the nearest allowed length to {asked:g}" in (
+            answer
+        )
+    job.refresh_from_db()
+    assert job.words_page is not None
+    assert job.words_page["end_card_seconds"] == valid[-1]
 
 
 @pytest.mark.parametrize(
@@ -569,7 +577,7 @@ def test_the_direct_producer_joins_three_silent_shots_with_words_on_only_one(
     assert paid_for() == paid
 
 
-def test_bad_page_reports_every_problem_and_stores_no_page(
+def test_a_missing_picture_still_refuses_a_page_with_other_fixable_slips(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -591,9 +599,9 @@ def test_bad_page_reports_every_problem_and_stores_no_page(
 
     answer = results_of("write_words_page")[-1]
     assert answer.startswith("Refused: ")
-    assert "contains a script" in answer
+    assert "contains a script" not in answer
     assert '"picture-999.png"' in answer
-    assert "start and end must be in order" in answer
+    assert "start and end must be in order" not in answer
     job.refresh_from_db()
     assert job.words_page is None
     assert not ToolCall.objects.get(tool="write_words_page").pictures

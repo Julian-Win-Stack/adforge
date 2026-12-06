@@ -237,6 +237,8 @@ SHOP_PHOTO_DETAIL_OWNER_OVERRIDE = _developer("shop_photo_detail_owner_override"
 # failed it; the shop owner's own ask let such a picture through.
 ON_SCREEN_CHECK_FAILED = _developer("on_screen_check_failed", product_wide=True)
 ON_SCREEN_REFUSED = _developer("on_screen_refused", failure=False)
+ON_SCREEN_FAILED_SHOWN = _developer("on_screen_failed_shown", failure=False)
+WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
 ON_SCREEN_OWNER_OVERRIDE = _developer("on_screen_owner_override", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
