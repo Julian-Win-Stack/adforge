@@ -13,9 +13,9 @@ This playbook gives advice. A line that code checks says so.
 The three ideas may stand on the same true reason to buy from the page, told with different
 people or moments. Never invent a reason to make them differ.
 
-For the recommendation, look for the moment the product changes what happens between people.
-For example, giving a gift can show the way two people know each other. Let the action show
-that feeling, with a short spoken line if it helps. Explain your pick when another approach
+Recommend the idea that shows what is special about the item best. When what is special is
+how the item looks, lean to product shots only; when it is what the item does, lean to a
+demonstration; a people idea stays one of the three. Explain your pick when another approach
 suits the ad better.
 
 | Ad type | What it does | Use it when |

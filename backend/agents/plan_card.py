@@ -148,6 +148,11 @@ class OneAgentIdea(Idea):
         "in view (hands, a neck, a body, the product worn or held in a frame below the chin). "
         "'no_one': only the product appears."
     )
+    special_shot: str = Field(
+        description="The shot in which the viewer sees, reads or hears what is special about "
+        "this item, and how. Example: a locket's hidden message is opened and readable; a tee's "
+        "printed joke is readable; a name necklace's name is seen."
+    )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
     feeling: str | None = Field(
         default=None,
@@ -192,8 +197,9 @@ OPENING_GUIDANCE = (
 
 
 IDEAS_GUIDANCE = (
-    "Three ideas. They may share one true reason to buy, told with different people or "
-    "moments; never invent a reason."
+    "Three ideas, each built from what is special about this item (the special box). They may "
+    "share one true reason to buy, told with different people or moments; never invent a "
+    "reason."
 )
 
 
@@ -209,6 +215,16 @@ class ShowPlanCard(Tool):
 
     opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
+    special: str = Field(
+        description="Before any idea: what is special about this item, what makes it this "
+        "product and not another like it (what it means, does, hides, says, is made of, or is "
+        "personalised with), in the page's own terms."
+    )
+    buyers: str = Field(description="Who buys it, and for whom, from the page.")
+    buy_reasons: str = Field(
+        description="What makes them buy it: the page's own reasons, from its description and "
+        "reviews."
+    )
     ideas: Sequence[Idea] = Field(description=IDEAS_GUIDANCE)
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
@@ -379,6 +395,9 @@ class ShowPlanCard(Tool):
     def _problem(self, job: Job) -> str | None:
         if not self.ideas:
             return "it has no ideas."
+        for box in ("special", "buyers", "buy_reasons"):
+            if not getattr(self, box).strip():
+                return f"the {box} box is blank."
         named = _option(job, self.option_named)
         if self.option_named.strip() and not named:
             return f"{self.option_named!r} is not one of the page's product options."
@@ -429,6 +448,9 @@ class ShowPlanCard(Tool):
             "opening": self.opening,
             "buy": self.buy,
             "pick_why": self.pick_why,
+            "special": self.special,
+            "buyers": self.buyers,
+            "buy_reasons": self.buy_reasons,
             "questions": questions,
             "option_named": self.option_named,
         }
@@ -442,8 +464,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
 
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
-        description="Why you recommend this idea. If the product isn't part of a real moment "
-        "with people in your pick, explain why this idea fits better. The shop owner's ask wins.",
+        description="Why this idea shows what is special about this item best. The shop owner's "
+        "ask wins.",
     )
     questions: list[Question] = Field(
         description="Your questions, each with your pick. The card asks about length itself."
@@ -454,6 +476,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
             return problem
         given = _page_length(job)
         for number, idea in enumerate(self.ideas, start=1):
+            if not idea.special_shot.strip():
+                return f"idea {number}, {idea.title!r}, has a blank special_shot box."
             if problem := _shots_problem(idea, given):
                 return f"idea {number}, {idea.title!r}, {problem}"
         return None
@@ -600,7 +624,7 @@ def shown(card: PlanCard) -> dict[str, object]:
     return view
 
 
-_NOT_SHOWN = {"who_is_on_screen", "face_on_screen", "spoken_lines", "shots"}
+_NOT_SHOWN = {"who_is_on_screen", "face_on_screen", "spoken_lines", "shots", "special_shot"}
 
 
 def _shots_shown(idea: dict[str, Any]) -> dict[str, object]:
