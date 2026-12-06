@@ -53,8 +53,12 @@ def one_agent(settings: Settings) -> None:
 
 
 def books_in(answer: str) -> tuple[playbooks.Playbook, ...]:
-    books: tuple[playbooks.Playbook, ...] = (*PAGE, *PRODUCT, *EDIT)
-    return tuple(book for book in books if playbooks.read(book) in answer)
+    positions = [
+        (position, book)
+        for book in playbooks.names()
+        if (position := answer.find(playbooks.read(book))) >= 0
+    ]
+    return tuple(book for _, book in sorted(positions))
 
 
 def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
