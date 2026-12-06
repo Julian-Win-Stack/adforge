@@ -9,7 +9,7 @@ from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
 from .conftest import ScriptedProducer, given_to_the_producer, handoffs, results_of, shots_for
-from .test_plan_card import CARD, _answer, _card_shown, _messages, _the_card
+from .test_plan_card import CARD, _answer, _card_shown, _the_card
 from .test_plan_idea_and_purpose import a_plan
 
 pytestmark = [
@@ -68,28 +68,22 @@ def _directions() -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.parametrize(
-    ("missing", "box_name"), [("who_is_on_screen", "who is on screen"), ("feeling", "feeling")]
-)
-def test_an_idea_missing_a_box_keeps_the_card_out_of_chat(
+@pytest.mark.parametrize("missing", ["who_is_on_screen", "feeling", "length_reason"])
+def test_a_blank_people_feeling_or_length_line_does_not_hold_the_card(
     missing: str,
-    box_name: str,
     api: APIClient,
     session_id: str,
     producer: ScriptedProducer,
     product_page_url: str,
 ) -> None:
     ideas = _directions()
-    del ideas[1][missing]
+    ideas[1][missing] = "  "
     producer.fake_model.answer_unscripted("produce", lambda _: turn())
 
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
 
-    [refused] = results_of("show_plan_card")
-    assert refused.startswith("Refused:")
-    assert ideas[1]["title"] in refused and box_name in refused
-    assert not any(message["plan_card"] for message in _messages(api, session_id))
-    assert not PlanCard.objects.filter(session_id=session_id).exists()
+    assert results_of("show_plan_card") == ["The Ideas card is shown."]
+    assert _the_card(api, session_id)["state"] == "open"
 
 
 def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
@@ -104,8 +98,9 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
             **{
                 key: value
                 for key, value in idea.items()
-                if key not in {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
+                if key not in {"who_is_on_screen", "face_on_screen", "spoken_lines", "shots"}
             },
+            "shots": [{"shows": shot["shows"]} for shot in idea["shots"]],
             "different_from_video": "",
             "seconds": 15,
         }

@@ -27,6 +27,7 @@ from .test_owner_video_purpose import send_video
 from .test_plan_card import (
     CARD,
     IDEAS,
+    SHOWN_SHOTS,
     _answer,
     _card_idea,
     _card_shown,
@@ -132,10 +133,11 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
         if (plan_card := message.get("plan_card")) and plan_card["state"] == "open"
     ]
     assert shown["questions"][0]["pick"] == 1
-    private = {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
     assert shown["questions"][0]["choices"][1] == {
-        **{key: value for key, value in _card_idea(idea).items() if key not in private},
-        "seconds": idea["seconds"],
+        **idea,
+        "shots": SHOWN_SHOTS,
+        "length_reason": "That gives the moment time to play at real speed.",
+        "feeling": "It feels easy to choose what fits.",
     }
     snapshot = handoffs("produce")[-1]["snapshot"]
     _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)
