@@ -8,12 +8,14 @@ from rest_framework.test import APIClient
 
 from agents import tasks
 from agents.models import ToolCall
+from agents.scene_agent.draw_starting_picture import SHOP_MODEL_PROMPT
 from agents.scene_prompts import BROLL_SOUND, LIP_SYNC_LINE, NO_SILENT_VOCALS
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import colours
 from jobs.models import Job, ProducedItem, Scene
+from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
     NO_CHOICES,
@@ -218,7 +220,7 @@ def test_a_shop_model_redraw_keeps_its_setting_or_films_a_faceless_alternate(
 
 
 @pytest.mark.parametrize("slot", ["text", "real-photo", "cast", "product-alone"])
-def test_a_whole_shop_model_is_refused_in_other_free_plan_slots(
+def test_a_whole_shop_model_flag_is_cleared_in_other_free_plan_slots(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, slot: str
 ) -> None:
     scene = MIXED_SCENES[2] | {"shows": SHOP_MODEL, "start_photo": None}
@@ -234,12 +236,23 @@ def test_a_whole_shop_model_is_refused_in_other_free_plan_slots(
     if slot != "product-alone":
         _shop_model_page(fake_model)
 
-    producer.told(
-        "Redraw the shop model.", draw(description=SHOP_MODEL, picks=[MODEL_PICK]), "No draw."
-    )
-    assert results_of("draw_scene_picture")[-1].startswith("Refused:")
-    assert not producer.steps.held
-    assert not handoffs("draw_scene_picture")
+    redraw = draw(description=SHOP_MODEL, picks=[MODEL_PICK])
+    if slot == "cast":
+        producer.told("Try the draw before making the cast portrait.", redraw, "No draw yet.")
+        answer = results_of("draw_scene_picture")[-1]
+        assert answer.startswith("Refused:") and "Use create_person" in answer
+        assert not producer.steps.held
+        assert not handoffs("draw_scene_picture")
+        producer.told("Create the cast portrait.", ("create_person", {"name": EARLIER_PRESENTER}))
+
+    _work(producer, redraw)
+    answer = results_of("draw_scene_picture")[-1]
+    assert answer.startswith("Started")
+    assert "Code cleared whole_shop_model for library photo 1" in answer
+    [picture_request] = handoffs("draw_scene_picture")
+    assert SHOP_MODEL_PROMPT not in picture_request["prompt"]
+    assert picture_request["details"]["whole_shop_model_numbers"] == []
+    assert recent_results(fake_model)[-1].pictures
 
 
 @pytest.mark.parametrize("look", [None, AD_LOOK], ids=["without-look", "with-look"])
