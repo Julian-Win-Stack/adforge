@@ -640,7 +640,7 @@ class _PlanMessage(BaseModel):
         default="",
         description="Write this first. The one sentence a stranger should understand and feel "
         "after watching this ad with the sound off. Build it on what is special about this "
-        "item, and say what the viewer takes away rather than repeating the card's words.",
+        "item, and say what the viewer takes away rather than repeating that box.",
     )
     place: str = Field(
         default="",
