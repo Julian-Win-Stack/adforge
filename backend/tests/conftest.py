@@ -536,6 +536,7 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = "http://openai.invalid/v1"
     settings.OPENAI_TEXT_ON_AZURE = False
+    settings.ADFORGE_RAW_ARGUMENTS_LOG = ""
     # The other providers hold no real key either, as on CI. A test that calls one sets its
     # key and points its address at a stand-in.
     settings.ELEVENLABS_API_KEY = ""
@@ -1404,7 +1405,11 @@ def openai_answer(answer: dict[str, Any]) -> dict[str, Any]:
 
 
 def openai_turn(
-    says: str = "", *calls: tuple[str, str, dict[str, Any]], reasoning: Sequence[str] = ()
+    says: str = "",
+    *calls: tuple[str, str, dict[str, Any]],
+    reasoning: Sequence[str] = (),
+    reasoning_id: str = "rs_1",
+    encrypted_content: str | None = None,
 ) -> dict[str, Any]:
     """An agent's turn as OpenAI sends it: the summary of its reasoning, in parts, when it
     gives one, then what it says, then each tool it calls, given as (call id, tool,
@@ -1412,9 +1417,12 @@ def openai_turn(
     reply = openai_reply({"type": "output_text", "text": says, "annotations": []})
     if not says:
         reply["output"] = []
-    if reasoning:
+    if reasoning or encrypted_content is not None:
         summary = [{"type": "summary_text", "text": part} for part in reasoning]
-        reply["output"].insert(0, {"type": "reasoning", "id": "rs_1", "summary": summary})
+        item: dict[str, Any] = {"type": "reasoning", "id": reasoning_id, "summary": summary}
+        if encrypted_content is not None:
+            item["encrypted_content"] = encrypted_content
+        reply["output"].insert(0, item)
     reply["output"] += [
         {
             "type": "function_call",

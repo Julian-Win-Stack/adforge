@@ -242,6 +242,7 @@ AZURE_PICTURES_PER_MINUTE = 2
 # turn's record and its trace (spec #247 point 16): "auto", "concise" or "detailed". Empty
 # asks for none, for a deployment that refuses it.
 OPENAI_REASONING_SUMMARY = os.environ.get("OPENAI_REASONING_SUMMARY", "auto")
+ADFORGE_RAW_ARGUMENTS_LOG = os.environ.get("ADFORGE_RAW_ARGUMENTS_LOG", "")
 
 # Firecrawl reads product pages in a real browser. Empty means the page is read with a plain
 # download instead, and the user is told so.
