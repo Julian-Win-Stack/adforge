@@ -10,6 +10,7 @@ from agents.first_reply import INSTRUCTIONS as FIRST_REPLY_INSTRUCTIONS
 from agents.first_reply import QUESTION_RULES
 from agents.hard_limits import hard_limits
 from agents.models import ToolCall
+from agents.one_agent_scenes import WEARER_PICK_GUIDANCE
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs import product_card
 from jobs.models import Job, PlanCard, ReferenceAdBreakdown
@@ -168,6 +169,7 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
         in idea["different_from_video"]["description"]
     )
     assert "A slower playback speed isn't available." in guidance["film"]
+    assert WEARER_PICK_GUIDANCE in descriptions["draw_scene_picture"]
 
     # Scene numbers and the Idea schema recur in the tools that use them. Option guidance
     # applies to both card option boxes. These lines each have one place in the prompt.
