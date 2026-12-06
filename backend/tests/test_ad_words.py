@@ -29,7 +29,7 @@ from .conftest import (
     results_of,
 )
 from .test_assembly import clip, music
-from .test_free_scene_plan import free_from_checked
+from .test_free_scene_plan import free_from_checked, free_plan, free_scene
 from .test_mixed_assembly import _finished_clip
 from .test_one_agent_film import product_plan
 from .test_scene_step_lines import _line, _step
@@ -353,6 +353,74 @@ def test_shipping_offers_do_not_count_as_the_product_price(
     )
 
     assert ("end card has no price" in results_of("write_words_page")[-1]) is warn
+
+
+def test_the_words_page_reports_timed_text_and_planned_words_it_leaves_out(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = _ready_ad(
+        producer,
+        fake_model,
+        product_page_url,
+        tmp_path,
+        ad_plan=free_plan(
+            free_scene() | {"words_on_screen": "For early mornings."},
+            free_scene(),
+            free_scene() | {"words_on_screen": "Make the moment yours."},
+        ),
+    )
+
+    def draw(_html: str, *, output: Path, **_options: Any) -> words_page.Drawing[words_page.Draft]:
+        output.write_bytes(b"the transparent words-video layer")
+        return words_page.Drawing(words_page.Draft(output, {}, ()))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", draw)
+    page = (
+        '<p data-end="cut:1:end">FOR EARLY, <em>MORNINGS</em>!</p>'
+        '<p data-start="cut:2:start" data-end="cut:2:end">Two<br>lines</p>'
+        '<p hidden data-start="cut:3:start">Make the moment yours.</p>'
+        '<p data-start="end-card:start">Find your mug</p>'
+    )
+    producer.told(
+        "Save the first words page.",
+        ("write_words_page", {"html": page, "end_card_seconds": 2.5}),
+        "The page is ready.",
+    )
+    job.refresh_from_db()
+    assert job.words_page is not None and job.words_page["html"] == page
+    first_end = job.words_page["timings"][0][2]
+    card_start = job.words_page["timings"][-1][2]
+    answer = results_of("write_words_page")[-1]
+    headed = answer.index("On-screen words by scene:")
+    assert answer.index("End card starts at") < headed
+    assert f"plays from 0 to {first_end:g} seconds, over scene 1." in answer
+    assert '"Two lines" plays from' in answer
+    assert '"Make the moment yours." plays from' not in answer
+    assert (
+        f'"Find your mug" plays from {card_start:g} to {card_start + 2.5:g} seconds, '
+        "over the end card." in answer
+    )
+    missing = 'Scene 3 planned "Make the moment yours."; the page does not show it.'
+    assert answer.index(missing) > headed
+    assert 'Scene 1 planned "' not in answer
+
+    updated = (
+        page + '<p data-start="cut:2:start" data-end="cut:2:end">'
+        "MAKE the moment, y<strong>ours</strong>!</p>"
+    )
+    producer.told(
+        "Add the words to the middle shot.",
+        ("write_words_page", {"html": updated, "end_card_seconds": 2.5}),
+        "The revised page is ready.",
+    )
+    job.refresh_from_db()
+    assert job.words_page is not None and job.words_page["html"] == updated
+    assert "the page does not show it" not in results_of("write_words_page")[-1]
+    assert "over scene 2." in results_of("write_words_page")[-1]
 
 
 def test_the_producer_stores_words_and_joins_them_above_saved_clips(
@@ -915,6 +983,7 @@ def test_words_page_geometry_instructions_use_the_frame_constants() -> None:
     assert f"bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM}" in WORDS_PAGE_RULES
     assert assembly.SAFE_RIGHT == assembly.FRAME_WIDTH // 10
     assert f"right {assembly.SAFE_RIGHT} pixels" in WORDS_PAGE_RULES
+    assert "cut:2:end-0.2" in WORDS_PAGE_RULES
 
 
 def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
