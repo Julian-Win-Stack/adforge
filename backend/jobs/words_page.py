@@ -1000,9 +1000,17 @@ def _font_families(tokens: list[Any], *, shorthand: bool) -> Iterator[str]:
         yield " ".join(family)
 
 
+def _uses_css_variable(tokens: list[Any]) -> bool:
+    return any(
+        token.type == "function"
+        and (token.lower_name == "var" or _uses_css_variable(token.arguments))
+        for token in tokens
+    )
+
+
 def _unlisted_fonts(tokens: list[Any], *, shorthand: bool = False) -> Iterator[str]:
     """Notes on fonts the page can't draw as named: they are drawn with the fallback font."""
-    if any(token.type == "function" and token.lower_name == "var" for token in tokens):
+    if _uses_css_variable(tokens):
         yield "A font set through var() could not be checked."
         return
     named = _GENERIC_FONTS | {name.casefold() for name in FONT_NAMES}
