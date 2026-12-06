@@ -363,6 +363,13 @@ About 140 refusals were removed (63 at the Ideas and planning stage, 78 at pictu
 - **Shown by ads**: not tested.
 - **Done when**: a chat test whose plan has words on scenes 1 and 3 shows, at the edit step, both lines with their `cut:N` anchors and scene 2 with no words; a page using `cut:3:end-0.2` draws; the words-page answer says each line's scene and names a planned line the page left out, without refusing.
 
+#### 41. Each idea writes its reason, feeling and how a stranger gets the reason before its shots
+- **What**: On the Ideas card form, each idea's boxes now come in this order: the reason (`built_on`), the feeling, then how a stranger watching with the sound off will see, read or hear this reason and in which shot (an action, an object, a face, or a line of on-screen words when a camera cannot show it), then the kind, title, `opens`, the shots and the rest. Tools are strict, so the model writes the boxes in this order. The new box and entry 34's `special_shot` asked for the same thing (ideas are built from what is special about the item, so the reason and the special thing are one), so they are ONE box: `special_shot` keeps its name and its place in the go message, and its text now asks the sound-off question and says it is the shot where the special thing is seen. Blank is refused with the box named, as before; what is written is never judged. The owner's card shows the same things as before. Done by listing a small base model with these three boxes as the idea's last base, so its fields come first.
+- **Why**: In bird ad 3 on `e69e022` the idea held the reason ("a personal gift for someone who loves birds") and the feeling, and the three shots (slide the gift, lift the lid, smile) showed neither; every later step copied the shots. The form had the feeling as the last box, written after the shots. In the 30-product run the misses outside gift ideas were reasons a camera cannot show (courage, a name in code). Julian, Dec 5 2026, 8:17 PM PT: "Yes".
+- **Where**: the Ideas card form (`agents.plan_card._ReasonFirst`, `OneAgentIdea`).
+- **Shown by ads**: not tested.
+- **Done when**: the strict schema the model receives lists `built_on`, `feeling`, `special_shot` before `opens` and `shots`; a blank `special_shot` is refused with its name; the owner's card view is unchanged.
+
 ## Testing Decisions
 
 - Test external behaviour through the chat: a Producer turn faked with a scripted model, real tool code, outside services (OpenAI pictures, Creatify/H3, ElevenLabs, fal, Firecrawl) faked. Assert what the owner sees, what is saved, and the tool answer's text (the "Code changed" lines and tell-first lines), never private helpers.

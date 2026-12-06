@@ -116,7 +116,28 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     return "no_one" if who.strip().casefold().startswith("no one") else "face_shows_feeling"
 
 
-class OneAgentIdea(Idea):
+class _ReasonFirst(BaseModel):
+    """The idea's first boxes: its reason, its feeling, and how a stranger gets the reason
+    (special_shot).
+    Listed as OneAgentIdea's last base so these come before the shots in the form."""
+
+    built_on: str = Field(description="The one reason to buy that this idea is built on.")
+    feeling: str | None = Field(
+        default=None,
+        description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
+        "full sentence. A mood word gives later steps little to follow. "
+        "Leave out what doesn't serve it.",
+    )
+    special_shot: str = Field(
+        description="How a stranger watching with the sound off will see, read or hear this "
+        "reason, and in which shot: an action, an object, a face, or a line of on-screen words "
+        "when a camera cannot show it. It is the shot where what is special about this item "
+        "is seen. Example: a locket's hidden message is opened and readable; a tee's printed "
+        "joke is readable; a name necklace's name is seen."
+    )
+
+
+class OneAgentIdea(Idea, _ReasonFirst):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
     opens: str = Field(
         description="The whole ad in one sentence for the shop owner, about 15 words: who does "
@@ -149,23 +170,12 @@ class OneAgentIdea(Idea):
         "in view (hands, a neck, a body, the product worn or held in a frame below the chin). "
         "'no_one': only the product appears."
     )
-    special_shot: str = Field(
-        description="The shot in which the viewer sees, reads or hears what is special about "
-        "this item, and how. Example: a locket's hidden message is opened and readable; a tee's "
-        "printed joke is readable; a name necklace's name is seen."
-    )
     shows_gift_box: bool = Field(
         description="Whether this idea shows a gift box or a wrapped gift. When it does and no "
         "library photo shows the shop's own box, the card asks the owner for a photo of their "
         "box under this idea; it never holds up the ads."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
-    feeling: str | None = Field(
-        default=None,
-        description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
-        "full sentence. A mood word gives later steps little to follow. "
-        "Leave out what doesn't serve it.",
-    )
 
 
 # How the card's option boxes work, told once in Question.product_options (see _problem).
