@@ -22,15 +22,16 @@ TIP_TOOLS = PAGE_TOOLS | PLAN_TOOLS | SCENE_END_TOOLS | {"show_plan_card"}
 _ADVICE_HEADING = "\n\nAdvice for the step starting now\n\n"
 EARLY_SCENE_ADVICE: tuple[playbooks.Playbook, ...] = ("product-shot", "setting-the-scene")
 
+SCENE_KINDS: tuple[playbooks.Playbook, ...] = ("people", "talking-scene")
 PAGE: tuple[playbooks.Playbook, ...] = (
     "planning",
     "starting-guide",
     "ad-types",
     "choosing-the-person",
     *EARLY_SCENE_ADVICE,
+    *SCENE_KINDS,
 )
 PLANNED: tuple[playbooks.Playbook, ...] = ("checking",)
-SCENE_KINDS: tuple[playbooks.Playbook, ...] = ("people", "talking-scene")
 EDITING: tuple[playbooks.Playbook, ...] = ("edit", "sound")
 _RESTORABLE = frozenset((*EARLY_SCENE_ADVICE, *SCENE_KINDS, *EDITING))
 
@@ -71,7 +72,8 @@ def _at_this_step(call: ToolCall) -> tuple[playbooks.Playbook, ...]:
 
         return PAGE if f"\n\n{PAGE_HEADING}" in call.result else ()
     if call.tool == "show_plan_card":
-        return _ideas_tips(_card_ideas(PlanCard.objects.filter(tool_call=call).first()))
+        card = PlanCard.objects.filter(tool_call=call).first()
+        return (*_ideas_tips(_card_ideas(card)), "sound")
     if call.job is None:
         return ()
     scenes = list(call.job.scenes.order_by("number"))
@@ -161,6 +163,7 @@ class FoldProtection:
             (self.planning and files.intersection(PAGE))
             or (self.making_scenes and files.intersection(PLANNED))
             or files.intersection(self.scene_advice)
+            or ((self.planning or self.making_scenes) and "sound" in files)
             or (self.ads_to_show and files.intersection(EDITING))
             or has_pending_example
         )
@@ -168,7 +171,7 @@ class FoldProtection:
     def restore(self, call: ToolCall) -> str:
         names = self.scene_advice
         if self.planning or self.making_scenes:
-            names = names.union(EARLY_SCENE_ADVICE)
+            names = names.union(EARLY_SCENE_ADVICE, ("sound",))
         if self.ads_to_show:
             names = names.union(EDITING)
         return "" if names.isdisjoint(call.tip_files) else _saved_advice(call, names)

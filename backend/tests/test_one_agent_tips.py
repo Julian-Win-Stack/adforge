@@ -40,6 +40,8 @@ PAGE: tuple[playbooks.Playbook, ...] = (
     "choosing-the-person",
     "product-shot",
     "setting-the-scene",
+    "people",
+    "talking-scene",
 )
 PRODUCT: tuple[playbooks.Playbook, ...] = ("checking",)
 EDIT: tuple[playbooks.Playbook, ...] = ("edit", "sound")
@@ -51,7 +53,7 @@ def one_agent(settings: Settings) -> None:
 
 
 def books_in(answer: str) -> tuple[playbooks.Playbook, ...]:
-    books: tuple[playbooks.Playbook, ...] = (*PAGE, *PRODUCT, "people", "talking-scene", *EDIT)
+    books: tuple[playbooks.Playbook, ...] = (*PAGE, *PRODUCT, *EDIT)
     return tuple(book for book in books if playbooks.read(book) in answer)
 
 
@@ -61,19 +63,18 @@ def assert_ends_with_books(answer: str, *books: playbooks.Playbook) -> None:
 
 
 @pytest.mark.parametrize(
-    ("who", "spoken_lines", "card_books", "plan_books"),
+    ("who", "spoken_lines", "show_face"),
     [
-        ("A customer reaches for the mug.", 0, ("people",), PRODUCT),
-        ("A customer reaches for the mug.", 1, ("people", "talking-scene"), PRODUCT),
-        ("NO ONE. The mug is by a window.", 0, (), (*PRODUCT, "people")),
-        ("No one. A voice speaks over the shot.", 1, ("talking-scene",), (*PRODUCT, "people")),
+        ("A customer reaches for the mug.", 0, True),
+        ("A customer reaches for the mug.", 1, True),
+        ("NO ONE. The mug is by a window.", 0, False),
+        ("No one. A voice speaks over the shot.", 1, False),
     ],
 )
-def test_the_ideas_card_delivers_scene_tips_before_the_plan(
+def test_the_page_delivers_scene_tips_and_the_ideas_card_delivers_sound_before_the_plan(
     who: str,
     spoken_lines: int,
-    card_books: tuple[playbooks.Playbook, ...],
-    plan_books: tuple[playbooks.Playbook, ...],
+    show_face: bool,
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -88,9 +89,13 @@ def test_the_ideas_card_delivers_scene_tips_before_the_plan(
     )
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
 
-    [card_result] = results_of("show_plan_card")
-    assert card_result.startswith("The Ideas card is shown.")
-    assert_ends_with_books(card_result, *card_books)
+    page_call = ToolCall.objects.get(tool="read_page")
+    card_call = ToolCall.objects.get(tool="show_plan_card")
+    assert page_call.tip_files == list(PAGE)
+    assert_ends_with_books(page_call.result, *PAGE)
+    assert card_call.result.startswith("The Ideas card is shown.")
+    assert card_call.tip_files == ["sound"]
+    assert_ends_with_books(card_call.result, "sound")
     card = _the_card(api, session_id)
     assert all("spoken_lines" not in choice for choice in card["questions"][0]["choices"])
 
@@ -99,16 +104,23 @@ def test_the_ideas_card_delivers_scene_tips_before_the_plan(
         scene,
         person={"looks": "Long hair", "gender": "woman"},
         voice="A quiet, conversational voice" if spoken_lines else None,
-        key_moment_face=EARLIER_PRESENTER if "people" in card_books else None,
+        key_moment_face=EARLIER_PRESENTER if show_face else None,
     )
     fake_model.respond(
         "produce", turn(calls=[("write_plan", plan)]), turn(says="The plan is saved.")
     )
     assert _answer(api, session_id, card["id"], choices={"plan": 0, "length": 1}).status_code == 201
 
+    writing = fake_model.turns_taken[-2]
+    [given_card] = [
+        item
+        for item in writing.handoff.conversation
+        if isinstance(item, ToolUse) and item.call_id == card_call.call_id
+    ]
+    assert_ends_with_books(given_card.result, "sound")
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved")
-    assert_ends_with_books(saved, *plan_books)
+    assert_ends_with_books(saved, *PRODUCT)
 
 
 def test_the_ideas_card_requires_a_spoken_line_count(
@@ -160,7 +172,8 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
         ),
         "I added the line.",
     )
-    assert_ends_with_books(results_of("edit_scene")[-1], "talking-scene")
+    assert "Refused:" not in results_of("edit_scene")[-1]
+    assert not books_in(results_of("edit_scene")[-1])
     producer.told(
         "Save another version of the first plan with an on-camera person.",
         (
@@ -174,7 +187,8 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
         ),
         "I saved the new plan.",
     )
-    assert_ends_with_books(results_of("write_plan")[-1], "people")
+    assert results_of("write_plan")[-1].startswith("Saved")
+    assert not books_in(results_of("write_plan")[-1])
     producer.told(
         "Read the page and editing tips.",
         [
@@ -220,7 +234,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     _ = fold.fold_if_past(job.session, "producer", "produce")
     _ = fold.fold_if_past(job.session, "producer", "produce")
     page.refresh_from_db()
-    assert page.fold_line
+    assert not page.fold_line
     plan.refresh_from_db()
     assert plan.fold_line == ""
     assert books_in(plan.result) == PRODUCT
@@ -232,8 +246,9 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
             for each in fake_model.turns_taken[-1].handoff.conversation
             if isinstance(each, ToolUse) and each.call_id == page.call_id
         ]
-        assert books_in(early.result) == ("product-shot", "setting-the-scene")
-        assert not early.pictures and PAGE_HEADING not in early.result
+        assert early.result == page.result
+        assert_ends_with_books(early.result, *PAGE)
+        assert PAGE_HEADING in early.result
         producer.steps.run_held()
 
     def finish(number: int) -> tuple[str, dict[str, object]]:
@@ -254,6 +269,8 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     last.input_tokens = fold.fold_point("produce") + 1
     last.save(update_fields=["input_tokens"])
     _ = fold.fold_if_past(job.session, "producer", "produce")
+    page.refresh_from_db()
+    assert page.fold_line
     plan.refresh_from_db()
     assert plan.fold_line
     assert books_in(plan.result) == PRODUCT
