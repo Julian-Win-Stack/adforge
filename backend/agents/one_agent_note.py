@@ -2,12 +2,14 @@
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from enum import Enum, auto
 from math import floor
 
 from django.db.models import Q
 
-from jobs import auto_fix, cast, library_items, product_card, script_words, work
+from chat.models import Message
+from jobs import auto_fix, cast, library_items, notices, product_card, script_words, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
@@ -37,6 +39,8 @@ def for_ad(
         part for part in (name, option, _price(job)) if isinstance(part, str) and part
     )
     lines = [f"Today: {date}." + (f" Product: {product}." if product else "")]
+    if _waits_after_filter(job):
+        lines.append(f"Ad {job.number} waits for the owner after a safety-filter stop.")
     if library := library_items.ad_library_line(job):
         lines.append(library)
     if job.idea:
@@ -365,3 +369,21 @@ def shows_product_only(scene: Scene) -> bool:
 def _short(value: str, *, words: int) -> str:
     text = value.split()
     return " ".join(text[:words]).rstrip(".") + ("…" if len(text) > words else "")
+
+
+def _waits_after_filter(job: Job) -> bool:
+    """Whether the ad stopped at the safety filter after the owner last wrote, as the ad
+    tools check before they work (producer_common._check_ad_can_work)."""
+    stopped = [
+        datetime.fromisoformat(warning["at"])
+        for warning in job.ad_warnings
+        if warning.get("kind") == notices.AD_WAITING_AFTER_FILTER.name
+    ]
+    if not stopped or job.session_id is None:
+        return False
+    latest = (
+        Message.objects.filter(session_id=job.session_id, role=Message.Role.USER)
+        .order_by("seq")
+        .last()
+    )
+    return latest is None or max(stopped) > latest.created_at

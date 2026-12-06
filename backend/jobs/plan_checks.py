@@ -89,13 +89,17 @@ def new_scene(
 ) -> Scene:
     """Create the planned row. A text-only cut already has everything it needs to join."""
     text_only = path.kind == Scene.Kind.TEXT
+    fields = scene_fields(scene, path)
+    if not fields.get("purpose") and "purpose" in type(scene).model_fields:
+        # A purpose is read downstream; a new scene without one takes its own words.
+        fields["purpose"] = scene.shows
     return Scene(
         job=job,
         number=number,
         overlay=overlay,
         status=Scene.Status.FINISHED if text_only else Scene.Status.PLANNED,
         fact_checked=text_only,
-        **scene_fields(scene, path),
+        **fields,
     )
 
 
@@ -172,7 +176,6 @@ def check_plan(
     listed_colours: Sequence[str] = (),
     target_seconds: int | None = None,
     cast: Sequence[CastMember] | None = None,
-    require_photographed_option: bool = False,
     motion_warnings_for: Collection[int] | None = None,
 ) -> CheckedPlan:
     """Collect every problem without changing the plan. The paths are complete on success."""
@@ -210,34 +213,17 @@ def check_plan(
         else:
             selected = _option_name(suggested_option, listed_options)
     option = product_options.named_in(listed_options, selected)
+    # Whether a photo shows the option is the Ideas card's check (product_options.shown_in),
+    # so the plan doesn't test it a second, different way.
     shop_photos = usable_shop_photos(library)
-    shown_options = list(dict.fromkeys(photo.option for photo in shop_photos if photo.option))
     option_photos = usable_shop_photos(shop_photos, option)
     missing = any(scene.on_screen != "text" for scene in plan.scenes) and not option_photos
-    needs_product_photo = missing and (not shop_photos or bool(chosen))
-    if require_photographed_option and option and shown_options and option not in shown_options:
-        findings.append(
-            _refusal(
-                f'No usable shop photo shows "{option}".',
-                product_options.photographed_options_help(
-                    shown_options,
-                    listed_options,
-                    when_none_listed="Ask the shop owner for a clear photo of a current option.",
-                ),
-            )
-        )
-    elif needs_product_photo:
+    needs_product_photo = missing and not shop_photos
+    if needs_product_photo:
         findings.append(
             _Finding(
                 "The library has no usable shop photo of this product. "
                 "Ask for a clear product photo."
-            )
-        )
-    elif missing:
-        findings.append(
-            _Finding(
-                f'No usable shop photo shows "{option}". '
-                "Choose an option with a clear product photo."
             )
         )
     ad_colour = colours.entry(plan.product_colour or "")

@@ -5,14 +5,12 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import IntFlag
-from typing import Annotated, Any, ClassVar, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
-    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
-    StrictInt,
     StringConstraints,
     model_validator,
 )
@@ -57,12 +55,6 @@ def restore_archived_plan() -> Iterator[None]:
         _restoring_archived_plan.reset(token)
 
 
-def _not_blank(words: str) -> str:
-    if not words.strip():
-        raise ValueError("give words for this field")
-    return words
-
-
 AdLook = Annotated[str, StringConstraints(strip_whitespace=False)]
 MUSIC_FROM_FEELING = (
     "Write a short timed script. Start with what the ad is for and its one feeling. "
@@ -71,7 +63,8 @@ MUSIC_FROM_FEELING = (
     "at which second as the scenes play, with the lift on the key moment. Say how it ends "
     "at the ad's length. Instrumental only."
 )
-PlanWords = Annotated[str, StringConstraints(strip_whitespace=False), AfterValidator(_not_blank)]
+# A blank one is filled by the tool that reads it, which says so in its answer.
+PlanWords = Annotated[str, StringConstraints(strip_whitespace=False)]
 PURPOSE_DESCRIPTION = "The one thing this scene must show for the ad's idea to work."
 CastName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 EARLIER_PRESENTER = "presenter"
@@ -143,7 +136,6 @@ class ProductShotChoices(BaseModel):
         description="Why the shot needs a plain shop photo: the studio look is the idea, "
         "the original pixels preserve fine detail or lettering, or buyers must see it as shipped.",
     )
-    owner_shot_quote: str = Field(default="", description=owner_shot_quote_help("shows"))
 
 
 class SceneWithPurpose(ScenePlan, ProductShotChoices):
@@ -152,6 +144,8 @@ class SceneWithPurpose(ScenePlan, ProductShotChoices):
     )
     people: list[str] | None = None
     speaker: str = ""
+    # Saved on scenes planned while an owner quote could allow a plain, repeated or still shot.
+    owner_shot_quote: str = ""
     owner_shot_permissions: int = 0
 
 
@@ -168,23 +162,28 @@ class FreeScenePlan(ProductShotChoices):
     )
     speaker: CastName | None = Field(
         default=None,
-        description="The one cast member who says the line. Outside people means off camera.",
+        description="The one cast member who says the line. Outside people means off camera. "
+        "Required when the scene shows people and has a line.",
     )
-    line: str | None = Field(default=None, description="The words to say, or null for no speech.")
-    seconds: float = Field(description="The planned cut in seconds before the edit.")
+    line: str | None = Field(
+        default=None,
+        description="The words to say, or null for no speech. Said at about 2.8 words a second. "
+        "It must fit the scene's clip (14 words in a 5-second scene) and take under 14 seconds "
+        "to say, about 39 words.",
+    )
+    seconds: float = Field(
+        description="The planned cut in seconds before the edit. More than 0, and at most 15 for "
+        "a filmed scene, the video model's longest clip."
+    )
     start_photo: int | None = Field(
         default=None, description="The library number of an original shop photo, or null to draw."
     )
     text_only: bool = Field(
         description="True only for a words-page scene the owner asked to have no clip."
     )
-    owner_text_only_quote: str | None = Field(
-        default=None,
-        description="When making a scene text-only, quote the owner's full sentence asking for it.",
-    )
     product_motion: ProductMotion | None = Field(
         default=None,
-        description='Required for a filmed scene. "not shown" when the product is absent. '
+        description='For a filmed scene. "not shown" when the product is absent. '
         '"still" when the product stays still even if the camera or hands next to it move. '
         '"moved" when the product is carried, turned, opened or otherwise moves, including '
         "when worn on a body that moves. Null for a words-page scene with no clip.",
@@ -193,6 +192,9 @@ class FreeScenePlan(ProductShotChoices):
     @model_validator(mode="before")
     @classmethod
     def _from_earlier_scene(cls, value: Any) -> Any:
+        if isinstance(value, dict) and cls._fills_purpose(value):
+            # A purpose is read downstream; a missing one takes the scene's own words.
+            value = value | {"purpose": value["shows"]}
         if not isinstance(value, dict) or "saved_person_in_shot" not in value:
             return value
         value = value.copy()
@@ -202,23 +204,20 @@ class FreeScenePlan(ProductShotChoices):
                 value.setdefault("speaker", EARLIER_PRESENTER)
         return value
 
+    @classmethod
+    def _fills_purpose(cls, value: dict[str, Any]) -> bool:
+        """Whether a scene sent without a purpose takes its `shows` words as one."""
+        purpose = value.get("purpose")
+        shows = value.get("shows")
+        return (
+            (purpose is None or (isinstance(purpose, str) and not purpose.strip()))
+            and isinstance(shows, str)
+            and bool(shows.strip())
+        )
+
     def _keeps_earlier_choices(self) -> bool:
         """Whether empty boxes take a kept earlier scene's saved choices."""
         return False
-
-    @model_validator(mode="after")
-    def _filmed_scene_names_product_motion(self) -> Self:
-        archived = self._reads_archived_motion and restoring_archived_plan()
-        if (
-            not archived
-            and not self._keeps_earlier_choices()
-            and not self.text_only
-            and self.product_motion is None
-        ):
-            raise ValueError(
-                "choose product_motion for this filmed scene: not shown, still or moved"
-            )
-        return self
 
     def for_storage(self, *, owner_shot_permissions: int = 0) -> SceneWithPurpose:
         """Give the existing card, clip and caption code the choices it reads."""
@@ -246,7 +245,6 @@ class FreeScenePlan(ProductShotChoices):
             product_setting=self.product_setting,
             distance=self.distance,
             plain_photo_reason=self.plain_photo_reason,
-            owner_shot_quote=self.owner_shot_quote if owner_shot_permissions else "",
             owner_shot_permissions=owner_shot_permissions,
             product_motion=None if self.text_only else self.product_motion,
         )
@@ -266,7 +264,10 @@ class SavedPerson(BaseModel):
 class CastMember(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    name: CastName = Field(description="A short name used when this person appears or speaks.")
+    name: CastName = Field(
+        description="A short name used when this person appears or speaks. Each person gets a "
+        "different name."
+    )
     looks: str = Field(
         description="Describe hair, grooming, clothes and small accessories that fit the brand. "
         "Cast a good-looking, well-styled person the buyer might know, or an ordinary-looking "
@@ -281,11 +282,11 @@ class CastMember(BaseModel):
         default=False,
         description="True when this person wears or carries the product on their body.",
     )
-    worn_photo: StrictInt | None = Field(
+    worn_photo: int | None = Field(
         default=None,
-        description="An original shop photo's library number showing the product worn on a person, "
-        "or null if there is none. A real photo gives the model a more reliable reference for "
-        "build, fit and how the product hangs than a description.",
+        description="An original shop photo's library number showing someone wearing this ad's "
+        "product option, or null if there is none. A real photo gives the model a more reliable "
+        "reference for build, fit and how the product hangs than a description.",
     )
 
     def identity(self) -> str:
@@ -325,7 +326,9 @@ class AdPlanChoices(BaseModel):
     )
     music_mood: str = Field(description="How the ad's music should sound.")
     product_option: str | None = Field(
-        default=None, description="The pack, size or other option sold, in the shop's own words."
+        default=None,
+        description="The pack, size or other option sold, in the shop's own words. When the owner "
+        "chose an option on the card, use it or leave this empty.",
     )
     product_colour: str | None = Field(default=None, description="The colour the ad shows, if any.")
     product_photos: list[int] = Field(
