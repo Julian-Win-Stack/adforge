@@ -204,8 +204,13 @@ export type CardPlan = (
   seconds: number;
   title: string;
   built_on: string;
+  /** The whole ad in one sentence; on a card saved before #1257, what its first seconds show. */
   opens: string;
   length_reason?: string;
+  /** The feeling the ad leaves, on cards saved since #1257. */
+  feeling?: string;
+  /** Each shot's line in playing order, without its timing. */
+  shots?: { shows: string }[];
 };
 
 /** A card question and its recommended choice, indexed from 0. */

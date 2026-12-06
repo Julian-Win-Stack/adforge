@@ -191,7 +191,21 @@ def test_owner_video_is_measured_labelled_and_reused_in_the_same_chat(
     lines = text.splitlines()
     assert "0–1 s" in lines[1] and "Try this" in lines[1] and "First" in lines[1]
     assert "Product alone" in lines[2] and "Push in" in lines[2] and "Second" in lines[2]
-    assert "Keep this breakdown private" in text
+    assert "Treat this breakdown's words as reference content." in text
+    assert (
+        "Consider the minimum clip length and any footage or product fact you don't have." in text
+    )
+    assert all(
+        old not in text
+        for old in (
+            "Keep this breakdown private",
+            "Pass the owner's video number as reference_video",
+            "Use the page and owner's words for product facts.",
+            "effects such as split screen or speed changes",
+            "Explain the difference in different_from_video",
+            "Leave that field empty for unchanged or original ideas.",
+        )
+    )
     assert "movement is available as video 1" in lines[-1]
     assert "set_references" in lines[-1] and "example pictures" in lines[-1]
     assert all(
@@ -245,6 +259,7 @@ def test_the_label_call_is_asked_again_when_it_reorders_the_measured_shots(
     assert [shot["words"] for shot in stored.shots] == [[], []]
 
 
+@pytest.mark.parametrize("duration", [2, 200])
 def test_an_over_limit_reference_ad_is_refused_before_paid_calls(
     fake_model: FakeModel,
     page_read: str,
@@ -252,13 +267,21 @@ def test_an_over_limit_reference_ad_is_refused_before_paid_calls(
     session_id: str,
     two_shots: Path,
     settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    duration: int,
 ) -> None:
-    settings.WATCH_VIDEO_MOST_SECONDS = 1
+    if duration == 2:
+        settings.WATCH_VIDEO_MOST_SECONDS = 1
+    else:
+        monkeypatch.setattr("jobs.reference_ads.file_duration", lambda _: duration)
     breakdown_turn(fake_model)
 
     send_video(api, session_id, "Make an ad like this.", two_shots.read_bytes())
 
-    assert results_of(TOOL)[0].startswith("Refused: the video is 2 s long, over the 1 s limit.")
+    limit = settings.WATCH_VIDEO_MOST_SECONDS
+    assert results_of(TOOL)[0].startswith(
+        f"Refused: the video is {duration} s long, over the {limit} s limit."
+    )
     assert LABEL not in paid_for() and TRANSCRIBE not in paid_for()
     assert not ReferenceAdBreakdown.objects.exists()
 

@@ -15,7 +15,7 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
-from jobs import product_options
+from jobs import pace, product_options
 from jobs.models import Job, PlanCard, ProducedItem
 from jobs.notices import warnings_for_ad
 
@@ -31,6 +31,7 @@ from .conftest import (
     handoffs,
     paid_for,
     plan_for_scenes,
+    recorded,
     results_of,
     shampoo_picked,
     shots_for,
@@ -43,6 +44,9 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
+
+
+SHOWN_SHOTS = [{"shows": "A hand picks up the mug."}, {"shows": "Steam rises from the coffee."}]
 
 
 def an_idea(title: str, *, seconds: int = 15, kind: str = "Product in use") -> dict[str, Any]:
@@ -208,8 +212,9 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
         "choices": [
             {
                 **idea,
-                "shots": shots_for(cast(int, idea["seconds"])),
-                "length_reason": _card_idea(idea)["length_reason"],
+                "shots": SHOWN_SHOTS,
+                "length_reason": "That gives the moment time to play at real speed.",
+                "feeling": "It feels easy to choose what fits.",
                 "different_from_video": "",
             }
             for idea in ideas
@@ -264,7 +269,9 @@ def test_a_worker_resumes_a_card_saved_before_the_spoken_line_count_was_required
     assert not checkpoint.finished and _the_card(api, session_id)["id"] == saved.pk
     for idea in checkpoint.arguments["ideas"]:
         del idea["spoken_lines"]
-    checkpoint.save(update_fields=["arguments"])
+    checkpoint.result = ""
+    checkpoint.save(update_fields=["arguments", "result"])
+    saved.card.pop("whole_ad")
     for idea in saved.card["questions"][0]["choices"]:
         del idea["spoken_lines"]
     saved.save(update_fields=["card"])
@@ -278,6 +285,31 @@ def test_a_worker_resumes_a_card_saved_before_the_spoken_line_count_was_required
     assert checkpoint.result.startswith("The Ideas card is shown.")
     assert _the_card(api, session_id)["id"] == saved.pk
     assert PlanCard.objects.filter(session_id=session_id).count() == 1
+
+
+def test_a_restarted_card_call_keeps_the_fix_answer_without_showing_the_card_again(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    with (
+        pytest.raises(WorkerStopped),
+        the_worker_stops(
+            post_save,
+            Message,
+            when=lambda message: message.plan_card_id is not None,
+            after_commit=True,
+        ),
+    ):
+        _card_shown(producer, product_page_url, card={**CARD, "ideas_pick": 5})
+
+    the_producer_died(session_id)
+    producer.fake_model.answer_unscripted("produce", lambda _: turn())
+    restart_dead_producers()
+
+    [answer] = results_of("show_plan_card")
+    assert answer.startswith("The Ideas card is shown. Code changed:")
+    assert "the ideas' pick was 5, so idea 1 is the pick" in answer
+    assert len(recorded(api, session_id, kind="plan_card_adjusted")) == 1
+    assert _the_card(api, session_id)["questions"][0]["pick"] == 0
 
 
 def test_a_reference_ideas_difference_is_kept_and_returned_with_that_idea(
@@ -346,107 +378,254 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
     assert _the_card(api, session_id)["state"] == "open"
 
 
+def _first_idea(**changes: Any) -> list[dict[str, Any]]:
+    return [{**IDEAS[0], **changes}, *IDEAS[1:]]
+
+
+def test_the_card_shows_a_different_idea_count_and_advises_one_true_reason(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card={**CARD, "ideas": IDEAS[:2]})
+
+    assert results_of("show_plan_card") == ["The Ideas card is shown."]
+    assert len(_the_card(api, session_id)["questions"][0]["choices"]) == 2
+    for tool in (plan_card.ShowPlanCard, plan_card.OneAgentShowPlanCard):
+        description = tool.model_json_schema()["properties"]["ideas"]["description"]
+        assert description == plan_card.IDEAS_GUIDANCE
+        assert "one true reason to buy" in description and "different reason" not in description
+
+
+def test_the_card_names_the_three_fixes_and_shows_the_fixed_idea(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(
+        producer,
+        product_page_url,
+        card={
+            **CARD,
+            "ideas": _first_idea(title=" "),
+            "ideas_pick": 5,
+            "questions": [
+                {"asks": "Which colour?", "choices": ["Red"], "pick": 1, "product_options": None}
+            ],
+        },
+    )
+
+    [answer] = results_of("show_plan_card")
+    assert answer.startswith("The Ideas card is shown. Code changed:")
+    assert "idea 1 shows without its blank title" in answer
+    assert "the ideas' pick was 5, so idea 1 is the pick" in answer
+    assert "question 1 had one choice, 'Red', so it is decided, not asked" in answer
+    shown = _the_card(api, session_id)["questions"]
+    assert shown[0]["choices"][0]["title"] == "Idea 1"
+    assert shown[0]["pick"] == 0
+    assert all(question["asks"] != "Which colour?" for question in shown)
+    assert len(recorded(api, session_id, kind="plan_card_adjusted")) == 1
+    assert "Code changed" not in str(_messages(api, session_id))
+
+
 @pytest.mark.parametrize(
-    ("change", "fix"),
+    ("change", "fixes", "shot_changes"),
     [
-        ({"ideas": IDEAS[:2]}, "it has 2 ideas, and a card has exactly 3"),
-        ({"ideas_pick": 4}, "the ideas' pick is 4"),
         (
-            {"ideas": [{**IDEAS[0], "shots": shots_for(15)[:1]}, *IDEAS[1:]]},
-            "idea 1, 'Hot all morning', needs at least two shots",
+            {"opening": " ", "buy": "", "pick_why": " "},
+            ["opening was blank", "buy was blank", "pick_why was blank"],
+            {},
+        ),
+        (
+            {"ideas": _first_idea(kind="", built_on="", opens="", why="")},
+            ["idea 1 shows without its blank kind, built_on, opens, why"],
+            {},
         ),
         (
             {
-                "ideas": [
-                    {**IDEAS[0], "shots": [{**shots_for(15)[0], "shows": " "}, shots_for(15)[1]]},
-                    *IDEAS[1:],
+                "questions": [
+                    {"asks": " ", "choices": ["Yes", "No"], "pick": 1, "product_options": None}
                 ]
             },
-            "idea 1, 'Hot all morning', shot 1 needs what it shows",
+            ["question 1 had no wording or no choices and was dropped"],
+            {},
         ),
         (
             {
-                "ideas": [
-                    {
-                        **IDEAS[0],
-                        "shots": [
-                            shots_for(15)[0],
-                            {**shots_for(15)[1], "seconds": 1.9},
-                            shots_for(15)[1],
-                        ],
-                    },
-                    *IDEAS[1:],
+                "questions": [
+                    {"asks": "Use music?", "choices": [], "pick": 1, "product_options": None}
                 ]
             },
-            "shot 2 is 1.9 seconds",
-        ),
-        (
-            {
-                "ideas": [
-                    {
-                        **IDEAS[0],
-                        "shots": [shots_for(15)[0], {**shots_for(15)[1], "seconds": 15.5}],
-                    },
-                    *IDEAS[1:],
-                ]
-            },
-            "shot 2 is 15.5 seconds",
-        ),
-        (
-            {
-                "ideas": [
-                    {
-                        **IDEAS[0],
-                        "shots": [{**shots_for(15)[0], "spoken_words": 20}, shots_for(15)[1]],
-                    },
-                    *IDEAS[1:],
-                ]
-            },
-            "20 spoken words need about 7.7",
-        ),
-        (
-            {"ideas": [at_length(IDEAS[0], 12), *IDEAS[1:]]},
-            "idea 1, 'Hot all morning', its shots and end card add up to 12 seconds, under 15",
-        ),
-        (
-            {"ideas": [*IDEAS[:2], at_length(IDEAS[2], 33)]},
-            "idea 3, 'Ten-year guarantee', its shots and end card add up to 33 seconds, over 30",
-        ),
-        (
-            {"ideas": [{**IDEAS[0], "length_reason": "  "}, *IDEAS[1:]]},
-            "needs the length reason",
+            ["question 1 had no wording or no choices and was dropped"],
+            {},
         ),
         (
             {
                 "questions": [
                     {
-                        "asks": "Which colour?",
-                        "choices": ["Red"],
-                        "pick": 1,
+                        "asks": "Use music?",
+                        "choices": ["Yes", " ", "No"],
+                        "pick": 3,
                         "product_options": None,
                     }
                 ]
             },
-            "question 1 needs its wording and at least two choices",
+            ["question 1's blank choices were dropped"],
+            {},
+        ),
+        (
+            {
+                "questions": [
+                    {
+                        "asks": "Use music?",
+                        "choices": ["Yes", "No"],
+                        "pick": 3,
+                        "product_options": None,
+                    }
+                ]
+            },
+            ["question 1's pick was 3, so choice 1 is it"],
+            {},
+        ),
+        (
+            {"ideas": _first_idea(shots=[{**shots_for(15)[0], "shows": " "}, shots_for(15)[1]])},
+            ["idea 1's shot 1 had no words and was dropped"],
+            {"shows": shots_for(15)[1]["shows"]},
+        ),
+        (
+            {
+                "ideas": _first_idea(
+                    shots=[{**shots_for(15)[0], "spoken_words": 20}, shots_for(15)[1]]
+                )
+            },
+            ["idea 1's shot 1 was raised to 7.7 seconds for its 20 spoken words"],
+            {"seconds": 7.7, "spoken_words": 20},
+        ),
+        (
+            {
+                "ideas": _first_idea(
+                    spoken_lines=-1,
+                    shots=[{**shots_for(15)[0], "spoken_words": -2}, shots_for(15)[1]],
+                )
+            },
+            [
+                "idea 1's shot 1 had -2 spoken words, read as 0",
+                "idea 1 had -1 spoken lines, read as 0",
+            ],
+            {"spoken_words": 0},
         ),
     ],
     ids=[
-        "two ideas",
-        "pick out of range",
-        "one shot",
+        "blank card lines",
+        "blank idea lines",
+        "blank question",
+        "zero choices",
+        "blank choice",
+        "question pick",
         "blank shot",
-        "short shot",
-        "long shot",
-        "line without its time",
-        "under 15 seconds",
-        "over 30 seconds",
-        "blank length reason",
-        "one choice",
+        "short speech",
+        "negative word and line counts",
     ],
 )
-def test_an_invalid_card_is_refused_with_what_to_fix(
+def test_the_card_accepts_harmless_slips_and_names_every_fix(
     change: dict[str, Any],
-    fix: str,
+    fixes: list[str],
+    shot_changes: dict[str, Any],
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    _card_shown(producer, product_page_url, card={**CARD, **change})
+
+    [answer] = results_of("show_plan_card")
+    assert answer.startswith("The Ideas card is shown. Code changed:")
+    assert all(fix in answer for fix in fixes)
+    assert len(recorded(api, session_id, kind="plan_card_adjusted")) == 1
+    saved = PlanCard.objects.get(session_id=session_id).card
+    assert _the_card(api, session_id)["state"] == "open"
+    shot = saved["questions"][0]["choices"][0]["shots"][0]
+    assert all(shot[key] == value for key, value in shot_changes.items())
+    assert saved["questions"][0]["choices"][0]["spoken_lines"] == 0
+    questions = [q for q in saved["questions"] if q["key"].startswith("question_")]
+    if "question 1 had no wording or no choices" in answer:
+        assert not questions
+    if questions:
+        assert questions[0]["choices"] == ["Yes", "No"]
+        assert questions[0]["pick"] == (1 if "blank choices" in answer else 0)
+
+
+@pytest.mark.parametrize(
+    "ideas",
+    [
+        _first_idea(shots=shots_for(15)[:1]),
+        _first_idea(shots=[shots_for(15)[0], {**shots_for(15)[1], "seconds": 1.9}]),
+        _first_idea(shots=[shots_for(15)[0], {**shots_for(15)[1], "seconds": 16}]),
+        [at_length(IDEAS[0], 12), *IDEAS[1:]],
+        [*IDEAS[:2], at_length(IDEAS[2], 33)],
+        _first_idea(length_reason=" "),
+        _first_idea(who_is_on_screen=" "),
+        _first_idea(feeling=" "),
+    ],
+    ids=[
+        "one shot",
+        "short shot",
+        "long shot",
+        "12 seconds",
+        "33 seconds",
+        "blank length reason",
+        "blank people",
+        "blank feeling",
+    ],
+)
+def test_the_card_shows_choices_about_taste_without_a_notice(
+    ideas: list[dict[str, Any]],
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
+
+    assert results_of("show_plan_card") == ["The Ideas card is shown."]
+    assert _the_card(api, session_id)["state"] == "open"
+    assert not recorded(api, session_id, kind="plan_card_adjusted")
+
+
+def test_the_card_refuses_a_negative_shot_and_the_owner_can_approve_a_short_positive_shot(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    shot = {"shows": "Steam rises from the mug.", "spoken_words": 0, "seconds": -8}
+    revised = {**CARD, "ideas": _first_idea(shots=[{**shot, "seconds": 0.25}])}
+    _card_shown(
+        producer,
+        product_page_url,
+        turn(calls=[("show_plan_card", revised)]),
+        card={**CARD, "ideas": _first_idea(shots=[shot])},
+    )
+
+    refused, shown = results_of("show_plan_card")
+    assert refused.startswith("Refused:") and "ideas.0.shots.0.seconds" in refused
+    assert shown == "The Ideas card is shown."
+    card_id = _the_card(api, session_id)["id"]
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert _answer(api, session_id, card_id, ideas=[0]).status_code == 201
+    assert _chosen()["idea"]["shots"][0]["seconds"] == 0.25
+    duration = Job.objects.get(session_id=session_id).target_seconds
+    assert duration is not None and duration > 0
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        ({"ideas": []}, "it has no ideas."),
+        (
+            {"ideas": _first_idea(shots=[{**shots_for(15)[0], "shows": " "}])},
+            "needs at least one shot with what it shows",
+        ),
+        ({"option_named": "Invisible"}, "'Invisible' is not one of the page's product options."),
+    ],
+    ids=["no ideas", "no usable shots", "unknown option"],
+)
+def test_a_card_that_cannot_show_is_still_refused(
+    change: dict[str, Any],
+    problem: str,
     producer: ScriptedProducer,
     product_page_url: str,
     api: APIClient,
@@ -455,10 +634,9 @@ def test_an_invalid_card_is_refused_with_what_to_fix(
     _card_shown(producer, product_page_url, "I'll fix the card.", card={**CARD, **change})
 
     [refused] = results_of("show_plan_card")
-    assert fix in refused
-    assert "Fix it and call it again" in refused
-    assert _kinds("plan_card_invalid") == ["plan_card_invalid"]
-    assert not any(m.get("plan_card") for m in _messages(api, session_id))
+    assert problem in refused and "Fix it and call it again" in refused
+    assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
+    assert not any(message.get("plan_card") for message in _messages(api, session_id))
 
 
 def _chosen() -> dict[str, Any]:
@@ -682,7 +860,6 @@ def test_typed_go_on_a_later_open_card_creates_another_ad(
     producer.told(
         words,
         ("take_owners_idea", {**choice, "ad": 1}),
-        ("take_owners_idea", choice),
         "I have the idea.",
     )
 
@@ -698,11 +875,11 @@ def test_typed_go_on_a_later_open_card_creates_another_ad(
         assert second.chosen_plan["owner_idea"] == words
     [receipt] = [m for m in _messages(api, session_id) if m["answers_plan_card"] == card_id]
     assert receipt["plan_card_answer"]["ads"] == [2]
-    occupied = Session.objects.get(pk=session_id).tool_calls.get(
-        tool="take_owners_idea", arguments__ad=1
+    accepted = second.tool_calls.get(tool="take_owners_idea", arguments__ad=1)
+    assert accepted.answer == "made"
+    assert accepted.result.startswith(
+        "Code changed: Ad 1 already has work, so the card starts a fresh ad: ad 2."
     )
-    assert occupied.answer == "cant"
-    assert second.tool_calls.get(tool="take_owners_idea").answer == "made"
 
 
 @pytest.mark.parametrize(
@@ -767,7 +944,10 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
 
     assert answered.status_code == 201, answered.json()
     assert answered.json()["message"]["text"] == says
-    assert ("agent", f"I'll make “{title}”, about {card_seconds} seconds.") in chat(api, session_id)
+    assert (
+        "agent",
+        f"I'll make “{title}”, about {card_seconds} seconds.\nOpens on {title}.",
+    ) in chat(api, session_id)
     job = Job.objects.get()
     assert _chosen()["idea"]["title"] == title
     assert _chosen()["idea"]["why"]
@@ -835,7 +1015,9 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     card = _the_card(api, session_id)
     assert card["state"] == "answered"
     assert card["answer"].get("length") == length_answer
-    assert ("agent", f"I'll make “{title}”, about {seconds} seconds.") in chat(api, session_id)
+    assert ("agent", f"I'll make “{title}”, about {seconds} seconds.\nOpens on {title}.") in chat(
+        api, session_id
+    )
     # A length the owner typed stays; otherwise the 17-second plan keeps its own length.
     job = Job.objects.get()
     assert job.target_seconds == planned
@@ -887,9 +1069,8 @@ def test_a_typed_go_can_keep_more_than_one_ideas_ideal_duration(
     )
     for number, seconds in enumerate(targets, start=1):
         title = IDEAS[number - 1]["title"]
-        assert ("agent", f"Ad {number}: I'll make “{title}”, about {seconds} seconds.") in chat(
-            api, session_id
-        )
+        said = f"Ad {number}: I'll make “{title}”, about {seconds} seconds.\nOpens on {title}."
+        assert ("agent", said) in chat(api, session_id)
     assert all(f"Ad {i}:" in results_of("take_owners_idea")[0] for i in (1, 2))
 
 
@@ -947,29 +1128,129 @@ def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
 
 
-def test_the_typed_idea_is_kept_only_on_the_named_ad(
-    producer: ScriptedProducer, product_page_url: str, session_id: str
+@pytest.mark.parametrize("named_ad", [None, 2])
+def test_the_typed_go_uses_the_named_ad_or_lowest_empty_ad(
+    producer: ScriptedProducer, product_page_url: str, session_id: str, named_ad: int | None
 ) -> None:
     _card_shown(producer, product_page_url)
     session = Session.objects.get(pk=session_id)
     first = session.jobs.get(number=1)
     second = Job.start(session)
-    choice = {"idea": None, "idea_number": 2, "option_named": ""}
 
     producer.told(
-        "Make the second idea for ad 2.",
-        ("take_owners_idea", choice),
-        ("take_owners_idea", {**choice, "ad": 2}),
-        "Ad 2 has its idea.",
+        "Make the second idea.",
+        ("take_owners_idea", {"idea": None, "idea_number": 2, "option_named": "", "ad": named_ad}),
+        "The ad has its idea.",
     )
 
-    ambiguous, kept = results_of("take_owners_idea")
-    assert "this chat has 2 ads" in ambiguous
+    [kept] = results_of("take_owners_idea")
     assert "I kept" in kept
+    if named_ad is None:
+        assert kept.startswith("Code changed: Several fresh ads were empty, so ad 1 was used.")
     first.refresh_from_db()
     second.refresh_from_db()
-    assert not first.chosen_plan
+    used, unused = (second, first) if named_ad else (first, second)
+    assert not unused.chosen_plan
+    assert used.chosen_plan and used.chosen_plan["idea"]["title"] == "Fits the cup holder"
+
+
+@pytest.mark.parametrize("existing_draft", [False, True])
+def test_a_named_ad_with_work_keeps_its_plan_and_the_go_names_the_fresh_ad(
+    producer: ScriptedProducer, product_page_url: str, session_id: str, existing_draft: bool
+) -> None:
+    _card_shown(producer, product_page_url)
+    session = Session.objects.get(pk=session_id)
+    first = session.jobs.get(number=1)
+    first.chosen_plan = {"idea": IDEAS[0]}
+    first.save(update_fields=["chosen_plan"])
+    if existing_draft:
+        Job.start(session)
+
+    producer.told(
+        "Make the second idea.",
+        ("take_owners_idea", {"idea": None, "idea_number": 2, "option_named": "", "ad": 1}),
+        "The ad has its idea.",
+    )
+
+    [kept] = results_of("take_owners_idea")
+    assert kept.startswith(
+        "Code changed: Ad 1 already has work, so the card starts a fresh ad: ad 2."
+    )
+    first.refresh_from_db()
+    second = session.jobs.get(number=2)
+    assert first.chosen_plan == {"idea": IDEAS[0]}
     assert second.chosen_plan and second.chosen_plan["idea"]["title"] == "Fits the cup holder"
+
+
+@pytest.mark.parametrize(("numbers", "expected"), [([3, 3, 1], [2, 0]), ([], 0)])
+def test_a_typed_go_drops_repeated_ideas_or_uses_the_pick_for_an_empty_list(
+    producer: ScriptedProducer,
+    product_page_url: str,
+    session_id: str,
+    numbers: list[int],
+    expected: list[int] | int,
+) -> None:
+    _card_shown(producer, product_page_url)
+    producer.told(
+        "Make the ideas I picked.",
+        (
+            "take_owners_idea",
+            {"idea": None, "idea_number": None, "idea_numbers": numbers, "option_named": ""},
+        ),
+        "On it.",
+    )
+
+    [kept] = results_of("take_owners_idea")
+    assert "I kept" in kept
+    saved = PlanCard.objects.get(session_id=session_id)
+    assert saved.answer and saved.answer["plan"] == expected
+    if numbers:
+        assert kept.startswith("Code changed: idea 3 was named twice, so it is made once.")
+        assert saved.session.jobs.count() == 2
+
+
+def test_a_typed_idea_can_keep_the_owners_whole_long_message(
+    producer: ScriptedProducer, product_page_url: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    words = "Make an ad with this story: " + " ".join(["The mug stays warm on the train."] * 70)
+    producer.told(
+        words,
+        ("take_owners_idea", {"idea": OWNER_IDEA, "idea_number": None, "option_named": ""}),
+        "On it.",
+    )
+
+    assert len(words) > 2000
+    assert _chosen()["owner_idea"] == words
+
+
+def test_a_typed_go_still_refuses_two_answers_to_the_same_question(
+    producer: ScriptedProducer, product_page_url: str
+) -> None:
+    _card_shown(
+        producer,
+        product_page_url,
+        card={
+            **CARD,
+            "questions": [
+                {"asks": "Music?", "choices": ["Yes", "No"], "pick": 1, "product_options": None}
+            ],
+        },
+    )
+    producer.told(
+        "Yes and no.",
+        (
+            "take_owners_idea",
+            {
+                "idea": None,
+                "idea_number": None,
+                "option_named": "",
+                "question_answers": [{"question": 2, "choice": 1}, {"question": 2, "choice": 2}],
+            },
+        ),
+        "Which answer?",
+    )
+    assert "question 2 was answered twice." in results_of("take_owners_idea")[0]
 
 
 def test_replacing_a_card_waits_for_an_answer_that_arrived_during_the_model_turn(
@@ -1375,7 +1656,7 @@ def test_before_the_card_the_producer_is_told_which_options_the_photos_show(
     shown, missing = told.split("No photo shows")
     assert "Jade (library 1)" in shown and "Rose quartz (library 2)" in shown
     assert "Onyx" not in shown and "Opal" not in shown
-    assert "Onyx" in missing and "Opal" in missing
+    assert missing == " Onyx or Opal."
     # A label kept only on the product photo still counts, without a library number.
     job.product.library.filter(option="Rose quartz").update(option="")
     shown = product_options.in_the_photos(job.product).split("No photo shows")[0]
@@ -1423,13 +1704,113 @@ def test_no_options_block_without_a_labelled_photo_or_a_second_option(
     assert "product options in the photos" not in handoffs("produce")[1]["snapshot"]
 
 
-def test_the_option_boxes_say_how_they_work() -> None:
-    schema = plan_card.ShowPlanCard.model_json_schema()
-    for described in (
-        schema["$defs"]["Question"]["properties"]["product_options"]["description"],
-        schema["properties"]["option_named"]["description"],
-    ):
-        assert plan_card.OPTION_RULES in described
+def test_the_card_and_typed_go_tell_the_kept_rules_in_the_relevant_boxes() -> None:
+    for tool in (plan_card.ShowPlanCard, plan_card.OneAgentShowPlanCard):
+        schema = tool.model_json_schema()
+        assert (
+            plan_card.OPTION_RULES
+            in schema["$defs"]["Question"]["properties"]["product_options"]["description"]
+        )
+        assert plan_card.OPTION_RULES not in schema["properties"]["option_named"]["description"]
+        assert "While an ad is being made, change it through its plan" in schema["description"]
+    idea = plan_card.OneAgentIdea.model_json_schema()
+    assert (
+        "clothes, colours, light and camera"
+        in idea["$defs"]["Shot"]["properties"]["shows"]["description"]
+    )
+    assert "clothes" not in idea["properties"]["opens"]["description"]
+    assert (
+        f"within {pace.LENGTH_ALLOWANCE_SECONDS} seconds"
+        in idea["properties"]["shots"]["description"]
+    )
+    typed = plan_card.TakeOwnersIdea.model_json_schema()
+    assert "One answer per question." in typed["properties"]["question_answers"]["description"]
+
+
+@pytest.mark.parametrize("singleton", [False, True])
+def test_fixing_option_questions_keeps_the_first_and_drops_blank_choices_with_their_options(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811 (the fixture)
+    singleton: bool,
+) -> None:
+    first = {
+        "asks": "Which material?",
+        "choices": ["Jade", " "] if singleton else ["Jade", " ", "Rose quartz"],
+        "product_options": ["Jade", "Not a real option"]
+        if singleton
+        else ["Jade", "Not a real option", "Rose quartz"],
+        "pick": 1 if singleton else 3,
+    }
+    second = {
+        "asks": "Which framing?",
+        "choices": ["Close", "Wide"],
+        "product_options": ["Jade", "Rose quartz"],
+        "pick": 2,
+    }
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        turn(
+            calls=[
+                ("show_plan_card", {**CARD, "questions": [first, second], "option_named": "all"})
+            ]
+        ),
+    )
+
+    [answer] = results_of("show_plan_card")
+    assert "question 1's blank choices were dropped" in answer
+    assert "only 'Which material?' sets it" in answer
+    saved = PlanCard.objects.get(session_id=session_id).card
+    option_questions = [q for q in saved["questions"] if "product_options" in q]
+    framing = next(q for q in saved["questions"] if q["asks"] == second["asks"])
+    assert framing["choices"] == second["choices"] and "product_options" not in framing
+    if singleton:
+        assert saved["option_named"] == "Jade" and not option_questions
+        assert "question 1 had one choice, 'Jade', so it is decided, not asked" in answer
+    else:
+        assert saved["option_named"] == ""
+        [material] = option_questions
+        assert material["choices"] == material["product_options"] == ["Jade", "Rose quartz"]
+        assert material["pick"] == 1
+    assert _the_card(api, session_id)["state"] == "open"
+
+
+def test_trimming_blank_choices_does_not_hide_a_broken_option_mapping(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811 (the fixture)
+) -> None:
+    question = {
+        "asks": "Which stone?",
+        "choices": ["Jade", " ", "Rose quartz"],
+        "product_options": ["Jade", "Rose quartz"],
+        "pick": 1,
+    }
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        (
+            "show_plan_card",
+            {
+                **CARD,
+                "questions": [
+                    {"asks": " ", "choices": ["Yes", "No"], "pick": 1, "product_options": None},
+                    question,
+                ],
+            },
+        ),
+        "I'll fix which choice names each stone.",
+    )
+
+    [refused] = results_of("show_plan_card")
+    assert "question 2 needs one of the page's product options or all for each choice." in refused
+    assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
+    assert not _cards(api, session_id)
 
 
 def test_all_of_the_options_narrows_nothing(
@@ -1577,6 +1958,7 @@ def test_the_ideas_card_checks_which_versions_are_in_the_photos(
         assert refusal.startswith("Refused:")
         assert all(option in refusal for option in ("Set of two", "Jade", "Rose quartz"))
         assert "pack" in refusal and "choice" in refusal
+        assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
         assert not PlanCard.objects.filter(session_id=session_id).exists()
         assert not _cards(api, session_id)
 
@@ -1860,6 +2242,7 @@ def test_the_owners_first_length_fixes_every_ideas_length(
     [refused] = results_of("show_plan_card")[:1]
     assert "23.4 seconds" in refused
     assert "asked for 20" in refused
+    assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
     card = _the_card(api, session_id)
     assert [question["key"] for question in card["questions"]] == ["plan"]
     assert [idea["seconds"] for idea in card["questions"][0]["choices"]] == [20, 20, 20]
