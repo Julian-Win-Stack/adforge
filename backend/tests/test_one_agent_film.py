@@ -34,6 +34,7 @@ from .conftest import (
     handoffs,
     results_of,
 )
+from .library_photos import label, page_photo
 from .test_free_scene_plan import free_from_checked
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
@@ -535,3 +536,70 @@ def test_clip_lengths_are_fitted_and_the_agent_can_end_a_run_with_no_clip(
     [card] = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
     assert len(card["versions"]) == 4
     assert not any(version["in_ad"] for version in card["versions"])
+
+
+@pytest.mark.parametrize(("planned", "expected"), [(None, 5), (0, 5), (19, 15)])
+def test_film_fits_an_unusable_planned_length(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    planned: float | None,
+    expected: int,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the scene.", draw(), turn())
+    producer.steps.run_held()
+    Job.objects.get().scenes.filter(number=1).update(seconds=planned)
+    producer.told("Film the scene.", film(seconds=None), turn())
+    [answer] = results_of("film")
+    assert answer.startswith("Started filming")
+    assert f"Code set the clip to {expected} seconds" in answer
+    producer.steps.run_held()
+    assert handoffs("make_broll_clip")[-1]["seconds"] == expected
+
+
+def test_example_film_removes_a_duplicate_and_makes_room_for_the_owners_part(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_through_chat(producer, fake_model, product_page_url, product_plan())
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    job = Job.objects.get()
+    examples = [1, 2]
+    examples.extend(
+        page_photo(job, label("side", "front", "green", "The mug seen from the front."))
+        for _ in range(7)
+    )
+    producer.told(
+        "Our mug has a round wooden lid. Show it in the first shot.",
+        (
+            "set_owner_part",
+            {
+                "scenes": [1],
+                "part": {"what": "lid", "source": "owner's words", "looks": "A round wooden lid."},
+            },
+        ),
+        turn(),
+    )
+    producer.told(
+        "Check the example picks.",
+        film(examples=[*examples, examples[0]]),
+        film(examples=[str(examples[0]), examples[0], *examples[1:-1]]),
+        turn(),
+    )
+    limit, duplicate = results_of("film")
+    assert "at most 9 example pictures" in limit
+    assert "Code removed a repeated example picture" in duplicate
+    producer.steps.run_held()
+    producer.told("Use all nine examples.", film(examples=examples), turn())
+    assert f"Code left out example {examples[-1]} to make room" in results_of("film")[-1]
+    producer.steps.run_held()
+    before, after = handoffs("make_broll_clip")
+    assert len(before["example_pictures"]) == len(after["example_pictures"]) == 9
+    assert before["example_pictures"] == after["example_pictures"]
