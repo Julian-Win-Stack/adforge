@@ -47,7 +47,6 @@ from . import (
     dropped_ads,
     hard_list,
     loop,
-    product_shot_request,
     snapshot,
     step_signals,
 )
@@ -64,17 +63,15 @@ from .producer_common import (
     _scenes,
     _the_ad,
     listed_numbers,
-    text_only_refusal,
     whole_ad_reminder,
 )
 from .scene_agent.reference import refuse_page_video
 
 
 class RunPlanningChecks(AdTool):
-    """Report factual and length findings from the plan without changing it. Tell the
-    owner the planned length before making the ad. Fix findings in the plan or tell the
-    owner; scene work can continue when the fact check cannot give an answer.
-    Set words_page to true to check the visible text of a saved words page."""
+    """Report factual and length findings from the plan without changing it. Fix findings
+    in the plan or tell the owner; scene work can continue when the fact check cannot give
+    an answer."""
 
     name = "run_planning_checks"
 
@@ -86,8 +83,11 @@ class RunPlanningChecks(AdTool):
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
+        no_page = ""
         if self.words_page:
-            return _check_words_page(job)
+            if job.words_page is not None:
+                return _check_words_page(job)
+            no_page = "This ad has no words page yet, so the script was checked.\n"
         review = run_checks(job)
         summary = (
             f"Planned length with the end card: {review.duration:g} seconds."
@@ -95,7 +95,7 @@ class RunPlanningChecks(AdTool):
             else "The planned length cannot be estimated until every scene has a usable duration."
         )
         if not review.problems and review.fact_error is None:
-            return "\n".join(
+            return no_page + "\n".join(
                 [
                     f"The checks passed. {why_the_checks_passed(job)} The ad is ready to render.",
                     summary,
@@ -226,7 +226,7 @@ class ShortenOwnerLine(AdTool):
         if not keeps_exact_line(scene):
             raise Refused(f"scene {scene.number}'s line isn't the shop owner's own exact line.")
         if work.fits_one_clip(scene.line):
-            raise Refused(f"scene {scene.number}'s line already fits one clip.")
+            return f"Scene {scene.number}'s line already fits one clip, so nothing changed."
         fits = work.shorten_owner_line(scene.job, scene)
         scene.refresh_from_db()
         if not fits:
@@ -260,7 +260,8 @@ class _FreeSceneChanges(_OwnerChange):
 
 
 class OneAgentEditScene(_FreeSceneChanges):
-    """Give the changed scene in scene_plan. An omitted purpose keeps the saved purpose."""
+    """Give the changed scene in scene_plan. An omitted purpose keeps the saved purpose.
+    What is filmed can't change while the scene is being made; the overlay and purpose can."""
 
     name = "edit_scene"
     runs_on_hold = True
@@ -279,8 +280,7 @@ class OneAgentEditScene(_FreeSceneChanges):
     def run(self, call: ToolCall) -> str:
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if self.scene_plan is None and self.overlay is None:
-            raise Refused("Give the changed scene with scene_plan or the new overlay.")
-        notes: list[str] = []
+            return "No scene_plan or overlay was given, so nothing changed."
 
         def edit() -> plan_edits.Edited:
             from . import one_agent_changes, one_agent_scenes
@@ -290,24 +290,12 @@ class OneAgentEditScene(_FreeSceneChanges):
             if current is None or current.pk != scene.pk:
                 raise Refused("The scene changed. Read the current plan and choose its scene.")
             proposed = self.scene_plan
-            if proposed is not None and proposed.text_only and current.kind != Scene.Kind.TEXT:
-                if refusal := text_only_refusal(call, proposed.owner_text_only_quote):
-                    raise Refused(refusal)
             record = one_agent_changes.edit_record(call, current, owner_asked=self.owner_asked)
             before = one_agent_scenes.run_inputs(current) if record is not None else {}
             edited = plan_edits.edit_form_scene(
                 job,
                 self.scene,
-                proposed.for_storage(
-                    owner_shot_permissions=_shot_permissions(
-                        call,
-                        proposed.owner_shot_quote,
-                        notes,
-                        job=job,
-                        scene=current.number,
-                        photo=proposed.start_photo,
-                    )
-                )
+                proposed.for_storage(owner_shot_permissions=current.owner_shot_permissions)
                 if proposed is not None
                 else None,
                 self.overlay,
@@ -321,15 +309,7 @@ class OneAgentEditScene(_FreeSceneChanges):
                 one_agent_scenes.record_run_edit(record, before, current)
             return edited
 
-        return _run_form_edit(call, scene.job, edit, owner_asked=self.owner_asked, notes=notes)
-
-
-def _shot_permissions(call: ToolCall, quote: str, notes: list[str], **shot: Any) -> int:
-    """The permissions `quote` gives the shot, noting in `notes` when it was left out."""
-    allowed = product_shot_request.checked(call, quote, **shot)
-    if product_shot_request.left_out(quote, allowed):
-        notes.append(product_shot_request.LEFT_OUT)
-    return allowed
+        return _run_form_edit(call, scene.job, edit, owner_asked=self.owner_asked)
 
 
 def _run_form_edit(
@@ -378,26 +358,20 @@ class OneAgentAddScene(_FreeSceneChanges):
             or job.scenes.exists()
         ):
             raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
-        if self.scene_plan.text_only:
-            if refusal := text_only_refusal(call, self.scene_plan.owner_text_only_quote):
-                raise Refused(refusal)
         notes: list[str] = []
+        count = job.scenes.count()
+        at = min(max(self.at, 1), count + 1)
+        if at != self.at:
+            notes.append(
+                f"Code changed: scene number {self.at} is outside the plan, so it is {at}."
+            )
         return _run_form_edit(
             call,
             job,
             lambda: plan_edits.add_form_scene(
                 job,
-                self.at,
-                self.scene_plan.for_storage(
-                    owner_shot_permissions=_shot_permissions(
-                        call,
-                        self.scene_plan.owner_shot_quote,
-                        notes,
-                        job=job,
-                        scene=self.at,
-                        photo=self.scene_plan.start_photo,
-                    )
-                ),
+                at,
+                self.scene_plan.for_storage(),
                 self.overlay,
                 person=self.person,
                 voice=self.voice,
@@ -410,7 +384,7 @@ class OneAgentAddScene(_FreeSceneChanges):
 
 class RemoveScene(_OwnerChange):
     """Take a scene out of the plan, the scenes after it moved one earlier. Keep the work
-    already made for it outside the ad."""
+    already made for it outside the ad. Wait until the scene is no longer being made."""
 
     name = "remove_scene"
     runs_on_hold = True
@@ -483,7 +457,7 @@ class SetReferences(AdTool):
     piece: ScenePiece | None = Field(
         default=None,
         description="A watched moment of a video the owner sent; null keeps its current "
-        "moment. The shop's page videos are for watching only and are refused.",
+        "moment. The shop's page videos are for watching only: code drops one sent here.",
     )
     no_piece: bool = Field(
         default=False, description="True removes the video moment; otherwise piece can replace it."
@@ -496,10 +470,13 @@ class SetReferences(AdTool):
 
     def run(self, call: ToolCall) -> str:
         scene = _a_checked_scene(call, self.scene, ad=self.ad)
-        if not scene.shows and self.exclude is not None:
-            raise Refused(
-                f"scene {scene.number} is said to camera: its clip is sent no pictures from "
-                "the library."
+        notes: list[str] = []
+        exclude_given = self.exclude
+        if not scene.shows and exclude_given is not None:
+            exclude_given = None
+            notes.append(
+                f"Code changed: scene {scene.number} is said to camera and is sent no library "
+                "pictures, so exclude was ignored."
             )
         _no_clip_being_made(scene, then="set its references then")
         pictures = (
@@ -507,6 +484,10 @@ class SetReferences(AdTool):
             if self.pictures is None
             else self.pictures
         )
+        unique = list({picture.number: picture for picture in pictures}.values())
+        if len(unique) != len(pictures):
+            notes.append("Code changed: a picture named twice is kept once.")
+            pictures = unique
         piece = (
             None
             if self.no_piece
@@ -516,10 +497,31 @@ class SetReferences(AdTool):
             if scene.piece is None
             else ScenePiece.model_validate(scene.piece)
         )
-        exclude = list(scene.excluded) if self.exclude is None else self.exclude
+        exclude = list(scene.excluded) if exclude_given is None else exclude_given
+        originals = {scene_references.original_number(scene.job, number) for number in exclude}
+        sent = [
+            p
+            for p in pictures
+            if scene_references.original_number(scene.job, p.number) not in originals
+        ]
+        if len(sent) != len(pictures):
+            notes.append(
+                "Code changed: a picture both sent and excluded was dropped from the pictures; "
+                "the exclusion wins."
+            )
+            pictures = sent
         _refuse_unknown_references(scene, pictures, piece, exclude)
+        page_video_note = ""
         if self.piece is not None:
-            refuse_page_video(scene, self.piece)
+            try:
+                refuse_page_video(scene, self.piece)
+            except Refused:
+                # The shop's own page video is never sent to filming: code drops the moment.
+                piece = None
+                page_video_note = (
+                    f"Code changed: page video {self.piece.video} is the shop's own footage, "
+                    "so no video moment was kept; the scene films from its pictures."
+                )
         hard_list.refuse_part_picture_elsewhere(scene, [picture.number for picture in pictures])
         wanted = {
             "scene_pictures": [picture.model_dump(by_alias=True) for picture in pictures],
@@ -551,16 +553,15 @@ class SetReferences(AdTool):
             "For an exact starting picture, remove the video moment first. "
             "Drawing references are used for the picture."
         )
-        return " ".join(told)
+        if page_video_note:
+            notes.append(page_video_note)
+        return " ".join([*notes, *told])
 
 
 class SetOneAgentReferences(SetReferences):
-    """Choose a scene's drawing references and a watched moment of a video the owner sent;
-    the shop's page videos are for watching only. Keep the owner's exclusions in exclude.
-    Film a video moment with example library pictures, or remove it
-    with no_piece to return to an exact starting picture. Changes make dependent
-    work stale. For a change the owner requested, use file_scene_change before drawing or
-    filming for it."""
+    """Choose a scene's drawing references and a watched moment of a video the owner sent.
+    Keep the owner's exclusions in exclude. Remove a video moment with no_piece to return to
+    an exact starting picture. Changes make dependent work stale."""
 
 
 def _refuse_unknown_references(
