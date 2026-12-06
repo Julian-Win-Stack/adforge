@@ -6,7 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from agents.plan_card import gift_box_direction as _box_line
+from agents.plan_card import gift_box_direction
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs.library import OwnerPhoto, library_of
@@ -171,7 +171,7 @@ def test_the_go_does_not_wait_for_a_photo_and_names_it_for_a_gift_idea(
     saved.refresh_from_db()
     direction = str(given_to_the_producer(turns + 1))
     if with_photo:
-        assert _box_line(saved.card["gift_box"]["library"]) in direction
+        assert gift_box_direction(saved.card["gift_box"]["library"]) in direction
     else:
         assert "draw the gift box from that photo" not in direction
     assert _the_card(api, session_id)["state"] == "answered"
@@ -196,10 +196,11 @@ def test_the_go_describes_the_existing_box_only_for_chosen_gift_ideas(
     turns = producer_turns()
     fake_model.respond("produce", turn("I'll make all three."))
     assert _answer(api, session_id, saved.pk, ideas=[0, 1, 2]).status_code == 201
+    prompt = "The shop owner gave their go for these ads"
     direction = next(
-        message["text"]
+        message["text"].split(prompt, maxsplit=1)[1]
         for message in given_to_the_producer(turns + 1)
-        if "The shop owner gave their go for these ads" in message.get("text", "")
+        if prompt in message.get("text", "")
     )
     _assert_gift_directions(direction)
 
@@ -207,8 +208,8 @@ def test_the_go_describes_the_existing_box_only_for_chosen_gift_ideas(
 def _assert_gift_directions(text: str) -> None:
     by_ad = [line for line in text.splitlines() if line.startswith("Ad ")]
     assert len(by_ad) == 3
-    assert _box_line(1) in by_ad[0] and _box_line(1) in by_ad[2]
-    assert _box_line(1) not in by_ad[1]
+    assert gift_box_direction(1) in by_ad[0] and gift_box_direction(1) in by_ad[2]
+    assert gift_box_direction(1) not in by_ad[1]
 
 
 def test_typed_go_keeps_the_gift_box_direction_on_each_selected_gift(
