@@ -108,8 +108,10 @@ def test_a_wearing_cast_member_is_drawn_from_their_saved_picture(
     assert 'Code changed: "Kai" has a worn photo, so they wear the product.' in saved
 
     job = Job.objects.get()
-    assert job.cast[0]["wears_product"] is True
-    assert job.cast[0]["worn_photo"] == 2
+    cast = job.cast
+    assert isinstance(cast, list)
+    assert cast[0]["wears_product"] is True
+    assert cast[0]["worn_photo"] == 2
     references = {item.number: item.file for item in library_of(job)}
     producer.told("Make Kai's picture.", ("create_person", {"name": "Kai"}), turn())
     [portrait_request] = handoffs("draw_person")
