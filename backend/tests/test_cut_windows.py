@@ -220,10 +220,13 @@ def test_music_only_windows_keep_their_starts_and_move_their_ends_to_beats(
     assert [cut["end"] for cut in ad.cuts] == pytest.approx([2.25, 4.75], abs=0.04)
     assert [cut["clip_end"] for cut in ad.cuts] == pytest.approx([3.45, 3.25], abs=0.07)
     assert ad.seconds is not None
-    assert (
-        loudness(file_store.read(ad.file), "music", between=(ad.seconds - 0.3, ad.seconds - 0.1))
-        > -30
-    )
+    rendered = file_store.read(ad.file)
+    card_start = ad.cuts[-1]["end"]
+    before_card = loudness(rendered, "music", between=(card_start - 0.6, card_start - 0.1))
+    under_card = loudness(rendered, "music", between=(card_start + 0.3, card_start + 0.6))
+    end = loudness(rendered, "music", between=(ad.seconds - 0.3, ad.seconds - 0.1))
+    assert before_card > under_card > -30
+    assert end < under_card - 14
 
 
 @pytest.mark.real_ffmpeg
