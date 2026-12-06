@@ -18,8 +18,6 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 - On-set sound belongs to each clip. An ad cannot share room sound across clips.
 - H3 makes speech with the clip. AdForge cannot lip-sync a separate voice track to saved footage.
-- An opening clip with speech still starts just before its first word. Its cut can be
-  shorter than the planned scene or a requested window.
 
 ## Developer notes
 

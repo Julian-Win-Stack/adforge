@@ -98,7 +98,7 @@ def test_kept_clean_seconds_bound_the_join_and_its_beat_fit(
     assert (last.cuts[1]["clip_start"], last.cuts[1]["clip_end"]) == (0.8, 4.8)
 
 
-def test_both_tools_explain_a_short_opening_cut_to_its_words(
+def test_both_tools_keep_the_opening_and_explain_the_cut_after_its_words(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -125,11 +125,11 @@ def test_both_tools_explain_a_short_opening_cut_to_its_words(
     )
 
     for result in [*results_of("set_cut_windows"), *results_of("assemble_ad")]:
-        [reason] = [line for line in result.splitlines() if "first word" in line]
-        assert "Scene 1" in reason and "3.4" in reason and "0.5" in reason
+        assert "first word" not in result
+        assert "Scene 1's cut ends 0.5 seconds after its last word." in result
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert (ad.cuts[0]["clip_start"], ad.cuts[0]["clip_end"], ad.cuts[0]["end"]) == (
-        3.35,
+        0.0,
         4.6,
-        1.25,
+        4.6,
     )

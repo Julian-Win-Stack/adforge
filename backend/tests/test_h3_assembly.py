@@ -108,9 +108,8 @@ def test_the_chat_assembles_clips_and_written_captions(
             made_from=made_clip,
             text=heard,
             words=[
-                # The ad's first word comes within 0.3 s, so no opening silence is cut, and
-                # each last word ends within half a second of its clip's end, so none is cut
-                # after it either.
+                # Each last word ends within half a second of its clip's end, so none of the
+                # hold after it is cut.
                 {"text": word, "start": lead + at * 1.5, "end": lead + 1.5 + at * 1.5}
                 for lead in [0.2 if number == 1 else 1.0]
                 for at, word in enumerate(heard.split())
