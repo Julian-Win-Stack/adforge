@@ -1742,6 +1742,32 @@ def test_fixing_option_questions_keeps_the_first_and_drops_blank_choices_with_th
     assert _the_card(api, session_id)["state"] == "open"
 
 
+def test_trimming_blank_choices_does_not_hide_a_broken_option_mapping(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811 (the fixture)
+) -> None:
+    question = {
+        "asks": "Which stone?",
+        "choices": ["Jade", " ", "Rose quartz"],
+        "product_options": ["Jade", "Rose quartz"],
+        "pick": 1,
+    }
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        ("show_plan_card", _option_card(question)),
+        "I'll fix which choice names each stone.",
+    )
+
+    [refused] = results_of("show_plan_card")
+    assert "question 1 needs one of the page's product options or all for each choice." in refused
+    assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
+    assert not _cards(api, session_id)
+
+
 def test_all_of_the_options_narrows_nothing(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)

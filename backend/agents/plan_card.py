@@ -332,18 +332,18 @@ class ShowPlanCard(Tool):
             kept = [index for index, choice in enumerate(choices) if choice.strip()]
             if len(kept) != len(choices):
                 changed.append(f"question {number}'s blank choices were dropped")
-                if options is not None and len(options) == len(choices):
-                    options = [options[index] for index in kept]
-                question_pick = (
-                    kept.index(question_pick - 1) + 1 if question_pick - 1 in kept else 1
-                )
-                choices = [choices[index] for index in kept]
-            if not question.asks.strip() or not choices:
+                if options is not None:
+                    # Keep an invalid mapping invalid even if trimming makes the counts match.
+                    options = (
+                        [options[index] for index in kept] if len(options) == len(choices) else []
+                    )
+            if not question.asks.strip() or not kept:
                 changed.append(f"question {number} had no wording or no choices and was dropped")
                 continue
             if not 1 <= question_pick <= len(choices):
                 changed.append(f"question {number}'s pick was {question_pick}, so choice 1 is it")
-                question_pick = 1
+            question_pick = kept.index(question_pick - 1) + 1 if question_pick - 1 in kept else 1
+            choices = [choices[index] for index in kept]
             prepared.append(
                 (
                     number,
