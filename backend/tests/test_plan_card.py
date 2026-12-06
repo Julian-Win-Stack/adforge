@@ -378,6 +378,12 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
     assert _the_card(api, session_id)["state"] == "open"
 
 
+def _assert_card_shown_without_changes(answer: str) -> None:
+    # The tool can append advice after the card confirmation.
+    assert answer.partition("\n\n")[0] == "The Ideas card is shown."
+    assert "Code changed:" not in answer
+
+
 def _first_idea(**changes: Any) -> list[dict[str, Any]]:
     return [{**IDEAS[0], **changes}, *IDEAS[1:]]
 
@@ -387,7 +393,8 @@ def test_the_card_shows_a_different_idea_count_and_advises_one_true_reason(
 ) -> None:
     _card_shown(producer, product_page_url, card={**CARD, "ideas": IDEAS[:2]})
 
-    assert results_of("show_plan_card") == ["The Ideas card is shown."]
+    [shown] = results_of("show_plan_card")
+    _assert_card_shown_without_changes(shown)
     assert len(_the_card(api, session_id)["questions"][0]["choices"]) == 2
     for tool in (plan_card.ShowPlanCard, plan_card.OneAgentShowPlanCard):
         description = tool.model_json_schema()["properties"]["ideas"]["description"]
@@ -583,7 +590,8 @@ def test_the_card_shows_choices_about_taste_without_a_notice(
 ) -> None:
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
 
-    assert results_of("show_plan_card") == ["The Ideas card is shown."]
+    [shown] = results_of("show_plan_card")
+    _assert_card_shown_without_changes(shown)
     assert _the_card(api, session_id)["state"] == "open"
     assert not recorded(api, session_id, kind="plan_card_adjusted")
 
@@ -602,7 +610,7 @@ def test_the_card_refuses_a_negative_shot_and_the_owner_can_approve_a_short_posi
 
     refused, shown = results_of("show_plan_card")
     assert refused.startswith("Refused:") and "ideas.0.shots.0.seconds" in refused
-    assert shown == "The Ideas card is shown."
+    _assert_card_shown_without_changes(shown)
     card_id = _the_card(api, session_id)["id"]
     producer.fake_model.respond("produce", turn(says="On it."))
     assert _answer(api, session_id, card_id, ideas=[0]).status_code == 201
