@@ -15,13 +15,20 @@ from agents.loop import Refused, Tool
 from agents.models import ToolCall
 from chat.models import Message
 from gateway.types import ToolSpec
-from jobs import card_versions, notices, work
+from jobs import assembly, card_versions, notices, work
 from jobs.models import AgentFix, AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from . import lifecycle
 
 UNFINISHED_CHECK = "The clip was saved before its check finished."
 CleanSeconds = Annotated[list[FiniteFloat], Field(min_length=2, max_length=2)]
+CLEAN_SECONDS_HELP = (
+    "Start and end in source seconds of one clean stretch that moves and shows what "
+    "the shot is for. About two seconds helps viewers read the shot. Code keeps "
+    "shorter stretches and says how long the scene will play. Code sorts reversed "
+    "times and moves overlapping bounds inside the clip. The stretch must fit at least "
+    "one frame of the ad. Null when clean all the way."
+)
 
 
 class KeepClip(Tool):
@@ -32,15 +39,7 @@ class KeepClip(Tool):
     name: ClassVar[str] = "keep_clip"
     try_number: int = Field(alias="try", ge=0, description="The filmed try number, or 0 as above.")
     still_wrong: str = Field(description="What is wrong outside the clean part. Empty if nothing.")
-    clean_seconds: CleanSeconds | None = Field(
-        default=None,
-        description=(
-            "Start and end in source seconds of one clean stretch that moves and shows what "
-            "the shot is for. About two seconds helps viewers read the shot. Code keeps "
-            "shorter stretches and says how long the scene will play. Code sorts reversed "
-            "times and moves overlapping bounds inside the clip. Null when clean all the way."
-        ),
-    )
+    clean_seconds: CleanSeconds | None = Field(default=None, description=CLEAN_SECONDS_HELP)
 
     @classmethod
     def spec(cls, *, asks_why: bool = False) -> ToolSpec:
@@ -75,8 +74,8 @@ class KeepClip(Tool):
                 clip = filmed.clip
                 snapshot = filmed.scene_row
             words = self.still_wrong.strip()
-            note, clean_seconds = self._clean_note(clip, words)
-            _keep(
+            note, clean_seconds, repair = self._clean_note(clip, words)
+            kept_scene = _keep(
                 fixing,
                 window,
                 clip,
@@ -84,30 +83,48 @@ class KeepClip(Tool):
                 still_wrong=words,
                 clean_seconds=clean_seconds,
             )
+            record_repairs(kept_scene, repair)
             label = "the earlier clip" if self.try_number == 0 else f"try {self.try_number}"
             return checkpoint_ending(
                 call, window, f"Kept {label} for scene {fixing.step.scene.number}.\n{note}"
             )
 
-    def _clean_note(self, clip: ProducedItem, words: str) -> tuple[str, CleanSeconds | None]:
+    def _clean_note(self, clip: ProducedItem, words: str) -> tuple[str, CleanSeconds | None, str]:
         if self.clean_seconds is None:
             # Old calls can report findings without timings.
             if words and "clean_seconds" in self.model_fields_set:
                 raise Refused("mark the clean seconds when keeping a clip with findings.")
-            return (f"What is still wrong: {words}" if words else "Clean all the way."), None
+            note = f"What is still wrong: {words}" if words else "Clean all the way."
+            return note, None, ""
         start, end = sorted(self.clean_seconds)
         if clip.seconds is None:
             raise Refused("give clean seconds within the clip's actual length.")
         start, end = min(max(start, 0), clip.seconds), min(max(end, 0), clip.seconds)
         if start >= end:
             raise Refused("give clean seconds within the clip's actual length.")
-        changed = []
-        if [start, end] != list(self.clean_seconds):
-            changed.append(f"Code set the clean seconds to {start:g}-{end:g} s, inside the clip.")
-        if Decimal(str(end)) - Decimal(str(start)) < 2:
-            changed.append(f"The scene will play at most {end - start:g} seconds of this clip.")
+        duration = Decimal(str(end)) - Decimal(str(start))
+        if duration < Decimal(1) / assembly.FRAME_RATE:
+            raise Refused("Give clean seconds long enough for at least one frame of the ad.")
+        fitted = [start, end]
+        repair = (
+            f"Code set the clean seconds to {start:g}-{end:g} s, inside the clip."
+            if fitted != self.clean_seconds
+            else ""
+        )
         flaw = words or "No flaw named outside the clean seconds."
-        return " ".join([f"Clean from {start:g} to {end:g} s. {flaw}", *changed]), [start, end]
+        note = f"Clean from {start:g} to {end:g} s. {flaw}"
+        if repair:
+            note += f" {repair}"
+        if duration < 2:
+            note += f" The scene will play at most {end - start:g} seconds of this clip."
+        return note, fitted, repair
+
+
+def record_repairs(scene: Scene, *repairs: str) -> None:
+    if text := " ".join(filter(None, repairs)):
+        notices.post_notice(
+            scene.job, notices.CLIP_SELECTION_FITTED, text, Message.Level.INFO, scene=scene.number
+        )
 
 
 def kept_note(run: SceneAgentRun) -> str:

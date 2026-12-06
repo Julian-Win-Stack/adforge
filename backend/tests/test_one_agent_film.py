@@ -11,6 +11,14 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import tasks
+from agents.one_agent_filming import (
+    FILM_END_PICTURE_HELP,
+    FILM_FIRST_LOOK_RULE,
+    FILM_PICTURE_HELP,
+    FILM_SECONDS_HELP,
+    REUSE_CLIP_RULE,
+    FilmScene,
+)
 from agents.producer import PRODUCER
 from agents.scene_prompts import (
     LIP_SYNC_LINE,
@@ -22,7 +30,7 @@ from gateway import call_observer
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import RefusedForMoney
-from jobs.models import Job, ProducedItem, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.plan_form import MUSIC_FROM_FEELING
 
@@ -515,13 +523,13 @@ def test_clip_lengths_are_fitted_and_the_agent_can_end_a_run_with_no_clip(
 
     tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
     film_tool = tools["film"]
-    assert "only a scene you made in this chat can be redone" in film_tool.description
+    assert FILM_FIRST_LOOK_RULE in film_tool.description
     assert "Start independent films in one turn." not in film_tool.description
     fields = film_tool.arguments.model_fields
-    assert "people, colour, start photo or place" in (fields["picture"].description or "")
-    assert "The clip lands on this exact picture" in (fields["end_picture"].description or "")
-    assert "Code fits missing or out-of-range" in (fields["seconds"].description or "")
-    assert "saved cast in its current voice" in tools["reuse_clip"].description
+    assert fields["picture"].description == FILM_PICTURE_HELP
+    assert fields["end_picture"].description == FILM_END_PICTURE_HELP
+    assert fields["seconds"].description == FILM_SECONDS_HELP
+    assert REUSE_CLIP_RULE in tools["reuse_clip"].description
 
     scene = Job.objects.get().scenes.get(number=1)
     scene.line = " ".join([line, line, line])
@@ -622,3 +630,9 @@ def test_example_film_removes_a_duplicate_and_makes_room_for_the_owners_part(
     before, after = handoffs("make_broll_clip")
     assert len(before["example_pictures"]) == len(after["example_pictures"]) == 9
     assert before["example_pictures"] == after["example_pictures"]
+
+
+def test_a_line_supplies_the_clip_length_when_no_length_is_planned() -> None:
+    line = "The morning light catches the glazed rim while the mug sits on the side table nearby."
+    tool = FilmScene(scene=1, description=ACTION, sounds=SOUNDS)
+    assert tool.clip_seconds(Scene(line=line, seconds=None)) == 7

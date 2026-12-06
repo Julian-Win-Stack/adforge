@@ -90,7 +90,7 @@ def test_a_product_clip_fills_blank_movement_for_a_pinned_frame(
     assert saved.arguments["product_movement"] == DEFAULT_PRODUCT_MOVEMENT
     assert any(
         DEFAULT_PRODUCT_MOVEMENT in text
-        for _, text in recorded(api, producer.session_id, kind="film_movement_filled")
+        for _, text in recorded(api, producer.session_id, kind="film_arguments_fitted")
     )
     producer.steps.run_next()
     [sent] = handoffs("make_broll_clip")

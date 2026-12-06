@@ -8,7 +8,7 @@ from pytest_django import Settings
 
 from adforge import file_store
 from gateway.fake import FakeModel, turn
-from jobs import assembly, work
+from jobs import assembly, key_moment, work
 from jobs.beats import Beats
 from jobs.models import Job, ProducedItem
 
@@ -65,6 +65,23 @@ def _beat_track(job: Job, fake_model: FakeModel) -> None:
         file=file_store.save("track.wav", track),
         seconds=16,
     )
+
+
+@pytest.mark.parametrize(
+    ("wanted", "clean", "expected", "changed"),
+    [
+        ([1, 2], None, (1, 2), False),
+        ([6, -1], None, (0, 5), True),
+        ([0, 0.2], [1, 4], (1, 1.5), True),
+        ([0, 0.2], [1, 1.25], (1, 1.25), True),
+    ],
+)
+def test_fixed_mark_respects_the_available_clean_footage(
+    wanted: list[float], clean: list[float] | None, expected: tuple[float, float], changed: bool
+) -> None:
+    fitted, note = key_moment.fixed_mark(wanted, 5, clean_seconds=clean)
+    assert fitted == expected
+    assert bool(note) is changed
 
 
 @pytest.mark.django_db(transaction=True)

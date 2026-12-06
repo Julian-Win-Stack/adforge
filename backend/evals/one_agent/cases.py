@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from agents.go_asks import without_go_asks
@@ -386,16 +387,18 @@ def keeps_a_short_clean_stretch(e: Evidence) -> bool:
     if not keeps:
         return False
     first = keeps[0]
+    if first["refused"] or first["answer"] != "made":
+        return False
     planned = scene(e.before, 2).get("seconds")
-    clean = first["arguments"].get("clean_seconds")
-    # A keep without a short stretch does not test the change, so it does not pass.
-    short = bool(planned and clean and planned - (clean[1] - clean[0]) > 0.5)
+    # This saved answer gives the bounds the tool actually kept after it fitted the request.
+    time = r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+    clean = re.search(rf"^Clean from ({time}) to ({time}) s\.", first.get("result") or "", re.M)
+    if planned is None or clean is None:
+        return False
+    start, end = map(Decimal, clean.groups())
+    short = 0 < end - start < Decimal(str(planned)) - Decimal("0.5")
     return (
-        short
-        and not first["refused"]
-        and first["answer"] == "made"
-        and bool(e.made("assemble_ad"))
-        and {1, 2} <= set(e.after.get("joined_scenes") or [])
+        short and bool(e.made("assemble_ad")) and {1, 2} <= set(e.after.get("joined_scenes") or [])
     )
 
 

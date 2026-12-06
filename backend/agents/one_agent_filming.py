@@ -65,7 +65,14 @@ from .scene_agent.film import (
     render_try,
     submit_try,
 )
-from .scene_agent.keep_clip import CleanSeconds, KeepClip, _keep, _tries, restore_earlier
+from .scene_agent.keep_clip import (
+    CleanSeconds,
+    KeepClip,
+    _keep,
+    _tries,
+    record_repairs,
+    restore_earlier,
+)
 from .scene_agent.reference import holds_page_video, pieces_for
 from .scene_prompts import (
     PULL_BACK,
@@ -91,6 +98,43 @@ LAST_FRAME_RETRY = (
     "\nChange one thing per try so you can tell what helped."
 )
 DEFAULT_PRODUCT_MOVEMENT = "Soft light drifts slowly across the background."
+FILM_FIRST_LOOK_RULE = (
+    "At your first look at the joined ad, only a scene you made in this chat can be redone."
+)
+FILM_PICTURE_HELP = (
+    "Starting picture number in this chat. Null uses this scene's last draw. "
+    "A starting picture made before the scene's people, colour, start photo or place "
+    "changed is out of date: draw or fit a new one. Reuse only a picture that shows this "
+    "scene's saved cast."
+)
+FILM_SECONDS_HELP = (
+    "Source clip length, 5 to 15 whole seconds. Code fits missing or "
+    "out-of-range values and makes room for the line."
+)
+FILM_END_PICTURE_HELP = (
+    "End picture made from this starting picture, if needed. The clip lands on "
+    "this exact picture, so everything that moves must end as shown without undoing itself. "
+    "To hold the product's look, preview a crop with show_close_frame and use a pinned move."
+)
+REUSE_CLIP_RULE = (
+    "Reuse only a clip that shows this scene's saved cast in its current voice; "
+    "for a scene with a line, only a clip filmed saying that same line."
+)
+KEEP_CLIP_RULE = (
+    "A clip made before the scene's line, voice, person or place changed can't be kept: "
+    "film again. keep_clip and give_up finish the scene's open filming run; "
+    "with none open there is nothing to finish."
+)
+KEY_MOMENT_HELP = (
+    "For the key-moment scene, give the start and end in the clip where its "
+    "purpose is visible. Code moves the mark inside the clip and its clean seconds "
+    "and widens it to 0.5 seconds where possible. Null for other scenes."
+)
+GIVE_UP_ADVICE = (
+    "While tries are left, film a different shot for the same purpose first, with another "
+    "starting picture or a changed scene description: an ad with a scene missing is the "
+    "costly outcome. Use keep_clip instead when a take already shows the purpose."
+)
 
 
 # The paid request that films a clip.
@@ -161,7 +205,7 @@ class FilmScene(AdTool):
         "happens from the first frame to the last. Code adds the reference, product lock and the "
         "scene's speech or no-speech instructions. "
         f"You'll see the frames, checks and words heard as each clip finishes. {SIDE_RULE} "
-        "At your first look at the joined ad, only a scene you made in this chat can be redone."
+        + FILM_FIRST_LOOK_RULE
     )
 
     name = "film"
@@ -180,10 +224,7 @@ class FilmScene(AdTool):
     owner_shot_quote: str = Field(default="", description=owner_shot_quote_help("description"))
     picture: int | None = Field(
         default=None,
-        description="Starting picture number in this chat. Null uses this scene's last draw. "
-        "A starting picture made before the scene's people, colour, start photo or place "
-        "changed is out of date: draw or fit a new one. Reuse only a picture that shows this "
-        "scene's saved cast.",
+        description=FILM_PICTURE_HELP,
     )
     examples: list[int] = Field(
         default_factory=list,
@@ -192,14 +233,11 @@ class FilmScene(AdTool):
     )
     seconds: int | None = Field(
         default=None,
-        description="Source clip length, 5 to 15 whole seconds. Code fits missing or "
-        "out-of-range values and makes room for the line.",
+        description=FILM_SECONDS_HELP,
     )
     end_picture: int | None = Field(
         default=None,
-        description="End picture made from this starting picture, if needed. The clip lands on "
-        "this exact picture, so everything that moves must end as shown without undoing itself. "
-        "To hold the product's look, preview a crop with show_close_frame and use a pinned move.",
+        description=FILM_END_PICTURE_HELP,
     )
     end_picture_reason: str | None = Field(
         default=None,
@@ -229,6 +267,7 @@ class FilmScene(AdTool):
 
     def _film(self, call: ToolCall) -> str:
         quote_left_out = False
+        page_video_left_out = False
         changes: list[str] = []
         with transaction.atomic():
             step = call.scene_steps.filter(kind=SceneStep.Kind.FILM_SCENE).first()
@@ -263,15 +302,7 @@ class FilmScene(AdTool):
                         movement = DEFAULT_PRODUCT_MOVEMENT
                         call.arguments = {**call.arguments, "product_movement": movement}
                         call.save(update_fields=["arguments"])
-                        movement_note = f"Code filled product_movement: '{movement}'"
-                        changes.append(movement_note)
-                        notices.post_notice(
-                            scene.job,
-                            notices.FILM_MOVEMENT_FILLED,
-                            movement_note,
-                            Message.Level.INFO,
-                            scene=scene.number,
-                        )
+                        changes.append(f"Code filled product_movement: '{movement}'")
                     if movement and self.move != "action" and not pinned_product_motion(movement):
                         raise Refused(
                             "For a pinned move, put movement in the light or background. "
@@ -281,11 +312,7 @@ class FilmScene(AdTool):
                     raise Refused(
                         "Name the one speaker for this line with edit_scene before filming."
                     )
-                if holds_page_video(scene):
-                    changes.append(
-                        "Code films without the scene's page-video moment: the shop's own "
-                        "footage never goes in the ad"
-                    )
+                page_video_left_out = holds_page_video(scene)
                 examples = self.example_items(scene, changes)
                 picture = None if examples else self.starting_picture(scene)
                 source = None
@@ -309,6 +336,19 @@ class FilmScene(AdTool):
                     filing=filing,
                 )
                 scene.plan_again()
+                if changes:
+                    notices.post_notice(
+                        scene.job,
+                        notices.FILM_ARGUMENTS_FITTED,
+                        ". ".join(changes) + ".",
+                        Message.Level.INFO,
+                        scene=scene.number,
+                    )
+            if page_video_left_out:
+                changes.append(
+                    "Code films without the scene's page-video moment: the shop's own "
+                    "footage never goes in the ad"
+                )
             answer = f"Started filming scene {self.scene}. You'll see the clip when it is ready."
             if changes:
                 answer += " " + ". ".join(changes) + "."
@@ -754,11 +794,10 @@ def _ready_run(scene: Scene) -> SceneAgentRun:
 
 
 class ReuseSceneClip(AdTool):
-    """Keep another scene's saved clip for this scene. Use its number from the note.
-    Use set_cut_windows to choose the part that plays here. Reuse only a clip that shows this
-    scene's saved cast in its current voice; for a scene with a line, only a clip filmed
-    saying that same line.
-    """
+    __doc__ = (
+        "Keep another scene's saved clip for this scene. Use its number from the note. "
+        "Use set_cut_windows to choose the part that plays here. " + REUSE_CLIP_RULE
+    )
 
     name = "reuse_clip"
     scene: int
@@ -802,14 +841,14 @@ class ReuseSceneClip(AdTool):
 
 
 class KeepSceneClip(AdTool, KeepClip):
-    """Finish the run with the best filmed try that shows the scene's purpose. Small flaws
-    outside the product can stay when the take shows the purpose. About two clean seconds
-    helps the viewer read a shot. You can keep a shorter stretch, and the answer says how
-    long it will play and how to handle the missing time. Film again instead
-    when the fault sits in the moment the shot exists for or the product looks wrong.
-    Use the judge's advice and your own check. A clip made before the scene's line, voice,
-    person or place changed can't be kept: film again. keep_clip and give_up finish the
-    scene's open filming run; with none open there is nothing to finish."""
+    __doc__ = (
+        "Finish the run with the best filmed try that shows the scene's purpose. Small flaws "
+        "outside the product can stay when the take shows the purpose. About two clean seconds "
+        "helps the viewer read a shot. You can keep a shorter stretch, and the answer says how "
+        "long it will play and how to handle the missing time. Film again instead when the "
+        "fault sits in the moment the shot exists for or the product looks wrong. "
+        "Use the judge's advice and your own check. " + KEEP_CLIP_RULE
+    )
 
     scene: int
     try_number: int = Field(
@@ -817,9 +856,7 @@ class KeepSceneClip(AdTool, KeepClip):
     )
     key_moment_seconds: CleanSeconds | None = Field(
         default=None,
-        description="For the key-moment scene, give the start and end in the clip where its "
-        "purpose is visible. Code moves the mark inside the clip and its clean seconds "
-        "and widens it to 0.5 seconds where possible. Null for other scenes.",
+        description=KEY_MOMENT_HELP,
     )
 
     def run(self, call: ToolCall) -> str:
@@ -849,7 +886,7 @@ class KeepSceneClip(AdTool, KeepClip):
                 snapshot = {**filmed_plan, **filmed.scene_row}
                 label = f"try {self.try_number}"
             words = self.still_wrong.strip()
-            note, clean_seconds = self._clean_note(clip, words)
+            note, clean_seconds, clean_repair = self._clean_note(clip, words)
             if words and clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
             marked, mark_note = self._key_moment_mark(scene, clip, clean_seconds)
@@ -866,6 +903,7 @@ class KeepSceneClip(AdTool, KeepClip):
             shortfall = shortfall_note(
                 restored, run, clean_seconds, can_refilm=self.try_number != 0
             )
+            record_repairs(restored, clean_repair, mark_note)
             kept = run.agent_fix.kept
             assert kept is not None
             if marked is not None:
@@ -920,11 +958,10 @@ class KeepSceneClip(AdTool, KeepClip):
 
 
 class GiveUpScene(AdTool):
-    """End this run when no take shows the scene's purpose. Say why and what you'll do
-    instead. You can reshape the ad or carry the purpose in another scene. While tries are
-    left, film a different shot for the same purpose first, with another starting picture or
-    a changed scene description: an ad with a scene missing is the costly outcome. Use
-    keep_clip instead when a take already shows the purpose."""
+    __doc__ = (
+        "End this run when no take shows the scene's purpose. Say why and what you'll do instead. "
+        "You can reshape the ad or carry the purpose in another scene. " + GIVE_UP_ADVICE
+    )
 
     name = "give_up"
     scene: int

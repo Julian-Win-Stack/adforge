@@ -12,9 +12,12 @@ from rest_framework.test import APIClient
 
 from agents import pause, tasks
 from agents.models import ToolCall
+from agents.one_agent_filming import GIVE_UP_ADVICE, KEEP_CLIP_RULE, KEY_MOMENT_HELP
+from agents.scene_agent.keep_clip import CLEAN_SECONDS_HELP
 from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed
+from jobs.assembly import FRAME_RATE
 from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .archived_cards import edit_scene_fields
@@ -75,6 +78,7 @@ def test_the_producer_keeps_a_film_only_after_its_result(
     ("bounds", "finding", "notes", "clean"),
     [
         ([0, 1.5], "The handle is covered later.", ("at most 1.5 seconds",), (0, 1.5)),
+        ([0, 1 / FRAME_RATE], "", (f"at most {1 / FRAME_RATE:g} seconds",), (0, 1 / FRAME_RATE)),
         ([99, -1], "The last moments drift.", ("Code set the clean seconds to 0-5 s",), (0, 5)),
         ([0.5, 3.5], "", ("No flaw named outside the clean seconds.",), (0.5, 3.5)),
     ],
@@ -94,23 +98,22 @@ def test_the_producer_fits_clean_seconds_and_keeps_the_clip(
     tool = tools["keep_clip"]
     assert "clean_seconds" in tool.arguments.model_json_schema()["required"]
     fields = tool.arguments.model_fields
-    advice = fields["clean_seconds"].description or ""
-    assert "Code sorts reversed times" in advice and "At least two seconds" not in advice
-    assert "Code moves the mark" in (fields["key_moment_seconds"].description or "")
-    assert "line, voice, person or place changed" in " ".join(tool.description.split())
-    assert "film a different shot for the same purpose first" in " ".join(
-        tools["give_up"].description.split()
-    )
+    assert fields["clean_seconds"].description == CLEAN_SECONDS_HELP
+    assert fields["key_moment_seconds"].description == KEY_MOMENT_HELP
+    assert KEEP_CLIP_RULE in tool.description
+    assert GIVE_UP_ADVICE in tools["give_up"].description
     producer.told(
         "Keep the useful stretch.",
         keep(2, still_wrong="The end drifts."),
         keep(2, clean_seconds=[99, 100]),
+        keep(2, clean_seconds=[0, 0.5 / FRAME_RATE]),
         keep(2, still_wrong=finding, clean_seconds=bounds),
         "I kept the usable take.",
     )
-    missing, outside, answer = results_of("keep_clip")
+    missing, outside, too_brief, answer = results_of("keep_clip")
     assert "mark the clean seconds" in missing
     assert "within the clip" in outside
+    assert "at least one frame of the ad" in too_brief
     assert answer.startswith("Kept try 1 for scene 2")
     assert all(note in answer for note in notes)
     scene = Scene.objects.get(number=2)
