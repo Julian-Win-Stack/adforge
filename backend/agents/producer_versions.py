@@ -144,7 +144,8 @@ class AssembleAd(AdTool):
     as soon as they are joined. Speaking and voice-over clips keep their sound
     and have captions timed from the words. Music-only clips end on the closest beats they
     can reach, and text-only cuts keep their planned lengths. Call once the footage and
-    music are ready. The key-moment scene must be marked and keep at least 1 second of its
+    music are ready. A clip made before the scene's line, voice, person or place changed
+    can't be kept: film again. The key-moment scene must be marked and keep at least 1 second of its
     mark; new footage for it needs a new mark."""
 
     name = "assemble_ad"
@@ -343,11 +344,13 @@ class UseVersion(AdTool):
     approval: int | None = Field(
         default=None,
         validation_alias=AliasChoices("approval", "cost_quote"),
-        description="The earlier use_version approval request, after the owner agrees to refilm.",
+        description="The earlier use_version approval request, after the owner agrees to refilm. "
+        "If the scene or the offer changes after you ask, ask the owner again.",
     )
     confirmation: str | None = Field(
         default=None,
-        description="The full later owner reply agreeing to refilm this version.",
+        description="The full later owner reply agreeing to refilm this version. With several "
+        "ads or offers open, the owner's reply must say which ad it agrees to.",
     )
 
     def run(self, call: ToolCall) -> str:

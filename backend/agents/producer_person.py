@@ -157,7 +157,8 @@ class RemakePerson(AdTool):
     confirmation: str | None = Field(
         default=None,
         description="The owner's full later confirmation message, exactly as written; "
-        "never an extracted yes.",
+        "never an extracted yes. With several ads or offers open, the owner's reply must say "
+        "which ad it agrees to.",
     )
 
     def run(self, call: ToolCall) -> str:

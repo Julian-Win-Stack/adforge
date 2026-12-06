@@ -323,7 +323,8 @@ class AddToLibrary(Tool):
 
 class CantUseOwnerFiles(Tool):
     """Tell the shop owner plainly why named photos or videos can't be used, and settle
-    those files. This runs while paused and leaves the turn open for other work."""
+    those files. A photo the owner sends with a scene note goes in that scene's picks, or
+    this tool says why not. This runs while paused and leaves the turn open for other work."""
 
     name = "cant_use_owner_files"
     runs_while_paused = True
@@ -388,7 +389,8 @@ class CorrectOwnerPart(AdTool):
     """Draw the picture of a part of the product a scene shows that no photo shows again,
     once the shop owner said what to change in it, or sent a photo of that part. The part
     is one thing for the whole ad: every scene showing it without a clip yet takes the
-    change. The new picture is shown as information and can be filmed immediately."""
+    change. The new picture is shown as information and can be filmed immediately. Wait until
+    the scene's clip finishes before correcting it."""
 
     name = "correct_owner_part"
 

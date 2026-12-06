@@ -29,7 +29,8 @@ The frame is 9:16,
 Apps cover the top {words_page.SAFE_TOP}, bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM},
 and right {assembly.SAFE_RIGHT} pixels. Use the shipped fonts ({", ".join(words_page.FONT_NAMES)}),
 library pictures by the exact names the ad as it stands lists under "may be shown", and the shop
-logo and CSS brand colours when listed. There is no
+logo and CSS brand colours when listed. Put words in CSS content
+only as plain strings or attr(), so the page check can read them. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page.
 Its times can be named end-card:start and end-card:end. For ads planned at {pace.SHORT_AD_SECONDS}

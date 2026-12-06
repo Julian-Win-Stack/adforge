@@ -26,7 +26,10 @@ class BreakDownReferenceAd(Tool):
 
     name = "break_down_reference_ad"
 
-    video: int = Field(description='The attached video number from the chat. "owner video 2" is 2.')
+    video: int = Field(
+        description='The attached video number from the chat. "owner video 2" is 2. The '
+        "reference video can be at most 180 seconds long."
+    )
 
     def run(self, call: ToolCall) -> str:
         job = _with_product_page(call, "the reference ad needs a product to plan for")
