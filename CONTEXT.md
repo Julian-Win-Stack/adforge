@@ -123,7 +123,7 @@ A file of advice for one kind of scene or one step in making the ad.
 The playbook advice the Producer receives once per chat with the answer for the step when it applies. It can ask to read a file again. The owner's words take precedence.
 
 **Gift season**:
-The days each year when people buy presents (Christmas: November 1 to December 24). In one, the Producer is told on every turn to put a gift-moment idea on its Ideas card and to make it its pick when the product is a common present (`backend/agents/gift_season.py`).
+The days each year when people buy presents (Christmas: November 1 to December 24). The Producer offers a gift idea as one of the three Ideas card options when people give this kind of product as a present. The giver wraps the gift, and the shop's own packaging is shown only from a photo of it (`backend/agents/gift_season.py`).
 
 **See**:
 The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, a scene card's numbered starting or end picture, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
