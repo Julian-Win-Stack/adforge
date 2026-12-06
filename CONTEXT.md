@@ -167,7 +167,7 @@ The light, place, colours and movement of the whole ad, chosen from its feeling 
 The people saved for one ad. Each has a name, a description of their looks, voice words if they speak, and one portrait when they appear.
 
 **Ideas card**:
-The session's card with three proposed ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. A **Plan card** is the earlier version still found in chat history.
+The session's card with three proposed ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. An idea that shows a gift box can ask for a photo of the shop's own box. Adding the photo is optional. A **Plan card** is the earlier version still found in chat history.
 _Avoid_: Brief, form, questionnaire
 
 **First reply**:

@@ -46,6 +46,9 @@
   --accent-tint-edge: rgba(255, 122, 69, 0.34);
   --accent-pill: rgba(255, 122, 69, 0.16);
   --accent-text: #ffa27a;
+  --accent-gift-box: rgba(255, 122, 69, 0.2);
+  --accent-gift-box-edge: rgba(255, 122, 69, 0.75);
+  --gift-box-icon-ink: #fff;
   --accent-picture-fill: linear-gradient(
     180deg,
     rgba(255, 154, 92, 0.5),
@@ -1508,13 +1511,115 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
-button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
+button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
+.plan-card-row[role="button"]:not([data-picked="true"]):not([aria-disabled="true"]):hover {
   background: var(--surface-2);
 }
 
 .plan-card-row[data-picked="true"] {
   background: var(--accent-tint);
   border-color: var(--accent-tint-edge);
+}
+
+.plan-card-row[role="button"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+.plan-card-gift-box {
+  grid-column: 2 / -1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--accent-gift-box-edge);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-12);
+  background: var(--accent-gift-box);
+  cursor: default;
+}
+
+.plan-card-gift-box-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-8);
+  background: var(--accent-ground);
+  color: var(--gift-box-icon-ink);
+}
+
+.plan-card-gift-box-thumb {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-6);
+  object-fit: cover;
+}
+
+.plan-card-gift-box-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+}
+
+.plan-card-gift-box-words strong {
+  color: var(--accent-text);
+  font-size: var(--font-size-15);
+  font-weight: 700;
+}
+
+.plan-card-gift-box-problem {
+  color: var(--danger);
+  font-size: var(--font-size-13);
+}
+
+.plan-card-gift-box-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plan-card-gift-box-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--box-ground);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.plan-card-gift-box-link {
+  padding: 4px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  text-decoration: underline;
+}
+
+.plan-card-gift-box-button:disabled,
+.plan-card-gift-box-link:disabled {
+  opacity: 0.7;
+}
+
+@media (max-width: 640px) {
+  .plan-card-gift-box {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .plan-card-gift-box-actions {
+    grid-column: 2;
+  }
 }
 
 .plan-card-tick {

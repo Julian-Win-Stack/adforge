@@ -2,6 +2,8 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
+import { PlanCardView } from "./PlanCard";
+import { ApiError } from "./api";
 import type { CardPlan, Message, PlanCard } from "./api";
 
 const NOW = "2026-11-27T10:00:00Z";
@@ -727,3 +729,145 @@ test("each idea shows the whole ad, its feeling and numbered shots; an older ide
   expect(older.queryByText("Feeling:")).toBeNull();
   expect(older.queryByRole("list")).toBeNull();
 });
+
+function giftIdeas(url?: string): PlanCard {
+  return {
+    ...IDEAS,
+    gift_box: url ? { url } : null,
+    questions: [
+      {
+        key: "plan",
+        asks: "Which idea?",
+        pick: 0,
+        choices: [
+          idea("Everyday coffee", "Product demo", 15),
+          {
+            ...idea("A gift for Dad", "Gift", 19),
+            shots: [{ shows: "Dad opens the parcel and takes out the mug." }],
+            gift_box_ask: true,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+test("adds, changes and removes a gift-box photo without changing the selected idea", async () => {
+  const user = userEvent.setup();
+  const first = new File(["photo"], "box.png", { type: "image/png" });
+  const second = new File(["new photo"], "new-box.jpg", { type: "image/jpeg" });
+  const onGiftBox = vi
+    .fn<(photo: File | null) => Promise<PlanCard>>()
+    .mockResolvedValueOnce(giftIdeas("/box.png"))
+    .mockResolvedValueOnce(giftIdeas("/new-box.jpg"))
+    .mockResolvedValueOnce(giftIdeas());
+  const onAnswer = vi.fn(async () => {});
+  render(
+    <PlanCardView
+      card={giftIdeas()}
+      state="open"
+      answer={null}
+      onAnswer={onAnswer}
+      onGiftBox={onGiftBox}
+    />,
+  );
+
+  const row = screen.getByRole("button", { name: "A gift for Dad" });
+  const ask = within(row);
+  expect(ask.getByText("This idea shows a gift box")).toBeTruthy();
+  expect(
+    ask.getByText(
+      "Do you send it in your own box? Add a photo and the ad will show it. Without one, I’ll show a plain wrapped gift.",
+    ),
+  ).toBeTruthy();
+  expect(
+    within(screen.getByRole("button", { name: "Everyday coffee" })).queryByText(
+      "This idea shows a gift box",
+    ),
+  ).toBeNull();
+
+  await user.click(row);
+  expect(row.getAttribute("aria-pressed")).toBe("true");
+  row.focus();
+  await user.keyboard("{Enter}");
+  expect(row.getAttribute("aria-pressed")).toBe("false");
+  await user.keyboard(" ");
+  expect(row.getAttribute("aria-pressed")).toBe("true");
+
+  const input = row.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!input) throw new Error("missing gift photo input");
+  const add = ask.getByRole("button", { name: "Add a photo" });
+  add.focus();
+  const picker = vi.spyOn(input, "click");
+  await user.keyboard("{Enter}");
+  expect(picker).toHaveBeenCalled();
+  await user.upload(input, first);
+  expect(onGiftBox).toHaveBeenNthCalledWith(1, first);
+  expect((await ask.findByRole("img", { name: "Your gift box" })).getAttribute("src")).toBe(
+    "/box.png",
+  );
+  expect(ask.getByText("Your gift box is added")).toBeTruthy();
+  expect(ask.getByText("This idea will show your box.")).toBeTruthy();
+  expect(row.getAttribute("aria-pressed")).toBe("true");
+
+  const change = ask.getByRole("button", { name: "Change" });
+  change.focus();
+  await user.keyboard(" ");
+  expect(picker).toHaveBeenCalledTimes(2);
+  await user.upload(input, second);
+  expect(onGiftBox).toHaveBeenNthCalledWith(2, second);
+  await waitFor(() =>
+    expect(ask.getByRole("img", { name: "Your gift box" }).getAttribute("src")).toBe(
+      "/new-box.jpg",
+    ),
+  );
+  await user.click(ask.getByRole("button", { name: "Remove" }));
+  expect(onGiftBox).toHaveBeenNthCalledWith(3, null);
+  expect(await ask.findByRole("button", { name: "Add a photo" })).toBeTruthy();
+  expect(row.getAttribute("aria-pressed")).toBe("true");
+  expect(onAnswer).not.toHaveBeenCalled();
+});
+
+test("a gift upload refusal appears in its row and approval stays available", async () => {
+  const user = userEvent.setup();
+  const onGiftBox = vi.fn(async () => {
+    throw new ApiError("This photo is too large.");
+  });
+  render(
+    <PlanCardView
+      card={giftIdeas()}
+      state="open"
+      answer={null}
+      onAnswer={async () => {}}
+      onGiftBox={onGiftBox}
+    />,
+  );
+  const row = screen.getByRole("button", { name: "A gift for Dad" });
+  const input = row.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!input) throw new Error("missing gift photo input");
+  await user.upload(input, new File(["box"], "box.png", { type: "image/png" }));
+  expect((await within(row).findByRole("alert")).textContent).toBe("This photo is too large.");
+  expect(within(row).getByRole("button", { name: "Add a photo" })).toBeTruthy();
+});
+
+test.each([true, false])(
+  "an answered Ideas card shows the gift photo only if saved (%s)",
+  async (hasPhoto) => {
+    const user = userEvent.setup();
+    const answer = { plan: 1 };
+    render(
+      <PlanCardView
+        card={giftIdeas(hasPhoto ? "/box.png" : undefined)}
+        state="answered"
+        answer={answer}
+        onAnswer={async () => {}}
+        onGiftBox={vi.fn()}
+      />,
+    );
+    const summary = screen.getByRole("button", { expanded: false });
+    await user.click(summary);
+    expect(screen.queryByRole("button", { name: /add a photo|change|remove/i })).toBeNull();
+    expect(screen.queryByText("This idea shows a gift box")).toBeNull();
+    expect(Boolean(screen.queryByRole("img", { name: "Your gift box" }))).toBe(hasPhoto);
+  },
+);

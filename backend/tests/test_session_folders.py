@@ -160,6 +160,8 @@ def test_deleting_a_session_hides_its_chat_and_ad_until_restored(api: APIClient)
         ("POST", "scenes/1/check/"),
         ("GET", "warnings/"),
         ("POST", "plan-cards/1/answer/"),
+        ("POST", "plan-cards/1/gift-box/"),
+        ("DELETE", "plan-cards/1/gift-box/"),
     ]:
         assert api.generic(method, f"{url}{tail}").status_code == 404, (method, tail)
     assert api.get(f"/api/jobs/{job.pk}/").status_code == 404
