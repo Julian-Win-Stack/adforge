@@ -826,7 +826,6 @@ def test_typed_go_on_a_later_open_card_creates_another_ad(
     producer.told(
         words,
         ("take_owners_idea", {**choice, "ad": 1}),
-        ("take_owners_idea", choice),
         "I have the idea.",
     )
 
@@ -842,11 +841,11 @@ def test_typed_go_on_a_later_open_card_creates_another_ad(
         assert second.chosen_plan["owner_idea"] == words
     [receipt] = [m for m in _messages(api, session_id) if m["answers_plan_card"] == card_id]
     assert receipt["plan_card_answer"]["ads"] == [2]
-    occupied = Session.objects.get(pk=session_id).tool_calls.get(
-        tool="take_owners_idea", arguments__ad=1
+    accepted = second.tool_calls.get(tool="take_owners_idea", arguments__ad=1)
+    assert accepted.answer == "made"
+    assert accepted.result.startswith(
+        "Code changed: Ad 1 already has work, so the card starts a fresh ad: ad 2."
     )
-    assert occupied.answer == "cant"
-    assert second.tool_calls.get(tool="take_owners_idea").answer == "made"
 
 
 @pytest.mark.parametrize(
