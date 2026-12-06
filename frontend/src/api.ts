@@ -211,6 +211,7 @@ export type CardPlan = (
   feeling?: string;
   /** Each shot's line in playing order, without its timing. */
   shots?: { shows: string }[];
+  gift_box_ask?: boolean;
 };
 
 /** A card question and its recommended choice, indexed from 0. */
@@ -240,6 +241,7 @@ export type PlanCard = {
   questions: CardQuestion[];
   buy?: string;
   pick_why?: string;
+  gift_box?: { url: string } | null;
   longer?: string;
   state: "open" | "answered" | "replaced";
   /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea". */
@@ -708,6 +710,21 @@ export async function answerPlanCard(
       jsonRequest("POST", answer),
     ),
   );
+}
+
+/** Add the owner's gift-box photo to an Ideas card, or clear the card's photo. */
+export async function setCardGiftBox(
+  sessionId: string,
+  cardId: number,
+  photo: File | null,
+): Promise<PlanCard> {
+  const url = `/api/sessions/${sessionId}/plan-cards/${cardId}/gift-box/`;
+  if (!photo) {
+    return (await readJson<{ card: PlanCard }>(await apiFetch(url, { method: "DELETE" }))).card;
+  }
+  const body = new FormData();
+  body.append("photo", photo);
+  return (await readJson<{ card: PlanCard }>(await apiFetch(url, { method: "POST", body }))).card;
 }
 
 /** One clip of a scene as its card shows it (backend jobs/card_versions.py): every clip the
