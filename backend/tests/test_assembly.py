@@ -349,7 +349,12 @@ def test_music_fades_over_the_end_card_or_its_own_ending(
     song: float, card: float, start: float, duration: float
 ) -> None:
     filters = assembly.music_filters(song, 12.5, [], card_start=card)
-    assert f"afade=t=out:st={start}:d={duration}" in filters
+    fade = next(part for part in filters.split(",") if part.startswith("afade=t=out:"))
+    _, fade_start, fade_duration = fade.split(":")
+    assert (float(fade_start.removeprefix("st=")), float(fade_duration.removeprefix("d="))) == (
+        start,
+        duration,
+    )
 
 
 def test_a_quiet_musical_intro_is_kept_ahead_of_the_louder_music(tmp_path: Path) -> None:
