@@ -3,6 +3,7 @@ import io
 import json
 import logging
 from collections.abc import Callable, Iterator, Sequence
+from functools import partial
 from typing import Any, cast
 
 import openai
@@ -191,38 +192,32 @@ class OpenAIProvider:
         )
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
-        create = self._text_client(on_openai, request.model).responses.with_raw_response.create
         items = _conversation(request)
         options = _reasoning()
         if request.purpose == "produce":
             options.update(store=False, include=["reasoning.encrypted_content"])
+        create = partial(
+            self._text_client(on_openai, request.model).responses.with_raw_response.create,
+            model=request.model,
+            instructions=request.instructions,
+            tools=[_tool(spec) for spec in request.tools],
+            **options,
+        )
         dropped = ""
         try:
             try:
-                raw = create(
-                    model=request.model,
-                    instructions=request.instructions,
-                    input=items,
-                    tools=[_tool(spec) for spec in request.tools],
-                    **options,
-                )
+                raw = create(input=items)
             except openai.BadRequestError as error:
-                saved = [item for item in items if item.get("type") == "reasoning"]
+                saved = [each for each in items if each.get("type") == "reasoning"]
                 if not saved or error.code != "invalid_encrypted_content":
                     raise
                 detail = error.message
-                for item in saved:
-                    if isinstance(secret := item.get("encrypted_content"), str) and secret:
+                for each in saved:
+                    if isinstance(secret := each.get("encrypted_content"), str) and secret:
                         detail = detail.replace(secret, "[encrypted reasoning]")
                 dropped = f"REASONING_DROPPED for {request.purpose} on {request.model}: {detail}"
-                logger.warning(dropped)
-                raw = create(
-                    model=request.model,
-                    instructions=request.instructions,
-                    input=[item for item in items if item.get("type") != "reasoning"],
-                    tools=[_tool(spec) for spec in request.tools],
-                    **options,
-                )
+                logger.warning("%s", dropped)
+                raw = create(input=[each for each in items if each.get("type") != "reasoning"])
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
         except openai.BadRequestError as error:
@@ -263,8 +258,11 @@ class OpenAIProvider:
                     says.append(part.text)
             elif item.type == "function_call":
                 if path := settings.ADFORGE_RAW_ARGUMENTS_LOG:
-                    with open(path, "a", encoding="utf-8") as log:
-                        log.write(json.dumps({"tool": item.name, "raw": item.arguments}) + "\n")
+                    try:
+                        with open(path, "a", encoding="utf-8") as log:
+                            log.write(json.dumps({"tool": item.name, "raw": item.arguments}) + "\n")
+                    except OSError as error:
+                        logger.warning("Could not append raw tool arguments: %s", error)
                 try:
                     arguments = json.loads(item.arguments)
                 except ValueError as error:
