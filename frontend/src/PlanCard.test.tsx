@@ -365,7 +365,7 @@ test("private idea details leave the card's visible text unchanged", async () =>
 
   const privateDetails = {
     who_is_on_screen: "Two friends pass a gift quietly.",
-    feeling: "It feels good to be remembered.",
+    spoken_lines: 0,
   };
   const planCard: PlanCard = {
     ...IDEAS,
@@ -683,4 +683,47 @@ test("a tapped 15 seconds shows as the idea's own length when the idea needs 15"
 
   await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
   await waitFor(() => expect(posted[0]?.body).toEqual({ choices: { length: 1 }, ideas: [2] }));
+});
+
+test("each idea shows the whole ad, its feeling and numbered shots; an older idea shows neither", async () => {
+  const scarf: CardPlan = {
+    ...idea("A scarf from Dad", "Gift moment", 15),
+    opens: "A father wraps the scarf around his daughter, and she pulls it close on the train.",
+    feeling: "Someone is looking out for me.",
+    shots: [
+      { shows: "Dad lifts the scarf out of a gift box on the bench." },
+      { shows: "He wraps it around his daughter's neck and tucks the end in." },
+    ],
+  };
+  await session([
+    LINK,
+    said("agent", "", {
+      plan_card: {
+        ...IDEAS,
+        questions: [
+          {
+            key: "plan",
+            asks: "Which idea?",
+            choices: [scarf, idea("First frost", "Daily routine", 20), scarf],
+            pick: 0,
+          },
+        ],
+      },
+    }),
+  ]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  const row = within(card.getAllByRole("button", { name: "A scarf from Dad" })[0]);
+  expect(row.getByText(scarf.opens)).toBeTruthy();
+  expect(row.getByText("Feeling:")).toBeTruthy();
+  expect(row.getByText("Someone is looking out for me.")).toBeTruthy();
+  const shots = within(row.getByRole("list", { name: "Shots" }));
+  expect(shots.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "1.Dad lifts the scarf out of a gift box on the bench.",
+    "2.He wraps it around his daughter's neck and tucks the end in.",
+  ]);
+
+  const older = within(card.getByRole("button", { name: "First frost" }));
+  expect(older.getByText("Opens on First frost.")).toBeTruthy();
+  expect(older.queryByText("Feeling:")).toBeNull();
+  expect(older.queryByRole("list")).toBeNull();
 });

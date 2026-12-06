@@ -89,7 +89,9 @@ def test_a_reply_that_is_only_a_go_ask_posts_nothing(
     )
 
     # Only the card's own acknowledgement is left.
-    assert _agent_texts(producer.session_id) == ["I'll make “Hot all morning”, about 15 seconds."]
+    assert _agent_texts(producer.session_id) == [
+        "I'll make “Hot all morning”, about 15 seconds.\nOpens on Hot all morning."
+    ]
     assert len(recorded(api, producer.session_id, kind="second_go_removed")) == 1
 
 
