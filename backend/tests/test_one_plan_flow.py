@@ -163,7 +163,8 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
             if isinstance(part, Said) and "The shop owner gave their go for" in part.text
         ]
         assert approved["title"] in go
-        opening = go.split(" Opens: ", 1)[1].split(" Why it fits: ", 1)[0]
+        opening = approved["opens"]
+        assert opening in go
         arguments = free_plan_from(plan(scenes=[{**scenes[0], "shows": opening}, *scenes[1:]]))
         return turn(calls=[("write_plan", arguments | {"idea": approved["title"]})])
 

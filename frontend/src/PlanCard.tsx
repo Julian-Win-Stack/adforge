@@ -272,7 +272,11 @@ export function PlanCardView({
                   choice={choice}
                   showLength={!length}
                   why={
-                    index === plans.pick ? card.pick_why || ("why" in choice ? choice.why : "") : ""
+                    index === plans.pick
+                      ? ((choice.shots
+                          ? card.pick_why
+                          : card.pick_why || ("why" in choice ? choice.why : "")) ?? "")
+                      : ""
                   }
                   several={modern}
                   picked={(answered ? savedIdeas : selectedIdeas).includes(index)}
@@ -380,22 +384,45 @@ function IdeaRow({
         {recommended && <span className="plan-card-pick">Agent's pick</span>}
       </span>
       <span className="plan-card-kind">
-        {"kind" in choice ? (
-          <span data-passage-text={choice.kind} data-passage-place={`${place}:kind`}>
-            <PickedWords text={choice.kind} place={`${place}:kind`} inButton={!readOnly} />
-          </span>
-        ) : (
-          choice.style
+        {"kind" in choice
+          ? choice.kind.trim() && (
+              <span data-passage-text={choice.kind} data-passage-place={`${place}:kind`}>
+                <PickedWords text={choice.kind} place={`${place}:kind`} inButton={!readOnly} />
+              </span>
+            )
+          : choice.style}
+        {showLength && (
+          <>
+            {("kind" in choice ? choice.kind.trim() : choice.style) && " · "}
+            {choice.seconds} s
+          </>
         )}
-        {showLength && <> · {choice.seconds} s</>}
       </span>
-      <span
-        className="plan-card-opens"
-        data-passage-text={choice.opens}
-        data-passage-place={`${place}:opens`}
-      >
-        <PickedWords text={choice.opens} place={`${place}:opens`} inButton={!readOnly} />
-      </span>
+      {choice.opens.trim() && (
+        <span
+          className="plan-card-opens"
+          data-passage-text={choice.opens}
+          data-passage-place={`${place}:opens`}
+        >
+          <PickedWords text={choice.opens} place={`${place}:opens`} inButton={!readOnly} />
+        </span>
+      )}
+      {choice.feeling?.trim() && (
+        <span className="plan-card-feeling">
+          <span className="plan-card-feeling-label">Feeling:</span> {choice.feeling}
+        </span>
+      )}
+      {choice.shots && choice.shots.length > 0 && (
+        // Spans, not a list element: the row can be a button, which holds only inline content.
+        <span className="plan-card-shots" role="list" aria-label="Shots">
+          {choice.shots.map((shot, index) => (
+            <span key={index} className="plan-card-shot" role="listitem">
+              <span className="plan-card-shot-number">{index + 1}.</span>
+              <span>{shot.shows}</span>
+            </span>
+          ))}
+        </span>
+      )}
       {why && (
         <span className="plan-card-why" data-passage-text={why} data-passage-place={`${place}:why`}>
           <PickedWords text={why} place={`${place}:why`} inButton={!readOnly} />
