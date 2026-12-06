@@ -6,9 +6,8 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictFloat
 
 
 def _music_level(value: float) -> float:
-    if not 0 <= value <= 1:
-        raise ValueError("choose a music level from 0 to 1")
-    return value
+    """A level outside 0 to 1 is clamped to it."""
+    return min(1.0, max(0.0, value))
 
 
 type MusicLevel = Annotated[StrictFloat, AfterValidator(_music_level)]
@@ -41,16 +40,19 @@ class MusicMix(BaseModel):
     def record(self) -> dict[str, Any] | None:
         return self.model_dump(mode="json") if self != DEFAULT_MUSIC_MIX else None
 
-    def timing_problem(self, seconds: float) -> str | None:
+    def fitted(self, seconds: float) -> tuple[MusicMix, list[str]]:
+        """The mix with each moment put in order and clamped into the ad, and a line for each
+        moment code changed."""
+        moments, notes = [], []
         for number, moment in enumerate(self.moments, 1):
-            if not (0 <= moment.start <= seconds and 0 <= moment.end <= seconds):
-                return (
-                    f"music moment {number} is outside the ad. Choose a start and end between "
-                    f"0 and {seconds:g} seconds."
+            start, end = sorted(min(seconds, max(0.0, edge)) for edge in (moment.start, moment.end))
+            if (start, end) != (moment.start, moment.end):
+                notes.append(
+                    f"Music moment {number} plays from second {start:g} to {end:g}, fitted by "
+                    f"code into the {seconds:g}-second ad."
                 )
-            if moment.end < moment.start:
-                return f"music moment {number} ends before it starts. Put the earlier second first."
-        return None
+            moments.append(moment.model_copy(update={"start": start, "end": end}))
+        return self.model_copy(update={"moments": tuple(moments)}), notes
 
     def through(self, seconds: float) -> MusicMix:
         """A later cut can be shorter. Keep the saved times for the next edit, but report and
