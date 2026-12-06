@@ -60,7 +60,9 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     )
 
     def field(tool: str, name: str) -> str:
-        return schemas[tool]["properties"][name]["description"]
+        description = schemas[tool]["properties"][name]["description"]
+        assert isinstance(description, str)
+        return description
 
     assert (
         request.instructions.count("Every product fact comes from the page or the shop owner.") == 1
@@ -132,7 +134,7 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
         "opening shot. Reuse saved pictures or scenes when they serve the idea."
     ) in plan
     scenes = schemas["write_plan"]["$defs"]["OneAgentReplannedScene"]["properties"]
-    assert "The spoken words" in scenes["line"]["description"]
+    assert "The words to say, or null for no speech." in scenes["line"]["description"]
     assert "leave the scene's other boxes empty" in scenes["same_as"]["description"]
 
     assert "When the owner names a clip to keep" not in guidance["keep_try"]
@@ -185,6 +187,7 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     ):
         assert prompt.count(retained) == 1, retained
 
+    lower_prompt = prompt.casefold()
     for duplicate in (
         "give the ad number in every call about an ad",
         "give the ad and scene numbers in every call about a scene",
@@ -203,7 +206,7 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
         "Draw or film for the filed change only if",
         "Use this when the owner asks to stop, cancel, ignore, skip",
     ):
-        assert duplicate not in prompt, duplicate
+        assert duplicate.casefold() not in lower_prompt, duplicate
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
