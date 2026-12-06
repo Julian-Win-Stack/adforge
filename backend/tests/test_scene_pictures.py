@@ -352,7 +352,7 @@ def test_seventeen_picks_are_refused_before_any_picture_is_paid_for(
 @pytest.mark.parametrize(
     ("item", "take", "excluded", "reason"),
     [
-        (99, "Use its handle.", [], "Library photos 99 are unavailable"),
+        (99, "Use its handle.", [], "no picture 99"),
         (1, "  ", [], "Say what to take from each reference photo"),
         (1, "Use its handle.", [1], "The owner excluded a picked photo"),
     ],
