@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from django.db import transaction
-from pydantic import Field, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from jobs import cast as ad_cast
 from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
@@ -33,7 +33,7 @@ from jobs.plan_form import (
 
 from . import page_video_watch
 from .loop import Refused
-from .models import REPLAN_GO, ToolCall
+from .models import PLAN_DETAIL, REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
 from .producer_common import AdTool, _with_its_page, whole_ad_reminder
 from .replan_go import owner_wrote_since_first_plan
@@ -64,6 +64,25 @@ class OneAgentReplannedScene(FreeScenePlan):
         default=None,
         description=f"The planned cut in seconds before the edit. {FILMED_CUT_LIMIT} "
         f"{AD_TARGET_LIMIT} Null on a kept scene keeps its length.",
+    )
+    hands: str = Field(
+        default="",
+        description="What each person's hands do in this scene, whose hand is which, or "
+        '"no people". Blank on a kept scene keeps what it said.',
+    )
+    words_on_screen: str = Field(
+        default="",
+        description='The words shown on screen during this scene, or "none". The words page '
+        "shows them over this scene. Words say what the picture cannot, such as who it is "
+        "for or what it means; when the action explains itself, it needs none. Blank on a "
+        "kept scene keeps what it said.",
+    )
+    carries: str = Field(
+        default="",
+        description="What does the viewer see or read in this shot that tells them its part "
+        "of the message? Name the thing in the frame, or the words on screen, concretely "
+        'enough that it goes into the picture request; or "nothing". Blank on a kept '
+        "scene keeps what it said.",
     )
 
     @model_validator(mode="after")
@@ -148,12 +167,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
         cast: list[CastMember],
         key_moment: int | None,
         key_moment_face: str | None,
+        needs_watch: bool,
     ) -> str:
-        needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
-            job, call.created_at
-        )
         with transaction.atomic():
-            job = Job.with_dropped.select_for_update().get(pk=job.pk)
             old = {scene.number: scene for scene in job.scenes.all()}
             running = (
                 SceneStep.objects.filter(scene__in=old.values(), status=SceneStep.Status.RUNNING)
@@ -586,7 +602,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
         if key_scene is not None:
             assert key_moment is not None
-            result += advice(checked.warnings) + PLAN_QUESTIONS
+            result += advice(checked.warnings)
             purpose = " ".join(key_scene.purpose.split())
             result += (
                 f"\nKey moment: scene {key_moment} ({purpose}). "
@@ -613,24 +629,49 @@ class _SavedPlan(_PlanTarget, PlanForm):
         return result
 
 
-PLAN_QUESTIONS = (
-    "\n\nDoes the first second stop the scroll?\n"
-    "Can you say the idea in one sentence?\n"
-    "Does the product cause the ending?\n"
-    "Would the buyer see themselves in it?"
-)
+PER_SHOT_PLACE = "per shot:"
+_PLAN_DETAIL_BOXES = ("message", "place", "riskiest_shot", "added", "cut")
+_SCENE_DETAIL_BOXES = ("hands", "words_on_screen", "carries")
 
 
-class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
-    """Save a new plan or replan the ad. Give the ad's idea and each new scene's purpose.
-    Saving a plan does not make anything. A replan waits until no scene is being made."""
+class _PlanMessage(BaseModel):
+    # The model's strict schema requires these boxes. Archived plans can omit them.
+    message: str = Field(
+        default="",
+        description="Write this first. The one sentence a stranger should understand and feel "
+        "after watching this ad with the sound off. Build it on what is special about this "
+        "item, and say what the viewer takes away rather than repeating the card's words.",
+    )
+    place: str = Field(
+        default="",
+        description="The one place and light the whole ad happens in, in a few words (a room, "
+        "a time of day). The app adds it to every drawn picture request with the look, so the "
+        "shots match. Name more than one place only when the idea moves on purpose. A story "
+        "keeps one place so it reads as continuous. An ad with no story to keep continuous, "
+        f"such as product shots only, may write '{PER_SHOT_PLACE}' followed by the colours and "
+        "warmth of light every shot keeps; then each scene's product_setting names its own "
+        "setting, and the app adds no one place to the picture requests.",
+    )
+    riskiest_shot: str = Field(
+        default="",
+        description="The scene the picture or video model is most likely to get wrong, why, "
+        'and what is filmed instead if it fails twice. "none" when no shot is risky.',
+    )
+
+
+class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
+    """Save a new plan or replan the ad. Give the ad's message first, then its idea and each
+    scene. After the scenes, check the plan once against the message: add what a part of the
+    message was missing, cut a scene that carries nothing, and say what you did in `added` and
+    `cut`. Saving a plan does not make anything. A replan waits until no scene is being made."""
 
     name = "write_plan"
     look: AdLook | None = Field(
         default=None,
         description="In one or two sentences, describe the light, place, colours and movement "
         "that fit the ad's feeling and product. The app adds the look to every drawn picture "
-        "request and shows it with the words page. The video model never receives it.",
+        "request and shows it with the words page. The video model never receives it. When "
+        f"the place box says '{PER_SHOT_PLACE}', leave the place out of the look.",
     )
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(
@@ -653,6 +694,15 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
     )
     scenes: list[OneAgentReplannedScene] = Field(
         description="At least one scene, in the order they play."
+    )
+    added: str = Field(
+        default="",
+        description="The check, once: read the message against the scenes. What you added "
+        'because a part of the message had no action or words, or "nothing".',
+    )
+    cut: str = Field(
+        default="",
+        description='What you cut because a scene carried nothing of the message, or "nothing".',
     )
     cast: list[PlannedCastMember] = Field(
         default_factory=list,
@@ -692,6 +742,46 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
 
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
+        needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
+            job, call.created_at
+        )
+        # Keep the detail, look and completed checkpoint together, including when a worker stops.
+        with transaction.atomic():
+            job = Job.with_dropped.select_for_update().get(pk=job.pk)
+            detail = None if restoring_archived_plan() else self._plan_detail(job)
+            look = self.look if detail is None else _look_with_place(self.look or "", self.place)
+            answer = self._save_plan(call, job, needs_watch=needs_watch, look=look)
+            if detail is not None and call.answer == "made":
+                job.refresh_from_db(fields=["chosen_plan"])
+                job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
+                job.save(update_fields=["chosen_plan"])
+            return answer
+
+    def _plan_detail(self, job: Job) -> dict[str, Any]:
+        detail = {box: getattr(self, box).strip() for box in _PLAN_DETAIL_BOXES}
+        for box, words in detail.items():
+            if not words:
+                raise Refused(f"the {box} box is blank.")
+        previous = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
+        earlier = previous.get("scenes") or []
+        scenes = []
+        for number, scene in enumerate(self.scenes, 1):
+            before = (
+                earlier[scene.same_as - 1]
+                if scene.same_as is not None and 0 < scene.same_as <= len(earlier)
+                else {}
+            )
+            boxes = {
+                box: getattr(scene, box).strip() or (before.get(box) or "").strip()
+                for box in _SCENE_DETAIL_BOXES
+            }
+            for box, words in boxes.items():
+                if not words:
+                    raise Refused(f"Scene {number}: the {box} box is blank.")
+            scenes.append(boxes)
+        return {**detail, "scenes": scenes}
+
+    def _save_plan(self, call: ToolCall, job: Job, *, needs_watch: bool, look: str | None) -> str:
         changed: list[str] = []
         earlier = _earlier_choices(job)
         scenes: list[_StoredReplannedScene] = []
@@ -708,8 +798,17 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
                 )
             scenes.append(scene.for_replan())
         normalized = _SavedPlan.model_validate(
-            self.model_dump(exclude={"idea", "scenes", "cast", "key_moment", "key_moment_face"})
-            | {"scenes": scenes}
+            self.model_dump(
+                exclude={
+                    "idea",
+                    "scenes",
+                    "cast",
+                    "key_moment",
+                    "key_moment_face",
+                    *_PLAN_DETAIL_BOXES,
+                }
+            )
+            | {"scenes": scenes, "look": look}
         )
         normalized._changed = changed
         return normalized.save_plan(
@@ -719,7 +818,19 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
             cast=_tidied_cast(self.cast, changed),
             key_moment=self.key_moment,
             key_moment_face=self.key_moment_face,
+            needs_watch=needs_watch,
         )
+
+
+def _look_with_place(look: str, place: str) -> str:
+    place = place.strip().rstrip(".").rstrip()
+    label = "Place"
+    if place.casefold().startswith(PER_SHOT_PLACE):
+        place = place[len(PER_SHOT_PLACE) :].strip()
+        label = "Every shot keeps"
+    if not place or place.casefold() in look.casefold():
+        return look
+    return f"{look} {label}: {place}.".strip()
 
 
 def _chosen_idea_words(chosen: dict[str, Any]) -> str:

@@ -37,6 +37,7 @@ from .test_write_plan import (
     free_plan_from,
     free_scene_from,
     plan,
+    with_plan_detail,
     write_through_chat,
 )
 
@@ -443,11 +444,13 @@ def test_a_replan_keeps_the_original_talking_clip_when_earlier_choices_match(
         "Could we keep the old close-up too?",
         (
             "write_plan",
-            proposed
-            | {
-                "scenes": [free_scene_from(kept), free_scene_from(uncertain) | PRODUCT_SHOT],
-                "target_seconds": 18,
-            },
+            with_plan_detail(
+                proposed
+                | {
+                    "scenes": [free_scene_from(kept), free_scene_from(uncertain) | PRODUCT_SHOT],
+                    "target_seconds": 18,
+                }
+            ),
         ),
         "The old plan does not say enough about that close-up.",
     )
@@ -610,6 +613,8 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
     job = Job.objects.get()
+    assert job.chosen_plan is not None
+    detail_before = job.chosen_plan["plan_detail"]["scenes"]
     filmed = _film_every_scene(job)
     before = {scene.number: scene for scene in job.scenes.all()}
     job.scenes.filter(number=3).update(
@@ -618,7 +623,14 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
         owner_shot_permissions=int(ShotPermission.STILL_MOTION),
     )
 
-    answer = _replan(producer, [_kept(1, seconds=seconds), NEW_MIDDLE, _kept(3)])
+    answer = _replan(
+        producer,
+        [
+            _kept(1, seconds=seconds, hands="", words_on_screen=" ", carries=""),
+            NEW_MIDDLE,
+            _kept(3, carries="A different description for the same shot."),
+        ],
+    )
 
     assert answer.startswith("Saved 3 scenes"), answer
     assert "Scene 1 kept earlier scene 1 and its versions." in answer
@@ -637,6 +649,33 @@ def test_a_scene_kept_with_only_same_as_keeps_its_row_clip_and_choices(
     assert current[3].purpose == before[3].shows
     assert current[3].owner_shot_quote == "Keep the mug still in scene 3."
     assert current[3].owner_shot_permissions == int(ShotPermission.STILL_MOTION)
+    job.refresh_from_db()
+    assert job.chosen_plan is not None
+    detail_after = job.chosen_plan["plan_detail"]["scenes"]
+    assert detail_after[0] == detail_before[0]
+    assert detail_after[2] == detail_before[2] | {
+        "carries": "A different description for the same shot."
+    }
+
+
+@pytest.mark.parametrize("same_as", [1, 99])
+def test_a_kept_scene_with_no_earlier_detail_refuses_the_blank_box(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, same_as: int
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    job = Job.objects.get()
+    before = list(job.scenes.values_list("pk", flat=True))
+    if same_as == 1:
+        job.chosen_plan = None
+        job.save(update_fields=["chosen_plan"])
+    chosen = job.chosen_plan
+
+    answer = _replan(producer, [_kept(same_as, hands=" "), NEW_MIDDLE, _kept(3)])
+
+    assert answer.startswith("Refused:") and "Scene 1: the hands box is blank." in answer
+    job.refresh_from_db()
+    assert job.chosen_plan == chosen
+    assert list(job.scenes.values_list("pk", flat=True)) == before
 
 
 def test_a_filled_box_that_differs_still_makes_the_kept_scene_new(

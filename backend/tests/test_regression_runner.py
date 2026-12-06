@@ -38,6 +38,7 @@ from jobs.pace import h3_clip_seconds
 from jobs.work import why_the_checks_havent_passed
 
 from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, shampoo_picked, shots_for
+from .test_write_plan import with_plan_detail
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -122,7 +123,7 @@ def saved_scenario(
 
 
 def eval_plan() -> dict[str, Any]:
-    return {
+    arguments = {
         "idea": "One mug fits a full morning tea routine.",
         "key_moment": 1,
         "key_moment_face": "Presenter",
@@ -168,6 +169,7 @@ def eval_plan() -> dict[str, Any]:
             )
         ],
     }
+    return with_plan_detail(arguments)
 
 
 def read_and_offer_ideas(scenario: Scenario) -> list[Turn]:

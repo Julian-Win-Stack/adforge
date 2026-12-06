@@ -56,7 +56,7 @@ from jobs.work import (
 from . import one_agent_scenes
 from .ad_approvals import VERSION_RESTORED
 from .loop import Failed, Refused
-from .models import ToolCall
+from .models import PLAN_DETAIL, ToolCall
 from .one_agent_filming import KEPT_PREVIOUS_CLIP
 from .producer_common import AdTool, _a_planned_scene, _listed, _photos_in_use, _scenes, _the_ad
 
@@ -300,12 +300,14 @@ def _music_levels(ad: ProducedItem) -> str:
 
 def _first_review(job: Job) -> str:
     """Give the Producer the checks and the scene runs it can still use on its first look."""
+    message_check = _message_check(job)
+    look = "Then look" if message_check else "Look"
     review = [
         "Use see with what finished_ad and the ad number to look at the first join once.",
         f"Ad idea: {job.idea}" if job.idea else "",
-        "Look for words over a face or the product, cut off, outside the safe area, or blinking "
-        "off for a frame or two. Look for a product's printed design or lettering cut off by a "
-        "photo crop on the words page. Check for black or frozen frames and a length more than "
+        *message_check,
+        f"{look} for words over a face or the product, cut off, outside the safe area, or "
+        "blinking off for a frame or two. Check for black or frozen frames and a length more than "
         "half a second off the target.",
         "You can fix the words page or the cuts, or re-make a scene with tries left in its run. "
         "Keep the chosen footage and join again if you changed the ad.",
@@ -325,6 +327,23 @@ def _first_review(job: Job) -> str:
         "Tell them what you changed and what you could not fix."
     )
     return "\n\n" + "\n".join(filter(None, review))
+
+
+def _message_check(job: Job) -> list[str]:
+    detail = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
+    if not (message := detail.get("message")):
+        return []
+    carries = [
+        f"Scene {number} carries: {words}"
+        for number, scene in enumerate(detail.get("scenes") or [], 1)
+        if (words := scene.get("carries"))
+    ]
+    return [
+        f"The message: {message}",
+        *carries,
+        "First, with the sound off: is each part of the message on screen in this ad? Where a "
+        "part is missing, fix the words page or re-make the scene that carries it.",
+    ]
 
 
 def _join_questions() -> str:

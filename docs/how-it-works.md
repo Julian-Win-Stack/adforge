@@ -32,9 +32,13 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    Each cast member has a planned age, style, voice and whether they wear the product, with
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.
-   The plan tool returns its warnings, four questions for the Producer's review and any tips
-   the chat has yet to receive. A first plan needs no second go, because the Ideas card's go
-   covers it: the Producer tells the owner the plan and starts making it, and code removes a go
+   The plan opens with the message, the place and light, and the riskiest shot with a fallback.
+   Each scene says what the hands do, which words appear on screen and what carries its part of
+   the message. After writing the scenes, the Producer checks the message once and says what it
+   added or cut. A shared place is added to the look for drawings. The Producer can give each shot
+   its own setting and keep the same light and colours across shots. The plan tool returns its
+   warnings and any tips the chat has yet to receive. The Ideas card's go covers the first plan.
+   The Producer tells the owner the plan and starts making it, and code removes a go
    ask from that reply ([Second go](../backend/agents/second_go.py)). A replan of an approved ad
    waits for a new go. [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
 3. **Make pictures in parallel.** The Producer uses `create_person` with each visible cast
@@ -83,7 +87,8 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    When a video is shown, the owner hears once per length if a filmed scene plays more than
    a second shorter than planned.
    Captions use the script with timings from the words heard in the clip. The first join is
-   held for the Producer's look at the whole ad against the saved idea. It can change cuts or
+   held for the Producer's look at the whole ad. It checks the message and what each scene
+   carries with the sound off before looking for technical problems. It can change cuts or
    words, or spend remaining scene tries and join again. The first delivery is one video. The
    owner gets the revised join if it worked. Otherwise they get the first join. The Producer
    tells them what changed. [Cut windows](../backend/agents/producer_cuts.py) · [Words page](../backend/agents/producer_words.py) · [Join and first review](../backend/agents/producer_versions.py)
@@ -161,7 +166,7 @@ Every API call needs a signed-in account (a session cookie) or, for scripts on t
 - **Loudness.** FFmpeg measures the audio kept from each speaking clip and brings the voices to the median level of those clips, with up to 12 dB of gain for a quiet clip. After mixing speech and music at the selected levels, it measures the whole soundtrack and normalizes it to -14 LUFS integrated. The limiter targets -1.5 dBTP before AAC encoding. FFmpeg checks the finished file for loudness and the -1 dBTP peak ceiling, and measures any corrected encode again. If it cannot get both levels, it keeps the closest measured mix within the peak ceiling or falls back to the original mix, with a developer notice. A join renders versions saved before mastering once with the new audio steps (`backend/jobs/assembly.py`, `backend/jobs/audio_loudness.py`).
 - **Join timing and music.** FFmpeg uses a bounded hold for each clip's last frame. The words layer and the clips share one frame clock, so a covered end card starts on the first frame after the last shot. The music model gets the full brief from the plan or `create_music`, including the length, tempo, instruments, musical structure and what to avoid (`backend/jobs/assembly.py:join`, `backend/jobs/work.py:music_prompt`). **Music ending (#1180).** The song's final hit (the attack of its last decay to silence) is found once and saved with the music. The hit plays on the end card's first frame, or on the first later beat that leaves no more than 0.5 s of silence at the end; a ring-out still sounding at the ad's end fades over its last second. The seam where the opening hands over to the ending lies one to four bars before the hit, on a beat of both pieces where their sound matches best (50 ms crossfade), or at the quietest match 2 to 8 s before the hit when no beats were found (250 ms crossfade); a seam on a scene cut is preferred and one inside a spoken word is never used. A track with no usable ending (it fades out, stops while playing, or its ending comes too soon) fades out as before, with a developer notice (`music_ending_not_found`). The join answer says how the music ended (`backend/jobs/music_ending.py`, `backend/jobs/beats.py:music_join`, `assembly.py:music_graph`).
 - **Full-screen photos on the words page.** The browser draws the photo and moving words together, so the checks see both and the join uses the planned stretch. The browser sends each frame straight to a lossless movie encoder. After the first frame, the movie stores changes such as the moving words and reuses the photo pixels that stayed the same. If that encoding reaches the disk limit, the drawing tries the previous PNG encoding within its original budget. This keeps graphics such as moving gradients usable (`backend/jobs/words_page.py:draw_words_draft`).
-- **Finished-ad look.** The first join is saved for the Producer. It calls `see` with the ad number for time-labelled four-frame sheets and a list of cuts. It can fix words or cuts and join once more. When it replies, the owner gets one video for each ad it has tried to review. The chat shows the revised join if it succeeded, or the first join if it made no change or the review failed. Later joins requested by the owner are shown as soon as they finish (`backend/agents/producer_versions.py:AssembleAd` and `publish_first_joins`).
+- **Finished-ad look.** The first join is saved for the Producer. It calls `see` with the ad number for time-labelled four-frame sheets and a list of cuts. The review puts the plan's message and what each scene carries first, then asks the Producer to check what comes across with the sound off before checking technical details. It can fix words or cuts and join once more. When it replies, the owner gets one video for each ad it has tried to review. The chat shows the revised join if it succeeded, or the first join if it made no change or the review failed. Later joins requested by the owner are shown as soon as they finish (`backend/agents/producer_versions.py:AssembleAd` and `publish_first_joins`).
 
 **How the checks look.** The clip judge's product check is told to describe the product in its reference photos, then in each frame, before its verdict. A product fault (its shape or colour changed, or an extra piece appeared) or something passing through a body or a solid object fails a clip, for first clips and note remakes alike (`backend/jobs/clip_judge.py`). Every clip is transcribed for timing; captions always show the scene's script line. The picture check reports whether the product matches the references and whether the picture breaks physics. For a starting picture it also reports whether the product is visibly ready for the action. It names every wrong part it sees.
 
@@ -172,7 +177,7 @@ appears in its tool description or the answer that starts that step.
 [Producer instructions](../backend/agents/producer.py) · [Tool guidance](../backend/agents/one_agent_guidance.py)
 
 The Producer gets each file once per chat at the end of the tool reply. A saved plan gives
-its findings and four questions before any new tips. When the Producer needs a file again,
+its findings and key moment before any new tips. When the Producer needs a file again,
 it calls `read_tips` with the name. The note's NOW section names the current work and
 keeps its short reminders.
 

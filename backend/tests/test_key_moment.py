@@ -3,7 +3,6 @@
 import pytest
 from rest_framework.test import APIClient
 
-from agents.plan_tools import PLAN_QUESTIONS
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, Scene
 
@@ -69,10 +68,10 @@ def test_the_card_plan_and_note_keep_the_named_moment_in_view(
     )
 
     (saved,) = results_of("write_plan")
-    warned, questions, answer = saved.partition(PLAN_QUESTIONS)
-    assert "Choose a voice" in warned and questions
-    (line,) = answer.strip().partition("\n\n")[0].splitlines()
-    assert "Key moment: scene 2" in line and purpose in line
+    warned, key_moment, rest = saved.partition("\nKey moment:")
+    assert "Choose a voice" in warned and key_moment
+    line = rest.splitlines()[0]
+    assert "scene 2" in line and purpose in line
     assert "on screen long enough" in line
     note = handoffs("produce")[-1]["snapshot"]
     assert _marked_scene(note) == 2

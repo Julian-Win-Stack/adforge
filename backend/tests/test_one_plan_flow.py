@@ -13,6 +13,7 @@ from agents import playbooks
 from agents.models import ToolCall
 from agents.producer import PRODUCER
 from gateway.fake import FakeModel, turn
+from gateway.openai_adapter import _tool
 from gateway.types import Said, Turn
 from jobs import assembly, words_page
 from jobs.models import Job, ProducedItem, Scene
@@ -46,6 +47,135 @@ def test_the_live_producer_only_offers_the_free_scene_plan() -> None:
     assert tools.isdisjoint(
         {"plan_ad", "choose_ad_style", "plan_product_shots", "make_up_a_person"}
     )
+
+
+@pytest.mark.parametrize(
+    ("place", "look", "saved_look"),
+    [
+        ("  A kitchen window at dawn.  ", "", "Place: A kitchen window at dawn."),
+        (
+            "Per shot: warm light, soft shadows",
+            "Gentle motion.",
+            "Gentle motion. Every shot keeps: warm light, soft shadows.",
+        ),
+        (
+            "a kitchen window",
+            "A KITCHEN WINDOW, with side light.",
+            "A KITCHEN WINDOW, with side light.",
+        ),
+    ],
+)
+def test_the_approved_plan_saves_its_detailed_message_and_place(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    place: str,
+    look: str,
+    saved_look: str,
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        turn(calls=[("show_plan_card", CARD)]),
+    )
+    card = _the_card(api, producer.session_id)
+    fake_model.respond("produce", turn(says="I will plan your choice."))
+    assert _answer(api, producer.session_id, card["id"], use_picks=True).status_code == 201
+    job = Job.objects.get()
+    chosen = job.chosen_plan
+    assert chosen and not job.scenes.exists()
+    arguments = free_plan_from(plan(person=None, voice=None, scenes=[MIXED_SCENES[2]]))
+    arguments.update(
+        message="  Something familiar makes the rush feel manageable.  ",
+        place=place,
+        riskiest_shot="  none  ",
+        added="  Show the mug beside the keys.  ",
+        cut="  nothing  ",
+        look=look,
+    )
+    arguments["scenes"][0].update(
+        hands="  no people  ", words_on_screen="  none  ", carries="  The mug beside the keys.  "
+    )
+    producer.told("Plan that choice.", ("write_plan", arguments), "The plan is ready.")
+
+    [saved] = results_of("write_plan")
+    assert saved.startswith("Saved 1 scene")
+    assert "Does the first second stop the scroll?" not in saved
+    job.refresh_from_db()
+    assert job.look == saved_look
+    assert job.chosen_plan == chosen | {
+        "plan_detail": {
+            "message": "Something familiar makes the rush feel manageable.",
+            "place": place.strip(),
+            "riskiest_shot": "none",
+            "added": "Show the mug beside the keys.",
+            "cut": "nothing",
+            "scenes": [
+                {
+                    "hands": "no people",
+                    "words_on_screen": "none",
+                    "carries": "The mug beside the keys.",
+                }
+            ],
+        }
+    }
+    offered = next(spec for spec in fake_model.turns_taken[-1].tools if spec.name == "write_plan")
+    schema: dict[str, Any] | None = _tool(offered)["parameters"]
+    assert schema is not None
+    order = list(schema["properties"])
+    assert order[:3] == ["message", "place", "riskiest_shot"]
+    assert order.index("look") < order.index("scenes") == order.index("added") - 1
+    assert order.index("added") < order.index("cut") < order.index("cast")
+    assert {"message", "place", "riskiest_shot", "added", "cut"} <= set(schema["required"])
+    scene = schema["$defs"]["OneAgentReplannedScene"]
+    assert {"hands", "words_on_screen", "carries"} <= set(scene["required"])
+    assert "Name the thing in the frame" in scene["properties"]["carries"]["description"]
+
+
+def test_blank_plan_detail_boxes_refuse_without_saving_the_plan(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        turn(calls=[("show_plan_card", CARD)]),
+    )
+    card = _the_card(api, producer.session_id)
+    fake_model.respond("produce", turn(says="I will plan your choice."))
+    assert _answer(api, producer.session_id, card["id"], use_picks=True).status_code == 201
+    job = Job.objects.get()
+    original_choice, original_look = job.chosen_plan, job.look
+    good = free_plan_from(plan(person=None, voice=None, scenes=[MIXED_SCENES[2]] * 2))
+    good.update(
+        message="A calm morning.",
+        place="A kitchen.",
+        riskiest_shot="none",
+        added="nothing",
+        cut="nothing",
+    )
+    for scene in good["scenes"]:
+        scene.update(hands="no people", words_on_screen="none", carries="nothing")
+    top = ("message", "place", "riskiest_shot", "added", "cut")
+    per_scene = ("hands", "words_on_screen", "carries")
+    producer.told(
+        "Work out the details for my ad.",
+        *(("write_plan", good | {box: " \t "}) for box in top),
+        *(
+            ("write_plan", good | {"scenes": [good["scenes"][0], good["scenes"][1] | {box: " "}]})
+            for box in per_scene
+        ),
+        "The plan needs complete detail.",
+    )
+    expected = [f"the {box} box is blank." for box in top]
+    expected.extend(f"Scene 2: the {box} box is blank." for box in per_scene)
+    for answer, phrase in zip(results_of("write_plan"), expected, strict=True):
+        assert answer.startswith("Refused:") and phrase in answer
+    job.refresh_from_db()
+    assert not job.scenes.exists()
+    assert job.chosen_plan == original_choice and job.look == original_look
 
 
 def test_the_producer_gets_the_ad_types_guide_for_ideas_planning_and_music(
