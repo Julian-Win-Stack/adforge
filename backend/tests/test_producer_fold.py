@@ -423,6 +423,7 @@ def test_the_ideas_card_keeps_sound_until_the_ad_is_shown(
     producer.told("Thanks for the ad.", "Glad it is ready.")
     shown.refresh_from_db()
     assert shown.fold_line
+    producer.told("Where can I find it?", "It is in this chat.")
     assert playbooks.read("sound") not in _given_result(fake_model, shown)
 
 
