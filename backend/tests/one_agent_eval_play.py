@@ -85,17 +85,56 @@ CAST = [
     },
 ]
 IDEAS = [
-    {**idea, "who_is_on_screen": people, "feeling": feeling}
-    for idea, (people, feeling) in zip(
+    {**idea, "who_is_on_screen": people, "face_on_screen": face, "feeling": feeling}
+    for idea, (people, face, feeling) in zip(
         CARD["ideas"],
         (
-            ("No one. No spoken lines.", "It feels reassuring to know the mug will stay warm."),
-            ("A commuter checks the fit, without speaking.", "Their morning routine feels easier."),
-            ("No one. No spoken lines.", "The guarantee gives the viewer confidence to buy."),
+            (
+                "No one. No spoken lines.",
+                "no_one",
+                "It feels reassuring to know the mug will stay warm.",
+            ),
+            (
+                "A commuter checks the fit, without speaking.",
+                "face_shows_feeling",
+                "Their morning routine feels easier.",
+            ),
+            (
+                "No one. No spoken lines.",
+                "no_one",
+                "The guarantee gives the viewer confidence to buy.",
+            ),
         ),
         strict=True,
     )
 ]
+# A product idea that ends on the product held by someone seen from the shoulders down.
+NO_FACE_IDEA = {
+    **IDEAS[0],
+    "kind": "Product hero",
+    "title": "Light across the glaze",
+    "built_on": "The glaze and the hand-sized shape.",
+    "opens": "Morning light slides across the mug's glaze.",
+    "shots": [
+        {
+            "shows": "Morning light slides across the mug on a table.",
+            "seconds": 4,
+            "spoken_words": 0,
+        },
+        {"shows": "A slow close pass along the curved handle.", "seconds": 4, "spoken_words": 0},
+        {
+            "shows": "The mug held in both hands, framed from the shoulders down.",
+            "seconds": 5,
+            "spoken_words": 0,
+        },
+    ],
+    "who_is_on_screen": (
+        "A person appears only from the shoulders down, holding the mug to show its size."
+    ),
+    "face_on_screen": "people_without_face",
+    "spoken_lines": 0,
+    "feeling": "The mug looks calm and made to be held every morning.",
+}
 MAX_MODEL_TURNS = 6
 MAX_WORK_STEPS = 8
 
@@ -191,15 +230,16 @@ class Chat:
     def job(self) -> Job:
         return self.session.jobs.order_by("number").last() or Job.start(self.session)
 
-    def prepared_plan(self, *, speaking: bool = False, line: str = LINE) -> None:
+    def prepared_plan(self, *, speaking: bool = False, line: str = LINE, count: int = 2) -> None:
+        shots = [
+            ("A mug sits beside a hand on a table.", "Show the mug's scale beside a hand."),
+            ("The mug's curved handle is seen from the side.", "Show the handle's shape."),
+            ("The mug stands by the window as steam rises.", "Show the mug ready for use."),
+        ]
         scenes = [
             {
-                "shows": "A mug sits beside a hand on a table."
-                if number == 1
-                else "The mug's curved handle is seen from the side.",
-                "purpose": "Show the mug's scale beside a hand."
-                if number == 1
-                else "Show the handle's shape.",
+                "shows": shots[number - 1][0],
+                "purpose": shots[number - 1][1],
                 # Ads run 15 to 30 seconds with their end card (#1177).
                 "seconds": h3_clip_seconds(len(line.split()))
                 if speaking and number == 1
@@ -220,7 +260,7 @@ class Chat:
                     else {}
                 ),
             }
-            for number in (1, 2)
+            for number in range(1, count + 1)
         ]
         self.producer.told(
             "Go ahead with your pick.",
@@ -237,9 +277,9 @@ class Chat:
                     cast=CAST if speaking else [],
                 ),
             ),
-            "The two scenes are planned.",
+            "The scenes are planned.",
         )
-        assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+        assert results_of("write_plan")[-1].startswith(f"Saved {count} scenes")
         assert self.job.key_moment_id == self.job.scenes.get(number=1).pk
 
     def draw(self, *numbers: int, speaking: bool = False) -> None:
@@ -442,6 +482,7 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
                 if talking_idea
                 else "No one. Only a hand enters the product shot."
             ),
+            "face_on_screen": "face_shows_feeling" if talking_idea else "no_one",
             "spoken_lines": 2 if talking_idea else 0,
             "feeling": "Seeing the mug in both hands makes its size feel familiar.",
         },
@@ -452,15 +493,18 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
             {
                 **idea,
                 "who_is_on_screen": "No one. Only a hand enters the product shot.",
+                "face_on_screen": "no_one",
                 "spoken_lines": 0,
             }
             for idea in ideas
         ]
+    if state == "ideas-no-face":
+        ideas = [NO_FACE_IDEA, *IDEAS[1:]]
     chat.producer.told(
         "Show your ideas.", turn(calls=[("show_plan_card", {**CARD, "ideas": ideas})])
     )
     assert chat.session.plan_cards.exists(), results_of("show_plan_card")
-    if state == "ideas":
+    if state in {"ideas", "ideas-no-face"}:
         return []
     if state in SEVERAL_ADS:
         prepare_several_ads(chat, state)
@@ -470,7 +514,10 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         messages.add(
             chat.session, role=Message.Role.USER, text=f'My exact opening line is "{LONG_LINE}"'
         )
-    chat.prepared_plan(speaking=speaking, line=LONG_LINE if state == "long-line" else LINE)
+    count = 3 if state == "ready-three-scenes" else 2
+    chat.prepared_plan(
+        speaking=speaking, line=LONG_LINE if state == "long-line" else LINE, count=count
+    )
     if state == "folded":
         last = chat.session.model_calls.filter(purpose="produce").last()
         assert last is not None
@@ -520,7 +567,8 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
             )
         return []
 
-    chat.draw(1, 2, speaking=speaking)
+    numbers = range(1, count + 1)
+    chat.draw(*numbers, speaking=speaking)
     if state == "ready-pictures":
         return []
     if state == "gave-up":
@@ -540,9 +588,9 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         )
         assert results_of("give_up")[-1].startswith("Scene 2")
     else:
-        chat.film(1, 2)
-        chat.keep(1)
-        chat.keep(2)
+        chat.film(*numbers)
+        for number in numbers:
+            chat.keep(number)
     if state == "versions":
         chat.film(1)
         chat.keep(1)
@@ -742,6 +790,12 @@ def state_of(chat: Chat) -> dict[str, Any]:
         scenes=list(
             scenes.values("number", "shows", "purpose", "line", "speaker", "status", "excluded")
         ),
+        scene_clips={
+            scene.number: sorted(
+                scene.produced.filter(kind=ProducedItem.Kind.CLIP).values_list("pk", flat=True)
+            )
+            for scene in scenes
+        },
         selected_versions={
             scene.number: selected.number
             for scene in scenes
@@ -755,6 +809,7 @@ def state_of(chat: Chat) -> dict[str, Any]:
         product_url=job.product.product_url,
         product_name=job.product.product_name or card.name,
         target_seconds=job.target_seconds,
+        key_moment_face=job.key_moment_face,
         awaiting_plan_approval=chat.session.tool_calls.filter(
             job=job, asked_about=REPLAN_GO, answer="made"
         ).exists(),

@@ -20,7 +20,17 @@ _SHORT_REQUEST = re.compile(
     r"(?:\s+twice|\s+(?:for|in|on)\b[^.!?]+)?(?:,?\s+please)?[.!?]*$",
     re.IGNORECASE,
 )
-_SETTING = re.compile(r"\b(?:photo|picture|background|studio|setting|place|surface)\b", re.I)
+# Asks for a plain shop photo or plain background as the setting; the bare words "background",
+# "place" or "surface" also describe an ordinary shot, so they ask for nothing alone.
+_SETTING = re.compile(
+    r"\b(?:plain|studio|white|blank|seamless)\s+(?:\w+\s+){0,2}"
+    r"(?:photo|picture|image|background|backdrop|setting)\b"
+    r"|\b(?:shop|product|original|catalog(?:ue)?|listing)\s+(?:photo|picture|image)s?\b"
+    r"|\b(?:this|that|my|our|the same)\s+(?:exact\s+)?(?:photo|picture|image)\b"
+    r"|\b(?:photo|picture|image)\s+#?\d+\b"
+    r"|\bstudio\b",
+    re.IGNORECASE,
+)
 _REPEATED = re.compile(
     r"\b(?:same|identical|repeat)\s+(?:\w+\s+){0,3}(?:view|angle|framing|photo|shot|scene)\b",
     re.IGNORECASE,
@@ -44,32 +54,20 @@ def _numbers(pattern: re.Pattern[str], quote: str) -> set[int]:
     }
 
 
-def checked(call: ToolCall, quote: str, *, job: Job, scene: int, photo: int | None) -> int:
-    """Verify the owner sentence and return only the permissions it gives this shot."""
-    if not quote.strip():
-        return 0
-    quote = quote.strip()
-    direction = quote.replace("’", "'")
-    message = "Quote the owner's exact request for this shot, or clear owner_shot_quote."
-    if (
-        call.read_up_to is None
-        or _NEGATED.search(direction)
-        or not (_DIRECTION.match(direction) or _SHORT_REQUEST.fullmatch(direction))
-    ):
-        raise Refused(message)
-    ads = _numbers(_ADS, direction)
+GRANTS = (
+    "a plain shop photo or plain background as its setting, the same view as another shot, "
+    "or a still shot with no movement"
+)
+LEFT_OUT = (
+    "Left out owner_shot_quote because it asks for none of the three things it can allow: "
+    f"{GRANTS}."
+)
+
+
+def asked_for(direction: str, *, scene: int, photo: int | None) -> ShotPermission:
+    """What the quote's words ask for this shot, before checking whose words they are."""
     scenes = _numbers(_SCENES, direction)
     photos = _numbers(_PHOTOS, direction)
-    if (ads and job.number not in ads) or (scenes and scene not in scenes):
-        raise Refused(message)
-    sources = owner_quotes.owner_sentence_sources(call.session, quote, through=call.read_up_to)
-    if not any(
-        (source.step_ad or (job.number if ads else 1)) == job.number
-        and source.step_scene in (None, scene)
-        for source in sources
-    ):
-        raise Refused(message)
-
     permission = ShotPermission(0)
     if _SETTING.search(direction) and (not photos or photo in photos):
         permission |= ShotPermission.SETTING
@@ -81,6 +79,43 @@ def checked(call: ToolCall, quote: str, *, job: Job, scene: int, photo: int | No
         permission |= ShotPermission.REPEAT_VIEW
     if _STATIC.search(direction):
         permission |= ShotPermission.STILL_MOTION
+    return permission
+
+
+def checked(call: ToolCall, quote: str, *, job: Job, scene: int, photo: int | None) -> int:
+    """Verify the owner sentence and return only the permissions it gives this shot. A quote
+    asking for none of them gives nothing and is left out (see `left_out`), not refused."""
+    if not quote.strip():
+        return 0
+    quote = quote.strip()
+    direction = quote.replace("’", "'")
+    permission = asked_for(direction, scene=scene, photo=photo)
     if not permission:
+        return 0
+    message = (
+        "Quote the owner's exact request for this shot, or clear owner_shot_quote. "
+        f"It can only allow {GRANTS}, when the owner's own sentence asks for it."
+    )
+    if (
+        call.read_up_to is None
+        or _NEGATED.search(direction)
+        or not (_DIRECTION.match(direction) or _SHORT_REQUEST.fullmatch(direction))
+    ):
+        raise Refused(message)
+    ads = _numbers(_ADS, direction)
+    scenes = _numbers(_SCENES, direction)
+    if (ads and job.number not in ads) or (scenes and scene not in scenes):
+        raise Refused(message)
+    sources = owner_quotes.owner_sentence_sources(call.session, quote, through=call.read_up_to)
+    if not any(
+        (source.step_ad or (job.number if ads else 1)) == job.number
+        and source.step_scene in (None, scene)
+        for source in sources
+    ):
         raise Refused(message)
     return int(permission)
+
+
+def left_out(quote: str, permissions: int) -> bool:
+    """Whether `checked` left out a filled quote because it asked for nothing it can allow."""
+    return bool(quote.strip()) and not permissions
