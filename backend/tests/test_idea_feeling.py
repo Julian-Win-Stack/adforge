@@ -32,6 +32,7 @@ def _directions() -> list[dict[str, Any]]:
             "why": "It gives the buyer a way to imagine the product in use.",
             "length_reason": "The idea shows one change.",
             "who_is_on_screen": people,
+            "face_on_screen": "no_one" if people.startswith("No one") else "face_shows_feeling",
             "spoken_lines": lines,
             "feeling": feeling,
         }
@@ -103,7 +104,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
             **{
                 key: value
                 for key, value in idea.items()
-                if key not in {"who_is_on_screen", "spoken_lines", "feeling"}
+                if key not in {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
             },
             "different_from_video": "",
             "seconds": 15,

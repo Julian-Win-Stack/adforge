@@ -90,16 +90,25 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         "built_on": idea,
         "opens": scenes[0]["shows"],
         "who_is_on_screen": "The host offers the mug to the guest. Each says one line.",
+        "face_on_screen": "face_shows_feeling",
         "spoken_lines": 2,
         "feeling": "Sharing a familiar mug makes the morning feel a little warmer.",
     }
     other_ideas = [
-        {**item, "who_is_on_screen": people, "feeling": feeling}
-        for item, (people, feeling) in zip(
+        {**item, "who_is_on_screen": people, "face_on_screen": face, "feeling": feeling}
+        for item, (people, face, feeling) in zip(
             CARD["ideas"][1:],
             (
-                ("A commuter checks the fit, without speaking.", "Their commute feels easier."),
-                ("No one. No spoken lines.", "The guarantee gives the viewer confidence to buy."),
+                (
+                    "A commuter checks the fit, without speaking.",
+                    "face_shows_feeling",
+                    "Their commute feels easier.",
+                ),
+                (
+                    "No one. No spoken lines.",
+                    "no_one",
+                    "The guarantee gives the viewer confidence to buy.",
+                ),
             ),
             strict=True,
         )
@@ -167,6 +176,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     assert job.chosen_plan and job.chosen_plan["idea"] == {**chosen, "seconds": 15}
     assert job.idea == idea
     assert job.key_moment_id == job.scenes.get(number=2).pk
+    assert job.key_moment_face == "Guest"
     assert list(job.scenes.order_by("number").values_list("purpose", flat=True)) == purposes
     portraits = dict(
         job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).values_list("cast_name", "file")

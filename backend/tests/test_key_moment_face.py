@@ -6,11 +6,13 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents.plan_card import FACE_IN_PLAN, FACE_KINDS, FaceOnScreen, face_kind
+from agents.plan_tools import FACE_AT_KEY_MOMENT, FACE_LEFT_OUT
 from agents.scene_agent.draw_starting_picture import KEY_MOMENT_FACE_LINE
 from gateway.fake import FakeModel, turn
-from jobs.models import Job, ProducedItem
+from jobs.models import Job, PlanCard, ProducedItem
 
-from .conftest import ScriptedProducer, handoffs, results_of
+from .conftest import ScriptedProducer, given_to_the_producer, handoffs, results_of
 from .test_free_scene_plan import free_plan, free_scene
 from .test_idea_feeling import _directions
 from .test_one_agent_cast import CAST
@@ -29,18 +31,38 @@ ELI = CAST[0] | {"name": "Eli"}
 OWNERS_15 = 1
 
 
-def _offer_ideas(producer: ScriptedProducer, link: str, who: str, **options: Any) -> None:
+def _face_from(who: str) -> str | None:
+    return face_kind({"who_is_on_screen": who})
+
+
+def _offer_ideas(
+    producer: ScriptedProducer, link: str, who: str, *, face: str | None = None, **options: Any
+) -> None:
     ideas = _directions()
     ideas[0]["who_is_on_screen"] = who
+    ideas[0]["face_on_screen"] = face or _face_from(who)
     for idea in ideas:
         idea["length_reason"] = "One moment is enough to tell the story."
     _card_shown(producer, link, card={**CARD, "ideas": ideas, **options})
 
 
 def _pick_idea(
-    producer: ScriptedProducer, api: APIClient, link: str, who: str, **options: Any
+    producer: ScriptedProducer,
+    api: APIClient,
+    link: str,
+    who: str,
+    *,
+    face: str | None = None,
+    without_the_box: bool = False,
+    **options: Any,
 ) -> None:
-    _offer_ideas(producer, link, who, **options)
+    _offer_ideas(producer, link, who, face=face, **options)
+    if without_the_box:
+        # A card saved before ideas had the face box.
+        saved = PlanCard.objects.get()
+        for idea in saved.card["questions"][0]["choices"]:
+            del idea["face_on_screen"]
+        saved.save(update_fields=["card"])
     card = _the_card(api, producer.session_id)
     producer.fake_model.respond("produce", turn(says="I'll plan your choice."))
     response = _answer(
@@ -62,7 +84,7 @@ def test_a_person_idea_with_no_cast_says_how_to_fix_the_plan(
     (refusal,) = results_of("write_plan")
     assert refusal.startswith("Refused:")
     assert "cast" in refusal and "face" in refusal and "key moment" in refusal
-    assert "new Ideas card" in refusal and '"no one"' in refusal
+    assert FACE_AT_KEY_MOMENT in refusal
     assert not Job.objects.get().scenes.exists()
 
 
@@ -104,25 +126,120 @@ def test_only_a_visible_cast_member_can_be_the_face_at_the_key_moment(
     assert job.key_moment_face == "Eli"
 
 
+@pytest.mark.parametrize("without_the_box", [False, True])
 @pytest.mark.parametrize(
     "who", ["No one; product only.", "no one", "No one.", " NO ONE; close-ups"]
 )
 def test_a_product_idea_has_no_named_face(
-    producer: ScriptedProducer, api: APIClient, product_page_url: str, who: str
+    producer: ScriptedProducer,
+    api: APIClient,
+    product_page_url: str,
+    who: str,
+    without_the_box: bool,
 ) -> None:
-    _pick_idea(producer, api, product_page_url, who)
+    _pick_idea(producer, api, product_page_url, who, without_the_box=without_the_box)
     shot = free_scene(shows="Hands briefly enter to set the product on a counter.")
     producer.told(
         "Plan the idea I picked.",
         ("write_plan", free_plan(shot, key_moment_face="Eli")),
-        ("write_plan", free_plan(shot, key_moment_face=None)),
         "The plan is ready.",
     )
 
-    refused, saved = results_of("write_plan")
-    assert refused.startswith("Refused:") and '"no one"' in refused
+    (saved,) = results_of("write_plan")
     assert saved.startswith("Saved 1 scene")
+    assert FACE_LEFT_OUT in saved
     assert Job.objects.get().key_moment_face == ""
+
+
+PEOPLE_WITHOUT_FACE = "A wearer appears only from the shoulders down, holding the product."
+
+
+def test_an_idea_with_people_but_no_face_is_planned_without_a_face(
+    producer: ScriptedProducer, api: APIClient, product_page_url: str
+) -> None:
+    _pick_idea(producer, api, product_page_url, PEOPLE_WITHOUT_FACE, face="people_without_face")
+    detail = free_scene(shows="Light crosses the product on a table.")
+    worn = free_scene(shows="The product is held, framed below the chin.", people=["Eli"])
+    producer.told(
+        "Plan the idea I picked.",
+        ("write_plan", free_plan(detail, worn, cast=[ELI], key_moment=2)),
+        "The plan is ready.",
+    )
+
+    (saved,) = results_of("write_plan")
+    assert saved.startswith("Saved 2 scenes")
+    assert FACE_LEFT_OUT not in saved
+    job = Job.objects.get()
+    assert job.key_moment_id == job.scenes.get(number=2).pk
+    assert job.key_moment_face == ""
+
+
+def test_a_face_given_for_an_idea_without_one_is_left_out_not_refused(
+    producer: ScriptedProducer, api: APIClient, product_page_url: str
+) -> None:
+    _pick_idea(producer, api, product_page_url, PEOPLE_WITHOUT_FACE, face="people_without_face")
+    worn = free_scene(shows="The product is held, framed below the chin.", people=["Eli"])
+    producer.told(
+        "Plan the idea I picked.",
+        ("write_plan", free_plan(worn, cast=[ELI], key_moment_face="Eli")),
+        "The plan is ready.",
+    )
+
+    (saved,) = results_of("write_plan")
+    assert saved.startswith("Saved 1 scene")
+    assert FACE_LEFT_OUT in saved
+    assert Job.objects.get().key_moment_face == ""
+
+
+def test_the_face_box_wins_over_words_that_do_not_say_no_one(
+    producer: ScriptedProducer, api: APIClient, product_page_url: str
+) -> None:
+    _pick_idea(producer, api, product_page_url, "Only the product is seen.", face="no_one")
+    producer.told(
+        "Plan the idea I picked.",
+        ("write_plan", free_plan(free_scene())),
+        "The plan is ready.",
+    )
+
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    assert Job.objects.get().key_moment_face == ""
+
+
+def test_an_older_person_idea_without_the_box_still_needs_a_face(
+    producer: ScriptedProducer, api: APIClient, product_page_url: str
+) -> None:
+    _pick_idea(producer, api, product_page_url, PERSON_IDEA, without_the_box=True)
+    producer.told(
+        "Plan the idea I picked.",
+        ("write_plan", free_plan(free_scene(people=["Eli"]), cast=[ELI])),
+        "A face is needed.",
+    )
+
+    (refused,) = results_of("write_plan")
+    assert refused.startswith("Refused:") and FACE_AT_KEY_MOMENT in refused
+    assert not Job.objects.get().scenes.exists()
+
+
+@pytest.mark.parametrize("face", list(FACE_KINDS))
+def test_the_go_tells_the_producer_the_ideas_face_kind_and_what_the_plan_needs(
+    producer: ScriptedProducer, api: APIClient, product_page_url: str, face: FaceOnScreen
+) -> None:
+    _pick_idea(producer, api, product_page_url, PERSON_IDEA, face=face)
+
+    accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
+    assert FACE_KINDS[face] in accepted
+    assert FACE_IN_PLAN[face] in accepted
+
+
+def test_the_owners_screen_does_not_get_the_face_box(
+    producer: ScriptedProducer, api: APIClient, product_page_url: str
+) -> None:
+    _offer_ideas(producer, product_page_url, PEOPLE_WITHOUT_FACE, face="people_without_face")
+
+    card = _the_card(api, producer.session_id)
+    assert all("face_on_screen" not in idea for idea in card["questions"][0]["choices"])
+    saved = PlanCard.objects.get().card["questions"][0]["choices"][0]
+    assert saved["face_on_screen"] == "people_without_face"
 
 
 def test_only_a_complete_hands_only_request_the_owner_typed_can_waive_the_face(
@@ -211,7 +328,7 @@ def test_replanning_keeps_a_face_when_the_same_scene_and_person_are_kept(
         "Changing the key moment needs a face.",
     )
     moved, removed = results_of("write_plan")[-2:]
-    assert moved.startswith("Refused:") and "whose face" in moved
+    assert moved.startswith("Refused:") and FACE_AT_KEY_MOMENT in moved
     assert removed.startswith("Refused:") and "does not list 'Eli'" in removed
     job.refresh_from_db()
     assert job.key_moment_id == scene_id and job.key_moment_face == "Eli"
