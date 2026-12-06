@@ -5,7 +5,7 @@ this endpoint and can be shown or answered using their original choices.
 """
 
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -33,7 +33,7 @@ LENGTH_TARGET = "target_seconds"
 # sentence, and its feeling and shot lines are shown to the owner. Ideas on cards saved before
 # carry shots and a feeling too, but their `opens` is the first seconds and neither is shown.
 WHOLE_AD = "whole_ad"
-_CARD_SHOWN = "The Ideas card is shown. Wait for the shop owner's go."
+_CARD_SHOWN = "The Ideas card is shown."
 _NO_PHOTO_NEXT = (
     "Show a replacement Ideas card offering options that have usable photos. "
     "If none can be shown, wait for a usable photo."
@@ -79,18 +79,17 @@ class Shot(BaseModel):
         "tucks the end in.'"
     )
     spoken_words: int = Field(
-        ge=0, description="How many words are said over this shot. 0 when no one speaks."
+        description="How many words are said over this shot. 0 when no one speaks."
     )
     seconds: float = Field(
         description="How long this shot's action takes at real speed, in seconds: usually 4 to "
         "8. A shot where the camera travels or someone walks takes the longer end. A spoken "
         f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
-        "after."
+        "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
+        f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip."
     )
 
 
-SHORTEST_OPENER = 1.5
-SHORTEST_SHOT = 2
 OWNER_LENGTH = pace.OWNER_LENGTH
 
 
@@ -100,12 +99,6 @@ FACE_KINDS: dict[FaceOnScreen, str] = {
     "face_shows_feeling": "a person's face is in view and shows the feeling",
     "people_without_face": "people appear without a face in view",
     "no_one": "no one appears, only the product",
-}
-FACE_IN_PLAN: dict[FaceOnScreen, str] = {
-    "face_shows_feeling": "name the key-moment face: the cast member whose face the viewer "
-    "reads in the key-moment scene",
-    "people_without_face": "leave the key-moment face empty",
-    "no_one": "leave the key-moment face empty",
 }
 
 
@@ -135,7 +128,10 @@ class OneAgentIdea(Idea):
         description="Write the idea's beats first, in the order they play: each beat is one "
         "shot, as long as its action takes at real speed. Don't start from a length: the app "
         "adds the end card to the shots, and that total is the idea's length. The end card is "
-        "not a shot."
+        "not a shot. Usually two or more shots, each one action. Without a length from the "
+        f"owner, an idea usually runs {pace.SHORTEST_AD} to {pace.LONGEST_AD} seconds. When the "
+        "owner gave a length, make the shots and end card add up to within "
+        f"{pace.LENGTH_ALLOWANCE_SECONDS} seconds of it."
     )
     length_reason: str | None = Field(
         default=None,
@@ -149,12 +145,11 @@ class OneAgentIdea(Idea):
     )
     face_on_screen: FaceOnScreen = Field(
         description="Whether a face carries the feeling. 'face_shows_feeling': a person's face "
-        "is in view and shows the feeling; the plan must then name whose face the viewer reads "
-        "at the key moment. 'people_without_face': people appear but no face is in view (hands, "
-        "a neck, a body, the product worn or held in a frame below the chin); the plan names no "
-        "face. 'no_one': only the product appears; the plan names no face."
+        "is in view and shows the feeling. 'people_without_face': people appear but no face is "
+        "in view (hands, a neck, a body, the product worn or held in a frame below the chin). "
+        "'no_one': only the product appears."
     )
-    spoken_lines: int = Field(ge=0, description="How many spoken lines this idea has.")
+    spoken_lines: int = Field(description="How many spoken lines this idea has.")
     feeling: str | None = Field(
         default=None,
         description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
@@ -163,7 +158,7 @@ class OneAgentIdea(Idea):
     )
 
 
-# How the card's option boxes work, told in both so the first card passes (see _problem).
+# How the card's option boxes work, told once in Question.product_options (see _problem).
 OPTION_RULES = (
     "At most one question on a card sets the product option. When the page sells two kinds "
     "of option, such as a material and a size, the question that changes how the product "
@@ -197,9 +192,17 @@ OPENING_GUIDANCE = (
 )
 
 
+IDEAS_GUIDANCE = (
+    "Three ideas. They may share one true reason to buy, told with different people or "
+    "moments; never invent a reason."
+)
+
+
 class ShowPlanCard(Tool):
     """Show the Ideas card after reading the product page. The card carries all your questions.
-    End your turn here and wait for the shop owner's go. A new card replaces an open one."""
+    End your turn here and wait for the shop owner's go. A new card replaces an open one.
+    While an ad is being made, change it through its plan; a card can start new ads once those
+    are finished."""
 
     name = "show_plan_card"
     ends_the_turn = True
@@ -207,7 +210,7 @@ class ShowPlanCard(Tool):
 
     opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
-    ideas: Sequence[Idea] = Field(description="Three ideas, each a different reason to buy.")
+    ideas: Sequence[Idea] = Field(description=IDEAS_GUIDANCE)
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
     reference_video: int | None = Field(
@@ -220,7 +223,7 @@ class ShowPlanCard(Tool):
         description="When no question picks an option, the option already decided. Use its exact "
         "name from the page, 'all' for every option, or an empty string when none is decided. "
         "A decided option counts as the card's one: leave this empty when a question carries "
-        "product_options. " + OPTION_RULES
+        "product_options."
     )
 
     def run(self, call: ToolCall) -> str:
@@ -229,7 +232,8 @@ class ShowPlanCard(Tool):
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
-        if problem := self._problem(job):
+        card_tool, changed = self._tidied()
+        if problem := card_tool._problem(job):
             notices.record(
                 call.session,
                 notices.PLAN_CARD_INVALID,
@@ -253,7 +257,7 @@ class ShowPlanCard(Tool):
                     "an ad being made through its plan, and talk new ideas through in chat; "
                     "a card can start another ad once they are finished."
                 )
-            card_data = self._card(job)
+            card_data = card_tool._card(job)
             if self.reference_video is not None:
                 reference = session.tool_calls.filter(
                     tool="break_down_reference_ad",
@@ -273,38 +277,115 @@ class ShowPlanCard(Tool):
                 call.save(update_fields=["job"])
             card = PlanCard.objects.create(session=session, tool_call=call, card=card_data)
             messages.add(session, role=Message.Role.AGENT, plan_card=card.pk)
+        if changed:
+            return f"{_CARD_SHOWN} Code changed: {'; '.join(changed)}."
         return _CARD_SHOWN
 
-    def _problem(self, job: Job) -> str | None:
-        if len(self.ideas) != 3:
-            return f"it has {len(self.ideas)} ideas, and a card has exactly 3."
-        if not 1 <= self.ideas_pick <= 3:
-            return f"the ideas' pick is {self.ideas_pick}, and it must be 1 to 3."
-        if not all(text.strip() for text in (self.opening, self.buy, self.pick_why)):
-            return "it needs an opening, the kind of buy and why you picked the idea."
-        for number, idea in enumerate(self.ideas, start=1):
-            if not all(
-                text.strip()
-                for text in (idea.kind, idea.title, idea.built_on, idea.opens, idea.why)
-            ):
-                return (
-                    f"idea {number}, {idea.title!r}, needs its kind, title, what it is built on, "
-                    "the whole ad in one sentence (opens) and why."
+    def _tidied(self) -> tuple[Self, list[str]]:
+        """The card with harmless slips fixed, and what was changed, in plain words."""
+        changed: list[str] = []
+        ideas = [self._tidied_idea(n, idea, changed) for n, idea in enumerate(self.ideas, 1)]
+        pick = self.ideas_pick
+        if ideas and not 1 <= pick <= len(ideas):
+            changed.append(f"the ideas' pick was {pick}, so idea 1 is the pick")
+            pick = 1
+        for name, said in (
+            ("opening", self.opening),
+            ("buy", self.buy),
+            ("pick_why", self.pick_why),
+        ):
+            if not said.strip():
+                changed.append(f"{name} was blank, so the card shows no such line")
+        option_named = self.option_named
+        questions: list[Question] = []
+        for number, question in enumerate(self.questions, start=1):
+            choices = list(question.choices)
+            options = question.product_options
+            question_pick = question.pick
+            kept = [index for index, choice in enumerate(choices) if choice.strip()]
+            if len(kept) != len(choices):
+                changed.append(f"question {number}'s blank choices were dropped")
+                if options is not None and len(options) == len(choices):
+                    options = [options[index] for index in kept]
+                question_pick = (
+                    kept.index(question_pick - 1) + 1 if question_pick - 1 in kept else 1
                 )
+                choices = [choices[index] for index in kept]
+            if not question.asks.strip() or not choices:
+                changed.append(f"question {number} had no wording or no choices and was dropped")
+                continue
+            if not 1 <= question_pick <= len(choices):
+                changed.append(f"question {number}'s pick was {question_pick}, so choice 1 is it")
+                question_pick = 1
+            if len(choices) == 1:
+                if options is not None and len(options) == 1 and not option_named.strip():
+                    option_named = options[0]
+                changed.append(
+                    f"question {number} had one choice, {choices[0]!r}, so it is decided, not asked"
+                )
+                continue
+            questions.append(
+                Question(
+                    asks=question.asks,
+                    choices=choices,
+                    pick=question_pick,
+                    product_options=options,
+                )
+            )
+        option_questions = [q for q in questions if q.product_options is not None]
+        if len(option_questions) + bool(option_named.strip()) > 1:
+            if option_questions:
+                first = option_questions[0]
+                option_named = ""
+                questions = [
+                    q
+                    if q is first or q.product_options is None
+                    else q.model_copy(update={"product_options": None})
+                    for q in questions
+                ]
+                changed.append(
+                    f"the card set the product option more than once, so only {first.asks!r} "
+                    "sets it; option_named was cleared and other questions keep their choices "
+                    "as plain words"
+                )
+        tidy = self.model_copy(
+            update={
+                "ideas": ideas,
+                "ideas_pick": pick,
+                "questions": questions,
+                "option_named": option_named,
+            }
+        )
+        return tidy, changed
+
+    def _tidied_idea(self, number: int, idea: Idea, changed: list[str]) -> Idea:
+        update: dict[str, Any] = {}
+        if not idea.title.strip():
+            update["title"] = f"Idea {number}"
+        blank = [
+            name
+            for name, said in (
+                ("kind", idea.kind),
+                ("title", idea.title),
+                ("built_on", idea.built_on),
+                ("opens", idea.opens),
+                ("why", idea.why),
+            )
+            if not said.strip()
+        ]
+        if blank:
+            changed.append(f"idea {number} shows without its blank {', '.join(blank)}")
+        return idea.model_copy(update=update) if update else idea
+
+    def _problem(self, job: Job) -> str | None:
+        if not self.ideas:
+            return "it has no ideas."
         named = _option(job, self.option_named)
         if self.option_named.strip() and not named:
             return f"{self.option_named!r} is not one of the page's product options."
         options = [named] if named else []
         for number, question in enumerate(self.questions, start=1):
-            if not question.asks.strip() or len(question.choices) < 2:
-                return f"question {number} needs its wording and at least two choices."
-            if not all(choice.strip() for choice in question.choices):
-                return f"question {number} has a blank choice."
-            if not 1 <= question.pick <= len(question.choices):
-                return f"question {number}'s pick isn't the number of one of its choices."
             if question.product_options is not None:
-                if options:
-                    return "the card sets the product option more than once."
                 options = [_option(job, option) for option in question.product_options]
                 if len(options) != len(question.choices) or not all(options):
                     return (
@@ -356,11 +437,11 @@ class ShowPlanCard(Tool):
 
 class OneAgentShowPlanCard(ShowPlanCard):
     """Show the Ideas card after reading the product page. The card carries all your questions.
-    End your turn here and wait for the shop owner's go. A new card replaces an open one."""
+    End your turn here and wait for the shop owner's go. A new card replaces an open one.
+    While an ad is being made, change it through its plan; a card can start new ads once those
+    are finished."""
 
-    ideas: Sequence[OneAgentIdea] = Field(
-        description="Three ideas, each a different reason to buy."
-    )
+    ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
         description="Why you recommend this idea. If the product isn't part of a real moment "
         "with people in your pick, explain why this idea fits better. The shop owner's ask wins.",
@@ -374,20 +455,29 @@ class OneAgentShowPlanCard(ShowPlanCard):
             return problem
         given = _page_length(job)
         for number, idea in enumerate(self.ideas, start=1):
-            missing = [
-                name
-                for name, words in (
-                    ("who is on screen", idea.who_is_on_screen),
-                    ("the feeling", idea.feeling),
-                    ("the length reason", idea.length_reason),
-                )
-                if not words or not words.strip()
-            ]
-            if missing:
-                return f"idea {number}, {idea.title!r}, needs {' and '.join(missing)}."
             if problem := _shots_problem(idea, given):
                 return f"idea {number}, {idea.title!r}, {problem}"
         return None
+
+    def _tidied_idea(self, number: int, idea: Idea, changed: list[str]) -> Idea:
+        tidy = super()._tidied_idea(number, idea, changed)
+        assert isinstance(tidy, OneAgentIdea)
+        shots: list[Shot] = []
+        for shot_number, shot in enumerate(tidy.shots, start=1):
+            if not shot.shows.strip():
+                changed.append(f"idea {number}'s shot {shot_number} had no words and was dropped")
+                continue
+            words = max(shot.spoken_words, 0)
+            seconds = shot.seconds
+            needed = words / pace.FIXED_WORDS_PER_SECOND + pace.SECONDS_AFTER_THE_LINE
+            if seconds + 1e-6 < needed:
+                seconds = round(needed, 1)
+                changed.append(
+                    f"idea {number}'s shot {shot_number} was raised to {seconds:g} seconds for "
+                    f"its {words} spoken words"
+                )
+            shots.append(shot.model_copy(update={"spoken_words": words, "seconds": seconds}))
+        return tidy.model_copy(update={"shots": shots, "spoken_lines": max(tidy.spoken_lines, 0)})
 
     def _card(self, job: Job) -> dict[str, Any]:
         card = super()._card(job)
@@ -429,30 +519,8 @@ def idea_seconds(idea: OneAgentIdea) -> int:
 
 
 def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
-    if len(idea.shots) < 2:
-        return "needs at least two shots, each one action at real speed."
-    for number, shot in enumerate(idea.shots, start=1):
-        if not shot.shows.strip():
-            return f"shot {number} needs what it shows."
-        shortest = SHORTEST_OPENER if number == 1 else SHORTEST_SHOT
-        if shot.seconds < shortest:
-            return (
-                f"shot {number} is {shot.seconds:g} seconds; "
-                f"{'a first shot' if number == 1 else 'a shot'} needs at least {shortest:g} "
-                "seconds to read. Give it the time its action takes, or join it to the next shot."
-            )
-        if shot.seconds + 1e-6 < (
-            needed := shot.spoken_words / pace.FIXED_WORDS_PER_SECOND + pace.SECONDS_AFTER_THE_LINE
-        ):
-            return (
-                f"shot {number} is {shot.seconds:g} seconds, and its {shot.spoken_words} spoken "
-                f"words need about {needed:.1f}. Give the line its time, or shorten it."
-            )
-        if shot.seconds > pace.LONGEST_CLIP_SECONDS:
-            return (
-                f"shot {number} is {shot.seconds:g} seconds; a shot is at most "
-                f"{pace.LONGEST_CLIP_SECONDS} seconds. Split it into two actions."
-            )
+    if not idea.shots:
+        return "needs at least one shot with what it shows: the card's length comes from them."
     if given is not None:
         total = _shots_total(idea)
         end_card, _ = pace.end_card_limits(given, total)
@@ -462,8 +530,7 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
                 f"asked for {given}. Fit the shots to within {pace.LENGTH_ALLOWANCE_SECONDS} "
                 "seconds of it."
             )
-        return None
-    return pace.length_problem(idea_seconds(idea), "its shots and end card add up to")
+    return None
 
 
 def _page_length(job: Job) -> int | None:
@@ -659,19 +726,22 @@ def _draft_ads(session: Session) -> QuerySet[Job]:
     ).order_by("number")
 
 
-def _typed_draft(session: Session, call: ToolCall, number: int | None) -> Job | None:
+def _typed_draft(session: Session, call: ToolCall, number: int | None) -> tuple[Job | None, str]:
+    """The fresh draft the card's ads start from, and a note when code chose another ad."""
     drafts = _draft_ads(session)
+    note = ""
     if number is not None or call.job_id is not None:
         job = _the_ad(call, number)
-        if job is not None and not drafts.filter(pk=job.pk).exists():
-            raise Refused(f"ad {job.number} already has work. Use this card to start another ad.")
-        return job
-    first_two = list(drafts[:2])
-    if len(first_two) > 1:
-        raise Refused(f"this chat has {session.jobs.count()} ads, so say which ad number to use.")
-    if first_two:
-        return _the_ad(call, first_two[0].number)
-    return _keep_job(call, Job.start(session))
+        if job is None or drafts.filter(pk=job.pk).exists():
+            return job, ""
+        note = f"Ad {job.number} already has work, so the card starts a fresh ad"
+    first = drafts.first()
+    if first is not None:
+        if not note and drafts.count() > 1:
+            note = f"Several fresh ads were empty, so ad {first.number} was used"
+        return _the_ad(call, first.number), note
+    fresh = _keep_job(call, Job.start(session))
+    return fresh, f"{note}: ad {fresh.number}" if note and fresh is not None else note
 
 
 def _finish(
@@ -767,7 +837,7 @@ def _picks(
             raise NotAChoice("Pick one or more different ideas.")
     elif choices is not None and "plan" not in choices and not idea:
         raise NotAChoice("Pick an idea, or say what you'd rather have.")
-    if len(idea) > MOST_IDEA_CHARACTERS:
+    if not typed and len(idea) > MOST_IDEA_CHARACTERS:
         raise NotAChoice(f"Say your idea in up to {MOST_IDEA_CHARACTERS} characters.")
     picked: dict[str, Any] = {}
     for question in questions:
@@ -999,7 +1069,7 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool) -> str:
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if (face := face_kind(idea)) is not None:
-        detail += f" Face: {FACE_KINDS[face]}; in write_plan, {FACE_IN_PLAN[face]}."
+        detail += f" Face: {FACE_KINDS[face]}."
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
     return detail
@@ -1109,7 +1179,8 @@ class TakeOwnersIdea(AdTool):
     question_answers: list[TypedAnswer] = Field(
         default_factory=list,
         description="Answers the owner typed to other questions on an open card. Leave out "
-        "any question whose pick should stand. Answers already submitted on the card stand.",
+        "any question whose pick should stand. One answer per question. Answers already "
+        "submitted on the card stand.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -1123,16 +1194,17 @@ class TakeOwnersIdea(AdTool):
                     "the owner already answered while you were working. Read their reply."
                 )
             card = open_card(session)
-            if self.idea_numbers is not None:
+            idea_numbers = list(dict.fromkeys(self.idea_numbers or [])) or None
+            if idea_numbers is not None:
                 if card is None or "buy" not in card.card:
                     raise Refused("there is no open Ideas card for making several ads.")
                 if self.idea is not None or self.idea_number is not None:
                     raise Refused("give the list of chosen ideas on its own.")
-            job = (
-                _typed_draft(session, call, self.ad)
-                if card is not None and "buy" in card.card
-                else _the_ad(call, self.ad)
-            )
+            draft_note = ""
+            if card is not None and "buy" in card.card:
+                job, draft_note = _typed_draft(session, call, self.ad)
+            else:
+                job = _the_ad(call, self.ad)
             if job is None or not page_read(job):
                 raise Refused("there is no product page to make an ad from yet.")
             selected = job.chosen_plan or {}
@@ -1184,8 +1256,8 @@ class TakeOwnersIdea(AdTool):
                         option=option,
                         seconds=seconds,
                         ideas=(
-                            [number - 1 for number in self.idea_numbers]
-                            if self.idea_numbers is not None
+                            [number - 1 for number in idea_numbers]
+                            if idea_numbers is not None
                             else None
                         ),
                     )
@@ -1215,6 +1287,8 @@ class TakeOwnersIdea(AdTool):
                     or LENGTH_TARGET in selected
                     and selected.get("idea") is None,
                 )
+                if draft_note:
+                    result = f"Code changed: {draft_note}.\n{result}"
             call.result = result
             call.save(update_fields=["result"])
         return result
@@ -1239,7 +1313,7 @@ class TakeOwnersIdea(AdTool):
                 choices[LENGTH] = length["seconds"].index(seconds)
             else:
                 choices.pop(LENGTH, None)
-        if self.idea is not None or self.idea_numbers is not None:
+        if self.idea is not None or self.idea_numbers:
             return choices, has_option
         if self.idea_number is not None:
             choices["plan"] = self.idea_number - 1
