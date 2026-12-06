@@ -513,6 +513,25 @@ def test_clip_lengths_are_fitted_and_the_agent_can_end_a_run_with_no_clip(
     assert results_of("draw_scene_picture")[-1].startswith("Started")
     producer.steps.run_next()
 
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    film_tool = tools["film"]
+    assert "only a scene you made in this chat can be redone" in film_tool.description
+    assert "Start independent films in one turn." not in film_tool.description
+    fields = film_tool.arguments.model_fields
+    assert "people, colour, start photo or place" in (fields["picture"].description or "")
+    assert "The clip lands on this exact picture" in (fields["end_picture"].description or "")
+    assert "Code fits missing or out-of-range" in (fields["seconds"].description or "")
+    assert "saved cast in its current voice" in tools["reuse_clip"].description
+
+    scene = Job.objects.get().scenes.get(number=1)
+    scene.line = " ".join([line, line, line])
+    scene.save(update_fields=["line"])
+    producer.told("Film the long line.", film(seconds=1), turn())
+    assert "Shorten the line or split it across scenes." in results_of("film")[-1]
+    assert not producer.steps.held
+    scene.line = line
+    scene.save(update_fields=["line"])
+
     expected = h3_clip_seconds(len(line.split()))
     for asked, length in (("4", expected), (16, 15), (5, expected)):
         producer.told("Try filming the shot.", film(seconds=asked), "I started the clip.")

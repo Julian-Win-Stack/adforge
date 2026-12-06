@@ -90,8 +90,17 @@ def test_the_producer_fits_clean_seconds_and_keeps_the_clip(
 ) -> None:
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
-    tool = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "keep_clip")
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    tool = tools["keep_clip"]
     assert "clean_seconds" in tool.arguments.model_json_schema()["required"]
+    fields = tool.arguments.model_fields
+    advice = fields["clean_seconds"].description or ""
+    assert "Code sorts reversed times" in advice and "At least two seconds" not in advice
+    assert "Code moves the mark" in (fields["key_moment_seconds"].description or "")
+    assert "line, voice, person or place changed" in " ".join(tool.description.split())
+    assert "film a different shot for the same purpose first" in " ".join(
+        tools["give_up"].description.split()
+    )
     producer.told(
         "Keep the useful stretch.",
         keep(2, still_wrong="The end drifts."),
@@ -355,7 +364,10 @@ def test_the_producer_can_look_at_and_keep_the_earlier_clip_after_a_remake(
         turn(),
     )
     assert results_of("see")[-1].startswith("Showing scene 2")
-    assert "Kept the earlier clip" in results_of("keep_clip")[-1]
+    answer = results_of("keep_clip")[-1]
+    assert "Kept the earlier clip" in answer
+    assert "will play 3 seconds" in answer
+    assert "film again" not in answer
     [selected] = [clip for clip in versions(api, producer) if clip["in_ad"]]
     assert selected["number"] == original["number"]
 
