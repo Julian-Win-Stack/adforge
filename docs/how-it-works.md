@@ -12,7 +12,8 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    watched video moments, offers the Ideas card, and waits for the owner's go. Product facts
    come from the page and the owner. An attached reference ad can supply the hook, scene order
    and pace when the owner asks to follow it. The first page tool that brings the page into the
-   conversation carries the planning tips. [Page intake](../backend/agents/producer_page.py) · [First reply](../backend/agents/first_reply.py) · [Product comparison](../backend/agents/producer_comparison.py) · [Reference ads](../backend/agents/producer_reference_ads.py) · [Ideas card](../backend/agents/plan_card.py)
+   conversation carries the planning, people and talking-scene tips. The first Ideas card's tool
+   reply carries the sound tips, which the Producer reads with the owner's go. [Page intake](../backend/agents/producer_page.py) · [First reply](../backend/agents/first_reply.py) · [Product comparison](../backend/agents/producer_comparison.py) · [Reference ads](../backend/agents/producer_reference_ads.py) · [Ideas card](../backend/agents/plan_card.py)
 2. **Save the plan.** The Producer writes the idea sentence and the purpose of each scene.
    The Producer chooses one look for the ad’s light, place, colours and movement from its
    feeling and the product. The app adds the saved look verbatim to drawn picture
@@ -66,8 +67,9 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    a change to the whole ad. [Filming](../backend/agents/one_agent_filming.py) · [Clip judge](../backend/jobs/clip_judge.py)
    A flawed clip's clean stretch must be within half a second of the planned length while
    tries remain, except when the owner asked for a remake and the Producer keeps the earlier take.
-5. **Edit and join.** The last settled scene triggers editing and sound tips when they are
-   still due. A plan made entirely of text or already-kept footage can enter editing on save.
+5. **Edit and join.** The last settled scene triggers the editing tips. It also brings the
+   sound tips when the chat skipped the Ideas card. A plan made entirely of text or
+   already-kept footage can enter editing on save.
    The Producer sets cut windows, makes or reuses the music, saves a words page and joins.
    When it keeps the key-moment clip, it marks where the moment happens inside that clip.
    The cut must show at least one second of the marked moment, or all of a shorter moment.
@@ -180,19 +182,19 @@ keeps its short reminders.
 
 | Moment | Tool | Tip files |
 | --- | --- | --- |
-| The full product page is first shown | `read_page`, `use_photos` or `see_page` | Planning, starting guide, ad examples, choosing the person, product shots, and setting the scene |
-| The Ideas card is shown | `show_plan_card` | People when an idea puts someone on screen, and talking scenes when an idea has spoken lines |
+| The full product page is first shown | `read_page`, `use_photos` or `see_page` | Planning, starting guide, ad examples, choosing the person, product shots, setting the scene, people, and talking scenes |
+| The Ideas card is shown | `show_plan_card` | Sound. If the full page did not bring them, people tips for ideas that show a person and talking-scene tips for ideas with a spoken line |
 | A plan is saved | `write_plan` | Checking, plus any people or talking-scene tips the chat has yet to receive for scenes with a person or a line |
 | An edit or addition introduces a new kind of scene | `edit_scene` or `add_scene` | The relevant scene tips the chat has yet to receive |
-| The last scene is kept or given up | `keep_clip` or `give_up` | Editing and sound |
-| A saved plan or edit leaves every scene ready for editing | `write_plan`, `edit_scene`, `add_scene` or `remove_scene` | Editing and sound |
+| The last scene is kept, reused or given up | `keep_clip`, `reuse_clip` or `give_up` | Editing, plus sound if still due |
+| A saved plan or edit leaves every scene ready for editing | `write_plan`, `edit_scene`, `add_scene` or `remove_scene` | Editing, plus sound if still due |
 
-Replies with full page tips stay whole until a plan is saved. Product-shot and setting
-tips can stay in a folded reply during scene work. Checking stays whole during scene work.
-Replies carrying people or talking-scene tips stay whole from the Ideas card through the
-last filmed scene being kept or given up. Editing and sound stay whole until every ad with
-scenes has been shown to the owner. If the owner starts another ad later, the relevant tips
-can return in the folded reply while the new ad needs them.
+The full page reply stays whole while the Producer plans and makes scenes. A reply carrying
+fallback people or talking-scene tips also stays whole during this work, and checking stays
+whole while scenes are being made. The sound reply stays whole during planning and scene
+work. The editing and sound replies stay whole until every ad with scenes has been shown to
+the owner. When an older reply has already folded, the relevant scene, sound and editing
+tips can return while the current ad needs them.
 The [tip table](../backend/agents/producer_tips.py) sets these rules.
 
 ## Asked changes
