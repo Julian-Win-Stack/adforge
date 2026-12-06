@@ -148,29 +148,25 @@ def draw_starting_picture(
     refused_models.update(inherited_refusals)
     if any(pick.item in refused_models for pick in picks):
         raise Refused("Leave out the refused shop model photo and use other product references.")
-    shop_models = [originals[pick.item] for pick in picks if pick.whole_shop_model]
-    if shop_models and (
-        not redraw_allowed
-        or any(
-            not (
+    for pick in picks:
+        # Only an original shop photo, in a scene without the ad's saved person, can carry a
+        # whole shop model; code clears the flag on any other pick (as the call's answer said).
+        photo = originals[pick.item]
+        if pick.whole_shop_model and not (
+            redraw_allowed
+            and (
                 isinstance(photo.source, PagePhoto)
                 or (isinstance(photo.source, OwnerPhoto) and photo.file == photo.source.original)
             )
-            for photo in shop_models
-        )
-    ):
-        raise Refused(
-            "Use a whole shop model reference only from an original shop photo for a "
-            "drawn scene of someone using the product without the ad's saved person."
-        )
+        ):
+            pick.whole_shop_model = False
+    shop_models = [originals[pick.item] for pick in picks if pick.whole_shop_model]
     if editing is None:
         _note_missing_product_photos(scene, originals)
     packaging = _packaging_photo(scene, originals, picks)
     if packaging is not None and used >= pick_limit:
-        raise Refused(
-            f"{pick_limit} at most, counting the packaging photo code adds; "
-            "remove one of your picks."
-        )
+        # No room for the packaging photo code adds: leave it out, not one of the picks.
+        packaging = None
     for number, pick in enumerate(picks, 2 if editing else 1):
         original = originals[pick.item]
         item = (
@@ -314,7 +310,8 @@ def draw_starting_picture(
         if shop_models:
             refusal += (
                 f" {_SHOP_MODEL_REFUSAL} using other product references. "
-                "Leave out the shop model photo."
+                "Leave out the shop model photo. Pictures made from that photo can't be "
+                "edited either; draw a fresh one."
             )
         raise Refused(refusal) from None
     ruling = check(

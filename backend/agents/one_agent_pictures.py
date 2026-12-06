@@ -37,8 +37,10 @@ END = SceneStep.Kind.END_SCENE_PICTURE
 
 class UseShopPhoto(AdTool, PhotoFit):
     """Fit an original shop photo as the scene's starting picture. Crop around a focus or
-    extend the background to fit the tall frame. A photo needs 600 real pixels across the
-    fitted frame. A photo below that line can still be a reference in draw_scene_picture."""
+    extend the background to fit the tall frame. Under 600 real pixels across the fitted
+    frame a photo looks soft; it can be a reference in draw_scene_picture instead. A photo that
+    failed the on-screen check, or a plain product-alone photo for a product shot planned
+    with a setting or distance, is better as a reference in draw_scene_picture too."""
 
     name = "use_shop_photo"
     scene: int
@@ -97,26 +99,31 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = self.photo(scene)
+        changes = [self.focus_note()]
         if not shop_photo_detail.allowed_by_plan(scene, original):
-            raise Refused(
-                "Choose a shop photo in a place, or use edit_scene to save the reason "
-                "this shot needs that plain photo before fitting it."
+            changes.append(
+                f"Code fitted plain library photo {self.library_item} although the plan gives "
+                "this product shot a setting or distance."
             )
         one_agent_scenes.require_idle_scene(scene)
-        override = self._check_detail(call, scene, original)
-        if isinstance(override, Refused):
-            return override
-        # After the detail check, so a photo too small or unreadable is refused for that.
+        override, low_detail = self._check_detail(call, scene, original)
+        changes.append(low_detail)
+        # The gate's reason (its notice is kept) becomes a note: code fits the photo anyway.
         if not_on_screen := shop_photo_refusal(call, original, self.owner_photo_quote, scene):
-            # Returned, not raised, so its notice is kept.
-            return Refused(not_on_screen)
+            changes.append(f"Code fitted it anyway. {not_on_screen}")
+        note = " ".join(change for change in changes if change)
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
-                return self._start_fit(call, scene, original, override)
+                answer = self._start_fit(call, scene, original, override)
         except PhotoFitRefused as refusal:
             refusal.record()
             return refusal
+        if not note:
+            return answer
+        if isinstance(answer, ToolResult):
+            return ToolResult(f"{answer.text} {note}", answer.pictures)
+        return f"{answer} {note}"
 
     def _start_fit(
         self, call: ToolCall, scene: Scene, original: library.LibraryEntry, override: float | None
@@ -167,26 +174,26 @@ class UseShopPhoto(AdTool, PhotoFit):
 
     def _check_detail(
         self, call: ToolCall, scene: Scene, original: library.LibraryEntry
-    ) -> float | Refused | None:
-        """Give an override's measured detail, a refusal, or None for an ordinary fit."""
+    ) -> tuple[float | None, str]:
+        """Give an override's measured detail (None for an ordinary fit) and a note on a
+        photo with less detail than a sharp starting picture needs."""
         measurement = photo_quality.measure_file(scene.job, original.file)
         if measurement is None:
-            return None
-        detail = shop_photo_detail.real_pixels(measurement, self.method, self.focus_x, self.focus_y)
+            return None, ""
+        x, y = self.focus()
+        detail = shop_photo_detail.real_pixels(measurement, self.method, x, y)
         floor = shop_photo_detail.MIN_REAL_PIXELS
         if detail >= floor:
-            return None
+            return None, ""
         if shop_photo_detail.owner_asked_for_shot(
             call, scene, self.library_item, self.owner_photo_quote
         ):
-            return detail
-        alternative = shop_photo_detail.alternative(
-            scene, original, measurement, self.method, self.focus_x, self.focus_y
-        )
+            return detail, ""
+        alternative = shop_photo_detail.alternative(scene, original, measurement, self.method, x, y)
         reason = (
-            f"Library photo {self.library_item} would give {int(detail)} real pixels across "
-            f"the frame with the {self.method} fit. A starting picture needs {floor}. "
-            "Use this photo as a drawing reference with draw_scene_picture." + alternative
+            f"Library photo {self.library_item} gives {int(detail)} real pixels across "
+            f"the frame with the {self.method} fit, under the {floor} of a sharp starting "
+            "picture. Code fitted it anyway; it may look soft." + alternative
         )
         notices.post_notice(
             scene.job,
@@ -195,7 +202,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             Message.Level.PROBLEM,
             scene=scene.number,
         )
-        return Refused(reason)
+        return None, reason
 
 
 def fit_photo(step: SceneStep) -> ProducedItem:
@@ -329,16 +336,17 @@ class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
     scene: int
 
     def run(self, call: ToolCall) -> ToolResult:
+        x, y, closeness, changed = self.clamped()
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             picture = one_agent_scenes.starting_picture(scene, self.picture)
-            shown, pixels = close_frame_images(
-                scene, picture, self.crop_x, self.crop_y, self.closeness
-            )
+            shown, pixels = close_frame_images(scene, picture, x, y, closeness)
             call.job = scene.job
             call.save(update_fields=["job"])
         return ToolResult(
-            f"Close frame {call.pk} previews the crop of picture {picture.pk}. {pixels}", shown
+            f"Close frame {call.pk} previews the crop of picture {picture.pk}. {pixels}"
+            + (f" {changed}" if changed else ""),
+            shown,
         )
 
 
