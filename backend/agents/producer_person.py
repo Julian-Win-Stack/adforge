@@ -350,8 +350,7 @@ class CreateCastPerson(CreatePerson):
 
 
 class RemakeCastPerson(RemakePerson):
-    """Change one named cast member's look, voice or both. If their existing clips need
-    refilming, get the owner's clear approval using the named proposal and exact reply."""
+    """Change one named cast member's look, voice or both."""
 
     person_name: CastName | None = Field(default=None, alias="name")
     age: str | None = Field(

@@ -248,8 +248,7 @@ def start_owner_link(session: Session) -> ToolCall | None:
 
 class ReadPage(Tool):
     """Start a job for an ad, from the link to the product's page. Reads the page and keeps
-    its text and its product photos: everything the ad says and shows comes from them. Says
-    which photos were skipped and why."""
+    its text and its product photos. Says which photos were skipped and why."""
 
     name = "read_page"
     stops_ad_when_filter_blocks = True
