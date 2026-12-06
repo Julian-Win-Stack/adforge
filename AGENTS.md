@@ -16,6 +16,16 @@ AdForge: a chat agent that turns a product page into a short video ad. Django + 
 - **Replies:** short and plain, problems named in words, one question at a time. Apologize first when wrong.
 - Pushing, opening PRs and merging don't need his yes.
 
+## What the Producer is told or refused
+
+Julian, Dec 5 2026: no absolute rule and no refusal in code unless it is necessary. Sort every rule the Producer reads, and every refusal, by one test:
+
+1. **Truth**: breaking it makes the ad false or unusable (wrong product or option; a claim, price or review the page and owner don't give; something made up shown as the shop's own; against the owner's own words; an ad that can't play). It stays, and only this group may be a refusal, as the last net after the Producer was told.
+2. **Model fact**: what the picture or video model breaks. Tell it as a fact with its reason ("the model does Y, so Z helps") at the step where it matters, never as "never".
+3. **Story or taste**: reasons to buy, shots, how many, order, length, where a story line comes from. No rule, no refusal; advice with its reason may stay.
+
+A required box may refuse a blank, but never judges what is written in it. A contradictory call to a paid step is refused; a harmless slip in a free step is fixed by code and the answer says so. When proposing a change to what the Producer is told or refused: tell first (the fact, or what a box means, at the step where it writes); a new refusal needs group 1 plus a real run where the Producer still got it wrong after being told, and the proposal names it as a refusal with that evidence; advice from another company's agent never becomes an "every ad must" rule or box; a rule nobody can tie to a graded or measured failure is removed, not kept because it exists.
+
 ## Coding standards
 
 - Prompt rules must be general, never hardcoded to a tested product: `CODING_STANDARDS.md`. Find the root cause first.
