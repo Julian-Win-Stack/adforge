@@ -201,6 +201,7 @@ PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
     "gpt-6.1-sol": (Decimal("2.00"), Decimal("10.00")),
     "gpt-5.6-sol": (Decimal("4.00"), Decimal("20.00")),
     "gpt-5.6-terra": (Decimal("2.00"), Decimal("12.00")),
+    "claude-opus-5-5": (Decimal("4.00"), Decimal("20.00")),
 }
 
 # US dollars per million tokens for picture models: (text input, picture input, picture

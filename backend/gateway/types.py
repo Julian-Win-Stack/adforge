@@ -362,6 +362,8 @@ class TurnReply:
     input_tokens: int
     output_tokens: int
     reasoning: str = ""
+    # What the turn cost, when the provider prices it itself (Claude, with cache reads).
+    cost_usd: Decimal | None = None
 
 
 class AgentProvider(Protocol):
