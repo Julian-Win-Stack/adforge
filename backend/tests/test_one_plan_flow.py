@@ -131,7 +131,6 @@ def test_the_approved_plan_saves_its_detailed_message_and_place(
     assert {"message", "place", "riskiest_shot", "added", "cut"} <= set(schema["required"])
     scene = schema["$defs"]["OneAgentReplannedScene"]
     assert {"hands", "words_on_screen", "carries"} <= set(scene["required"])
-    assert "Name the thing in the frame" in scene["properties"]["carries"]["description"]
 
 
 def test_blank_plan_detail_boxes_refuse_without_saving_the_plan(

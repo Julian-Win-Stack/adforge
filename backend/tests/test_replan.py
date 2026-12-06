@@ -678,6 +678,32 @@ def test_a_kept_scene_with_no_earlier_detail_refuses_the_blank_box(
     assert list(job.scenes.values_list("pk", flat=True)) == before
 
 
+def test_a_removed_scene_cannot_supply_blank_replan_boxes(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    producer.told("Remove scene 3.", ("remove_scene", {"scene": 3}), "I removed it.")
+    assert "scene 3 removed" in results_of("remove_scene")[-1]
+    job = Job.objects.get()
+    before = list(job.scenes.values_list("pk", flat=True))
+    chosen = job.chosen_plan
+
+    answer = _replan(
+        producer,
+        [
+            _kept(1),
+            _kept(2),
+            free_scene_from(NEW_MIDDLE)
+            | {"same_as": 3, "hands": "", "words_on_screen": "", "carries": ""},
+        ],
+    )
+
+    assert answer.startswith("Refused:") and "Scene 3: the hands box is blank." in answer
+    job.refresh_from_db()
+    assert job.chosen_plan == chosen
+    assert list(job.scenes.values_list("pk", flat=True)) == before
+
+
 def test_a_filled_box_that_differs_still_makes_the_kept_scene_new(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:

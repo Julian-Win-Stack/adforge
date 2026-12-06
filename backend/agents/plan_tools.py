@@ -748,16 +748,17 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         # Keep the detail, look and completed checkpoint together, including when a worker stops.
         with transaction.atomic():
             job = Job.with_dropped.select_for_update().get(pk=job.pk)
-            detail = None if restoring_archived_plan() else self._plan_detail(job)
+            earlier = _earlier_choices(job)
+            detail = None if restoring_archived_plan() else self._plan_detail(job, earlier)
             look = self.look if detail is None else _look_with_place(self.look or "", self.place)
-            answer = self._save_plan(call, job, needs_watch=needs_watch, look=look)
+            answer = self._save_plan(call, job, earlier, needs_watch=needs_watch, look=look)
             if detail is not None and call.answer == "made":
                 job.refresh_from_db(fields=["chosen_plan"])
                 job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
                 job.save(update_fields=["chosen_plan"])
             return answer
 
-    def _plan_detail(self, job: Job) -> dict[str, Any]:
+    def _plan_detail(self, job: Job, earlier_choices: dict[int, dict[str, Any]]) -> dict[str, Any]:
         detail = {box: getattr(self, box).strip() for box in _PLAN_DETAIL_BOXES}
         for box, words in detail.items():
             if not words:
@@ -768,7 +769,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         for number, scene in enumerate(self.scenes, 1):
             before = (
                 earlier[scene.same_as - 1]
-                if scene.same_as is not None and 0 < scene.same_as <= len(earlier)
+                if scene.same_as is not None
+                and scene.same_as in earlier_choices
+                and 0 < scene.same_as <= len(earlier)
                 else {}
             )
             boxes = {
@@ -781,9 +784,16 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             scenes.append(boxes)
         return {**detail, "scenes": scenes}
 
-    def _save_plan(self, call: ToolCall, job: Job, *, needs_watch: bool, look: str | None) -> str:
+    def _save_plan(
+        self,
+        call: ToolCall,
+        job: Job,
+        earlier: dict[int, dict[str, Any]],
+        *,
+        needs_watch: bool,
+        look: str | None,
+    ) -> str:
         changed: list[str] = []
-        earlier = _earlier_choices(job)
         scenes: list[_StoredReplannedScene] = []
         for number, scene in enumerate(self.scenes, 1):
             saved = earlier.get(scene.same_as) if scene.same_as is not None else None
