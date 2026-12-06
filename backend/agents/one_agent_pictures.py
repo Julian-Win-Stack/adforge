@@ -275,7 +275,7 @@ def edit_picture(step: SceneStep) -> ProducedItem:
     reusable_media.check_ancestry(step.scene, [step.picture.file])
     recover_picture(step, "draw_scene_picture")
     tool = EditScenePicture.model_validate(step.tool_call.arguments)
-    picks, _ = one_agent_scenes.DrawScenePicture(
+    picks, _, _ = one_agent_scenes.DrawScenePicture(
         scene=tool.scene, description=tool.change
     ).references(step.scene)
     return draw_starting_picture(

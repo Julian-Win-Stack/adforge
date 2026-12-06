@@ -292,6 +292,7 @@ def test_out_of_range_crops_are_fitted_and_previewed(
     )
     assert "Code moved the crop centre to 100%, 50%." in results_of("use_shop_photo")[-1]
     cropped = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert cropped.sent is not None
     assert cropped.sent["form"]["focus_x"] == 100
     producer.told(
         "Preview a closer view.",
