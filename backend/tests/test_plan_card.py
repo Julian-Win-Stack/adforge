@@ -607,7 +607,8 @@ def test_the_card_refuses_a_negative_shot_and_the_owner_can_approve_a_short_posi
     producer.fake_model.respond("produce", turn(says="On it."))
     assert _answer(api, session_id, card_id, ideas=[0]).status_code == 201
     assert _chosen()["idea"]["shots"][0]["seconds"] == 0.25
-    assert Job.objects.get(session_id=session_id).target_seconds > 0
+    duration = Job.objects.get(session_id=session_id).target_seconds
+    assert duration is not None and duration > 0
 
 
 @pytest.mark.parametrize(
