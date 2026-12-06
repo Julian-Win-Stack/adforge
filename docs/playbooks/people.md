@@ -6,7 +6,7 @@ This playbook gives advice. A line that code checks says so.
 
 - When a person uses the product, give them one clear action unless the owner asks for a sequence.
 - Draw the starting picture so it sets up that action.
-- Count the hands in frame and say which arms they join.
+- Say what each hand in the frame is doing and whose it is.
 - Use shop photos for the parts, fit and styling you show.
 - A blink, breath or shift of weight can keep a person from looking frozen.
 
@@ -25,7 +25,7 @@ This playbook gives advice. A line that code checks says so.
 - The model tends to get hair wrapping around a round brush, curler or iron wrong, so show the finished hair and make the difference visible.
 - The picture model tends to draw cleaner from single pictures, so try them first. If a needed reference was left out of a scene, try a combined picture and check it before using it.
 - The picture model tends to get the fit and styling wrong when it guesses, so look for a shop photo showing how the product is worn and use its outfit, styling and fit as reference.
-- The picture model tends to add arms or hands unless you count the parts in frame and say what each joins to. When shots happen in the same place, the shared picture can help keep the light consistent.
+- The picture model tends to add arms or hands when the request leaves them vague. What helps is naming each hand in the frame, whose it is and what it is doing, not taking hands out of the frame. For example: "Exactly two hands: her left hand holds the left edge of the box, her right hand enters from the right with one fingertip approaching the top." When shots happen in the same place, the shared picture can help keep the light consistent.
 - The picture model tends to pinch or balance products oddly, so give a natural pose, grip and side to camera. A small item can be held between thumb and fingers, a big one gripped in the whole hand, fingers wrapped around its side. A natural grip may cover part of a label.
 - Unclear printed words tend to come out garbled, so show a photographed plain side instead of placing a hand over the words. A natural grip that happens to cover part of a label is fine.
 - The video model starts repeating movements more naturally from a picture taken mid-action.
@@ -50,5 +50,6 @@ This playbook gives advice. A line that code checks says so.
 
 ## Two people in one picture
 
-- Give each person a different job. Extra hands, blended faces and duplicated objects can show up in a group picture, so start with two or three people at most and inspect the picture at full size before filming.
+- Give each person a different job. Extra hands, blended faces and duplicated objects can show up in a group picture, so start with two or three people at most, say what each person's hands are doing, and inspect the picture at full size before filming.
+- Touching is fine and can carry the feeling: a hand on a shoulder, hand over hand, a fingertip on the product. Name whose hand touches what.
 - When a face appears in several scenes, save one plain portrait in soft, even light, or one whole-person picture when they wear the product. Use the saved picture for every scene with that person. A fresh description alone can let the face drift from one image to the next. When the face is barely seen, keep the words for hair, clothes, place and light the same between requests.
