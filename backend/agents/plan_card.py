@@ -1075,7 +1075,7 @@ def _whole_ad(card: PlanCard | None, idea: dict[str, Any]) -> bool:
     return card is not None and bool(card.card.get(WHOLE_AD)) and bool(idea.get("shots"))
 
 
-def _idea_detail(idea: dict[str, Any], *, whole_ad: bool) -> str:
+def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str = "") -> str:
     why = idea.get("why") or idea.get("doubt") or ""
     difference = idea.get("different_from_video", "")
     shots = idea["shots"] if whole_ad else []
@@ -1095,11 +1095,16 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool) -> str:
         detail += f" Face: {FACE_KINDS[face]}."
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
+    if special:
+        detail += f" What is special about this item: {special}"
+    if special_shot := idea.get("special_shot"):
+        detail += f" The shot that shows it: {special_shot} Keep that shot in the plan."
     return detail
 
 
 def _detail(card: PlanCard | None, idea: dict[str, Any]) -> str:
-    return _idea_detail(idea, whole_ad=_whole_ad(card, idea))
+    special = str(card.card.get("special") or "") if card is not None else ""
+    return _idea_detail(idea, whole_ad=_whole_ad(card, idea), special=special)
 
 
 def _said(question: dict[str, Any], picked: dict[str, Any], *, seconds: int | None = None) -> str:
