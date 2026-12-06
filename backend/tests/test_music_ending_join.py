@@ -99,7 +99,7 @@ def test_a_music_only_ad_keeps_one_stretch_of_music_and_fades_under_its_card(
     rendered = file_store.read(ad.file)
     knocks = _heard(rendered, tmp_path, "highpass=f=3000:p=2,highpass=f=3000:p=2")
     assert ad.music_beat_cuts == [1, 2, 3]
-    for cut in ad.cuts[:-1]:
+    for cut in ad.cuts:
         assert (
             knocks[round((cut["end"] - 0.04) * RATE) : round((cut["end"] + 0.04) * RATE)].max()
             > 0.01
