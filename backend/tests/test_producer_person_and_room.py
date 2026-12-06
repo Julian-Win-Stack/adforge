@@ -417,7 +417,11 @@ def test_unchanged_presenter_voice_does_nothing_even_with_an_unused_photo(
 ) -> None:
     job = shown.job
     paid_before = len(paid_for())
-    proposal = {"remake": "voice", "voice": job.person_voice, "gender": job.person_gender}
+    proposal: dict[str, str | int] = {
+        "remake": "voice",
+        "voice": job.person_voice,
+        "gender": job.person_gender,
+    }
     if unused_photo:
         proposal["photo"] = 1  # The chat has no such owner photo.
     owner_says(fake_model, say, "Keep her voice.", ("remake_person", proposal))
