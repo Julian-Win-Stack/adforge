@@ -153,8 +153,8 @@ _USE_SHIPPED_FONTS = r"""
     const allowed = new Set(fonts);
     function family(value) {
         if (!value || /\bvar\s*\(/i.test(value)) return value;
-        const parts = Array.from(value.matchAll(/\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,]+)\s*(?:,|$)/g),
-            match => match[1].trim());
+        const font = /\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,]+)\s*(?:,|$)/g;
+        const parts = Array.from(value.matchAll(font), match => match[1].trim());
         if (!parts.length) return value;
         const kept = parts.filter(part =>
             allowed.has(part.trim().replace(/^[\x22\x27]|[\x22\x27]$/g, "").toLowerCase())
