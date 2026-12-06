@@ -2,7 +2,7 @@
 
 This playbook gives advice. A line that code checks says so.
 
-## Five reminders
+## Reminders
 
 - Draw the product in its real setting. Start from a shop photo that shows the place or preserves a detail that matters.
 - Keep the product large enough to read its label.

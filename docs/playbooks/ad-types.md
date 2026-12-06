@@ -2,7 +2,7 @@
 
 This playbook gives advice. A line that code checks says so.
 
-## Five reminders
+## Reminders
 
 - Ideas may share one true reason to buy, told with different people or moments.
 - Pick ideas the product page can support with evidence.

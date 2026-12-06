@@ -1,8 +1,8 @@
 # Talking-scene playbook
 
-This playbook gives advice, and the shop owner's ask wins over it. A line that code checks says so.
+This playbook gives advice. A line that code checks says so.
 
-## Five reminders
+## Reminders
 
 - Keep the line under about 10 words.
 - Use one speaker per clip.
@@ -31,8 +31,6 @@ This playbook gives advice, and the shop owner's ask wins over it. A line that c
 - Check that the mouth moves on the words and stops between them.
 - A long scripted line can come out as word salad. Say "she says these exact words", shorten it or split it into two clips.
 - Leave pronunciation hints out of the prompt. The model speaks them.
-- Compare what was said in every talking clip with its script.
-- Keep the script. Fix the clip if it says something different.
 
 ## For any talking scene
 
@@ -56,11 +54,11 @@ These have worked as advice:
 
 - Write in short, plain words the way people talk. Keep each line to one thought and have the person say the script word for word without additions. Longer lines tend to garble in the middle, so use the limit code gives you and aim for fewer words when you can.
 - Frame the speaker from the waist up or wider. Give them one natural action, like a lean, a gesture or holding the product, since a moving mouth on a still body looks artificial.
-- A big laugh or a wide grin in close-up can warp the mouth or teeth. Check an unusual name with the owner, since a pronunciation hint may be spoken out loud. Keep claims to what the shop supports.
+- A big laugh or a wide grin in close-up can warp the mouth or teeth. Check an unusual name with the owner, since a pronunciation hint may be spoken out loud.
 - Use the read-back to compare what the model said with the line. Redo a clip with a wrong word. Cut in the gaps and start the scene just before the first word so it stays whole.
 
 ### Two speakers, one conversation
 
 - Film one clip for each speaker in a plan with two people speaking. This lets you check and redo each line on its own. Two speakers in one generation can swap voices or move their lips at the wrong time.
 - Start both clips from pictures of the same room, with matching light, props and time of day. Have one person look a little to the left and the other a little to the right so their looks meet. Close up gaps that make it feel like two separate videos. A wide scene with both people at the start or end shows they are together.
-- Reuse each person's portrait and voice words across their clips so the face and voice stay familiar.
+- Reuse each person's portrait across their clips so the face stays familiar.

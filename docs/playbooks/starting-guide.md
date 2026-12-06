@@ -2,7 +2,7 @@
 
 This playbook gives advice. A line that code checks says so.
 
-## Five reminders
+## Reminders
 
 - Name the buyer's main doubt and pick an ad that answers it.
 - Build the idea on what makes this product sell.

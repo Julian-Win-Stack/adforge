@@ -2,7 +2,7 @@
 
 This playbook gives advice. A line that code checks says so.
 
-## Five reminders
+## Reminders
 
 - Put a short hook on the first shot.
 - Keep words clear of faces, the product and app controls.

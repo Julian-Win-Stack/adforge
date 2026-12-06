@@ -2,7 +2,7 @@
 
 This playbook gives advice. A line that code checks says so.
 
-## Five reminders
+## Reminders
 
 - When a person uses the product, give them one clear action unless the owner asks for a sequence.
 - Draw the starting picture so it sets up that action.

@@ -1,8 +1,8 @@
 # Choosing the person
 
-This playbook gives advice, and the shop owner's ask wins over it. A line that code checks says so.
+This playbook gives advice. A line that code checks says so.
 
-## Five reminders
+## Reminders
 
 - Try a different look in an extra ad when testing another audience.
 - Start with the people the shop already shows.
@@ -18,7 +18,7 @@ This playbook gives advice, and the shop owner's ask wins over it. A line that c
 4. Set the scene in the place and moment the product would really be used.
 5. Use the shop photos to guide the style. An everyday outfit suits an ordinary character or a result the buyer needs to trust.
 
-Use clear shop photos for age, gender and style. Cast a new person of similar age and style. To test another audience, make an extra ad and keep the one for the shop's buyers.
+To test another audience, make an extra ad and keep the one for the shop's buyers.
 
 ## Who the idea needs
 
@@ -31,10 +31,9 @@ Let the product fill the shot on its own when the design is the selling point. S
 Use these examples when they fit the idea.
 
 - **Product close-up.** Show the item alone or use one hand for scale.
-- **Gift.** Show the giver and receiver sharing the moment of giving.
 - **Creator.** An ordinary-looking peer can make a result the buyer needs to trust feel credible.
 - **Joke.** If two people's reactions are the joke, cast two types the viewer would recognise and give them reactions that make the joke land.
-- **Before and after.** Where a comparison is appropriate, use real evidence from the person who had the problem, or show a verified result without a generated person. A made-up result is a false claim. Keep before-and-after pictures of bodies and skin out of the ad, as in the people playbook.
+- **Before and after.** Where a comparison is appropriate, use real evidence from the person who had the problem, or show a verified result without a generated person. A made-up result is a false claim.
 
 ### Examples by kind of product
 
@@ -46,15 +45,8 @@ Choose the person and framing for the actual product and buyer. These are exampl
 - **Kitchen tool.** Show the task and the person's reaction to it.
 - **Product for a pet or child.** Show how the owner or parent uses the product with the pet or child. Keep the child's setting, action and framing suitable for a family ad.
 
-## Describe someone recognisable
-
-Vague words like “beautiful,” “smiling,” “perfect skin,” “posing” and “golden hour” tend to return a glossy face looking straight at the lens. Give an age, particular hair and clothes, natural skin, a place that shows who they are and a task.
-
-**Weak example** — “A beautiful smiling model with perfect skin posing at golden hour.”
-
 ## Common casting mistakes
 
 - Casting from habit can make the shop's real buyers feel the product is for someone else.
 - Once a picture looks like an ad, the viewer starts judging the picture and loses the feeling.
-- Showing just the giver leaves out the moment the viewer can imagine wearing or using the gift.
 - Too many people can make faces or limbs blend together and obscure who the buyer is.

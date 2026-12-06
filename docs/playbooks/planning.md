@@ -2,7 +2,7 @@
 
 This playbook gives advice. A line that code checks says so.
 
-## Five reminders
+## Reminders
 
 - Set a product shot where the product is used. Start from a shop photo that shows that place or preserves a detail that matters.
 - Have something visibly move in the first second.
