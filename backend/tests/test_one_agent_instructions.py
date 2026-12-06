@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,9 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     guidance = {name: spec.description.partition("\n\n")[2] for name, spec in specs.items()}
     schemas = {name: spec.arguments.model_json_schema() for name, spec in specs.items()}
     descriptions = {name: " ".join(spec.description.split()) for name, spec in specs.items()}
+    prompt = "\n".join(
+        (" ".join(request.instructions.split()), *descriptions.values(), json.dumps(schemas))
+    )
 
     def field(tool: str, name: str) -> str:
         return schemas[tool]["properties"][name]["description"]
@@ -111,6 +115,10 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     )
     assert "Joining again shows a words-page change" not in guidance["write_words_page"]
     assert "If an edit the owner requested cannot be made" not in guidance["write_words_page"]
+    assert (
+        "Save the words and graphics as HTML with inline CSS over the ad."
+        in (descriptions["write_words_page"])
+    )
     assert descriptions["write_words_page"].count("without filming anything.") == 1
     assert "Ask again only if the work cannot continue at all." in request.instructions
     assert "Report remaining problems with the finished videos." in request.instructions
@@ -158,6 +166,44 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
         in idea["different_from_video"]["description"]
     )
     assert "A slower playback speed isn't available." in guidance["film"]
+
+    # Scene numbers and the Idea schema recur in the tools that use them. Option guidance
+    # applies to both card option boxes. These lines each have one place in the prompt.
+    for retained in (
+        "Every product fact comes from the page or the shop owner.",
+        "A comparison never replaces the product already read for the ad.",
+        "Answers already submitted on the card stand.",
+        "Choose parts of already filmed clips, then give the ad's timeline.",
+        "Replaces this ad's page without filming anything.",
+        "To keep it, leave the scene's other boxes empty",
+        "Keep a clip the shop owner names on the scene card, even if it failed a check.",
+        "every scene showing it without a clip yet takes the change",
+        "Name only the ads they named.",
+        "Then call again the tools still needed",
+        "The owner video's chat number when your pick follows its breakdown.",
+        "A slower playback speed isn't available.",
+    ):
+        assert prompt.count(retained) == 1, retained
+
+    for duplicate in (
+        "give the ad number in every call about an ad",
+        "give the ad and scene numbers in every call about a scene",
+        "A comparison requested later can answer a question",
+        "except an option no photo shows",
+        "Recorded answers stand.",
+        "The answer gives the resulting timeline",
+        "Joining again shows a words-page change",
+        "If an edit the owner requested cannot be made",
+        "Put spoken lines in the plan and visible words on the words page.",
+        "If something still cannot be made",
+        "give same_as and leave its other boxes empty",
+        "When the owner names a clip to keep",
+        "Use the corrected part in every shot",
+        "If a clip is already being filmed",
+        "Draw or film for the filed change only if",
+        "Use this when the owner asks to stop, cancel, ignore, skip",
+    ):
+        assert duplicate not in prompt, duplicate
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
