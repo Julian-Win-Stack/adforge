@@ -200,7 +200,6 @@ def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
         steps.run_next()
 
     offered_photos = "Shop photos no scene of this ad starts from yet"
-    close_view = "The picture model tends to redraw small fine detail wrong"
     for attempt in range(1, 4 if second_fails else 3):
         fake_model.respond("produce", turn(calls=[draw()]))
         say(f"Draw scene 1, attempt {attempt}.")
@@ -216,25 +215,22 @@ def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
         if attempt == 1 or not second_fails:
             assert all(
                 phrase not in latest.text
-                for phrase in ("has now failed", close_view, offered_photos)
+                for phrase in ("has now failed", plan_form.CLOSE_VIEW_FACT, offered_photos)
             )
             continue
-        assert "This scene's starting picture has now failed 2 times." in latest.text
-        assert (
-            "Starting pictures of scenes 2 are already those scenes' own; "
-            "filmed again here, two scenes would look the same."
-        ) in latest.text
-        assert plan_form.CLOSE_VIEW_FACT in latest.text
-        assert (
-            offered_photos
-            + (" (use_shop_photo, or the end of a pinned push-in with show_close_frame):")
-            in latest.text
-        )
-        assert [line for line in latest.text.splitlines() if line.startswith("- ")] == [
+        photo_lines = "\n".join(
             f"- {library_items.library_line(item)}"
             for item in library_of(job)
             if item.number in (first_fit.number, passed.number)
-        ]
+        )
+        assert latest.text.endswith(
+            "\nThis scene's starting picture has now failed 2 times."
+            " Starting pictures of scenes 2 are already those scenes' own; "
+            "filmed again here, two scenes would look the same."
+            f" {plan_form.CLOSE_VIEW_FACT} {offered_photos} "
+            "(use_shop_photo, or the end of a pinned push-in with show_close_frame):\n"
+            f"{photo_lines}"
+        )
         shown = latest.pictures[-1]
         cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
         assert any(picture["url"].endswith(shown.key) for picture in cards[0]["pictures"])

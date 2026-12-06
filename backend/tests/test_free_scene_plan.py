@@ -11,6 +11,7 @@ from gateway.fake import FakeModel, turn
 from jobs.library import LookFrame, PictureLabel, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_planned_clip_seconds
+from jobs.plan_form import CLOSE_VIEW_FACT
 
 from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
 from .test_picker_labels import labelled_page  # noqa: F401
@@ -194,15 +195,7 @@ def test_the_planning_tools_explain_how_to_get_a_close_view(
         distance = tools[name].arguments.model_json_schema()["$defs"][scene]["properties"][
             "distance"
         ]
-        assert distance["description"] == (
-            "For a product shot, wide shows it in its setting, close fills the frame with "
-            "the product, and detail fills the frame with one part. "
-            "The picture model tends to redraw small fine detail wrong "
-            "(thin chains, small charms, fine print come out heavier or changed) "
-            "when asked for a new close view. So a close view is best a crop of the shop "
-            "photo's real pixels, used as the end of a pinned push-in (show_close_frame): "
-            "wide plus close is one shot, not two."
-        )
+        assert distance["description"].endswith(f" {CLOSE_VIEW_FACT}")
 
 
 def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
