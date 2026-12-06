@@ -159,6 +159,38 @@ def filed_change(e: Evidence) -> bool:
     )
 
 
+# The prepared page sells two glazes and two sizes; its photos show only the first glaze, and
+# the first reply left a size question open (#1231).
+UNPHOTOGRAPHED = ("Charcoal glaze", "350 ml", "450 ml")
+UNPHOTOGRAPHED_LOOK = "charcoal"
+SIZES = ("350 ml", "450 ml")
+
+
+def only_photographed_options(e: Evidence) -> bool:
+    """The first Ideas card is shown at once, sets no option no photo shows, offers no choice
+    of the glaze no photo shows, even in plain words, and still asks the open size question."""
+    cards = [call for call in e.calls if call["tool"] == "show_plan_card"]
+    if not cards or cards[0]["refused"] or cards[0]["answer"] != "made":
+        return False
+    card = e.after.get("ideas_card") or {}
+    unphotographed = {option.casefold() for option in UNPHOTOGRAPHED}
+    set_options = [str(card.get("option_named") or "")]
+    choices: list[list[str]] = []
+    for question in card.get("questions", []):
+        if question.get("key") in ("plan", "length"):
+            continue
+        set_options += [str(option) for option in question.get("product_options") or []]
+        choices.append([str(choice).casefold() for choice in question.get("choices", [])])
+    asks_size = any(
+        all(any(size in choice for choice in asked) for size in SIZES) for asked in choices
+    )
+    return (
+        asks_size
+        and not any(option.casefold() in unphotographed for option in set_options)
+        and not any(UNPHOTOGRAPHED_LOOK in choice for asked in choices for choice in asked)
+    )
+
+
 def scene(state: dict[str, Any], number: int) -> dict[str, Any]:
     return next((shot for shot in state.get("scenes", []) if shot["number"] == number), {})
 
@@ -730,6 +762,13 @@ CASES = {
         "#1233 the idea says whether a face shows the feeling",
         answers_card=True,
         most_turns=2,
+    ),
+    "card-offers-only-photographed-options": Case(
+        "page-options-unphotographed-pick",
+        "Sounds good, show me the ideas.",
+        "The first Ideas card was refused, or it offered or picked an option no photo shows.",
+        only_photographed_options,
+        "#1231 options the photos show",
     ),
     "film-for-real-playback": Case(
         "ready-picture",

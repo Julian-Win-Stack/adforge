@@ -25,7 +25,10 @@ TOOLS = {
         "offer and end card consistent. Give each a reason to buy, opening, fit and length. "
         "Recommend an idea and why. Use current offers and say if the product is out of stock.\n"
         + QUESTION_RULES
-        + "Carry forward any still-open questions and picks from your first reply as written. "
+        + "Carry forward any still-open questions and picks from your first reply as written, "
+        "except an option no photo shows: offer the options the photos show instead, and say "
+        "so in one short sentence of the opening (for example, the photos show only A, so the "
+        "ad features A). "
         "Add new questions raised by the photos or full page. If there was no first reply, "
         "put every question you need on the card. Pass a decided option as option_named. "
         "Answer questions about the ideas and replace the card when the choices or direction "
