@@ -117,8 +117,8 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
 
 
 class _ReasonFirst(BaseModel):
-    """The idea's first boxes: its reason, its feeling, and how a stranger gets the reason
-    (special_shot).
+    """The idea's first boxes: its reason, its feeling, how a stranger gets the reason, and the
+    shot that shows the item's special thing.
     Listed as OneAgentIdea's last base so these come before the shots in the form."""
 
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
@@ -128,12 +128,19 @@ class _ReasonFirst(BaseModel):
         "full sentence. A mood word gives later steps little to follow. "
         "Leave out what doesn't serve it.",
     )
-    special_shot: str = Field(
+    reason_seen: str = Field(
         description="How a stranger watching with the sound off will see, read or hear this "
-        "reason, and in which shot: an action, an object, a face, or a line of on-screen words "
-        "when a camera cannot show it. It is the shot where what is special about this item "
-        "is seen. Example: a locket's hidden message is opened and readable; a tee's printed "
-        "joke is readable; a name necklace's name is seen."
+        "idea's reason (built_on), whatever it is about: the item, or the person it is for. "
+        "Say who or what is on screen and what happens, or the line of on-screen words when a "
+        "camera cannot show it. A reason about a person is shown through that person, not a "
+        "close-up of the item. Examples, for invented products: a scarf picked for a dad who "
+        "cycles: he is wheeling his bike in, still in his helmet, when she hands it over; a "
+        "tee's printed joke: the joke is readable when he turns around."
+    )
+    special_shot: str = Field(
+        description="The shot in which the viewer sees, reads or hears what is special about "
+        "this item, and how. Example: a locket's hidden message is opened and readable; a tee's "
+        "printed joke is readable; a name necklace's name is seen."
     )
 
 
@@ -499,6 +506,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
         for number, idea in enumerate(self.ideas, start=1):
             if not idea.special_shot.strip():
                 return f"idea {number}, {idea.title!r}, has a blank special_shot box."
+            if not idea.reason_seen.strip():
+                return f"idea {number}, {idea.title!r}, has a blank reason_seen box."
             if problem := _shots_problem(idea, given):
                 return f"idea {number}, {idea.title!r}, {problem}"
         return None
@@ -683,6 +692,7 @@ _NOT_SHOWN = {
     "spoken_lines",
     "shots",
     "special_shot",
+    "reason_seen",
     "shows_gift_box",
 }
 

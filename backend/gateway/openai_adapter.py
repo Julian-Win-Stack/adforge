@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import logging
+import os
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any, cast
 
@@ -262,6 +263,11 @@ class OpenAIProvider:
                         raise unusable(f"it refused: {part.refusal}")
                     says.append(part.text)
             elif item.type == "function_call":
+                if raw_log := os.environ.get("ADFORGE_RAW_ARGUMENTS_LOG"):
+                    # Prototype: the arguments exactly as the model wrote them, key order kept
+                    # (the saved call's jsonb re-sorts keys).
+                    with open(raw_log, "a", encoding="utf-8") as log:
+                        log.write(json.dumps({"tool": item.name, "raw": item.arguments}) + "\n")
                 try:
                     arguments = json.loads(item.arguments)
                 except ValueError as error:
