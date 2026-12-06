@@ -10,7 +10,6 @@ import librosa
 import numpy as np
 from scipy.signal import find_peaks  # type: ignore[import-untyped]
 
-from . import music_ending
 from .music_audio import ANALYSIS_SAMPLE_RATE
 
 HOP = 256  # About 12 ms per onset frame.
@@ -59,31 +58,14 @@ def track_beats(samples: np.ndarray) -> list[float] | None:
 
 
 def warm_up() -> None:
-    """Run the beat tracker and the music ending finder once on a made-up song, so librosa
-    compiles and caches everything they use."""
+    """Run the beat tracker on a made-up song so librosa compiles and caches its code."""
     rate = ANALYSIS_SAMPLE_RATE
     times = np.arange(30 * rate) / rate
     song = 0.25 * np.sin(2 * np.pi * 110 * times)
     for beat in range(60):
         start = round(beat * 0.5 * rate)
         song[start : start + 600] = 0.9 * np.linspace(1, 0, 600)
-    ring = np.arange(4 * rate)
-    hit = 0.8 * np.exp(-6.0 * ring / len(ring)) * np.sin(2 * np.pi * 660 * ring / rate)
-    samples = np.concatenate([song, hit, np.zeros(rate)]).astype(np.float32)
-    ending = music_ending.find_ending(samples, rate)
-    assert isinstance(ending, music_ending.Ending), ending
-    opening = track_beats(samples[: 15 * rate])
-    music_ending.choose_join(
-        samples,
-        rate,
-        0.0,
-        ending,
-        music_ending.beats_near(track_beats, samples, rate, ending),
-        music_ending.Placement(10.0, 13.0, opening, [4.0, 7.0], []),
-    )
-    music_ending.choose_join(
-        samples, rate, 0.0, ending, None, music_ending.Placement(10.0, 13.0, None, [], [])
-    )
+    track_beats(song.astype(np.float32))
 
 
 if __name__ == "__main__":

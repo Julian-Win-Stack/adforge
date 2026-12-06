@@ -13,6 +13,7 @@ import re
 import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from copy import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -95,7 +96,7 @@ from . import (
     side_photos,
     step_lines,
 )
-from .beats import music_beats, music_join, on_the_beat
+from .beats import music_beats, on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
     FACT_CHECK_INSTRUCTIONS,
@@ -132,7 +133,6 @@ from .models import (
     SceneStep,
 )
 from .music_audio import MusicTiming
-from .music_ending import MusicJoin, NoEnding, Placement
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
 from .owner_direction import (
     keeps_exact_line,
@@ -1774,12 +1774,16 @@ class PlanReview:
     fact_error: Exception | None
 
 
-def run_checks(job: Job) -> PlanReview:
+def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
     """Review facts and report timing from the current plan, even if facts are unverified."""
 
     fact_error = None
     try:
-        facts = fact_findings(job, overlays_only=job.words_page is None and legacy_silent_plan(job))
+        facts = fact_findings(
+            job,
+            overlays_only=job.words_page is None and legacy_silent_plan(job),
+            save_review=save_review,
+        )
     except (
         BlockedBySafetyFilter,
         UnusableReply,
@@ -1798,7 +1802,7 @@ def run_checks(job: Job) -> PlanReview:
         end_card_seconds=job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS,
     )
     timing = [finding for scene in scenes if (finding := _line_length_finding(scene))]
-    if not timing and job.status != Job.Status.READY_TO_RENDER:
+    if save_review and not timing and job.status != Job.Status.READY_TO_RENDER:
         job.status = Job.Status.READY_TO_RENDER
         job.save(update_fields=["status"])
     if length_finding := target_length_finding(duration, job.target_seconds):
@@ -1812,7 +1816,9 @@ def run_checks(job: Job) -> PlanReview:
     return PlanReview([*facts, *timing], duration, fact_error)
 
 
-def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProblem]:
+def fact_findings(
+    job: Job, *, overlays_only: bool = False, save_review: bool = True
+) -> list[PlanningProblem]:
     """Check current unreviewed work and return all outstanding factual findings."""
     conversation = _conversation(job, for_fact_check=True)
     excluded_videos = _reference_video_positions(job)
@@ -1847,9 +1853,10 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
     if pending:
         # Keep the paid receipt outside this transaction. If saving stops halfway, the same
         # full batch is still pending and replays that receipt. A concurrent edit is left alone.
-        with transaction.atomic():
-            current = Job.with_dropped.select_for_update().get(pk=job.pk)
-            scenes = list(current.scenes.select_for_update().order_by("number"))
+        with transaction.atomic() if save_review else nullcontext():
+            if save_review:
+                current = Job.with_dropped.select_for_update().get(pk=job.pk)
+                scenes = list(current.scenes.select_for_update().order_by("number"))
             for scene in scenes:
                 asked = pending.get(scene.pk)
                 if asked is None:
@@ -1870,7 +1877,8 @@ def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProb
                             "owner_evidence": evidence,
                         }
                     )
-                scene.save(update_fields=["fact_checked", "fact_check_input", "fact_problems"])
+                if save_review:
+                    scene.save(update_fields=["fact_checked", "fact_check_input", "fact_problems"])
 
     findings = []
     for scene in scenes:
@@ -4800,18 +4808,9 @@ class AdTimeline:
     repeat_music: bool = False
     beat_cuts: tuple[int, ...] = ()
     end_card_seconds: float = END_CARD_SECONDS
-    ending: MusicJoin | NoEnding | None = None
-
-    @property
-    def music_join(self) -> MusicJoin | None:
-        return self.ending if isinstance(self.ending, MusicJoin) else None
 
     def ending_record(self) -> dict[str, Any] | None:
-        """How the music ends, as saved on the finished ad (ProducedItem.music_ending)."""
-        if isinstance(self.ending, MusicJoin):
-            return self.ending.record()
-        if isinstance(self.ending, NoEnding):
-            return {"faded": self.ending.why}
+        """New joins play the song's opening without a recorded splice."""
         return None
 
     @property
@@ -4842,8 +4841,6 @@ class AdTimeline:
         result.append(
             f"End card starts at {self.end_card_start:g}. The ad is {self.seconds:g} seconds long."
         )
-        if line := music_ending_line(self.ending_record()):
-            result.append(line)
         return result
 
     def records(self) -> list[dict[str, Any]]:
@@ -5000,7 +4997,6 @@ def ad_timeline(
     heard = []
     timed = []
     last_words: list[float | None] = []
-    first_word: float | None = None
     warnings: list[tuple[notices.Kind, str]] = []
     for part in scenes:
         scene, clip, transcript = part.scene, part.clip, part.transcript
@@ -5048,9 +5044,6 @@ def ad_timeline(
                 speech = _words_in_window(speech, begin, end)
             lengths.append(end - begin)
             spoken = _words_in_window(words, begin, end) if limited else words
-            opening_words = spoken if window is not None else speech
-            if not measured and opening_words:
-                first_word = opening_words[0]["start"] - begin
             last_word = assembly.last_word_end(spoken)
             if spoken and not assembly.usable_last_word(last_word, held):
                 warnings.append(
@@ -5080,8 +5073,7 @@ def ad_timeline(
         frame = None
         if window is not None or clean is not None:
             assert clip is not None
-            opening = assembly.opening_silence(first_word, lengths[0]) if not measured else 0.0
-            frame = _first_window_frame(clip, begin + opening, end)
+            frame = _first_window_frame(clip, begin, end)
         source_frames.append(frame)
         clip_starts.append(begin)
         measured.append(
@@ -5095,12 +5087,10 @@ def ad_timeline(
     no_footage = [part.clip is None for part in scenes]
     align_with_words = bool(page) or any(no_footage)
     fixed = [text_only or sound for text_only, sound in zip(no_footage, sounded, strict=True)]
-    opening = assembly.opening_silence(first_word, lengths[0])
     end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
     repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
     # Beats are read only as far as the ad can reach, never the whole song.
     beat_room = 0.0 if repeat_music else MUSIC_BEAT_ROOM_SECONDS
-    opening_beats: list[float] | None = None
     if music is not None and not all(fixed):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
@@ -5118,7 +5108,6 @@ def ad_timeline(
                 )
             )
         else:
-            opening_beats = found.times
             playable_from = [
                 max(
                     assembly.minimum_film_seconds(opening=index == 0),
@@ -5164,7 +5153,6 @@ def ad_timeline(
                     start, end = assembly.spoken_clip_bounds(
                         clip_starts[index],
                         lengths[index],
-                        opening if index == 0 else 0.0,
                         last_words[index],
                     )
                     played_lengths[index] = round(end - start, 3)
@@ -5197,13 +5185,11 @@ def ad_timeline(
     for index, (_, _, held) in enumerate(measured):
         if keep_ends[index]:
             clip_starts[index] = max(0.0, held - lengths[index])
-    # Only a spoken opening trims its lead-in beyond the selected clip start.
     placed = assembly.planned_cuts(
         [
             (scene.number, clip, length, "" if page or clip is None else scene.overlay)
             for (scene, clip, _), length in zip(measured, lengths, strict=True)
         ],
-        opening_cut=opening,
         last_words=last_words,
         sounded=sounded,
         clip_starts=clip_starts,
@@ -5220,11 +5206,6 @@ def ad_timeline(
         if not (short or moved):
             continue
         changes = adjustments[index]
-        if index == 0 and opening > 0 and first_word is not None:
-            changes.append(
-                f"Scene {cut.scene}'s cut starts just before its first word at "
-                f"clip second {clip_starts[0] + first_word:g}."
-            )
         spoken_end = spoken_ends[index]
         if spoken_end is not None and round(cut.clip_end, 3) < round(spoken_end, 3):
             changes.append(
@@ -5261,33 +5242,6 @@ def ad_timeline(
                 f"{length} There is no video frame in that cut. Choose a wider window."
             )
     captions = assembly.captions(placed, timed)
-    ending: MusicJoin | NoEnding | None = None
-    if music is not None:
-        if all(fixed):
-            opening_beats = music_beats(
-                music,
-                through=sum(row[2] for row in measured) + end_card_seconds + beat_room,
-                repeat=repeat_music,
-            ).times
-        card_start = placed[-1].end
-        ending = music_join(
-            music,
-            Placement(
-                card_start=card_start,
-                ad_seconds=round(card_start + end_card_seconds, 3),
-                opening_beats=opening_beats,
-                cuts=[cut.start for cut in placed[1:]],
-                speech=assembly.speech_times(placed, captions, sounded=sounded, heard=heard),
-            ),
-        )
-        if isinstance(ending, NoEnding):
-            warnings.append(
-                (
-                    notices.MUSIC_ENDING_NOT_FOUND,
-                    "The music fades out at the ad's end instead of ending on its song's own "
-                    f"final hit: {ending.why}.",
-                )
-            )
     return AdTimeline(
         placed,
         captions,
@@ -5299,7 +5253,6 @@ def ad_timeline(
         repeat_music=repeat_music,
         beat_cuts=beat_cuts,
         end_card_seconds=end_card_seconds,
-        ending=ending,
     )
 
 
@@ -5360,7 +5313,6 @@ def assemble_ad(
             words_layer=layer,
             music_mix=music_mix,
             music_timing=timeline.music_timing,
-            music_ending=timeline.music_join,
             loudness_problem=loudness_problems.append,
         )
         for problem in loudness_problems:

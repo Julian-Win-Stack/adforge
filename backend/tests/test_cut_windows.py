@@ -60,7 +60,7 @@ def test_a_cut_window_joins_only_those_frames_of_a_saved_clip(
     producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad.")
     original = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [(cut["clip_start"], cut["clip_end"]) for cut in original.cuts] == [
-        (0.55, 2.3),
+        (0.0, 2.3),
         (0, 3.5),
         (0, 2.3),
     ]
@@ -73,8 +73,8 @@ def test_a_cut_window_joins_only_those_frames_of_a_saved_clip(
     )
 
     result = results_of("set_cut_windows")[-1]
-    assert "Scene 2" in result and "1.2 to 3.6" in result and "1.75 to 4.15" in result
-    assert "End card starts at 6.45" in result and "9.45 seconds" in result
+    assert "Scene 2" in result and "1.2 to 3.6" in result and "2.3 to 4.7" in result
+    assert "End card starts at 7" in result and "10 seconds" in result
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
     producer.told("Join that version", ("assemble_ad", {}), "Here's the new cut.")
 
@@ -83,11 +83,11 @@ def test_a_cut_window_joins_only_those_frames_of_a_saved_clip(
     assert (middle["clip_start"], middle["clip_end"], middle["start"], middle["end"]) == (
         1.2,
         3.6,
-        1.75,
-        4.15,
+        2.3,
+        4.7,
     )
-    assert revised.seconds == 9.45
-    for at in (1.9, 3.9):
+    assert revised.seconds == 10
+    for at in (2.45, 4.45):
         red, _, blue = cast(
             tuple[int, int, int],
             picture_at(file_store.read(revised.file), at).convert("RGB").getpixel((360, 900)),
@@ -169,9 +169,9 @@ def test_spoken_windows_keep_whole_words_and_captions_use_the_ad_clock(
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     cut = ad.cuts[1]
     assert (cut["voice_clip_start"], cut["voice_clip_end"]) == (0.9, 3.5)
-    said = [caption for caption in ad.captions if caption["start"] >= 1.75]
+    said = [caption for caption in ad.captions if caption["start"] >= 2.3]
     assert " ".join(caption["text"] for caption in said) == "how the morning light moves across the"
-    assert (said[0]["start"], said[-1]["end"]) == (1.75, 4.35)
+    assert (said[0]["start"], said[-1]["end"]) == (2.3, 4.9)
 
 
 @pytest.mark.real_ffmpeg
@@ -220,10 +220,13 @@ def test_music_only_windows_keep_their_starts_and_move_their_ends_to_beats(
     assert [cut["end"] for cut in ad.cuts] == pytest.approx([2.25, 4.75], abs=0.04)
     assert [cut["clip_end"] for cut in ad.cuts] == pytest.approx([3.45, 3.25], abs=0.07)
     assert ad.seconds is not None
-    assert (
-        loudness(file_store.read(ad.file), "music", between=(ad.seconds - 0.3, ad.seconds - 0.1))
-        > -30
-    )
+    rendered = file_store.read(ad.file)
+    card_start = ad.cuts[-1]["end"]
+    before_card = loudness(rendered, "music", between=(card_start - 0.6, card_start - 0.1))
+    under_card = loudness(rendered, "music", between=(card_start + 0.3, card_start + 0.6))
+    end = loudness(rendered, "music", between=(ad.seconds - 0.3, ad.seconds - 0.1))
+    assert before_card > under_card > -30
+    assert end < under_card - 14
 
 
 @pytest.mark.real_ffmpeg

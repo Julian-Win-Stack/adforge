@@ -1,8 +1,10 @@
 import base64
 import io
 import json
+import logging
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any
+from functools import partial
+from typing import Any, cast
 
 import openai
 import PIL.Image
@@ -39,12 +41,15 @@ from .types import (
     StepFinished,
     ToolRequest,
     ToolSpec,
+    ToolUse,
     Turn,
     TurnReply,
     TurnRequest,
     UnusableReply,
     broke_its_rules,
 )
+
+logger = logging.getLogger(__name__)
 
 # Errors that may pass if we try again. Anything else (bad request, bad key) will not.
 _WORTH_RETRYING = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)
@@ -187,14 +192,34 @@ class OpenAIProvider:
         )
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
+        items = _conversation(request)
+        options = _reasoning()
+        if request.purpose == "produce":
+            options.update(store=False, include=["reasoning.encrypted_content"])
+        create = partial(
+            self._text_client(on_openai, request.model).responses.with_raw_response.create,
+            model=request.model,
+            instructions=request.instructions,
+            tools=[_tool(spec) for spec in request.tools],
+            **options,
+        )
         try:
-            raw = self._text_client(on_openai, request.model).responses.with_raw_response.create(
-                model=request.model,
-                instructions=request.instructions,
-                input=_conversation(request),
-                tools=[_tool(spec) for spec in request.tools],
-                **_reasoning(),
-            )
+            try:
+                raw = create(input=items)
+            except openai.BadRequestError as error:
+                saved = [each for each in items if each.get("type") == "reasoning"]
+                detail = _bad_request_detail(error)
+                ids = [id_ for each in saved if isinstance(id_ := each.get("id"), str)]
+                if not saved or not _refused_reasoning(error.code, detail, ids):
+                    raise
+                for each in saved:
+                    if isinstance(secret := each.get("encrypted_content"), str) and secret:
+                        detail = detail.replace(secret, "[encrypted reasoning]")
+                dropped = f"REASONING_DROPPED for {request.purpose} on {request.model}: {detail}"
+                logger.warning("%s", dropped)
+                if request.on_reasoning_dropped is not None:
+                    request.on_reasoning_dropped(dropped)
+                raw = create(input=[each for each in items if each.get("type") != "reasoning"])
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
         except openai.BadRequestError as error:
@@ -220,15 +245,26 @@ class OpenAIProvider:
         says = []
         calls = []
         reasoning = []
+        reasoning_items: list[dict[str, Any]] = []
         for item in response.output:
             if item.type == "reasoning":
                 reasoning += [part.text for part in item.summary]
+                if request.purpose == "produce":
+                    reasoning_items.append(
+                        item.model_dump(include={"type", "id", "summary", "encrypted_content"})
+                    )
             elif item.type == "message":
                 for part in item.content:
                     if part.type == "refusal":
                         raise unusable(f"it refused: {part.refusal}")
                     says.append(part.text)
             elif item.type == "function_call":
+                if path := settings.ADFORGE_RAW_ARGUMENTS_LOG:
+                    try:
+                        with open(path, "a", encoding="utf-8") as log:
+                            log.write(json.dumps({"tool": item.name, "raw": item.arguments}) + "\n")
+                    except OSError as error:
+                        logger.warning("Could not append raw tool arguments: %s", error)
                 try:
                     arguments = json.loads(item.arguments)
                 except ValueError as error:
@@ -237,7 +273,11 @@ class OpenAIProvider:
                     raise unusable(f"its arguments for {item.name} aren't a JSON object")
                 calls.append(ToolRequest(call_id=item.call_id, tool=item.name, arguments=arguments))
         return TurnReply(
-            turn=Turn(says="\n\n".join(says), calls=tuple(calls)),
+            turn=Turn(
+                says="\n\n".join(says),
+                calls=tuple(calls),
+                reasoning_items=tuple(reasoning_items) if calls else (),
+            ),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             reasoning="\n\n".join(reasoning),
@@ -445,6 +485,14 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
                     }
                 )
             continue
+        # Keep the reasoning items together before the turn's first function call.
+        if isinstance(each, ToolUse) and each.reasoning:
+            replayable = [
+                item
+                for item in each.reasoning
+                if isinstance(content := item.get("encrypted_content"), str) and content.strip()
+            ]
+            items.extend(cast(ResponseInputParam, replayable))
         items.append(
             {
                 "type": "function_call",
@@ -482,6 +530,27 @@ def _tool(spec: ToolSpec) -> FunctionToolParam:
         "parameters": to_strict_json_schema(spec.arguments),
         "strict": True,
     }
+
+
+def _bad_request_detail(error: openai.BadRequestError) -> str:
+    if isinstance(error.body, dict) and isinstance(message := error.body.get("message"), str):
+        return message
+    return error.message
+
+
+def _refused_reasoning(code: str | None, message: str, ids: Sequence[str]) -> bool:
+    if code == "invalid_encrypted_content":
+        return True
+    if code not in (None, "invalid_request_error"):
+        return False
+    # A pairing or missing-item error must identify reasoning we actually sent.
+    normalized = message.replace("’", "'").replace("‘", "'").replace('"', "'")
+    return any(
+        f"Item '{id_}' of type 'reasoning' was provided without its required following item"
+        in normalized
+        or f"Item with id '{id_}' not found" in normalized
+        for id_ in ids
+    )
 
 
 def _blocked_or(error: openai.BadRequestError) -> Exception:

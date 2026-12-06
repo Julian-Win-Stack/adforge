@@ -326,7 +326,6 @@ def test_a_text_only_scene_can_be_changed_back_to_footage(
         **footage,
         "text_only": True,
         "shows": "The offer appears on plain text.",
-        "owner_text_only_quote": request,
     }
     producer.told(
         request,

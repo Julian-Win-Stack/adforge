@@ -253,12 +253,17 @@ def make_the_ad(
     card = {
         "opening": "Here are three ways to show your product.",
         "buy": "A practical purchase for everyday use.",
+        "special": shop.page_text,
+        "buyers": "People who use it as part of their routine.",
+        "buy_reasons": "It helps them with an everyday task.",
         "ideas": [
             {
                 "kind": kind,
                 "shots": shots_for(15 if seconds < 23 else 30),
                 "title": title,
                 "built_on": shop.page_text,
+                "reason_seen": "The presenter uses the product during a familiar task.",
+                "special_shot": "A close shot shows the product doing the task.",
                 "opens": opening,
                 "why": "It shows what the product does.",
                 "length_reason": "It gives the demonstration time to read clearly.",

@@ -203,7 +203,9 @@ def test_the_waiting_bubble_follows_a_look_at_a_clip(
 
     monkeypatch.setattr(file_store, "read", watch)
     owner_asks(
-        "Can you see the press opening?", turn(calls=[_see("clip", scene=2)]), after_the_look
+        "Can you see the press opening?",
+        turn(calls=[_see("clip", scene=2, number=9)]),
+        after_the_look,
     )
 
     action = _step_text("Looking at scene 2's clip")
@@ -215,6 +217,7 @@ def test_the_waiting_bubble_follows_a_look_at_a_clip(
         assert answer["result"].startswith("Failed:")
     else:
         assert any("Frame at" in picture["label"] for picture in answer["pictures"])
+        assert "the clip, the person and the place take no number." in answer["result"]
     assert _line(api, session_id) is None
 
 
@@ -238,7 +241,12 @@ def test_the_producer_can_see_a_full_size_library_picture_and_show_the_sheets_ag
     _library_picture(ad, 2)
     owner_asks(
         "Can you see the details of the press?",
-        turn(calls=[_see("library_item", number=1), _see("library")]),
+        turn(
+            calls=[
+                ("see", _see("library_item", number=1)[1] | {"fix_number": 3, "scene_run": 7}),
+                _see("library", number=0),
+            ]
+        ),
         turn(says="I can see the first detail."),
     )
 
@@ -248,6 +256,9 @@ def test_the_producer_can_see_a_full_size_library_picture_and_show_the_sheets_ag
         "Library pictures 1 to 2 (each numbered and labelled under it)"
     ]
     assert "Press detail 2." in sheets["result"]
+    assert "Code changed: the library starts at 1." in sheets["result"]
+    assert "Code changed: fix_number was ignored; it is only for marked fixes." in whole["result"]
+    assert "Code changed: scene_run was ignored; it is only for a try." in whole["result"]
 
 
 def test_the_producer_can_see_the_presenter_the_place_and_an_earlier_scene_version(
@@ -263,13 +274,24 @@ def test_the_producer_can_see_the_presenter_the_place_and_an_earlier_scene_versi
     first = scene.produced.get(kind=ProducedItem.Kind.STARTING_PICTURE, version=1)
     owner_asks(
         "Show the presenter, the place and the first version of scene 2.",
-        turn(calls=[_see("person"), _see("place", scene=2), _see("version", scene=2, number=1)]),
+        turn(
+            calls=[
+                _see("person", number=5),
+                _see("place", scene=2, number=5),
+                _see("version", scene=2, number=1),
+            ]
+        ),
         turn(says="I can see all three."),
     )
 
     person, place, version = _answers()
     assert [pic["key"] for pic in person["pictures"]] == [portrait.file]
     assert [pic["key"] for pic in place["pictures"]] == [room.file]
+    for view in (person, place):
+        assert (
+            "Code changed: number was ignored; the clip, the person and the place take no number."
+            in view["result"]
+        )
     assert version["pictures"][0]["key"] == first.file
     assert version["pictures"][0]["label"] == "Scene 2, v1 first version, starting picture"
     assert "A hand squeezes the press, take 1." in version["result"]

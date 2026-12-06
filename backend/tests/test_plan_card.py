@@ -1,5 +1,6 @@
 """Ideas and go through the chat, with a scripted Producer and model services faked."""
 
+from copy import deepcopy
 from datetime import timedelta
 from typing import Any, cast
 
@@ -70,6 +71,8 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
     return {
         **{key: value for key, value in idea.items() if key != "seconds"},
         "shots": shots_for(seconds),
+        "reason_seen": f"A held mug makes the reason for {idea['title']} visible.",
+        "special_shot": f"The close shot shows the mug's finish for {idea['title']}.",
         "length_reason": "That gives the moment time to play at real speed.",
         "who_is_on_screen": "No one.",
         "face_on_screen": "no_one",
@@ -88,6 +91,9 @@ IDEAS = [
 CARD: dict[str, Any] = {
     "opening": "I read the page and looked at its photos. Here are three ideas.",
     "buy": "A considered buy for someone with a long commute.",
+    "special": "A hand-thrown stoneware finish.",
+    "buyers": "Coffee drinkers with long commutes.",
+    "buy_reasons": "They want a mug that holds their usual drink.",
     "ideas": IDEAS,
     "ideas_pick": 1,
     "pick_why": "That is the advantage they can see.",
@@ -186,6 +192,7 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
                 (
                     "show_plan_card",
                     {
+                        **CARD,
                         "opening": "Here are three directions for your mug.",
                         "buy": "A considered buy because it needs to fit their routine.",
                         "ideas": [_card_idea(idea) for idea in ideas],
@@ -379,6 +386,12 @@ def test_planning_tools_are_not_locked_by_an_unanswered_card(
     assert _the_card(api, session_id)["state"] == "open"
 
 
+def _assert_card_shown_without_changes(answer: str) -> None:
+    # The tool can append advice after the card confirmation.
+    assert answer.partition("\n\n")[0] == "The Ideas card is shown."
+    assert "Code changed:" not in answer
+
+
 def _first_idea(**changes: Any) -> list[dict[str, Any]]:
     return [{**IDEAS[0], **changes}, *IDEAS[1:]]
 
@@ -388,7 +401,8 @@ def test_the_card_shows_a_different_idea_count_and_advises_one_true_reason(
 ) -> None:
     _card_shown(producer, product_page_url, card={**CARD, "ideas": IDEAS[:2]})
 
-    assert results_of("show_plan_card") == ["The Ideas card is shown."]
+    [shown] = results_of("show_plan_card")
+    _assert_card_shown_without_changes(shown)
     assert len(_the_card(api, session_id)["questions"][0]["choices"]) == 2
     for tool in (plan_card.ShowPlanCard, plan_card.OneAgentShowPlanCard):
         description = tool.model_json_schema()["properties"]["ideas"]["description"]
@@ -584,7 +598,8 @@ def test_the_card_shows_choices_about_taste_without_a_notice(
 ) -> None:
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
 
-    assert results_of("show_plan_card") == ["The Ideas card is shown."]
+    [shown] = results_of("show_plan_card")
+    _assert_card_shown_without_changes(shown)
     assert _the_card(api, session_id)["state"] == "open"
     assert not recorded(api, session_id, kind="plan_card_adjusted")
 
@@ -592,7 +607,7 @@ def test_the_card_shows_choices_about_taste_without_a_notice(
 def test_the_card_refuses_a_negative_shot_and_the_owner_can_approve_a_short_positive_shot(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
-    shot = {"shows": "Steam rises from the mug.", "spoken_words": 0, "seconds": -8}
+    shot = {**shots_for(15)[0], "shows": "Steam rises from the mug.", "seconds": -8}
     revised = {**CARD, "ideas": _first_idea(shots=[{**shot, "seconds": 0.25}])}
     _card_shown(
         producer,
@@ -603,7 +618,7 @@ def test_the_card_refuses_a_negative_shot_and_the_owner_can_approve_a_short_posi
 
     refused, shown = results_of("show_plan_card")
     assert refused.startswith("Refused:") and "ideas.0.shots.0.seconds" in refused
-    assert shown == "The Ideas card is shown."
+    _assert_card_shown_without_changes(shown)
     card_id = _the_card(api, session_id)["id"]
     producer.fake_model.respond("produce", turn(says="On it."))
     assert _answer(api, session_id, card_id, ideas=[0]).status_code == 201
@@ -638,6 +653,84 @@ def test_a_card_that_cannot_show_is_still_refused(
     assert problem in refused and "Fix it and call it again" in refused
     assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
     assert not any(message.get("plan_card") for message in _messages(api, session_id))
+
+
+@pytest.mark.parametrize(
+    ("box", "location", "problem"),
+    [
+        ("special", (), "the special box is blank."),
+        ("buyers", (), "the buyers box is blank."),
+        ("buy_reasons", (), "the buy_reasons box is blank."),
+        ("special_shot", ("ideas", 0), "idea 1, 'Hot all morning', has a blank special_shot box."),
+        ("reason_seen", ("ideas", 0), "idea 1, 'Hot all morning', has a blank reason_seen box."),
+        (
+            "product_where",
+            ("ideas", 0, "shots", 0),
+            "idea 1, 'Hot all morning', shot 1 has a blank product_where box.",
+        ),
+        (
+            "differs_from_before",
+            ("ideas", 0, "shots", 0),
+            "idea 1, 'Hot all morning', shot 1 has a blank differs_from_before box.",
+        ),
+    ],
+)
+def test_a_card_names_each_blank_private_box(
+    box: str,
+    location: tuple[str | int, ...],
+    problem: str,
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    card = deepcopy(CARD)
+    boxes: Any = card
+    for field in location:
+        boxes = boxes[field]
+    boxes[box] = "  " if location else ""
+
+    _card_shown(producer, product_page_url, "I'll fill that box.", card=card)
+
+    [refused] = results_of("show_plan_card")
+    assert refused.startswith(f"Refused: the card can't be shown: {problem}")
+    assert recorded(api, session_id, kind="plan_card_invalid")
+    assert not any(message.get("plan_card") for message in _messages(api, session_id))
+
+
+def test_a_card_names_blank_special_shots_before_other_ideas_reasons_or_shots(
+    producer: ScriptedProducer, product_page_url: str
+) -> None:
+    card = deepcopy(CARD)
+    card["ideas"][0]["reason_seen"] = " "
+    card["ideas"][0]["shots"][0]["product_where"] = " "
+    card["ideas"][1]["special_shot"] = " "
+
+    _card_shown(producer, product_page_url, "I'll fill that box.", card=card)
+
+    [refused] = results_of("show_plan_card")
+    assert "idea 2, 'Fits the cup holder', has a blank special_shot box." in refused
+
+
+def test_a_card_accepts_private_boxes_without_judging_their_words(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    card = deepcopy(CARD)
+    card.update(special="x", buyers="x", buy_reasons="x")
+    for idea in card["ideas"]:
+        idea.update(special_shot="x", reason_seen="x")
+        for shot in idea["shots"]:
+            shot.update(product_where="x", differs_from_before="x")
+
+    _card_shown(producer, product_page_url, card=card)
+
+    saved = PlanCard.objects.get(pk=_the_card(api, session_id)["id"]).card
+    assert [saved[box] for box in ("special", "buyers", "buy_reasons")] == ["x"] * 3
+    for idea in saved["questions"][0]["choices"]:
+        assert idea["special_shot"] == idea["reason_seen"] == "x"
+        assert all(
+            shot["product_where"] == shot["differs_from_before"] == "x" for shot in idea["shots"]
+        )
 
 
 def _chosen() -> dict[str, Any]:
@@ -1024,6 +1117,16 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     assert job.target_seconds == planned
     assert job.chosen_plan is not None
     assert job.chosen_plan["length_by_owner"] is (planned != 17)
+    idea = IDEAS[idea_number - 1]
+    [go] = results_of("take_owners_idea")
+    assert CARD["special"] in go
+    assert f"{idea['special_shot']} Keep that shot in the plan." in go
+    for shot in idea["shots"]:
+        assert f"{shot['shows']} (product: {shot['product_where']})" in go
+        assert shot["differs_from_before"] not in go
+    assert CARD["buyers"] not in go and CARD["buy_reasons"] not in go
+    assert all(each["reason_seen"] not in go for each in IDEAS)
+    assert all(each["special_shot"] not in go for each in IDEAS if each is not idea)
 
 
 @pytest.mark.parametrize(
@@ -1714,6 +1817,7 @@ def test_the_card_and_typed_go_tell_the_kept_rules_in_the_relevant_boxes() -> No
         )
         assert plan_card.OPTION_RULES not in schema["properties"]["option_named"]["description"]
         assert "While an ad is being made, change it through its plan" in schema["description"]
+        assert schema["properties"]["ideas"]["description"] == plan_card.IDEAS_GUIDANCE
     idea = plan_card.OneAgentIdea.model_json_schema()
     assert (
         "clothes, colours, light and camera"
@@ -2168,8 +2272,8 @@ def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
     assert job.target_seconds == 24
     assert "The ad runs 24 seconds, including the end card." in results_of("write_plan")[0]
 
-    # 33 and 12 seconds are refused and change nothing; a 19-second replan is kept, even
-    # when the Producer repeats the idea's 15 seconds as its target.
+    # The 33-, 12- and 19-second replans save, even when the Producer repeats the
+    # original idea's 15 seconds as its target.
     producer.told(
         "Change the plan.",
         _plan_of(10),
@@ -2179,8 +2283,10 @@ def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
     )
 
     over, under, kept = results_of("write_plan")[1:]
-    assert "33 seconds, over 30" in over
-    assert "12 seconds, under 15" in under
+    assert "The ad runs 33 seconds" in over
+    assert "33 seconds, over 30" in over.split("These findings are advice")[1]
+    assert "The ad runs 12 seconds" in under
+    assert "12 seconds, under 15" in under.split("These findings are advice")[1]
     assert "The ad runs 19 seconds" in kept
     job.refresh_from_db()
     assert job.target_seconds == 19
@@ -2210,7 +2316,12 @@ def test_a_first_shot_of_a_second_and_a_half_opens_the_idea(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     opener = [
-        {"shows": "A quick flash of steam.", "spoken_words": 0, "seconds": 1.5},
+        {
+            **shots_for(15)[0],
+            "shows": "A quick flash of steam.",
+            "product_where": "Below the steam.",
+            "seconds": 1.5,
+        },
         *shots_for(15),
     ]
     _card_shown(

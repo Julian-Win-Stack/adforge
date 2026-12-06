@@ -331,10 +331,35 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert checks["properties"]["ad"]["anyOf"] == [{"type": "integer"}, {"type": "null"}]
     assert checks["additionalProperties"] is False
     # An idea's length comes from its shots: the Producer sizes shots, never the whole ad.
-    card_types = tools["show_plan_card"]["parameters"]["$defs"]
+    card_form = tools["show_plan_card"]["parameters"]
+    assert card_form["required"][:6] == [
+        "opening",
+        "buy",
+        "special",
+        "buyers",
+        "buy_reasons",
+        "ideas",
+    ]
+    assert "own_gift_box_photo" in card_form["required"]
+    assert card_form["properties"]["own_gift_box_photo"]["anyOf"] == [
+        {"type": "integer"},
+        {"type": "null"},
+    ]
+    card_types = card_form["$defs"]
     assert "seconds" not in card_types["OneAgentIdea"]["properties"]
-    assert "shots" in card_types["OneAgentIdea"]["required"]
-    assert card_types["Shot"]["required"] == ["shows", "spoken_words", "seconds"]
+    idea_boxes = card_types["OneAgentIdea"]["required"]
+    assert idea_boxes[:4] == ["built_on", "feeling", "reason_seen", "special_shot"]
+    assert idea_boxes.index("kind") < idea_boxes.index("title") < idea_boxes.index("opens")
+    assert idea_boxes.index("opens") < idea_boxes.index("shots")
+    assert "shows_gift_box" in idea_boxes
+    assert card_types["OneAgentIdea"]["properties"]["shows_gift_box"]["type"] == "boolean"
+    assert card_types["Shot"]["required"] == [
+        "shows",
+        "product_where",
+        "differs_from_before",
+        "spoken_words",
+        "seconds",
+    ]
     # Its second turn is given its first: what it said, the tool it called, and the result.
     checkpoint = ToolCall.objects.get()
     assert (checkpoint.call_id, checkpoint.arguments) == ("call_a1", arguments)

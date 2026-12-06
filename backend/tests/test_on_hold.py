@@ -20,8 +20,8 @@ from agents.loop import (
     RESUMED,
     SYSTEM_NOTE,
 )
-from agents.models import SystemNote
-from agents.resume_tool import NOT_ON_HOLD, NOT_THEIR_WORDS
+from agents.models import SystemNote, ToolCall
+from agents.resume_tool import NOT_THEIR_WORDS
 from agents.snapshot import ON_HOLD_STATE
 from agents.tasks import FINISHED_ON_HOLD
 from chat.models import Session
@@ -83,10 +83,11 @@ def test_a_making_tool_is_refused_on_hold_and_runs_once_resume_quotes_the_owner(
     assert on_hold(session_id)
     turns = producer_turns()
 
+    tool, arguments = scene_call(2, "Scene 2 shows the mug in use.")
     fake_model.respond(
         "produce",
         # Straight to the making tool: refused, the work is on hold.
-        turn(calls=[scene_call(2, "Scene 2 shows the mug in use.")]),
+        turn(calls=[(tool, arguments | {"why": ""})]),
         # Resume quoting the owner, then the same call: it runs.
         turn(
             calls=[
@@ -124,18 +125,22 @@ def test_a_making_tool_is_refused_on_hold_and_runs_once_resume_quotes_the_owner(
     assert ON_HOLD_STATE not in snapshot_given(turns + 3)
 
 
-def test_resume_is_refused_without_the_owners_words_since_the_pause_or_when_not_on_hold(
+def test_resume_answers_when_not_on_hold_and_requires_the_owners_words_after_a_pause(
     api: APIClient,
     fake_model: FakeModel,
     three_scenes_started: None,
     session_id: str,
     say: Callable[..., None],
 ) -> None:
+    notes = SystemNote.objects.filter(session_id=session_id).count()
     fake_model.respond(
         "produce", turn(calls=[resume("Make every scene")]), turn(says="Nothing is paused.")
     )
     say("How is it going?")
-    assert results_of("resume") == [f"Refused: {NOT_ON_HOLD} Nothing was done."]
+    assert results_of("resume") == ["The work is not on hold, so there was nothing to resume."]
+    assert ToolCall.objects.get(tool="resume").answer == "made"
+    assert not on_hold(session_id)
+    assert SystemNote.objects.filter(session_id=session_id).count() == notes
 
     pause(api, session_id)
     fake_model.respond(

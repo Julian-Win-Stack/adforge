@@ -13,8 +13,9 @@ to start the transition and samples it on the ad's clock. Use keyframes for othe
 changes within an element's time. The canvas defaults to transparent.
 
 Refer to named files by their file name, for example <img src="shop-logo.png">.
-Use Inter, Cormorant Garamond and Archivo Black by font-family name. Use static
-pictures. Scripts, event handlers, embedded pages and outside resources are refused.
+Use Inter, Cormorant Garamond and Archivo Black by font-family name. An animated picture
+shows its first frame. Scripts, event handlers, embedded pages and link or base tags are
+removed. Outside resources are still refused.
 Use literal strings or an element's attribute for text in CSS content and list markers.
 """
 
@@ -53,6 +54,7 @@ from playwright.async_api import Route, async_playwright
 from tinycss2 import (  # type: ignore[import-untyped]
     parse_blocks_contents,
     parse_component_value_list,
+    serialize,
 )
 
 from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH, frames_before
@@ -145,6 +147,45 @@ _FONT_SIZES = {
     "larger",
     "math",
 }
+
+_USE_SHIPPED_FONTS = r"""
+(fonts) => {
+    const allowed = new Set(fonts);
+    function family(value) {
+        if (!value) return value;
+        const font = /\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,]+)\s*(?:,|$)/g;
+        const parts = Array.from(value.matchAll(font), match => match[1].trim());
+        if (!parts.length || parts.some(part => /^var\s*\(/i.test(part))) return value;
+        const kept = parts.filter(part =>
+            allowed.has(part.trim().replace(/^[\x22\x27]|[\x22\x27]$/g, "").toLowerCase())
+        );
+        if (kept.length === parts.length) return value;
+        return kept.join(", ") || "serif";
+    }
+    function fit(style) {
+        const value = style.getPropertyValue("font-family");
+        const fitted = family(value);
+        if (fitted !== value) {
+            style.setProperty("font-family", fitted, style.getPropertyPriority("font-family"));
+        }
+    }
+    function visit(rules) {
+        for (const rule of rules) {
+            if (rule.style) fit(rule.style);
+            if (rule.cssRules) visit(rule.cssRules);
+        }
+    }
+    for (const sheet of document.styleSheets) visit(sheet.cssRules);
+    for (const element of document.querySelectorAll("[style], [font-family], font[face]")) {
+        fit(element.style);
+        for (const name of ["font-family", ...(element.localName === "font" ? ["face"] : [])]) {
+            if (element.hasAttribute(name)) {
+                element.setAttribute(name, family(element.getAttribute(name)));
+            }
+        }
+    }
+}
+"""
 
 _VISIBLE_CONTENT = r"""
 async (onCard) => {
@@ -675,6 +716,8 @@ class Drawing[Value]:
     value: Value | None
     problems: tuple[str, ...] = ()
     technical_failure: bool = False
+    # What code changed on the page to draw it, for the Producer's answer.
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -850,6 +893,8 @@ class _WordsPage:
     problems: tuple[str, ...]
     assets: Mapping[str, tuple[Path | Picture, str]]
     font_css: str
+    notes: list[str] = field(default_factory=list)
+    referenced_pictures: set[str] = field(default_factory=set)
 
 
 def frame_count(seconds: float, frame_rate: int) -> int:
@@ -875,11 +920,12 @@ def _second(value: str, cuts: Sequence[TimelineCut], seconds: float) -> float:
         base = cuts[-1].end if point == "start" else seconds
         return float(Decimal(str(base)) + Decimal(offset or "0"))
     try:
-        return float(value)
+        second = float(value)
     except ValueError:
-        raise ValueError(
-            f'The time "{value}" must be seconds or refer to a cut or the end card.'
-        ) from None
+        second = math.nan
+    if math.isfinite(second):
+        return second
+    raise ValueError(f'The time "{value}" must be seconds or refer to a cut or the end card.')
 
 
 def _css_addresses(tokens: Iterable[Any], *, use_strings: bool = False) -> Iterator[str]:
@@ -916,7 +962,9 @@ def _font_families(tokens: list[Any], *, shorthand: bool) -> Iterator[str]:
     if shorthand:
         for index, token in enumerate(tokens):
             if (
-                token.type in {"dimension", "percentage"}
+                token.type == "dimension"
+                and token.lower_unit not in {"deg", "rad", "grad", "turn"}
+                or token.type == "percentage"
                 or token.type == "number"
                 and token.value == 0
                 or token.type == "ident"
@@ -952,13 +1000,23 @@ def _font_families(tokens: list[Any], *, shorthand: bool) -> Iterator[str]:
         yield " ".join(family)
 
 
+def _uses_css_variable(tokens: list[Any]) -> bool:
+    return any(
+        token.type == "function"
+        and (token.lower_name == "var" or _uses_css_variable(token.arguments))
+        for token in tokens
+    )
+
+
 def _unlisted_fonts(tokens: list[Any], *, shorthand: bool = False) -> Iterator[str]:
+    """Notes on fonts the page can't draw as named: they are drawn with the fallback font."""
+    if _uses_css_variable(tokens):
+        yield "A font set through var() could not be checked."
+        return
     named = _GENERIC_FONTS | {name.casefold() for name in FONT_NAMES}
     for font in _font_families(_significant(tokens), shorthand=shorthand):
-        if not font:
-            yield "Name the font directly in CSS so the words page can check it."
-        elif font.casefold() not in named:
-            yield f'The words page names a font that was not given ("{font}").'
+        if font and font.casefold() not in named:
+            yield f'The font "{font}" was not given, so the fallback font is drawn.'
 
 
 def _supported_content(value: list[Any]) -> bool:
@@ -974,17 +1032,43 @@ def _supported_content(value: list[Any]) -> bool:
     )
 
 
-def _css_writing_problems(css: str | list[Any]) -> Iterator[str]:
+_OWN_RULES = {"font-face", "counter-style"}
+
+
+def _css_writing_problems(css: str | list[Any], notes: list[str]) -> Iterator[str]:
+    """Problems that stop the page; what code changes or can't check goes in `notes`."""
     for item in parse_blocks_contents(css, skip_comments=True, skip_whitespace=True):
-        if item.type == "at-rule" and item.lower_at_keyword in {"font-face", "counter-style"}:
-            yield f"The words page cannot define its own @{item.lower_at_keyword} rule."
-        elif item.type in {"qualified-rule", "at-rule"} and item.content is not None:
-            yield from _css_writing_problems(item.content)
+        if item.type in {"qualified-rule", "at-rule"} and item.content is not None:
+            yield from _css_writing_problems(item.content, notes)
         elif item.type == "declaration" and item.lower_name in {"font", "font-family"}:
-            yield from _unlisted_fonts(item.value, shorthand=item.lower_name == "font")
+            notes.extend(_unlisted_fonts(item.value, shorthand=item.lower_name == "font"))
         elif item.type == "declaration" and item.lower_name == "content":
             if not _supported_content(_significant(item.value)):
                 yield 'Use literal strings for words in CSS content, such as content: "$24".'
+
+
+def _without_own_rules(tokens: list[Any], notes: list[str]) -> list[Any]:
+    """Remove unsupported rules at any nesting level, preserving the other CSS tokens."""
+    kept = []
+    starts_statement = True
+    removing = False
+    for token in tokens:
+        ends_statement = token.type == "{} block" or (
+            token.type == "literal" and token.value == ";"
+        )
+        if starts_statement and token.type == "at-keyword" and token.lower_value in _OWN_RULES:
+            notes.append(f"The page's own @{token.lower_value} rule was removed.")
+            removing = True
+        if not removing:
+            if token.type == "{} block":
+                token.content = _without_own_rules(token.content, notes)
+            kept.append(token)
+        if ends_statement:
+            starts_statement = True
+            removing = False
+        elif token.type not in {"whitespace", "comment"}:
+            starts_statement = False
+    return kept
 
 
 def _srcset_addresses(value: str) -> Iterator[str]:
@@ -1025,34 +1109,34 @@ def _prepare(
 ) -> _WordsPage:
     soup = BeautifulSoup(html, "html.parser")
     problems: list[str] = []
+    notes: list[str] = []
     assets, font_css = _files(files, problems)
     intervals: list[tuple[float, float]] = []
+    visible_times: dict[int, tuple[float, float]] = {}
+    referenced_pictures: set[str] = set()
     for tag in soup.find_all(True):
         if tag.decomposed:
             continue
         if tag.name == "script":
-            problems.append("The words page contains a script.")
+            notes.append("A script was removed: the page runs no script.")
             tag.decompose()
             continue
         if tag.name in _UNSAFE_TAGS | _MOVING_TAGS or (
             tag.name == "meta" and tag.has_attr("http-equiv")
         ):
-            problems.append(f"The words page uses an unsupported <{tag.name}> element.")
+            notes.append(f"An unsupported <{tag.name}> element was removed.")
             tag.decompose()
             continue
-        # External styles and resource hints are outside inline CSS. Collect the address
-        # before discarding the tag, since DNS hints need not make an HTTP request.
+        # External styles and resource hints are outside inline CSS.
         if tag.name in {"link", "base"}:
-            if address := tag.get("href"):
-                problems.append(_resource_problem(str(address)))
-            else:
-                problems.append(f"The words page uses an unsupported <{tag.name}> element.")
+            notes.append(f"A <{tag.name}> element was removed: external files are not loaded.")
             tag.decompose()
             continue
+        urls: list[str] = []
         for name, value in list(tag.attrs.items()):
             address = re.sub(r"[\r\t\n]", "", str(value)).strip().lower()
             if name.startswith("on") or (name in _URL_ATTRS and address.startswith("javascript:")):
-                problems.append("The words page contains an inline script or event handler.")
+                notes.append("An inline script or event handler was removed.")
                 del tag[name]
                 continue
             addresses: Iterable[str] = ()
@@ -1061,24 +1145,33 @@ def _prepare(
             elif name in {"srcset", "imagesrcset"}:
                 addresses = _srcset_addresses(str(value))
             elif name == "font-family" or name == "face" and tag.name == "font":
-                problems.extend(_unlisted_fonts(parse_component_value_list(str(value))))
+                notes.extend(_unlisted_fonts(parse_component_value_list(str(value))))
             elif name == "style":
-                css = str(value)
-                problems.extend(_css_writing_problems(css))
-                addresses = _css_addresses(parse_component_value_list(css))
-            for resource in addresses:
-                if issue := _unlisted(resource, assets):
-                    problems.append(issue)
+                tokens = _without_own_rules(parse_component_value_list(str(value)), notes)
+                tag[name] = serialize(tokens)
+                problems.extend(_css_writing_problems(tokens, notes))
+                addresses = _css_addresses(tokens)
+            urls.extend(addresses)
         if tag.name == "style":
-            css = tag.get_text()
-            problems.extend(_css_writing_problems(css))
-            for resource in _css_addresses(parse_component_value_list(css)):
-                if issue := _unlisted(resource, assets):
-                    problems.append(issue)
+            tokens = _without_own_rules(parse_component_value_list(tag.get_text()), notes)
+            tag.string = serialize(tokens)
+            problems.extend(_css_writing_problems(tokens, notes))
+            urls.extend(_css_addresses(tokens))
+        images: set[str] = set()
+        for resource in urls:
+            if issue := _unlisted(resource, assets):
+                problems.append(issue)
+                continue
+            address = re.sub(r"[\r\n\t]", "", resource).strip()
+            url = _asset_url(urljoin(_PAGE_URL, address))
+            if (asset := assets.get(url)) and asset[1].startswith("image/"):
+                images.add(unquote(urlsplit(url).path[1:]))
         if tag.name == "img":
             tag["loading"] = "eager"
         tag.attrs.pop(_DOM_ID, None)
         tag.attrs.pop("data-active", None)
+        parent_start, parent_end = visible_times.get(id(tag.parent), (0.0, seconds))
+        start, end = 0.0, seconds
         if tag.has_attr("data-start") or tag.has_attr("data-end"):
             bounds: list[float] = []
             for attribute, fallback in (("data-start", 0.0), ("data-end", seconds)):
@@ -1094,9 +1187,22 @@ def _prepare(
                 continue
             start, end = bounds
             if not 0 <= start < end <= seconds:
-                problems.append("An element's start and end must be in order within the ad.")
+                given = (start, end)
+                start, end = sorted(min(seconds, max(0.0, bound)) for bound in bounds)
+                given_time = f"An element timed {given[0]:g} to {given[1]:g}"
+                if start == end:
+                    notes.append(f"{given_time} never shows in the {seconds:g}-second ad.")
+                else:
+                    notes.append(
+                        f"{given_time} plays {start:g} to {end:g}, in order within the "
+                        f"{seconds:g}-second ad."
+                    )
             tag[_DOM_ID] = str(len(intervals))
             intervals.append((start, end))
+        inherited = max(start, parent_start), min(end, parent_end)
+        visible_times[id(tag)] = inherited
+        if inherited[0] < inherited[1] or tag.name == "style":
+            referenced_pictures.update(images)
 
     # Pause CSS animations before the first paint, including ones that would finish
     # before the browser reports that resources have finished loading.
@@ -1115,8 +1221,22 @@ def _prepare(
     else:
         soup.insert(0, style)
     return _WordsPage(
-        f"<!doctype html>{soup}", tuple(intervals), tuple(dict.fromkeys(problems)), assets, font_css
+        f"<!doctype html>{soup}",
+        tuple(intervals),
+        tuple(dict.fromkeys(problems)),
+        assets,
+        font_css,
+        notes,
+        referenced_pictures,
     )
+
+
+def referenced_pictures(
+    html: str, *, seconds: float, cuts: Sequence[TimelineCut], files: Mapping[str, Picture]
+) -> set[str]:
+    """Find named pictures left in renderable markup before opening the browser."""
+    source = _prepare(html, seconds, cuts, files)
+    return set() if source.problems else source.referenced_pictures
 
 
 def _resource_problem(address: str) -> str:
@@ -1153,6 +1273,20 @@ def _files(
         assets[f"{_ORIGIN}/{quote(name)}"] = (data, content_type or "application/octet-stream")
 
     return assets, "\n".join(font_rules)
+
+
+def _first_frame(data: bytes) -> bytes | None:
+    """An animated picture's first frame as a PNG, or None for any other picture."""
+    try:
+        with Image.open(io.BytesIO(data)) as picture:
+            if not getattr(picture, "is_animated", False):
+                return None
+            picture.seek(0)
+            with io.BytesIO() as still:
+                picture.convert("RGBA").save(still, format="PNG")
+                return still.getvalue()
+    except OSError, Image.DecompressionBombError, ValueError:
+        return None
 
 
 def static_picture_size(name: str, data: bytes) -> tuple[tuple[int, int] | None, str | None]:
@@ -1193,7 +1327,7 @@ async def _draw(
     inspection: _Inspection | None = None,
     recoveries: Sequence[RecoveredCut] = (),
 ) -> bytes | None:
-    loaded: dict[str, bytes] = {}
+    loaded: dict[str, tuple[bytes, str]] = {}
     recovered_words: dict[int, dict[int, str]] = {cut.scene: {} for cut in recoveries}
 
     async def route_asset(route: Route) -> None:
@@ -1225,13 +1359,17 @@ async def _draw(
                     return
                 if route.request.resource_type == "image":
                     name = unquote(urlsplit(url).path[1:])
+                    if (still := _first_frame(data)) is not None:
+                        data, content_type = still, "image/png"
+                        source.notes.append(f'The animated picture "{name}" shows its first frame.')
                     _, error = static_picture_size(name, data)
                     if error:
                         problems.append(error)
                         await route.abort()
                         return
-                loaded[url] = data
-            await route.fulfill(content_type=content_type, body=loaded[url])
+                loaded[url] = data, content_type
+            data, content_type = loaded[url]
+            await route.fulfill(content_type=content_type, body=data)
             return
         problems.append(_resource_problem(url))
         await route.abort()
@@ -1256,6 +1394,11 @@ async def _draw(
                 await page.goto(_PAGE_URL, wait_until="networkidle")
             except BrowserError as error:
                 raise _PageLoadFailed("The words page could not load.") from error
+            if any(note.startswith('The font "') for note in source.notes):
+                allowed_fonts = sorted(
+                    _GENERIC_FONTS | _CSS_DEFAULTS | {name.casefold() for name in FONT_NAMES}
+                )
+                await page.evaluate(_USE_SHIPPED_FONTS, allowed_fonts)
             await page.add_style_tag(content=source.font_css)
             moving = await page.evaluate(_SETUP_CLOCK, source.intervals)
             await page.evaluate("() => document.fonts.ready.then(() => true)")
@@ -1331,7 +1474,8 @@ async def _draw(
                 else:
                     await write_frame(number, frame)
             if inspection is not None and (photo := inspection.card.photo) is not None:
-                if data := loaded.get(f"{_ORIGIN}/{photo['name']}"):
+                if loaded_photo := loaded.get(f"{_ORIGIN}/{photo['name']}"):
+                    data, _ = loaded_photo
                     with suppress(ValueError):
                         inspection.card.colour = words_card.main_colour(data)
             for cut in recoveries:
@@ -1365,7 +1509,7 @@ def _render[Value](
     draw: Callable[[list[str]], Awaitable[Value | None]],
 ) -> Drawing[Value]:
     if source.problems:
-        return Drawing(None, source.problems)
+        return Drawing(None, source.problems, notes=tuple(dict.fromkeys(source.notes)))
     problems: list[str] = []
     value = None
     technical_failure = False
@@ -1386,7 +1530,10 @@ def _render[Value](
         technical_failure = str(problem) == _DRAW_OUTPUT_PROBLEM
         problems.append(str(problem))
     return Drawing(
-        value if not problems else None, tuple(dict.fromkeys(problems)), technical_failure
+        value if not problems else None,
+        tuple(dict.fromkeys(problems)),
+        technical_failure,
+        tuple(dict.fromkeys(source.notes)),
     )
 
 
@@ -1427,6 +1574,7 @@ def draw_words_page(
         drawn.value.path if drawn.value is not None else None,
         drawn.problems,
         drawn.technical_failure,
+        drawn.notes,
     )
 
 

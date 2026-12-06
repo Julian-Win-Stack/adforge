@@ -210,6 +210,10 @@ def _assert_gift_directions(text: str) -> None:
     assert len(by_ad) == 3
     assert gift_box_direction(1) in by_ad[0] and gift_box_direction(1) in by_ad[2]
     assert gift_box_direction(1) not in by_ad[1]
+    for line, idea in zip(by_ad, CARD["ideas"], strict=True):
+        assert f"What is special about this item: {CARD['special']}" in line
+        assert f"The shot that shows it: {idea['special_shot']}" in line
+        assert f"(product: {idea['shots'][0]['product_where']})" in line
 
 
 def test_typed_go_keeps_the_gift_box_direction_on_each_selected_gift(

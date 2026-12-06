@@ -2,7 +2,7 @@
 
 import pytest
 
-from jobs.assembly import closing_silence_end, opening_silence
+from jobs.assembly import closing_silence_end
 from jobs.pace import (
     h3_clip_seconds,
     spoken_pace,
@@ -49,17 +49,6 @@ def test_the_pace_is_the_words_over_the_time_from_the_first_word_to_the_last() -
 )
 def test_a_transcript_without_usable_times_has_no_pace(words: list[dict[str, object]]) -> None:
     assert spoken_pace(words) is None
-
-
-@pytest.mark.parametrize(
-    ("first_word", "cut"),
-    [(None, 0.0), (0.3, 0.0), (1.2, 1.15), (5.0, 0.0), (6.0, 0.0)],
-)
-def test_only_an_opening_silence_over_three_tenths_of_a_second_is_cut(
-    first_word: float | None, cut: float
-) -> None:
-    # A first word at or past the clip's end is a broken word time, never cut to.
-    assert opening_silence(first_word, 5.0) == cut
 
 
 @pytest.mark.parametrize(

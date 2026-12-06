@@ -84,6 +84,17 @@ class Shot(BaseModel):
         "the go. Example for an invented scarf: 'He wraps it around his daughter's neck and "
         "tucks the end in.'"
     )
+    product_where: str = Field(
+        description="Hidden from the owner. Where the product is in this shot: worn (on whom, "
+        "where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why "
+        "the shot is worth its seconds without it."
+    )
+    differs_from_before: str = Field(
+        description="Hidden from the owner. What a viewer sees change from the shot before: "
+        "the view, the distance, the setting, or something entering the frame. 'first shot' "
+        "for the first one. Two shots of the same thing from the same view read as one shot "
+        "filmed twice."
+    )
     spoken_words: int = Field(
         description="How many words are said over this shot. 0 when no one speaks."
     )
@@ -109,12 +120,6 @@ FACE_KINDS: dict[FaceOnScreen, str] = {
     "people_without_face": "people appear without a face in view",
     "no_one": "no one appears, only the product",
 }
-FACE_IN_PLAN: dict[FaceOnScreen, str] = {
-    "face_shows_feeling": "name the key-moment face: the cast member whose face the viewer "
-    "reads in the key-moment scene",
-    "people_without_face": "leave the key-moment face empty",
-    "no_one": "leave the key-moment face empty",
-}
 
 
 def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
@@ -130,7 +135,34 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     return "no_one" if who.strip().casefold().startswith("no one") else "face_shows_feeling"
 
 
-class OneAgentIdea(Idea):
+class _ReasonFirst(BaseModel):
+    """The last base so Pydantic puts these fields first in the Producer's form."""
+
+    built_on: str = Field(description="The one reason to buy that this idea is built on.")
+    feeling: str | None = Field(
+        default=None,
+        description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
+        "full sentence. A mood word gives later steps little to follow. "
+        "Leave out what doesn't serve it.",
+    )
+    reason_seen: str = Field(
+        description="How a stranger watching with the sound off will see, read or hear this "
+        "idea's reason (built_on), whatever it is about: the item, or the person it is for. "
+        "Say who or what is on screen and what happens, or the line of on-screen words when a "
+        "camera cannot show it. A reason about a person is shown through that person, with the "
+        "item in the same moment: the person and the item share the shot. Examples, for "
+        "invented products: a scarf picked for a dad who cycles: he is wheeling his bike in, "
+        "still in his helmet, when she hands it over; a tee's printed joke: the joke is "
+        "readable when he turns around."
+    )
+    special_shot: str = Field(
+        description="The shot in which the viewer sees, reads or hears what is special about "
+        "this item, and how. Example: a keepsake tin opens to reveal a map etched under its lid; "
+        "a tee's printed joke is readable; a name necklace's name is seen."
+    )
+
+
+class OneAgentIdea(Idea, _ReasonFirst):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
     opens: str = Field(
         description="The whole ad in one sentence for the shop owner, about 15 words: who does "
@@ -159,10 +191,9 @@ class OneAgentIdea(Idea):
     )
     face_on_screen: FaceOnScreen = Field(
         description="Whether a face carries the feeling. 'face_shows_feeling': a person's face "
-        "is in view and shows the feeling; the plan must then name whose face the viewer reads "
-        "at the key moment. 'people_without_face': people appear but no face is in view (hands, "
-        "a neck, a body, the product worn or held in a frame below the chin); the plan names no "
-        "face. 'no_one': only the product appears; the plan names no face."
+        "is in view and shows the feeling. 'people_without_face': people appear but no face is "
+        "in view (hands, a neck, a body, the product worn or held in a frame below the chin). "
+        "'no_one': only the product appears."
     )
     shows_gift_box: bool = Field(
         description="Whether this idea shows a gift box or a wrapped gift. When it does and no "
@@ -170,12 +201,6 @@ class OneAgentIdea(Idea):
         "box under this idea; it never holds up the ads."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
-    feeling: str | None = Field(
-        default=None,
-        description="Choose the viewer's one feeling before the rest of the idea. Write it in a "
-        "full sentence. A mood word gives later steps little to follow. "
-        "Leave out what doesn't serve it.",
-    )
 
 
 # How the card's option boxes work, told once in Question.product_options (see _problem).
@@ -213,8 +238,12 @@ OPENING_GUIDANCE = (
 
 
 IDEAS_GUIDANCE = (
-    "Three ideas. They may share one true reason to buy, told with different people or "
-    "moments; never invent a reason."
+    "Three ideas, each built from what is special about this item (the special box). They may "
+    "share one true reason to buy, told with different people or moments; never invent a reason. "
+    "When the owner asks for only product shots, that means no face and no talking: "
+    "a hand holding the product, or the product worn with no face in view, still fits unless "
+    "the owner says no people at all. An idea for that ask that shows a hand or a neck says "
+    "so in its opens line, so the owner can say no."
 )
 
 
@@ -230,6 +259,16 @@ class ShowPlanCard(Tool):
 
     opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
+    special: str = Field(
+        description="Before any idea: what is special about this item, what makes it this "
+        "product and not another like it (what it means, does, hides, says, is made of, or is "
+        "personalised with), in the page's own terms."
+    )
+    buyers: str = Field(description="Who buys it, and for whom, from the page.")
+    buy_reasons: str = Field(
+        description="What makes them buy it: the page's own reasons, from its description and "
+        "reviews."
+    )
     ideas: Sequence[Idea] = Field(description=IDEAS_GUIDANCE)
     ideas_pick: int = Field(description="Your pick: the number of an idea, from 1.")
     pick_why: str = Field(description="Why you recommend this idea.")
@@ -419,6 +458,9 @@ class ShowPlanCard(Tool):
     def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if not self.ideas:
             return "it has no ideas."
+        for box in ("special", "buyers", "buy_reasons"):
+            if not getattr(self, box).strip():
+                return f"the {box} box is blank."
         named = _option(job, self.option_named)
         if self.option_named.strip() and not named:
             return f"{self.option_named!r} is not one of the page's product options."
@@ -468,6 +510,9 @@ class ShowPlanCard(Tool):
         return {
             "opening": self.opening,
             "buy": self.buy,
+            "special": self.special,
+            "buyers": self.buyers,
+            "buy_reasons": self.buy_reasons,
             "pick_why": self.pick_why,
             "questions": questions,
             "option_named": self.option_named,
@@ -482,8 +527,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
 
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
-        description="Why you recommend this idea. If the product isn't part of a real moment "
-        "with people in your pick, explain why this idea fits better. The shop owner's ask wins.",
+        description="Why this idea shows what is special about this item best. The shop owner's "
+        "ask wins.",
     )
     questions: list[Question] = Field(
         description="Your questions, each with your pick. The card asks about length itself."
@@ -498,6 +543,18 @@ class OneAgentShowPlanCard(ShowPlanCard):
     def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if problem := super()._problem(job, question_numbers):
             return problem
+        for box in ("special_shot", "reason_seen"):
+            for number, idea in enumerate(self.ideas, start=1):
+                if not getattr(idea, box).strip():
+                    return f"idea {number}, {idea.title!r}, has a blank {box} box."
+        for number, idea in enumerate(self.ideas, start=1):
+            for shot_number, shot in enumerate(idea.shots, start=1):
+                for box in ("product_where", "differs_from_before"):
+                    if not getattr(shot, box).strip():
+                        return (
+                            f"idea {number}, {idea.title!r}, shot {shot_number} has a blank "
+                            f"{box} box."
+                        )
         given = _page_length(job)
         for number, idea in enumerate(self.ideas, start=1):
             if problem := _shots_problem(idea, given):
@@ -693,7 +750,15 @@ def gift_box_number(card: dict[str, Any]) -> int | None:
     return int(number) if number is not None else None
 
 
-_NOT_SHOWN = {"who_is_on_screen", "face_on_screen", "spoken_lines", "shots", "shows_gift_box"}
+_NOT_SHOWN = {
+    "who_is_on_screen",
+    "face_on_screen",
+    "spoken_lines",
+    "shots",
+    "special_shot",
+    "reason_seen",
+    "shows_gift_box",
+}
 
 
 def _shots_shown(idea: dict[str, Any]) -> dict[str, object]:
@@ -1154,7 +1219,7 @@ def _whole_ad(card: PlanCard | None, idea: dict[str, Any]) -> bool:
     return card is not None and bool(card.card.get(WHOLE_AD)) and bool(idea.get("shots"))
 
 
-def _idea_detail(idea: dict[str, Any], *, whole_ad: bool) -> str:
+def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
     why = idea.get("why") or idea.get("doubt") or ""
     difference = idea.get("different_from_video", "")
     shots = idea["shots"] if whole_ad else []
@@ -1166,19 +1231,26 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool) -> str:
     )
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
-            f"{number}. {shot['shows']}" for number, shot in enumerate(shots, start=1)
+            f"{number}. {shot['shows']}"
+            + (f" (product: {shot['product_where']})" if shot.get("product_where") else "")
+            for number, shot in enumerate(shots, start=1)
         )
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if (face := face_kind(idea)) is not None:
-        detail += f" Face: {FACE_KINDS[face]}; in write_plan, {FACE_IN_PLAN[face]}."
+        detail += f" Face: {FACE_KINDS[face]}."
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
+    if special:
+        detail += f" What is special about this item: {special}"
+    if special_shot := idea.get("special_shot"):
+        detail += f" The shot that shows it: {special_shot} Keep that shot in the plan."
     return detail
 
 
 def _detail(card: PlanCard | None, idea: dict[str, Any]) -> str:
-    detail = _idea_detail(idea, whole_ad=_whole_ad(card, idea))
+    special = card.card.get("special", "") if card is not None else ""
+    detail = _idea_detail(idea, whole_ad=_whole_ad(card, idea), special=special)
     if card is not None and idea.get("shows_gift_box"):
         if (number := gift_box_number(card.card)) is not None:
             detail += f" {gift_box_direction(number)}"

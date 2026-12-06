@@ -21,7 +21,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import playbooks
-from agents.fold import fold_if_past, fold_point
+from agents.fold import as_folded, fold_if_past, fold_line, fold_point
 from agents.models import SystemNote, ToolCall
 from agents.tasks import restart_dead_producers
 from chat import messages
@@ -150,7 +150,7 @@ def test_past_the_fold_point_old_picture_answers_lose_pictures_before_any_call_f
     assert after[newest_look["call_id"]] == newest_look
     assert not ToolCall.objects.exclude(fold_line="").exists()
 
-    # Once a plan is saved, the duplicate library picture cannot delay the text fold.
+    # The page stays whole during scene work even after the older look loses its pictures.
     fake_model.respond(
         "produce",
         turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
@@ -161,7 +161,7 @@ def test_past_the_fold_point_old_picture_answers_lose_pictures_before_any_call_f
     fold_past(settings, 1)
     fake_model.respond("produce", turn(says="The plan is ready."))
     say("Can you keep going?")
-    assert call("read_page").fold_line
+    assert not call("read_page").fold_line
 
     fold_past(settings, catalog.max_input_tokens(catalog.PRODUCER_MODEL))
     fake_model.respond(
@@ -260,23 +260,21 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     )
     say("What is in the plan?")
     point = last_turn_tokens()
+    settings.FOLD_SHARE_OF_CALLS = 0.25
     fold_past(settings, point)
     before = chat(api, session_id)
     fake_model.respond("produce", turn(says="The script is checked and ready."))
 
     say("How is it going?")
 
-    # The oldest half of the calls given in full folded, as each row keeps it: tool,
-    # and outcome.
-    folded = call("read_page")
-    assert folded.fold_line.startswith("read_page: made")
-    assert "\n" not in folded.fold_line
-    assert "$0.0126" not in folded.fold_line
-    assert folded.cost_usd() == Decimal("0.0126")
+    # The oldest eligible call folded. The row keeps its tool and outcome.
+    page = call("read_page")
+    assert not page.fold_line
+    assert page.cost_usd() == Decimal("0.0126")
     checks = call("run_planning_checks")
     assert checks.fold_line.startswith("run_planning_checks: made")
     # Nothing is deleted: the row keeps its whole answer.
-    assert "Kept 2 product photos" in folded.result
+    assert "Kept 2 product photos" in page.result
     # Advice from the saved plan still matters while the scenes are being made.
     assert call("write_plan").fold_line == ""
     assert call("create_person").fold_line == ""
@@ -287,11 +285,7 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
 
     given = given_to_the_producer(producer_turns())
     (read,) = [each for each in given if each.get("tool") == "read_page"]
-    assert read["result"].startswith(folded.fold_line)
-    assert all(
-        playbooks.read(book) in read["result"] for book in ("product-shot", "setting-the-scene")
-    )
-    assert not read.get("pictures")
+    assert read["result"] == page.result
     (given_checks,) = [each for each in given if each.get("tool") == "run_planning_checks"]
     assert given_checks["result"].startswith(checks.fold_line)
     (plan,) = [each for each in given if each.get("tool") == "write_plan"]
@@ -311,40 +305,57 @@ def test_past_the_fold_point_the_oldest_calls_fold_to_a_line_and_the_next_turn_f
     ]
 
 
-def test_the_page_answer_keeps_one_copy_of_each_planning_tip_until_a_plan_is_saved(
+def test_the_page_answer_keeps_one_copy_of_each_planning_tip_until_scenes_settle(
     fake_model: FakeModel,
     page_read: str,
     sized: None,
     settings: Settings,
-    say: Callable[..., None],
+    producer: ScriptedProducer,
 ) -> None:
     fold_past(settings, 1)
-    fake_model.respond("produce", turn(says="The mug works as a gift."))
-    say("What idea do you have?")
+    settings.QUALITY_CHECKS = False
+    settings.FOLD_SHARE_OF_CALLS = 1
+    producer.told("What idea do you have?", "The mug works as a gift.")
     assert not call("read_page").fold_line
 
-    fake_model.respond("produce", turn(says="A product close-up would show the finish."))
-    say("How would it open?")
+    producer.told("How would it open?", "A product close-up would show the finish.")
     given = given_to_the_producer(producer_turns())
     (read,) = [each for each in given if each.get("tool") == "read_page"]
     assert read["result"] == call("read_page").result
-    books: tuple[playbooks.Playbook, ...] = ("planning", "starting-guide", "ad-types")
+    books: tuple[playbooks.Playbook, ...] = (
+        "planning",
+        "starting-guide",
+        "ad-types",
+        "choosing-the-person",
+        "product-shot",
+        "setting-the-scene",
+        "people",
+        "talking-scene",
+    )
     for book in books:
         assert read["result"].count(playbooks.read(book)) == 1
         assert playbooks.read(book) not in snapshot_given(producer_turns())
     assert playbooks.read("edit") not in read["result"]
 
-    fake_model.respond(
-        "produce",
-        turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
-        turn(says="The plan is ready."),
-    )
-    say("Make that plan.")
+    producer.told("Make that plan.", ("write_plan", free_plan(free_scene())), "The plan is ready.")
     assert call("write_plan").answer == "made"
+    assert not call("read_page").fold_line
+
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the scene.", draw(), "The picture is underway.")
+    producer.steps.run_held()
+    assert _given_result(fake_model, call("read_page")) == call("read_page").result
+    assert not call("read_page").fold_line
+    producer.told(
+        "Finish the scene.",
+        ("give_up", {"scene": 1, "reason": "The angle failed.", "alternative": "Use words."}),
+        "The scene is finished.",
+    )
     assert call("read_page").fold_line
 
 
-def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_settle(
+@pytest.mark.parametrize("previously_folded", [False, True])
+def test_the_ideas_card_keeps_sound_until_the_ad_is_shown(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -352,6 +363,7 @@ def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_
     session_id: str,
     sized: None,
     settings: Settings,
+    previously_folded: bool,
 ) -> None:
     settings.QUALITY_CHECKS = False
     settings.FOLD_SHARE_OF_CALLS = 1
@@ -361,10 +373,18 @@ def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_
     ideas[1]["face_on_screen"] = "face_shows_feeling"
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
     shown = call("show_plan_card")
-    assert playbooks.read("people") in shown.result
+    assert shown.tip_files == ["sound"]
+    assert shown.result.endswith(playbooks.read("sound"))
+    if previously_folded:
+        shown.fold_line = fold_line(shown)
+        shown.save(update_fields=["fold_line"])
+    expected = (
+        f"{as_folded(shown)}\n\n{playbooks.read('sound')}" if previously_folded else shown.result
+    )
 
     producer.told("Why that idea?", "It shows how the mug fits a commute.")
-    assert call("show_plan_card").fold_line == ""
+    assert bool(call("show_plan_card").fold_line) == previously_folded
+    assert _given_result(fake_model, shown) == expected
 
     plan = free_plan(free_scene(), free_scene())
     fake_model.respond("produce", turn(calls=[("write_plan", plan)]), turn(says="Plan saved."))
@@ -377,7 +397,7 @@ def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_
             for each in request.handoff.conversation
             if isinstance(each, ToolUse) and each.call_id == shown.call_id
         ]
-        assert given.result == shown.result
+        assert given.result == expected
 
     fake_model.answer_unscripted("produce", lambda _: turn())
     producer.told("Draw the scenes.", [draw(), draw(2)], "The pictures are underway.")
@@ -393,10 +413,21 @@ def test_the_ideas_card_stays_whole_from_the_first_plan_until_all_filmed_scenes_
         )
         assert results_of("give_up")[-1].startswith(f"Scene {number}'s run ended")
         shown.refresh_from_db()
-        assert bool(shown.fold_line) == (number == 2)
+        assert bool(shown.fold_line) == previously_folded
+        assert _given_result(fake_model, shown) == expected
+
+    last = ToolCall.objects.filter(tool="give_up").latest("pk")
+    assert last.tip_files == ["edit"]
+    assert last.result.endswith(playbooks.read("edit"))
+    _show_finished_ad(Job.objects.get(session_id=session_id))
+    producer.told("Thanks for the ad.", "Glad it is ready.")
+    shown.refresh_from_db()
+    assert shown.fold_line
+    producer.told("Where can I find it?", "It is in this chat.")
+    assert playbooks.read("sound") not in _given_result(fake_model, shown)
 
 
-@pytest.mark.parametrize("already_delivered", [False, True])
+@pytest.mark.parametrize("first_idea_has_people", [False, True])
 def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -405,7 +436,7 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     session_id: str,
     sized: None,
     settings: Settings,
-    already_delivered: bool,
+    first_idea_has_people: bool,
 ) -> None:
     settings.QUALITY_CHECKS = False
     settings.FOLD_SHARE_OF_CALLS = 1
@@ -417,7 +448,7 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
         "spoken_lines": 1,
     }
     people_card = {**CARD, "ideas": [IDEAS[0], people, IDEAS[2]]}
-    _card_shown(producer, product_page_url, card=people_card if already_delivered else CARD)
+    _card_shown(producer, product_page_url, card=people_card if first_idea_has_people else CARD)
     first_card = _the_card(api, session_id)
     fake_model.respond("produce", turn(says="I have your first idea."))
     assert (
@@ -425,31 +456,31 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
         == 201
     )
     request = "Use only words in the first ad."
-    first_plan = free_plan(free_scene(text_only=True, owner_text_only_quote=request))
+    first_plan = free_plan(free_scene(text_only=True))
     producer.told(request, ("write_plan", first_plan), "I saved the first plan.")
     first = Job.objects.get(session_id=session_id)
     assert first.scenes.get().kind == Scene.Kind.TEXT
     _show_finished_ad(first)
     first_shown = call("show_plan_card")
-    if already_delivered:
-        assert first_shown.fold_line
+    assert first_shown.tip_files == ["sound"]
 
     producer.told("Give me ideas for a second ad.", turn(calls=[("show_plan_card", people_card)]))
     second = PlanCard.objects.latest("pk")
-    shown = first_shown if already_delivered else second.tool_call
-    assert shown is not None
+    page = call("read_page")
+    assert second.tool_call is not None
+    assert not second.tool_call.tip_files
     producer.told("What would the person do?", "They lift the mug.")
-    result = _given_result(fake_model, shown)
+    result = _given_result(fake_model, page)
     assert playbooks.read("people") in result and playbooks.read("talking-scene") in result
-    shown.refresh_from_db()
-    assert bool(shown.fold_line) == already_delivered
+    page.refresh_from_db()
+    assert page.fold_line
 
     fake_model.respond("produce", turn(says="I have your second idea."))
     assert _answer(api, session_id, second.pk, choices={"plan": 1, "length": 1}).status_code == 201
     second_ad = Job.objects.get(session_id=session_id, number=2)
     assert not second_ad.scenes.exists()
     producer.told("What will the second ad show?", "A customer uses the mug.")
-    assert _given_result(fake_model, shown) == result
+    assert _given_result(fake_model, page) == result
 
     second_plan = free_plan(
         free_scene(saved_person_in_shot=True, line="I reach for this."),
@@ -460,7 +491,28 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
     )
     producer.told("Write the second plan.", ("write_plan", second_plan), "I saved the plan.")
     assert second_ad.scenes.count() == 1
-    assert _given_result(fake_model, shown) == result
+    # The latest library pictures can bring the full saved page back during scene work.
+    given_page = _given_result(fake_model, page)
+    assert playbooks.read("people") in given_page
+    assert playbooks.read("talking-scene") in given_page
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Make the presenter's picture.", ("create_person", {"ad": 2}), "Ready.")
+    producer.told("Draw the scene.", draw(ad=2), "The picture is underway.")
+    producer.steps.run_held()
+    producer.told(
+        "Finish this scene.",
+        (
+            "give_up",
+            {"ad": 2, "scene": 1, "reason": "The angle failed.", "alternative": "Use words."},
+        ),
+        "The scene is finished.",
+    )
+    assert results_of("give_up")[-1].startswith("Scene 1's run ended")
+    files = [
+        book for names in ToolCall.objects.values_list("tip_files", flat=True) for book in names
+    ]
+    assert files.count("sound") == files.count("edit") == 1
+    assert len(files) == len(set(files))
     assert playbooks.read("people") not in results_of("write_plan")[-1]
     assert playbooks.read("talking-scene") not in results_of("write_plan")[-1]
 
@@ -482,7 +534,7 @@ def test_folded_editing_tips_return_for_an_ad_planned_after_delivery(
         producer,
         fake_model,
         product_page_url,
-        free_plan(free_scene(text_only=True, owner_text_only_quote=request)),
+        free_plan(free_scene(text_only=True)),
         owner_request=request,
     )
     first = Job.objects.get()
@@ -505,9 +557,7 @@ def test_folded_editing_tips_return_for_an_ad_planned_after_delivery(
     assert _answer(api, session_id, card["id"], choices={"plan": 0, "length": 1}).status_code == 201
     second = Job.objects.get(session_id=session_id, number=2)
     request = "Use only words in the second ad."
-    second_plan = free_plan(
-        free_scene(text_only=True, owner_text_only_quote=request), ad=second.number
-    )
+    second_plan = free_plan(free_scene(text_only=True), ad=second.number)
     producer.told(request, ("write_plan", second_plan), "The second plan is ready to edit.")
     assert second.scenes.get().kind == Scene.Kind.TEXT
     restored = _given_result(fake_model, delivered_tips)
@@ -561,7 +611,8 @@ def test_a_producer_that_folded_replied_then_died_takes_no_turn_when_started_aga
 ) -> None:
     fake_model.respond("produce", turn(says="The script is checked and ready."))
     say("How is it going?")
-    assert call("read_page").fold_line
+    assert not call("read_page").fold_line
+    assert call("run_planning_checks").fold_line
     turns = producer_turns()
     # It died after replying, before it turned its flag off.
     a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=-1)
@@ -603,12 +654,12 @@ def test_a_turn_paid_for_past_the_fold_point_before_the_worker_stopped_isnt_paid
     assert len(results_of("read_ad")) == 1
     # The recovered turn also retained its folding decision.
     page = call("read_page")
-    assert page.fold_line
+    assert not page.fold_line
     fake_model.respond("produce", turn(says="The plan is still ready."))
     say("Anything else?")
     given = given_to_the_producer(turns + 3)
     (read,) = [each for each in given if each.get("tool") == "read_page"]
-    assert read["result"].startswith(page.fold_line)
+    assert read["result"] == page.result
     (checks,) = [each for each in given if each.get("tool") == "run_planning_checks"]
     checked = call("run_planning_checks")
     assert checks["result"].startswith(checked.fold_line or checked.result)

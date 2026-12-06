@@ -9,7 +9,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents.models import AskedChangeFiling, SystemNote
+from agents.models import AskedChangeFiling, SystemNote, ToolCall
 from chat.models import Attachment
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.library import OwnerPhoto, PictureLabel, Recoloured, add_to_library, library_of
@@ -628,6 +628,30 @@ def test_photo_and_its_actual_note_reach_the_direct_draw_of_either_scene(
     assert original.file in handoffs("draw_scene_picture")[-1]["pictures"]
 
 
+def test_cant_use_owner_files_with_no_choices_leaves_the_attachment_unsettled(
+    producer: ScriptedProducer,
+    watched: Watched,  # noqa: F811
+    session_id: str,
+) -> None:
+    reason = "A custom background stays."
+    producer.told(
+        "Here's another mood for the ad.",
+        ("cant_use_owner_files", {"photos": [], "videos": [], "reason": reason}),
+        "Thanks.",
+        photos=[("room.png", photo(2))],
+    )
+    call = ToolCall.objects.get(session_id=session_id, tool="cant_use_owner_files")
+    assert (call.answer, call.result) == (
+        "made",
+        "No photo or video was named, so nothing was settled.",
+    )
+    assert (
+        Attachment.objects.get(message__session_id=session_id, message__role="user").settled_at
+        is None
+    )
+    assert not any(reason in text for role, text in watched.owner_saw() if role == "notice")
+
+
 @pytest.mark.parametrize("while_paused", [False, True])
 def test_cant_use_owner_files_tells_the_owner_and_settles_named_photos_and_videos_for_free(
     fake_model: FakeModel,
@@ -642,7 +666,7 @@ def test_cant_use_owner_files_tells_the_owner_and_settles_named_photos_and_video
         calls=[
             (
                 "cant_use_owner_files",
-                {"photos": [1], "videos": [1], "reason": reason},
+                {"photos": [1, 1], "videos": [1, 1], "reason": reason},
             )
         ]
     )
@@ -671,7 +695,11 @@ def test_cant_use_owner_files_tells_the_owner_and_settles_named_photos_and_video
         again = api.post(f"/api/sessions/{session_id}/messages/", {"text": "Go on"}, format="json")
         assert again.status_code == 201, again.json()
 
-    assert reason in " ".join(text for role, text in watched.owner_saw() if role == "notice")
+    notices = [text for role, text in watched.owner_saw() if role == "notice" and reason in text]
+    assert notices == [f"I can't use your photo 1 and video 1. {reason}"]
+    result = answer_of("cant_use_owner_files")
+    assert "Code changed: photo 1 was named twice and was settled once." in result
+    assert "Code changed: video 1 was named twice and was settled once." in result
     assert ("agent", "The presenter stays as she is.") in watched.owner_saw()
     assert reminders() == []
     files = Attachment.objects.filter(message__role="user")

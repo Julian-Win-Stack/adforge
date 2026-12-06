@@ -7,6 +7,7 @@ from pytest_django import Settings
 
 from adforge import file_store
 from agents.models import ToolCall
+from agents.one_agent_scenes import WEARER_TAKE
 from agents.scene_prompts import BROLL_SOUND
 from chat.messages import chat_pictures
 from gateway.fake import FakeModel, turn
@@ -15,7 +16,7 @@ from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import LONGEST_BROLL_LINE_SECONDS
 from jobs.work import PORTRAIT_PROMPT, WORN_CAST_PROMPT
 
-from .conftest import ScriptedProducer, handoffs, photo, results_of
+from .conftest import READABLE, ScriptedProducer, handoffs, photo, results_of
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw, recent_results
@@ -51,7 +52,7 @@ def shot(people: list[str], speaker: str | None = None, line: str | None = None)
     return scene
 
 
-def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_picture(
+def test_a_wearing_cast_member_is_drawn_from_their_saved_picture(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
 ) -> None:
     settings.QUALITY_CHECKS = False
@@ -63,11 +64,13 @@ def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_pictur
     }
     age = "mid thirties"
     cast_plan = free_plan(shot(["Kai"]), cast=[person])
-    write_through_chat(producer, fake_model, product_page_url, cast_plan)
-    answer = results_of("write_plan")[-1]
-    assert answer.startswith("Refused") and "Kai" in answer and "age" in answer
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        "I read the page.",
+    )
     job = Job.objects.get()
-    assert not job.scenes.exists()
     job.product.product_options = ["Compact", "Extended"]
     job.product.save(update_fields=["product_options"])
     job.product.library.filter(number=1).update(option="Compact", alone="yes")
@@ -100,27 +103,37 @@ def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_pictur
         answer = results_of("write_plan")[-1]
         assert answer.startswith("Refused") and "Kai" in answer and str(rejected) in answer
 
-    producer.told("Save the plan.", ("write_plan", cast_plan | {"cast": [worn]}), turn())
-    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    with_photo = worn | {"wears_product": False, "worn_photo": "2"}
+    producer.told("Save the plan.", ("write_plan", cast_plan | {"cast": [with_photo]}), turn())
+    saved = results_of("write_plan")[-1]
+    assert saved.startswith("Saved 1 scene")
+    assert 'Code changed: "Kai" has a worn photo, so they wear the product.' in saved
 
     job = Job.objects.get()
+    cast = job.cast
+    assert isinstance(cast, list)
+    assert cast[0]["wears_product"] is True
+    assert cast[0]["worn_photo"] == 2
     references = {item.number: item.file for item in library_of(job)}
+    producer.told("Draw before making the portrait.", draw(), turn())
+    assert (
+        "Use create_person before drawing this scene. Missing portraits: Kai."
+        in (results_of("draw_scene_picture")[-1])
+    )
+    assert not producer.steps.held
+
     producer.told("Make Kai's picture.", ("create_person", {"name": "Kai"}), turn())
     [portrait_request] = handoffs("draw_person")
     assert portrait_request["pictures"] == [references[2], references[1]]
     assert WORN_CAST_PROMPT in portrait_request["prompt"]
     assert worn["gender"] in portrait_request["prompt"] and age in portrait_request["prompt"]
 
+    fake_model.answer_unscripted("produce", lambda _: turn())
     producer.told("Draw the scene without any picks.", draw(), turn())
     answer = results_of("draw_scene_picture")[-1]
-    assert answer.startswith("Refused") and "Kai" in answer
-    assert not producer.steps.held
-    fake_model.answer_unscripted("produce", lambda _: turn())
-    producer.told(
-        "Draw the scene with Kai.",
-        draw(picks=[{"person": "Kai", "take": "Keep Kai's styling and fit."}]),
-        turn(),
-    )
+    assert answer.startswith("Started")
+    assert "Code picked Kai (wears the product)" in answer
+    assert "Use their saved whole-person picture." in answer
     producer.told(
         "Make Kai look older while the scene is being drawn.",
         ("remake_person", {"name": "Kai", "remake": "look", "age": "late fifties"}),
@@ -131,6 +144,7 @@ def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_pictur
     [scene_request] = handoffs("draw_scene_picture")
     portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT)
     assert portrait.file in scene_request["pictures"]
+    assert WEARER_TAKE in scene_request["prompt"]
     assert worn["gender"] in scene_request["prompt"] and age in scene_request["prompt"]
 
     age_change = ("remake_person", {"name": "Kai", "remake": "look", "age": "late fifties"})
