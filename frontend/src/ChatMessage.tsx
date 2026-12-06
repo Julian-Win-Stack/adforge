@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { Attachment, CardState, Message, PlanCard, PlanCardAnswer } from "./api";
+import { setCardGiftBox } from "./api";
 import { PlanCardView } from "./PlanCard";
 import { wordCount } from "./PagePanel";
 import { useWaitingLook, WaitingMessage } from "./WaitingMessage";
@@ -87,6 +88,11 @@ export function ChatMessage({
                 state={cardStates.get(message.plan_card.id) ?? "open"}
                 answer={cardAnswers.get(message.plan_card.id) ?? message.plan_card.answer}
                 onAnswer={(answer) => answerCard(message.plan_card!.id, answer)}
+                onGiftBox={
+                  sessionId === null
+                    ? undefined
+                    : (photo) => setCardGiftBox(sessionId, message.plan_card!.id, photo)
+                }
               />
             </PassageMessage>
           )}

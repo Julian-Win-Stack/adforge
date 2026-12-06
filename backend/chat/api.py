@@ -1578,6 +1578,43 @@ class PlanCardAnswerSerializer(serializers.Serializer[None]):
     )
 
 
+@api_view(["POST", "DELETE"])
+def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Response:
+    """Add (POST, multipart "photo") or take off (DELETE) the shop's own gift box photo from an
+    open Ideas card's ask. An added photo joins the library as the owner's photo; the card
+    answers with its new view."""
+    from jobs import library_items
+
+    found = _session_for_view(request, session_id)
+    card = get_object_or_404(PlanCard, pk=card_id, session=found)
+    if card.answered_at or card.replaced_at:
+        return Response({"detail": "This card is closed."}, status=status.HTTP_409_CONFLICT)
+    job = card.tool_call.job if card.tool_call is not None else None
+    job = job or found.jobs.order_by("number").first()
+    if job is None:
+        return Response({"detail": "This card has no ad."}, status=status.HTTP_400_BAD_REQUEST)
+    if request.method == "DELETE":
+        card.card.pop(plan_card.GIFT_BOX, None)
+        card.save(update_fields=["card"])
+        return Response({"card": plan_card.shown(card)})
+    photo = request.FILES.get("photo")
+    if photo is None or (photo.content_type or "") not in IMAGE_TYPES:
+        return Response({"detail": "Add a photo."}, status=status.HTTP_400_BAD_REQUEST)
+    if (photo.size or 0) > MAX_PHOTO_BYTES:
+        return Response({"detail": "That photo is too large."}, status=status.HTTP_400_BAD_REQUEST)
+    extension = mimetypes.guess_extension(photo.content_type or "") or ""
+    key = file_store.save(f"sessions/{found.pk}/photos/{uuid.uuid4()}{extension}", photo.read())
+    item = library_items.add_owner_photo(job, key, key, "the shop's own gift box")
+    if item is None:
+        return Response(
+            {"detail": "That photo couldn't be read. Try another."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    card.card[plan_card.GIFT_BOX] = {"file": key, "library": item.number}
+    card.save(update_fields=["card"])
+    return Response({"card": plan_card.shown(card)})
+
+
 @api_view(["POST"])
 def answer_plan_card(request: Request, session_id: str, card_id: int) -> Response:
     """Answer the session's plan card: keeps the shop owner's choices, posts their message

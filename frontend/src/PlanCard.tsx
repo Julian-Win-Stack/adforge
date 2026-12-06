@@ -32,13 +32,32 @@ export function PlanCardView({
   state,
   answer,
   onAnswer,
+  onGiftBox,
 }: {
   card: PlanCard;
   /** How the card stands as the chat sees it, which may be newer than `card.state`. */
   state: CardState;
   answer: PlanCard["answer"];
   onAnswer: (answer: PlanCardAnswer) => Promise<void>;
+  /** Adds the shop's own gift box photo from the card's ask, or takes it off (`null`). */
+  onGiftBox?: (photo: File | null) => Promise<PlanCard>;
 }) {
+  const [giftBox, setGiftBox] = useState<string | null>(card.gift_box?.url ?? null);
+  const [giftBusy, setGiftBusy] = useState(false);
+  const [giftProblem, setGiftProblem] = useState<string | null>(null);
+  async function changeGiftBox(photo: File | null) {
+    if (!onGiftBox) return;
+    setGiftBusy(true);
+    setGiftProblem(null);
+    try {
+      const shown = await onGiftBox(photo);
+      setGiftBox(shown.gift_box?.url ?? null);
+    } catch (error) {
+      setGiftProblem(error instanceof Error ? error.message : "That photo couldn't be added.");
+    } finally {
+      setGiftBusy(false);
+    }
+  }
   const label = useId();
   const plans = card.questions.find((question) => question.key === "plan");
   const questions = card.questions.filter(
@@ -280,6 +299,17 @@ export function PlanCardView({
                   readOnly={readOnly}
                   disabled={sending}
                   onChoose={() => chooseIdea(index)}
+                  giftBox={
+                    choice.gift_box_ask
+                      ? {
+                          url: giftBox,
+                          busy: giftBusy,
+                          problem: giftProblem,
+                          canChange: !readOnly && onGiftBox !== undefined,
+                          onChange: changeGiftBox,
+                        }
+                      : undefined
+                  }
                 />
               ))}
             </div>
@@ -349,6 +379,7 @@ function IdeaRow({
   readOnly,
   disabled,
   onChoose,
+  giftBox,
 }: {
   /** The row's place on the card: its question and choice. */
   place: string;
@@ -363,6 +394,8 @@ function IdeaRow({
   readOnly: boolean;
   disabled: boolean;
   onChoose: () => void;
+  /** The ask for the shop's own gift box, under an idea that shows one. */
+  giftBox?: GiftBox;
 }) {
   const content = (
     <>
@@ -432,8 +465,35 @@ function IdeaRow({
           </span>
         </span>
       )}
+      {giftBox && <GiftBoxAsk {...giftBox} />}
     </>
   );
+  if (giftBox && !readOnly) {
+    // The ask holds its own buttons, so this row can't be a button element.
+    return (
+      <div
+        role="button"
+        tabIndex={disabled ? -1 : 0}
+        className="plan-card-row"
+        data-picked={picked}
+        aria-label={choice.title}
+        aria-pressed={picked}
+        aria-disabled={disabled}
+        onClick={(event) => {
+          if (!disabled && !selectedWords(event)) onChoose();
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || disabled) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onChoose();
+          }
+        }}
+      >
+        {content}
+      </div>
+    );
+  }
   return readOnly ? (
     <div className="plan-card-row" data-picked={picked}>
       {content}
@@ -452,6 +512,116 @@ function IdeaRow({
     >
       {content}
     </button>
+  );
+}
+
+type GiftBox = {
+  url: string | null;
+  busy: boolean;
+  problem: string | null;
+  canChange: boolean;
+  onChange: (photo: File | null) => Promise<void>;
+};
+
+function GiftBoxAsk({ url, busy, problem, canChange, onChange }: GiftBox) {
+  const input = useId();
+  const pick = (
+    <input
+      id={input}
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      hidden
+      disabled={busy}
+      onChange={(event) => {
+        const photo = event.target.files?.[0];
+        event.target.value = "";
+        if (photo) void onChange(photo);
+      }}
+    />
+  );
+  return (
+    <span
+      className="plan-card-gift-box"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {url ? (
+        <img className="plan-card-gift-box-thumb" src={url} alt="Your gift box" />
+      ) : (
+        <span className="plan-card-gift-box-icon" aria-hidden="true">
+          <GiftIcon />
+        </span>
+      )}
+      <span className="plan-card-gift-box-words">
+        <strong>{url ? "Your gift box is added" : "This idea shows a gift box"}</strong>
+        {url
+          ? "This idea will show your box."
+          : "Do you send it in your own box? Add a photo and the ad will show it. Without one, I’ll show a plain wrapped gift."}
+        {problem && <span className="plan-card-gift-box-problem">{problem}</span>}
+      </span>
+      {canChange &&
+        (url ? (
+          <>
+            <label htmlFor={input} className="plan-card-gift-box-link" data-busy={busy}>
+              Change
+            </label>
+            <button
+              type="button"
+              className="plan-card-gift-box-link"
+              disabled={busy}
+              onClick={() => void onChange(null)}
+            >
+              Remove
+            </button>
+            {pick}
+          </>
+        ) : (
+          <>
+            <label htmlFor={input} className="plan-card-gift-box-button" data-busy={busy}>
+              <CameraIcon />
+              {busy ? "Adding…" : "Add a photo"}
+            </label>
+            {pick}
+          </>
+        ))}
+    </span>
+  );
+}
+
+function GiftIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3.5" y="9" width="17" height="11.5" rx="1.5" />
+      <path d="M2.5 9h19V6h-19zM12 6v14.5" />
+    </svg>
+  );
+}
+
+function CameraIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z" />
+      <circle cx="12" cy="13.2" r="3.2" />
+    </svg>
   );
 }
 

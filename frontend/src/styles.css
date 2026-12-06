@@ -5423,3 +5423,93 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover {
   color: var(--text-2);
   font-size: var(--font-size-13);
 }
+
+/* Prototype: the ask for the shop's own gift box, inside the gift idea's row. */
+.plan-card-gift-box {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 10px 0 4px;
+  padding: 13px 14px 13px 15px;
+  background: rgba(255, 122, 69, 0.2);
+  border: 1px solid rgba(255, 122, 69, 0.75);
+  border-left: 4px solid var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 122, 69, 0.1);
+  border-radius: var(--radius-12);
+  cursor: default;
+}
+
+.plan-card-gift-box-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-8);
+  background: var(--accent-ground);
+  color: #fff;
+}
+
+.plan-card-gift-box-thumb {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: var(--radius-6);
+  border: 1px solid var(--border-strong);
+}
+
+.plan-card-gift-box-words {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-14);
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.plan-card-gift-box-words strong {
+  display: block;
+  color: #ffb693;
+  font-weight: 700;
+  font-size: var(--font-size-15);
+}
+
+.plan-card-gift-box-problem {
+  display: block;
+  color: var(--danger, #ff8a80);
+}
+
+.plan-card-gift-box-button {
+  flex: none;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 8px 14px;
+  font: 600 var(--font-size-13) Inter;
+  color: var(--text);
+  white-space: nowrap;
+  background: rgba(16, 14, 12, 0.35);
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.plan-card-gift-box-link {
+  flex: none;
+  white-space: nowrap;
+  font: 500 var(--font-size-13) Inter;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.plan-card-gift-box-button[data-busy="true"],
+.plan-card-gift-box-link[data-busy="true"] {
+  opacity: 0.6;
+  pointer-events: none;
+}
