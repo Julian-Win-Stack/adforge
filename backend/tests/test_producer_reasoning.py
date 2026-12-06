@@ -337,7 +337,10 @@ def test_stored_turns_from_before_encrypted_reasoning_still_match(
     (record,) = ModelCall.objects.filter(purpose="produce")
     assert "reasoning" not in record.handoff["conversation"][1]
     assert record.output is not None and "reasoning_items" not in record.output
-    conversation = [first, other.model_copy(update={"reasoning": [reason(1)]})]
+    conversation: list[Said | ToolUse] = [
+        first,
+        other.model_copy(update={"reasoning": [reason(1)]}),
+    ]
 
     assert gateway.replay_turn(record, conversation, []) == paid
     assert (
