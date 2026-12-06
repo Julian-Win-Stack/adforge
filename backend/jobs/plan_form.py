@@ -15,6 +15,20 @@ from pydantic import (
     model_validator,
 )
 
+from . import pace
+
+# How much speech fits, built from jobs/pace.py so the box and the checks agree.
+_PACE_FACTS = (
+    f"Speech is planned at {pace.FIXED_WORDS_PER_SECOND:g} words a second. A filmed clip runs the "
+    f"line plus {pace.SECONDS_AFTER_THE_LINE:g} s, at least {pace.SHORTEST_CLIP_SECONDS:g} s and "
+    f"at most {pace.LONGEST_CLIP_SECONDS:g} s, so a line takes under "
+    f"{pace.LONGEST_BROLL_LINE_SECONDS:g} s to say (about "
+    f"{int(pace.LONGEST_BROLL_LINE_SECONDS * pace.FIXED_WORDS_PER_SECOND)} words). Saying the "
+    f"line must take no longer than the scene's planned seconds: about "
+    f"{int(pace.SHORTEST_CLIP_SECONDS * pace.FIXED_WORDS_PER_SECOND)} words in a "
+    f"{pace.SHORTEST_CLIP_SECONDS:g}-second scene."
+)
+
 type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
 type Sound = Literal["speaking", "voice_over", "music"]
@@ -100,7 +114,9 @@ class ScenePlan(BaseModel):
         description='A person speaking on screen ("speaking"), a "voice_over", or only "music".'
     )
     seconds: float | None = Field(default=None, description="The scene's length in seconds.")
-    line: str | None = Field(default=None, description="The spoken words, or null for music only.")
+    line: str | None = Field(
+        default=None, description="The spoken words, or null for music only. " + _PACE_FACTS
+    )
     saved_person_in_shot: bool = Field(
         description="Whether the ad's saved person appears. Always true for a talking scene."
     )
@@ -167,9 +183,7 @@ class FreeScenePlan(ProductShotChoices):
     )
     line: str | None = Field(
         default=None,
-        description="The words to say, or null for no speech. Said at about 2.8 words a second. "
-        "It must fit the scene's clip (14 words in a 5-second scene) and take under 14 seconds "
-        "to say, about 39 words.",
+        description="The words to say, or null for no speech. " + _PACE_FACTS,
     )
     seconds: float = Field(
         description="The planned cut in seconds before the edit. More than 0, and at most 15 for "
