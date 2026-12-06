@@ -116,7 +116,10 @@ def test_a_call_without_a_why_reads_the_page_on_its_first_call(
     assert call.job is not None and "Kept 2 product photos" in call.result
     assert call.result.endswith("\n" + WHY_REMINDER)
     assert call.pictures
-    said = "The producer made its read_page call without saying why, so it ran with no reason kept for it."
+    said = (
+        "The producer made its read_page call without saying why, "
+        "so it ran with no reason kept for it."
+    )
     assert recorded(api, session_id, kind=TOOL_WITHOUT_A_WHY.name) == [("problem", said)]
     assert not [text for _, text in chat(api, session_id) if said in text]
 
