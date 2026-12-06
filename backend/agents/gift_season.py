@@ -29,9 +29,9 @@ def note_for(day: datetime.date) -> str:
         return ""
     return (
         f"Gift season: {season.name} presents are being bought now, until {season.last_day}. "
-        "On an Ideas card, make one of the three ideas a gift moment when people give this "
-        "kind of product as a present: someone gives the product to a person they love, and "
-        "that person opens, wears or uses it. The gift idea is one option among the three; "
+        "On an Ideas card, make one of the three ideas a gift idea when people give this kind "
+        "of product as a present: the product is a present from one person to another. What "
+        "happens in it is yours to choose. The gift idea is one option among the three; "
         "recommend the idea that shows what is special about this item best. Leave the gift "
         "idea out only when nobody would give this product as a present or the shop owner "
         "asked for other ideas, and say why in one line. Mention the shop's "

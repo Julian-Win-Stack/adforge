@@ -370,6 +370,13 @@ About 140 refusals were removed (63 at the Ideas and planning stage, 78 at pictu
 - **Shown by ads**: not tested.
 - **Done when**: the strict schema the model receives lists `built_on`, `feeling`, `special_shot` before `opens` and `shots`; a blank `special_shot` is refused with its name; the owner's card view is unchanged.
 
+#### 42. The gift-season note offers a gift idea without scripting it
+- **What**: The gift-season note no longer says what happens in the gift idea ("someone gives the product to a person they love, and that person opens, wears or uses it"). It says what a gift idea is, "the product is a present from one person to another", and that what happens in it is the Producer's to choose. It still offers a gift idea as one option among the three, keeps the recommendation line (the idea that shows what is special about this item best), the leave-out line and the packaging facts. The ad types table's Gift moment row changes the same way: "The product as a present from one person to another" instead of "The product being given or received". The planning playbook's giver-wrapped gift line is a packaging fact and stays.
+- **Why**: In the 30-product run on `e69e022`, all 30 gift ideas were give, open, smile or wear, 29 started with a gift sliding across a table, and 1 showed who the recipient is; the note's scripted beats filled all three shots. The same agent's meaning or identity ideas showed the reason in about 15 of 23. Julian, Dec 5 2026, 8:25 PM PT: "I approve".
+- **Where**: the gift season note (`agents.gift_season.note_for`), the ad types playbook.
+- **Shown by ads**: not tested.
+- **Done when**: in a gift season the note asks for one gift idea among three and holds no line saying who gives, opens, wears or uses the product; the ad types table holds no "given or received".
+
 ## Testing Decisions
 
 - Test external behaviour through the chat: a Producer turn faked with a scripted model, real tool code, outside services (OpenAI pictures, Creatify/H3, ElevenLabs, fal, Firecrawl) faked. Assert what the owner sees, what is saved, and the tool answer's text (the "Code changed" lines and tell-first lines), never private helpers.

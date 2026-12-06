@@ -22,7 +22,7 @@ suits the ad better.
 |---|---|---|
 | Product hero | Close shots of the product, the camera moving in on its detail | The design is the selling point |
 | Meaning or identity | Says what the product stands for and who it is for | The product is symbolic (faith, cause, fandom, a milestone) |
-| Gift moment | The product being given or received | It is a natural gift, more so near a gift season |
+| Gift moment | The product as a present from one person to another | It is a natural gift, more so near a gift season |
 | Proof of quality | Materials, how it is made, warranty | The price needs justifying |
 | Creator | A person on camera presenting it | Trust or personality sells, and the page gives facts she can say |
 | Problem then solution | Shows a pain, then the fix | The product solves something practical |
