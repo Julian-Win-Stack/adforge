@@ -668,6 +668,14 @@ class _PlanMessage(BaseModel):
         "warmth of light every shot keeps; then each scene's product_setting names its own "
         "setting, and the app adds no one place to the picture requests.",
     )
+    clip_look: str = Field(
+        default="",
+        description="One sentence on how every clip of this ad is shot: camera, light, colour "
+        "and texture, such as 'Shot on a phone in soft overcast window daylight, neutral white "
+        "balance, natural skin texture, clean realistic home footage.' Code adds it word for "
+        "word as the last sentence of every clip request in this ad, so separate clips cut "
+        "together. The look box is for drawn pictures; this one is for the video model.",
+    )
     riskiest_shot: str = Field(
         default="",
         description="The scene the picture or video model is most likely to get wrong, why, "
@@ -776,6 +784,8 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             if not words:
                 raise Refused(f"the {box} box is blank.")
         previous = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
+        # The clip look stays the same across a replan unless new words are given.
+        detail["clip_look"] = self.clip_look.strip() or str(previous.get("clip_look") or "")
         earlier = previous.get("scenes") or []
         scenes = []
         for number, scene in enumerate(self.scenes, 1):
@@ -828,6 +838,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                     "key_moment",
                     "key_moment_action",
                     "key_moment_face",
+                    "clip_look",
                     *_PLAN_DETAIL_BOXES,
                 }
             )

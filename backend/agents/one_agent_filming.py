@@ -55,7 +55,7 @@ from . import (
     step_signals,
 )
 from .loop import Refused, ToolResult
-from .models import ToolCall
+from .models import PLAN_DETAIL, ToolCall
 from .one_agent_scenes import ClipTriesUsed
 from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
 from .scene_agent import lifecycle
@@ -76,7 +76,11 @@ from .scene_agent.keep_clip import (
 from .scene_agent.reference import holds_page_video, pieces_for
 from .scene_prompts import (
     PULL_BACK,
+    CameraSize,
+    CameraTerm,
     ClipMove,
+    camera_sentence,
+    pinned_camera,
     pinned_product_motion,
     product_clip_direction,
     prose_video_prompt,
@@ -201,12 +205,32 @@ def _prepare_unbilled_film_retry(call: ToolCall, row: AgentFixTry, look: str) ->
         row.step.save(update_fields=["motion_prompt"])
 
 
+class ClipCamera(BaseModel):
+    """The camera move in the video model's own terms."""
+
+    term: CameraTerm = Field(description="The camera move, as the video model names it.")
+    start_framing: str = Field(
+        description="Where the framing starts, such as 'medium close-up of her hands'."
+    )
+    end_framing: str = Field(
+        description="Where the framing ends, such as 'close-up of the clasp'. For a Static "
+        "Shot, the same framing as the start."
+    )
+    size: CameraSize = Field(
+        description="How far the camera travels: small, medium or large amplitude."
+    )
+
+    def sentence(self) -> str:
+        return camera_sentence(self.term, self.start_framing, self.end_framing, self.size)
+
+
 class FilmScene(AdTool):
     __doc__ = (
         "Film from the scene's starting picture or example library pictures in the background. "
         "A video moment chosen with set_references goes with example pictures. Describe what "
-        "happens from the first frame to the last. Code adds the reference, product lock and the "
-        "scene's speech or no-speech instructions. "
+        "happens from the first frame to the last. Code writes the request in the video model's "
+        "own labeled format from these boxes and adds the reference, product lock, the ad's "
+        "clip look and the scene's speech or no-speech instructions. "
         f"You'll see the frames, checks and words heard as each clip finishes. {SIDE_RULE} "
         + FILM_FIRST_LOOK_RULE
     )
@@ -214,10 +238,28 @@ class FilmScene(AdTool):
     name = "film"
     scene: int
     description: str = Field(
-        description="Describe only what the camera sees in this shot. Put on-screen words on "
-        "the words page, never in this description."
+        description="What is in frame at the first frame: 'Live-action' and the shot size, the "
+        "place and light, and who and what is in frame with their real details. The video model "
+        "reads this first to set up the shot. Put on-screen words on the words page, never "
+        "here. When the actions box is used, leave the actions out of this box."
     )
-    sounds: str = Field(description="The quiet sounds in the scene, apart from any speech.")
+    camera: ClipCamera | None = Field(
+        default=None,
+        description="The camera move for this shot, for every kind of shot. Code writes it "
+        "into the request as '[Term] from start to end, size amplitude.', the way the video "
+        "model's own guide names camera moves. A pinned push in or pull back uses Push In or "
+        "Pull Out between the starting picture and its close frame.",
+    )
+    actions: str = Field(
+        default="",
+        description="What happens from the first frame to the last, in time order, plus any "
+        "small natural movement. Code places it after the camera move and 'One continuous "
+        "shot, no cuts.', where the video model expects the actions.",
+    )
+    sounds: str = Field(
+        description="The sounds in the scene, apart from any speech, as a short list. Code "
+        "sends them as the request's soundscape part."
+    )
     product_movement: str = Field(
         default="",
         description="For a product shot, name what visibly moves besides the camera while the "
@@ -568,18 +610,30 @@ def film(step: SceneStep) -> ProducedItem:
         execution_boundary.before_film(call, fixing, picture, end)
         pieces = pieces_for(scene)
         description = tool.description
+        keep = ""
         if one_agent_note.shows_product_only(scene) and (
             tool.product_movement.strip() or tool.move != "action"
         ):
-            description += f" {product_clip_direction(tool.move, tool.product_movement)}"
+            keep = product_clip_direction(tool.move, tool.product_movement)
         session_id = scene.job.session_id
         if pieces and session_id is not None:
             video = scene.job.product.videos.get(position=pieces[0].video)
             if ReferenceAdBreakdown.objects.filter(session_id=session_id, file=video.file).exists():
-                description += (
+                keep += (
                     " Use Video 1 for movement and camera direction. Use the product and branding "
                     "from the example pictures. Do not copy the video's people, words or brand."
                 )
+        if tool.move != "action":
+            given = tool.camera
+            camera_words = pinned_camera(
+                tool.move,
+                given.start_framing if given else "",
+                given.end_framing if given else "",
+                given.size if given else "",
+            )
+        else:
+            camera_words = tool.camera.sentence() if tool.camera else ""
+        detail = (scene.job.chosen_plan or {}).get(PLAN_DETAIL) or {}
         prompt = prose_video_prompt(
             description,
             tool.sounds,
@@ -591,6 +645,10 @@ def film(step: SceneStep) -> ProducedItem:
             has_end=last is not None,
             has_start=first is not None,
             pinned=tool.move != "action",
+            camera=camera_words,
+            actions=tool.actions,
+            keep=keep,
+            look=str(detail.get("clip_look") or ""),
         )
         colour = cut_and_send.planned_colour(scene)
         examples = tool.example_items(scene)

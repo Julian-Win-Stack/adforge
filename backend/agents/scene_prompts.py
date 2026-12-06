@@ -11,7 +11,6 @@ PRODUCT_DESIGN_LINE = "Do not alter the product design."
 LIP_SYNC_LINE = "Her mouth moves in sync with every word."
 REFERENCE_START = "The clip starts exactly like Image 1."
 REFERENCE_END = "Image 1 is the first frame and Image 2 is the last frame."
-BROLL_SOUND = "Sound: room tone, the action's sounds and the presenter's voice. No music."
 
 # A pinned shot moves the camera between the starting picture and its crop.
 ClipMove = Literal["action", "pull back", "push in"]
@@ -64,10 +63,12 @@ def _box(text: str) -> str:
 
 def product_clip_direction(move: ClipMove, event: str) -> str:
     """Direct the product and the movement around it with the same pinned frame choices."""
-    camera = STILL_SHOT_CAMERA[move] if move != "action" else ""
-    area = "Movement in the light or background" if camera else "Visible event"
-    action = f"{area}: {event.strip()}" if event.strip() else ""
-    return " ".join(part for part in (camera, PRODUCT_STAYS_STILL, action) if part)
+    area = "Movement in the light or background" if move != "action" else "Visible event"
+    event = event.strip()
+    if event and not event.endswith((".", "!", "?")):
+        event += "."
+    action = f"{area}: {event}" if event else ""
+    return " ".join(part for part in (PRODUCT_STAYS_STILL, action) if part)
 
 
 def pinned_product_motion(event: str) -> bool:
@@ -110,17 +111,51 @@ def edit_prompt(edit: PictureEdit, picture_jobs: Sequence[str]) -> str:
     )
 
 
-def _off_camera_voice(line: str, voice_words: str) -> str:
-    return (
-        f"Off camera, the presenter says with {voice_words.strip().rstrip('.')}: "
-        f"<d>[English] {line}</d> {BROLL_SOUND}"
-    )
+CameraTerm = Literal[
+    "Push In",
+    "Pull Out",
+    "Pan Left",
+    "Pan Right",
+    "Tilt Up",
+    "Tilt Down",
+    "Arc Shot",
+    "Tracking Shot",
+    "Crane Up",
+    "Handheld",
+    "Shake Slightly",
+    "Static Shot",
+]
+CameraSize = Literal["small", "medium", "large"]
+PINNED_CAMERA: dict[ClipMove, tuple[CameraTerm, str, str]] = {
+    "push in": ("Push In", "the whole scene", "a close view of the detail in the last frame"),
+    "pull back": ("Pull Out", "a close view of the product", "the whole scene of the last frame"),
+}
+ONE_SHOT = "One continuous shot, no cuts."
+SHOT_LABEL = "[Shot 1]"
+
+
+def camera_sentence(term: str, start: str, end: str, size: str) -> str:
+    """The camera move in the video model's own words: term, start and end framing, size."""
+    start, end = start.strip().rstrip("."), end.strip().rstrip(".")
+    framing = f" from {start} to {end}" if start and end else f" to {end}" if end else ""
+    return f"[{term}]{framing}, {size} amplitude."
+
+
+def pinned_camera(move: ClipMove, start: str = "", end: str = "", size: str = "") -> str:
+    """A pinned push in or pull back, written the same way as any other camera move."""
+    term, default_start, default_end = PINNED_CAMERA[move]
+    return camera_sentence(term, start or default_start, end or default_end, size or "medium")
 
 
 PINNED_CAMERA_PACE = (
     "The camera is already moving in the first frame. Spread the camera move evenly over "
     "the whole clip so it reaches the last frame only at the end."
 )
+
+
+def _sound_list(text: str) -> str:
+    text = " ".join(text.split()).rstrip(".!? ")
+    return text[0].lower() + text[1:] if text[:1].isupper() and not text[1:2].isupper() else text
 
 
 def prose_video_prompt(
@@ -135,34 +170,61 @@ def prose_video_prompt(
     has_end: bool = False,
     has_start: bool = True,
     pinned: bool = False,
+    camera: str = "",
+    actions: str = "",
+    keep: str = "",
+    look: str = "",
 ) -> str:
-    """Keep the agent's prose and add the video model's reference, product and speech lines."""
+    """Build the clip request in the video model's three labeled parts from the form's boxes.
+
+    Part 1 follows the order the model's own agent writes: who and what is in frame, the
+    camera move, one continuous shot, the actions in time order, what must not change, and
+    the ad's look sentence last. Part 2 holds the sounds; part 3 is N/A because the music is
+    added in the join.
+    """
     words = presenter_words(gender)
     if not line:
-        speech = NO_SILENT_VOCALS
+        speech = ""
     elif on_camera:
         voice = voice_words.strip().rstrip(".")
-        subject = words.subject.capitalize()
-        if speaker_description:
-            subject = speaker_description
+        subject = speaker_description or words.subject.capitalize()
         speech = (
             f"{subject} is the only person speaking and says with {voice}: <d>[English] {line}</d> "
             if speaker_description
             else f"{subject} says with {voice}: <d>[English] {line}</d> "
         ) + words.render(LIP_SYNC_LINE)
     else:
-        speech = _off_camera_voice(line, voice_words)
-    sound = _box(sounds) or "Quiet room tone."
-    return " ".join(
+        voice = voice_words.strip().rstrip(".")
+        speech = f"Off camera, the presenter says with {voice}: <d>[English] {line}</d>"
+    look = " ".join(look.split())
+    if look and not look.endswith((".", "!", "?")):
+        look += "."
+    description_part = " ".join(
         part
         for part in (
+            SHOT_LABEL,
             description.strip(),
+            camera.strip(),
             PINNED_CAMERA_PACE if pinned else "",
+            ONE_SHOT,
+            actions.strip(),
+            speech,
+            keep.strip(),
             REFERENCE_END if has_end else REFERENCE_START if has_start else "",
             PRODUCT_DESIGN_LINE,
-            f"Sound: {sound}",
-            speech,
-            "No music." if not line or on_camera else "",
+            look,
         )
         if part
+    )
+    sound = _sound_list(sounds) or "quiet room tone"
+    if not line:
+        soundscape = f"{sound}, {NO_SILENT_VOCALS}"
+    elif on_camera:
+        soundscape = f"{sound}, the speaker's voice close to the phone mic."
+    else:
+        soundscape = f"{sound}, the presenter's voice off camera."
+    return (
+        f"integrated_multimodal_description: {description_part}\n"
+        f"overall_soundscape: {soundscape}\n"
+        "non_diegetic_music: N/A"
     )
