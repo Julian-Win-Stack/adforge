@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from enum import Enum, auto
-from math import floor
+from math import floor, isfinite
 
 from django.db.models import Q
 
@@ -159,13 +159,19 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
             if scene.pk == scene.job.key_moment_id
             else None
         )
+        milliseconds = (clip.seconds or 0.0) * 1000
+        # Round down so a window as long as the clip reads as fitting inside it.
+        duration = (
+            f"{floor(milliseconds) / 1000:g} s long."
+            if isfinite(milliseconds) and milliseconds > 0
+            else ""
+        )
         return [
             selected,
             *([f"Key moment at clip seconds {marked[0]:g} to {marked[1]:g}."] if marked else []),
             f"Check: {_clip_finding(clip)}.",
             f"Clip {clip.pk}.",
-            # Rounded down, so a window as long as the clip reads as fitting inside it.
-            *([f"{floor(clip.seconds * 1000) / 1000:g} s long."] if clip.seconds else []),
+            *([duration] if duration else []),
             *([f"Picture {picture.pk}."] if picture is not None else []),
             *saved_labels,
             *([given_up] if given_up else []),
