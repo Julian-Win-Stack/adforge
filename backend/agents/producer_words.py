@@ -102,6 +102,7 @@ class WriteWordsPage(AdTool):
                         raise Failed(detail)
                     raise Refused(detail)
                 draft = drafted.value
+                code_changed.extend(drafted.notes)
                 extra_pictures = _preview_pictures(job, draft, clips, timeline, Path(folder))
                 with transaction.atomic():
                     current = Job.with_dropped.select_for_update().get(pk=job.pk)

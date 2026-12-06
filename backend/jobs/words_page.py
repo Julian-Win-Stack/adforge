@@ -53,6 +53,8 @@ from playwright.async_api import Route, async_playwright
 from tinycss2 import (  # type: ignore[import-untyped]
     parse_blocks_contents,
     parse_component_value_list,
+    parse_stylesheet,
+    serialize,
 )
 
 from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH, frames_before
@@ -675,6 +677,8 @@ class Drawing[Value]:
     value: Value | None
     problems: tuple[str, ...] = ()
     technical_failure: bool = False
+    # What code changed on the page to draw it, for the Producer's answer.
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -850,6 +854,7 @@ class _WordsPage:
     problems: tuple[str, ...]
     assets: Mapping[str, tuple[Path | Picture, str]]
     font_css: str
+    notes: list[str] = field(default_factory=list)
 
 
 def frame_count(seconds: float, frame_rate: int) -> int:
@@ -953,12 +958,13 @@ def _font_families(tokens: list[Any], *, shorthand: bool) -> Iterator[str]:
 
 
 def _unlisted_fonts(tokens: list[Any], *, shorthand: bool = False) -> Iterator[str]:
+    """Notes on fonts the page can't draw as named: they are drawn with the fallback font."""
     named = _GENERIC_FONTS | {name.casefold() for name in FONT_NAMES}
     for font in _font_families(_significant(tokens), shorthand=shorthand):
         if not font:
-            yield "Name the font directly in CSS so the words page can check it."
+            yield "A font set through var() could not be checked."
         elif font.casefold() not in named:
-            yield f'The words page names a font that was not given ("{font}").'
+            yield f'The font "{font}" was not given, so the fallback font is drawn.'
 
 
 def _supported_content(value: list[Any]) -> bool:
@@ -974,17 +980,33 @@ def _supported_content(value: list[Any]) -> bool:
     )
 
 
-def _css_writing_problems(css: str | list[Any]) -> Iterator[str]:
+_OWN_RULES = {"font-face", "counter-style"}
+
+
+def _css_writing_problems(css: str | list[Any], notes: list[str]) -> Iterator[str]:
+    """Problems that stop the page; what code changes or can't check goes in `notes`."""
     for item in parse_blocks_contents(css, skip_comments=True, skip_whitespace=True):
-        if item.type == "at-rule" and item.lower_at_keyword in {"font-face", "counter-style"}:
-            yield f"The words page cannot define its own @{item.lower_at_keyword} rule."
+        if item.type == "at-rule" and item.lower_at_keyword in _OWN_RULES:
+            notes.append(f"The page's own @{item.lower_at_keyword} rule was removed.")
         elif item.type in {"qualified-rule", "at-rule"} and item.content is not None:
-            yield from _css_writing_problems(item.content)
+            yield from _css_writing_problems(item.content, notes)
         elif item.type == "declaration" and item.lower_name in {"font", "font-family"}:
-            yield from _unlisted_fonts(item.value, shorthand=item.lower_name == "font")
+            notes.extend(_unlisted_fonts(item.value, shorthand=item.lower_name == "font"))
         elif item.type == "declaration" and item.lower_name == "content":
             if not _supported_content(_significant(item.value)):
                 yield 'Use literal strings for words in CSS content, such as content: "$24".'
+
+
+def _without_own_rules(css: str) -> str:
+    """The stylesheet without its top-level @font-face and @counter-style rules."""
+    rules = parse_stylesheet(css)
+    return str(
+        serialize(
+            rule
+            for rule in rules
+            if not (rule.type == "at-rule" and rule.lower_at_keyword in _OWN_RULES)
+        )
+    )
 
 
 def _srcset_addresses(value: str) -> Iterator[str]:
@@ -1025,34 +1047,31 @@ def _prepare(
 ) -> _WordsPage:
     soup = BeautifulSoup(html, "html.parser")
     problems: list[str] = []
+    notes: list[str] = []
     assets, font_css = _files(files, problems)
     intervals: list[tuple[float, float]] = []
     for tag in soup.find_all(True):
         if tag.decomposed:
             continue
         if tag.name == "script":
-            problems.append("The words page contains a script.")
+            notes.append("A script was removed: the page runs no script.")
             tag.decompose()
             continue
         if tag.name in _UNSAFE_TAGS | _MOVING_TAGS or (
             tag.name == "meta" and tag.has_attr("http-equiv")
         ):
-            problems.append(f"The words page uses an unsupported <{tag.name}> element.")
+            notes.append(f"An unsupported <{tag.name}> element was removed.")
             tag.decompose()
             continue
-        # External styles and resource hints are outside inline CSS. Collect the address
-        # before discarding the tag, since DNS hints need not make an HTTP request.
+        # External styles and resource hints are outside inline CSS.
         if tag.name in {"link", "base"}:
-            if address := tag.get("href"):
-                problems.append(_resource_problem(str(address)))
-            else:
-                problems.append(f"The words page uses an unsupported <{tag.name}> element.")
+            notes.append(f"A <{tag.name}> element was removed: external files are not loaded.")
             tag.decompose()
             continue
         for name, value in list(tag.attrs.items()):
             address = re.sub(r"[\r\t\n]", "", str(value)).strip().lower()
             if name.startswith("on") or (name in _URL_ATTRS and address.startswith("javascript:")):
-                problems.append("The words page contains an inline script or event handler.")
+                notes.append("An inline script or event handler was removed.")
                 del tag[name]
                 continue
             addresses: Iterable[str] = ()
@@ -1061,17 +1080,23 @@ def _prepare(
             elif name in {"srcset", "imagesrcset"}:
                 addresses = _srcset_addresses(str(value))
             elif name == "font-family" or name == "face" and tag.name == "font":
-                problems.extend(_unlisted_fonts(parse_component_value_list(str(value))))
+                notes.extend(_unlisted_fonts(parse_component_value_list(str(value))))
             elif name == "style":
                 css = str(value)
-                problems.extend(_css_writing_problems(css))
+                problems.extend(_css_writing_problems(css, notes))
                 addresses = _css_addresses(parse_component_value_list(css))
             for resource in addresses:
                 if issue := _unlisted(resource, assets):
                     problems.append(issue)
         if tag.name == "style":
             css = tag.get_text()
-            problems.extend(_css_writing_problems(css))
+            problems.extend(_css_writing_problems(css, notes))
+            if any(
+                rule.type == "at-rule" and rule.lower_at_keyword in _OWN_RULES
+                for rule in parse_stylesheet(css)
+            ):
+                css = _without_own_rules(css)
+                tag.string = css
             for resource in _css_addresses(parse_component_value_list(css)):
                 if issue := _unlisted(resource, assets):
                     problems.append(issue)
@@ -1094,7 +1119,12 @@ def _prepare(
                 continue
             start, end = bounds
             if not 0 <= start < end <= seconds:
-                problems.append("An element's start and end must be in order within the ad.")
+                given = (start, end)
+                start, end = sorted(min(seconds, max(0.0, bound)) for bound in bounds)
+                notes.append(
+                    f"An element timed {given[0]:g} to {given[1]:g} plays {start:g} to {end:g}, "
+                    f"in order within the {seconds:g}-second ad."
+                )
             tag[_DOM_ID] = str(len(intervals))
             intervals.append((start, end))
 
@@ -1115,7 +1145,12 @@ def _prepare(
     else:
         soup.insert(0, style)
     return _WordsPage(
-        f"<!doctype html>{soup}", tuple(intervals), tuple(dict.fromkeys(problems)), assets, font_css
+        f"<!doctype html>{soup}",
+        tuple(intervals),
+        tuple(dict.fromkeys(problems)),
+        assets,
+        font_css,
+        notes,
     )
 
 
@@ -1153,6 +1188,20 @@ def _files(
         assets[f"{_ORIGIN}/{quote(name)}"] = (data, content_type or "application/octet-stream")
 
     return assets, "\n".join(font_rules)
+
+
+def _first_frame(data: bytes) -> bytes | None:
+    """An animated picture's first frame as a PNG, or None for any other picture."""
+    try:
+        with Image.open(io.BytesIO(data)) as picture:
+            if not getattr(picture, "is_animated", False):
+                return None
+            picture.seek(0)
+            with io.BytesIO() as still:
+                picture.convert("RGBA").save(still, format="PNG")
+                return still.getvalue()
+    except OSError, Image.DecompressionBombError, ValueError:
+        return None
 
 
 def static_picture_size(name: str, data: bytes) -> tuple[tuple[int, int] | None, str | None]:
@@ -1225,6 +1274,9 @@ async def _draw(
                     return
                 if route.request.resource_type == "image":
                     name = unquote(urlsplit(url).path[1:])
+                    if (still := _first_frame(data)) is not None:
+                        data, content_type = still, "image/png"
+                        source.notes.append(f'The animated picture "{name}" shows its first frame.')
                     _, error = static_picture_size(name, data)
                     if error:
                         problems.append(error)
@@ -1365,7 +1417,7 @@ def _render[Value](
     draw: Callable[[list[str]], Awaitable[Value | None]],
 ) -> Drawing[Value]:
     if source.problems:
-        return Drawing(None, source.problems)
+        return Drawing(None, source.problems, notes=tuple(dict.fromkeys(source.notes)))
     problems: list[str] = []
     value = None
     technical_failure = False
@@ -1386,7 +1438,10 @@ def _render[Value](
         technical_failure = str(problem) == _DRAW_OUTPUT_PROBLEM
         problems.append(str(problem))
     return Drawing(
-        value if not problems else None, tuple(dict.fromkeys(problems)), technical_failure
+        value if not problems else None,
+        tuple(dict.fromkeys(problems)),
+        technical_failure,
+        tuple(dict.fromkeys(source.notes)),
     )
 
 
@@ -1427,6 +1482,7 @@ def draw_words_page(
         drawn.value.path if drawn.value is not None else None,
         drawn.problems,
         drawn.technical_failure,
+        drawn.notes,
     )
 
 
