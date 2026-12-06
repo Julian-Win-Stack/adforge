@@ -229,9 +229,7 @@ def test_a_whole_shop_model_is_refused_in_other_free_plan_slots(
         scene["saved_person_in_shot"] = True
     elif slot == "text":
         request = "Use a text-only screen for the care instructions."
-        scene.update(
-            on_screen="text", shows="Care instructions on screen.", owner_text_only_quote=request
-        )
+        scene.update(on_screen="text", shows="Care instructions on screen.")
     _write(producer, fake_model, product_page_url, plan(scenes=[scene]), owner_request=request)
     if slot != "product-alone":
         _shop_model_page(fake_model)

@@ -184,19 +184,16 @@ def test_photos_of_several_options_need_an_explicit_choice() -> None:
     assert inferred.product_option == "Large"
 
 
-def test_an_option_without_pictures_only_needs_the_owner_when_they_chose_it() -> None:
+def test_the_plan_checks_do_not_repeat_the_cards_option_photo_check() -> None:
     library = [photo(1, "green").model_copy(update={"option": "Small"})]
     drawn = MIXED_SCENES[0]
     form = PlanForm.model_validate(plan(scenes=[drawn], product_photos=[], product_option="Large"))
     listed = ["Small", "Large"]
 
-    unapproved = check_plan(form, library, listed_options=listed)
-    assert unapproved.warnings == [
-        'No usable shop photo shows "Large". Choose an option with a clear product photo.'
-    ]
-    assert not unapproved.needs_product_photo
-    owner_pick = check_plan(form, library, listed_options=listed, owner_option="Large")
-    assert owner_pick.needs_product_photo
+    for owner_pick in (None, "Large"):
+        checked = check_plan(form, library, listed_options=listed, owner_option=owner_pick)
+        assert checked.warnings == []
+        assert not checked.needs_product_photo
 
 
 @pytest.mark.parametrize(("scene_index", "seconds"), [(0, 7), (1, 6)])

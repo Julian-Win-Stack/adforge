@@ -245,7 +245,7 @@ def test_an_owner_who_chooses_split_keeps_every_word_across_two_scenes(
     assert answer_of("run_planning_checks").startswith("The checks passed")
 
 
-def test_shortening_an_owner_line_that_already_fits_is_refused(
+def test_shortening_an_owner_line_that_already_fits_changes_nothing(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Callable[..., None],
@@ -267,7 +267,10 @@ def test_shortening_an_owner_line_that_already_fits_is_refused(
         ("shorten_owner_line", {"scene": 2}),
     )
 
-    assert answer_of("shorten_owner_line").startswith("Refused:")
+    assert (
+        answer_of("shorten_owner_line")
+        == "Scene 2's line already fits one clip, so nothing changed."
+    )
     assert "shorten_line" not in paid_for()
     assert Scene.objects.get(number=2).line == line
 

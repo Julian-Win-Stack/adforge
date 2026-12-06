@@ -147,7 +147,7 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
         request,
         (
             "write_plan",
-            free_plan(free_scene(text_only=True, owner_text_only_quote=request), ad=second.number),
+            free_plan(free_scene(text_only=True), ad=second.number),
         ),
         "The second plan is saved.",
     )
@@ -267,7 +267,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
         request,
         (
             "write_plan",
-            free_plan(free_scene(text_only=True, owner_text_only_quote=request), ad=second.number),
+            free_plan(free_scene(text_only=True), ad=second.number),
         ),
         "The second plan is saved.",
     )
@@ -352,7 +352,7 @@ def test_the_last_needed_scene_is_resolved_by_a_plan_change(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, change: str
 ) -> None:
     request = "Use a text-only screen for the second scene."
-    words = free_scene(text_only=True, owner_text_only_quote=request)
+    words = free_scene(text_only=True)
     write_through_chat(
         producer,
         fake_model,
@@ -362,11 +362,7 @@ def test_the_last_needed_scene_is_resolved_by_a_plan_change(
     )
     assert books_in(results_of("write_plan")[-1]) == PRODUCT
     request = "Replace the remaining footage with a text-only screen."
-    args = (
-        {"scene": 1, "scene_plan": words | {"owner_text_only_quote": request}}
-        if change == "edit_scene"
-        else {"scene": 1}
-    )
+    args = {"scene": 1, "scene_plan": words} if change == "edit_scene" else {"scene": 1}
     producer.told(request, (change, args), "The plan is ready to edit.")
     assert_ends_with_books(results_of(change)[-1], *EDIT)
 
