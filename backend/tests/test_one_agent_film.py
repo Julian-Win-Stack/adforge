@@ -282,6 +282,43 @@ def test_the_same_clip_is_recovered_and_the_agent_can_keep_it_despite_the_checks
     assert version["in_ad"] and version["verdict"] == "fail"
 
 
+def test_a_spoken_scene_kept_short_says_its_line_will_be_cut(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+) -> None:
+    line = "I reach for the same cup before I open the curtains in the morning."
+    planned = h3_clip_seconds(len(line.split()))
+    spoken = {**MIXED_SCENES[0], "line": line, "seconds": planned}
+    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[spoken]))
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    producer.told(
+        "Make the presenter.", ("create_person", {"name": "presenter"}), "Portrait ready."
+    )
+    producer.told("Draw the opening.", draw(), "I started the drawing.")
+    producer.steps.run_next()
+    fake_model.respond("transcribe_line", {"text": line})
+    fault = "The hand drifts away from the handle at the end."
+    fake_model.respond("check_clip_product", failing(fault))
+    producer.told("Film the opening.", film(), "I started the clip.")
+    producer.steps.run_held()
+
+    clean_end = planned - 1.5
+    producer.told(
+        "Use the clean part of that clip.",
+        keep(1, still_wrong=fault, clean_seconds=[0, clean_end]),
+        "I kept the usable part.",
+    )
+    [kept] = results_of("keep_clip")
+    assert kept.startswith("Kept try 1 for scene 1")
+    [shortfall] = [said for said in kept.splitlines() if said.startswith("Scene 1 will play")]
+    # No other shot can bring back cut words, so only a new try is offered.
+    assert f"{clean_end:g}" in shortfall and "3 tries left" in shortfall
+    assert f"Words of its line after {clean_end:g} seconds are cut in the join." in shortfall
+    assert "set_cut_windows" not in shortfall
+
+
 @pytest.mark.parametrize("stopped_after", ["receipt", "clip", "receipt with missing file"])
 def test_a_later_film_recovers_its_collected_copy_of_an_earlier_paid_video(
     producer: ScriptedProducer,
@@ -449,7 +486,7 @@ def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
         assert attempts.count() == int(refused)
 
 
-def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
+def test_clip_lengths_are_fitted_and_the_agent_can_end_a_run_with_no_clip(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -475,19 +512,15 @@ def test_clip_limits_are_refused_and_the_agent_can_end_a_run_with_no_clip(
     assert results_of("draw_scene_picture")[-1].startswith("Started")
     producer.steps.run_next()
 
-    producer.told(
-        "Try some shorter clips.",
-        [film(seconds=4), film(seconds=16), film(seconds=5)],
-        "The line needs a longer clip.",
-    )
-    short, long, speech = results_of("film")
-    assert "5 to 15 whole seconds" in short and "5 to 15 whole seconds" in long
-    assert "spoken line cannot fit" in speech and "shorten or split" in speech
-    assert not producer.steps.held
-
-    for _ in range(4):
-        producer.told("Try filming it now.", film(), "I started the clip.")
+    expected = h3_clip_seconds(len(line.split()))
+    for asked, length in (("4", expected), (16, 15), (5, expected)):
+        producer.told("Try filming the shot.", film(seconds=asked), "I started the clip.")
+        assert f"Code set the clip to {length} seconds" in results_of("film")[-1]
         producer.steps.run_next()
+        assert handoffs("make_broll_clip")[-1]["seconds"] == length
+
+    producer.told("Try filming it again.", film(), "I started the clip.")
+    producer.steps.run_next()
     producer.told(
         "Try again if you can.",
         film(),

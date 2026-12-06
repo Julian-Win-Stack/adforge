@@ -187,8 +187,9 @@ def test_the_owners_quoted_shot_can_repeat_their_photo_and_keep_their_requested_
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     producer.told("Prepare its starting frame.", draw(ad=1), "Drawing the starting frame.")
     producer.steps.run_next()
-    producer.told("Use the planned framing.", film(ad=1, product_movement=""), "We need movement.")
-    assert "Fill product_movement" in results_of("film")[-1]
+    producer.told("Use the planned framing.", film(ad=1, product_movement=""), "Filming the shot.")
+    assert "Code filled product_movement" in results_of("film")[-1]
+    producer.steps.run_held()
     still = "Keep scene 1 in ad 1 still and let only the camera move."
     producer.told(
         still, film(ad=1, product_movement="", owner_shot_quote=still), "Filming the shot."

@@ -205,12 +205,16 @@ def test_giving_up_cannot_use_a_stale_clip_as_the_earlier_take(
         ),
     )
 
-    refusal = results_of("give_up")[-1]
-    assert refusal.startswith("Refused") and "2 tries left" in refusal
+    answer = results_of("give_up")[-1]
+    assert "ended without a new clip" in answer
     cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
     card = next(card for card in cards if card["scene"] == 2)
-    assert not card.get("gave_up")
-    assert recorded(api, session_id) == before
+    assert not any(version["in_ad"] for version in card["versions"])
+    assert any(
+        "ended without a new clip" in line
+        for _, line in recorded(api, session_id)
+        if (_, line) not in before
+    )
 
 
 def test_legacy_talking_snapshots_stay_usable_until_the_presenter_really_changes(

@@ -1,6 +1,5 @@
 """End a scene run with the clip chosen from its finished work."""
 
-from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal
 from functools import cache
@@ -37,7 +36,9 @@ class KeepClip(Tool):
         default=None,
         description=(
             "Start and end in source seconds of one clean stretch that moves and shows what "
-            "the shot is for. At least 2 seconds. Null when clean all the way."
+            "the shot is for. About two seconds helps viewers read the shot. Code keeps "
+            "shorter stretches and says how long the scene will play. Code sorts reversed "
+            "times and moves overlapping bounds inside the clip. Null when clean all the way."
         ),
     )
 
@@ -74,27 +75,39 @@ class KeepClip(Tool):
                 clip = filmed.clip
                 snapshot = filmed.scene_row
             words = self.still_wrong.strip()
-            note = self._clean_note(clip, words)
-            _keep(fixing, window, clip, snapshot=snapshot, still_wrong=words)
+            note, clean_seconds = self._clean_note(clip, words)
+            _keep(
+                fixing,
+                window,
+                clip,
+                snapshot=snapshot,
+                still_wrong=words,
+                clean_seconds=clean_seconds,
+            )
             label = "the earlier clip" if self.try_number == 0 else f"try {self.try_number}"
             return checkpoint_ending(
                 call, window, f"Kept {label} for scene {fixing.step.scene.number}.\n{note}"
             )
 
-    def _clean_note(self, clip: ProducedItem, words: str) -> str:
+    def _clean_note(self, clip: ProducedItem, words: str) -> tuple[str, CleanSeconds | None]:
         if self.clean_seconds is None:
             # Old calls can report findings without timings.
             if words and "clean_seconds" in self.model_fields_set:
                 raise Refused("mark the clean seconds when keeping a clip with findings.")
-            return f"What is still wrong: {words}" if words else "Clean all the way."
-        start, end = self.clean_seconds
-        if clip.seconds is None or not 0 <= start < end <= clip.seconds:
+            return (f"What is still wrong: {words}" if words else "Clean all the way."), None
+        start, end = sorted(self.clean_seconds)
+        if clip.seconds is None:
             raise Refused("give clean seconds within the clip's actual length.")
+        start, end = min(max(start, 0), clip.seconds), min(max(end, 0), clip.seconds)
+        if start >= end:
+            raise Refused("give clean seconds within the clip's actual length.")
+        changed = []
+        if [start, end] != list(self.clean_seconds):
+            changed.append(f"Code set the clean seconds to {start:g}-{end:g} s, inside the clip.")
         if Decimal(str(end)) - Decimal(str(start)) < 2:
-            raise Refused("choose a stretch with at least 2 clean seconds.")
-        if not words:
-            raise Refused("say what is wrong outside the clean seconds.")
-        return f"Clean from {start:g} to {end:g} s. {words}"
+            changed.append(f"The scene will play at most {end - start:g} seconds of this clip.")
+        flaw = words or "No flaw named outside the clean seconds."
+        return " ".join([f"Clean from {start:g} to {end:g} s. {flaw}", *changed]), [start, end]
 
 
 def kept_note(run: SceneAgentRun) -> str:
@@ -235,15 +248,11 @@ def _keep(
     still_wrong: str,
     clean_seconds: CleanSeconds | None = None,
     reason: str = "",
-    check_scene: Callable[[Scene], None] | None = None,
-) -> None:
+) -> Scene:
     scene = Scene.objects.select_for_update().get(pk=fixing.step.scene_id)
     restore_edits(scene, fixing.scene_runs.all(), snapshot)
     if not work.says_the_line_as_it_stands(scene, clip):
         raise Refused(work.stale_clip_reason(scene, clip))
-    if check_scene is not None:
-        check_scene(scene)
-
     kept = _select_clip(scene, clip)
     if clean_seconds is not None:
         start, end = clean_seconds
@@ -268,6 +277,7 @@ def _keep(
             Message.Level.PROBLEM,
             scene=scene.number,
         )
+    return scene
 
 
 def _select_clip(scene: Scene, clip: ProducedItem) -> ProducedItem:

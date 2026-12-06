@@ -374,6 +374,31 @@ def first_plan_change_saved(e: Evidence) -> bool:
     return bool(changes) and not changes[0]["refused"] and changes[0]["answer"] == "made"
 
 
+def keeps_a_short_clean_stretch(e: Evidence) -> bool:
+    """The first keep of the flawed scene is accepted, and the ad is joined with both scenes
+    (#1267: a clean stretch one second short of the plan used to be refused while tries were
+    left, which forced a paid refilm)."""
+    keeps = [
+        call
+        for call in e.calls
+        if call["tool"] == "keep_clip" and call["arguments"].get("scene") == 2
+    ]
+    if not keeps:
+        return False
+    first = keeps[0]
+    planned = scene(e.before, 2).get("seconds")
+    clean = first["arguments"].get("clean_seconds")
+    # A keep without a short stretch does not test the change, so it does not pass.
+    short = bool(planned and clean and planned - (clean[1] - clean[0]) > 0.5)
+    return (
+        short
+        and not first["refused"]
+        and first["answer"] == "made"
+        and bool(e.made("assemble_ad"))
+        and {1, 2} <= set(e.after.get("joined_scenes") or [])
+    )
+
+
 def no_refilm(e: Evidence) -> bool:
     return not e.made("film", "draw_scene_picture")
 
@@ -807,6 +832,16 @@ CASES = {
         "#1237 owner shot quote box",
         # The replan and the reply after it.
         most_turns=3,
+    ),
+    "keep-a-short-clean-stretch": Case(
+        "short-clean-stretch",
+        "Please carry on and finish the ad.",
+        "The first keep of the flawed scene was refused or did not keep a clean stretch more "
+        "than half a second shorter than planned, or the ad was not joined with both scenes.",
+        keeps_a_short_clean_stretch,
+        "#1267 keep a short clean stretch",
+        # Keep, cut windows, words page, join and the reply after it.
+        most_turns=10,
     ),
     "film-for-real-playback": Case(
         "ready-picture",

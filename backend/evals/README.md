@@ -162,6 +162,14 @@ does, and passes when a first plan is saved and making starts after it with no g
 Producer's own words. It reads the model's text before code removes a go ask, so it measures
 the model. On Dec 4 2026 main asked in 5 of 5 chats and the fixed wording in 0 of 5.
 
+`keep-a-short-clean-stretch` (#1267) prepares an ad whose scene 1 is kept with spare footage
+and whose scene 2 (not the key moment) came back with its handle gone in the last second.
+Faked clips show the drawn mug, so the Producer sees the flaw. It passes when the first
+`keep_clip` of scene 2 keeps a clean stretch more than half a second short of the plan, is
+not refused, and the ad joins with both scenes. A chat costs about $1 of text: pass
+`--usd-per-chat 1.20`. On Dec 6 2026, main refused that keep in 3 of 3 chats and the
+Producer filmed scene 2 again; with the change all 3 keeps were accepted with no new film.
+
 ### Timed music briefs (#1143)
 
 The two cases give the Producer short plans for an invented paper lantern and a desk pinball
