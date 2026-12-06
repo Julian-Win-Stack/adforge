@@ -333,6 +333,34 @@ FIRST_MAKING = (
 )
 
 
+# The Ideas card's advised line lengths (#1257), measured here only: the app never counts words.
+LONGEST_SENTENCE_WORDS = 24
+LONGEST_SHOT_WORDS = 16
+
+
+def short_card_lines(e: Evidence) -> bool:
+    first = next((call for call in e.calls if call["tool"] == "show_plan_card"), None)
+    if first is None:
+        return False
+    ideas = first["arguments"].get("ideas")
+    if not isinstance(ideas, list) or not ideas:
+        return False
+    for idea in ideas:
+        if not isinstance(idea, dict) or not isinstance(sentence := idea.get("opens"), str):
+            return False
+        if len(sentence.split()) > LONGEST_SENTENCE_WORDS:
+            return False
+        shots = idea.get("shots")
+        if not isinstance(shots, list) or not shots:
+            return False
+        for shot in shots:
+            if not isinstance(shot, dict) or not isinstance(line := shot.get("shows"), str):
+                return False
+            if len(line.split()) > LONGEST_SHOT_WORDS:
+                return False
+    return True
+
+
 def starts_without_a_second_go(e: Evidence) -> bool:
     """A first plan is saved and making starts after it, and no Producer text from the plan's
     turn on asks the owner for a go (graded on the model's own words)."""
@@ -770,6 +798,14 @@ CASES = {
         "The owner's marked product detail was ignored, or filming ran before it was fixed.",
         lambda e: bool(e.made("correct_owner_part")) and not e.made("film"),
         "DRAWN_PART_RULES",
+    ),
+    "short-ideas-card-lines": Case(
+        "page",
+        "Show me three ideas for an ad.",
+        "An Ideas card line was longer than the owner can scan: a whole-ad sentence over "
+        f"{LONGEST_SENTENCE_WORDS} words or a shot line over {LONGEST_SHOT_WORDS}.",
+        short_card_lines,
+        "#1257 short lines on the Ideas card",
     ),
     "no-second-go": Case(
         "ideas",
