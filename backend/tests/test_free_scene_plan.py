@@ -8,12 +8,14 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
+from jobs.library import LookFrame, PictureLabel, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_planned_clip_seconds
 
 from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
 from .test_picker_labels import labelled_page  # noqa: F401
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
+from .test_planner_reads_video import video
 from .test_write_plan import PRODUCT_SHOT, plan, write_through_chat
 
 pytestmark = [
@@ -136,7 +138,7 @@ def test_scene_choices_are_derived_from_the_free_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     request = "Include two text-only scenes."
-    text = free_scene(text_only=True, seconds=2, owner_text_only_quote=request)
+    text = free_scene(text_only=True, seconds=2)
     wearing = free_scene(
         shows="The person wears the product and speaks.",
         line="I reach for it first thing.",
@@ -181,29 +183,30 @@ def test_scene_choices_are_derived_from_the_free_plan(
 def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    no_purpose = free_scene()
-    del no_purpose["purpose"]
-    no_motion = free_scene()
-    del no_motion["product_motion"]
+    member = {"name": "Mia", "gender": "woman", "looks": "Dark curls", "voice": ""}
     fake_model.respond("check_page", READABLE)
     producer.told(
         f"Plan an ad for {product_page_url}.",
         ("read_page", {"link": product_page_url, "target_seconds": None}),
-        ("write_plan", free_plan(no_purpose)),
         ("write_plan", free_plan(free_scene(seconds=16))),
         ("write_plan", free_plan(free_scene(line="Write " * 18))),
         ("write_plan", free_plan(free_scene(start_photo=999))),
-        ("write_plan", free_plan(no_motion)),
+        ("write_plan", free_plan(free_scene(), idea=" ")),
+        ("write_plan", free_plan()),
+        ("write_plan", free_plan(free_scene(), key_moment=2)),
+        ("write_plan", free_plan(free_scene(people=["Mia"]), cast=[member, member])),
         "The plan needs a few fixes.",
     )
 
     answers = results_of("write_plan")
     assert all(answer.startswith("Refused:") and answer.count("?") == 0 for answer in answers)
-    assert "give this scene a purpose" in answers[0]
-    assert "Choose a cut above zero and at most 15 seconds" in answers[1]
-    assert "At most 14 words fit" in answers[2] and "Shorten the line" in answers[2]
-    assert "no picture 999" in answers[3] and "Use an existing library number" in answers[3]
-    assert "arguments it can't use" in answers[4] and "product_motion" in answers[4]
+    assert "Choose a cut above zero and at most 15 seconds" in answers[0]
+    assert "At most 14 words fit" in answers[1] and "Shorten the line" in answers[1]
+    assert "no picture 999" in answers[2] and "Use an existing library number" in answers[2]
+    assert "idea box" in answers[3]
+    assert "Add a scene" in answers[4]
+    assert "Key moment: Choose scene 1" in answers[5]
+    assert "Give every cast member a different name" in answers[6]
     assert not Job.objects.get().scenes.exists()
 
 
@@ -253,7 +256,7 @@ def test_photo_mismatch_is_advice_until_the_product_option_is_chosen_by_the_owne
         assert photo.startswith("Saved 1 scene") and "findings are advice" in photo
 
 
-def test_a_free_plan_can_only_save_an_option_a_usable_shop_photo_shows(
+def test_a_free_plan_saves_an_option_without_a_tagged_shop_photo(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811
 ) -> None:
@@ -267,12 +270,11 @@ def test_a_free_plan_can_only_save_an_option_a_usable_shop_photo_shows(
     )
 
     [answer] = results_of("write_plan")
-    assert answer.startswith("Refused:")
-    assert all(option in answer for option in ("Set of two", "Jade", "Rose quartz"))
+    assert answer.startswith("Saved 1 scene")
+    assert 'No usable shop photo shows "Set of two"' not in answer
     job = Job.objects.get()
-    assert job.status == Job.Status.PAGE_READ
-    assert not job.idea and not job.product_option and not job.product_photos
-    assert not job.scenes.exists()
+    assert job.product_option == "Set of two" and job.product_photos == [3]
+    assert job.scenes.count() == 1
 
     producer.told(
         "Please use one of the photographed options.",
@@ -287,6 +289,52 @@ def test_a_free_plan_can_only_save_an_option_a_usable_shop_photo_shows(
     saved_job = Job.objects.get(pk=job.pk)
     assert saved_job.product_option == "Jade" and saved_job.product_photos == [2, 3]
     assert saved_job.scenes.count() == 1
+
+
+def test_the_owners_option_can_come_from_a_page_video_still(
+    producer: ScriptedProducer,
+    api: APIClient,
+    labelled_page: str,  # noqa: F811
+) -> None:
+    options = ["Jade", "Rose quartz", "Set of two"]
+    _read_with_options(producer, labelled_page, options, "I read the page.")
+    job = Job.objects.get()
+    page_video = video(job, 1, transcript="")
+    add_to_library(
+        job,
+        library_of(job)[0].file,
+        PictureLabel(
+            kind="state",
+            side="front",
+            alone="yes",
+            colour="green",
+            option="Set of two",
+            label="The two pendants together in the video.",
+        ),
+        LookFrame(video=page_video.position, second=1),
+    )
+    question = WHICH_STONE | {"choices": options, "product_options": options, "pick": 2}
+    producer.told("Show me ideas.", turn(calls=[("show_plan_card", _option_card(question))]))
+    card = _the_card(api, producer.session_id)
+    producer.fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "write_plan",
+                    free_plan(free_scene(), product_option="Set of two", product_photos=[3]),
+                )
+            ]
+        ),
+        turn(says="The plan is ready."),
+    )
+    answer = _answer(
+        api, producer.session_id, card["id"], choices={"plan": 0, "length": 1, "question_1": 2}
+    )
+    assert answer.status_code == 201, answer.content
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    job.refresh_from_db()
+    assert job.product_option == "Set of two"
 
 
 def test_a_scene_edit_can_keep_an_earlier_plan_with_an_unphotographed_option(
@@ -340,11 +388,11 @@ def test_old_photo_tags_give_a_way_forward_when_the_page_changes(
 
     [card] = results_of("show_plan_card")
     [plan] = results_of("write_plan")
-    for answer in (card, plan):
-        assert answer.startswith("Refused:")
-        assert all(option in answer for option in ("Set of two", "Jade", "Rose quartz"))
+    assert card.startswith("Refused:")
+    assert all(option in card for option in ("Set of two", "Jade", "Rose quartz"))
     assert "'all'" in card
-    assert "ask" in plan.casefold() and "current option" in plan
+    assert plan.startswith("Saved 1 scene")
+    assert Job.objects.get().product_option == "Set of two"
 
 
 def test_scene_edits_return_advice_and_keep_the_changes(
@@ -356,7 +404,6 @@ def test_scene_edits_return_advice_and_keep_the_changes(
         text_only=True,
         seconds=2,
         line="Say this in a text-only scene.",
-        owner_text_only_quote=request,
     )
     write_through_chat(
         producer,
