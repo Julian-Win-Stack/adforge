@@ -17,7 +17,7 @@ This playbook gives advice. A line that code checks says so.
 
 ## Words on screen
 
-- Put one short hook on the first shot within the first 3 seconds.
+- Put one short hook on the first shot within the first 3 seconds. A line about the people or the moment may be your own.
 - Give each text one idea in 3 to 8 words. Let it play for 2.5 to 4 seconds, long enough to read aloud once. Give viewers one thing to read at a time.
 - Say less than the picture. Use a line for the feeling or what the picture cannot say. The facts and price can wait for the end card.
 - Use page facts where they help the ad's reason to buy. For social proof, quote a real review word for word and include the reviewer's name and rating as the page gives them. For quality, use material or warranty facts. For an offer, show the price and deadline.
