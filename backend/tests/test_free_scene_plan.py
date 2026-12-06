@@ -11,6 +11,7 @@ from gateway.fake import FakeModel, turn
 from jobs.library import LookFrame, PictureLabel, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_planned_clip_seconds
+from jobs.plan_form import CLOSE_VIEW_FACT
 
 from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, results_of
 from .test_picker_labels import labelled_page  # noqa: F401
@@ -178,6 +179,23 @@ def test_scene_choices_are_derived_from_the_free_plan(
         (Scene.Kind.TEXT, "text", "drawn", "music"),
         (Scene.Kind.SILENT, "product", "real_photo", "voice_over"),
     ]
+
+
+def test_the_planning_tools_explain_how_to_get_a_close_view(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, free_plan(free_scene()))
+
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    for name, scene in (
+        ("write_plan", "OneAgentReplannedScene"),
+        ("edit_scene", "FreeScenePlan"),
+        ("add_scene", "NewFreeScenePlan"),
+    ):
+        distance = tools[name].arguments.model_json_schema()["$defs"][scene]["properties"][
+            "distance"
+        ]
+        assert distance["description"].endswith(f" {CLOSE_VIEW_FACT}")
 
 
 def test_form_and_service_refusals_give_the_fixes_without_saving_a_plan(
