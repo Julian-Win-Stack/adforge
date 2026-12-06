@@ -55,7 +55,7 @@ This playbook gives advice, and the shop owner's ask wins over it. A line that c
 
 ## What each kind of shot can do
 
-- **Shop photo.** The fitted photo opens the shot. When filming from that frame alone, the camera, light, background and people who are already there can move naturally. Keep to what the photo shows. Plan a drawn picture for a new hand, a new pose or a different place, and only show sides the library has. The app crops the photo around the focus when enough of the original fits. Otherwise it adds drawn bands above and below. A head or an object touching either edge can show a join, so plan those shots as drawn.
+- **Shop photo.** The fitted photo opens the shot. When filming from that frame alone, the camera, light, background and people who are already there can move naturally. Keep to what the photo shows. Plan a drawn picture for a new hand, a new pose or a different place. The model invents sides the library has no photo of, so keep to the photographed sides. The app crops the photo around the focus when enough of the original fits. Otherwise it adds drawn bands above and below. A head or an object touching either edge can show a join, so plan those shots as drawn.
 - **Drawn.** Plan the setting, hands, person and action the shot needs. Use the shop's photos to keep the product accurate.
 - **Talking.** The drawn, saved presenter speaks a line on camera.
 - **Voice-over.** Use it over a product shot or a drawn shot of someone using the product. A shot starting from a shop photo of someone using the product supports music only.
