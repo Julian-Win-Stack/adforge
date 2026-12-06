@@ -327,7 +327,7 @@ def test_discarded_picture_references_do_not_warn_that_the_picture_was_drawn(
     )
     answer = results_of("write_words_page")[-1]
     assert answer.startswith("Stored the words page")
-    assert BUYER_REASON not in answer
+    assert "Drawn, though these pictures failed the on-screen check" not in answer
     assert not recorded(api, producer.session_id, kind=ON_SCREEN_FAILED_SHOWN.name)
 
 
