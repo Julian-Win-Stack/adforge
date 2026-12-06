@@ -114,7 +114,8 @@ class CorrectProductCard(Tool):
     line: product_card.CardLine = Field(description="The one Product card line to correct.")
     value: str = Field(
         description="The exact replacement words from the owner's quote, including units. Use an "
-        "empty string when the owner asks to clear this line or says it is unknown."
+        "empty string when the owner asks to clear this line or says it is unknown. A name or "
+        "brand fits in 200 characters, a real size in 300."
     )
     owner_quote: str = Field(
         description="The exact clause in the shop owner's message that states the corrected fact "
@@ -588,9 +589,7 @@ class SeePage(Tool):
         job = _product_job(call)
         if job is None or not _page_read(job):
             raise Refused("no product page has been read yet, so there is nothing to see.")
-        first = 1 if self.from_library_number is None else self.from_library_number
-        if first < 1:
-            raise Refused("the first library number must be at least 1.")
+        first = 1 if self.from_library_number is None else max(1, self.from_library_number)
         return page_for_producer.with_the_page(
             job, "The product page as it stands:", from_library_number=first
         )
