@@ -208,9 +208,10 @@ class OpenAIProvider:
                 raw = create(input=items)
             except openai.BadRequestError as error:
                 saved = [each for each in items if each.get("type") == "reasoning"]
-                if not saved or error.code != "invalid_encrypted_content":
+                detail = _bad_request_detail(error)
+                ids = [id_ for each in saved if isinstance(id_ := each.get("id"), str)]
+                if not saved or not _refused_reasoning(error.code, detail, ids):
                     raise
-                detail = error.message
                 for each in saved:
                     if isinstance(secret := each.get("encrypted_content"), str) and secret:
                         detail = detail.replace(secret, "[encrypted reasoning]")
@@ -486,7 +487,12 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
             continue
         # Keep the reasoning items together before the turn's first function call.
         if isinstance(each, ToolUse) and each.reasoning:
-            items.extend(cast(ResponseInputParam, each.reasoning))
+            replayable = [
+                item
+                for item in each.reasoning
+                if isinstance(content := item.get("encrypted_content"), str) and content.strip()
+            ]
+            items.extend(cast(ResponseInputParam, replayable))
         items.append(
             {
                 "type": "function_call",
@@ -524,6 +530,27 @@ def _tool(spec: ToolSpec) -> FunctionToolParam:
         "parameters": to_strict_json_schema(spec.arguments),
         "strict": True,
     }
+
+
+def _bad_request_detail(error: openai.BadRequestError) -> str:
+    if isinstance(error.body, dict) and isinstance(message := error.body.get("message"), str):
+        return message
+    return error.message
+
+
+def _refused_reasoning(code: str | None, message: str, ids: Sequence[str]) -> bool:
+    if code == "invalid_encrypted_content":
+        return True
+    if code not in (None, "invalid_request_error"):
+        return False
+    # A pairing or missing-item error must identify reasoning we actually sent.
+    normalized = message.translate(str.maketrans({"’": "'", "‘": "'", '"': "'"}))
+    return any(
+        f"Item '{id_}' of type 'reasoning' was provided without its required following item"
+        in normalized
+        or f"Item with id '{id_}' not found" in normalized
+        for id_ in ids
+    )
 
 
 def _blocked_or(error: openai.BadRequestError) -> Exception:

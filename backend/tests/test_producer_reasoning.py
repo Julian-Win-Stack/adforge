@@ -106,6 +106,25 @@ def test_reasoning_returns_with_each_recent_turns_first_call(
     ]
 
 
+def test_reasoning_without_ciphertext_keeps_its_summary_and_is_not_sent_back(
+    httpserver: HTTPServer,
+    openai_server: Callable[..., None],
+    say: Callable[..., None],
+) -> None:
+    openai_server(
+        openai_turn("", ("call_a", "unused_tool", {}), reasoning=["A summary without ciphertext."]),
+        openai_turn("Done."),
+    )
+
+    say("Start here.")
+
+    _, follow_up = given(httpserver)
+    assert not any(item.get("type") == "reasoning" for item in follow_up["input"])
+    first = ModelCall.objects.filter(purpose="produce").first()
+    assert first is not None and first.output is not None
+    assert first.output["reasoning"] == "A summary without ciphertext."
+
+
 def test_folded_call_does_not_replay_reasoning_for_changed_arguments(
     httpserver: HTTPServer,
     openai_server: Callable[..., None],
@@ -135,6 +154,14 @@ def test_folded_call_does_not_replay_reasoning_for_changed_arguments(
     assert ToolCall.objects.get(call_id="fold_me").reasoning_items == [reason(1)]
 
 
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("invalid_encrypted_content", f"Could not decrypt the reasoning: {CIPHER}-1"),
+        (None, "Item 'rs_1' of type 'reasoning' was provided without its required following item."),
+        (None, "Item with id 'rs_1' not found."),
+    ],
+)
 def test_reasoning_refused_by_the_provider_is_dropped_once(
     httpserver: HTTPServer,
     openai_server: Callable[..., None],
@@ -142,15 +169,12 @@ def test_reasoning_refused_by_the_provider_is_dropped_once(
     api: APIClient,
     session_id: str,
     caplog: pytest.LogCaptureFixture,
+    code: str | None,
+    message: str,
 ) -> None:
     openai_server(reply(1, "call_a"))
     httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_json(
-        {
-            "error": {
-                "code": "invalid_encrypted_content",
-                "message": f"Could not decrypt the reasoning: {CIPHER}-1",
-            }
-        },
+        {"error": {"code": code, "message": message}},
         status=400,
     )
     openai_server(openai_turn("The retry worked."))
@@ -164,9 +188,10 @@ def test_reasoning_refused_by_the_provider_is_dropped_once(
     assert latest is not None and latest.output is not None
     assert latest.output["says"] == "The retry worked."
     assert "REASONING_DROPPED" in caplog.text
-    assert "Could not decrypt the reasoning" in caplog.text
+    safe_message = message.replace(f"{CIPHER}-1", "[encrypted reasoning]")
+    assert safe_message in caplog.text
     [notice] = recorded(api, session_id, kind="reasoning_dropped")
-    assert "produce" in notice[1] and "Could not decrypt the reasoning" in notice[1]
+    assert "produce" in notice[1] and safe_message in notice[1]
     assert CIPHER not in notice[1] and CIPHER not in caplog.text
 
 
