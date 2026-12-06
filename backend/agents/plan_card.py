@@ -119,8 +119,7 @@ class OneAgentIdea(Idea):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
     opens: str = Field(
         description="The whole ad in one sentence for the shop owner, about 15 words: who does "
-        "what with the product, and how it ends. Leave out the end card, and clothes, colours, "
-        "light and camera words: they belong in the plan, written after the go. Example for an "
+        "what with the product, and how it ends. Leave out the end card. Example for an "
         "invented scarf: 'A father wraps the scarf around his daughter at the station, and she "
         "pulls it close on the train.'"
     )
