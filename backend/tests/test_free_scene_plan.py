@@ -314,7 +314,7 @@ def test_the_owners_option_can_come_from_a_page_video_still(
         LookFrame(video=page_video.position, second=1),
     )
     question = WHICH_STONE | {"choices": options, "product_options": options, "pick": 2}
-    producer.told("Show me ideas.", ("show_plan_card", _option_card(question)), "Here are ideas.")
+    producer.told("Show me ideas.", turn(calls=[("show_plan_card", _option_card(question))]))
     card = _the_card(api, producer.session_id)
     producer.fake_model.respond(
         "produce",
