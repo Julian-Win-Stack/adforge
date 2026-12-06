@@ -34,10 +34,18 @@ def test_the_product_videos_lines_name_no_shop_or_product(name: str) -> None:
 
 def test_the_draw_tool_keeps_product_reference_requirements() -> None:
     from agents.one_agent_scenes import DrawScenePicture
-    from jobs.picture_rules import OPEN_RULE, SIDE_RULE
+    from jobs.picture_rules import OPEN_RULE
 
     assert OPEN_RULE in DrawScenePicture.spec().description
-    assert SIDE_RULE in DrawScenePicture.spec().description
+
+
+def test_both_scene_tools_tell_the_side_fact() -> None:
+    from agents.one_agent_filming import FilmScene
+    from agents.one_agent_scenes import DrawScenePicture
+    from jobs.picture_rules import SIDE_RULE
+
+    for tool in (DrawScenePicture, FilmScene):
+        assert SIDE_RULE in tool.spec().description
 
 
 def test_a_scene_place_edit_keeps_the_room_and_a_new_place_shows_the_room_alone() -> None:

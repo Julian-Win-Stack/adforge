@@ -1,6 +1,6 @@
 # Talking-scene playbook
 
-This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
+This playbook gives advice, and the shop owner's ask wins over it. A line that code checks says so.
 
 ## Five reminders
 
@@ -13,7 +13,7 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 ## Directing the speaker
 
 - Printed letters tend to garble at a distance, so when a scene shows the product to the lens bring it in close while keeping it whole in frame. A product in use has no lens size rule.
-- Showing the product to the lens counts as the action in a talking scene, but only the first or the last scene may just show the product to the lens, except as the last fallback for a failing talking clip.
+- Showing the product to the lens counts as the action in a talking scene. Ads where most talking scenes only held the product to the lens were graded bad, so keep that for the first or last scene, or as the last fallback for a failing talking clip.
 - The video model tends to make announcer-style delivery stiff and a slow description too slow, so give it a few casual words and a conversational pace. Use the same voice words, gender first, to keep a person sounding the same across clips.
 - The video model tends to add stray words, voices or music, so ask for lips in sync with the spoken line, one or two concrete room sounds, and no other voices or music. After the last word, end on an action or the end picture's pose.
 - The video model tends to overact hooks, so try one small, relaxed cue, such as a slight smile, laugh or tilt.
@@ -36,17 +36,21 @@ This playbook gives advice. Code enforces none of it. The shop owner's ask wins.
 
 ## For any talking scene
 
-- The line sounds like a person telling a friend, not like the page's marketing words.
-- A line is two short sentences: a setup, then her reaction.
-- She speaks from her side ("I", "my").
-- A claim is said once in the ad.
+These have worked; none is a rule.
+
+- A line that sounds like a person telling a friend lands better than the page's marketing words.
+- Two short sentences, a setup and then her reaction, have worked well for a line.
+- Speaking from her side ("I", "my") tends to sound real.
+- A claim said once in the ad is usually enough.
 
 ## Only when the ad opens or ends on a person talking
 
-- The first sentence lands the buyer's problem, or the result, in about 8 words.
-- The opening is her own everyday moment and fits only this product.
-- By the second scene a stranger knows what the product is.
-- The last line says how it turned out, then asks casually.
+These have worked as advice:
+
+- A first sentence that lands the buyer's problem, or the result, in about 8 words.
+- An opening that is her own everyday moment and fits this product.
+- By the second scene, a stranger knowing what the product is.
+- A last line that says how it turned out, then asks casually.
 
 ## Speech
 
