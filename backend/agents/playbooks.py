@@ -1,5 +1,6 @@
 """Advice given only to the agent doing the work it describes."""
 
+import re
 from functools import cache
 from pathlib import Path
 from typing import Literal, get_args
@@ -37,16 +38,20 @@ def read(name: Playbook) -> str:
 @cache
 def reminders(name: Playbook) -> tuple[str, ...]:
     sections = read(name).split("\n\n", 3)
-    if len(sections) == 4 and sections[2] == "## Five reminders":
+    if len(sections) == 4 and sections[2] in ("## Reminders", "## Five reminders"):
         lines = []
         for line in sections[3].splitlines():
-            if line.startswith("#"):
+            if re.match(r"^#{1,6}(?:[ \t]+|$)", line):
                 break
             if line.strip():
                 lines.append(line)
-        if len(lines) == 5 and all(line.startswith("- ") and line[2:].strip() for line in lines):
+        if 1 <= len(lines) <= 5 and all(
+            line.startswith("- ") and line[2:].strip() for line in lines
+        ):
             return tuple(line[2:].strip() for line in lines)
-    raise ValueError(f"Playbook {name} needs five one-line reminders after its opening advice")
+    raise ValueError(
+        f"Playbook {name} needs one to five one-line reminders after its opening advice"
+    )
 
 
 def load() -> None:

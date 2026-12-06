@@ -385,8 +385,18 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
         turn(says="I can keep making the other ads."),
     )
 
+    first_turn = len(handoffs("produce"))
     answered = _answer(api, session_id, _the_card(api, session_id)["id"], ideas=[0, 1, 2])
     assert answered.status_code == 201
+
+    stopped = "Ad 2 waits for the owner after a safety-filter stop."
+    before, after, *_ = handoffs("produce")[first_turn:]
+    assert stopped not in before["snapshot"]
+    assert after["snapshot"].count(stopped) == 1
+    assert "Ad 1 waits" not in after["snapshot"] and "Ad 3 waits" not in after["snapshot"]
+    assert results_of("write_plan")[3].startswith(
+        "Refused: ad 2 is waiting for the shop owner after a safety-filter stop."
+    )
 
     session = Session.objects.get(pk=session_id)
     first, second, third = session.jobs.order_by("number")
@@ -402,8 +412,10 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
     assert not any(w["kind"] == notices.AD_WAITING_AFTER_FILTER.name for w in third.ad_warnings)
 
     blocked = False
+    resumed = len(handoffs("produce"))
     producer.told(
         "Try ad 2 with a different opening.", ("write_plan", plan(ad=2)), "I have its plan."
     )
     assert second.scenes.count() == 3
     assert tried[-1] == 2
+    assert stopped not in handoffs("produce")[resumed]["snapshot"]
