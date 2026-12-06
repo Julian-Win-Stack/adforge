@@ -118,12 +118,6 @@ FACE_KINDS: dict[FaceOnScreen, str] = {
     "people_without_face": "people appear without a face in view",
     "no_one": "no one appears, only the product",
 }
-FACE_IN_PLAN: dict[FaceOnScreen, str] = {
-    "face_shows_feeling": "name the key-moment face: the cast member whose face the viewer "
-    "reads in the key-moment scene",
-    "people_without_face": "leave the key-moment face empty",
-    "no_one": "leave the key-moment face empty",
-}
 
 
 def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
@@ -195,10 +189,9 @@ class OneAgentIdea(Idea, _ReasonFirst):
     )
     face_on_screen: FaceOnScreen = Field(
         description="Whether a face carries the feeling. 'face_shows_feeling': a person's face "
-        "is in view and shows the feeling; the plan must then name whose face the viewer reads "
-        "at the key moment. 'people_without_face': people appear but no face is in view (hands, "
-        "a neck, a body, the product worn or held in a frame below the chin); the plan names no "
-        "face. 'no_one': only the product appears; the plan names no face."
+        "is in view and shows the feeling. 'people_without_face': people appear but no face is "
+        "in view (hands, a neck, a body, the product worn or held in a frame below the chin). "
+        "'no_one': only the product appears."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
 
@@ -1190,7 +1183,7 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
     if (face := face_kind(idea)) is not None:
-        detail += f" Face: {FACE_KINDS[face]}; in write_plan, {FACE_IN_PLAN[face]}."
+        detail += f" Face: {FACE_KINDS[face]}."
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
     if special:

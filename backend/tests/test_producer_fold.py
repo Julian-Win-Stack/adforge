@@ -425,7 +425,7 @@ def test_a_later_ideas_card_uses_people_tips_before_its_plan(
         == 201
     )
     request = "Use only words in the first ad."
-    first_plan = free_plan(free_scene(text_only=True, owner_text_only_quote=request))
+    first_plan = free_plan(free_scene(text_only=True))
     producer.told(request, ("write_plan", first_plan), "I saved the first plan.")
     first = Job.objects.get(session_id=session_id)
     assert first.scenes.get().kind == Scene.Kind.TEXT
@@ -482,7 +482,7 @@ def test_folded_editing_tips_return_for_an_ad_planned_after_delivery(
         producer,
         fake_model,
         product_page_url,
-        free_plan(free_scene(text_only=True, owner_text_only_quote=request)),
+        free_plan(free_scene(text_only=True)),
         owner_request=request,
     )
     first = Job.objects.get()
@@ -505,9 +505,7 @@ def test_folded_editing_tips_return_for_an_ad_planned_after_delivery(
     assert _answer(api, session_id, card["id"], choices={"plan": 0, "length": 1}).status_code == 201
     second = Job.objects.get(session_id=session_id, number=2)
     request = "Use only words in the second ad."
-    second_plan = free_plan(
-        free_scene(text_only=True, owner_text_only_quote=request), ad=second.number
-    )
+    second_plan = free_plan(free_scene(text_only=True), ad=second.number)
     producer.told(request, ("write_plan", second_plan), "The second plan is ready to edit.")
     assert second.scenes.get().kind == Scene.Kind.TEXT
     restored = _given_result(fake_model, delivered_tips)
