@@ -27,7 +27,7 @@ from jobs import (
     side_photos,
     step_lines,
 )
-from jobs.library import LibraryEntry, OwnerPhoto, PagePhoto
+from jobs.library import LibraryEntry
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.recolour import recolour
 from jobs.scene_details import BOX_STATES
@@ -116,6 +116,7 @@ def draw_starting_picture(
     editing: ProducedItem | None = None,
     step: SceneStep,
     earlier: tuple[tuple[ProducedItem, str], ...] = (),
+    code_changes: tuple[str, ...] = (),
 ) -> ProducedItem:
     """Draw or edit a starting picture using this Producer step's saved inputs."""
     window = call.scene_run
@@ -148,29 +149,39 @@ def draw_starting_picture(
     refused_models.update(inherited_refusals)
     if any(pick.item in refused_models for pick in picks):
         raise Refused("Leave out the refused shop model photo and use other product references.")
-    shop_models = [originals[pick.item] for pick in picks if pick.whole_shop_model]
-    if shop_models and (
-        not redraw_allowed
-        or any(
-            not (
-                isinstance(photo.source, PagePhoto)
-                or (isinstance(photo.source, OwnerPhoto) and photo.file == photo.source.original)
+    cleared = sorted(
+        {
+            pick.item
+            for pick in picks
+            if pick.whole_shop_model
+            and (
+                not redraw_allowed
+                or not library_items.is_original_shop_photo(originals[pick.item])
+                or originals[pick.item].alone == "yes"
             )
-            for photo in shop_models
+        }
+    )
+    if cleared:
+        picks = [
+            pick.model_copy(update={"whole_shop_model": False}) if pick.item in cleared else pick
+            for pick in picks
+        ]
+        code_changes += (
+            f"Code cleared whole_shop_model for library photo {', '.join(map(str, cleared))}: "
+            "only an original shop photo of a person, in a scene without the ad's saved "
+            "person, can carry it.",
         )
-    ):
-        raise Refused(
-            "Use a whole shop model reference only from an original shop photo for a "
-            "drawn scene of someone using the product without the ad's saved person."
-        )
+    shop_models = [originals[pick.item] for pick in picks if pick.whole_shop_model]
     if editing is None:
         _note_missing_product_photos(scene, originals)
     packaging = _packaging_photo(scene, originals, picks)
+    packaging_left_out = ""
     if packaging is not None and used >= pick_limit:
-        raise Refused(
-            f"{pick_limit} at most, counting the packaging photo code adds; "
-            "remove one of your picks."
+        packaging_left_out = (
+            f"Code left out packaging photo {packaging.number}: the picture model's "
+            f"{pick_limit} references were full. Drop one pick and draw again to send it."
         )
+        packaging = None
     for number, pick in enumerate(picks, 2 if editing else 1):
         original = originals[pick.item]
         item = (
@@ -314,7 +325,8 @@ def draw_starting_picture(
         if shop_models:
             refusal += (
                 f" {_SHOP_MODEL_REFUSAL} using other product references. "
-                "Leave out the shop model photo."
+                "Leave out the shop model photo. Pictures made from that photo can't be "
+                "edited either; draw a fresh one."
             )
         raise Refused(refusal) from None
     ruling = check(
@@ -343,6 +355,8 @@ def draw_starting_picture(
         shop_model_redraw=bool(
             shop_models or (editing and (editing.sent or {}).get(SHOP_MODEL_REDRAW))
         ),
+        code_changes=code_changes,
+        packaging_left_out=packaging_left_out,
     )
 
 
@@ -362,6 +376,8 @@ def keep_picture(
     logo_record: dict[str, Any] | None = None,
     shop_model_fallback: list[int] | None = None,
     shop_model_redraw: bool = False,
+    code_changes: tuple[str, ...] = (),
+    packaging_left_out: str = "",
 ) -> ProducedItem:
     """Keep this run's next starting picture and the evidence it was made from."""
     scene = step.scene
@@ -379,6 +395,15 @@ def keep_picture(
             )["last"]
             or 0
         ) + 1
+        if packaging_left_out:
+            notices.post_notice(
+                scene.job,
+                notices.PACKAGING_PHOTO_NOT_SENT,
+                packaging_left_out,
+                Message.Level.PROBLEM,
+                scene=scene.number,
+            )
+            code_changes += (packaging_left_out,)
         made = ProducedItem.objects.create(
             job=scene.job,
             scene=scene,
@@ -405,6 +430,7 @@ def keep_picture(
                 **({"logo": logo_record} if logo_record is not None else {}),
                 **({SHOP_MODEL_FALLBACK: shop_model_fallback} if shop_model_fallback else {}),
                 **({SHOP_MODEL_REDRAW: True} if shop_model_redraw else {}),
+                **({"code_changes": list(code_changes)} if code_changes else {}),
                 "form": form,
                 "scene": {
                     field: getattr(scene, field)
@@ -526,10 +552,12 @@ def result(made: ProducedItem) -> ToolResult:
             " Say whether the change you wanted actually shows before choosing a picture"
             " to film, or draw again without filming."
         )
+    changes = " ".join((made.sent or {}).get("code_changes", ()))
     return ToolResult(
         text=(
             f"Starting picture {made.pk}: {json.dumps(made.ruling)}{comparison}{dropped}"
             + lifecycle.picture_words(made)
+            + (f" {changes}" if changes else "")
         ),
         pictures=pictures,
     )

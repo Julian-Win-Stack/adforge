@@ -38,7 +38,9 @@ END = SceneStep.Kind.END_SCENE_PICTURE
 class UseShopPhoto(AdTool, PhotoFit):
     """Fit an original shop photo as the scene's starting picture. Crop around a focus or
     extend the background to fit the tall frame. A photo needs 600 real pixels across the
-    fitted frame. A photo below that line can still be a reference in draw_scene_picture."""
+    fitted frame. A photo below that line can still be a reference in draw_scene_picture.
+    For a product shot planned with a setting or distance, a plain product-alone photo is
+    better as a reference in draw_scene_picture too."""
 
     name = "use_shop_photo"
     scene: int
@@ -97,10 +99,11 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = self.photo(scene)
+        changes = [self.focus_note()]
         if not shop_photo_detail.allowed_by_plan(scene, original):
-            raise Refused(
-                "Choose a shop photo in a place, or use edit_scene to save the reason "
-                "this shot needs that plain photo before fitting it."
+            changes.append(
+                f"Code fitted plain library photo {self.library_item} although the plan gives "
+                "this product shot a setting or distance."
             )
         one_agent_scenes.require_idle_scene(scene)
         override = self._check_detail(call, scene, original)
@@ -113,13 +116,20 @@ class UseShopPhoto(AdTool, PhotoFit):
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
-                return self._start_fit(call, scene, original, override)
+                return self._start_fit(
+                    call, scene, original, override, " ".join(filter(None, changes))
+                )
         except PhotoFitRefused as refusal:
             refusal.record()
             return refusal
 
     def _start_fit(
-        self, call: ToolCall, scene: Scene, original: library.LibraryEntry, override: float | None
+        self,
+        call: ToolCall,
+        scene: Scene,
+        original: library.LibraryEntry,
+        override: float | None,
+        changes: str,
     ) -> str | ToolResult:
         run, filing = one_agent_scenes.run_for_making(call, scene)
         if run is not None and run.starting_pictures >= run.starting_picture_limit:
@@ -147,6 +157,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             )
         step.pictures_sent = [original.model_dump(mode="json")]
         step.save(update_fields=["pictures_sent"])
+        suffix = f" {changes}" if changes else ""
         if free:
             made = fit_photo(step)
             step.status = SceneStep.Status.FINISHED
@@ -158,12 +169,16 @@ class UseShopPhoto(AdTool, PhotoFit):
                 carrying=one_agent_scenes.shown(step, made),
                 step=step_signals.signal(step, Message.StepState.MADE),
             )
-            answer = result(made)
+            picture = result(made)
+            answer = ToolResult(picture.text + suffix, picture.pictures)
             call.result, call.answer = answer.text, "made"
             call.pictures = [{"label": p.label, "key": p.key} for p in answer.pictures]
             call.save(update_fields=["result", "answer", "pictures"])
             return answer
-        return f"Started fitting scene {self.scene}'s shop photo. You'll see the fitted picture."
+        return (
+            f"Started fitting scene {self.scene}'s shop photo. You'll see the fitted picture."
+            + suffix
+        )
 
     def _check_detail(
         self, call: ToolCall, scene: Scene, original: library.LibraryEntry
@@ -172,7 +187,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         measurement = photo_quality.measure_file(scene.job, original.file)
         if measurement is None:
             return None
-        detail = shop_photo_detail.real_pixels(measurement, self.method, self.focus_x, self.focus_y)
+        x, y = self.focus()
+        detail = shop_photo_detail.real_pixels(measurement, self.method, x, y)
         floor = shop_photo_detail.MIN_REAL_PIXELS
         if detail >= floor:
             return None
@@ -180,9 +196,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             call, scene, self.library_item, self.owner_photo_quote
         ):
             return detail
-        alternative = shop_photo_detail.alternative(
-            scene, original, measurement, self.method, self.focus_x, self.focus_y
-        )
+        alternative = shop_photo_detail.alternative(scene, original, measurement, self.method, x, y)
         reason = (
             f"Library photo {self.library_item} would give {int(detail)} real pixels across "
             f"the frame with the {self.method} fit. A starting picture needs {floor}. "
@@ -329,16 +343,17 @@ class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
     scene: int
 
     def run(self, call: ToolCall) -> ToolResult:
+        x, y, closeness, changed = self.clamped()
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             picture = one_agent_scenes.starting_picture(scene, self.picture)
-            shown, pixels = close_frame_images(
-                scene, picture, self.crop_x, self.crop_y, self.closeness
-            )
+            shown, pixels = close_frame_images(scene, picture, x, y, closeness)
             call.job = scene.job
             call.save(update_fields=["job"])
         return ToolResult(
-            f"Close frame {call.pk} previews the crop of picture {picture.pk}. {pixels}", shown
+            f"Close frame {call.pk} previews the crop of picture {picture.pk}. {pixels}"
+            + (f" {changed}" if changed else ""),
+            shown,
         )
 
 

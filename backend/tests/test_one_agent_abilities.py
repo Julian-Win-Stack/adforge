@@ -303,22 +303,21 @@ def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
         job, label("in-use", "none", "green", "The shop model with the cup.", alone="no")
     )
     original = job.product.library.get(number=shop_model)
-    producer.told(
-        "Could this first photo supply the model?",
-        draw(
-            picks=[{"library_item": product_only.number, "take": "Model", "whole_shop_model": True}]
-        ),
-        "This photo only shows the cup.",
-    )
-    assert "original shop photo of a person" in results_of("draw_scene_picture")[-1]
-    producer.told(
-        "Could the shop model replace Nora in scene two?",
-        draw(2, picks=[{"library_item": shop_model, "take": "Model", "whole_shop_model": True}]),
-        "Scene two needs Nora.",
-    )
-    assert "without the ad's saved person" in results_of("draw_scene_picture")[-1]
-    assert not producer.steps.held
-    assert not handoffs("draw_scene_picture")
+    producer.told("Make Nora's picture.", ("create_person", {"name": "Nora"}), turn())
+    for scene_number, photo_number in ((1, product_only.number), (2, shop_model)):
+        producer.told(
+            "Could this photo supply the model?",
+            draw(
+                scene_number,
+                picks=[{"library_item": photo_number, "take": "Model", "whole_shop_model": True}],
+            ),
+            "The drawing is underway.",
+        )
+        answer = results_of("draw_scene_picture")[-1]
+        assert answer.startswith("Started"), answer
+        assert f"Code cleared whole_shop_model for library photo {photo_number}" in answer
+        producer.steps.run_held()
+        assert "Keep the shop model's clothes" not in handoffs("draw_scene_picture")[-1]["prompt"]
 
     producer.told(
         "Use the person in this photo.",
@@ -343,7 +342,7 @@ def test_a_refused_shop_model_photo_leads_to_a_faceless_alternate(
     )
     producer.steps.run_held()
     assert recent_results(fake_model)[-1].pictures
-    first, alternate = handoffs("draw_scene_picture")
+    first, alternate = handoffs("draw_scene_picture")[-2:]
     assert original.file in first["pictures"]
     assert original.file not in alternate["pictures"]
     assert product_only.file in alternate["pictures"]

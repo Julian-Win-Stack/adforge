@@ -46,8 +46,9 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    `draw_scene_picture`
    with the scene, its own description and any specific references. The tool adds saved
    product references and every visible cast member's saved picture, then reports the picture
-   check. Pick each visible person who wears the product to draw even a close or cropped shot
-   from their saved picture. The tool labels those references with their gender and age.
+   check. If the Producer leaves out a visible wearer, the draw adds their saved whole-person
+   picture and says so in the tool answer. The tool labels those references with their gender
+   and age.
    `use_shop_photo` fits original shop pixels. A shop photo needs at least 600 real pixels
    across the fitted frame to start a scene, unless the owner asks for that photo as the shot.
    Photos below the line can still be drawing references. `edit_scene_picture`,
