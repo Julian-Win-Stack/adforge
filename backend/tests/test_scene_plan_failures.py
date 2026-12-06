@@ -58,7 +58,7 @@ def test_a_failed_scene_stays_in_the_plan_and_blocks_assembly(
     )
     assert card["gave_up"]["reason"] == REASON
     refusal = results_of("assemble_ad")[-1].lower()
-    assert "0 of 3 planned scenes" in refusal and "scene 2 has 4 tries left" in refusal
+    assert "aren't finished" in refusal and "remove_scene" in refusal
 
 
 @pytest.mark.parametrize("has_clip", [False, True], ids=["planned", "previously-filmed"])
@@ -98,7 +98,7 @@ def test_a_failed_film_preserves_the_owners_overlay_and_earlier_clip(
     assert "The video service stopped" in str(handoffs("produce")[-1])
 
 
-def test_assembly_applies_the_filmed_scene_floor_even_while_another_scene_is_filming(
+def test_assembly_waits_for_the_unfinished_and_still_filming_scenes(
     fake_model: FakeModel,
     scene_agent_ready: None,  # noqa: F811
     steps: HeldSteps,
@@ -114,9 +114,9 @@ def test_assembly_applies_the_filmed_scene_floor_even_while_another_scene_is_fil
     calling(fake_model, say, give_up(2), film(3), ("assemble_ad", {}))
 
     (refusal,) = results_of("assemble_ad")
-    assert "1 of 3 planned scenes" in refusal
-    assert "Scene 2 has 4 tries left" in refusal and "Scene 3 has 4 tries left" in refusal
-    assert recorded(api, session_id, kind=notices.TOO_FEW_FILMED_SCENES.name)
+    assert "scene 2 isn't finished" in refusal
+    assert "Scene 3 still has work in progress" in refusal
+    assert not recorded(api, session_id, kind=notices.TOO_FEW_FILMED_SCENES.name)
 
 
 def test_a_historical_failed_scene_keeps_its_record_without_reliving_recovery(

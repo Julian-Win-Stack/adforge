@@ -153,6 +153,7 @@ END_PICTURE_CLIP_REFUSED = _developer("end_picture_clip_refused")
 FAILED_END_PICTURE_FILMED = _developer("failed_end_picture_filmed")
 FILM_ARGUMENTS_FITTED = _developer("film_arguments_fitted", failure=False)
 CLIP_SELECTION_FITTED = _developer("clip_selection_fitted", failure=False)
+CUT_WINDOWS_FITTED = _developer("cut_windows_fitted", failure=False)
 # The clip judge could not answer its pass-through question.
 CLIP_PASS_THROUGH_UNAVAILABLE = _developer("clip_pass_through_unavailable")
 # A starting picture and end picture filmed again after the clip judge failed their clip:
@@ -265,6 +266,7 @@ PENDING_NOTE_FAILED = _developer("pending_note_failed")
 MADE_PICTURE_FAILED = _developer("made_picture_failed")
 # ffmpeg couldn't join the clips and music into the ad: the producer is told it failed.
 ASSEMBLY_FAILED = _developer("assembly_failed")
+MUSIC_MIX_FITTED = _developer("music_mix_fitted", failure=False)
 TOO_FEW_FILMED_SCENES = _developer("too_few_filmed_scenes", failure=False)
 AD_LOUDNESS_NOT_MEASURED = _developer("ad_loudness_not_measured")
 # A product-shots clip shorter than its scene's planned length, so the ad is shorter.

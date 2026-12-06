@@ -7,6 +7,12 @@ import pytest
 from pytest_django import Settings
 
 from adforge import file_store
+from agents.producer_versions import (
+    JOIN_KEY_MOMENT,
+    JOIN_STALE_CLIP,
+    VERSION_NAME_AD,
+    VERSION_REASK_APPROVAL,
+)
 from gateway.fake import FakeModel, turn
 from jobs import assembly, key_moment, work
 from jobs.beats import Beats
@@ -116,14 +122,17 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     assert "clip seconds 0.5 to 1" in key_scene
     producer.told(
         "Mark the start of the clip instead.",
-        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [0, 1]}]}),
+        ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [0, 1.2]}]}),
     )
-    assert "within the clean seconds" in results_of("set_cut_windows")[-1]
+    marked = results_of("set_cut_windows")[-1]
+    assert marked.startswith("Code moved the key moment mark to 0.5-1.2 s")
+    assert "inside the clip and its clean seconds" in marked
 
     scene = Job.objects.get().scenes.get(number=2)
     old_mark = scene.key_moment_seconds
     assert old_mark is not None
-    assert (old_mark["start"], old_mark["end"]) == (0.5, 1)
+    assert (old_mark["start"], old_mark["end"]) == (0.5, 1.2)
+    assert scene.cut_window is None
     change = "Show the action from a different angle."
     producer.told(
         change,
@@ -182,7 +191,16 @@ def test_the_chat_rejects_a_short_window_and_fits_to_the_next_beat(
     assert all(word in one_world for word in ["place", "light", "people", "movement"])
     assert one_world.endswith("?")
     assert "frames" in guidance and "cut" in guidance
-    assert guidance.index("trims") < guidance.index("refilm")
+    assert "re-join with other trims" not in joined
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    assert JOIN_STALE_CLIP in tools["assemble_ad"].description
+    assert JOIN_KEY_MOMENT in tools["assemble_ad"].description
+    version = tools["use_version"]
+    assert "If the voice or presenter changed" not in version.description
+    assert version.arguments.model_fields["approval"].description is not None
+    assert VERSION_REASK_APPROVAL in version.arguments.model_fields["approval"].description
+    assert version.arguments.model_fields["confirmation"].description is not None
+    assert VERSION_NAME_AD in version.arguments.model_fields["confirmation"].description
 
     producer.told("Check that same version.", ("assemble_ad", {}))
     reused = results_of("assemble_ad")[-1]
@@ -324,6 +342,11 @@ def test_the_join_refuses_a_cut_saved_before_the_moment_was_marked(
         ("assemble_ad", {}),
     )
 
+    _, marked = results_of("set_cut_windows")
+    assert "Scene 2 uses clip seconds 0 to 2" in marked
+    scene = job.scenes.get(number=2)
+    assert scene.cut_window is not None and scene.cut_window["end"] == 2
+    assert scene.key_moment_seconds is not None and scene.key_moment_seconds["start"] == 3.25
     answer = results_of("assemble_ad")[-1]
     assert answer.startswith("Refused") and all(
         part in answer for part in ("Scene 2", "3.25 to 4", "0 to 2", "all")

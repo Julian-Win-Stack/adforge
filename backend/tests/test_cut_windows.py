@@ -6,12 +6,14 @@ from typing import cast
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.producer_cuts import WINDOW_KEY_MOMENT
 from agents.snapshot import _edit_pending
 from chat.models import Attachment
 from gateway.fake import FakeModel
-from jobs import assembly, card_versions, words_page, work
+from jobs import assembly, card_versions, notices, words_page, work
 from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import (
@@ -21,10 +23,12 @@ from .conftest import (
     loudness,
     paid_for,
     picture_at,
+    recorded,
     results_of,
 )
 from .test_assembly import clip, generate, music
-from .test_mixed_assembly import _finished_clip, _music_only_plan
+from .test_mixed_assembly import _finished_clip, _music_only_plan, _two_product_views
+from .test_text_cuts import TEXT_SCENE
 from .test_write_plan import MIXED_SCENES, free_plan_from, plan, write_through_chat
 
 pytestmark = [
@@ -259,10 +263,12 @@ def test_only_the_named_ad_gets_valid_windows_and_a_refilm_clears_the_window(
         "I'll check the ranges.",
     )
 
-    ambiguous, invalid = results_of("set_cut_windows")
+    ambiguous, fitted = results_of("set_cut_windows")
     assert "2 ads" in ambiguous and "ad number" in ambiguous
-    assert "Scene 2's clip is 5 seconds long" in invalid
-    assert not second.scenes.exclude(cut_window__isnull=True).exists()
+    assert not fitted.startswith("Refused:")
+    assert "Scene 2's window plays clip seconds 3 to 5" in fitted
+    saved_window = second.scenes.get(number=2).cut_window
+    assert saved_window is not None and (saved_window["start"], saved_window["end"]) == (3, 5)
     producer.told(
         "Set the window for scene three of ad two.",
         ("set_cut_windows", {"ad": 2, "windows": [window]}),
@@ -287,6 +293,80 @@ def test_only_the_named_ad_gets_valid_windows_and_a_refilm_clears_the_window(
     assert (saved.cuts[2]["clip_start"], saved.cuts[2]["clip_end"]) == (0, 3.5)
     scene.refresh_from_db()
     assert scene.cut_window is None
+
+
+def test_windows_fit_the_last_choice_and_use_only_playable_clean_seconds(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    api: APIClient,
+) -> None:
+    shots = [*_two_product_views(3.5, 4.5), TEXT_SCENE]
+    write_through_chat(
+        producer, fake_model, product_page_url, plan(scenes=shots, person=None, voice=None)
+    )
+    job = Job.objects.get()
+    opening, detail, text = job.scenes.all()
+    assert text.kind == Scene.Kind.TEXT
+    source = clip(tmp_path, "clean", seconds=5)
+    for scene, start, end in ((opening, 1, 4), (detail, 2, 2.08)):
+        _finished_clip(scene, source, 5, last_word=1.8)
+        kept = scene.produced.get(kind=ProducedItem.Kind.CLIP)
+        scene.clean_seconds = {"clip": kept.pk, "start": start, "end": end}
+        scene.save(update_fields=["clean_seconds"])
+
+    producer.told(
+        "Choose the sharp seconds from the footage.",
+        (
+            "set_cut_windows",
+            {
+                "windows": [
+                    {"scene": 1, "start": 3, "length": 1},
+                    {"scene": "1", "start": "2", "length": -2},
+                    {"scene": 2, "key_moment_seconds": [1, 2], "start": 8, "length": 2},
+                    {"scene": 3, "start": 1, "length": 2},
+                ]
+            },
+        ),
+        "Those are the cuts.",
+    )
+    answer = results_of("set_cut_windows")[-1]
+    assert not answer.startswith("Refused:")
+    assert answer.splitlines()[:5] == [
+        "A scene named twice uses its last window.",
+        "Scene 1's window plays clip seconds 1 to 2.5, fitted by code into its clean "
+        "seconds 1 to 4 and widened toward 1.5 seconds.",
+        "Scene 2 is not the key moment, so its key_moment_seconds were ignored.",
+        "Scene 2's window plays clip seconds 2 to 2.08, fitted by code into its clean "
+        "seconds 2 to 2.08 and widened toward 2 seconds.",
+        "Scene 3 has no clip, so its window was skipped. Its text cut uses the planned length.",
+    ]
+    assert recorded(api, producer.session_id, kind=notices.CUT_WINDOWS_FITTED.name) == [
+        ("info", "\n".join(answer.splitlines()[:5]))
+    ]
+    opening.refresh_from_db()
+    detail.refresh_from_db()
+    text.refresh_from_db()
+    assert opening.cut_window is not None
+    assert (opening.cut_window["start"], opening.cut_window["end"]) == (1, 2.5)
+    assert detail.cut_window is not None
+    assert (detail.cut_window["start"], detail.cut_window["end"]) == (2, 2.08)
+    assert detail.key_moment_seconds is None and text.cut_window is None
+
+    producer.told(
+        "Use the whole clean opening and save the corrected shot window.",
+        ("set_cut_windows", {"windows": [{"scene": 1, "start": 1}]}),
+        ("set_cut_windows", {"windows": [{"scene": 1, "start": "NaN", "length": "2"}]}),
+    )
+    filled_length, filled_start = results_of("set_cut_windows")[-2:]
+    assert filled_length.startswith("Code set scene 1's missing window length to run to second 4.")
+    assert filled_start.startswith("Code set scene 1's non-finite window start to second 1.")
+    opening.refresh_from_db()
+    assert opening.cut_window is not None
+    assert (opening.cut_window["start"], opening.cut_window["end"]) == (1, 3)
+    tool = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "set_cut_windows")
+    assert tool.arguments.model_fields["windows"].description == WINDOW_KEY_MOMENT
 
 
 @pytest.mark.real_ffmpeg
