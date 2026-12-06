@@ -90,6 +90,13 @@ class ToolCall(models.Model):
         "shown them: each one's label, written by code, and its file-store key.",
     )
     pictures_hidden = models.BooleanField(default=False, db_default=False)
+    reasoning_items = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="On a turn's first call only: the model's reasoning items from that turn "
+        "(type, id, summary, encrypted_content), given back right before the call on later "
+        "turns until the owner speaks again. Empty otherwise.",
+    )
     tip_files = models.JSONField(default=list, blank=True)
     asked_about = models.CharField(
         max_length=50,
