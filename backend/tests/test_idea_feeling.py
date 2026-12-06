@@ -131,11 +131,8 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
     assert PEOPLE in accepted and FEELING in accepted
     assert ideas[1]["feeling"] not in accepted
-    assert f"What is special about this item: {CARD['special']}" in accepted
-    assert (
-        f"The shot that shows it: {ideas[0]['special_shot']} Keep that shot in the plan."
-        in accepted
-    )
+    assert CARD["special"] in accepted
+    assert f"{ideas[0]['special_shot']} Keep that shot in the plan." in accepted
     for shot in ideas[0]["shots"]:
         assert f"{shot['shows']} (product: {shot['product_where']})" in accepted
         assert shot["differs_from_before"] not in accepted

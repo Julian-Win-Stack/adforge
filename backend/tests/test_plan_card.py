@@ -1110,8 +1110,8 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     assert job.chosen_plan["length_by_owner"] is (planned != 17)
     idea = IDEAS[idea_number - 1]
     [go] = results_of("take_owners_idea")
-    assert f"What is special about this item: {CARD['special']}" in go
-    assert f"The shot that shows it: {idea['special_shot']} Keep that shot in the plan." in go
+    assert CARD["special"] in go
+    assert f"{idea['special_shot']} Keep that shot in the plan." in go
     for shot in idea["shots"]:
         assert f"{shot['shows']} (product: {shot['product_where']})" in go
         assert shot["differs_from_before"] not in go

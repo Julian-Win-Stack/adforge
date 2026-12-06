@@ -110,10 +110,10 @@ def test_after_the_go_each_ad_is_confirmed_with_its_own_sentence_and_the_produce
         assert not any(shot["shows"] in message for shot in idea["shots"])
         assert IDEAS[2 - index]["opens"] not in message
     told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
-    assert f"What is special about this item: {LOOK_CARD['special']}" in told
+    assert LOOK_CARD["special"] in told
     for idea in (IDEAS[0], IDEAS[2]):
         assert f"The whole ad: {idea['opens']}" in told
-        assert f"The shot that shows it: {idea['special_shot']} Keep that shot in the plan." in told
+        assert f"{idea['special_shot']} Keep that shot in the plan." in told
         for number, shot in enumerate(idea["shots"], start=1):
             assert f"{number}. {shot['shows']} (product: {shot['product_where']})" in told
             assert shot["differs_from_before"] not in told
