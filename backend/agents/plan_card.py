@@ -534,11 +534,11 @@ class OneAgentShowPlanCard(ShowPlanCard):
     def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if problem := super()._problem(job, question_numbers):
             return problem
-        given = _page_length(job)
-        for number, idea in enumerate(self.ideas, start=1):
-            for box in ("special_shot", "reason_seen"):
+        for box in ("special_shot", "reason_seen"):
+            for number, idea in enumerate(self.ideas, start=1):
                 if not getattr(idea, box).strip():
                     return f"idea {number}, {idea.title!r}, has a blank {box} box."
+        for number, idea in enumerate(self.ideas, start=1):
             for shot_number, shot in enumerate(idea.shots, start=1):
                 for box in ("product_where", "differs_from_before"):
                     if not getattr(shot, box).strip():
@@ -546,6 +546,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
                             f"idea {number}, {idea.title!r}, shot {shot_number} has a blank "
                             f"{box} box."
                         )
+        given = _page_length(job)
+        for number, idea in enumerate(self.ideas, start=1):
             if problem := _shots_problem(idea, given):
                 return f"idea {number}, {idea.title!r}, {problem}"
         return None

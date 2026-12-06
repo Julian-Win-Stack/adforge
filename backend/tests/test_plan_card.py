@@ -689,6 +689,20 @@ def test_a_card_names_each_blank_private_box(
     assert not any(message.get("plan_card") for message in _messages(api, session_id))
 
 
+def test_a_card_names_blank_special_shots_before_other_ideas_reasons_or_shots(
+    producer: ScriptedProducer, product_page_url: str
+) -> None:
+    card = deepcopy(CARD)
+    card["ideas"][0]["reason_seen"] = " "
+    card["ideas"][0]["shots"][0]["product_where"] = " "
+    card["ideas"][1]["special_shot"] = " "
+
+    _card_shown(producer, product_page_url, "I'll fill that box.", card=card)
+
+    [refused] = results_of("show_plan_card")
+    assert "idea 2, 'Fits the cup holder', has a blank special_shot box." in refused
+
+
 def test_a_card_accepts_private_boxes_without_judging_their_words(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
