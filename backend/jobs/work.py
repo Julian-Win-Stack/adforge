@@ -95,7 +95,7 @@ from . import (
     side_photos,
     step_lines,
 )
-from .beats import music_beats, music_join, on_the_beat
+from .beats import music_beats, on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
     FACT_CHECK_INSTRUCTIONS,
@@ -132,7 +132,7 @@ from .models import (
     SceneStep,
 )
 from .music_audio import MusicTiming
-from .music_ending import MusicJoin, NoEnding, Placement
+from .music_ending import MusicJoin, NoEnding
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
 from .owner_direction import (
     keeps_exact_line,
@@ -5094,7 +5094,6 @@ def ad_timeline(
     repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
     # Beats are read only as far as the ad can reach, never the whole song.
     beat_room = 0.0 if repeat_music else MUSIC_BEAT_ROOM_SECONDS
-    opening_beats: list[float] | None = None
     if music is not None and not all(fixed):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
@@ -5112,7 +5111,6 @@ def ad_timeline(
                 )
             )
         else:
-            opening_beats = found.times
             playable_from = [
                 max(
                     assembly.minimum_film_seconds(opening=index == 0),
@@ -5245,33 +5243,10 @@ def ad_timeline(
                 f"{length} There is no video frame in that cut. Choose a wider window."
             )
     captions = assembly.captions(placed, timed)
+    # Prototype: the ad plays one unbroken stretch of the song from its first sound and fades
+    # out under the end card (assembly.music_filters). The opening is no longer spliced to the
+    # song's own ending (music_ending), which jumped mid-ad off the beat.
     ending: MusicJoin | NoEnding | None = None
-    if music is not None:
-        if all(fixed):
-            opening_beats = music_beats(
-                music,
-                through=sum(row[2] for row in measured) + end_card_seconds + beat_room,
-                repeat=repeat_music,
-            ).times
-        card_start = placed[-1].end
-        ending = music_join(
-            music,
-            Placement(
-                card_start=card_start,
-                ad_seconds=round(card_start + end_card_seconds, 3),
-                opening_beats=opening_beats,
-                cuts=[cut.start for cut in placed[1:]],
-                speech=assembly.speech_times(placed, captions, sounded=sounded, heard=heard),
-            ),
-        )
-        if isinstance(ending, NoEnding):
-            warnings.append(
-                (
-                    notices.MUSIC_ENDING_NOT_FOUND,
-                    "The music fades out at the ad's end instead of ending on its song's own "
-                    f"final hit: {ending.why}.",
-                )
-            )
     return AdTimeline(
         placed,
         captions,

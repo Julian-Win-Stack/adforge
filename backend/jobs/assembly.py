@@ -1128,6 +1128,7 @@ def music_filters(
     speech: Sequence[tuple[float, float]],
     mix: MusicMix = DEFAULT_MUSIC_MIX,
     ending: MusicJoin | None = None,
+    card_start: float | None = None,
 ) -> str:
     """How the music is fitted under the ad: turned down under the voice and up where no one
     talks, as music_level says. Music that ends on its song's own final hit (`ending`) fades
@@ -1142,7 +1143,12 @@ def music_filters(
             fade = min(ad_seconds, music_ending.TAIL_FADE_SECONDS)
             fitted.append(f"afade=t=out:st={round(ad_seconds - fade, 3)}:d={fade}")
     elif music_seconds > ad_seconds:
-        fade = min(ad_seconds, MUSIC_END_FADE_SECONDS)
+        # A longer track fades out from the moment the end card lands to the ad's end
+        # (`card_start`), so the song settles under the card instead of being cut short.
+        fade = MUSIC_END_FADE_SECONDS
+        if card_start is not None and ad_seconds - card_start > fade:
+            fade = round(ad_seconds - card_start, 3)
+        fade = min(ad_seconds, fade)
         fade_from = round(ad_seconds - fade, 3)
         fitted.append(f"afade=t=out:st={fade_from}:d={fade}")
     elif music_seconds < ad_seconds:
@@ -1362,7 +1368,9 @@ def join(
         # again under the end card; only a sliver of a repeat plays on unfaded.
         last_play = ad_seconds - music_seconds * repeats
         played = ad_seconds + 1.0 if last_play > REPEAT_SLIVER_SECONDS else ad_seconds
-    music_for_ad = music_filters(played, ad_seconds, speech, music_mix, music_ending)
+    music_for_ad = music_filters(
+        played, ad_seconds, speech, music_mix, music_ending, card_start=parts[-1][1].end
+    )
     filters.append(
         music_graph(f"[{music_input}:a]", music_timing, repeats, music_for_ad, music_ending)
     )

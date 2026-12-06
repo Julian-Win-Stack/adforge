@@ -342,6 +342,13 @@ About 140 refusals were removed (63 at the Ideas and planning stage, 78 at pictu
 - **Shown by ads**: not tested.
 - **Done when**: the people and setting-the-scene playbooks hold no hand warning without its "name each hand" help, the two-people section says touching is fine, and the checking playbook still redoes extra or melting hands.
 
+#### 38. The music plays one unbroken stretch and fades under the end card
+- **What**: The ad's music is one unbroken stretch of the song from its first sound (the silent intro is still skipped). The song's opening is no longer joined to its own ending (`jobs.music_ending`, `beats.music_join` are no longer called when the ad is timed). A song longer than the ad fades out from the moment the end card lands to the ad's end (about 2.5 s), instead of over the last 1.2 s; a song shorter than the ad still repeats or fades over its own end as before. The stretch is always the song's opening: choosing a stretch whose loudness settles as the end card starts was left out (not cheap here). Beat fitting of the cuts is unchanged.
+- **Why**: The join played the song's opening, then jumped to its ending at a quiet matching moment; in pearl ads 1 and 2 on `e69e022` it jumped at 7.74 s and 7.8 s, mid-ad and off the beat, the two ads Julian flagged ("the music shifts and changes"). Julian approved one unbroken stretch, Dec 5 2026, 8:07 PM PT.
+- **Where**: the ad timeline (`jobs.work`, where the timeline is built) and the music filters (`jobs.assembly.music_filters`, `assemble`).
+- **Shown by ads**: not tested.
+- **Done when**: a joined ad with a song longer than the ad plays one stretch with no seam; its music fades from the end card's start to the ad's end; the silent intro is skipped; the cuts still land on the same beats as before.
+
 ## Testing Decisions
 
 - Test external behaviour through the chat: a Producer turn faked with a scripted model, real tool code, outside services (OpenAI pictures, Creatify/H3, ElevenLabs, fal, Firecrawl) faked. Assert what the owner sees, what is saved, and the tool answer's text (the "Code changed" lines and tell-first lines), never private helpers.
