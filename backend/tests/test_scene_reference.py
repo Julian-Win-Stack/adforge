@@ -109,7 +109,9 @@ def test_a_page_video_moment_is_never_sent_to_filming(
     assert not steps.held
 
     calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
-    assert results_of("set_references")[-1].startswith("Refused:")
+    assert (
+        "Code changed: page video 1 is the shop's own footage" in results_of("set_references")[-1]
+    )
     assert Scene.objects.get(number=3).piece is None
 
     calling(fake_model, say, ("set_references", {"scene": 2, "no_piece": True}))
@@ -184,7 +186,8 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
         # Earlier talking scenes have no stored action; the kind still says talking.
         Scene.objects.filter(number=3).update(shows="")
         calling(fake_model, say, ("set_references", {"scene": 3, "exclude": [1]}))
-        assert results_of("set_references")[-1].startswith("Refused:")
+        assert "exclude was ignored" in results_of("set_references")[-1]
+        assert Scene.objects.get(number=3).excluded == []
     calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
     assert "Video moment: video 1, moment 1." in results_of("set_references")[-1]
     if remove_piece:

@@ -1785,8 +1785,8 @@ def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
     assert job.target_seconds == 24
     assert "The ad runs 24 seconds, including the end card." in results_of("write_plan")[0]
 
-    # 33 and 12 seconds are refused and change nothing; a 19-second replan is kept, even
-    # when the Producer repeats the idea's 15 seconds as its target.
+    # The 33-, 12- and 19-second replans save, even when the Producer repeats the
+    # original idea's 15 seconds as its target.
     producer.told(
         "Change the plan.",
         _plan_of(10),
@@ -1796,8 +1796,10 @@ def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
     )
 
     over, under, kept = results_of("write_plan")[1:]
-    assert "33 seconds, over 30" in over
-    assert "12 seconds, under 15" in under
+    assert "The ad runs 33 seconds" in over
+    assert "33 seconds, over 30" in over.split("These findings are advice")[1]
+    assert "The ad runs 12 seconds" in under
+    assert "12 seconds, under 15" in under.split("These findings are advice")[1]
     assert "The ad runs 19 seconds" in kept
     job.refresh_from_db()
     assert job.target_seconds == 19

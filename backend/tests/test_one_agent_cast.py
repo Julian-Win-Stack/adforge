@@ -50,7 +50,7 @@ def shot(people: list[str], speaker: str | None = None, line: str | None = None)
     return scene
 
 
-def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_picture(
+def test_a_wearing_cast_member_is_drawn_from_their_saved_picture(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
 ) -> None:
     settings.QUALITY_CHECKS = False
@@ -64,9 +64,9 @@ def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_pictur
     cast_plan = free_plan(shot(["Kai"]), cast=[person])
     write_through_chat(producer, fake_model, product_page_url, cast_plan)
     answer = results_of("write_plan")[-1]
-    assert answer.startswith("Refused") and "Kai" in answer and "age" in answer
+    assert answer.startswith("Saved 1 scene")
     job = Job.objects.get()
-    assert not job.scenes.exists()
+    assert job.cast[0].get("age", "") == ""
     job.product.product_options = ["Compact", "Extended"]
     job.product.save(update_fields=["product_options"])
     job.product.library.filter(number=1).update(option="Compact", alone="yes")
@@ -99,10 +99,15 @@ def test_a_wearing_cast_member_needs_an_age_and_is_drawn_from_their_saved_pictur
         answer = results_of("write_plan")[-1]
         assert answer.startswith("Refused") and "Kai" in answer and str(rejected) in answer
 
-    producer.told("Save the plan.", ("write_plan", cast_plan | {"cast": [worn]}), turn())
-    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    with_photo = worn | {"wears_product": False, "worn_photo": "2"}
+    producer.told("Save the plan.", ("write_plan", cast_plan | {"cast": [with_photo]}), turn())
+    saved = results_of("write_plan")[-1]
+    assert saved.startswith("Saved 1 scene")
+    assert 'Code changed: "Kai" has a worn photo, so they wear the product.' in saved
 
     job = Job.objects.get()
+    assert job.cast[0]["wears_product"] is True
+    assert job.cast[0]["worn_photo"] == 2
     references = {item.number: item.file for item in library_of(job)}
     producer.told("Make Kai's picture.", ("create_person", {"name": "Kai"}), turn())
     [portrait_request] = handoffs("draw_person")
