@@ -8,7 +8,6 @@ from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import ModelRequest
 from jobs.library import OwnerPhoto, library_of
 from jobs.models import Job, PlanCard
 from jobs.notices import GIFT_BOX_PHOTO_MISSING
@@ -228,7 +227,7 @@ def test_a_closed_card_after_labelling_does_not_take_the_photo(
     job = Job.objects.get()
     original = len(library_of(job))
 
-    def the_owner_says_go(_: ModelRequest[Any]) -> dict[str, Any]:
+    def the_owner_says_go() -> dict[str, Any]:
         fake_model.respond("produce", turn("I'll make the ad."))
         assert _answer(api, session_id, saved.pk, choices={"plan": 0}).status_code == 201
         return OWNER_LABEL
