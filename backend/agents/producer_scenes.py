@@ -88,7 +88,7 @@ class RunPlanningChecks(AdTool):
             if (result := _check_words_page(job)) is not None:
                 return result
             no_page = "This ad has no words page yet, so the script was checked.\n"
-        review = run_checks(job)
+        review = run_checks(job, save_review=not self.words_page)
         summary = (
             f"Planned length with the end card: {review.duration:g} seconds."
             if review.duration is not None
@@ -97,7 +97,8 @@ class RunPlanningChecks(AdTool):
         if not review.problems and review.fact_error is None:
             return no_page + "\n".join(
                 [
-                    f"The checks passed. {why_the_checks_passed(job)} The ad is ready to render.",
+                    f"The checks passed. {why_the_checks_passed(job)}"
+                    + ("" if no_page else " The ad is ready to render."),
                     summary,
                     _script(job),
                 ]

@@ -141,9 +141,6 @@ def edit_form_scene(
         warnings: list[str] = []
         old_plan = scene_plan(scene)
         changed_view = replacement is not None and _changed_product_view(old_plan, replacement)
-        legacy_view = not changed_view and not (
-            scene.product_setting or scene.distance or scene.owner_shot_permissions
-        )
         if replacement is not None or person is not None or voice is not None:
             if (
                 isinstance(old_plan, SceneWithPurpose)
@@ -171,7 +168,7 @@ def edit_form_scene(
                 candidate,
                 person=person,
                 voice=voice,
-                product_checks=() if legacy_view or replacement is None else (number,),
+                product_checks=(number,) if replacement is not None else (),
                 reused=reused,
                 motion_warning_for=index + 1,
             )

@@ -14,6 +14,7 @@ from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, advice, check_plan, new_scene, product_shot_problems
 from jobs.plan_form import (
+    AD_TARGET_LIMIT,
     EARLIER_PRESENTER,
     FILMED_CUT_LIMIT,
     MUSIC_FROM_FEELING,
@@ -61,9 +62,8 @@ class OneAgentReplannedScene(FreeScenePlan):
     )
     seconds: float | None = Field(  # type: ignore[assignment]
         default=None,
-        description="The planned cut in seconds before the edit. "
-        + FILMED_CUT_LIMIT
-        + " Null on a kept scene keeps its length.",
+        description=f"The planned cut in seconds before the edit. {FILMED_CUT_LIMIT} "
+        f"{AD_TARGET_LIMIT} Null on a kept scene keeps its length.",
     )
 
     @model_validator(mode="after")
@@ -113,8 +113,10 @@ class _PlanTarget(AdTool):
     @field_validator("target_seconds")
     @classmethod
     def _valid_length(cls, seconds: int | None) -> int | None:
-        if seconds is not None and not 1 <= seconds <= 32_767:
-            raise ValueError("the target length has to be from 1 to 32,767 seconds")
+        if seconds is not None and not 1 <= seconds <= pace.MAX_AD_TARGET_SECONDS:
+            raise ValueError(
+                f"the target length has to be from 1 to {pace.MAX_AD_TARGET_SECONDS:,} seconds"
+            )
         return seconds
 
 

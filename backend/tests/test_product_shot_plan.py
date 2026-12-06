@@ -52,6 +52,16 @@ def test_a_plain_shop_photo_saves_with_advice_and_a_drawn_scene_keeps_its_settin
     assert "Fill product_setting" in advice
     assert "Choose a distance" in advice
     producer.told(
+        "Use the same view for a shorter cut.",
+        ("edit_scene", {"scene": 1, "scene_plan": no_place | {"seconds": 4}}),
+        "I shortened the cut.",
+    )
+    [retimed] = results_of("edit_scene")
+    assert retimed.startswith("Changed the plan:")
+    advice = retimed.split("These findings are advice")[1]
+    assert "Fill product_setting" in advice and "Choose a distance" in advice
+    assert Job.objects.get().scenes.get().seconds == 4
+    producer.told(
         "Draw the shot in a place.",
         ("write_plan", free_plan(product_scene())),
         "The plan is saved.",

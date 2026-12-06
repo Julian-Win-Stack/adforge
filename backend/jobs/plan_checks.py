@@ -15,12 +15,14 @@ from .pace import (
     FIXED_WORDS_PER_SECOND,
     LONGEST_BROLL_LINE_SECONDS,
     LONGEST_CLIP_SECONDS,
+    MAX_AD_TARGET_SECONDS,
     ad_seconds,
     h3_line_problem,
     h3_planned_clip_seconds,
     target_length_finding,
 )
 from .plan_form import (
+    AD_TARGET_LIMIT,
     CastMember,
     PlanForm,
     ScenePlan,
@@ -182,6 +184,10 @@ def check_plan(
     by_number = {item.number: item for item in library}
     paths: list[ScenePath] = []
     findings = [_Finding(problem) for problem in _ad_problems(plan, named_cast=cast is not None)]
+    if target_seconds is not None and target_seconds > MAX_AD_TARGET_SECONDS:
+        findings.append(
+            _refusal(f"The plan's target is {target_seconds:,} seconds.", AD_TARGET_LIMIT)
+        )
     chosen = _option_name(owner_option, listed_options)
     requested = _option_name(plan.product_option, listed_options)
     if plan.product_option and not requested:

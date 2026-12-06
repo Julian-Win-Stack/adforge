@@ -89,6 +89,10 @@ FILMED_CUT_LIMIT = (
     f"More than 0, and at most {pace.LONGEST_CLIP_SECONDS} for a filmed scene, "
     "the video model's longest clip. A text-only scene needs at least one frame."
 )
+AD_TARGET_LIMIT = (
+    f"The ad's target can be at most {pace.MAX_AD_TARGET_SECONDS:,} seconds, "
+    "including the end card."
+)
 CastName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 EARLIER_PRESENTER = "presenter"
 CAST_AGE_DESCRIPTION = (
@@ -193,7 +197,8 @@ class FreeScenePlan(ProductShotChoices):
         description="The words to say, or null for no speech. " + speech_budget(),
     )
     seconds: float = Field(
-        description="The planned cut in seconds before the edit. " + FILMED_CUT_LIMIT
+        description=f"The planned cut in seconds before the edit. {FILMED_CUT_LIMIT} "
+        f"{AD_TARGET_LIMIT}"
     )
     start_photo: int | None = Field(
         default=None,
