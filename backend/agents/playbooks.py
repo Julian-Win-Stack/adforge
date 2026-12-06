@@ -44,9 +44,13 @@ def reminders(name: Playbook) -> tuple[str, ...]:
                 break
             if line.strip():
                 lines.append(line)
-        if 1 <= len(lines) <= 5 and all(line.startswith("- ") and line[2:].strip() for line in lines):
+        if 1 <= len(lines) <= 5 and all(
+            line.startswith("- ") and line[2:].strip() for line in lines
+        ):
             return tuple(line[2:].strip() for line in lines)
-    raise ValueError(f"Playbook {name} needs one to five one-line reminders after its opening advice")
+    raise ValueError(
+        f"Playbook {name} needs one to five one-line reminders after its opening advice"
+    )
 
 
 def load() -> None:

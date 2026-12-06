@@ -40,5 +40,5 @@ def note_for(day: datetime.date) -> str:
         f"own gift box, wrap or note, or a delivery-before-{season.name} date, only when the "
         "page states it, and show the shop's own packaging only from a photo of it. A gift in "
         "the story is wrapped by the giver, a plain parcel or gift box in seasonal wrap with no "
-        "shop name, logo or printing, and can always be shown. The shop owner's ask wins."
+        "shop name, logo or printing, and can always be shown."
     )
