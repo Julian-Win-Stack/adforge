@@ -361,7 +361,7 @@ def test_a_pause_pressed_while_a_turns_calls_run_lets_the_running_one_finish_and
             says="Reading the ad, then drawing.",
             calls=[
                 ("read_ad", {"scene": None, "why": why}),
-                scene_call(1, why),
+                scene_call(1, ""),
                 ("create_music", {"mood": "calm", "why": why}),
             ],
         ),

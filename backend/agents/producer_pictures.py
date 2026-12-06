@@ -37,6 +37,7 @@ from .producer_common import (
     _owner_photos,
     _page_checked,
     _product_job,
+    _with_checked_page,
     _with_product_page,
     listed_numbers,
     normalised_note,
@@ -256,14 +257,17 @@ class AddToLibrary(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
-        job = _with_product_page(call, "their files go into its library")
+        page_needed = "their files go into its library"
+        if not self.photos and not self.videos:
+            # An empty call must not make an idle ad look like it has recent work.
+            _with_checked_page(call.session.jobs.order_by("number").first(), page_needed)
+            return "No photo or video was named, so nothing was added."
+        job = _with_product_page(call, page_needed)
         photos = messages.owner_photos(call.session, through=call.read_up_to)
         videos = messages.owner_videos(call.session, through=call.read_up_to)
         supplied_photos = [each.photo for each in self.photos]
         chosen = {each.photo: each for each in self.photos}
         chosen_videos = list(dict.fromkeys(self.videos))
-        if not chosen and not chosen_videos:
-            return "No photo or video was named, so nothing was added."
         wrong = [number for number in chosen if number not in photos]
         wrong_videos = [number for number in chosen_videos if number not in videos]
         if wrong or wrong_videos:
