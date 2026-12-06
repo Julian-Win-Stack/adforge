@@ -19,6 +19,7 @@ from jobs.models import Job
 from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import words_page_failed_note
+from .plan_words import lines_over_scenes, missing_planned
 from .producer_common import AdTool, _a_planned_job
 from .producer_versions import assembly_inputs
 
@@ -32,7 +33,8 @@ library pictures by the exact names the ad as it stands lists under "may be show
 logo and CSS brand colours when listed. Put words in CSS content
 only as plain strings or attr(), so the page check can read them. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
-cut:2:start, cut:2:end or cut:2:start+0.25. The end card is the final stretch of the page.
+cut:2:start, cut:2:end, cut:2:start+0.25 or cut:2:end-0.2. The end card is the final
+stretch of the page.
 Its times can be named end-card:start and end-card:end. For ads planned at {pace.SHORT_AD_SECONDS}
 seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accepts
 {pace.MIN_END_CARD_SECONDS} to {pace.SHORT_END_CARD_MAX}. For longer ads, it defaults to
@@ -147,6 +149,9 @@ class WriteWordsPage(AdTool):
                     if job.words_page and job.words_page["timings"] != timings:
                         reply.append(ad_words.TIMELINE_MOVED)
                     reply.extend(timeline.describe())
+                    if told := lines_over_scenes(self.html, timeline.cuts, timeline.seconds):
+                        reply.extend(["On-screen words by scene:", *told])
+                    reply.extend(missing_planned(self.html, current))
                     reply.extend(_direct_words_advice(current, assets, draft.review))
                     if findings:
                         reply.extend(["Findings to fix before joining:", *findings])

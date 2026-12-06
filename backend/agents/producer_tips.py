@@ -14,6 +14,7 @@ from jobs.models import PlanCard, ProducedItem, Scene
 
 from . import one_agent_note, plan_card, playbooks
 from .models import ToolCall
+from .plan_words import planned_lines
 
 PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
 PLAN_TOOLS = frozenset(("write_plan", "edit_scene", "add_scene", "remove_scene"))
@@ -114,6 +115,8 @@ def append_to(call: ToolCall) -> None:
             "It is drawn only if you put it in the words page.\n\n"
             f"```html\n{working_card(call.job)}\n```"
         )
+        if lines := planned_lines(call.job):
+            call.result += f"\n\n{lines}"
     if fresh:
         call.result += _ADVICE_HEADING + "\n\n".join(playbooks.read(name) for name in fresh)
         call.tip_files = fresh

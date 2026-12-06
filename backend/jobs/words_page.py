@@ -2,7 +2,8 @@
 
 Write HTML and inline CSS. A timed element has data-start and/or data-end. Values are
 seconds (such as "1.5") or refer to a cut, numbered from 1 ("cut:2:start",
-"cut:2:end", "cut:2:start+0.25") or the end card ("end-card:start", "end-card:end").
+"cut:2:end", "cut:2:start+0.25", "cut:2:end-0.2") or the end card ("end-card:start",
+"end-card:end").
 The element shows from its start up to its end, excluding the end. Omitted bounds default
 to the ad's start and end.
 
@@ -74,7 +75,7 @@ _MOV_HEADER_BYTES = 64 * 1024
 _MOV_SAMPLE_BYTES = 128
 _ORIGIN = "https://words-page.invalid"
 _PAGE_URL = f"{_ORIGIN}/"
-_TIMING = re.compile(r"cut:([1-9][0-9]*):(start|end)([+][0-9]+(?:\.[0-9]+)?)?")
+_TIMING = re.compile(r"cut:([1-9][0-9]*):(start|end)([+-][0-9]+(?:\.[0-9]+)?)?")
 _END_CARD_TIMING = re.compile(r"end-card:(start|end)([+][0-9]+(?:\.[0-9]+)?)?")
 _DOM_ID = "data-words-page-item"
 _CSP = (
