@@ -32,10 +32,7 @@ AD_AS_IT_STANDS = (
 )
 
 # Said while the work is on hold since the shop owner's Pause (spec #1183).
-ON_HOLD_STATE = (
-    "The work is on hold since the shop owner's Pause: every tool that starts work is refused "
-    "until resume succeeds with the owner's words that mean carry on."
-)
+ON_HOLD_STATE = "The work is on hold since the shop owner's Pause."
 
 
 def ad_as_it_stands(session: Session, read_up_to: int) -> str:
