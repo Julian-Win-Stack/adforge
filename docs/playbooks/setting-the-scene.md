@@ -30,7 +30,7 @@ One or two ordinary props that belong in the room can tell the story from a blur
 
 **Example request for an invented folding book stand**
 
-> Vertical phone picture in soft daylight from a window on the left, with neutral white balance. Frame the end of a kitchen table at a slight angle and keep the folding book stand whole and large in the foreground. A person in their early fifties wears a plain dark-green sweater and sits at the table. In the first reference photo, match the pale wood back, two brass hinges, shallow ledge and folding rear foot. The stand is open and their right hand is rising toward its lower edge, just before touching it. A second person's left hand rests on the far edge of the table. Exactly two hands and two connected forearms are visible. All other hands and arms are out of frame. One blurred plant sits in the background. There is no added text.
+> Vertical phone picture in soft daylight from a window on the left, with neutral white balance. Frame the end of a kitchen table at a slight angle and keep the folding book stand whole and large in the foreground. A person in their early fifties wears a plain dark-green sweater and sits at the table. In the first reference photo, match the pale wood back, two brass hinges, shallow ledge and folding rear foot. The stand is open and their right hand is rising toward its lower edge, just before touching it. A second person's left hand rests on the far edge of the table. Exactly two hands and two connected forearms are visible. One blurred plant sits in the background. There is no added text.
 
 ## Direct one visible action
 
