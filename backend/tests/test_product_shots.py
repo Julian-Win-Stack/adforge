@@ -17,7 +17,6 @@ from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Turn
 from jobs import assembly, work
 from jobs.models import Job, ProducedItem, Product, Scene
-from jobs.music_ending import MusicJoin
 from jobs.music_mix import MusicMix
 from jobs.pace import END_CARD_SECONDS
 
@@ -392,10 +391,11 @@ def test_a_filmed_product_shots_ad_is_put_together_with_its_overlays_and_the_mus
         ad_seconds: float,
         speech: list[tuple[float, float]],
         mix: MusicMix,
-        ending: MusicJoin | None = None,
+        *,
+        card_start: float,
     ) -> str:
         spoken.append(list(speech))
-        return fit_the_music(music_seconds, ad_seconds, speech, mix, ending)
+        return fit_the_music(music_seconds, ad_seconds, speech, mix, card_start=card_start)
 
     monkeypatch.setattr(assembly, "music_filters", music_filters)
     producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad!")

@@ -341,6 +341,17 @@ def test_a_long_music_track_fades_over_the_last_second_of_the_ad(tmp_path: Path)
     assert last < usual - 14
 
 
+@pytest.mark.parametrize(
+    ("song", "card", "start", "duration"),
+    [(120, 10.0, 10.0, 2.5), (120, 12.5, 11.3, 1.2), (120, 12.0, 11.3, 1.2), (8, 10.0, 6.0, 2.0)],
+)
+def test_music_fades_over_the_end_card_or_its_own_ending(
+    song: float, card: float, start: float, duration: float
+) -> None:
+    filters = assembly.music_filters(song, 12.5, [], card_start=card)
+    assert f"afade=t=out:st={start}:d={duration}" in filters
+
+
 def test_a_quiet_musical_intro_is_kept_ahead_of_the_louder_music(tmp_path: Path) -> None:
     silent = generate(tmp_path / "scene.mp4", "color=c=red:s=72x128:r=25", seconds=3)
     tune = generate(
@@ -1055,17 +1066,23 @@ def test_the_mix_never_clips_when_the_music_swells_as_a_loud_voice_ends(tmp_path
 def test_a_repeated_track_fades_to_the_ad_end_instead_of_restarting_under_it(
     tmp_path: Path,
 ) -> None:
-    silent = generate(tmp_path / "scene.mp4", "color=c=red:s=72x128:r=25", seconds=10)
+    silent = generate(tmp_path / "scene.mp4", "color=c=red:s=72x128:r=25", seconds=7.5)
+    words = words_with_card(tmp_path, before_card=7.5, seconds=10)
     ad = tmp_path / "ad.mp4"
 
     repeated_from = assembly.join(
-        [(silent, replace(one_scene(10.0), sounded=False))],
+        [(silent, replace(one_scene(7.5), sounded=False))],
         ad,
         music=music(tmp_path, seconds=4),
         drawn=[],
+        words_layer=words,
     )
 
     assert repeated_from == pytest.approx(4, abs=0.01)
     heard = ad.read_bytes()
-    playing = loudness(heard, "music", between=(8.0, 8.5))
-    assert loudness(heard, "music", between=(9.85, 10)) < playing - 10
+    playing = loudness(heard, "music", between=(6.5, 7.4))
+    opening_card = loudness(heard, "music", between=(7.5, 7.9))
+    middle_card = loudness(heard, "music", between=(8.5, 9.0))
+    assert playing - 2 < opening_card <= playing
+    assert middle_card < opening_card - 3
+    assert loudness(heard, "music", between=(9.9, 10)) < playing - 18

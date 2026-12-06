@@ -300,8 +300,7 @@ The final stretch of a finished ad after its last cut, with music alone for 3 se
 _Avoid_: CTA, outro, closing frame
 
 **Music ending**:
-How the ad's music finishes: the song's own final hit (its last chord or hit that rings out to silence) lands as the end card starts, joined onto the song's opening on a beat. Music editors call this capping a track. A song with no usable ending fades out instead.
-_Avoid_: Outro, fade-out (that is the fallback)
+The ad plays an unbroken stretch from the song's first sound and fades it under the end card. When a shorter track repeats, it fades under the card too. If it plays once and runs out during the ad, it fades over its own last two seconds.
 
 **Accent colour**:
 The one colour an ad's end card headline, price and badge are drawn in, readable on white. Near-black until something sets it. Not the product colour, which stays the colour option the ad is for.

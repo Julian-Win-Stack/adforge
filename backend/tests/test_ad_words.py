@@ -18,7 +18,16 @@ from jobs.checks import FactCheckHandoff
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
-from .conftest import MUG_FRONT, ScriptedProducer, handoffs, paid_for, recorded, results_of
+from .conftest import (
+    MUG_FRONT,
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    handoffs,
+    loudness,
+    paid_for,
+    recorded,
+    results_of,
+)
 from .test_assembly import clip, music
 from .test_free_scene_plan import free_from_checked
 from .test_mixed_assembly import _finished_clip
@@ -664,7 +673,6 @@ def test_real_browser_and_join_change_words_within_and_across_cuts(tmp_path: Pat
     blue = clip(tmp_path, "second", seconds=0.7, colour="blue")
     cuts = assembly.planned_cuts(
         [(1, 1, 1.6, "Old overlay"), (2, 2, 0.7, "")],
-        opening_cut=0,
         last_words=[None, None],
         sounded=[True, False],
     )
@@ -856,6 +864,34 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert all(
         warning["kind"] != notices.WORDS_PAGE_MISSING.name for warning in warnings_for_ad(first)
     )
+
+
+def test_a_short_track_repeats_through_the_words_page_end_card(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    api: APIClient,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    track = music(tmp_path, seconds=3)
+    job.produced.filter(kind=ProducedItem.Kind.MUSIC).update(
+        file=file_store.save("short-track.wav", track.read_bytes()), seconds=3
+    )
+    producer.told(
+        "Keep these words on the end card.",
+        ("write_words_page", {"html": "<p>See the mug</p>"}),
+    )
+    assert results_of("write_words_page")[-1].startswith("Stored the words page")
+    producer.told("Join the ad.", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here is the ad.")
+
+    ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert ad.end_card is not None and ad.end_card["words_page"]
+    card = float(ad.end_card["start"])
+    assert card > 3
+    rendered = file_store.read(ad.file)
+    assert loudness(rendered, "music", between=(card - 0.4, card - 0.1)) > -40
+    assert recorded(api, producer.session_id, kind="music_repeated_for_ad")
 
 
 def test_words_page_geometry_instructions_use_the_frame_constants() -> None:

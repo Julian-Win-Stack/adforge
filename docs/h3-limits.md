@@ -150,7 +150,7 @@ limits. [Creator example](playbooks/ad-types.md#examples)
   - Planning checks report short lines and plans over the owner's target. They leave the words and scene order alone. A checked exact line from the owner can stay short and film at the same 5-second minimum (`jobs/owner_direction.py:keeps_exact_line`, `jobs/work.py:run_checks`, #550). This exception is covered by mocked chat tests.
   - Voice words never ask for a slow pace (`jobs/planning.py:NEVER_SLOW`).
   - Real pace is measured per clip and posted as a `pace` developer notice; it never fails a clip (`jobs/clip_words.py:record_pace`).
-  - Assembly cuts silence over 0.3 s before the first word and keeps at most 0.5 s after each clip's last word (`jobs/assembly.py:opening_silence`, `closing_silence_end`).
+  - Assembly keeps at most 0.5 s after each clip's last word (`jobs/assembly.py:closing_silence_end`). Since Dec 5, 2026, the first clip plays from its start or the start of its saved window. This keeps planned action before the first word, such as a gift handoff.
   - The Producer describes the action from the first frame through the last, including what happens after the spoken line. Code adds the chosen frame cues (`agents/scene_prompts.py:prose_video_prompt`).
 - **Proof:** `docs/lessons.md` #1; round 11 pace measures.
 - **Status:** In code. Whether 2.8 is enough is read from the next round's pace measures.

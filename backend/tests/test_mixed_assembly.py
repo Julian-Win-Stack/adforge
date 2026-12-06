@@ -368,7 +368,9 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
     assert [cut["end"] for cut in ad.cuts] == pytest.approx([3.75, 8.25], abs=0.04)
     assert ad.seconds == pytest.approx(11.25, abs=0.04)
     rendered = file_store.read(ad.file)
-    assert loudness(rendered, "music", between=(11.08, 11.18)) > -30
+    playing = loudness(rendered, "music", between=(7.5, 8.0))
+    assert loudness(rendered, "music", between=(9.5, 9.75)) < playing - 3
+    assert loudness(rendered, "music", between=(11.15, 11.25)) < playing - 18
     job.refresh_from_db()
     assert any(warning["kind"] == "music_repeated_for_ad" for warning in warnings_for_ad(job))
     assert not handoffs("make_music")
