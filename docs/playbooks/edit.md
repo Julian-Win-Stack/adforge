@@ -4,7 +4,6 @@ This playbook gives advice. A line that code checks says so.
 
 ## Reminders
 
-- Put a short hook on the first shot.
 - Keep words clear of faces, the product and app controls.
 - Cut after the action lands and before the picture drifts.
 - Land cuts on beats when that keeps spoken words whole.
@@ -17,7 +16,7 @@ This playbook gives advice. A line that code checks says so.
 
 ## Words on screen
 
-- Put one short hook on the first shot within the first 3 seconds. A line about the people or the moment may be your own.
+- A line about the people or the moment may be your own.
 - Give each text one idea in 3 to 8 words. Let it play for 2.5 to 4 seconds, long enough to read aloud once. Give viewers one thing to read at a time.
 - Say less than the picture. Use a line for the feeling or what the picture cannot say. The facts and price can wait for the end card.
 - Use page facts where they help the ad's reason to buy. For social proof, quote a real review word for word and include the reviewer's name and rating as the page gives them. For quality, use material or warranty facts. For an offer, show the price and deadline.
@@ -26,7 +25,7 @@ This playbook gives advice. A line that code checks says so.
 
 | Text | Entrance | In (s) | Hold (s) | Out (s) |
 | --- | --- | --- | --- | --- |
-| Hook | Words rise from behind an edge 0.09 apart, or arrive on a beat at 115% and settle at 100% as a blur clears | 0.45, with the first word appearing 0.1 to 0.3 into the ad | 2.5 to 3, until the next text | 0.22, rising and fading |
+| Hook | Words rise from behind an edge 0.09 apart, or arrive on a beat at 115% and settle at 100% as a blur clears | 0.45 | 2.5 to 3 | 0.22, rising and fading |
 | Product fact | The line rises from behind an edge | 0.45 | Time to read aloud once plus 0.5 (2.5–3.5) | 0.22 |
 | Key word | An underline draws in, or the word changes colour. Use once per ad | 0.3, starting 0.5 after the line lands | With its line | With its line |
 | Trust badge | A pill fades in as it grows from 90% to 100% | 0.3 | 2 to 4 | 0.2 |

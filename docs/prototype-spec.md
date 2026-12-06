@@ -321,6 +321,13 @@ About 140 refusals were removed (63 at the Ideas and planning stage, 78 at pictu
 - **Shown by ads**: partly. One chat (bird necklace) reached its Ideas card on `e3a3d24` with every new box filled from the page and no refusal. It recommended a demonstration and kept a gift idea as one of the three. The 30 products were not run again.
 - **Done when**: a chat test in a gift season shows a card whose saved form holds the three boxes and a `special_shot` on every idea; a card with one of them blank is refused with the box named; the in-season note asks for a gift idea and holds no line that tells the Producer to pick it; out of season the model input is unchanged; the go message the Producer reads names the special thing and the chosen idea's `special_shot`.
 
+#### 35. No rule pins the on-screen words to the first shot
+- **What**: The edit tips no longer tell the Producer to put a short hook on the first shot in the first 3 seconds: the reminder "Put a short hook on the first shot.", the line that pinned one hook to the first shot within 3 seconds (its sentence that a line about the people or the moment may be the Producer's own stays, alone), and the Hook row's timing in the entrance table ("the first word appearing 0.1 to 0.3 into the ad", "until the next text") are gone. The other word advice stays (3 to 8 words, 2.5 to 4 s to read, clear of faces). Nothing replaces it yet: Julian wants Creatify asked first how it decides which shot a line goes on.
+- **Why**: All six ads on `e69e022` had exactly one line of on-screen words, on shot 1 from about 0.2 s to 3.5 s, and none later; in one ad the words promising two looks were gone 4.5 s before the second look appeared. The Producer obeyed the tip 6 of 6. Julian, Dec 5 2026, 7:51 PM PT: "This is so absolute. I think we should delete this."
+- **Where**: the edit playbook (`docs/playbooks/edit.md`).
+- **Shown by ads**: not tested.
+- **Done when**: the edit playbook, its reminders and the words-page tool texts hold no line that puts the on-screen words on the first shot or in the first seconds of the ad.
+
 ## Testing Decisions
 
 - Test external behaviour through the chat: a Producer turn faked with a scripted model, real tool code, outside services (OpenAI pictures, Creatify/H3, ElevenLabs, fal, Firecrawl) faked. Assert what the owner sees, what is saved, and the tool answer's text (the "Code changed" lines and tell-first lines), never private helpers.
