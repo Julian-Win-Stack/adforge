@@ -1,8 +1,9 @@
 import base64
 import io
 import json
+import logging
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any
+from typing import Any, cast
 
 import openai
 import PIL.Image
@@ -39,12 +40,15 @@ from .types import (
     StepFinished,
     ToolRequest,
     ToolSpec,
+    ToolUse,
     Turn,
     TurnReply,
     TurnRequest,
     UnusableReply,
     broke_its_rules,
 )
+
+logger = logging.getLogger(__name__)
 
 # Errors that may pass if we try again. Anything else (bad request, bad key) will not.
 _WORTH_RETRYING = (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)
@@ -187,14 +191,32 @@ class OpenAIProvider:
         )
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
-        try:
-            raw = self._text_client(on_openai, request.model).responses.with_raw_response.create(
+        client = self._text_client(on_openai, request.model)
+
+        def create(with_reasoning: bool) -> Any:
+            return client.responses.with_raw_response.create(
                 model=request.model,
                 instructions=request.instructions,
-                input=_conversation(request),
+                input=_conversation(request, with_reasoning=with_reasoning),
                 tools=[_tool(spec) for spec in request.tools],
+                # Not kept on the server, so its reasoning comes back encrypted for us to give
+                # back with the calls it made, on later turns.
+                store=False,
+                include=["reasoning.encrypted_content"],
                 **_reasoning(),
             )
+
+        try:
+            try:
+                raw = create(with_reasoning=True)
+            except openai.BadRequestError as error:
+                if not (_gives_reasoning_back(request) and _reasoning_refused(error)):
+                    raise
+                # Reasoning given back that the service won't take: this call goes without it.
+                logger.warning(
+                    "REASONING_DROPPED for %s on %s: %s", request.purpose, request.model, error
+                )
+                raw = create(with_reasoning=False)
         except _WORTH_RETRYING as error:
             raise _down_or_out_of_money(error) from error
         except openai.BadRequestError as error:
@@ -220,9 +242,20 @@ class OpenAIProvider:
         says = []
         calls = []
         reasoning = []
+        reasoning_items: list[dict[str, Any]] = []
         for item in response.output:
             if item.type == "reasoning":
                 reasoning += [part.text for part in item.summary]
+                reasoning_items.append(
+                    {
+                        "type": "reasoning",
+                        "id": item.id,
+                        "summary": [
+                            {"type": "summary_text", "text": part.text} for part in item.summary
+                        ],
+                        "encrypted_content": item.encrypted_content,
+                    }
+                )
             elif item.type == "message":
                 for part in item.content:
                     if part.type == "refusal":
@@ -237,7 +270,12 @@ class OpenAIProvider:
                     raise unusable(f"its arguments for {item.name} aren't a JSON object")
                 calls.append(ToolRequest(call_id=item.call_id, tool=item.name, arguments=arguments))
         return TurnReply(
-            turn=Turn(says="\n\n".join(says), calls=tuple(calls)),
+            turn=Turn(
+                says="\n\n".join(says),
+                calls=tuple(calls),
+                # Only a turn that called a tool has anything to give them back with.
+                reasoning_items=tuple(reasoning_items) if calls else (),
+            ),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             reasoning="\n\n".join(reasoning),
@@ -413,7 +451,20 @@ def _message_content(
     return content
 
 
-def _conversation(request: TurnRequest) -> ResponseInputParam:
+def _gives_reasoning_back(request: TurnRequest) -> bool:
+    return any(
+        isinstance(each, ToolUse) and each.reasoning for each in request.handoff.conversation
+    )
+
+
+def _reasoning_refused(error: openai.BadRequestError) -> bool:
+    """Whether the service refused the reasoning items given back, such as one it can no
+    longer decrypt."""
+    words = f"{error.code} {error}".lower()
+    return "encrypted" in words or "reasoning item" in words or "reasoning" in str(error.param)
+
+
+def _conversation(request: TurnRequest, *, with_reasoning: bool = True) -> ResponseInputParam:
     """The agent's conversation as OpenAI takes it: each tool it called is the call, then
     what the tool handed back, paired by the call's id: its words, then each picture after
     its label. What the system tells it, such as that background work finished, comes from
@@ -445,6 +496,9 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
                     }
                 )
             continue
+        if with_reasoning and each.reasoning:
+            # The reasoning of the turn that made this call, right before its first call.
+            items += cast(ResponseInputParam, each.reasoning)
         items.append(
             {
                 "type": "function_call",

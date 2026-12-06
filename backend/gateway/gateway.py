@@ -71,6 +71,7 @@ from .types import (
     RefusedForMoney,
     ToolRequest,
     ToolSpec,
+    ToolUse,
     Transcription,
     TranscriptionHandoff,
     TranscriptionProvider,
@@ -321,6 +322,9 @@ def take_turn(
         images=tuple(_load(image) for image in shown),
     )
     images = _shown(shown)
+    # The reasoning given back is sent, but neither recorded nor matched: it is the model's
+    # own, encrypted, and the same conversation without it is the same turn.
+    handoff = _without_reasoning(handoff)
     # A turn paid for before the worker stopped, but not yet kept, is taken again for free.
     answered = _answered_before(
         handoff, purpose=purpose, session=session, images=images, since=since
@@ -368,8 +372,24 @@ def replay_turn(
 ) -> Turn | None:
     """Read this paid turn only if its conversation, tools and pictures still match."""
     handoff, shown = _turn_input(conversation, tools)
-    answered = _answered_before(handoff, purpose=record.purpose, images=_shown(shown), pk=record.pk)
+    answered = _answered_before(
+        _without_reasoning(handoff), purpose=record.purpose, images=_shown(shown), pk=record.pk
+    )
     return _turn_from(answered) if answered is not None else None
+
+
+def _without_reasoning(handoff: TurnHandoff) -> TurnHandoff:
+    """`handoff` without the reasoning items given back with its tool uses."""
+    return handoff.model_copy(
+        update={
+            "conversation": [
+                each.model_copy(update={"reasoning": []})
+                if isinstance(each, ToolUse) and each.reasoning
+                else each
+                for each in handoff.conversation
+            ]
+        }
+    )
 
 
 def _turn_input(
@@ -398,13 +418,16 @@ def last_turn_given(session: Session, purpose: str) -> list[Happened] | None:
 
 def _turn_output(turn: Turn) -> dict[str, Any]:
     """A turn as its model call records it."""
-    return {
+    output: dict[str, Any] = {
         "says": turn.says,
         "calls": [
             {"call_id": call.call_id, "tool": call.tool, "arguments": call.arguments}
             for call in turn.calls
         ],
     }
+    if turn.reasoning_items:
+        output["reasoning_items"] = list(turn.reasoning_items)
+    return output
 
 
 def _without_unrecordable_step_lines(turn: Turn) -> Turn:
@@ -422,7 +445,11 @@ def _without_unrecordable_step_lines(turn: Turn) -> Turn:
 
 def _turn_from(output: dict[str, Any]) -> Turn:
     """The turn a model call recorded."""
-    return Turn(says=output["says"], calls=tuple(ToolRequest(**call) for call in output["calls"]))
+    return Turn(
+        says=output["says"],
+        calls=tuple(ToolRequest(**call) for call in output["calls"]),
+        reasoning_items=tuple(output.get("reasoning_items") or ()),
+    )
 
 
 @text_step(if_unset=True)
