@@ -136,7 +136,7 @@ def test_a_short_clean_stretch_can_be_kept_without_another_try(
     tries: int,
     note: str,
 ) -> None:
-    Scene.objects.filter(number=2).update(seconds=5)
+    Scene.objects.filter(number=2).update(seconds=5, line="", sound="music")
     queue_direct_clip(producer, fake_model)
     producer.steps.run_next()
     if tries == 4:
