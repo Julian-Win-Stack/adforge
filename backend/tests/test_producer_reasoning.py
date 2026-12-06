@@ -133,7 +133,8 @@ def test_folded_call_does_not_replay_reasoning_for_changed_arguments(
     def fold() -> None:
         ToolCall.objects.filter(call_id="fold_me").update(fold_line="unused_tool: couldn't run")
 
-    def fold_before_next_turn(call: ModelCall, **_: Any) -> None:
+    def fold_before_next_turn(instance: ModelCall, **_: Any) -> None:
+        call = instance
         if (
             call.purpose == "produce"
             and call.output
@@ -196,27 +197,32 @@ def test_reasoning_refused_by_the_provider_is_dropped_once(
 
 
 @pytest.mark.parametrize(
-    ("prior_tool", "code"),
-    [(True, "invalid_request_error"), (False, "invalid_encrypted_content")],
+    ("prior_tool", "code", "message"),
+    [
+        (True, "invalid_request_error", "Invalid request"),
+        (False, "invalid_encrypted_content", "Invalid request"),
+        (True, None, "Item with id 'other' not found."),
+    ],
 )
 def test_other_bad_requests_do_not_retry_reasoning(
     httpserver: HTTPServer,
     openai_server: Callable[..., None],
     say: Callable[..., None],
     prior_tool: bool,
-    code: str,
+    code: str | None,
+    message: str,
 ) -> None:
     if prior_tool:
         openai_server(reply(1, "call_a"))
     httpserver.expect_oneshot_request("/v1/responses", method="POST").respond_with_json(
-        {"error": {"code": code, "message": "Invalid request"}},
+        {"error": {"code": code, "message": message}},
         status=400,
     )
 
-    with pytest.raises(Exception, match="Invalid request") as error:
-        say("Start here.")
+    say("Start here.")
 
-    assert type(error.value).__name__ == "BadRequestError"
+    failed = ModelCall.objects.get(purpose="produce", outcome="failed")
+    assert "BadRequestError" in failed.error and message in failed.error
     assert len(given(httpserver)) == (2 if prior_tool else 1)
 
 
