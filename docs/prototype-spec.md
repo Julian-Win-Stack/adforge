@@ -1,0 +1,148 @@
+# Spec: story ads prototype, round 4 (free boxes and cutting)
+
+This file and its prototype branch always match. Every change to the branch edits this file in the same commit. A proper test-first build happens later, from this file and the branch, only on Julian's word.
+
+Prototype branch: `claude/project-thread-c92gsv`, cut from `producer-pack` at `6844615` (Dec 6 2026). That branch holds the rebuilt changes of the earlier prototype (spec #1253, tickets #1254 to #1273). It is not yet in `main` (`11070f3`). Every `file:function` below was read on `6844615`.
+
+## Problem Statement
+
+Julian (the owner of AdForge) watched the six round 3 ads of Dec 5 2026 (a bird necklace page and a pearl necklace page, three ads each). The product-only ads were much better. The two story ads (a gift from a granddaughter to her grandmother, a gift between two friends) were weaker than the ad Creatify's agent makes from the same job. Tracing every call of those two ads showed:
+
+- **The form limits the story.** The Producer (the one chat agent that makes the ads) decides the ad by filling short boxes: one shot line of about 12 words, a feeling, a reason. It can only answer what a box asks. Both gift ads came out as the same three shots of one table and one box: the box slides 4.4 s, the lid lifts and is held 5 s, she holds the box and smiles 4.8 s. Who the receiver is appears only as one line of on-screen words. Nothing in what the Producer reads says "slide"; 4 of 4 gift ads in rounds 2 and 3 still opened with the gift slid across a table.
+- **Hands have no job.** Of 28 picture and film requests with people in round 3, 19 hide or rest the hands and 0 have a hand touching the necklace or the other person. Rewording the hand tips earlier did not move this. It is a side effect of the story: the plan gives the hands nothing to do.
+- **Two friends read as a couple.** The plan said one friend "leans against" the other, the starting picture "just before leaning her shoulder into" her, the film request "tilts her head and settles her shoulder against her friend... hold the moment".
+- **Shots play too long.** In bird ad 1 the lid is open at about 1.5 s and the box is then held for 3.5 s. In all six ads every trim (19 scenes) was for a defect or to hit the planned length; none was because the action was over. Clips were asked at 5 seconds in 26 of 29 film requests. All six ideas had exactly three shots of 3 to 6 seconds.
+- **Two checks do nothing.** The fact check raised 3 problems in 24 plans over four runs, all three about the colour of the giver's wrapping paper, a false alarm; in bird ad 1, 4 of 6 fix steps went to it. The plan's self-check boxes `added` and `cut` were answered "added a text line, cut nothing" in 6 of 6 ads and never changed a shot.
+
+Julian's root cause, Dec 6 2026: "We are limiting the agent with the questions by making it fill up the form, and the agent can only answer what is on the form." His fix: keep the questions, and add a free box to every form where the agent writes in as much detail as it wants; the last box is where it handles the cases we cannot foresee.
+
+Julian's rule for this round, Dec 6 2026: nothing tells the Producer how to stage, frame or film a gift scene or any other moment. No script, no recipe. A script is followed line by line and makes every ad the same (29 of 30 gift ads followed the old gift script).
+
+## Solution
+
+Nine changes, all in one prototype, then six real ads from the same two pages as round 3.
+
+1. A free box comes first on the forms where the Producer decides the ad: it tells the whole story in its own words before the short boxes.
+2. A free box comes last on every form: what this ad needs that the form did not ask.
+3. One tip about a "third hand" is deleted.
+4. The fact check is removed. The two length checks stay.
+5. One tip, written as a reason, about how two adults read as friends or as a couple.
+6. The plan's two self-check boxes are deleted.
+7. Each clip is asked at about its action's length, down to 3 seconds, instead of at least 5.
+8. A kept clip is cut about half a second after its action ends.
+9. The advice "usually four to eight seconds" for a shot is replaced by the fact behind it.
+
+Nothing else changes. In particular: no tip on how to do a hand-over, no advice page moved or deleted, no looser product check for shots with people, and the ad is never allowed to come out shorter than the owner asked.
+
+## Implementation Decisions
+
+Each entry: **What** changes for the Producer, **Why** (the evidence), **Where** in the code, **Shown by ads** (what to count or look at in the six ads), **Done when**. Box names and exact wording are the builder's choice unless a meaning is quoted as Julian's. Follow `AGENTS.md`, "What the Producer is told or refused": none of these entries adds a refusal; a required box may refuse a blank but never judges what is written.
+
+### 1. A free "story first" box on the deciding forms
+
+- **What.** Three forms get a new free-text box that the Producer writes before any other box of that form (after boxes that only name the ad, scene or try):
+  - **Ideas card**, once per idea: the whole ad told in the Producer's own words, as long as it needs: who is in it, where, what happens moment by moment, what each person does, what the viewer understands and feels, and why this product belongs in it. The short boxes after it (reason, feeling, shots) sum up what it just wrote. The shop owner does not see this box.
+  - **Plan** (`write_plan`): the whole ad again, now second by second, in its own words, before `message` and the scenes: what is seen in each stretch, what every person and every hand in frame is doing, what the viewer understands at that point.
+  - **Keeping a clip** (`keep_clip`): what happens in the clip second by second as seen in its frames: when the action starts, when it is over, what looks wrong. The other boxes of the form follow from it (entry 8 reads the second the action ends).
+- The chosen idea's story text is saved with the chosen idea and shown back to the Producer when it writes the plan, so the plan starts from the full story and not from the short shot lines.
+- The box descriptions say what the box is for and why it comes first ("write this before the short boxes; they sum it up"). They give no example story, no list of moments and no word about how to stage anything.
+- **Why.** Julian's root cause above. A model writes a form's boxes in order and cannot go back, so the first box is where the ad is decided; a free box at the end can only explain boxes already filled. Not yet tested on ads.
+- **Where.** `backend/agents/plan_card.py`: `_ReasonFirst` (the base that puts boxes first in an idea), `OneAgentIdea`, `OneAgentShowPlanCard`, and the card view (`_shots_shown` and its callers decide what the owner sees). `backend/agents/plan_tools.py`: `_PlanMessage` (today `message` says "Write this first") and `OneAgentWritePlan`. `backend/agents/one_agent_filming.py`: `KeepSceneClip`; its base `backend/agents/scene_agent/keep_clip.py`: `KeepClip` is shared with the scene agent, so add the box only to the Producer's form.
+- **Shown by ads.** Julian looks at the two gift ads: is the hand-over different between them, and does the gift reach the receiver. Count: picture and film requests with people where a hand touches the product or the other person (round 3: 0 of 28). Count: gift ads that open with the gift slid across a table (rounds 2 and 3: 4 of 4).
+- **Done when.** In a real chat the three forms carry the new box first, filled, the owner's Ideas card looks as before, and the plan step shows the chosen idea's story back.
+- **Built as.** Boxes `story` (Ideas card idea, `write_plan`) and `seen_in_frames` (Producer's `keep_clip`, base `_SeenFirst`). On `write_plan` the `story` box comes before every other box, the ad's number too. The idea's story is shown back in the owner's go line (`plan_card.py:_idea_detail`). The owner's card hides it (`_NOT_SHOWN`); an idea with a blank story is refused like the other blank boxes.
+
+### 2. A free last box on every form
+
+- **What.** Every Producer form gets one more box, the last one, after `why`. Its meaning, Julian's words: what does this ad need that this form did not ask. The Producer writes as much as it needs: an unusual case, a worry, something a later step must know. "nothing" is a fine answer. The box is required like `why`; nothing judges what is in it.
+- Notes other than "nothing" are saved on the ad with the form they came from and shown back to the Producer at later steps as "Notes you left for later steps", so a note written on the Ideas card is still in view when it plans, draws, films and cuts. Old tool calls are folded to one line (`Agent.folds`), so the note must be carried by code, not left in the old call.
+- `why` stays as it is.
+- **Why.** Julian, Dec 6 2026: "we cannot cover all the edge cases because in the future a lot of unexpected things will happen as well. And that last one is what the agent will handle the edge cases."
+- **Where.** `backend/agents/loop.py`: `WHY` and `_with_why` add `why` to every tool of an agent with `asks_why`; add the new box the same way, after it, for the Producer (`backend/agents/producer.py`: `PRODUCER`). Saving and showing back: `backend/agents/snapshot.py`: `ad_as_it_stands` is the picture of each ad the Producer is given; add the saved notes per ad there.
+- **Shown by ads.** Count how many calls wrote something other than "nothing", and read them: are they real needs of the ad, and did a later step act on one.
+- **Done when.** Every Producer tool's form ends with the new box, and a note written at the Ideas card is in the Producer's view at the film step of the same ad.
+- **Built as.** Box `not_asked`, added after `why` by `loop.py:_with_why`, kept apart from the tool's arguments on the call's new `ToolCall.left_for_later` (migration `agents/0028`) and put back when the call is replayed. `snapshot.py:_notes_left` shows the chat's last 30 notes other than "nothing" in one list, oldest first, each with its ad number and tool (a note from the Ideas card has no ad yet). A blank box is not refused.
+
+### 3. Delete the "third hand" tip
+
+- **What.** Delete this one sentence: "Passing a product between hands can add a third hand, so name each hand and what it does at each moment of the pass." The rest of its paragraph stays.
+- **Why.** Julian, Dec 6 2026: "I don't think this problem is real." It was the only line about a hand-over the Producer read, and it is a warning.
+- **Where.** `docs/playbooks/setting-the-scene.md`, the paragraph starting "Examples that can break include".
+- **Done when.** The sentence is gone and the paragraph still reads well.
+
+### 4. Remove the fact check
+
+- **What.** The Producer's flow no longer asks the fact-check model anything: not for the script, not for the words page. `run_planning_checks` keeps its two length findings (a spoken line fits its clip; the ad's length) and reports only those. Code that waits for a fact review treats it as passed. Tool descriptions and guidance that promise a fact check are reworded to match.
+- **Why.** 3 findings in 24 plans, all a false alarm about the giver's wrapping colour, 0 real catches, and 4 of bird ad 1's 6 fix steps spent on it. Julian, Dec 6 2026: "remove it."
+- **Where.** `backend/agents/producer_scenes.py`: `RunPlanningChecks` and `_check_words_page`; `backend/jobs/work.py`: `run_checks`, `fact_findings`, `_ask_fact_check`; `backend/jobs/checks.py`: `fact_check_for`; `backend/agents/one_agent_guidance.py`: the `run_planning_checks` entry; `backend/agents/producer_words.py` ("Run run_planning_checks with words_page set to true to check the page's facts").
+- **Shown by ads.** After the run, read every spoken line and every on-screen word of the six ads against the two pages and list any claim, price or review the page does not give.
+- **Done when.** A full ad makes no fact-check model call, and the length findings still arrive.
+- **Built as.** `work.py:fact_findings` marks every scene checked and asks no model; `run_planning_checks` keeps its `words_page` box but reads the plan either way; the edit answer no longer asks to check claims; the passed line says "Every spoken line fits its clip."
+
+### 5. A tip, as a reason, on friends and couples
+
+- **What.** One new tip in the people advice, where two people share a picture. It states a fact and its reason and leaves the action to the Producer: viewers (and the picture and video models) read two adults of about the same age who lean on each other and hold it, or hold a long look, as a couple. So when the two are friends or relatives, say who they are to each other in the starting picture request and in the film request, and choose what they do with that in mind. No list of approved actions and no staging.
+- **Why.** The pearl gift ad's requests quoted in the Problem Statement. Julian: the cause is the action we asked for, not a missing label.
+- **Where.** `docs/playbooks/people.md`, section "Two people in one picture".
+- **Shown by ads.** Julian looks at the friends gift ad: do the two read as friends. Read its picture and film requests: do they say who the two are to each other.
+- **Done when.** The tip is on the page, once.
+
+### 6. Delete the plan's self-check boxes
+
+- **What.** Remove the `added` and `cut` boxes from the plan form and the sentences of the form's description that ask for that check.
+- **Why.** 6 of 6 ads answered "added a text line, cut nothing" and no shot ever changed. Julian: "delete it."
+- **Where.** `backend/agents/plan_tools.py`: `OneAgentWritePlan` (`added`, `cut`, and its docstring from "After the scenes, check the plan once" on), plus anything that reads the two boxes.
+- **Done when.** The plan form has neither box and saving a plan works.
+
+### 7. Ask each clip at about its action's length, down to 3 seconds
+
+- **What.** For a scene with no spoken line, the clip is asked at the smallest whole number of seconds that is at least half a second more than the scene's planned seconds, at least 3 and at most the longest clip. Planned 2.5 asks 3, planned 3.5 asks 4, planned 4 asks 5, planned 5 asks 6. A number the Producer gives itself on the film form is kept down to 3. Scenes with a spoken line keep today's lengths.
+- The film form's seconds box and the planning tips tell the fact with its reason instead of the old floor: the video model stretches an action to fill the time it is given, so a short action asked long comes back slow or held; ask a little more than the action takes and trim.
+- **Why.** Today the floor is 5 seconds, our own setting. Tested Dec 6 2026: the video model (Boreal-H3) accepts 4 and 3 seconds and returned clips of exactly 4.0 and 3.0 seconds. 2 seconds was not tried. Creatify's agent asks each clip half a second to a second longer than it plays (asked 5, 4, 3, 6 for shots playing 4, 3.5, 2.5, 5; its real gift ad asked 4, 4, 6 and played 3.9, 3.4, 5.1), "and never a lot more, because extra time gets filled with slow motion". Julian said yes, Dec 6 2026.
+- **Where.** `backend/jobs/pace.py`: `SHORTEST_CLIP_SECONDS` and `h3_planned_clip_seconds` (`h3_clip_seconds`, for spoken lines, stays); `backend/gateway/types.py`: `LEAST_BROLL_SECONDS`; `backend/agents/one_agent_filming.py`: `FilmScene.seconds_and_note` and the seconds box help ("Source clip length, 5 to 15 whole seconds"); `backend/jobs/plan_form.py` (uses the floor); `docs/playbooks/planning.md` ("Cut a shot under five seconds from a five-second source clip and choose which part plays"); `docs/playbooks/product-shot.md` ("A shot that plays four seconds or less from a five-second clip already has spare footage"); `docs/h3-limits.md` (record that 3 and 4 seconds are accepted and 2 is untested).
+- **Shown by ads.** Count film requests by seconds asked (round 3: 5 s in 26 of 29). Julian looks for slow or held shots.
+- **Done when.** A silent scene planned at 3 seconds is filmed from a 4-second clip, and a clip asked at 3 seconds is accepted.
+- **Built as.** `pace.SHORTEST_CLIP_SECONDS` = 3, new `pace.SPOKEN_SHORTEST_CLIP_SECONDS` = 5 for lines (`h3_clip_seconds`, `plan_form.speech_budget`), `pace.SECONDS_PAST_THE_ACTION` = 0.5 used by `h3_planned_clip_seconds`; `LEAST_BROLL_SECONDS` = 3.
+
+### 8. Cut a kept clip when its action ends
+
+- **What.** The keep-clip form gets a box for the second, in the source clip, at which the shot's action is over (null when the action runs to the end of the clip). The Producer fills it from what it wrote in the story-first box of the same form. Code then ends the scene's playing stretch about half a second after that second, inside the clean seconds when those are given, and the answer says what plays. This is a fit by code, not a refusal.
+- When that leaves the scene shorter than planned, the answer offers, in this order: a neighbouring scene whose own action is still going can play longer; or a short new shot the story is still missing. It does not offer to film the same scene again, because the take is fine and its action is simply short. The owner's own length is still kept within half a second, as today.
+- **Why.** 0 of 19 trims in round 3 were because the action was over; bird ad 1 held an open box for 3.5 seconds. Creatify's agent cuts half a second to a second after the action, makes up lost time from a neighbour with more real action and, rarely, a new shot of 2 to 3 seconds, and never lets the ad come out short. Julian: "add it."
+- **Where.** `backend/agents/one_agent_filming.py`: `KeepSceneClip` (boxes, `_clean_note`, `_key_moment_mark`) and `shortfall_note` (today: "let a neighbouring scene with spare clean footage play longer with set_cut_windows, or film again"); `backend/agents/scene_agent/keep_clip.py`: `CLEAN_SECONDS_HELP`; the cut itself: `backend/agents/producer_cuts.py`: `SetCutWindows` and `backend/jobs/beats.py`: `on_the_beat`, which must still be free to move a cut onto a beat.
+- **Shown by ads.** Count kept clips with the box filled, and scenes that play to about half a second after it. Count scenes added after filming began and the minutes from plan to finished ad (round 3: one ad added a fourth scene late and took 13 minutes instead of about 8). Julian looks for shots that sit after their action.
+- **Done when.** Keeping a 5-second clip whose action is over at 2 seconds makes that scene play to about 2.5 seconds and the answer says how to make up the rest.
+- **Built as.** Box `action_over_at`; `one_agent_filming.py:_cut_at_action_end` ends the clean seconds at that second + 0.5 (inside the clip and any clean seconds given), so the cut and the beat stay inside it. Not applied to a scene whose clip keeps its spoken line's sound (the words would be cut); the answer says so. `shortfall_note(action_cut=True)` offers a neighbour with action still going, then a short new shot with `add_scene`, and no refilm.
+
+### 9. Replace "usually four to eight seconds" with the fact
+
+- **What.** The two places that tell the Producer a shot is "usually four to eight seconds" say instead: a shot plays as long as its action takes at real speed, and the video model fills extra time with slow motion or a held frame; a small action (a lift, a look, a reaction) takes two to three seconds, a walk or a camera travel takes longer. The readable minimums already there stay (a first shot under 1.5 seconds or a later one under 2 is hard to read). No number of shots is given: the story decides.
+- **Why.** In a 15-second ad with an end card, shots of four seconds or more leave room for three, and all six round 3 ideas had exactly three. It is the likely reason a lid that opens in 1.5 seconds was planned at 5. With this line gone, what the Producer is already told points one way: an idea usually runs 15 to 30 seconds, "a story with more to show gets more beats rather than slower shots", and a plan under 15 seconds is answered "Add a shot the story needs, not a slower one" (`backend/jobs/pace.py`: `length_problem`, advice, not a refusal). So a story of short actions gets its extra moment when the ideas are written, before filming, and not as a late extra clip. This is a bet, not a guarantee.
+- **Where.** `backend/agents/plan_card.py`: `Shot.seconds` ("usually 4 to 8"); `docs/playbooks/planning.md` ("A shot plays as long as its action takes at real speed, usually four to eight seconds").
+- **Shown by ads.** Count shots per idea and seconds per shot (round 3: 3 shots in 6 of 6, each 3 to 6 s).
+- **Done when.** Neither place names four to eight seconds.
+
+## Testing Decisions
+
+This is a prototype: no new tests, existing tests may break. The proof is one real run:
+
+- The same two chats as round 3 (the bird necklace page and the pearl necklace page), each from a first message with only the product link, `QUALITY_CHECKS` on, three ads each, nothing faked.
+- Estimate about $40. Stop and tell Julian before spending passes $60.
+- Save every tool call with its arguments and answers, the six ads, and a report with the counts named under "Shown by ads", each beside its round 3 number.
+- Only Julian judges the ads.
+
+## Out of Scope
+
+- Any tip, script or box about how to stage, frame or film a gift, a hand-over or any other moment.
+- Moving or deleting advice pages; deleting any rule not named above.
+- A looser product check for shots with people.
+- Letting an ad come out shorter than the owner asked.
+- The music beat: the app already cuts on beats when it finds them (`backend/jobs/beats.py`: `music_beats`); in both round 3 gift ads it found none. The cause is not known and nothing changes here.
+- Clips shorter than 3 seconds, and the length of clips with a spoken line.
+- Merging `producer-pack` or this prototype into `main`.
+
+## Further Notes
+
+- How to add an entry: one more numbered entry here, in the same commit as its code, with What, Why, Where, Shown by ads and Done when. A change goes in only with the bad ad or the measured number behind it.
+- After the run, each entry's "Shown by ads" gets its result written under it. An entry comes out only when a bad ad traces to it, on Julian's word.
+- The repository is public: no shop or lead names, keys or host names in this file.

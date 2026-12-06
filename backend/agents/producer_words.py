@@ -42,7 +42,6 @@ seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accept
 When the owner named the ad's length and the edit is short, let shots play longer with
 set_cut_windows.
 For a text-only cut the owner asked for, the page draws its words and background for its duration.
-Run run_planning_checks with words_page set to true to check the page's facts.
 A library picture listed as failing the on-screen check looks poor on screen: show it only when
 nothing else fits. It can still be a reference for a picture you make.\n
 """

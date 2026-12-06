@@ -1819,6 +1819,16 @@ def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
 def fact_findings(
     job: Job, *, overlays_only: bool = False, save_review: bool = True
 ) -> list[PlanningProblem]:
+    """The fact check is removed (prototype, Dec 6 2026): every scene counts as reviewed and
+    no model is asked."""
+    if save_review:
+        job.scenes.filter(fact_checked=False).update(fact_checked=True)
+    return []
+
+
+def _old_fact_findings(
+    job: Job, *, overlays_only: bool = False, save_review: bool = True
+) -> list[PlanningProblem]:
     """Check current unreviewed work and return all outstanding factual findings."""
     conversation = _conversation(job, for_fact_check=True)
     excluded_videos = _reference_video_positions(job)
@@ -2225,13 +2235,7 @@ def _new_line(scene: Scene, line: str) -> None:
 def why_the_checks_passed(job: Job) -> str:
     """Describe the checks that found no problems in this plan."""
 
-    if job.words_page is None and legacy_silent_plan(job):
-        return "Every overlay and the end card match the page or what the shop owner said."
-    facts = (
-        "Every line matches the product page or what you told me."
-        if job.produced.filter(kind="finished_ad").exists()
-        else "Every line matches the product page."
-    )
+    facts = "Every spoken line fits its clip."
     if job.target_seconds is None:
         return facts
     return (

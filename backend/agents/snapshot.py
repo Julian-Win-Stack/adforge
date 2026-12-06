@@ -86,9 +86,36 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         dropped_ads.dropped_line(session),
         gift_season.note_for(today),
         *breakdowns,
+        _notes_left(session, read_up_to, multi=multi),
         pictures,
     )
     return "\n\n".join(section for section in sections if section)
+
+
+# The newest notes shown back, so a long chat's section stays readable.
+_MOST_NOTES = 30
+
+
+def _notes_left(session: Session, read_up_to: int, *, multi: bool) -> str:
+    """The notes the Producer wrote in its forms' last box, other than "nothing", carried by
+    code because old calls fold to one line (prototype, Dec 6 2026)."""
+    calls = list(
+        session.tool_calls.filter(agent="producer", finished_at__isnull=False)
+        .exclude(left_for_later="")
+        .select_related("job")
+        .order_by("-id")
+        .only("tool", "left_for_later", "job__number")[: _MOST_NOTES * 3]
+    )
+    lines = []
+    for call in reversed(calls):
+        note = call.left_for_later.strip()
+        if note.strip(" .").casefold() in ("nothing", "none", "n/a", ""):
+            continue
+        where = f"ad {call.job.number}, " if multi and call.job is not None else ""
+        lines.append(f"- ({where}{call.tool}) {note}")
+    if not lines:
+        return ""
+    return "Notes you left for later steps, oldest first:\n" + "\n".join(lines[-_MOST_NOTES:])
 
 
 def _ads_waiting_after_filter(session: Session, jobs: list[Job], read_up_to: int) -> set[int]:

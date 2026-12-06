@@ -17,7 +17,13 @@ LONGEST_BROLL_LINE_SECONDS = 14
 # rounded up to whole seconds, at least SHORTEST_CLIP_SECONDS and at most
 # LONGEST_CLIP_SECONDS. No more: padding is time H3 stretches her speech over.
 SECONDS_AFTER_THE_LINE = 0.6
-SHORTEST_CLIP_SECONDS = 5
+# A silent clip is asked a little longer than its planned action, down to 3 seconds: the
+# video model stretches an action to fill the time it is given, so a short action asked long
+# comes back slow or held. H3 accepted 3- and 4-second clips (Dec 6 2026). Clips with a
+# spoken line keep their 5-second floor.
+SHORTEST_CLIP_SECONDS = 3
+SPOKEN_SHORTEST_CLIP_SECONDS = 5
+SECONDS_PAST_THE_ACTION = 0.5
 LONGEST_CLIP_SECONDS = 15
 # Legacy end card and the plan's allowance above its requested length.
 END_CARD_SECONDS = 3
@@ -79,12 +85,14 @@ def h3_clip_seconds(word_count: int) -> int:
         raise ValueError(f"The line takes more than {LONGEST_BROLL_LINE_SECONDS} seconds to say.")
     # Rounded first, so a float sum such as 5.0000000001 isn't rounded up a whole second.
     whole = math.ceil(round(seconds + SECONDS_AFTER_THE_LINE, 6))
-    return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, whole))
+    return min(LONGEST_CLIP_SECONDS, max(SPOKEN_SHORTEST_CLIP_SECONDS, whole))
 
 
 def h3_planned_clip_seconds(seconds: float) -> int:
-    """Whole seconds H3 can supply for a clip that will be cut to its planned length."""
-    return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, math.ceil(seconds)))
+    """Whole seconds asked for a silent clip that will be cut to its planned length: the
+    smallest whole number at least half a second over the plan, 3 to 15."""
+    whole = math.ceil(round(seconds + SECONDS_PAST_THE_ACTION, 6))
+    return min(LONGEST_CLIP_SECONDS, max(SHORTEST_CLIP_SECONDS, whole))
 
 
 def short_line_finding(words: int) -> str:

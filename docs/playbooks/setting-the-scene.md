@@ -40,7 +40,7 @@ Keep the action beats few and say where the reaction peaks, early, in the middle
 
 Examples to try at [real-time speed](../h3-limits.md#6-it-rushes-crams-steps-and-moves-like-ai) include an unhurried hand movement around a stationary product, a small turn of the head, a smile, a laugh, a blink, leaning in, a hug or a hand to the chest. Hair, fabric or light in motion can carry a beat, as can a [camera-only move with a clear start and end](../h3-limits.md#19-left-with-nothing-to-move-it-moves-something-by-itself).
 
-Examples that can break include a big hand turn near a tiny product, fast or fine finger work, real tears and walking filmed at foot level. Passing a product between hands can add a third hand, so name each hand and what it does at each moment of the pass. A large turn can also [hide parts the model will guess at](../h3-limits.md#21-it-invents-any-product-part-the-starting-picture-doesnt-show).
+Examples that can break include a big hand turn near a tiny product, fast or fine finger work, real tears and walking filmed at foot level. A large turn can also [hide parts the model will guess at](../h3-limits.md#21-it-invents-any-product-part-the-starting-picture-doesnt-show).
 
 ## When a clip fails
 

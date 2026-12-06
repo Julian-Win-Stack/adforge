@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import QuerySet
-from pydantic import Field
+from pydantic import BaseModel, Field, FiniteFloat
 
 from adforge import file_store
 from chat import messages
@@ -108,8 +108,11 @@ FILM_PICTURE_HELP = (
     "scene's saved cast."
 )
 FILM_SECONDS_HELP = (
-    "Source clip length, 5 to 15 whole seconds. Code fits missing or "
-    "out-of-range values and makes room for the line."
+    "Source clip length, 3 to 15 whole seconds; null asks a little more than the scene's "
+    "planned seconds. The video model stretches an action to fill the time it is given, so "
+    "a short action asked long comes back slow or held: ask a little more than the action "
+    "takes, and trim. Code fits out-of-range values and makes room for a spoken line (at "
+    "least 5 seconds)."
 )
 FILM_END_PICTURE_HELP = (
     "End picture made from this starting picture, if needed. The clip lands on "
@@ -376,7 +379,7 @@ class FilmScene(AdTool):
         asked = self.seconds
         if asked is None:
             if scene.seconds is None:
-                asked = pace.h3_clip_seconds(count) if count else pace.SHORTEST_CLIP_SECONDS
+                asked = pace.h3_clip_seconds(count) if count else pace.SPOKEN_SHORTEST_CLIP_SECONDS
             else:
                 asked = pace.h3_planned_clip_seconds(
                     min(max(scene.seconds, 0), pace.LONGEST_CLIP_SECONDS)
@@ -730,7 +733,12 @@ def _different_shot(filmed: AgentFixTry, previous: AgentFixTry) -> bool:
 
 
 def shortfall_note(
-    scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds | None, *, can_refilm: bool
+    scene: Scene,
+    run: SceneAgentRun,
+    clean_seconds: CleanSeconds | None,
+    *,
+    can_refilm: bool,
+    action_cut: bool = False,
 ) -> str:
     """How long a kept clean stretch plays against the scene's plan, and how to make up the
     time. Empty when it is within half a second of the plan."""
@@ -755,8 +763,17 @@ def shortfall_note(
             + f" Words of its line after {float(end):g} seconds are cut in the join."
             + (f" To keep the whole line, {again}." if again else "")
         )
-    ways = "let a neighbouring scene with spare clean footage play longer with set_cut_windows"
     unit = "second" if missing == 1 else "seconds"
+    if action_cut:
+        # The take is fine and its action is simply short: filming it again won't help.
+        return (
+            plays
+            + f" To make up the {float(missing):g} {unit}: let a neighbouring scene whose own "
+            "action is still going play longer with set_cut_windows; or, if none has more real "
+            "action, add a short new shot the story is still missing with add_scene. The ad "
+            "keeps the length the owner asked."
+        )
+    ways = "let a neighbouring scene with spare clean footage play longer with set_cut_windows"
     return (
         plays
         + f" To make up the {float(missing):g} {unit}, {ways}"
@@ -840,7 +857,42 @@ class ReuseSceneClip(AdTool):
         return answer + (f" {caution}" if caution else "")
 
 
-class KeepSceneClip(AdTool, KeepClip):
+class _SeenFirst(BaseModel):
+    """The last base of KeepSceneClip, so these boxes come first in the Producer's form."""
+
+    seen_in_frames: str = Field(
+        description="Write this first, before the other boxes: what happens in the try you keep, "
+        "second by second, as seen in its frames. When the action starts, when it is over, and "
+        "what looks wrong. The boxes after this one follow from it."
+    )
+    action_over_at: FiniteFloat | None = Field(
+        default=None,
+        description="The second in the clip at which the shot's action is over, from what you "
+        "wrote above. Null when the action runs to the end of the clip. Code ends the scene "
+        f"about {pace.SECONDS_PAST_THE_ACTION:g} seconds after it, because the video model "
+        "fills spare time with slow motion or a held frame, and the answer says what plays.",
+    )
+
+
+def _cut_at_action_end(
+    scene: Scene, clip: ProducedItem, clean: CleanSeconds | None, over_at: float | None
+) -> tuple[CleanSeconds | None, str]:
+    """The clean stretch ended about half a second after the action, and what code did."""
+    if over_at is None or clip.seconds is None:
+        return clean, ""
+    if scene.line and work._keeps_clip_sound(scene):
+        return clean, "Code kept the clip's end: its spoken line plays with it."
+    start, end = clean if clean is not None else (0.0, float(clip.seconds))
+    stop = round(min(float(over_at) + pace.SECONDS_PAST_THE_ACTION, float(clip.seconds)), 2)
+    if stop >= end or stop <= start:
+        return clean, ""
+    return [start, stop], (
+        f"The action is over at {float(over_at):g} s, so the scene plays from {start:g} to "
+        f"{stop:g} s of this clip."
+    )
+
+
+class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
     __doc__ = (
         "Finish the run with the best filmed try that shows the scene's purpose. Small flaws "
         "outside the product can stay when the take shows the purpose. About two clean seconds "
@@ -889,6 +941,11 @@ class KeepSceneClip(AdTool, KeepClip):
             note, clean_seconds, clean_repair = self._clean_note(clip, words)
             if words and clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
+            clean_seconds, action_note = _cut_at_action_end(
+                scene, clip, clean_seconds, self.action_over_at
+            )
+            if action_note:
+                note += f" {action_note}"
             marked, mark_note = self._key_moment_mark(scene, clip, clean_seconds)
             restored = _keep(
                 run.agent_fix,
@@ -901,7 +958,11 @@ class KeepSceneClip(AdTool, KeepClip):
             )
             # Keeping a try puts back the plan it was filmed for, so measure against that.
             shortfall = shortfall_note(
-                restored, run, clean_seconds, can_refilm=self.try_number != 0
+                restored,
+                run,
+                clean_seconds,
+                can_refilm=self.try_number != 0,
+                action_cut=action_note.startswith("The action is over"),
             )
             record_repairs(restored, clean_repair, mark_note)
             kept = run.agent_fix.kept

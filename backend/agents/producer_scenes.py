@@ -60,7 +60,6 @@ from .producer_common import (
     _listed,
     _no_clip_being_made,
     _photos_in_use,
-    _scenes,
     _the_ad,
     listed_numbers,
     whole_ad_reminder,
@@ -69,14 +68,14 @@ from .scene_agent.reference import refuse_page_video
 
 
 class RunPlanningChecks(AdTool):
-    """Report factual and length findings from the plan without changing it. Fix findings
-    in the plan or tell the owner; scene work can continue when the fact check cannot give
-    an answer."""
+    """Report length findings from the plan without changing it: whether each spoken line fits
+    its clip, and the ad's length against the owner's. Fix findings in the plan or tell the
+    owner."""
 
     name = "run_planning_checks"
 
     words_page: bool = Field(
-        default=False, description="Check the saved words page and report its facts as written."
+        default=False, description="Kept for older calls; the checks read the plan either way."
     )
 
     def run(self, call: ToolCall) -> str:
@@ -84,10 +83,6 @@ class RunPlanningChecks(AdTool):
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
         no_page = ""
-        if self.words_page:
-            if (result := _check_words_page(job)) is not None:
-                return result
-            no_page = "This ad has no words page yet, so the script was checked.\n"
         review = run_checks(job, save_review=not self.words_page)
         summary = (
             f"Planned length with the end card: {review.duration:g} seconds."
@@ -433,7 +428,7 @@ def _plan_edited(call: ToolCall, job: Job, edited: plan_edits.Edited) -> str:
     ]
     said += edited.stale or ["Nothing made for the ad is stale."]
     if edited.to_check:
-        said.append(f"Run the planning checks to review the claims in {_scenes(edited.to_check)}.")
+        pass
     said.append(
         "Make again what you decide the change needs with the scene tools, then assemble the ad."
     )

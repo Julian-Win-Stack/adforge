@@ -52,4 +52,5 @@ This playbook gives advice. A line that code checks says so.
 
 - Give each person a different job. Extra hands, blended faces and duplicated objects can show up in a group picture, so start with two or three people at most, say what each person's hands are doing, and inspect the picture at full size before filming.
 - Touching is fine and can carry the feeling: a hand on a shoulder, hand over hand, a fingertip on the product. Name whose hand touches what.
+- Viewers, and the picture and video models, read two adults of about the same age who lean on each other and hold it, or hold a long look, as a couple. So when the two are friends or relatives, say who they are to each other in the starting picture request and in the film request, and choose what they do with that in mind.
 - When a face appears in several scenes, save one plain portrait in soft, even light, or one whole-person picture when they wear the product. Use the saved picture for every scene with that person. A fresh description alone can let the face drift from one image to the next. When the face is barely seen, keep the words for hair, clothes, place and light the same between requests.

@@ -227,13 +227,28 @@ WHY = (
 )
 
 
+# The last box of every Producer form (prototype, Dec 6 2026): what the ad needs that the
+# form did not ask. Kept on the call's row and shown back at later steps (agents/snapshot.py).
+LEFT_FOR_LATER = "not_asked"
+LEFT_FOR_LATER_HELP = (
+    "The last box. What does this ad need that this form did not ask? Write as much as it "
+    "needs: an unusual case, a worry, something a later step must know. It is kept and shown "
+    'back to you at later steps of this ad. "nothing" is a fine answer.'
+)
+
+
 @cache
 def _with_why(tool: type[Tool]) -> type[BaseModel]:
-    """`tool`'s arguments with a required `why`, the shape its model fills in. A tool of an
-    agent that asks why can't have an argument of its own named so."""
+    """`tool`'s arguments with a required `why`, the shape its model fills in, and then the
+    last box. A tool of an agent that asks why can't have an argument of its own named so."""
     if "why" in tool.model_fields:
         raise TypeError(f"the {tool.name} tool has its own `why`, which the agent's would hide")
-    return create_model(tool.__name__, __base__=tool, why=(str, Field(description=WHY)))
+    return create_model(
+        tool.__name__,
+        __base__=tool,
+        why=(str, Field(description=WHY)),
+        **{LEFT_FOR_LATER: (str, Field(description=LEFT_FOR_LATER_HELP))},
+    )
 
 
 @dataclass(frozen=True)
@@ -624,9 +639,13 @@ def _why_apart(agent: Agent, arguments: dict[str, Any]) -> dict[str, Any]:
     if not agent.asks_why:
         return {"arguments": arguments}
     why = arguments.get("why")
+    note = arguments.get(LEFT_FOR_LATER)
     return {
-        "arguments": {key: value for key, value in arguments.items() if key != "why"},
+        "arguments": {
+            key: value for key, value in arguments.items() if key not in ("why", LEFT_FOR_LATER)
+        },
         "why": why.strip() if isinstance(why, str) else "",
+        "left_for_later": note.strip() if isinstance(note, str) else "",
     }
 
 
@@ -1768,8 +1787,12 @@ def _as_given(
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,
-            # As the agent made the call: its why, kept apart on the row, too.
-            arguments={**arguments, "why": happened.why} if happened.why else arguments,
+            # As the agent made the call: its why and last box, kept apart on the row, too.
+            arguments={
+                **arguments,
+                **({"why": happened.why} if happened.why else {}),
+                **({LEFT_FOR_LATER: happened.left_for_later} if happened.left_for_later else {}),
+            },
             result=result,
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             reasoning=happened.reasoning_items if reasoning else [],

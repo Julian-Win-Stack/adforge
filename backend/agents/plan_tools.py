@@ -630,15 +630,23 @@ class _SavedPlan(_PlanTarget, PlanForm):
 
 
 PER_SHOT_PLACE = "per shot:"
-_PLAN_DETAIL_BOXES = ("message", "place", "riskiest_shot", "added", "cut")
+_PLAN_DETAIL_BOXES = ("story", "message", "place", "riskiest_shot")
 _SCENE_DETAIL_BOXES = ("hands", "words_on_screen", "carries")
 
 
 class _PlanMessage(BaseModel):
     # The model's strict schema requires these boxes. Archived plans can omit them.
+    story: str = Field(
+        default="",
+        description="Write this first, before the message and the scenes: the whole ad told "
+        "again in your own words, now second by second, as long as it needs. Start from the "
+        "story you wrote for the chosen idea. For each stretch of seconds: what is seen, what "
+        "every person and every hand in frame is doing, and what the viewer understands at "
+        "that point. The boxes after this one sum up what you write here.",
+    )
     message: str = Field(
         default="",
-        description="Write this first. The one sentence a stranger should understand and feel "
+        description="The one sentence a stranger should understand and feel "
         "after watching this ad with the sound off. Build it on what is special about this "
         "item, and say what the viewer takes away rather than repeating that box.",
     )
@@ -660,10 +668,9 @@ class _PlanMessage(BaseModel):
 
 
 class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
-    """Save a new plan or replan the ad. Give the ad's message first, then its idea and each
-    scene. After the scenes, check the plan once against the message: add what a part of the
-    message was missing, cut a scene that carries nothing, and say what you did in `added` and
-    `cut`. Saving a plan does not make anything. A replan waits until no scene is being made."""
+    """Save a new plan or replan the ad. Tell the whole ad second by second in `story` first,
+    then its message, its idea and each scene. Saving a plan does not make anything. A replan
+    waits until no scene is being made."""
 
     name = "write_plan"
     look: AdLook | None = Field(
@@ -694,15 +701,6 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     )
     scenes: list[OneAgentReplannedScene] = Field(
         description="At least one scene, in the order they play."
-    )
-    added: str = Field(
-        default="",
-        description="The check, once: read the message against the scenes. What you added "
-        'because a part of the message had no action or words, or "nothing".',
-    )
-    cut: str = Field(
-        default="",
-        description='What you cut because a scene carried nothing of the message, or "nothing".',
     )
     cast: list[PlannedCastMember] = Field(
         default_factory=list,

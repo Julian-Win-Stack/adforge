@@ -68,6 +68,11 @@ class ToolCall(models.Model):
         help_text="The one sentence the agent wrote with the call saying why it made it (spec "
         "#247 point 7). Blank for an agent whose tools ask for none.",
     )
+    left_for_later = models.TextField(
+        blank=True,
+        help_text="The last box of a Producer form: what the ad needs that the form did not "
+        "ask, kept apart from the tool's arguments and shown back at later steps.",
+    )
     result = models.TextField(
         blank=True, help_text="What the tool handed back to the agent. Blank until it finishes."
     )
