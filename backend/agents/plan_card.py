@@ -1181,11 +1181,12 @@ def _detail(card: PlanCard | None, idea: dict[str, Any]) -> str:
     detail = _idea_detail(idea, whole_ad=_whole_ad(card, idea))
     if card is not None and idea.get("shows_gift_box"):
         if (number := gift_box_number(card.card)) is not None:
-            detail += (
-                f" The shop's own gift box is library photo {number}: draw the gift box from "
-                "that photo."
-            )
+            detail += f" {gift_box_direction(number)}"
     return detail
+
+
+def gift_box_direction(number: int) -> str:
+    return f"The shop's own gift box is library photo {number}: draw the gift box from that photo."
 
 
 def _said(question: dict[str, Any], picked: dict[str, Any], *, seconds: int | None = None) -> str:

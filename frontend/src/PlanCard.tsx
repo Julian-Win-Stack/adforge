@@ -37,19 +37,31 @@ function selectedWords(event: MouseEvent<HTMLElement>) {
  * more; once answered it folds to one line that opens again to read. */
 export function PlanCardView({
   card,
+  revision = 0,
   state,
   answer,
   onAnswer,
   onGiftBox,
 }: {
   card: PlanCard;
+  /** The enclosing chat message's latest revision from the poll. */
+  revision?: number;
   /** How the card stands as the chat sees it, which may be newer than `card.state`. */
   state: CardState;
   answer: PlanCard["answer"];
   onAnswer: (answer: PlanCardAnswer) => Promise<void>;
   onGiftBox?: (photo: File | null) => Promise<PlanCard>;
 }) {
-  const [giftBoxUrl, setGiftBoxUrl] = useState<string | null>(card.gift_box?.url ?? null);
+  const savedGiftBoxUrl = card.gift_box?.url ?? null;
+  const [giftBox, setGiftBox] = useState({
+    revision,
+    savedUrl: savedGiftBoxUrl,
+    url: savedGiftBoxUrl,
+  });
+  if (giftBox.revision !== revision || giftBox.savedUrl !== savedGiftBoxUrl) {
+    setGiftBox({ revision, savedUrl: savedGiftBoxUrl, url: savedGiftBoxUrl });
+  }
+  const giftBoxUrl = giftBox.url;
   const [giftBusy, setGiftBusy] = useState(false);
   const [giftProblem, setGiftProblem] = useState<string | null>(null);
   const giftRequestRunning = useRef(false);
@@ -61,7 +73,12 @@ export function PlanCardView({
     setGiftProblem(null);
     try {
       const updated = await onGiftBox(photo);
-      setGiftBoxUrl(updated.gift_box?.url ?? null);
+      // A poll can deliver a card change while this request is in flight.
+      setGiftBox((current) =>
+        current.revision === revision && current.savedUrl === savedGiftBoxUrl
+          ? { ...current, url: updated.gift_box?.url ?? null }
+          : current,
+      );
     } catch (error) {
       setGiftProblem(error instanceof ApiError ? error.message : "That photo couldn't be added.");
     } finally {
@@ -547,6 +564,7 @@ type GiftBox = {
 
 function GiftBoxAsk({ url, busy, problem, canChange, onChange }: GiftBox) {
   const input = useRef<HTMLInputElement>(null);
+  const description = useId();
   return (
     <span
       className="plan-card-gift-box"
@@ -573,7 +591,7 @@ function GiftBoxAsk({ url, busy, problem, canChange, onChange }: GiftBox) {
       )}
       <span className="plan-card-gift-box-words">
         <strong>{url ? "Your gift box is added" : "This idea shows a gift box"}</strong>
-        <span>
+        <span id={description}>
           {url
             ? "This idea will show your box."
             : "Do you send it in your own box? Add a photo and the ad will show it. Without one, I’ll show a plain wrapped gift."}
@@ -602,6 +620,7 @@ function GiftBoxAsk({ url, busy, problem, canChange, onChange }: GiftBox) {
             className={url ? "plan-card-gift-box-link" : "plan-card-gift-box-button"}
             type="button"
             disabled={busy}
+            aria-describedby={description}
             onClick={() => input.current?.click()}
           >
             {!url && (

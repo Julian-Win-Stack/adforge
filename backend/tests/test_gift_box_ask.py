@@ -6,6 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agents.plan_card import gift_box_direction as _box_line
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from jobs.library import OwnerPhoto, library_of
@@ -23,7 +24,7 @@ from .conftest import (
 )
 from .test_accounts import account
 from .test_library_build import OWNER_LABEL
-from .test_plan_card import CARD, _answer, _card_shown, _the_card
+from .test_plan_card import CARD, _answer, _card_shown, _messages, _the_card
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -92,10 +93,6 @@ def test_the_ideas_card_requires_the_gift_box_choice(
     assert not PlanCard.objects.exists()
 
 
-def _box_line(number: int) -> str:
-    return f"The shop's own gift box is library photo {number}: draw the gift box from that photo."
-
-
 def test_add_change_and_remove_gift_box_photo(
     producer: ScriptedProducer,
     product_page_url: str,
@@ -110,6 +107,10 @@ def test_add_change_and_remove_gift_box_photo(
     original = len(library_of(job))
     fake_model.respond("label_photo", OWNER_LABEL, OWNER_LABEL)
     labelled_before = ModelCall.objects.filter(purpose="label_photo").count()
+    seen = _messages(api, session_id)
+    after = seen[-1]["seq"]
+    change = max(message.get("change", 0) for message in seen)
+    since = f"/api/sessions/{session_id}/messages/"
 
     for count in (1, 2):
         reply = api.post(endpoint, {"photo": _photo()}, format="multipart")
@@ -125,6 +126,13 @@ def test_add_change_and_remove_gift_box_photo(
         card = reply.json()["card"]
         assert card["gift_box"]["url"]
         assert _ideas(card)[0]["gift_box_ask"] is True
+        [updated] = [
+            message
+            for message in api.get(since, {"after": after, "changed_after": change}).json()
+            if message.get("plan_card")
+        ]
+        assert updated["plan_card"]["gift_box"] == card["gift_box"]
+        change = updated["change"]
 
     removed = api.delete(endpoint)
     assert removed.status_code == 200
@@ -133,6 +141,12 @@ def test_add_change_and_remove_gift_box_photo(
     assert len(library_of(job)) == original + 2
     assert removed.json()["card"]["gift_box"] is None
     assert _ideas(removed.json()["card"])[0]["gift_box_ask"] is True
+    [updated] = [
+        message
+        for message in api.get(since, {"after": after, "changed_after": change}).json()
+        if message.get("plan_card")
+    ]
+    assert updated["plan_card"]["gift_box"] is None
 
 
 @pytest.mark.parametrize("with_photo", [True, False])
@@ -269,7 +283,7 @@ def test_invalid_or_inaccessible_gift_box_upload_leaves_the_card_unchanged(
     assert reply.status_code == 400 and reply.json()["detail"] == "That photo is too large."
 
     bad_label = {**OWNER_LABEL, "label": " "}
-    fake_model.respond("label_photo", bad_label, bad_label)
+    fake_model.respond("label_photo", bad_label)
     unreadable = api.post(endpoint, {"photo": _photo()})
     assert unreadable.status_code == 400
     assert unreadable.json()["detail"] == "That photo couldn't be read. Try another."

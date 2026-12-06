@@ -797,6 +797,9 @@ test("adds, changes and removes a gift-box photo without changing the selected i
   const input = row.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error("missing gift photo input");
   const add = ask.getByRole("button", { name: "Add a photo" });
+  expect(add.getAttribute("aria-describedby")).toBe(
+    ask.getByText(/^Do you send it in your own box/).id,
+  );
   add.focus();
   const picker = vi.spyOn(input, "click");
   await user.keyboard("{Enter}");
@@ -826,6 +829,40 @@ test("adds, changes and removes a gift-box photo without changing the selected i
   expect(await ask.findByRole("button", { name: "Add a photo" })).toBeTruthy();
   expect(row.getAttribute("aria-pressed")).toBe("true");
   expect(onAnswer).not.toHaveBeenCalled();
+});
+
+test("reconciles another tab's gift photo updates while a change is in flight", async () => {
+  const user = userEvent.setup();
+  let finish!: (card: PlanCard) => void;
+  const changing = new Promise<PlanCard>((resolve) => {
+    finish = resolve;
+  });
+  const props = {
+    state: "open" as const,
+    answer: null,
+    onAnswer: vi.fn(async () => {}),
+    onGiftBox: vi.fn(() => changing),
+  };
+  const { rerender } = render(<PlanCardView {...props} card={giftIdeas()} />);
+  const row = screen.getByRole("button", { name: "A gift for Dad" });
+  const ask = within(row);
+  expect(ask.getByRole("button", { name: "Add a photo" })).toBeTruthy();
+
+  rerender(<PlanCardView {...props} card={giftIdeas("/other-tab.png")} revision={1} />);
+  expect(ask.getByRole("img", { name: "Your gift box" }).getAttribute("src")).toBe(
+    "/other-tab.png",
+  );
+  const input = row.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!input) throw new Error("missing gift photo input");
+  await user.upload(input, new File(["photo"], "box.png", { type: "image/png" }));
+  expect(props.onGiftBox).toHaveBeenCalledOnce();
+
+  rerender(<PlanCardView {...props} card={giftIdeas()} revision={2} />);
+  finish(giftIdeas("/stale.png"));
+  await waitFor(() =>
+    expect(ask.getByRole("button", { name: "Add a photo" }).hasAttribute("disabled")).toBe(false),
+  );
+  expect(ask.queryByRole("img", { name: "Your gift box" })).toBeNull();
 });
 
 test("a gift upload refusal appears in its row and approval stays available", async () => {

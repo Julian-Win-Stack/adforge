@@ -1623,6 +1623,7 @@ def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Respo
         else:
             card.card[plan_card.GIFT_BOX] = box
         card.save(update_fields=["card"])
+        found.messages.filter(plan_card=card).update(change=messages.next_change(found))
     return Response({"card": plan_card.shown(card)})
 
 
