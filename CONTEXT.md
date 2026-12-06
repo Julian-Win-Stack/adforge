@@ -150,7 +150,7 @@ A job that points at another job in the same session as the one it varies, so th
 _Avoid_: Version, copy, alternative
 
 **Run**:
-One stretch of making a scene, from its first making step to a kept clip or a give-up decision. It has separate allowances for starting pictures, end pictures and filmed tries. A later requested remake can open a new run.
+One stretch of making a scene, from its first making step to a kept clip or a give-up decision. It has separate allowances for starting pictures, end pictures and filmed tries. The Producer can give up with tries unused if it gives a reason and an alternative. A later requested remake can open a new run.
 _Avoid_: Session, fix, try
 
 **Idea**:

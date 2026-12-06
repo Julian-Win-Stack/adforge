@@ -49,6 +49,10 @@ MAKING_STEPS = (
 )
 DEFAULT_TAKE = "Match this picture."
 WEARER_TAKE = "Use their saved whole-person picture."
+WEARER_PICK_GUIDANCE = (
+    "Pick each cast member who wears the product in this scene so a close or cropped shot "
+    "comes from their saved whole-person picture."
+)
 CLIP_LIMIT_REACHED = (
     "All four clip tries of this scene have been used. Keep the best take that shows the "
     "scene's purpose, give up the scene and reshape the ad, or ask the shop owner. Only a "
@@ -273,9 +277,8 @@ class DrawScenePicture(AdTool):
         "Draw a scene's starting picture in the background. The answer arrives with the "
         "picture and its check findings. Code adds the ad's product photos and labels the "
         "references. The picture model takes at most 16 references, counting the product "
-        "photos, portraits and place code adds. Code adds the saved whole-person picture "
-        "of each visible wearer you leave out. Give the picture in your own words, including "
-        f"what's visible at the start. {SIDE_RULE} {OPEN_RULE}"
+        f"photos, portraits and place code adds. {WEARER_PICK_GUIDANCE} Give the picture in your "
+        f"own words, including what's visible at the start. {SIDE_RULE} {OPEN_RULE}"
     )
 
     name = DRAW_PURPOSE

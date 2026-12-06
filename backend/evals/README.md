@@ -14,7 +14,7 @@ Evals are built so Julian can keep extending the project and make the agent bett
 
 ## The Ideas card
 
-The Producer proposes Ideas and waits for the owner's go. Evals that start from a link answer through the chat, just like pressing "Use the agent's picks". The regression runner also takes `--plan N` to select an Idea by number. The owner-notes runner uses the recommended idea and answers. [Regression runner](regression/README.md)
+The Producer proposes Ideas and waits for the owner's go. The card checks that the available pictures show the selected product option when the pictures are labelled by option. The plan carries that selection forward. Evals that start from a link answer through the chat, just like pressing "Use the agent's picks". The regression runner also takes `--plan N` to select an Idea by number. The owner-notes runner uses the recommended idea and answers. [Regression runner](regression/README.md)
 
 ## Cases
 
