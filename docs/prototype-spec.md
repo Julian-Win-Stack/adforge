@@ -2,7 +2,7 @@
 
 This file and the prototype branch always match. Every change to the branch edits this file in the same commit. The real build into main is done later, from this file and the branch.
 
-Prototype branch `claude/project-thread-wcrv0z`. Entries 1 to 33 describe commit `e69e022` compared with `origin/main` at `11070f32` (Dec 6 2026). Entry 34 is commit `e3a3d24`.
+Prototype branch `claude/project-thread-wcrv0z`. Entries 1 to 33 describe commit `e69e022` compared with `origin/main` at `11070f32` (Dec 6 2026). Entry 34 is commit `e3a3d24`. Entries 43 to 51 (round 3 changes, each on trial) are one commit after `c5df783`.
 
 ## Problem Statement
 
@@ -376,6 +376,69 @@ About 140 refusals were removed (63 at the Ideas and planning stage, 78 at pictu
 - **Where**: the gift season note (`agents.gift_season.note_for`), the ad types playbook.
 - **Shown by ads**: not tested.
 - **Done when**: in a gift season the note asks for one gift idea among three and holds no line saying who gives, opens, wears or uses the product; the ad types table holds no "given or received".
+
+#### 43. Each shot on the Ideas card says where the product is
+- **What**: Each shot of an idea has a new required box `product_where`, hidden from the owner and written right after the shot's line: worn (on whom, where), held (by whose hand), in its box, on a surface, or "not in this shot" with why the shot is worth its seconds without it. The Producer reads each shot's answer back with the owner's go, next to the approved shot. A blank box is refused with its name; what is written is never judged.
+- **Why**: Round 2 on `c5df783` (Dec 5 2026): 5 of 18 scenes had no product (both gift ads 2 of 3, one other ad 1 of 3). The first wrong step was the Ideas card: shots were written with the product in 1 of 3 and nothing asked. Julian, Dec 5 2026, 9:54 PM PT: "apply all of them".
+- **Where**: the Ideas card form (`agents.plan_card.Shot`, `ShowOneAgentPlanCard._problem`), the idea told with the go (`agents.plan_card._idea_detail`).
+- **Shown by ads**: not tested. On trial: kept only if round 3 has fewer than 5 of 18 scenes whose plan shows no product.
+- **Done when**: the strict schema lists `product_where` in each shot; a blank one is refused with the shot named; the owner's card shows only each shot's line; the go text carries each shot's product line.
+
+#### 44. A person's reason is shown with the item in the same moment
+- **What**: The `reason_seen` box (entry 41) no longer says "not a close-up of the item". It says a reason about a person is shown through that person with the item in the same moment: the person and the item share the shot. It stays a separate box from `special_shot`.
+- **Why**: After entry 41 both gift ads in round 2 ended on a face with the product and all hands out of frame; the Producer's own words: "keeps the gift offscreen and lets [her] smile carry the key moment". Julian, Dec 5 2026, 9:54 PM PT, approved.
+- **Where**: `agents.plan_card._ReasonFirst.reason_seen`.
+- **Shown by ads**: not tested. On trial: kept only if round 3 has fewer than 2 of 2 gift ads whose last scene shows no product.
+- **Done when**: the box description holds no "not a close-up" and says the person and the item share the moment.
+
+#### 45. The plan's per-scene "carries" box asks what is literally seen
+- **What**: Each scene's `carries` box (entry 39) now asks "What does the viewer see or read in this shot that tells them its part of the message?": a thing in the frame or the words on screen, named concretely enough to go into the picture request, or "nothing". A blank is still refused.
+- **Why**: Round 2's people ad for a bird necklace: `reason_seen` said she watches birds, `carries` was a label ("a grandmother who loves watching birds"), the picture request said "watches the garden". No bird or bird thing was ever requested, and the line about birds came at 9.9 s. Julian, Dec 5 2026, 9:36 PM PT: it needn't be literal, but something on screen must show it; 9:54 PM PT approved.
+- **Where**: `agents.plan_tools.OneAgentReplannedScene.carries`.
+- **Shown by ads**: not tested. On trial: kept only if, in the people ad, the thing named in scene 1's `carries` appears in scene 1's picture request (no in round 2).
+- **Done when**: the box description asks what the viewer sees or reads.
+
+#### 46. "Only product shots" means no face and no talking
+- **What**: The Ideas card's ideas box tells the Producer: when the owner asks for only product shots, that means no face and no talking; a hand holding the product, or the product worn with no face in view, still fits unless the owner says no people at all. An idea for that ask that shows a hand or a neck says so in its `opens` line, so the owner can say no.
+- **Why**: Both product-only cards in round 2 wrote "No people or hands appear", which left three shots of the product lying still. A product ad company's agent asked its owner once and its product-only ad used a hand and a worn shot. Julian, Dec 5 2026, 9:54 PM PT, approved.
+- **Where**: `agents.plan_card.IDEAS_GUIDANCE`.
+- **Shown by ads**: not tested. On trial: kept only if round 3 has fewer than 2 of 2 product-only ads whose three scenes all show the product lying on a surface.
+- **Done when**: the ideas box description holds the meaning and the opens-line ask.
+
+#### 47. Each shot says what is different from the shot before
+- **What**: Each shot on the Ideas card has a second new required box, `differs_from_before`, hidden from the owner: what a viewer sees change from the shot before (view, distance, setting, something entering the frame), or "first shot". On every shot (the form cannot be conditional on the face box). Blank refused; never judged.
+- **Why**: All six product-only shots in round 2 were written as "product still, light moves", and Julian saw "the same clip filmed three times". Approved Dec 5 2026, 9:54 PM PT.
+- **Where**: `agents.plan_card.Shot`, `ShowOneAgentPlanCard._problem`.
+- **Shown by ads**: not tested. On trial: same number as entry 46.
+- **Done when**: the strict schema lists `differs_from_before` in each shot; a blank one is refused.
+
+#### 48. A product-only ad may change setting per shot
+- **What**: The plan's `place` box says a story keeps one place so it reads as continuous; an ad with no story to keep continuous, such as product shots only, may write `per shot:` followed by the colours and warmth of light every shot keeps. Then each scene's `product_setting` names its own setting, and the app adds "Every shot keeps: ..." to the look instead of one place. The `look` box says to leave the place out in that case.
+- **Why**: Entry 39's "the one place and light the whole ad happens in" put all three product shots in round 2 on one table. Julian: "different angles and different backgrounds"; approved Dec 5 2026, 9:54 PM PT.
+- **Where**: `agents.plan_tools._PlanMessage.place`, `OneAgentWritePlan.look`, `OneAgentWritePlan.run` (`PER_SHOT_PLACE`).
+- **Shown by ads**: not tested. On trial: kept only if round 3 has a product-only ad with more than one setting (0 of 2 in round 2).
+- **Done when**: a plan whose place starts with `per shot:` saves a look without a "Place:" line and with the kept colours and light; any other place is added as before.
+
+#### 49. Model fact: a close view comes from the real photo
+- **What**: A model fact, told with its reason where the plan sets a shot's distance (the `distance` box) and in the answer after a scene's second failed starting picture (entry 50): the picture model tends to redraw small fine detail wrong when asked for a new close view, so a close view is best a crop of the shop photo's real pixels used as the end of a pinned push-in (`show_close_frame`); wide plus close is one shot, not two.
+- **Why**: Round 2: 5 failed close-up drawings (a charm close view drawn twice, a chain close-up three times, all heavier than the real one); then two scenes were filmed from one picture. The product ad company's agent's own drawn close-ups were wrong too and it used crops. Approved Dec 5 2026, 9:54 PM PT.
+- **Where**: `jobs.plan_form.CLOSE_VIEW_FACT` in `ProductShotChoices.distance`, and `agents.scene_agent.draw_starting_picture.unused_starts`.
+- **Shown by ads**: not tested. On trial: kept only if round 3 has fewer than 5 failed close-up drawings, or more than 0 of 6 product-only scenes starting from a shop photo.
+- **Done when**: the distance box and the second-failure answer carry the fact.
+
+#### 50. After a second failed picture, the answer lists the shop photos no scene starts from
+- **What**: When a scene's starting picture result arrives and the scene has now failed twice (each picture drawn again counts as failed, and this one too when its check failed), the result also says which other scenes already own their starting pictures (filmed again here, two scenes would look the same), entry 49's fact, and lists the shop photos no other scene of this ad starts from (by library line), for `use_shop_photo` or the end of a pinned push-in. It arrives before the Producer picks its way out. Never a refusal.
+- **Why**: Round 2: two ads each filmed two scenes from one picture ("reuses the checked overhead starting frame instead of redrawing the charm a third time"). Facts told after a choice were acted on 3 of 16 times, so this comes with the second failure, before the reuse. Approved Dec 5 2026, 9:54 PM PT.
+- **Where**: `agents.scene_agent.draw_starting_picture.result`, `unused_starts`.
+- **Shown by ads**: not tested. On trial: kept only if round 3 has fewer than 2 ads where two scenes start from the same picture.
+- **Done when**: a scene's second failed starting picture result lists the unused shop photos; a first failure adds nothing.
+
+#### 51. The product-shot tips say which camera move fits which situation
+- **What**: The product-shot playbook's "what moves" line no longer gives one recipe (light travelling over the product). A table "What Creatify did in each situation, and why" follows it: product alone from the shop photo (slow push-in to the best detail, both ends on real pixels, about 2 times closer, a light band, a little sway with its risk), held with light behind (arc plus small push-in, the hand turns it), worn with no face (push-in from where it sits to the detail), worn with a face (pull out and tilt down), hands doing one small thing (slow push-in), a problem moment (handheld, slight shake); and three things it did every time (the camera moves from the first frame with parallax, something alive besides light, a different move per shot). Advice to pick from, no rule. No "still photo with a zoom" row (no still scenes unless the owner asks).
+- **Why**: All 6 product-only scenes in round 2 were the product lying flat seen from above with only light moving (4 loose glides, 2 pull-backs); the page listed moves but never which fits which situation. Julian, Dec 5 2026, 9:53 PM PT: "yes" to the table.
+- **Where**: `docs/playbooks/product-shot.md`.
+- **Shown by ads**: not tested. On trial: kept only if round 3's six product-only scenes use more than 2 kinds of camera move.
+- **Done when**: the playbook holds the table and the every-time lines.
 
 ## Testing Decisions
 

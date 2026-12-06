@@ -29,6 +29,7 @@ from jobs import (
 )
 from jobs.library import LibraryEntry, OwnerPhoto, PagePhoto
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.plan_form import CLOSE_VIEW_FACT
 from jobs.recolour import recolour
 from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
@@ -527,8 +528,59 @@ def result(made: ProducedItem) -> ToolResult:
         text=(
             f"Starting picture {made.pk}: {json.dumps(made.ruling)}{comparison}{dropped}"
             + lifecycle.picture_words(made)
+            + unused_starts(made)
         ),
         pictures=pictures,
+    )
+
+
+def unused_starts(made: ProducedItem) -> str:
+    """After a scene's second failed starting picture, the shop photos no scene of this ad
+    starts from yet, told before the Producer picks its way out (prototype entry 50). A picture
+    drawn again counts as failed, and so does this one when its check failed."""
+    scene = made.scene
+    assert scene is not None
+    drawn = scene.produced.filter(kind=ProducedItem.Kind.STARTING_PICTURE).count()
+    failed = max(drawn - 1, 0) + ((made.ruling or {}).get("status") == "failed")
+    if failed < 2:
+        return ""
+    used = {
+        number
+        for number in scene.job.scenes.exclude(pk=scene.pk).values_list("start_photo", flat=True)
+        if number is not None
+    }
+    reused = sorted(
+        {
+            other
+            for other, in scene.job.scenes.exclude(pk=scene.pk)
+            .filter(produced__kind=ProducedItem.Kind.STARTING_PICTURE)
+            .values_list("number")
+        }
+    )
+    free = [
+        item
+        for item in library_items.originals(scene.job)
+        if library_items.is_original_shop_photo(item)
+        and item.number not in used
+    ]
+    lines = "\n".join(f"- {library_items.library_line(item)}" for item in free)
+    taken = (
+        " Starting pictures of scenes "
+        + ", ".join(str(n) for n in reused)
+        + " are already those scenes' own; filmed again here, two scenes would look the same."
+        if reused
+        else ""
+    )
+    return (
+        f"\nThis scene's starting picture has now failed {failed} times.{taken} "
+        + CLOSE_VIEW_FACT
+        + " "
+        + (
+            "Shop photos no scene of this ad starts from yet (use_shop_photo, or the end of a "
+            "pinned push-in with show_close_frame):\n" + lines
+            if free
+            else "Every shop photo is already some scene's start."
+        )
     )
 
 

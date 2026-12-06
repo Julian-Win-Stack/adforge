@@ -79,6 +79,17 @@ class Shot(BaseModel):
         "the go. Example for an invented scarf: 'He wraps it around his daughter's neck and "
         "tucks the end in.'"
     )
+    product_where: str = Field(
+        description="Hidden from the owner. Where the product is in this shot: worn (on whom, "
+        "where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why "
+        "the shot is worth its seconds without it."
+    )
+    differs_from_before: str = Field(
+        description="Hidden from the owner. What a viewer sees change from the shot before: "
+        "the view, the distance, the setting, or something entering the frame. 'first shot' "
+        "for the first one. Two shots of the same thing from the same view read as one shot "
+        "filmed twice."
+    )
     spoken_words: int = Field(
         description="How many words are said over this shot. 0 when no one speaks."
     )
@@ -132,8 +143,8 @@ class _ReasonFirst(BaseModel):
         description="How a stranger watching with the sound off will see, read or hear this "
         "idea's reason (built_on), whatever it is about: the item, or the person it is for. "
         "Say who or what is on screen and what happens, or the line of on-screen words when a "
-        "camera cannot show it. A reason about a person is shown through that person, not a "
-        "close-up of the item. Examples, for invented products: a scarf picked for a dad who "
+        "camera cannot show it. A reason about a person is shown through that person, with the "
+        "item in the same moment: the person and the item share the shot. Examples, for invented products: a scarf picked for a dad who "
         "cycles: he is wheeling his bike in, still in his helmet, when she hands it over; a "
         "tee's printed joke: the joke is readable when he turns around."
     )
@@ -222,7 +233,10 @@ OPENING_GUIDANCE = (
 IDEAS_GUIDANCE = (
     "Three ideas, each built from what is special about this item (the special box). They may "
     "share one true reason to buy, told with different people or moments; never invent a "
-    "reason."
+    "reason. When the owner asks for only product shots, that means no face and no talking: "
+    "a hand holding the product, or the product worn with no face in view, still fits unless "
+    "the owner says no people at all. An idea for that ask that shows a hand or a neck says "
+    "so in its opens line, so the owner can say no."
 )
 
 
@@ -508,6 +522,13 @@ class OneAgentShowPlanCard(ShowPlanCard):
                 return f"idea {number}, {idea.title!r}, has a blank special_shot box."
             if not idea.reason_seen.strip():
                 return f"idea {number}, {idea.title!r}, has a blank reason_seen box."
+            for shot_number, shot in enumerate(idea.shots, start=1):
+                for box in ("product_where", "differs_from_before"):
+                    if not getattr(shot, box).strip():
+                        return (
+                            f"idea {number}, {idea.title!r}, shot {shot_number} has a blank "
+                            f"{box} box."
+                        )
             if problem := _shots_problem(idea, given):
                 return f"idea {number}, {idea.title!r}, {problem}"
         return None
@@ -1157,7 +1178,9 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str = "") -> 
     )
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
-            f"{number}. {shot['shows']}" for number, shot in enumerate(shots, start=1)
+            f"{number}. {shot['shows']}"
+            + (f" (product: {shot['product_where']})" if shot.get("product_where") else "")
+            for number, shot in enumerate(shots, start=1)
         )
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"

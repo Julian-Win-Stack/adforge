@@ -15,7 +15,25 @@ This playbook gives advice. A line that code checks says so.
 - Draw the product where it is used, with the shop's photos as product references. Start from a shop photo when it already shows that place or the original pixels are the point.
 - Start the clip with one picture so the camera, people and background can move. For a product-alone zoom, hold the product still and preview the crop for a pinned move. Give an action an end picture only when you can say why the ending must be exact. If the product drifts, frame it bigger, shorten the clip or hold it still and move the camera.
 - When pinning a zoom with `film`, look at it with `show_close_frame` first. The wide frame shows the whole product. Choose the centre and a closeness from 1.5 to 2.5. The close frame shows either the whole product with room around it, or one real detail filling the frame on purpose. If the crop catches an edge by accident, move the centre, go less close or fill the frame with the detail. Below about 1.8 times closer the shot reads as a still photo. If the whole product cannot fit at 1.8 times, land on the detail or pull back from it. The close frame uses native pixels where a larger shop photo covers it.
-- Name what moves as plain visible events. Light travels in a named direction over a named part of the product, or the background visibly moves on its own. Keep any person moving naturally and the product's shape exact. Leave out restrained, faint, subtle, barely, slight, modest and minimal. Describe a camera move as slowly or smoothly when it fits.
+- Name what moves as plain visible events. Keep any person moving naturally and the product's shape exact. Leave out restrained, faint, subtle, barely, slight, modest and minimal. Describe a camera move as slowly or smoothly when it fits. Pick the move from the situation, below.
+
+## What Creatify did in each situation, and why
+
+Advice to pick from, taken from the clip requests of a product ad company's own agent. A small product does nothing by itself, so its motion comes from the camera and the light; shiny small detail is what video models melt, so its close views start or end on real photo pixels.
+
+| Situation | Camera | What else moves | Why |
+|---|---|---|---|
+| Product alone, from the shop photo | Slow push-in over the whole clip to its best detail, first and last frame fixed on real pixels, ending about 2 times closer | A band of light crosses it; a hanging part may sway a little | Distance reads as motion and the end stays true to the photo. Sway is the riskiest part: an outline can change late in the clip |
+| Held in a hand, light behind it | Arc around it with a small push-in | The hand turns it a little and back; a curtain or leaves move in the background | The arc shows its depth and the turn catches the light |
+| Worn, no face in view | Push-in from the neckline (or wrist, or wherever it sits) to the detail, both ends fixed on the real photo | The person breathes, shoulders turn a few degrees, a highlight crosses the surface | Shows it worn and lands on the real detail |
+| Worn, face in view | Pull out and tilt down to the product | A blink, a glance down, a breeze in the hair | Starts on the feeling and ends on the product |
+| Hands doing one small thing (a clasp, a lid) | Slow push-in to that spot | The one action | The eye follows the camera to the action |
+| A problem moment | Handheld, a slight shake | The fumbling | Feels like real life, not a studio |
+
+Every time:
+- The camera moves from the first frame over the whole clip, near and far things moving at different speeds.
+- Something is alive besides the light.
+- Each shot in one ad gets a different move, so the shots don't read as one clip filmed again.
 - The model tends to invent the shop's own packaging when no photo shows it, so use a photo of the shop's box when showing it that way.
 - The model invents any side or part no photo shows (a back, an inside, a clasp, an open state), including what's hidden behind the product, a hand or a frame edge, so keep a photographed side to camera and check whether a new angle or crop would expose something unseen. The product as photographed can be shown in a new situation, such as in a hand, on a table, or lying in a parcel the giver wrapped.
 - The video model tends to improvise an interior or hidden action, so pick a view a real camera could follow throughout.

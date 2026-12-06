@@ -79,8 +79,10 @@ class OneAgentReplannedScene(FreeScenePlan):
     )
     carries: str = Field(
         default="",
-        description="Which part of the ad's message this scene carries, in a few words, or "
-        '"nothing". Blank on a kept scene keeps what it said.',
+        description="What does the viewer see or read in this shot that tells them its part "
+        "of the message? Name the thing in the frame, or the words on screen, concretely "
+        "enough that it goes into the picture request; or \"nothing\". Blank on a kept "
+        "scene keeps what it said.",
     )
 
     @model_validator(mode="after")
@@ -617,6 +619,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
 
 
 PLAN_DETAIL = "plan_detail"
+# A place box starting with this lets each scene keep its own setting (prototype entry 48).
+PER_SHOT_PLACE = "per shot:"
 
 
 class _PlanMessage(BaseModel):
@@ -628,7 +632,11 @@ class _PlanMessage(BaseModel):
     place: str = Field(
         description="The one place and light the whole ad happens in, in a few words (a room, "
         "a time of day). The app adds it to every drawn picture request with the look, so the "
-        "shots match. Name more than one place only when the idea moves on purpose."
+        "shots match. Name more than one place only when the idea moves on purpose. A story "
+        "keeps one place so it reads as continuous. An ad with no story to keep continuous, "
+        f"such as product shots only, may write '{PER_SHOT_PLACE}' followed by the colours and "
+        "warmth of light every shot keeps; then each scene's product_setting names its own "
+        "setting, and the app adds no one place to the picture requests."
     )
     riskiest_shot: str = Field(
         description="The scene the picture or video model is most likely to get wrong, why, "
@@ -647,7 +655,8 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         default=None,
         description="In one or two sentences, describe the light, place, colours and movement "
         "that fit the ad's feeling and product. The app adds the look to every drawn picture "
-        "request and shows it with the words page. The video model never receives it.",
+        "request and shows it with the words page. The video model never receives it. When "
+        f"the place box says '{PER_SHOT_PLACE}', leave the place out of the look.",
     )
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(
@@ -749,7 +758,12 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             }
             place = self.place.strip().rstrip(".")
             updated = ["chosen_plan"]
-            if place and place.lower() not in job.look.lower():
+            if place.lower().startswith(PER_SHOT_PLACE):
+                kept = place[len(PER_SHOT_PLACE) :].strip()
+                if kept and kept.lower() not in job.look.lower():
+                    job.look = f"{job.look} Every shot keeps: {kept}.".strip()
+                    updated.append("look")
+            elif place and place.lower() not in job.look.lower():
                 job.look = f"{job.look} Place: {place}.".strip()
                 updated.append("look")
             job.save(update_fields=updated)
