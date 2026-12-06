@@ -17,7 +17,7 @@ from django.db.models import Q, QuerySet
 
 from . import choice_numbers
 from .library import PictureLabel
-from .models import Job, PhotoInAd
+from .models import Job, PhotoInAd, Product
 
 # What a picture shows when it shows no single option, as the picker and the labelling call
 # answer it; kept as "".
@@ -124,8 +124,12 @@ def any_labelled(job: Job) -> bool:
 
 def shown_names(job: Job) -> list[str]:
     """The option names carried by the product's photos and library items."""
-    library_labels = job.product.library.exclude(option="").values_list("option", flat=True)
-    photo_labels = job.product.photos.exclude(option="").values_list("option", flat=True)
+    return _labels(job.product)
+
+
+def _labels(product: Product) -> list[str]:
+    library_labels = product.library.exclude(option="").values_list("option", flat=True)
+    photo_labels = product.photos.exclude(option="").values_list("option", flat=True)
     return list(dict.fromkeys([*library_labels, *photo_labels]))
 
 
@@ -143,3 +147,42 @@ def photographed_options_help(
         return f"{summary} Choose one of these options."
     selectable = ", ".join(repr(option) for option in choices)
     return f"{summary} The page still offers {selectable}. Choose one of those options."
+
+
+def in_the_photos(product: Product) -> str:
+    """For the Producer before it writes an Ideas card: which of the page's options the
+    photos show, with the library numbers that show each, and the ones no photo shows. ""
+    when the page sells one option or no photo shows a single one, as the card's refusal
+    of an option no photo shows doesn't apply then either. It is about the product, shared
+    by the chat's ads; what one ad may draw from is that ad's own business."""
+    options = product.product_options
+    photographed = set(_labels(product))
+    if len(options) < 2 or not photographed:
+        return ""
+    numbers: dict[str, list[int]] = {}
+    for option, number in (
+        product.library.exclude(option="").order_by("number").values_list("option", "number")
+    ):
+        numbers.setdefault(option, []).append(number)
+    shown = [
+        f"{option} (library {', '.join(map(str, numbers[option]))})"
+        if option in numbers
+        else option
+        for option in options
+        if option in photographed
+    ]
+    lines = [
+        "For an Ideas card, product options in the photos: "
+        f"{', '.join(shown) or 'none of the page options'}."
+    ]
+    if missing := [option for option in options if option not in photographed]:
+        lines.append(
+            f"No photo shows {_either(missing)}: a card's product_options or option_named can "
+            "name only an option the photos show, or all. A detail that does not change how "
+            "the product looks, such as a size, can still be asked in plain choices."
+        )
+    return " ".join(lines)
+
+
+def _either(options: Sequence[str]) -> str:
+    return options[0] if len(options) == 1 else f"{', '.join(options[:-1])} or {options[-1]}"

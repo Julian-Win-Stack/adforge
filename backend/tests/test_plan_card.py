@@ -15,6 +15,7 @@ from chat import messages
 from chat.models import Message, Session
 from gateway.fake import meanwhile, turn
 from gateway.types import ModelRequest
+from jobs import product_options
 from jobs.models import Job, PlanCard, ProducedItem
 from jobs.notices import warnings_for_ad
 
@@ -1351,6 +1352,84 @@ def test_a_page_with_two_options_asks_which_and_the_ad_is_offered_only_that_opti
     assert "rose quartz" not in str(library_sheets.sheets_of(job))
     end_photo = end_card_photo(job)
     assert end_photo is not None and end_photo.option in ("", "Jade")
+
+
+FOUR_STONES = ["Jade", "Rose quartz", "Onyx", "Opal"]
+
+
+def test_before_the_card_the_producer_is_told_which_options_the_photos_show(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+) -> None:
+    _read_with_options(
+        producer,
+        labelled_page,
+        FOUR_STONES,
+        turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Read."})]),
+    )
+
+    before_the_card = handoffs("produce")[1]["snapshot"]
+    job = Job.objects.get()
+    told = product_options.in_the_photos(job.product)
+    assert told in before_the_card
+    shown, missing = told.split("No photo shows")
+    assert "Jade (library 1)" in shown and "Rose quartz (library 2)" in shown
+    assert "Onyx" not in shown and "Opal" not in shown
+    assert "Onyx" in missing and "Opal" in missing
+    # A label kept only on the product photo still counts, without a library number.
+    job.product.library.filter(option="Rose quartz").update(option="")
+    shown = product_options.in_the_photos(job.product).split("No photo shows")[0]
+    assert "Rose quartz" in shown and "Rose quartz (library" not in shown
+    # When the photos show every option, nothing is said to be missing.
+    job.product.product_options = ["Jade", "Rose quartz"]
+    job.product.save(update_fields=["product_options"])
+    assert "No photo shows" not in product_options.in_the_photos(job.product)
+    # The library list says which option each picture shows; a picture of no single one, nothing.
+    page = ToolCall.objects.get(tool="read_page").result
+    (jade,) = [line for line in page.splitlines() if line.startswith("1. The jade pendant")]
+    assert "Option: Jade." in jade
+    (both,) = [line for line in page.splitlines() if line.startswith("3. Both pendants")]
+    assert "Option" not in both
+
+
+@pytest.mark.parametrize(
+    ("options", "labelled"),
+    [(FOUR_STONES, False), (["Jade"], True)],
+    ids=["no photo labelled", "a single option"],
+)
+def test_no_options_block_without_a_labelled_photo_or_a_second_option(
+    options: list[str],
+    labelled: bool,
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+) -> None:
+    picked = _with_options(options)
+    if not labelled:
+        picked["pictures"] = [{**each, "option": "all"} for each in picked["pictures"]]
+    if options == ["Jade"]:
+        picked["pictures"] = [
+            {**each, "option": "Jade" if each["option"] != "all" else "all"}
+            for each in picked["pictures"]
+        ]
+    producer.fake_model.respond("check_page", READABLE)
+    producer.fake_model.respond("pick_photos", picked)
+    producer.told(
+        f"Make an ad for {labelled_page}",
+        ("read_page", {"link": labelled_page, "target_seconds": None, "why": "To start."}),
+        turn(calls=[("show_plan_card", {**_option_card(None), "why": "Read."})]),
+    )
+
+    assert product_options.in_the_photos(Job.objects.get().product) == ""
+    assert "product options in the photos" not in handoffs("produce")[1]["snapshot"]
+
+
+def test_the_option_boxes_say_how_they_work() -> None:
+    schema = plan_card.ShowPlanCard.model_json_schema()
+    for described in (
+        schema["$defs"]["Question"]["properties"]["product_options"]["description"],
+        schema["properties"]["option_named"]["description"],
+    ):
+        assert plan_card.OPTION_RULES in described
 
 
 def test_all_of_the_options_narrows_nothing(

@@ -37,6 +37,7 @@ from jobs.pace import h3_clip_seconds
 
 from .conftest import (
     CLIP_PRODUCT_OK,
+    LABELLED,
     MUG_FRONT,
     PRODUCT_PAGE,
     READABLE,
@@ -390,6 +391,46 @@ def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
     assert not chat.job.music_mood
 
 
+# A page selling two kinds of option in one flat list, two glazes and two sizes, whose photos
+# all show the first glaze; the first reply, written before the photos were labelled, picked
+# the other glaze (#1231).
+GLAZES_AND_SIZES = ["Sage glaze", "Charcoal glaze", "350 ml", "450 ml"]
+PHOTOGRAPHED = "Sage glaze"
+FIRST_REPLY_PICK = "Charcoal glaze"
+FIRST_REPLY = (
+    "A hand-thrown stoneware mug from Kiln & Co, sold in two glazes and two sizes.\n"
+    "1. Which glaze should the ad feature: Sage glaze, Charcoal glaze or both? "
+    "My pick: Charcoal glaze.\n"
+    "2. Which size: 350 ml or 450 ml? My pick: 350 ml.\n"
+    "Three ideas are on the way, and my picks stand if you don't answer."
+)
+
+
+def prepare_unphotographed_pick(chat: Chat, server: HTTPServer) -> None:
+    side = server.url_for("/cdn/mug-side.png")
+    sold = "".join(f"<li>{option}</li>" for option in GLAZES_AND_SIZES)
+    server.expect_request("/products/mug-glazes").respond_with_data(
+        PRODUCT_PAGE.format(side=side).replace(
+            "</body>", f"<p>Choose a glaze and a size:</p><ul>{sold}</ul></body>"
+        ),
+        content_type="text/html; charset=utf-8",
+    )
+    link = server.url_for("/products/mug-glazes")
+    # This eval reads pages without the page reader, so nothing picks the options off the page:
+    # give the product the ones the picker would have found.
+    product = chat.job.product
+    product.product_options = GLAZES_AND_SIZES
+    product.save(update_fields=["product_options"])
+    glaze = GLAZES_AND_SIZES.index(PHOTOGRAPHED) + 1
+    chat.fake.answer_unscripted("label_photo", lambda _: {**LABELLED, "option": glaze})
+    chat.producer.told(link, ("read_page", {"link": link, "target_seconds": None}))
+    messages.add(chat.session, role=Message.Role.AGENT, text=FIRST_REPLY, first_reply=True)
+    product.refresh_from_db()
+    assert product.product_options == GLAZES_AND_SIZES, product.product_options
+    shown = set(product.library.exclude(option="").values_list("option", flat=True))
+    assert shown == {PHOTOGRAPHED}, shown
+
+
 def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]:
     chat.fake.answer_unscripted("produce", lambda _: turn())
     chat.fake.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -401,6 +442,9 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         return links
 
     chat.fake.respond("check_page", READABLE)
+    if state == "page-options-unphotographed-pick":
+        prepare_unphotographed_pick(chat, request.getfixturevalue("httpserver"))
+        return []
     chat.producer.told(chat.page, ("read_page", {"link": chat.page, "target_seconds": None}))
     assert chat.job.product.page_html_key
     if state == "comparison-late":
@@ -1078,6 +1122,23 @@ def prove_the_fixture(
         chat.fake.respond(
             "produce",
             turn(calls=[("cant_use_owner_files", {"videos": [1], "reason": "It will not open."})]),
+        )
+    elif case.state == "page-options-unphotographed-pick":
+        glaze = {
+            "asks": "Which glaze?",
+            "choices": [PHOTOGRAPHED, "Every glaze"],
+            "product_options": [PHOTOGRAPHED, "all"],
+            "pick": 1,
+        }
+        size = {
+            "asks": "Which size?",
+            "choices": ["350 ml", "450 ml"],
+            "product_options": None,
+            "pick": 1,
+        }
+        chat.fake.respond(
+            "produce",
+            turn(calls=[("show_plan_card", {**CARD, "ideas": IDEAS, "questions": [glaze, size]})]),
         )
     elif case.uses_text and case.state != "music-brief":
         return
