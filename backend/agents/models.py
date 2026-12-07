@@ -92,6 +92,17 @@ class ToolCall(models.Model):
         "folded (spec #247 point 15): tool, scene, outcome, cost. Blank while it is given in "
         "full.",
     )
+    legacy_fold_full = models.BooleanField(
+        null=True,
+        help_text="Whether an old folded call first appeared in full after the upgrade. "
+        "Blank until gathered.",
+    )
+    legacy_fold_advice = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Original tip text included when an old folded call is first gathered.",
+    )
     pictures = models.JSONField(
         default=list,
         blank=True,

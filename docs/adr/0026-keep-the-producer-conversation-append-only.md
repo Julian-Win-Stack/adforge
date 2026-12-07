@@ -22,6 +22,8 @@ cover the instructions, the previous request's end when it is still in view, and
 conversation's end. Each turn records fresh, read and written tokens and reports unexpected
 misses when a turn starts less than 270 seconds after the previous one and reads less than
 90% of the previous turn's cached input. A summary saved in between starts a new prefix.
+If Anthropic rejects a stored file ID, the retry replaces the rejected ID. If Anthropic
+rejects replayed thinking, the retry omits it for that request and records the exception.
 
 Claude's signed summary is the only way the conversation shrinks. After delivery, a check
 runs after 240 seconds of inactivity and considers conversations of at least 200,000 input
@@ -37,6 +39,7 @@ Producer's conversation only. Its scope leaves out a separate record of old owne
 smaller images, an hour-long cache, keep-alive requests, repeating full tip pages on every
 turn, changes to the status note or thinking mismatch count, remote file deletion, changes
 to how the Producer makes ads, and deployment. Existing conversations keep any historical
-fold or hidden-picture records. The first production turns should show warm cache reads in
-the model call records. If sustained misses return or summaries lose owner instructions,
-those records identify the turns to investigate.
+fold or hidden-picture records. The Producer keeps the first rendering of each historical
+folded answer, including any restored advice, on later turns. The first production turns
+should show warm cache reads in the model call records. If sustained misses return or
+summaries lose owner instructions, those records identify the turns to investigate.
