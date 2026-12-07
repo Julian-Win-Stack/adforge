@@ -1739,17 +1739,20 @@ def unread_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
 
 
 def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
-    """The scene steps `agent` started in the session that have ended, but those the shop
-    owner's pause cancelled before a worker took them (its note tells the agent of those),
-    and those of a dropped ad. A step the pause stopped while it ran has a result saying how
-    far it got. Inline crops come back as the tool's own answer."""
+    """The scene steps the agent started in the session that have ended. A pause note
+    covers work cancelled before a worker took it. Inline crops come back as the tool's
+    own answer. The Producer keeps any result it read before the owner dropped an ad."""
+    unread_at_drop = (
+        Q(producer_read_at__isnull=True) | Q(producer_read_at__gte=F("scene__job__dropped_at"))
+        if agent.name == "producer"
+        else Q()
+    )
     return (
         SceneStep.objects.filter(
             tool_call__session=session, tool_call__agent=agent.name, finished_at__isnull=False
         )
         .exclude(status=SceneStep.Status.CANCELLED, result="")
-        # A dropped ad's results are saved, not handed back (spec #1192).
-        .exclude(scene__job__dropped_at__isnull=False)
+        .exclude(Q(scene__job__dropped_at__isnull=False) & unread_at_drop)
         .exclude(
             kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.TRANSCRIPT],
             tool_call__scene_steps__kind=SceneStep.Kind.FILM_SCENE,
