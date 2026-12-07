@@ -107,7 +107,10 @@ class AnthropicProvider:
         return _read_turn(request, reply, mismatches, cache_end)
 
     def summarize(self, request: TurnRequest, instructions: str) -> SummaryReply:
-        client = self._sdk()
+        # One compaction per trigger. A transient error is retried after a later run.
+        client = self._sdk().with_options(max_retries=0)
+        # The SDK constructor also reloads environment headers when copying a client.
+        client._custom_headers = {}
         thinking: BetaThinkingConfigAdaptiveParam = {"type": "adaptive"}
         output_config: BetaOutputConfigParam = {"effort": "medium"}
         compaction: BetaCompactionConfigParam = {"type": "summarize", "instructions": instructions}

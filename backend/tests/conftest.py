@@ -67,6 +67,7 @@ celery_app.conf.update(task_always_eager=True, task_eager_propagates=True)
 @pytest.fixture
 def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[MagicMock]:
     client = MagicMock()
+    client.with_options.return_value = client
     settings.CLAUDE_API_KEY = "test-key"
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
     gateway._anthropic.cache_clear()
