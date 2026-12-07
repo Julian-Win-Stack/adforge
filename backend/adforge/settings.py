@@ -14,6 +14,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-not-secret")
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,backend").split(",")
+# The app's public address, such as https://app.example.com: share links always name it, even
+# when made on another address the app answers. Blank: the address the request came in on.
+PUBLIC_APP_URL = os.environ.get("PUBLIC_APP_URL", "")
 
 INSTALLED_APPS = [
     "django.contrib.admin",

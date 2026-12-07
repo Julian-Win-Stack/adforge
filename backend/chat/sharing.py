@@ -26,7 +26,7 @@ SHARED_FILE_HEADER = "X-Shared-File"
 
 
 def watch_link(base: str, shared: SharedVideo) -> str:
-    """The page a stranger opens: built from the site's own address, like invite links."""
+    """The page a stranger opens, at the site's address `base`."""
     return f"{base.rstrip('/')}/watch/{shared.token}"
 
 
@@ -59,7 +59,7 @@ def share(request: Request, session_id: str, seq: int, position: int) -> Respons
         made = working is None
         if working is None:
             working = SharedVideo.objects.create(attachment=video, made_by=signed_in(request))
-    link = watch_link(request.build_absolute_uri("/"), working)
+    link = watch_link(settings.PUBLIC_APP_URL or request.build_absolute_uri("/"), working)
     return Response({"link": link}, status=status.HTTP_201_CREATED if made else status.HTTP_200_OK)
 
 

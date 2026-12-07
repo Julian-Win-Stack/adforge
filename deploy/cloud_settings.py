@@ -19,3 +19,7 @@ LOGGING = {
 # Caddy sends a shared video's file once Django names it, with the byte ranges phones need to
 # play it as it loads (chat/sharing.py, deploy/Caddyfile).
 SHARED_FILES_SENT_BY_CADDY = True
+
+# Share links name the app's public address, whichever address the owner made them on: the one
+# in deploy/.env, else DJANGO_ALLOWED_HOSTS' first entry, as for manage.py invite links.
+PUBLIC_APP_URL = PUBLIC_APP_URL or f"https://{ALLOWED_HOSTS[0]}"  # noqa: F405
