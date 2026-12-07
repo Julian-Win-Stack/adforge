@@ -1,0 +1,70 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "./App";
+
+// Spec #1330: a shared video's link opens a page anyone can use, with no account and no
+// sign-in: the video at its full quality and a Download button, and nothing else of the app.
+
+let asked: string[] = [];
+
+beforeEach(() => {
+  asked = [];
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+});
+
+/** Opens `/watch/<code>` with the server answering the link's check with `status`. */
+function open(code: string, status: number) {
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    if (url === `/api/shared/${code}/` && status === 200)
+      return Response.json({ video: `/shared/${code}/video.mp4` });
+    return new Response(null, { status: url === `/api/shared/${code}/` ? status : 401 });
+  });
+  window.history.replaceState(null, "", `/watch/${code}`);
+  render(<App />);
+}
+
+test("a shared link plays the video and offers Download, with no sign-in", async () => {
+  open("code-1", 200);
+  expect(screen.getByText("Opening the video...")).toBeTruthy();
+
+  const video = (await screen.findByLabelText("Shared video")) as HTMLVideoElement;
+  expect(video.tagName).toBe("VIDEO");
+  expect(video.getAttribute("src")).toBe("/shared/code-1/video.mp4");
+  expect(video.controls).toBe(true);
+  expect(video.hasAttribute("playsinline")).toBe(true);
+  const download = screen.getByRole("link", { name: "Download" });
+  expect(download.getAttribute("href")).toBe("/shared/code-1/video.mp4");
+  expect(download.getAttribute("download")).toBe("video.mp4");
+  expect(document.title).toBe("Shared video");
+
+  // Nothing else of the app: no question of who is signed in, no sign-in page, no chats.
+  expect(asked).toEqual(["/api/shared/code-1/"]);
+  expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
+});
+
+test("a stopped or unknown link says it no longer works", async () => {
+  open("old", 404);
+
+  expect(
+    await screen.findByText("This link doesn't work anymore. Ask whoever sent it for a new one."),
+  ).toBeTruthy();
+  expect(screen.queryByLabelText("Shared video")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
+});
+
+test("when the server can't be reached the page says to reload", async () => {
+  open("code-1", 502);
+
+  expect(
+    await screen.findByText("Couldn't open the video. Reload the page to try again."),
+  ).toBeTruthy();
+  expect(asked).toEqual(["/api/shared/code-1/"]);
+});

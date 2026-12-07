@@ -7,6 +7,8 @@ from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from accounts.models import new_token
+
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
@@ -602,6 +604,46 @@ class Attachment(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} {self.position}"
+
+
+class SharedVideo(models.Model):
+    """A link anyone can open, with no account, to watch and download one video the
+    Producer made in a chat (spec #1330). It works until it is stopped or its chat is hidden;
+    a stopped link never works again, and sharing the video again makes a new one."""
+
+    attachment = models.ForeignKey(
+        Attachment, on_delete=models.CASCADE, related_name="shared_links"
+    )
+    token = models.CharField(
+        max_length=64,
+        unique=True,
+        default=new_token,
+        editable=False,
+        help_text="The random code in the link: the only thing that opens the video.",
+    )
+    made_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    made_at = models.DateTimeField(default=timezone.now)
+    stopped_at = models.DateTimeField(
+        null=True, blank=True, help_text="When sharing was stopped. Null while the link works."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["attachment"],
+                condition=Q(stopped_at__isnull=True),
+                name="one_working_link_per_video",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Shared link for {self.attachment}"
 
 
 def sessions_visible_to(user: User) -> models.QuerySet[Session]:

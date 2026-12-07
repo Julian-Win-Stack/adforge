@@ -15,3 +15,7 @@ LOGGING = {
         "django": {"handlers": ["console"], "level": "INFO", "propagate": False},
     },
 }
+
+# Caddy sends a shared video's file once Django names it, with the byte ranges phones need to
+# play it as it loads (chat/sharing.py, deploy/Caddyfile).
+SHARED_FILES_SENT_BY_CADDY = True

@@ -15,6 +15,9 @@ An account that sees and can act in every session, and makes invites. Scripts on
 **Invite**:
 A link staff make for one email. Opened once within 14 days, it makes that person's account, or sets a new password on it.
 
+**Shared link**:
+A link the shop owner makes for one video the Producer made in their session. Anyone holding it, with no account, can watch and download that exact file, and nothing else. It works until the owner stops sharing or hides the session; sharing again makes a new link.
+
 **Session**:
 One chat thread, named and returned to. Holds the whole conversation and every ad made in it.
 _Avoid_: Chat, thread, conversation, project

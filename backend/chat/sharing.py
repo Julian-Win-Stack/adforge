@@ -1,0 +1,94 @@
+"""Sharing a video by link (spec #1330). The shop owner shares a video the Producer made in
+their chat; anyone holding the link, with no account, can watch and download that one file.
+The link's random code is the only thing that opens it, and it opens nothing else."""
+
+import mimetypes
+
+from django.conf import settings
+from django.db import transaction
+from django.http import FileResponse, HttpRequest, HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.views.decorators.http import require_safe
+from rest_framework import permissions, status
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+from accounts.auth import signed_in
+from adforge import file_store
+
+from .models import Attachment, Message, SharedVideo, sessions_visible_to
+
+# Behind the cloud machine's Caddy, Django names the file in this header and Caddy sends it
+# (deploy/Caddyfile), so phones get the byte ranges they need to play a video as it loads.
+SHARED_FILE_HEADER = "X-Shared-File"
+
+
+def watch_link(base: str, shared: SharedVideo) -> str:
+    """The page a stranger opens: built from the site's own address, like invite links."""
+    return f"{base.rstrip('/')}/watch/{shared.token}"
+
+
+def video_address(token: str) -> str:
+    return f"/shared/{token}/video.mp4"
+
+
+@api_view(["POST", "DELETE"])
+def share(request: Request, session_id: str, seq: int, position: int) -> Response:
+    """Share a video the Producer made, giving back the link that already works for it, or
+    stop its link. Anything but such a video in a chat the person may see is not found."""
+    sessions = sessions_visible_to(signed_in(request))
+    session = get_object_or_404(sessions, pk=session_id)
+    with transaction.atomic():
+        # One request at a time per video, so two presses can't make two links.
+        video = get_object_or_404(
+            Attachment.objects.select_for_update(),
+            message__session=session,
+            message__seq=seq,
+            message__role=Message.Role.AGENT,
+            position=position,
+            kind=Attachment.Kind.VIDEO,
+        )
+        working = video.shared_links.filter(stopped_at__isnull=True).first()
+        if request.method == "DELETE":
+            if working is not None:
+                working.stopped_at = timezone.now()
+                working.save(update_fields=["stopped_at"])
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        made = working is None
+        if working is None:
+            working = SharedVideo.objects.create(attachment=video, made_by=signed_in(request))
+    link = watch_link(request.build_absolute_uri("/"), working)
+    return Response({"link": link}, status=status.HTTP_201_CREATED if made else status.HTTP_200_OK)
+
+
+def _working(token: str) -> SharedVideo:
+    """The link's record while it works: not stopped, and its chat not hidden."""
+    return get_object_or_404(
+        SharedVideo.objects.select_related("attachment"),
+        token=token,
+        stopped_at__isnull=True,
+        attachment__message__session__deleted_at__isnull=True,
+    )
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+def shared(request: Request, token: str) -> Response:
+    """What the watch page needs, with no sign-in: where the video is, and nothing else."""
+    _working(token)
+    return Response({"video": video_address(token)})
+
+
+@require_safe
+def shared_file(request: HttpRequest, token: str) -> HttpResponse | FileResponse:
+    """The shared video itself, with no sign-in: the exact file the app keeps."""
+    key = _working(token).attachment.file
+    if settings.SHARED_FILES_SENT_BY_CADDY:
+        named = HttpResponse()
+        named[SHARED_FILE_HEADER] = file_store.url(key)
+        return named
+    kind = mimetypes.guess_type(key)[0] or "video/mp4"
+    return FileResponse(file_store.opened(key), content_type=kind)

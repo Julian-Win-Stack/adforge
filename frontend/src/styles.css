@@ -3458,7 +3458,8 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 .results-panel-download,
 .results-panel-earlier-button,
-.results-panel-mark-fix {
+.results-panel-mark-fix,
+.results-panel-actions .share-button {
   padding: 6px 14px;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-13);
@@ -3477,12 +3478,14 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 .results-panel-earlier-button,
-.results-panel-mark-fix {
+.results-panel-mark-fix,
+.results-panel-actions .share-button {
   background: var(--surface-2);
   color: var(--text);
 }
 
 .results-panel-mark-fix:hover,
+.results-panel-actions .share-button:hover:not(:disabled),
 .results-panel-earlier-button:hover,
 .results-panel-earlier-button[aria-expanded="true"] {
   background: var(--surface-3);
@@ -3956,6 +3959,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 .results-panel-earlier li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
@@ -5404,6 +5408,95 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 .gate-field input:focus,
 .invite-link-row input:focus {
   border-color: var(--border-focus);
+}
+
+/* Sharing a video by link (spec #1330): the box under Share in the ads panel. */
+.share-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-basis: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-12);
+  background: var(--surface);
+  font-size: var(--font-size-13);
+  color: var(--text-2);
+}
+
+.share-box-said {
+  margin: 0;
+}
+
+.share-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.share-link-row input {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-8);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-13);
+}
+
+.share-link-row input:focus {
+  border-color: var(--border-focus);
+}
+
+.share-link-row button {
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 500;
+}
+
+.share-link-row button:hover {
+  background: var(--surface-3);
+}
+
+/* The page a shared link opens: the video and Download on the sign-in page's ground. */
+.watch-page {
+  align-content: center;
+  gap: 16px;
+}
+
+.watch-video {
+  display: block;
+  max-width: min(100%, 960px);
+  max-height: calc(100dvh - 140px);
+  border-radius: var(--radius-12);
+  background: #000;
+  object-fit: contain;
+}
+
+.watch-download {
+  padding: 10px 28px;
+  border-radius: var(--radius-pill);
+  background: var(--main-button);
+  color: var(--main-button-ink);
+  font-size: var(--font-size-15);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 120ms;
+}
+
+.watch-download:hover {
+  background: var(--main-button-hover);
+}
+
+.watch-said {
+  max-width: 400px;
+  margin: 0;
+  color: var(--text-2);
+  text-align: center;
 }
 
 .gate-button {

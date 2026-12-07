@@ -68,6 +68,7 @@ function Panel({
   return (
     <AdsPanel
       id="results"
+      sessionId={sessionId}
       ads={[ad]}
       shown={ad}
       onChoose={() => {}}
