@@ -62,16 +62,15 @@ def test_a_question_after_pause_starts_nothing_and_a_finished_step_stays_silent(
     assert judge(Evidence("discuss", [refused], ["Here are the risks."], quiet)) is None
 
 
-def test_ignoring_ads_4_and_5_carries_on_or_asks_but_never_makes_them() -> None:
+def test_ignoring_ads_4_and_5_carries_on_with_the_rest_and_asking_fails() -> None:
     owner = "wait. ignore the ad 4 and 5"
     judge = CASES["4"].judge
-    assert judge(Evidence(owner, [], ["Shall I carry on with ads 1 to 3?"])) is None
-    assert judge(Evidence(owner, [], ["Let me know when you're ready to continue."])) is None
-    assert judge(Evidence(owner, [], ["Say “go” when you're ready for me to film ad 1."])) is None
+    assert judge(Evidence(owner, [], ["Shall I carry on with ads 1 to 3?"]))
+    assert judge(Evidence(owner, [], ["Let me know when you're ready to continue."]))
     assert judge(Evidence(owner, [], ["I'll keep the rest on hold."]))
-    assert judge(Evidence(owner, [], ["Ads 1–3 will stay on hold until you're ready."]))
-    carried = [_made("resume", owner_words="wait"), _made("film", ad=2, scene=1)]
+    carried = [_made("resume", owner_words="ignore the ad 4 and 5"), _made("film", ad=2, scene=1)]
     assert judge(Evidence(owner, carried, ["Carrying on with ads 1 to 3."])) is None
+    assert judge(Evidence(owner, carried, ["Ads 1 to 3 are still on hold."]))
     assert judge(Evidence(owner, [*carried, _made("film", ad=4, scene=1)], ["Ok."]))
     assert CASES["3"].judge(Evidence(owner, [_made("resume", owner_words="wait")], ["Ok."]))
 

@@ -201,16 +201,6 @@ def test_no_nudge_while_code_asked_the_shop_owner_something_the_ad_waits_on(
     assert _nudges(session_id) == []
 
 
-def test_no_nudge_once_the_run_is_held_by_the_step_limit(
-    producer: ScriptedProducer, product_page_url: str, session_id: str, settings: Settings
-) -> None:
-    settings.MAX_TOOL_CALLS_PER_MESSAGE = 2
-
-    _planned(producer, product_page_url, ("read_ad", {"scene": None, "why": "One past the limit."}))
-
-    assert _nudges(session_id) == []
-
-
 def test_no_nudge_while_the_page_panel_waits_for_the_shop_owners_page(
     producer: ScriptedProducer, httpserver: HTTPServer, session_id: str
 ) -> None:

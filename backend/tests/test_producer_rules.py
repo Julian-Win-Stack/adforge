@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 from django.db.models import F
-from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
@@ -301,141 +300,33 @@ def test_when_the_producers_own_model_fails_the_chat_is_told_why(
     assert chat(api, session_id)[-1] == ("agent", "Sure. What's the link to your product's page?")
 
 
-# --- The limit on tool calls for each message -----------------------------------------------
+# --- No limit on tool calls for each message ------------------------------------------------
 
 
-def test_a_tool_call_past_the_limit_for_one_message_is_refused_and_the_count_restarts(
+def test_the_producer_works_on_one_message_however_many_tool_calls_it_takes(
     api: APIClient,
     fake_model: FakeModel,
-    product_page_url: str,
     session_id: str,
     say: Callable[..., None],
-    settings: Settings,
 ) -> None:
-    settings.MAX_TOOL_CALLS_PER_MESSAGE = 2
-    told = "I read your page and planned the ad, then hit my limit of work for one message."
+    """Three ads take 52 to 92 tool calls on one owner message; nothing stops the Producer
+    after a number of calls (#1372). What bounds paid work is kept by the tools."""
+    tips = [("read_tips", {"name": "edit"})] * 40
     fake_model.respond(
         "produce",
-        turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        turn(calls=[("write_plan", free_plan_from(checked_plan()))]),
-        turn(calls=[("create_person", {"name": "presenter"})]),
-        turn(says=told),
+        turn(calls=tips),
+        turn(calls=tips),
+        turn(calls=tips),
+        turn(says="All done."),
     )
-    fake_model.respond("check_page", READABLE)
 
-    say(f"Make an ad for {product_page_url}")
+    say("Read the editing tips again and again")
 
-    assert results_of("write_plan")[-1].startswith("Saved 3 scenes")
-    refused = ToolCall.objects.get(tool="create_person")
-    assert refused.result == (
-        "Refused: this would be tool call 3 since the shop owner's last message, and the "
-        "limit is 2. Nothing was done. Tell the shop owner plainly that you hit the limit of "
-        "work for one message, what is done so far, and that sending a message lets you "
-        "carry on."
-    )
-    assert refused.finished
-    assert refused.answer == "cant"
-    assert paid_for(including_card=False) == [
-        "check_page",
-        "filter_page_text",
-        "note_face",
-        "note_face",
-        "label_photo",
-        "label_photo",
-    ]
-    assert chat(api, session_id)[-1] == ("agent", told)
-
-    # The user's next message starts the count again.
-    fake_model.respond(
-        "produce",
-        turn(calls=[("create_person", {"name": "presenter"})]),
-        turn(says="Meet your presenter!"),
-    )
-    say("Go on")
-    assert paid_for(including_card=False)[6:] == ["draw_person"]
-
-
-def test_a_producer_that_asks_for_another_tool_after_the_limit_is_stopped(
-    api: APIClient,
-    fake_model: FakeModel,
-    product_page_url: str,
-    session_id: str,
-    say: Callable[..., None],
-    settings: Settings,
-) -> None:
-    settings.MAX_TOOL_CALLS_PER_MESSAGE = 2
-    fake_model.respond(
-        "produce",
-        turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        turn(calls=[("write_plan", checked_plan())]),
-        turn(calls=[("create_person", {})]),
-        # Its one turn to tell the user, spent asking for the tool again.
-        turn(says="Let me try that again.", calls=[("create_person", {})]),
-    )
-    fake_model.respond("check_page", READABLE)
-
-    say(f"Make an ad for {product_page_url}")
-
-    assert chat(api, session_id)[-2:] == [
-        ("agent", "Let me try that again."),
-        ("notice", loop.STOPPED),
-    ]
-    assert (
-        "problem",
-        "The producer hit its limit of 2 tool calls for one message.",
-    ) in recorded(api, session_id)
-    assert ToolCall.objects.filter(tool="create_person").count() == 1
-    assert paid_for(including_card=False) == [
-        "check_page",
-        "filter_page_text",
-        "note_face",
-        "note_face",
-        "label_photo",
-        "label_photo",
-    ]
-
-
-def test_every_agents_tool_calls_count_towards_the_limit(
-    fake_model: FakeModel,
-    product_page_url: str,
-    session_id: str,
-    say: Callable[..., None],
-    settings: Settings,
-) -> None:
-    settings.MAX_TOOL_CALLS_PER_MESSAGE = 2
-
-    def a_director_draws_a_scene() -> None:
-        ToolCall.objects.create(
-            session_id=session_id,
-            agent="director",
-            tool="draw_scene",
-            call_id="call_director_1",
-            arguments={},
-        )
-
-    fake_model.respond(
-        "produce",
-        meanwhile(
-            a_director_draws_a_scene,
-            turn(calls=[("read_page", {"link": product_page_url, "target_seconds": None})]),
-        ),
-        turn(calls=[("write_plan", checked_plan())]),
-        turn(says="I hit my limit of work for one message."),
-    )
-    fake_model.respond("check_page", READABLE)
-
-    say(f"Make an ad for {product_page_url}")
-
-    (refused,) = results_of("write_plan")
-    assert refused.startswith("Refused: this would be tool call 3 since the shop owner's")
-    assert paid_for(including_card=False) == [
-        "check_page",
-        "filter_page_text",
-        "note_face",
-        "note_face",
-        "label_photo",
-        "label_photo",
-    ]
+    assert len(results_of("read_tips")) == 120
+    assert not ToolCall.objects.filter(tool="read_tips").exclude(answer="made").exists()
+    assert chat(api, session_id)[-1] == ("agent", "All done.")
+    assert ("notice", loop.STOPPED) not in chat(api, session_id)
+    assert not [text for _, text in recorded(api, session_id) if "limit" in text]
 
 
 # --- What the producer is given each turn ---------------------------------------------------

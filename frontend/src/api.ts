@@ -249,6 +249,8 @@ export type PlanCard = {
   gift_box?: { url: string } | null;
   /** The ideas the owner had ticked when they asked for changes on the card before. */
   ticked?: number[] | null;
+  /** The owner's own idea, as they had typed it when they asked for changes before. */
+  own_idea?: string;
   longer?: string;
   state: "open" | "answered" | "replaced";
   /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea". */
@@ -263,8 +265,8 @@ export type CardState = PlanCard["state"] | "closed";
 export type PlanCardAnswer =
   { use_picks: true } | { choices: Record<string, number>; ideas?: number[]; idea?: string };
 
-/** The owner's notes on named ideas, by the idea's index, and what they had ticked. */
-export type PlanCardChanges = { notes: Record<string, string>; ideas: number[] };
+/** The owner's notes on named ideas, by the idea's index, and what they had ticked and typed. */
+export type PlanCardChanges = { notes: Record<string, string>; ideas: number[]; idea?: string };
 
 /** One session, as the sidebar lists it. The name is blank until the first message names it. */
 export type Session = {
@@ -279,6 +281,9 @@ export type Session = {
   /** For staff, the email of the shop owner whose chat it is; null (or absent) for their own
    * chats and for chats nobody owns. */
   owner_email?: string | null;
+  /** Whether the chat waits on the owner's answer (spec #1377). The list marks only chats
+   * with a message in the last day; the open chat follows its poll's X-Waiting-On-Owner. */
+  waiting?: boolean;
 };
 
 /** A named folder the owner files sessions into in the sidebar. */
@@ -507,6 +512,8 @@ export type Polled = {
   /** The ads the owner said not to make, kept out of the Your ads panel. */
   dropped: readonly number[];
   producerWorking: boolean;
+  /** Whether the chat waits on the owner, as the server works it out (spec #1377). */
+  waitingOnOwner: boolean;
   sceneCardVersion: number;
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
@@ -591,6 +598,7 @@ export async function getMessagesSince(
     // Older servers send no header: then no ad is dropped.
     dropped: numbersIn(response, "X-Dropped-Ads"),
     producerWorking: response.headers.get("X-Producer-Working") === "true",
+    waitingOnOwner: response.headers.get("X-Waiting-On-Owner") === "true",
     sceneCardVersion: Number(response.headers.get("X-Scene-Card-Version") ?? 0),
     producerReadUpTo: readUpTo === null ? null : Number(readUpTo),
     pendingPastedPages: numbersIn(response, "X-Pending-Pasted-Pages"),

@@ -5,7 +5,6 @@ from decimal import Decimal as Decimal
 from typing import Any as Any
 from typing import Literal as Literal
 
-from django.conf import settings
 from django.core.exceptions import ValidationError as ValidationError
 from django.core.validators import URLValidator as URLValidator
 from django.db import IntegrityError as IntegrityError
@@ -252,9 +251,11 @@ INSTRUCTIONS = (
     "with the finished videos.\n\n"
     "Start work that does not depend on other work at the same time. Making tools start in "
     "the background and answer at once. The app hands you each result, so never call a tool "
-    "again to see whether the work finished. You have "
-    f"{settings.MAX_TOOL_CALLS_PER_MESSAGE} tool calls per owner message.\n\n"
-    "Answer the owner's questions right away while work continues. During work, tell them "
+    "again to see whether the work finished.\n\n"
+    "Answer the owner's questions right away while work continues. When they ask for a change "
+    "or correct something during work and you are sure what they want, make the change and "
+    "carry on, with a line saying what changed; ask one short question only when you can't "
+    "tell what they want. During work, tell them "
     "only what they can act on.\n\n" + PRODUCTION_AMOUNTS_RULE
 )
 

@@ -28,7 +28,13 @@ After the scenes are made, set the cuts if needed, write the words page, then jo
 The frame is 9:16,
 {assembly.FRAME_WIDTH} by {assembly.FRAME_HEIGHT} pixels at {assembly.FRAME_RATE} frames per second.
 Apps cover the top {words_page.SAFE_TOP}, bottom {assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM},
-and right {assembly.SAFE_RIGHT} pixels. Use the shipped fonts ({", ".join(words_page.FONT_NAMES)}),
+and right {assembly.SAFE_RIGHT} pixels. Those strips only need to stay free of words; they do not
+move the middle. The frame's middle is {assembly.FRAME_WIDTH // 2} pixels across and
+{assembly.FRAME_HEIGHT // 2} pixels down, and a centered layout, such as the end card or a centered
+line of words, is centered on it. So a layout centered across keeps equal room on both sides:
+clear of the right strip, it is at most {assembly.FRAME_WIDTH - 2 * assembly.SAFE_RIGHT} pixels
+wide ({assembly.SAFE_RIGHT} to {assembly.FRAME_WIDTH - assembly.SAFE_RIGHT}).
+Use the shipped fonts ({", ".join(words_page.FONT_NAMES)}),
 library pictures by the exact names the ad as it stands lists under "may be shown", and the shop
 logo and CSS brand colours when listed. Put words in CSS content
 only as plain strings or attr(), so the page check can read them. There is no

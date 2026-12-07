@@ -340,6 +340,9 @@ def use_the_real_producer(fake_model: FakeModel, settings: SettingsWrapper) -> N
     settings.OPENAI_API_KEY = key
     settings.OPENAI_BASE_URL = address
     settings.OPENAI_TEXT_ON_AZURE = bool(os.environ.get("AZUREE_OPENAI_KEY"))
+    # The Producer runs on Claude (ADR 0025): its turns go where the app sends them.
+    settings.CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
+    gateway._anthropic.cache_clear()
     settings.PRODUCER_MOST_NUDGES = app_settings.PRODUCER_MOST_NUDGES
     settings.PRODUCER_FILTER_RETRY_SECONDS = app_settings.PRODUCER_FILTER_RETRY_SECONDS
     gateway._openai.cache_clear()
@@ -347,7 +350,9 @@ def use_the_real_producer(fake_model: FakeModel, settings: SettingsWrapper) -> N
 
     def take_turn(request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         if request.purpose == "produce":
-            return gateway._openai().take_turn(request, on_openai=on_openai)
+            return (
+                gateway._anthropic() if request.model.startswith("claude-") else gateway._openai()
+            ).take_turn(request, on_openai=on_openai)
         return faked(request, on_openai=on_openai)
 
     fake_model.take_turn = take_turn  # type: ignore[method-assign]

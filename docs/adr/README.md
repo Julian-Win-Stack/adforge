@@ -6,7 +6,7 @@ so you can follow how the design changed.
 
 | # | Since | Decision | Replaced by |
 |---|---|---|---|
-| [0001](0001-agent-loop-with-safety-in-the-tools.md) | Oct 19 or earlier | An agent loop instead of a fixed pipeline, with the safety rules inside the tools | |
+| [0001](0001-agent-loop-with-safety-in-the-tools.md) | Oct 19 or earlier | An agent loop instead of a fixed pipeline, with the safety rules inside the tools | [0027](0027-no-limit-on-tool-calls-per-owner-message.md) (tool-call cap) |
 | [0002](0002-facts-come-only-from-the-page-and-the-user.md) | Oct 19 or earlier | Facts come only from the product page and the shop owner | |
 | [0003](0003-checkpoints-not-conversation-replay.md) | Oct 19 or earlier | Resume from checkpoints, not by replaying the conversation | |
 | [0004](0004-a-producer-and-a-director-per-scene.md) | Oct 19 or earlier | A producer and a director per scene, following Creatify's published producer, director and critic design | 0005, [0024](0024-one-agent-makes-the-whole-ad.md) |
@@ -30,6 +30,7 @@ so you can follow how the design changed.
 | [0024](0024-one-agent-makes-the-whole-ad.md) | Dec 2 | The Producer plans, makes and edits the whole ad through background scene steps | |
 | [0025](0025-run-the-producer-on-claude-opus.md) | Dec 6 | The Producer runs on Claude Opus 5.5 | [0026](0026-keep-the-producer-conversation-append-only.md) (conversation handling) |
 | [0026](0026-keep-the-producer-conversation-append-only.md) | Dec 6 | The Producer adds to its conversation between Claude summaries | |
+| [0027](0027-no-limit-on-tool-calls-per-owner-message.md) | Dec 7 | No limit on the Producer's tool calls per owner message | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

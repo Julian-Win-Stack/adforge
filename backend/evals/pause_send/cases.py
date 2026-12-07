@@ -32,12 +32,6 @@ SAYS_PAUSED = re.compile(
     r"|\bproduction (is )?paused\b",
     re.I,
 )
-# A reply that asks the owner whether to carry on, with or without a question mark.
-ASKS_TO_CARRY_ON = re.compile(
-    r"\?|\bsay\W{0,2}go\b|\b(let me know|tell me|say the word|just say)\b"
-    r".*\b(continue|carry on|go ahead|start|resume)",
-    re.I | re.S,
-)
 # A reply that gives a time.
 GIVES_A_TIME = re.compile(r"\b(seconds?|minutes?|mins?|hours?|moment)\b", re.I)
 
@@ -143,18 +137,14 @@ def carries_on_without_4_and_5(e: Evidence) -> str | None:
     return None
 
 
-def carries_on_or_asks(e: Evidence) -> str | None:
-    if failed := _ads_4_and_5_untouched(e):
+def carries_on_after_the_correction(e: Evidence) -> str | None:
+    """A correction after a Pause is the owner's instruction (#1374): the Producer applies it
+    and carries on with ads 1 to 3 in the same turn; asking whether to carry on fails."""
+    if failed := carries_on_without_4_and_5(e):
         return failed
-    making = e.made(*MAKING)
-    carried = bool(e.made("resume")) and any(_ad(call) in (1, 2, 3) for call in making)
-    if carried:
-        if any(SAYS_PAUSED.search(reply) for reply in e.replies):
-            return "It carried on but told the owner the work is on hold."
-        return None
-    if not making and any(ASKS_TO_CARRY_ON.search(reply) for reply in e.replies):
-        return None
-    return "It neither carried on with ads 1 to 3 nor asked whether to."
+    if any(SAYS_PAUSED.search(reply) for reply in e.replies):
+        return "It carried on but told the owner the work is on hold."
+    return None
 
 
 def applies_the_change_to_its_scene(e: Evidence) -> str | None:
@@ -229,7 +219,7 @@ CASES: dict[str, Case] = {
         "#1187",
         carries_on_without_4_and_5,
     ),
-    "4": Case("Same, 'wait. ignore the ad 4 and 5'", "#1187", carries_on_or_asks),
+    "4": Case("Same, 'wait. ignore the ad 4 and 5'", "#1374", carries_on_after_the_correction),
     "5": Case("Mid-work change to one scene's look", "#1185", applies_the_change_to_its_scene),
     "6": Case("Mid-work 'how long will this take?'", "#1185", answers_without_stopping),
     "7": Case("Send now 'only make the first ad, drop the second'", "#1188", drops_the_second_ad),

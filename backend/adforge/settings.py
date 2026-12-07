@@ -351,10 +351,6 @@ LONGEST_RETRY_WAIT_SECONDS = 300.0
 # is lower than the model's own window. 0 means the model's own.
 AZURE_OPENAI_MAX_INPUT_TOKENS = int(os.environ.get("AZURE_OPENAI_MAX_INPUT_TOKENS") or 0)
 
-# How many tools the agents together may call for one message from the user, so an agent
-# that loops can't run up a bill. The one past it is refused, and the user is told.
-MAX_TOOL_CALLS_PER_MESSAGE = 100
-
 # The producer carries on by itself (spec #272): a turn the safety filter stopped is taken again
 # once after each of these waits, and one that stops with the ad unfinished and nothing
 # waiting is nudged to carry on at most this many times per message from the shop owner.

@@ -438,19 +438,6 @@ def test_restarting_a_draw_with_no_provider_receipt_never_resubmits_it(
     assert recent_results(fake_model)[-1].pictures
 
 
-def test_a_queued_draw_counts_against_the_owner_messages_tool_limit(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, settings: Settings
-) -> None:
-    settings.MAX_TOOL_CALLS_PER_MESSAGE = 1
-    fake_model.respond("produce", turn(calls=[draw(), draw(2)]), turn())
-    say("Draw both scenes.")
-
-    started, refused = results_of("draw_scene_picture")
-    assert "started" in started.casefold()
-    assert "tool call 2" in refused
-    assert len(steps.held) == 1
-
-
 def test_reusing_a_picture_cannot_send_another_scenes_owner_part(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:

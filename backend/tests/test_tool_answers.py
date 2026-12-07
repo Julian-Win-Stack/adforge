@@ -14,7 +14,6 @@ from uuid import uuid4
 
 import pytest
 from django.utils import timezone
-from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 from werkzeug import Response
@@ -500,24 +499,23 @@ def test_a_why_that_says_nothing_is_no_why(
     assert call.result == f"Picked green.\n{WHY_REMINDER}"
 
 
-def test_a_call_past_the_limit_is_not_reminded_about_why(
-    fake_model: FakeModel, session_id: str, settings: Settings
+def test_a_call_held_by_a_pause_is_not_reminded_about_why(
+    fake_model: FakeModel, session_id: str
 ) -> None:
-    settings.MAX_TOOL_CALLS_PER_MESSAGE = 1
     session = Session.objects.get(pk=session_id)
     messages.add(session, role=Message.Role.USER, text="Pick a colour.")
+    Session.objects.filter(pk=session_id).update(on_hold_since=timezone.now())
     fake_model.respond(
         "produce",
-        turn(calls=[("pick", {"colour": "green"}), ("pick", {"colour": "blue", "why": ""})]),
-        turn(says="Picked green."),
+        turn(calls=[("pick", {"colour": "blue", "why": ""})]),
+        turn(says="It's on hold."),
     )
 
-    loop.run(PICKER, session)
+    loop.run(replace(PICKER, pausable=True), Session.objects.get(pk=session_id))
 
-    first, limited = ToolCall.objects.order_by("id")
-    assert first.answer == "made"
-    assert limited.answer == "cant" and "the limit is 1" in limited.result
-    assert WHY_REMINDER not in limited.result
+    (held,) = ToolCall.objects.all()
+    assert held.answer == "cant" and loop.ON_HOLD_REFUSAL in held.result
+    assert WHY_REMINDER not in held.result
 
 
 class Paint(Tool):

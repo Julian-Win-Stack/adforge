@@ -211,6 +211,11 @@ function Workspace({
 
   const open = sessions.find((one) => one.id === openId) ?? null;
   const heading = open ? sessionTitleParts(open) : null;
+  const openWaiting = open?.waiting === true;
+
+  useEffect(() => {
+    document.title = openWaiting ? WAITING_TITLE : APP_TITLE;
+  }, [openWaiting]);
 
   /** On a phone the sidebar covers the chat, so picking a session puts it away. */
   function go(sessionId: string | null) {
@@ -325,11 +330,22 @@ function Workspace({
           remember(sent.session);
           setOpenId(sent.session.id);
         }}
+        onWaitingChanged={(id, waiting) => {
+          setSessions((all) =>
+            all.some((session) => session.id === id && (session.waiting ?? false) !== waiting)
+              ? all.map((session) => (session.id === id ? { ...session, waiting } : session))
+              : all,
+          );
+        }}
         copiedFrom={copied !== null && copied.id === openId ? copied.from : null}
       />
     </div>
   );
 }
+
+/** The tab's title: the page's own, or a call to the owner while the open chat waits. */
+const APP_TITLE = "AdForge";
+const WAITING_TITLE = "Waiting for you · AdForge";
 
 /** A phone-sized window, where the sidebar can't sit beside the chat. */
 function isNarrow() {

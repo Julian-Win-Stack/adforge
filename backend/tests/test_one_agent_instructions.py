@@ -73,9 +73,7 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     assert "give the ad and scene numbers in every call" not in request.instructions.lower()
     assert "The ad's number in this chat." in field("keep_try", "ad")
     assert "The number of the scene." in field("keep_try", "scene")
-    assert f"You have {settings.MAX_TOOL_CALLS_PER_MESSAGE} tool calls per owner message." in (
-        request.instructions
-    )
+    assert "tool calls per owner message" not in request.instructions
     assert f"at most {settings.WATCH_VIDEO_MOST_SECONDS} seconds long." in field(
         "break_down_reference_ad", "video"
     )
@@ -419,3 +417,18 @@ def test_the_one_agent_uses_an_attached_reference_to_shape_the_ideas_card(
     breakdown = ToolCall.objects.get(session_id=session_id, tool="break_down_reference_ad")
     assert card.card.get("reference_ad") == breakdown.call_id
     assert not Job.objects.get(session_id=session_id).scenes.exists()
+
+
+def test_the_words_step_says_centered_layouts_sit_on_the_frames_middle(
+    api: APIClient, fake_model: FakeModel, session_id: str
+) -> None:
+    fake_model.respond("produce", turn())
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "I'd like an ad."})
+    assert response.status_code == 201, response.json()
+
+    (request,) = fake_model.turns_taken
+    words = next(spec for spec in request.tools if spec.name == "write_words_page")
+    told = " ".join(words.description.split())
+    assert "middle is 540 pixels across and 960 pixels down" in told
+    assert "only need to stay free of words; they do not move the middle" in told
+    assert "at most 864 pixels wide (108 to 972)" in told
