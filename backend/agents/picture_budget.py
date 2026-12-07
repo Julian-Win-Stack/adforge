@@ -1,17 +1,16 @@
-"""Keep the Producer's latest library and media in view within the image limit."""
+"""Picture page sizes and ways to reopen a Producer answer."""
 
 import json
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Iterable
 from typing import Literal
 
-from gateway.types import Happened, Said, Shown, StepFinished, ToolUse
+from gateway.types import ToolUse
 from jobs.clip_judge import MOST_PICTURES
 
 from .models import ToolCall
 
-MOST_OLDER_PICTURES = 30
-# Each fresh answer fits beside the other at the model's image limit.
+# Bound each individual tool answer.
 MOST_LIBRARY_SHEETS = MOST_PICTURES // 2
 MOST_SEE_PICTURES = MOST_PICTURES - MOST_LIBRARY_SHEETS
 PAGE_TOOLS = frozenset({"read_page", "use_photos", "see_page"})
@@ -29,13 +28,6 @@ def _group(call: ToolCall | ToolUse) -> PictureGroup | None:
     return "see" if call.tool == "see" else None
 
 
-def _is_step_recovery(call: ToolCall | ToolUse) -> bool:
-    return (
-        call.tool == "read_earlier_call"
-        and scene_step_page(call.arguments.get("call_id")) is not None
-    )
-
-
 def newest_picture_answers[Call: ToolCall | ToolUse](
     calls: Iterable[Call],
 ) -> dict[PictureGroup, Call]:
@@ -50,156 +42,6 @@ def newest_picture_answers[Call: ToolCall | ToolUse](
         ):
             newest[group] = call
     return newest
-
-
-def fit(
-    conversation: Sequence[Happened],
-    *,
-    most_pictures: int,
-    fresh_scene_step_ids: Collection[int] = (),
-    fresh_marked_messages: Collection[int] = (),
-) -> list[Happened]:
-    """Keep new marked fixes and scene results in reach, then the latest visual answers."""
-    newest = newest_picture_answers(each for each in conversation if isinstance(each, ToolUse))
-    reserved: dict[str, int] = {}
-    room = most_pictures
-    scene_pictures: dict[int, list[Shown]] = {}
-    marked_pictures: dict[int, list[Shown]] = {}
-    seen: set[str] = set()
-    for each in reversed(conversation):
-        if isinstance(each, Said) and each.marked_message in fresh_marked_messages:
-            assert each.marked_message is not None
-            pictures = _fresh_marked_pictures(each.pictures, room)
-            marked_pictures[each.marked_message] = pictures
-            room -= len(pictures)
-    for each in reversed(conversation):
-        if not isinstance(each, StepFinished) or each.scene_step_id not in fresh_scene_step_ids:
-            continue
-        assert each.scene_step_id is not None
-        kept_pictures: list[Shown] = []
-        for picture in each.pictures:
-            if room and picture.key not in seen:
-                kept_pictures.append(picture)
-                seen.add(picture.key)
-                room -= 1
-        scene_pictures[each.scene_step_id] = kept_pictures
-
-    library, look, recovered = newest.get("library"), newest.get("see"), newest.get("recovery")
-    evidence = next(
-        (
-            each
-            for each in reversed(conversation)
-            if isinstance(each, StepFinished) and each.pictures and each.scene_step_id is None
-        ),
-        None,
-    )
-    if recovered is not None:
-        # Keep a requested scene page together when older pictures compete with it.
-        others = (
-            0
-            if _is_step_recovery(recovered)
-            else sum(each is not None for each in (library, look, evidence))
-        )
-        count = min(len(recovered.pictures), max(0, room - others))
-        reserved[recovered.call_id] = count
-        room -= count
-    evidence_count = (
-        min(len(evidence.pictures), max(0, room - int(library is not None) - int(look is not None)))
-        if evidence is not None
-        else 0
-    )
-    room -= evidence_count
-    if look is not None:
-        count = min(len(look.pictures), max(0, room - int(library is not None)))
-        reserved[look.call_id] = count
-        room -= count
-    if library is not None:
-        count = min(len(library.pictures), room)
-        reserved[library.call_id] = count
-        room -= count
-    older_room = min(room, MOST_OLDER_PICTURES)
-
-    kept: list[Happened] = []
-    for each in reversed(conversation):
-        if isinstance(each, Said) and each.pictures and each.marked_message is not None:
-            shown = marked_pictures.get(each.marked_message)
-            if shown is None:
-                shown = each.pictures[:older_room]
-                older_room -= len(shown)
-            if len(shown) < len(each.pictures):
-                each = each.model_copy(
-                    update={
-                        "pictures": shown,
-                        "text": (
-                            f"{each.text}\n{len(each.pictures) - len(shown)} of "
-                            f"{len(each.pictures)} "
-                            "pictures from these marks are no longer shown. "
-                            f"{marked_fixes_hint(each.marked_message)}"
-                        ),
-                    }
-                )
-        elif isinstance(each, StepFinished) and each.pictures:
-            step_id = each.scene_step_id
-            if step_id is not None and step_id in scene_pictures:
-                pictures = scene_pictures[step_id]
-            elif each is evidence:
-                pictures = each.pictures[:evidence_count]
-            else:
-                count = min(len(each.pictures), older_room)
-                older_room -= count
-                pictures = each.pictures[:count]
-            if len(pictures) < len(each.pictures):
-                hint = (
-                    step_recovery_hint(step_id)
-                    if step_id is not None
-                    else "Call see_page to show the page and look through its library pictures."
-                )
-                each = each.model_copy(
-                    update={
-                        "pictures": pictures,
-                        "text": (
-                            f"{each.text}\n{len(each.pictures) - len(pictures)} of "
-                            f"{len(each.pictures)} pictures from this note are no longer shown. "
-                            f"{hint}"
-                        ),
-                    }
-                )
-        elif isinstance(each, ToolUse) and each.pictures:
-            if each.call_id in reserved:
-                count = reserved[each.call_id]
-            else:
-                count = min(len(each.pictures), older_room)
-                older_room -= count
-            if count < len(each.pictures):
-                each = each.model_copy(
-                    update={
-                        "pictures": each.pictures[:count],
-                        "result": (
-                            f"{each.result}\n{len(each.pictures) - count} of "
-                            f"{len(each.pictures)} pictures from this answer are no longer shown. "
-                            f"{recovery_hint(each)}"
-                        ),
-                    }
-                )
-        kept.append(each)
-    return kept[::-1]
-
-
-def _fresh_marked_pictures(pictures: list[Shown], room: int) -> list[Shown]:
-    """Keep a whole frame per fix first, then fill remaining space in display order."""
-    if len(pictures) <= room:
-        return pictures
-    primary: dict[str, int] = {}
-    for index, picture in enumerate(pictures):
-        # The producer's labels group the whole frame, close-ups and owner's photos
-        # under the same `Fix N` prefix. The whole frame, when ready, is first.
-        primary.setdefault(picture.label.partition(":")[0], index)
-    keep = set(list(primary.values())[:room])
-    for index in range(len(pictures)):
-        if len(keep) == room:
-            break
-        keep.add(index)
-    return [picture for index, picture in enumerate(pictures) if index in keep]
 
 
 def scene_step_page(reference: object) -> tuple[int, int] | None:

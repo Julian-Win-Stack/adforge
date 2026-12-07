@@ -27,12 +27,12 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import page_video_watch, picture_budget, tasks
+from agents import page_video_watch, tasks
 from agents.models import SystemNote
 from chat.models import Session, StepLine
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import ModelRequest, Shown, StepFinished, Turn
+from gateway.types import ModelRequest, Turn
 from jobs import product_videos, step_lines
 from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.models import Job, PageVideoWatch, Product
@@ -439,19 +439,6 @@ def test_a_task_and_recovery_retire_a_watch_whose_accepted_file_has_changed(
     page_video_watch.recover(worker_started=True)
     assert not PageVideoWatch.objects.exists()
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.PAGE_VIDEOS).exists()
-
-
-def test_evidence_that_exceeds_the_picture_limit_tells_the_producer_how_to_find_it() -> None:
-    evidence = StepFinished(
-        text="Here is the video evidence.",
-        pictures=[Shown(label=f"Picture {number}", key=str(number)) for number in range(3)],
-        passive=True,
-    )
-    (fitted,) = picture_budget.fit([evidence], most_pictures=1)
-    assert isinstance(fitted, StepFinished)
-    assert fitted.pictures == evidence.pictures[:1]
-    assert "2 of 3 pictures" in fitted.text
-    assert "Call see_page" in fitted.text
 
 
 @pytest.mark.parametrize("failed", [False, True])
