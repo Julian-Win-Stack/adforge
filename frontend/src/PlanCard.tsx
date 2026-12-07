@@ -32,15 +32,44 @@ function selectedWords(event: MouseEvent<HTMLElement>) {
   );
 }
 
-/** The index of the set length (not the idea's own, `null`) nearest an idea's `seconds`. */
-function nearestLength(lengths: (number | null)[], seconds: number) {
-  let nearest = -1;
-  lengths.forEach((length, index) => {
-    const best = nearest < 0 ? null : lengths[nearest]!;
-    if (length !== null && (best === null || Math.abs(length - seconds) < Math.abs(best - seconds)))
-      nearest = index;
-  });
-  return nearest;
+type LengthQuestion = Extract<CardQuestion, { key: "length" }>;
+
+/** How far an ad may land from a set length (the server's pace.LENGTH_ALLOWANCE_SECONDS). */
+const LENGTH_ALLOWANCE_SECONDS = 3;
+
+/** How a step offering the length the idea needs shows its choices for an idea of `seconds`.
+ * The idea's own length takes the place of the set length it is about, so the owner sees
+ * "About 15 seconds" and "About 30 seconds" and no 15 beside a 14-second idea: from 12 to 22
+ * seconds is about 15, from 23 to 33 about 30. An idea further out shows its own seconds
+ * beside every set length. `stand` is the set length's index the idea's own length replaces,
+ * or -1. */
+function lengthStep(question: LengthQuestion, seconds: number) {
+  const set = question.seconds.flatMap((length, index) =>
+    length === null ? [] : [{ length, index }],
+  );
+  const lengths = set.map(({ length }) => length);
+  const near =
+    seconds >= Math.min(...lengths) - LENGTH_ALLOWANCE_SECONDS &&
+    seconds <= Math.max(...lengths) + LENGTH_ALLOWANCE_SECONDS
+      ? set.reduce((best, one) =>
+          Math.abs(one.length - seconds) < Math.abs(best.length - seconds) ? one : best,
+        )
+      : undefined;
+  const shown = question.seconds.map((length, index) => ({
+    index,
+    seconds: length ?? near?.length ?? seconds,
+  }));
+  return {
+    stand: near?.index ?? -1,
+    labels: shown.map(({ seconds }) => `About ${seconds} seconds`),
+    tradeoffs: question.tradeoffs.map((tradeoff, index) =>
+      question.seconds[index] === null ? (near ? question.tradeoffs[near.index] : "") : tradeoff,
+    ),
+    order: shown
+      .filter(({ index }) => index !== near?.index)
+      .sort((one, other) => one.seconds - other.seconds)
+      .map(({ index }) => index),
+  };
 }
 
 /** The Ideas card (or an older Plan card): its opening as agent text, then one filled card
@@ -137,33 +166,20 @@ export function PlanCardView({
   const pickedLength =
     length?.seconds.findIndex((seconds) => seconds === lengthIdea?.seconds) ?? -1;
   const lengthPick = needed || pickedLength < 0 ? length?.pick : pickedLength;
-  const choices =
-    length && lengthPick !== undefined && !needed
-      ? { ...chosen, length: chosen.length ?? lengthPick }
-      : chosen;
-  // The idea's own length stands in for the set length nearest it, so the owner sees only
-  // "About 15 seconds" and "About 30 seconds": an idea of 14 seconds is about 15, and 15 is
-  // not offered beside it. A tap on that set length shows as the idea's own length.
-  const nearest =
-    length && needed && lengthIdea ? nearestLength(length.seconds, lengthIdea.seconds) : -1;
-  const lengthLabels =
-    length && nearest >= 0
-      ? length.seconds.map((seconds) => `About ${seconds ?? length.seconds[nearest]} seconds`)
-      : undefined;
-  const lengthTradeoffs =
-    length && nearest >= 0
-      ? length.tradeoffs.map((tradeoff, index) =>
-          length.seconds[index] === null ? length.tradeoffs[nearest] : tradeoff,
-        )
-      : undefined;
-  const lengthOrder =
-    length && nearest >= 0
-      ? length.seconds
-          .map((seconds, index) => ({ index, seconds: seconds ?? length.seconds[nearest]! }))
-          .filter(({ index }) => index !== nearest)
-          .sort((one, other) => one.seconds - other.seconds)
-          .map(({ index }) => index)
-      : undefined;
+  const lengthView =
+    length && needed && lengthIdea ? lengthStep(length, lengthIdea.seconds) : undefined;
+  // A tap on the set length the idea's own length replaces shows as the idea's own length,
+  // and is sent as it: no length, so the idea keeps its own.
+  const { length: tapped, ...notTapped } = chosen;
+  const choices = !length
+    ? chosen
+    : needed
+      ? tapped === lengthView?.stand
+        ? notTapped
+        : chosen
+      : lengthPick !== undefined
+        ? { ...chosen, length: tapped ?? lengthPick }
+        : chosen;
   const savedChoice = (question: OtherQuestion) => {
     const index = answer?.[question.key];
     return typeof index === "number" ? index : undefined;
@@ -176,12 +192,12 @@ export function PlanCardView({
       .join(" · ");
   const answersSummary = questions
     .map((question) => {
-      if (question.key === "length" && lengthLabels) {
+      if (question.key === "length" && lengthView) {
         const saved = savedChoice(question);
         const typed = typeof answer?.target_seconds === "number";
         if (saved === undefined)
-          return typed || savedIdeas.length === 0 ? undefined : lengthLabels[0];
-        return lengthLabels[saved];
+          return typed || savedIdeas.length === 0 ? undefined : lengthView.labels[0];
+        return lengthView.labels[saved];
       }
       return question.choices[savedChoice(question) ?? -1];
     })
@@ -199,7 +215,7 @@ export function PlanCardView({
     if (question === undefined) return undefined;
     const saved = answered ? savedChoice(question) : choices[question.key];
     if (question.key !== "length" || !needed) return saved;
-    return saved === undefined || saved === nearest ? 0 : saved;
+    return saved === undefined || saved === lengthView?.stand ? 0 : saved;
   })();
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
 
@@ -391,9 +407,7 @@ export function PlanCardView({
               chosen={shownChoice}
               pick={question.key === "length" ? (lengthPick ?? question.pick) : question.pick}
               why={question.key === "length" ? lengthIdea?.length_reason : undefined}
-              labels={question.key === "length" ? lengthLabels : undefined}
-              tradeoffs={question.key === "length" ? lengthTradeoffs : undefined}
-              order={question.key === "length" ? lengthOrder : undefined}
+              shown={question.key === "length" ? lengthView : undefined}
               readOnly={readOnly}
               disabled={sending}
               onChoose={(index) => setChosen((was) => ({ ...was, [question.key]: index }))}
@@ -680,9 +694,7 @@ function Question({
   chosen,
   pick,
   why,
-  labels,
-  tradeoffs,
-  order,
+  shown,
   readOnly,
   disabled,
   onChoose,
@@ -691,12 +703,9 @@ function Question({
   chosen: number | undefined;
   pick: number;
   why?: string;
-  /** Words shown for each choice in place of the saved ones. */
-  labels?: string[];
-  /** A length step's line under each choice, in place of the saved ones. */
-  tradeoffs?: string[];
-  /** The indexes of the choices shown, in the order shown; every choice when absent. */
-  order?: number[];
+  /** A length step's words and line for each choice in place of the saved ones, and the
+   * indexes of the choices shown, in the order shown. */
+  shown?: { labels: string[]; tradeoffs: string[]; order: number[] };
   readOnly: boolean;
   disabled: boolean;
   onChoose: (index: number) => void;
@@ -717,10 +726,10 @@ function Question({
         aria-labelledby={readOnly ? undefined : name}
         className="plan-card-rows"
       >
-        {(order ?? question.choices.map((_, index) => index)).map((index) => {
-          const choice = labels?.[index] ?? question.choices[index];
+        {(shown?.order ?? question.choices.map((_, index) => index)).map((index) => {
+          const choice = shown?.labels[index] ?? question.choices[index];
           const tradeoff =
-            question.key === "length" ? (tradeoffs ?? question.tradeoffs)[index] : undefined;
+            question.key === "length" ? (shown?.tradeoffs ?? question.tradeoffs)[index] : undefined;
           const picked = index === chosen;
           const recommendationId =
             question.key === "length" && index === pick ? `${name}-pick-${index}` : undefined;

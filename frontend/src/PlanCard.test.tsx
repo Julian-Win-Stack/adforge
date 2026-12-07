@@ -681,7 +681,7 @@ test("a rejected answer keeps the card open and can be sent again", async () => 
   expect(posted[1].body).toEqual(posted[0].body);
 });
 
-test("a tapped about 30 seconds stays picked when the idea itself is about 30", async () => {
+test("a tapped About 30 on an idea that is about 30 makes the idea at its own length", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: neededCard() })]);
   const card = within(screen.getByRole("form", { name: "Ideas card" }));
   await userEvent.click(next());
@@ -696,8 +696,39 @@ test("a tapped about 30 seconds stays picked when the idea itself is about 30", 
   );
 
   await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
-  await waitFor(() => expect(posted[0]?.body).toEqual({ choices: { length: 2 }, ideas: [1] }));
+  await waitFor(() => expect(posted[0]?.body).toEqual({ choices: {}, ideas: [1] }));
 });
+
+test.each([
+  [8, ["About 8 seconds", "About 15 seconds", "About 30 seconds"]],
+  [12, ["About 15 seconds", "About 30 seconds"]],
+  [33, ["About 15 seconds", "About 30 seconds"]],
+  [45, ["About 15 seconds", "About 30 seconds", "About 45 seconds"]],
+])(
+  "an idea of %i seconds is offered as about 15 or 30 only within 3 seconds of them",
+  async (seconds, offered) => {
+    const planCard = neededCard();
+    const own = { ...idea("A long walk", "Gift", seconds), length_reason: "Its own steps." };
+    planCard.questions = [
+      { key: "plan", asks: "Which idea?", choices: [own], pick: 0 },
+      NEEDED_LENGTH,
+    ];
+    await session([LINK, said("agent", "", { plan_card: planCard })]);
+    const card = within(screen.getByRole("form", { name: "Ideas card" }));
+    await userEvent.click(next());
+
+    const radios = card.getAllByRole("radio");
+    expect(radios.map((radio) => radio.getAttribute("aria-label"))).toEqual(offered);
+    const pick = card.getByRole("radio", { description: /Agent's pick/ });
+    expect(pick.getAttribute("aria-label")).toBe(
+      offered.includes(`About ${seconds} seconds`)
+        ? `About ${seconds} seconds`
+        : seconds < 23
+          ? "About 15 seconds"
+          : "About 30 seconds",
+    );
+  },
+);
 
 test("each idea shows the whole ad, its feeling and numbered shots; an older idea shows neither", async () => {
   const scarf: CardPlan = {
