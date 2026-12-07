@@ -22,7 +22,7 @@ from . import pace
 def speech_budget() -> str:
     """Describe the speech limits using the same pace as the plan checks."""
     words_per_second = pace.FIXED_WORDS_PER_SECOND
-    shortest = pace.SHORTEST_CLIP_SECONDS
+    shortest = pace.SHORTEST_SPOKEN_CLIP_SECONDS
     longest_line = pace.LONGEST_BROLL_LINE_SECONDS
     return (
         f"Speech is planned at {words_per_second:g} words a second. A filmed clip runs the "

@@ -1,10 +1,12 @@
 """Film and choose the Producer's own scene clips."""
 
+from dataclasses import replace
 from decimal import Decimal
+from functools import cache
 
 from django.db import transaction
 from django.db.models import QuerySet
-from pydantic import Field
+from pydantic import BaseModel, Field, FiniteFloat, create_model
 
 from adforge import file_store
 from chat import messages
@@ -12,8 +14,9 @@ from chat.models import Attachment, Message
 from gateway import gateway
 from gateway.call_observer import NOT_SUBMITTED
 from gateway.models import ModelCall
-from gateway.types import RefusedForMoney
+from gateway.types import RefusedForMoney, ToolSpec
 from jobs import (
+    assembly,
     colours,
     cut_and_send,
     face_swap,
@@ -108,8 +111,9 @@ FILM_PICTURE_HELP = (
     "scene's saved cast."
 )
 FILM_SECONDS_HELP = (
-    "Source clip length, 5 to 15 whole seconds. Code fits missing or "
-    "out-of-range values and makes room for the line."
+    "The video model stretches the action to fill its time. Ask a little more than the "
+    "action takes at real speed so you can trim the spare time. Null asks a little more than "
+    "the planned seconds for a silent clip. Code makes room for any spoken line."
 )
 FILM_END_PICTURE_HELP = (
     "End picture made from this starting picture, if needed. The clip lands on "
@@ -379,9 +383,10 @@ class FilmScene(AdTool):
                 asked = pace.h3_clip_seconds(count) if count else pace.SHORTEST_CLIP_SECONDS
             else:
                 asked = pace.h3_planned_clip_seconds(
-                    min(max(scene.seconds, 0), pace.LONGEST_CLIP_SECONDS)
+                    min(max(scene.seconds, 0), pace.LONGEST_CLIP_SECONDS), spoken=bool(count)
                 )
-        seconds = min(max(asked, pace.SHORTEST_CLIP_SECONDS), pace.LONGEST_CLIP_SECONDS)
+        minimum = pace.SHORTEST_SPOKEN_CLIP_SECONDS if count else pace.SHORTEST_CLIP_SECONDS
+        seconds = min(max(asked, minimum), pace.LONGEST_CLIP_SECONDS)
         if count and pace.h3_line_problem(
             count, cut_seconds=min(seconds, pace.h3_clip_seconds(count))
         ):
@@ -730,22 +735,34 @@ def _different_shot(filmed: AgentFixTry, previous: AgentFixTry) -> bool:
 
 
 def shortfall_note(
-    scene: Scene, run: SceneAgentRun, clean_seconds: CleanSeconds | None, *, can_refilm: bool
+    scene: Scene,
+    run: SceneAgentRun,
+    clean_seconds: CleanSeconds | None,
+    *,
+    can_refilm: bool,
+    action_cut: bool = False,
 ) -> str:
     """How long a kept clean stretch plays against the scene's plan, and how to make up the
-    time. Empty when it is within half a second of the plan."""
+    time. For an action cut, account for any lost time. For other cuts, allow half a second."""
     if clean_seconds is None or scene.seconds is None:
         return ""
     start, end = clean_seconds
     duration = Decimal(str(end)) - Decimal(str(start))
     planned = Decimal(str(scene.seconds))
     missing = planned - duration
-    if missing <= Decimal("0.5"):
+    if missing <= (0 if action_cut else Decimal("0.5")):
         return ""
     plays = (
         f"\nScene {scene.number} will play {float(duration):g} seconds of its planned "
         f"{float(planned):g}."
     )
+    unit = "second" if missing == 1 else "seconds"
+    if action_cut:
+        return (
+            plays + f" To make up the {float(missing):g} {unit}, let a neighbouring scene whose "
+            "action is still going play longer with set_cut_windows. If none has more action, "
+            "add a short shot the story is still missing with add_scene."
+        )
     left = CLIP_TRIES - run.clips if can_refilm else 0
     again = f"film again ({left} {'try' if left == 1 else 'tries'} left)" if left > 0 else ""
     if scene.line and work._keeps_clip_sound(scene):
@@ -756,7 +773,6 @@ def shortfall_note(
             + (f" To keep the whole line, {again}." if again else "")
         )
     ways = "let a neighbouring scene with spare clean footage play longer with set_cut_windows"
-    unit = "second" if missing == 1 else "seconds"
     return (
         plays
         + f" To make up the {float(missing):g} {unit}, {ways}"
@@ -840,7 +856,34 @@ class ReuseSceneClip(AdTool):
         return answer + (f" {caution}" if caution else "")
 
 
-class KeepSceneClip(AdTool, KeepClip):
+class _SeenFirst(BaseModel):
+    """The last base so Pydantic puts these boxes first in the Producer's form."""
+
+    seen_in_frames: str = Field(
+        default="",
+        description="Write what happens in the try you keep, second by second as seen in its "
+        "frames. Say when the action starts, when it is over and what looks wrong. Fill the "
+        "boxes below from what you see here.",
+    )
+    action_over_at: FiniteFloat | None = Field(
+        default=None,
+        description="The second in this clip when its action is over, from what you wrote above. "
+        "Use null when the action runs to the end. The video model fills spare time with slow "
+        "motion or a held frame, so code ends the scene about "
+        f"{pace.SECONDS_PAST_THE_ACTION:g} seconds after the action and tells you what plays.",
+    )
+
+
+@cache
+def _require_frame_account(offered: type[BaseModel]) -> type[BaseModel]:
+    """Require the box in the offered form while still running older saved calls."""
+    description = _SeenFirst.model_fields["seen_in_frames"].description
+    return create_model(
+        offered.__name__, __base__=offered, seen_in_frames=(str, Field(description=description))
+    )
+
+
+class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
     __doc__ = (
         "Finish the run with the best filmed try that shows the scene's purpose. Small flaws "
         "outside the product can stay when the take shows the purpose. About two clean seconds "
@@ -858,6 +901,11 @@ class KeepSceneClip(AdTool, KeepClip):
         default=None,
         description=KEY_MOMENT_HELP,
     )
+
+    @classmethod
+    def spec(cls, *, asks_why: bool = False) -> ToolSpec:
+        offered = super().spec(asks_why=asks_why)
+        return replace(offered, arguments=_require_frame_account(offered.arguments))
 
     def run(self, call: ToolCall) -> str:
         with transaction.atomic():
@@ -889,6 +937,8 @@ class KeepSceneClip(AdTool, KeepClip):
             note, clean_seconds, clean_repair = self._clean_note(clip, words)
             if words and clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
+            action_cut, action_note = self._action_cut(scene, clip, clean_seconds)
+            clean_seconds = action_cut or clean_seconds
             marked, mark_note = self._key_moment_mark(scene, clip, clean_seconds)
             restored = _keep(
                 run.agent_fix,
@@ -901,7 +951,11 @@ class KeepSceneClip(AdTool, KeepClip):
             )
             # Keeping a try puts back the plan it was filmed for, so measure against that.
             shortfall = shortfall_note(
-                restored, run, clean_seconds, can_refilm=self.try_number != 0
+                restored,
+                run,
+                clean_seconds,
+                can_refilm=self.try_number != 0,
+                action_cut=action_cut is not None,
             )
             record_repairs(restored, clean_repair, mark_note)
             kept = run.agent_fix.kept
@@ -929,9 +983,33 @@ class KeepSceneClip(AdTool, KeepClip):
             return scene_agent.checkpoint_ending(
                 call,
                 run,
-                f"Kept {label} for scene {scene.number}.\n{note}{shortfall}"
+                f"Kept {label} for scene {scene.number}.\n{note}{action_note}{shortfall}"
                 + (f"\n{mark_note}" if mark_note else ""),
             )
+
+    def _action_cut(
+        self, scene: Scene, clip: ProducedItem, clean_seconds: CleanSeconds | None
+    ) -> tuple[CleanSeconds | None, str]:
+        over_at, clip_end = self.action_over_at, clip.seconds
+        if over_at is None or clip_end is None:
+            return None, ""
+        if scene.line and work._keeps_clip_sound(scene):
+            return (
+                None,
+                "\nThe action cut was skipped because this clip carries the scene's spoken line.",
+            )
+        bounds = clean_seconds or work.clip_time_range(scene.clean_seconds, clip.pk)
+        start, end = bounds or (0.0, clip_end)
+        stop = min(over_at + pace.SECONDS_PAST_THE_ACTION, clip_end)
+        if (
+            stop >= end
+            or Decimal(str(stop)) - Decimal(str(start)) < Decimal(1) / assembly.FRAME_RATE
+        ):
+            return None, ""
+        return [start, stop], (
+            f"\nThe action is over at {over_at:g} s, so the scene plays from {start:g} to "
+            f"{stop:g} s of this clip."
+        )
 
     def _key_moment_mark(
         self, scene: Scene, clip: ProducedItem, clean_seconds: CleanSeconds | None

@@ -386,7 +386,7 @@ def _free_length_findings(scene: ScenePlan) -> list[_Finding]:
             )
         ]
     words = len((scene.line or "").split())
-    source_seconds = h3_planned_clip_seconds(seconds)
+    source_seconds = h3_planned_clip_seconds(seconds, spoken=bool(words))
     limit = math.floor(min(source_seconds, LONGEST_BROLL_LINE_SECONDS) * FIXED_WORDS_PER_SECOND)
     if words > limit:
         problem = h3_line_problem(words, cut_seconds=source_seconds)

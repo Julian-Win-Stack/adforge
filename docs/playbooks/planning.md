@@ -29,7 +29,7 @@ This playbook gives advice. A line that code checks says so.
 - Pick a look that suits any shop photos the ad uses.
 - Set a product shot in the place where the product is used and draw it with the shop's photos as product references. A shop photo can start the shot when it shows that place or the original pixels are the point, such as a hallmark, signature or texture.
 - An ad made only of zooms on photos reads as a slideshow, so give it a shot where something visibly happens, such as a hand lifting the product or the product opening.
-- A shot plays as long as its action takes at real speed, usually four to eight seconds. A shot under two seconds is too short to read. Cut a shot under five seconds from a five-second source clip and choose which part plays. Follow the owner's requested number of shots, photos or length.
+- A shot plays as long as its action takes at real speed. The video model fills extra time with slow motion or a held frame. A small action such as a lift, look or reaction takes two to three seconds. A walk or camera travel takes longer. A first shot under 1.5 seconds or a later one under 2 seconds is hard to read. Ask each silent clip a little longer than its shot and trim it to the part that plays. Follow the owner's requested number of shots, photos or length.
 - A story with more to show gets more beats rather than slower shots, because a slowed shot reads as slow motion.
 - Start moving in the first second, with the camera already moving or a hand coming in. Skip a held still or a fade from black.
 - When the owner asked for a length, keep the finished ad within half a second of it.

@@ -43,7 +43,7 @@ from .conftest import (
     results_of,
 )
 from .library_photos import label, page_photo
-from .test_free_scene_plan import free_from_checked
+from .test_free_scene_plan import free_from_checked, free_plan, free_scene
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
@@ -316,11 +316,18 @@ def test_a_spoken_scene_kept_short_says_its_line_will_be_cut(
     clean_end = planned - 1.5
     producer.told(
         "Use the clean part of that clip.",
-        keep(1, still_wrong=fault, clean_seconds=[0, clean_end]),
+        keep(
+            1,
+            still_wrong=fault,
+            clean_seconds=[0, clean_end],
+            seen_in_frames="The hand stops moving at second two, but the presenter keeps talking.",
+            action_over_at=2,
+        ),
         "I kept the usable part.",
     )
     [kept] = results_of("keep_clip")
     assert kept.startswith("Kept try 1 for scene 1")
+    assert "The action cut was skipped because this clip carries the scene's spoken line." in kept
     [shortfall] = [said for said in kept.splitlines() if said.startswith("Scene 1 will play")]
     # No other shot can bring back cut words, so only a new try is offered.
     assert f"{clean_end:g}" in shortfall and "3 tries left" in shortfall
@@ -565,7 +572,7 @@ def test_clip_lengths_are_fitted_and_the_agent_can_end_a_run_with_no_clip(
     assert not any(version["in_ad"] for version in card["versions"])
 
 
-@pytest.mark.parametrize(("planned", "expected"), [(None, 5), (0, 5), (19, 15)])
+@pytest.mark.parametrize(("planned", "expected"), [(None, 3), (0, 3), (19, 15)])
 def test_film_fits_an_unusable_planned_length(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -586,6 +593,28 @@ def test_film_fits_an_unusable_planned_length(
     assert f"Code set the clip to {expected} seconds" in answer
     producer.steps.run_held()
     assert handoffs("make_broll_clip")[-1]["seconds"] == expected
+
+
+@pytest.mark.parametrize(("asked", "expected"), [(None, 4), (3, 3)])
+def test_film_sends_short_silent_clips_to_the_video_model(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    asked: int | None,
+    expected: int,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_on_the_plan_form(producer, fake_model, product_page_url, free_plan(free_scene(seconds=3)))
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw the scene.", draw(), turn())
+    producer.steps.run_held()
+
+    producer.told("Film the scene.", film(seconds=asked), turn())
+    producer.steps.run_held()
+
+    [request] = handoffs("make_broll_clip")
+    assert request["seconds"] == expected
 
 
 def test_example_film_removes_a_duplicate_and_makes_room_for_the_owners_part(

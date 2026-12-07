@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pytest_django import Settings
 
+from agents.scene_agent.keep_clip import KeepClip
 from gateway.fake import FakeModel, turn
 from jobs import assembly, work
 from jobs.beats import Beats
@@ -31,6 +32,57 @@ def _fake_render(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # Keep the real cuts and captions while skipping the movie encode.
     monkeypatch.setattr(assembly, "join", encode)
+
+
+@pytest.mark.parametrize(("clean", "start"), [(None, 0), ([1, 4.5], 1)])
+def test_the_producer_keeps_the_action_and_a_little_spare_time(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    clean: list[float] | None,
+    start: int,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    planned = product_plan()
+    planned["key_moment"] = 2
+    planned["scenes"][0]["seconds"] = 4.5
+    write_product_plan(producer, fake_model, product_page_url, planned)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Draw both scenes.", [draw(1), draw(2)])
+    producer.steps.run_held()
+    producer.told("Film both scenes.", [film(1, seconds=5), film(2)])
+    producer.steps.run_held()
+
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    schema = tools["keep_clip"].arguments.model_json_schema()
+    assert list(schema["properties"])[:2] == ["seen_in_frames", "action_over_at"]
+    assert "seen_in_frames" in schema["required"]
+    assert "seen_in_frames" not in KeepClip.spec().arguments.model_fields
+    producer.told(
+        "Keep the clips and see where they play.",
+        keep(
+            1,
+            seen_in_frames="The camera moves until second two.",
+            action_over_at=2,
+            clean_seconds=clean,
+        ),
+        keep(2),
+        ("set_cut_windows", {}),
+    )
+    kept, _ = results_of("keep_clip")
+    assert f"The action is over at 2 s, so the scene plays from {start} to 2.5 s" in kept
+    assert kept.index("set_cut_windows") < kept.index("add_scene")
+    assert "film again" not in kept
+    assert f"Scene 1 uses clip seconds {start} to 2.5" in results_of("set_cut_windows")[-1]
+
+    if clean is None:
+        job = Job.objects.get()
+        _keep_music(job, fake_model.compose(model="fake", prompt="Gentle percussion", seconds=16))
+        monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1.6, 2.4, 3.2, 4]))
+        producer.told("Fit the shots to the music.", ("set_cut_windows", {}))
+        assert "Scene 1 uses clip seconds 0 to 2.4" in results_of("set_cut_windows")[-1]
 
 
 def test_kept_clean_seconds_bound_the_join_and_its_beat_fit(

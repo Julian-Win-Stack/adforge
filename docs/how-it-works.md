@@ -63,15 +63,20 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned
    ending or crop, or with example pictures. A watched moment of a video the owner sent goes with the examples; the shop's page videos are for watching only and never reach filming.
-   Code adds product, reference and speech lines using the planned speaker's voice.
+   Code adds product, reference and speech lines using the planned speaker's voice. A silent clip
+   defaults to at least half a second over the planned action, rounded up within 3 to 15 seconds.
+   A clip with a spoken line still has a 5-second minimum.
    The same Producer gets the clip's
    frames, check findings and words heard. It has up to two filmed tries as written, then two
    for a different scene that serves the same purpose. It can `keep_clip` with a finding and
    the clean seconds or `give_up` with a reason and an alternative. Giving up is accepted
    while tries remain, and the tool advises a different shot first. A failed scene can prompt
    a change to the whole ad. [Filming](../backend/agents/one_agent_filming.py) · [Clip judge](../backend/jobs/clip_judge.py)
-   A shorter clean stretch can be kept. When it is more than half a second short, the answer
-   gives its playing time and suggests extending a neighbouring scene. If the cut drops
+   Before keeping a clip, the Producer describes what its frames show second by second and can
+   mark when the action ends. The mark can shorten the kept stretch to half a second after the
+   action when the clip does not carry the scene's spoken line. If the action cut leaves a
+   shortfall, the answer suggests extending a neighbouring scene with more action, or adding a
+   short shot the story is missing. Other short clean stretches can also be kept. If a clean cut drops
    spoken words, the answer recommends a refilm when there is a remaining try
    (`backend/agents/one_agent_filming.py:shortfall_note`).
 5. **Edit and join.** The last settled scene triggers the editing tips. It also brings the

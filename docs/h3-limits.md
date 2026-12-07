@@ -145,8 +145,8 @@ limits.
 - **How we get around it:**
   - Lines are planned at 2.8 words a second wherever length is counted (`jobs/pace.py:FIXED_WORDS_PER_SECOND`).
   - Length is words ÷ 2.8 + 0.6 s, rounded up, 5 to 15 s (`jobs/pace.py:h3_clip_seconds`). A line over 14 s is refused before filming, never cut (`agents/one_agent_filming.py:FilmScene.clip_seconds`).
-  - A drawn scene of someone using or wearing the product with music alone films without speech, at the planned length rounded up to whole seconds within 5 to 15 s. Assembly cuts to the planned length, mutes the clip's audio and plays the music (`agents/one_agent_filming.py:film`, `jobs/work.py:assemble_ad`, #832).
-  - A 2- to 5-second shot can play a selected window from a 5-second source clip. The planning playbook suggests one action at real speed and tells the Producer to follow the owner's requested length or number of shots (#945).
+  - H3 accepted 3- and 4-second requests on Dec 6 2026 and returned clips of exactly 3.0 and 4.0 s. Requests for 2 s are untested. A silent clip is asked at the smallest whole number at least 0.5 s longer than its planned shot, within 3 to 15 s (`jobs/pace.py:h3_planned_clip_seconds`). Clips with a spoken line still have a 5-second minimum.
+  - A kept clip can end 0.5 s after its action ends, within the stretch kept. When the clip carries the scene's spoken line, the action cut is skipped so the words can play (`agents/one_agent_filming.py:KeepSceneClip`). Assembly mutes clips for music-only scenes (`jobs/work.py:assemble_ad`).
   - Planning checks report short lines and plans over the owner's target. They leave the words and scene order alone. A checked exact line from the owner can stay short and film at the same 5-second minimum (`jobs/owner_direction.py:keeps_exact_line`, `jobs/work.py:run_checks`, #550). This exception is covered by mocked chat tests.
   - Voice words never ask for a slow pace (`jobs/planning.py:NEVER_SLOW`).
   - Real pace is measured per clip and posted as a `pace` developer notice; it never fails a clip (`jobs/clip_words.py:record_pace`).
