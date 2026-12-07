@@ -12,7 +12,15 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from chat import messages, session_copy
-from chat.models import Folder, MarkedVideo, Message, PictureProgress, Session, StepLine
+from chat.models import (
+    Folder,
+    MarkedVideo,
+    Message,
+    PictureProgress,
+    Session,
+    SharedVideo,
+    StepLine,
+)
 from evals.owner_notes.chat import Chat
 from gateway.fake import FakeModel, turn
 from jobs.models import (
@@ -355,8 +363,9 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
                 belongs.add(model)
                 grew = True
 
-    # Waiting lines and drawing progress belong to live work in the original chat.
-    assert set(session_copy.MODELS) == belongs - {StepLine, PictureProgress}
+    # Waiting lines and drawing progress belong to live work in the original chat. Shared
+    # links stay with the original's videos: a copy shares nothing until its owner says so.
+    assert set(session_copy.MODELS) == belongs - {StepLine, PictureProgress, SharedVideo}
 
 
 def test_every_json_field_of_a_copied_table_is_known_to_hold_row_ids_or_not() -> None:

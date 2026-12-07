@@ -19,8 +19,26 @@
 		file_server
 	}
 
-	# The page itself. Any other path is the page's own, so it gets index.html.
+	# A shared video (spec #1330), open to anyone holding its link, with no sign-in. Django
+	# checks the link's code and names the one file in X-Shared-File; Caddy sends that file
+	# itself, with the byte ranges phones need to play it as it loads. Only Django's answer
+	# can name a file: the header is read from the response, never from the request.
+	handle /shared/* {
+		header X-Robots-Tag noindex
+		reverse_proxy backend:8000 {
+			@named header X-Shared-File *
+			handle_response @named {
+				root * /srv
+				rewrite * {rp.header.X-Shared-File}
+				file_server
+			}
+		}
+	}
+
+	# The page itself. Any other path is the page's own, so it gets index.html. A shared
+	# video's page (/watch/...) is open to anyone with the link, so search engines skip it.
 	handle {
+		header /watch/* X-Robots-Tag noindex
 		root * /srv/site
 		try_files {path} /index.html
 		file_server

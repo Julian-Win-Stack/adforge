@@ -165,7 +165,10 @@ function addMark(
 test("marking a finished ad opens that video and one tenth controls update the scene chip", async () => {
   const { paused } = await renderMarkableAd();
   const { trigger, inPanel, player } = openMarkFix();
-  expect(panel().getByRole("link", { name: "Download" }).nextElementSibling).toBe(trigger);
+  // The actions read Download, Share, Mark a fix.
+  const share = panel().getByRole("link", { name: "Download" }).nextElementSibling;
+  expect(share?.textContent).toBe("Share");
+  expect(share?.nextElementSibling).toBe(trigger);
   expect(player.getAttribute("src")).toBe("/media/finished.mp4");
   expect(player.controls).toBe(false);
   expect(player.muted).toBe(false);

@@ -6,6 +6,7 @@ import type { MarkFixSource } from "./MarkFixPanel";
 import { SceneCardView } from "./ScenePanel";
 import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
 import { FullscreenFrame } from "./FullscreenFrame";
+import { ShareBox, ShareButton, useShare } from "./ShareVideo";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
  * first (none while it is still being made). `cut` says whether the newest video's scene times
@@ -39,6 +40,7 @@ export function isNarrow(): boolean {
  * narrow screen it covers the chat, and a swipe to the right closes it. */
 export function AdsPanel({
   id,
+  sessionId,
   ads,
   shown,
   onChoose,
@@ -48,6 +50,8 @@ export function AdsPanel({
   earlier,
 }: {
   id: string;
+  /** The chat the videos are in, for sharing them; null before the chat is made. */
+  sessionId: string | null;
   ads: PanelAd[];
   shown: PanelAd;
   onChoose: (ad: number) => void;
@@ -143,6 +147,7 @@ export function AdsPanel({
       >
         <AdView
           key={`${shown.ad}:${shown.work.revision}`}
+          sessionId={sessionId}
           entry={shown}
           onMarkFix={onMarkFix}
           ask={ask?.ad === shown.ad ? ask : null}
@@ -153,14 +158,54 @@ export function AdsPanel({
   );
 }
 
+/** A row of an ad's earlier versions: play it, download it, or share it. */
+function EarlierVersion({
+  sessionId,
+  video,
+  number,
+  playing,
+  onPlay,
+}: {
+  sessionId: string | null;
+  video: PanelAd["videos"][number];
+  number: number;
+  playing: boolean;
+  onPlay: () => void;
+}) {
+  const share = useShare({
+    sessionId: sessionId ?? "",
+    message: video.message,
+    position: video.attachment.position,
+  });
+  return (
+    <li aria-current={playing ? "true" : undefined}>
+      <span>Version {number}</span>
+      <button type="button" aria-label={`Play version ${number}`} onClick={onPlay}>
+        Play
+      </button>
+      <a href={video.attachment.url} download aria-label={`Download version ${number}`}>
+        Download
+      </a>
+      {sessionId !== null && (
+        <>
+          <ShareButton share={share} label={`Share version ${number}`} />
+          <ShareBox share={share} />
+        </>
+      )}
+    </li>
+  );
+}
+
 /** One ad's tab: its video and the way to keep it, or the line that it is still being made;
  * the scene bar; and the scene the owner opened. */
 function AdView({
+  sessionId,
   entry,
   ask,
   earlier,
   onMarkFix,
 }: {
+  sessionId: string | null;
   entry: PanelAd;
   ask: SceneAsk | null;
   earlier: EarlierAsk | null;
@@ -180,6 +225,11 @@ function AdView({
   const older = videos.slice(0, -1);
   const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
   const isNewest = showing === newest;
+  const newestShare = useShare({
+    sessionId: sessionId ?? "",
+    message: newest?.message ?? 0,
+    position: newest?.attachment.position ?? 0,
+  });
   // The scene times of the video playing; the newest one's only while they match the scenes.
   const times = showing && (!isNewest || entry.cut) ? (showing.attachment.scene_times ?? []) : [];
   // One part per scene of the video, numbered as the video's cut numbers it; `scene` is the
@@ -252,6 +302,7 @@ function AdView({
             <a className="results-panel-download" href={newest?.attachment.url} download>
               Download
             </a>
+            {sessionId !== null && <ShareButton share={newestShare} />}
             <button
               type="button"
               className="results-panel-mark-fix"
@@ -283,29 +334,21 @@ function AdView({
               </button>
             )}
           </div>
+          {sessionId !== null && <ShareBox share={newestShare} />}
           {listOpen && older.length > 0 && (
             <ol className="results-panel-earlier" aria-label="Earlier versions">
               {older
                 .map((one, index) => ({ one, index }))
                 .reverse()
                 .map(({ one, index }) => (
-                  <li key={one.attachment.url} aria-current={showing === one ? "true" : undefined}>
-                    <span>Version {index + 1}</span>
-                    <button
-                      type="button"
-                      aria-label={`Play version ${index + 1}`}
-                      onClick={() => play(index)}
-                    >
-                      Play
-                    </button>
-                    <a
-                      href={one.attachment.url}
-                      download
-                      aria-label={`Download version ${index + 1}`}
-                    >
-                      Download
-                    </a>
-                  </li>
+                  <EarlierVersion
+                    key={one.attachment.url}
+                    sessionId={sessionId}
+                    video={one}
+                    number={index + 1}
+                    playing={showing === one}
+                    onPlay={() => play(index)}
+                  />
                 ))}
             </ol>
           )}
