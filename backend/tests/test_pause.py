@@ -54,7 +54,12 @@ def pause(api: APIClient, session_id: str) -> dict[str, Any]:
 def scene_call(scene: int, why: str) -> tuple[str, dict[str, Any]]:
     return (
         "draw_scene_picture",
-        {"scene": scene, "description": why, "why": why},
+        {
+            "scene": scene,
+            "real_size": "The whole mug, about a palm high.",
+            "description": why,
+            "why": why,
+        },
     )
 
 

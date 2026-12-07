@@ -270,6 +270,7 @@ def draw(scene: int, shows: str, ad: int | None = None) -> tuple[str, dict[str, 
         {
             **({"ad": ad} if ad else {}),
             "scene": scene,
+            "real_size": "The whole mug, about a palm high.",
             "description": shows,
             "why": "The plan is approved and this picture is independent.",
         },
