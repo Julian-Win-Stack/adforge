@@ -31,37 +31,54 @@ from .work import END_CARD_SMALLEST_CROP
 
 EXAMPLE_HEADING = "Working end card for this ad"
 
-_STYLE = """
-@keyframes card-photo { from { opacity:0; transform:scale(.94) } to { opacity:1; transform:none } }
-@keyframes card-logo {
-  from { opacity:0; transform:translateY(-30px) } to { opacity:1; transform:none }
-}
-@keyframes card-rise {
-  from { opacity:0; transform:translateY(105%) } to { opacity:1; transform:none }
-}
-@keyframes card-sweep { from { transform:translateX(-115%) } to { transform:translateX(115%) } }
-#example-card { position:absolute; inset:0; text-align:center; font-family:Inter; }
-#example-card .card-logo { position:absolute; top:294px; left:400px; width:280px; height:115px;
-  object-fit:contain; mix-blend-mode:multiply; animation:card-logo .40s ease-out .05s both; }
-#example-card .card-photo { position:absolute; top:435px; border-radius:28px; overflow:hidden;
-  box-shadow:0 18px 40px #0006; animation:card-photo .45s ease-out both; }
-#example-card .card-photo img { width:100%; height:100%; object-fit:contain; }
-#example-card .card-sweep { position:absolute; inset:0;
+_BOTTOM_STRIP = assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM
+# The stack fills the frame between the covered top and bottom strips, clear of the right
+# strip on both sides. Its spacer, as tall as the bottom strip is taller than the top one,
+# puts a card that fits on the frame's middle. A taller card squeezes the spacer away first
+# and rises; only then does the photo get smaller, keeping its shape.
+_STYLE = f"""
+@keyframes card-photo {{
+  from {{ opacity:0; transform:scale(.94) }} to {{ opacity:1; transform:none }}
+}}
+@keyframes card-logo {{
+  from {{ opacity:0; transform:translateY(-30px) }} to {{ opacity:1; transform:none }}
+}}
+@keyframes card-rise {{
+  from {{ opacity:0; transform:translateY(105%) }} to {{ opacity:1; transform:none }}
+}}
+@keyframes card-sweep {{
+  from {{ transform:translateX(-115%) }} to {{ transform:translateX(115%) }}
+}}
+#example-card {{ position:absolute; inset:0; text-align:center; font-family:Inter; }}
+#example-card .card-stack {{ position:absolute; top:{words_page.SAFE_TOP}px;
+  bottom:{_BOTTOM_STRIP}px; left:{assembly.SAFE_RIGHT}px; right:{assembly.SAFE_RIGHT}px;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; }}
+#example-card .card-stack::before {{ content:"";
+  flex:0 1000 {_BOTTOM_STRIP - words_page.SAFE_TOP}px; }}
+#example-card .card-stack > * {{ flex-shrink:0; }}
+#example-card .card-logo {{ width:280px; height:115px; margin-bottom:26px;
+  object-fit:contain; mix-blend-mode:multiply; animation:card-logo .40s ease-out .05s both; }}
+#example-card .card-photo {{ position:relative; flex-shrink:1; min-height:240px;
+  margin-bottom:23px; border-radius:28px;
+  overflow:hidden; box-shadow:0 18px 40px #0006; animation:card-photo .45s ease-out both; }}
+#example-card .card-photo img {{ width:100%; height:100%; object-fit:contain; }}
+#example-card .card-sweep {{ position:absolute; inset:0;
   background:linear-gradient(104deg,transparent 25%,#fff7 50%,transparent 75%);
-  animation:card-sweep .65s ease-in-out 1.15s both; }
-#example-card .card-copy { position:absolute; inset:978px 135px auto 100px; display:grid; gap:13px;
-  justify-items:center; }
-#example-card .card-row { overflow:hidden; max-width:100%; }
-#example-card .card-row > div { animation:card-rise .40s ease-out both; }
-#example-card .card-name, #example-card .card-price {
+  animation:card-sweep .65s ease-in-out 1.15s both; }}
+#example-card .card-copy {{ display:grid; gap:13px; justify-items:center; width:100%; }}
+#example-card .card-row {{ overflow:hidden; max-width:100%; }}
+#example-card .card-row > div {{ animation:card-rise .40s ease-out both; }}
+#example-card .card-name > div {{ display:-webkit-box; -webkit-box-orient:vertical;
+  -webkit-line-clamp:4; overflow:hidden; }}
+#example-card .card-name, #example-card .card-price {{
   font:700 67px/.99 'Cormorant Garamond',serif;
-}
-#example-card .card-fact, #example-card .card-trust, #example-card .card-url {
+}}
+#example-card .card-fact, #example-card .card-trust, #example-card .card-url {{
   font:600 31px/1.15 Inter;
-}
-#example-card .card-action > div {
+}}
+#example-card .card-action > div {{
   border-radius:36px; padding:17px 66px; color:white; font:800 34px/1 Inter;
-}
+}}
 """
 
 
@@ -239,11 +256,8 @@ def working_card(job: Job) -> str:
             )
         scale = min(1.0, 570 / w, 520 / h)
         width, height = round(w * scale), round(h * scale)
-        left = round((1040 - width) / 2)
-        top = 435 + round((520 - height) / 2)
         photo_html = (
-            f'<div class="card-photo" style="width:{width}px;height:{height}px;'
-            f'left:{left}px;top:{top}px">'
+            f'<div class="card-photo" style="height:{height}px;aspect-ratio:{width}/{height}">'
             f'<img src="{escape(chosen.name)}" alt="">'
             '<!-- The light sweep is optional. --><div class="card-sweep"></div></div>'
         )
@@ -267,6 +281,6 @@ def working_card(job: Job) -> str:
     return (
         f"<style>{_STYLE}</style>\n"
         '<section id="example-card" data-start="end-card:start" data-end="end-card:end" '
-        f'style="background:{ground};color:{ink}">\n{logo_html}\n{photo_html}\n'
-        f'<div class="card-copy">\n{parts}\n</div></section>'
+        f'style="background:{ground};color:{ink}">\n<div class="card-stack">\n{logo_html}\n'
+        f'{photo_html}\n<div class="card-copy">\n{parts}\n</div>\n</div></section>'
     )
