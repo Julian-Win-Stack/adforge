@@ -78,8 +78,9 @@ TOOLS = {
         "refused, fix the problem and submit it again in the same turn.\n\n"
         "When several ideas were approved on the card or in chat, give each ad a different "
         "opening shot. Reuse saved pictures or scenes when they serve the idea.\n\n"
-        "For a shorter or longer ad, give the new target and whole plan. Show the plan and "
-        "wait for go. Once approved, make only what is still needed, then join."
+        "For a shorter or longer ad, give the new target and whole plan. When the owner asked "
+        "for it, tell them the new plan in a few lines and carry on: make only what is still "
+        "needed, then join."
     ),
     "edit_scene": AFTER_EDIT,
     "add_scene": AFTER_EDIT,
@@ -87,8 +88,10 @@ TOOLS = {
     "reorder_scenes": AFTER_EDIT,
     "use_version": (
         "Let any film in progress on the scene finish before putting an earlier version "
-        "back. If restoring the voice or presenter needs refilming, wait for the owner's "
-        "approval. If the owner used the scene card, the app makes the swap and join."
+        "back. When the owner asked for that version, restore it even if it needs filming "
+        "again with the current voice or presenter, and say in one line what is filmed "
+        "again. If you can't tell which version they mean, ask one short question. If the "
+        "owner used the scene card, the app makes the swap and join."
     ),
     "keep_try": ("Wait for a film already in progress on that scene."),
     "create_music": (
@@ -97,11 +100,11 @@ TOOLS = {
     ),
     "create_person": "Use the owner's photo number for the cast member when they supply one.",
     "remake_person": (
-        "Ask for the required refilm approval and wait. Clear agreement to the request in "
-        "the owner's own words counts. A no, question, unclear answer, silence or agreement "
-        "to something else does not. Give the request number and their whole reply when "
-        "they agree. Give their attachment number for a replacement photo. Tell them if a "
-        "safety filter stops the photo replacement."
+        "When the owner asked for this change and you are sure what they want, make it: "
+        "the call changes the person and marks the scenes to film again. Say in one line "
+        "what is filmed again. If you can't tell which person or ad they mean, ask one "
+        "short question first. Give their attachment number for a replacement photo. Tell "
+        "them if a safety filter stops the photo replacement."
     ),
     "set_place": "Use this to give a scene a place or to edit the place it has.",
     "correct_product_card": (

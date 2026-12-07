@@ -320,7 +320,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert {(tool["type"], tool["strict"]) for tool in tools.values()} == {("function", True)}
     for tool in ("remake_person", "use_version"):
         properties = tools[tool]["parameters"]["properties"]
-        assert "approval" in properties and "cost_quote" not in properties
+        assert not {"approval", "confirmation", "cost_quote"} & properties.keys()
     read_page = tools["read_page"]
     assert read_page["description"].startswith("Start a job for an ad")
     assert read_page["parameters"]["required"] == ["link", "target_seconds", "why", "not_asked"]

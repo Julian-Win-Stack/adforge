@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.db import models
 from django.db.models import Sum
 
+# Marks a saved replan (a plan rewritten after the owner wrote). The value is kept for saved rows.
 REPLAN_GO = "replan go"
 PLAN_DETAIL = "plan_detail"
 AUTOMATIC_PAGE_CALL = "call_owner_product_link_"

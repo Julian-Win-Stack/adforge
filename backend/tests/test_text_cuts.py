@@ -324,7 +324,7 @@ def test_plan_edits_keep_text_ready_and_only_footage_needs_filming(
     assert paid_for() == paid
 
 
-def test_an_approved_voice_change_only_refilms_footage_and_leaves_the_text_ready(
+def test_a_voice_change_only_refilms_footage_and_leaves_the_text_ready(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
     write_an_owner_text_plan(
@@ -338,16 +338,9 @@ def test_an_approved_voice_change_only_refilms_footage_and_leaves_the_text_ready
     paid = paid_for()
     change = {"remake": "voice", "voice": "Calm with a clear, low tone."}
 
-    producer.told("Can you change the voice?", ("remake_person", change), "Please confirm.")
-    approval = ToolCall.objects.get(tool="remake_person")
-    confirm = "Yes, change the voice."
-    producer.told(
-        confirm,
-        ("remake_person", {**change, "approval": approval.pk, "confirmation": confirm}),
-        "I changed the voice.",
-    )
+    producer.told("Can you change the voice?", ("remake_person", change), "I changed the voice.")
 
-    assert "filming scene 1 again" in approval.result
+    assert "Refilm scene 1." in ToolCall.objects.get(tool="remake_person").result
     speaker.refresh_from_db()
     text.refresh_from_db()
     assert speaker.status == Scene.Status.PLANNED

@@ -230,17 +230,12 @@ def test_a_new_voice_refilms_only_the_spoken_scene_and_an_extra_view_keeps_its_o
 
     proposal = {"name": "presenter", "remake": "voice", "voice": voice}
     producer.told(
-        "Can the voice sound brighter?", ("remake_person", proposal), "Here is the quote."
-    )
-    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    assert "scene 1" in quote.result
-    assert "$" not in quote.result
-    confirmation = "Yes, use the brighter voice."
-    producer.told(
-        confirmation,
-        ("remake_person", {**proposal, "approval": quote.pk, "confirmation": confirmation}),
+        "Can the voice sound brighter?",
+        ("remake_person", proposal),
         "I'll refilm the spoken scene.",
     )
+    assert ToolCall.objects.filter(tool="remake_person").count() == 1
+    assert "$" not in results_of("remake_person")[-1]
     assert job.scenes.get(number=1).status == Scene.Status.PLANNED
     assert "Refilm scene 1." in results_of("remake_person")[-1]
     music_scene.refresh_from_db()
