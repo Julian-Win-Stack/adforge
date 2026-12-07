@@ -4,11 +4,11 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents import asked_changes
+from agents import asked_changes, one_agent_changes
 from agents.models import AskedChange, AskedChangeFiling, SystemNote
-from chat.models import Attachment
+from chat.models import Attachment, Message
 from gateway.fake import FakeModel, turn
-from gateway.types import ClipFailed
+from gateway.types import ClipFailed, Said
 from jobs import card_versions, plan_edits, stale
 from jobs.library import OwnerPhoto, library_of
 from jobs.models import Job, ProducedItem, SceneStep
@@ -114,6 +114,46 @@ def test_changes_are_filed_before_filming_and_the_one_agent_makes_the_revision(
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
     assert results_of("assemble_ad")[-1].startswith("Assembled the ad")
     assert job.produced.filter(kind="finished_ad").count() == 2
+
+
+def test_whole_ad_notes_reach_the_producer_word_for_word_and_are_no_scene_note(
+    planned: None,
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    producer.told("Make the ad.", [draw(1), draw(2)], "I started the pictures.")
+    producer.steps.run_held()
+    producer.told("Film the ad.", [film(1), film(2)], "I'm filming both scenes.")
+    producer.steps.run_held()
+    producer.told(
+        "Join it.",
+        [keep(1), keep(2)],
+        ("create_music", {}),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+        "Here's the ad.",
+    )
+    sad = "Ad 1, whole ad: The music is too sad.\nMake it feel happier."
+    price = "Ad 1, whole ad: Show the price at the end."
+    closer = "Ad 1, scene 2: Show the mug closer."
+    words = f"{sad}\n{price}\n{closer}"
+    producer.told(words, "I'll make the music happier and add the price.")
+
+    said = [
+        item.text
+        for item in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(item, Said) and item.by == "user"
+    ]
+    assert words in said[-1]
+    # The whole-ad lines name no scene; only the scene line does.
+    message = Message.objects.filter(role="user").order_by("seq").last()
+    assert message is not None and message.text == words
+    scenes = {scene.number: scene for scene in Job.objects.get().scenes.all()}
+    assert one_agent_changes._scene_note(message, scenes[2])
+    assert not one_agent_changes._scene_note(message, scenes[1])
+    message.text = f"{sad}\n{price}"
+    assert not any(one_agent_changes._scene_note(message, scene) for scene in scenes.values())
 
 
 def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
