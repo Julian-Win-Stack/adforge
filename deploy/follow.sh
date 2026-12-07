@@ -15,22 +15,38 @@ branch_file=${FOLLOW_BRANCH_FILE:-/etc/adforge-follow/branch}
 state=${FOLLOW_STATE:-/var/lib/adforge-follow}
 log=${FOLLOW_LOG:-/var/log/adforge-follow/follow.log}
 busy_exit=75 # deploy.sh: ads were still running, nothing was restarted
-# After a restart the API must answer (401 without a key) within this long.
+# After a restart the API must answer (401 without a key) within this long, and then, after
+# the settle time, every service must still run with no restarts.
 health_url=${FOLLOW_HEALTH_URL:-http://127.0.0.1:8000/api/auth/check/}
 health_seconds=${FOLLOW_HEALTH_SECONDS:-90}
+settle_seconds=${FOLLOW_SETTLE_SECONDS:-20}
+compose=(docker compose -f "$repo/deploy/compose.yml")
 
 mkdir -p "$state" "$(dirname "$log")"
 say() { echo "$(date -u +%FT%TZ) $*" >> "$log"; }
 
-app_answers() {
-  local waited=0 code
+# What is wrong with the app after a restart, or nothing.
+health_problem() {
+  local waited=0 code running service restarted
   while true; do
     code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$health_url")
-    [[ "$code" =~ ^[234] ]] && return 0
-    ((waited >= health_seconds)) && return 1
+    [[ "$code" =~ ^(200|204|401)$ ]] && break
+    if ((waited >= health_seconds)); then
+      echo "the API doesn't answer after ${health_seconds} s (got ${code:-nothing})"
+      return
+    fi
     sleep 3
     waited=$((waited + 3))
   done
+  sleep "$settle_seconds"
+  running=$("${compose[@]}" ps --status running --services)
+  for service in backend worker beat web; do
+    grep -qx "$service" <<< "$running" || { echo "$service isn't running"; return; }
+  done
+  # shellcheck disable=SC2046 # container ids, no spaces
+  restarted=$(docker inspect -f '{{.Name}} {{.RestartCount}}' \
+    $("${compose[@]}" ps -q backend worker beat web) | awk '$2 > 0 { print $1 }' | xargs)
+  [[ -z "$restarted" ]] || echo "restarted since the deploy: $restarted"
 }
 
 # One deploy at a time: a check while a deploy runs leaves; "now" waits for it.
@@ -62,14 +78,18 @@ out=$(mktemp)
 FORCE=$force DEPLOY_WAIT_MINUTES=${DEPLOY_WAIT_MINUTES:-30} \
   "$repo/deploy/deploy.sh" "$branch" > "$out" 2>&1
 code=$?
-cat "$out" >> "$(dirname "$log")/deploys.log"
+deploys_log="$(dirname "$log")/deploys.log"
+cat "$out" >> "$deploys_log"
+# deploy.sh's output for the last deploys only.
+tail -n 5000 "$deploys_log" > "$deploys_log.new" && mv "$deploys_log.new" "$deploys_log"
 if [[ $code == 0 ]]; then
   git -C "$repo" rev-parse HEAD > "$state/deployed"
   rm -f "$state/failed"
-  if app_answers; then
+  problem=$(health_problem)
+  if [[ -z "$problem" ]]; then
     say "live: $branch $(cut -c1-7 "$state/deployed"), app answers"
   else
-    say "live: $branch $(cut -c1-7 "$state/deployed"), but THE APP DOESN'T ANSWER after ${health_seconds} s (docker compose -f deploy/compose.yml logs backend)"
+    say "live: $branch $(cut -c1-7 "$state/deployed"), but NOT HEALTHY: $problem (docker compose -f deploy/compose.yml logs)"
   fi
 elif [[ $code == "$busy_exit" ]]; then
   say "ads still working, nothing restarted; the next check tries again"

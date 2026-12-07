@@ -10,6 +10,8 @@
 #   DEPLOY_WAIT_MINUTES  how long to wait for running ads before giving up (default 60; it
 #                        then exits 75 and restarts nothing)
 #   FORCE=1              restart without waiting, killing whatever is running
+# Exits 75 ("try again later", for deploy/follow.sh) when ads were still running at the end of
+# the wait or another deploy is running, and 76 when the backend couldn't say what runs.
 # Each deploy saves the database to ~/deploy-backups/before-deploy-<UTC time>.sql.gz and
 # keeps the last 5 (the deploying user can't write /srv; nightly saves are in backup.sh).
 set -euo pipefail
@@ -36,17 +38,23 @@ print(producers + steps, f'{producers} producers and {steps} steps are working')
 }
 
 wait_until_idle() {
-  local waited=0 count said
+  local waited=0 count said asked
   while true; do
     read -r count said < <(busy) || true
+    asked=1
     if [[ ! "${count:-}" =~ ^[0-9]+$ ]]; then
-      count=1 said="couldn't ask the backend what is running"
+      count=1 said="couldn't ask the backend what is running" asked=0
     fi
     echo "$said"
     [[ "$count" == 0 ]] && return 0
     if ((waited >= wait_minutes * 60)); then
+      if [[ $asked == 0 ]]; then
+        # Not "busy": waiting on a broken backend would hold back the fix for it.
+        echo "Still couldn't ask the backend what is running after ${wait_minutes} minutes; nothing was restarted. FORCE=1 deploys anyway." >&2
+        exit 76
+      fi
       echo "Still busy after ${wait_minutes} minutes; nothing was restarted. Try again later, or FORCE=1 to kill them." >&2
-      exit 75 # "try again later", told apart from a failure by deploy/follow.sh
+      exit 75
     fi
     sleep "$check_every"
     waited=$((waited + check_every))
@@ -67,12 +75,30 @@ save_database() {
   ls -1t "$backups"/before-deploy-*.sql.gz | tail -n +6 | xargs -r rm --
 }
 
+check_migrations() {
+  # On the new image, before anything stops: a model change with no migration, or two
+  # same-numbered migrations from two branches, would break the restarted app.
+  if ! "${compose[@]}" run --rm --no-deps -T backend python manage.py makemigrations --check --dry-run; then
+    echo "The new code's database changes are missing or clash (makemigrations --check above); nothing was restarted." >&2
+    exit 1
+  fi
+}
+
+# One deploy at a time, whoever starts it (deploy/follow.sh or a person, as any user): the
+# lock is on the repo's .git folder, which every deploying user can open.
+exec 9< "$(git rev-parse --git-dir)"
+if ! flock -n 9; then
+  echo "another deploy is running; nothing was done. Try again when it ends." >&2
+  exit 75
+fi
+
 if [[ $# -gt 0 ]]; then
   git fetch origin "$1"
   git checkout --detach FETCH_HEAD
 fi
 
 "${compose[@]}" build
+check_migrations
 
 # A failed ps stops here (set -e), rather than skipping the wait and the save.
 running=$("${compose[@]}" ps --status running --services)

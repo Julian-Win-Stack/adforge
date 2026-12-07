@@ -80,10 +80,12 @@ answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask f
 - Start or update: `deploy/deploy.sh [branch-or-commit]`. With no argument it builds what
   is checked out, local changes included.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
-- What `deploy.sh` does, in order: fetch and check out the branch; build the new images
-  while the old ones keep running; if ads are being made, check every 30 s (printing how
-  many) until none are, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 75 and
-  restarts nothing); save the database to
+- What `deploy.sh` does, in order: leave at once (exit 75) if another deploy is running;
+  fetch and check out the branch; build the new images while the old ones keep running; stop
+  if the new code's migrations are missing or clash (`makemigrations --check`); if ads are
+  being made, check every 30 s (printing how many) until none are, for up to
+  `DEPLOY_WAIT_MINUTES` (default 60; then it exits 75 and restarts nothing, or 76 if the
+  backend couldn't say what runs); save the database to
   `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
   stops the deploy); then restart on the built images. `FORCE=1` skips the wait.
 - Never start a second worker, and never restart the worker while ads are being made: a
@@ -97,7 +99,8 @@ answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask f
 
 A machine can follow one branch: every 20 s `deploy/follow.sh` asks GitHub where the branch
 is, and when it has moved, runs `deploy.sh <branch>`. A push is live about a minute later,
-with no one asked. deploy.sh still builds first and waits for running ads (here up to 30 min;
+with no one asked. Then it checks the app: the API answers, and 20 s later every service still
+runs with no restarts; the result is one line in its log ("app answers" or "NOT HEALTHY: ..."). deploy.sh still builds first and waits for running ads (here up to 30 min;
 if ads still run then, the next check tries again). A commit whose deploy failed is left
 alone until the branch moves again.
 

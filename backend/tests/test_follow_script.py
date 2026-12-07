@@ -23,6 +23,18 @@ echo "curl $*" >> "$CALLS.curl"
 printf '%s' "${FAKE_HEALTH:-401}"
 """
 
+# The services running after the restart ($FAKE_RUNNING) and the worker's restart count.
+FAKE_DOCKER = r"""#!/usr/bin/env bash
+args=" $* "
+if [[ "$args" == *" ps --status running --services "* ]]; then
+  printf '%s\n' ${FAKE_RUNNING:-backend worker beat web db redis}
+elif [[ "$args" == *" ps -q "* ]]; then
+  printf 'c1\nc2\n'
+elif [[ "$1" == inspect ]]; then
+  printf '/adforge-backend-1 0\n/adforge-worker-1 %s\n' "${FAKE_RESTARTS:-0}"
+fi
+"""
+
 
 class Box:
     """An origin with branches, a checkout of it with the fake deploy.sh, and follow.sh's
@@ -40,8 +52,9 @@ class Box:
         self.calls.touch()
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
-        (self.bin / "curl").write_text(FAKE_CURL)
-        (self.bin / "curl").chmod(0o755)
+        for name, body in {"curl": FAKE_CURL, "docker": FAKE_DOCKER}.items():
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
         subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.work)], check=True)
         (self.work / "deploy").mkdir()
@@ -82,6 +95,7 @@ class Box:
                 **os.environ,
                 "PATH": f"{self.bin}:{os.environ['PATH']}",
                 "FOLLOW_HEALTH_SECONDS": "0",
+                "FOLLOW_SETTLE_SECONDS": "0",
                 "CALLS": str(self.calls),
                 "FOLLOW_REPO": str(self.repo),
                 "FOLLOW_BRANCH_FILE": str(self.branch_file),
@@ -128,10 +142,28 @@ def test_an_app_that_does_not_answer_after_the_restart_is_logged(tmp_path: Path)
 
     box.check(FAKE_HEALTH="000")
 
-    assert "APP DOESN'T ANSWER" in box.log.read_text()
+    assert "NOT HEALTHY: the API doesn't answer" in box.log.read_text()
     # It runs, so the next check doesn't deploy it again.
     assert box.deployed() == box.git("rev-parse", "main")
     assert box.check() == []
+
+
+def test_a_missing_page_is_not_an_answer(tmp_path: Path) -> None:
+    box = Box(tmp_path)
+
+    box.check(FAKE_HEALTH="404")
+
+    assert "NOT HEALTHY: the API doesn't answer" in box.log.read_text()
+
+
+def test_a_stopped_or_restarting_worker_is_not_healthy(tmp_path: Path) -> None:
+    box = Box(tmp_path)
+    box.check(FAKE_RUNNING="backend beat web db redis")
+    assert "NOT HEALTHY: worker isn't running" in box.log.read_text()
+
+    box.push("main", "next")
+    box.check(FAKE_RESTARTS="3")
+    assert "NOT HEALTHY: restarted since the deploy: /adforge-worker-1" in box.log.read_text()
 
 
 def test_switching_the_branch_deploys_the_new_one(tmp_path: Path) -> None:
