@@ -58,6 +58,7 @@ const brandMarks = new Set([
   '.plan-card-row[data-picked="true"]',
   '.plan-card-row[data-picked="true"] .plan-card-tick',
   ".plan-card-pick",
+  ".latest-versions-new", // the New mark on a changed ad in the Latest versions box
   ".plan-card-gift-box", // the ask for the shop's own gift box on the Ideas card
   ".plan-card-gift-box-icon",
   ".plan-card-gift-box-words strong",

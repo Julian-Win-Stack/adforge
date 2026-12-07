@@ -665,7 +665,9 @@ test("the finished ad stands out as the owner's ad, ready to download", async ()
   ]);
 
   const thread = screen.getByRole("list", { name: "Conversation" });
-  expect(within(thread).getByRole("button", { name: /^Your ad/ }).textContent).toBe("Your adWatch");
+  expect(within(thread).getByRole("button", { name: /^Your ad/ }).textContent).toBe(
+    "Your adWatchNew",
+  );
   const ad = screen.getByRole("region", { name: "Your ads" });
   const download = within(ad).getByRole("link", { name: "Download" });
   expect(download.getAttribute("href")).toBe("/media/ad.mp4");

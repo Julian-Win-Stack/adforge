@@ -2223,6 +2223,58 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-13);
 }
 
+/* The chat's one Latest versions box: each ad's newest video, the changed ones marked New. */
+.latest-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-12);
+  background: var(--surface);
+}
+
+.latest-versions-heading {
+  margin: 0 2px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.latest-versions-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.latest-versions .finished-card {
+  width: 100%;
+  background: var(--surface-2);
+}
+
+.latest-versions .finished-card:hover {
+  background: var(--surface-3);
+}
+
+.latest-versions-new {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-pill);
+  color: var(--accent-text);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+}
+
+/* A message whose only video moved into the Latest versions box keeps its words alone. */
+.attachments:empty {
+  display: none;
+}
+
 .sound {
   display: flex;
   align-items: center;
