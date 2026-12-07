@@ -262,6 +262,7 @@ def make_the_ad(
                 "kind": kind,
                 "shots": shots_for(15 if seconds < 23 else 30),
                 "title": title,
+                "story": f"{opening} The presenter shows what the product does.",
                 "built_on": shop.page_text,
                 "reason_seen": "The presenter uses the product during a familiar task.",
                 "special_shot": "A close shot shows the product doing the task.",

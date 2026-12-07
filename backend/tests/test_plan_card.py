@@ -70,6 +70,7 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
     seconds = idea["seconds"]
     return {
         **{key: value for key, value in idea.items() if key != "seconds"},
+        "story": f"{idea['title']} begins with the mug in use and ends on its finish.",
         "shots": shots_for(seconds),
         "reason_seen": f"A held mug makes the reason for {idea['title']} visible.",
         "special_shot": f"The close shot shows the mug's finish for {idea['title']}.",
@@ -207,6 +208,16 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
     )
 
     card = _the_card(api, session_id)
+    offered = next(
+        tool for tool in producer.fake_model.turns_taken[-1].tools if tool.name == "show_plan_card"
+    )
+    idea_schema = offered.arguments.model_json_schema()["$defs"]["OneAgentIdea"]
+    assert next(iter(idea_schema["properties"])) == "story"
+    assert "story" in idea_schema["required"]
+    saved_choices = PlanCard.objects.get(pk=card["id"]).card["questions"][0]["choices"]
+    assert [choice["story"] for choice in saved_choices] == [
+        _card_idea(idea)["story"] for idea in ideas
+    ]
     assert all(
         str(timezone.localdate()) in received["snapshot"] for received in handoffs("produce")
     )
@@ -258,7 +269,7 @@ def _the_card(api: APIClient, session_id: str) -> dict[str, Any]:
     return shown
 
 
-def test_a_worker_resumes_a_card_saved_before_the_spoken_line_count_was_required(
+def test_a_worker_resumes_a_card_saved_before_new_private_idea_boxes_were_required(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     with (
@@ -277,11 +288,13 @@ def test_a_worker_resumes_a_card_saved_before_the_spoken_line_count_was_required
     assert not checkpoint.finished and _the_card(api, session_id)["id"] == saved.pk
     for idea in checkpoint.arguments["ideas"]:
         del idea["spoken_lines"]
+        del idea["story"]
     checkpoint.result = ""
     checkpoint.save(update_fields=["arguments", "result"])
     saved.card.pop("whole_ad")
     for idea in saved.card["questions"][0]["choices"]:
         del idea["spoken_lines"]
+        del idea["story"]
     saved.save(update_fields=["card"])
 
     the_producer_died(session_id)
@@ -663,6 +676,7 @@ def test_a_card_that_cannot_show_is_still_refused(
         ("buy_reasons", (), "the buy_reasons box is blank."),
         ("special_shot", ("ideas", 0), "idea 1, 'Hot all morning', has a blank special_shot box."),
         ("reason_seen", ("ideas", 0), "idea 1, 'Hot all morning', has a blank reason_seen box."),
+        ("story", ("ideas", 1), "idea 2, 'Fits the cup holder', has a blank story box."),
         (
             "product_where",
             ("ideas", 0, "shots", 0),
@@ -718,7 +732,7 @@ def test_a_card_accepts_private_boxes_without_judging_their_words(
     card = deepcopy(CARD)
     card.update(special="x", buyers="x", buy_reasons="x")
     for idea in card["ideas"]:
-        idea.update(special_shot="x", reason_seen="x")
+        idea.update(story="x", special_shot="x", reason_seen="x")
         for shot in idea["shots"]:
             shot.update(product_where="x", differs_from_before="x")
 
@@ -727,7 +741,7 @@ def test_a_card_accepts_private_boxes_without_judging_their_words(
     saved = PlanCard.objects.get(pk=_the_card(api, session_id)["id"]).card
     assert [saved[box] for box in ("special", "buyers", "buy_reasons")] == ["x"] * 3
     for idea in saved["questions"][0]["choices"]:
-        assert idea["special_shot"] == idea["reason_seen"] == "x"
+        assert idea["story"] == idea["special_shot"] == idea["reason_seen"] == "x"
         assert all(
             shot["product_where"] == shot["differs_from_before"] == "x" for shot in idea["shots"]
         )
@@ -1050,8 +1064,10 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     shown = _the_card(api, session_id)
     assert shown["state"] == "answered"
     # The producer reads the whole chosen plan with the owner's answer.
-    told = str(given_to_the_producer(3))
+    told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
     assert f"built on: What makes {title} different." in told
+    for idea in card["ideas"]:
+        assert (idea["story"] in told) == (idea["title"] == title)
     assert f"{card_seconds} seconds" in told
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved 3 scenes")

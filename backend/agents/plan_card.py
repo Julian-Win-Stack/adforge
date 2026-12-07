@@ -138,6 +138,13 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
 class _ReasonFirst(BaseModel):
     """The last base so Pydantic puts these fields first in the Producer's form."""
 
+    story: str = Field(
+        description="Write this first: the whole ad in your own words, as long as it needs. "
+        "Describe who is in it, where it takes place, what happens moment by moment, what "
+        "each person does, what the viewer understands and feels, and why this product "
+        "belongs in it. The boxes after this one sum up what you write here, and the plan "
+        "starts from it. The shop owner does not see this box."
+    )
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
     feeling: str | None = Field(
         default=None,
@@ -543,7 +550,7 @@ class OneAgentShowPlanCard(ShowPlanCard):
     def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if problem := super()._problem(job, question_numbers):
             return problem
-        for box in ("special_shot", "reason_seen"):
+        for box in ("story", "special_shot", "reason_seen"):
             for number, idea in enumerate(self.ideas, start=1):
                 if not getattr(idea, box).strip():
                     return f"idea {number}, {idea.title!r}, has a blank {box} box."
@@ -751,6 +758,7 @@ def gift_box_number(card: dict[str, Any]) -> int | None:
 
 
 _NOT_SHOWN = {
+    "story",
     "who_is_on_screen",
     "face_on_screen",
     "spoken_lines",
@@ -1229,6 +1237,8 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         f"built on: {idea['built_on']} {line}: {idea['opens']} Why it fits: {why}"
         + (f" Different from their video: {difference}" if difference else "")
     )
+    if story := idea.get("story"):
+        detail += f" The story you wrote for it: {story}"
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
             f"{number}. {shot['shows']}"
