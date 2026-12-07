@@ -45,6 +45,7 @@ from gateway.types import (
 from jobs import notices
 
 from .conftest import chat, picture, recorded, shop_owner
+from .traced import Traces
 
 
 class Look(BaseModel):
@@ -251,7 +252,7 @@ def status_error(
 
 @pytest.mark.django_db
 def test_a_second_turn_uploads_only_new_pictures_and_still_records_every_picture(
-    anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch, traces: Traces
 ) -> None:
     content = {f"photo-{i}.png": picture(12, 12, (i, 0, 0)) for i in range(3)}
     read = MagicMock(side_effect=content.__getitem__)
@@ -262,7 +263,7 @@ def test_a_second_turn_uploads_only_new_pictures_and_still_records_every_picture
     session = Session.objects.create(owner=shop_owner())
     pictures = [Shown(label=f"Photo {i}", key=key) for i, key in enumerate(content)]
 
-    for count in (2, 3):
+    for count in (2, 3, 3):
         take_turn(
             session=session,
             purpose="produce",
@@ -290,6 +291,13 @@ def test_a_second_turn_uploads_only_new_pictures_and_still_records_every_picture
     call = ModelCall.objects.last()
     assert call is not None
     assert call.images == [{"label": image.label, "key": image.key} for image in pictures]
+    first, second, replay = traces.all()
+    for trace, count in ((first, 2), (second, 3), (replay, 3)):
+        given = trace.value("input")
+        assert given["handoff"]["conversation"][0]["pictures"] == [
+            photo.model_dump() for photo in pictures[:count]
+        ]
+        assert "shown" not in given
 
 
 @pytest.mark.django_db(transaction=True)
@@ -333,7 +341,7 @@ def test_two_workers_share_an_upload_of_the_same_picture(anthropic_client: Magic
 
 @pytest.mark.django_db
 def test_a_missing_file_is_uploaded_again_and_the_turn_is_retried(
-    anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    api: APIClient, session_id: str, anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     photo = Shown(label="Shop photo", key="shop.png")
     other = Shown(label="Back of the product", key="back.png")
@@ -355,7 +363,7 @@ def test_a_missing_file_is_uploaded_again_and_the_turn_is_retried(
     ]
 
     result = take_turn(
-        session=Session.objects.create(owner=shop_owner()),
+        session=Session.objects.get(pk=session_id),
         purpose="produce",
         instructions="Make the ad.",
         conversation=[Said(by="user", text="Hi", pictures=[photo, other])],
@@ -363,6 +371,8 @@ def test_a_missing_file_is_uploaded_again_and_the_turn_is_retried(
     )
 
     assert result.says == "Seen."
+    assert len(recorded(api, session_id, kind=notices.CLAUDE_FILE_REJECTED.name)) == 1
+    assert chat(api, session_id) == []
     read.assert_called_once_with(photo.key)
     mock_upload.assert_called_once()
     assert ClaudeFile.objects.get(pk=photo.key).file_id == "file_replacement"

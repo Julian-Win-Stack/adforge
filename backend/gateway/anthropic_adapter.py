@@ -86,6 +86,8 @@ def _take_with_recovery(client: anthropic.Anthropic, request: TurnRequest) -> tu
                 _rejected_file_ids(error, file_ids.values()) if not replaced_file else frozenset()
             )
             if missing:
+                if request.on_file_rejected is not None:
+                    request.on_file_rejected()
                 file_ids = file_ids_for(client, request, replacing=missing)
                 replaced_file = True
                 messages = _conversation(request, file_ids, with_thinking=with_thinking)

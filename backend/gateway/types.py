@@ -322,6 +322,7 @@ class TurnRequest:
     on_reasoning_dropped: Callable[[str], None] | None = field(
         default=None, repr=False, compare=False
     )
+    on_file_rejected: Callable[[], None] | None = field(default=None, repr=False, compare=False)
     load_image: Callable[[Image], LoadedImage] | None = field(
         default=None, repr=False, compare=False
     )
