@@ -157,8 +157,6 @@ def with_plan_detail(arguments: Mapping[str, Any]) -> dict[str, Any]:
         "message": "The product makes the morning feel familiar.",
         "place": "per shot:",
         "riskiest_shot": "none",
-        "added": "nothing",
-        "cut": "nothing",
     } | dict(arguments)
     supplied["scenes"] = [scene_detail | scene for scene in supplied["scenes"]]
     return supplied
@@ -541,7 +539,8 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
         agent="producer",
         tool="write_plan",
         call_id="write_plan_when_the_worker_stopped",
-        arguments=free_plan_from(plan()),
+        arguments=free_plan_from(plan())
+        | {"added": "Show the handle in close-up.", "cut": "Nothing."},
         why="Get the plan ready.",
     )
     # The worker stopped after the plan committed, before the loop finished the checkpoint.
@@ -552,6 +551,10 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
     assert job.chosen_plan is not None
     detail_before = job.chosen_plan["plan_detail"]
     assert detail_before["message"] == checkpoint.arguments["message"]
+    # The checkpoint and its saved plan were written before the story box existed.
+    detail_before.pop("story", None)
+    detail_before.update(added="Show the handle in close-up.", cut="Nothing.")
+    job.save(update_fields=["chosen_plan"])
 
     fake_model.respond("produce", turn(says="The plan is ready."))
     loop.run(PRODUCER, session)

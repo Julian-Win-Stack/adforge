@@ -33,10 +33,12 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    Each cast member has a planned age, style, voice and whether they wear the product, with
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.
-   The plan opens with the message, the place and light, and the riskiest shot with a fallback.
+   The Producer opens each Ideas card idea with a private story. The owner sees its short
+   summary and shots, and the Producer reads the full story of the selected idea with the go.
+   The plan opens with the Producer's second-by-second story, then the message, the place and
+   light, and the riskiest shot with a fallback. The saved plan's reply returns its story.
    Each scene says what the hands do, which words appear on screen and what carries its part of
-   the message. After writing the scenes, the Producer checks the message once and says what it
-   added or cut. A shared place is added to the look for drawings. The Producer can give each shot
+   the message. A shared place is added to the look for drawings. The Producer can give each shot
    its own setting and keep the same light and colours across shots. The plan tool returns its
    warnings and any tips the chat has yet to receive. The Ideas card's go covers the first plan.
    The Producer tells the owner the plan and starts making it, and code removes a go
