@@ -16,7 +16,6 @@ from functools import cache, partial
 from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q, QuerySet
 from django.db.models.functions import Coalesce, Greatest
@@ -529,9 +528,6 @@ def _turns(
                     session, says=None, calls=None, why="while its model call was still out"
                 )
                 return WorkEnd(read_before)
-            # A tool past the limit is refused, and the agent gets one turn to tell the user.
-            # Asking for another tool instead, it is stopped.
-            stopped = turn.calls and _calls_since_the_user_spoke(session) > _limit()
             # What the agent said and the tools it asked for are written down together, before
             # any tool runs, so a restart finds both or neither.
             with transaction.atomic():
@@ -550,7 +546,7 @@ def _turns(
                     return WorkEnd(read_before)
                 # Only mark the messages, steps and notes given on this turn.
                 _read(session, read_up_to, steps, notes, at=gathered_at)
-                if before_reply is not None and (not turn.calls or stopped):
+                if before_reply is not None and not turn.calls:
                     before_reply()
                 says = turn.says
                 if says and agent.edits_the_reply is not None:
@@ -559,13 +555,6 @@ def _turns(
                     reply = messages.add(session, role=Message.Role.AGENT, text=says)
                     # Its own reply is given as it is written, before anything said since.
                     Message.objects.filter(pk=reply.pk).update(producer_given_at=F("created_at"))
-                if stopped:
-                    say_it_stopped(
-                        session,
-                        STOPPED,
-                        f"The {agent.name} hit its limit of {_limit()} tool calls for one message.",
-                    )
-                    return WorkEnd(read_up_to)
                 calls = [
                     ToolCall.objects.create(
                         session=session,
@@ -923,10 +912,10 @@ def settle(
     new: bool = False,
     restarted: bool = False,
 ) -> bool:
-    """Run the tool a checkpoint asked for, unless it is past the limit, and keep what it
-    handed back, as a ToolAnswer: whatever the tool does, refuses or raises, the agent is
-    answered and the run goes on. A call not `counted` against the limit is code's work, as
-    the fixing agent's is, not an answer to the shop owner's message. A `new` call, just
+    """Run the tool a checkpoint asked for and keep what it handed back, as a ToolAnswer:
+    whatever the tool does, refuses or raises, the agent is answered and the run goes on. A
+    call not `counted` is code's work, as the fixing agent's is, not an answer to the shop
+    owner's message, so a Pause's hold doesn't refuse it. A `new` call, just
     asked for, or one `restarted` after a worker stopped, runs as asked. When either runs
     without the required `why`, its answer reminds the agent and a warning is recorded.
     A `new` call from a turn the shop owner cut is left unrun for the caller to answer.
@@ -962,20 +951,12 @@ def settle(
         if not committed and call.started_at is None:
             call.started_at = timezone.now()
         call.save(update_fields=["trace_id", "observation_id", "started_at"])
-        number = _calls_since_the_user_spoke(call.session, up_to=call)
         if committed:
             answer = ToolAnswer.handed_back(
                 ToolResult(committed, [Image(**picture) for picture in call.pictures])
             )
         elif boundary_refusal is not None:
             answer = ToolAnswer.cant(f"{REFUSED} {boundary_refusal} Nothing was done.")
-        elif counted and number > _limit():
-            answer = ToolAnswer.cant(
-                f"{REFUSED} this would be tool call {number} since the shop owner's last "
-                f"message, and the limit is {_limit()}. Nothing was done. Tell the shop owner "
-                "plainly that you hit the limit of work for one message, what is done so far, "
-                "and that sending a message lets you carry on."
-            )
         elif _held_by_the_pause(agent, call, tool, exempt=not counted or began):
             answer = ToolAnswer.cant(
                 f"{REFUSED} {PAUSED} Nothing was done."
@@ -1376,12 +1357,6 @@ def _the_same(now: Happened, then: Happened) -> bool:
     return now.model_dump() == then.model_dump()
 
 
-def _limit() -> int:
-    """How many tools every agent together may call for one message from the user."""
-    limit: int = settings.MAX_TOOL_CALLS_PER_MESSAGE
-    return limit
-
-
 # What the shop owner is told when the producer stopped and a message restarts it (spec #272):
 # plain words, never "start a new session"; why goes to the developer record.
 STOPPED = "I had to stop for a moment. Send me any message and I'll pick it up."
@@ -1398,33 +1373,6 @@ def say_it_stopped(
     and record `why` for the developer."""
     notices.record(session, notices.PRODUCER_GAVE_UP, why, Message.Level.PROBLEM)
     post_notice(notices.product_for(session), kind, told, Message.Level.PROBLEM)
-
-
-def held_by_the_step_limit(session: Session) -> bool:
-    """Whether the agents called more tools since the user's last message than they may: the
-    run is held until the user writes again."""
-    return _calls_since_the_user_spoke(session) > _limit()
-
-
-def _calls_since_the_user_spoke(session: Session, *, up_to: ToolCall | None = None) -> int:
-    """How many tools every agent has called since the user's last message: all of them, or
-    those up to and including `up_to`. The fixing agent's calls are code's work on a scene,
-    not an answer to the message, so they never count. The Producer's own making calls count
-    even when the work is recorded against a scene run."""
-    calls = (
-        session.tool_calls.filter(Q(agent_fix__isnull=True) | Q(agent="producer"))
-        .exclude(call_id__startswith=AUTOMATIC_PAGE_CALL)
-        .exclude(agent="app")
-    )
-    if up_to is not None:
-        calls = calls.filter(id__lte=up_to.pk)
-    spoke = session.messages.filter(role=Message.Role.USER)
-    if up_to is not None:
-        spoke = spoke.filter(created_at__lt=up_to.created_at)
-    last = spoke.order_by("created_at").last()
-    if last is not None:
-        calls = calls.filter(created_at__gt=last.created_at)
-    return calls.count()
 
 
 def _conversation(

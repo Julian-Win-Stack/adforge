@@ -73,9 +73,7 @@ def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     assert "give the ad and scene numbers in every call" not in request.instructions.lower()
     assert "The ad's number in this chat." in field("keep_try", "ad")
     assert "The number of the scene." in field("keep_try", "scene")
-    assert f"You have {settings.MAX_TOOL_CALLS_PER_MESSAGE} tool calls per owner message." in (
-        request.instructions
-    )
+    assert "tool calls per owner message" not in request.instructions
     assert f"at most {settings.WATCH_VIDEO_MOST_SECONDS} seconds long." in field(
         "break_down_reference_ad", "video"
     )
