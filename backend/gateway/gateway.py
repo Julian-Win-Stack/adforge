@@ -373,6 +373,8 @@ def take_turn(
                 else catalog.cost_usd(request.model, reply.input_tokens, reply.output_tokens),
                 input_tokens=reply.input_tokens,
                 output_tokens=reply.output_tokens,
+                cached_tokens=reply.cached_tokens,
+                cache_write_tokens=reply.cache_write_tokens,
             ),
         )
 
@@ -1186,6 +1188,8 @@ class _Bill:
     characters: int | None = None
     audio_seconds: float | None = None
     video_seconds: float | None = None
+    cached_tokens: int | None = None
+    cache_write_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1477,6 +1481,8 @@ def _recorded[Result](
                 characters=made.bill.characters,
                 audio_seconds=made.bill.audio_seconds,
                 video_seconds=made.bill.video_seconds,
+                cached_tokens=made.bill.cached_tokens,
+                cache_write_tokens=made.bill.cache_write_tokens,
                 cost_usd=made.bill.cost_usd,
                 duration_ms=_elapsed_ms(started),
                 decision=made.decision,

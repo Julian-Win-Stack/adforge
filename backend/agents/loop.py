@@ -63,7 +63,15 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import ads_in_making, cut, execution_boundary, fold, picture_budget, producer_history
+from . import (
+    ads_in_making,
+    cut,
+    execution_boundary,
+    fold,
+    picture_budget,
+    producer_history,
+    steady_pictures,
+)
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -502,14 +510,23 @@ def _turns(
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         conversation = without_refused_pictures(session, agent.purpose, conversation)
-        if agent.most_pictures is not None:
+        if agent.most_pictures is not None and settings.STEADY_PICTURES:
+            # Prototype: pictures stay where they were shown; one clean-up when full.
+            conversation = steady_pictures.steady(
+                session,
+                conversation,
+                fresh_scene_step_ids={step.pk for step in steps if step.producer_read_at is None},
+                fresh_marked_messages=fresh_marks,
+                claude=agent.purpose == "produce" and settings.PRODUCER_ON_CLAUDE,
+            )
+        elif agent.most_pictures is not None:
             conversation = picture_budget.fit(
                 conversation,
                 most_pictures=agent.most_pictures,
                 fresh_scene_step_ids={step.pk for step in steps if step.producer_read_at is None},
                 fresh_marked_messages=fresh_marks,
             )
-        if agent.shows_each_picture_once:
+        if agent.shows_each_picture_once and not settings.STEADY_PICTURES:
             # Only pictures that survive the budget can stand in for an earlier answer.
             conversation = each_picture_once(conversation)
         worked = True
@@ -540,6 +557,8 @@ def _turns(
                     session, says=None, calls=None, why="while its model call was still out"
                 )
                 return WorkEnd(read_before)
+            if agent.most_pictures is not None:
+                steady_pictures.measure(session, agent.purpose)
             # A tool past the limit is refused, and the agent gets one turn to tell the user.
             # Asking for another tool instead, it is stopped.
             stopped = turn.calls and _calls_since_the_user_spoke(session) > _limit()

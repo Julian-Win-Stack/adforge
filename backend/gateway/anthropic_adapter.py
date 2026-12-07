@@ -32,6 +32,14 @@ from .types import (
 
 logger = logging.getLogger(__name__)
 
+
+def _marks() -> tuple[int | None, int | None]:
+    """The loop's marker places for this turn (agents/steady_pictures.py), if it set any."""
+    from agents.steady_pictures import cache_marks
+
+    return cache_marks.get()
+
+
 CLAUDE_MODEL = "claude-opus-5-5"
 # US dollars per million tokens: input, output, cache read, cache write (5 minutes).
 _PRICES = (Decimal("4"), Decimal("20"), Decimal("0.20"), Decimal("5"))
@@ -127,13 +135,22 @@ class AnthropicProvider:
             input_tokens=total_in,
             output_tokens=out,
             cost_usd=cost,
+            cached_tokens=read,
+            cache_write_tokens=written,
         )
 
     def _ask(self, request: TurnRequest, messages: list[dict[str, Any]]) -> Any:
         with self._client.messages.stream(
             model=CLAUDE_MODEL,
             max_tokens=64000,
-            system=request.instructions,
+            # Marker 1: tools and instructions, the same for every chat.
+            system=[
+                {
+                    "type": "text",
+                    "text": request.instructions,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ],
             messages=messages,  # type: ignore[arg-type]
             tools=[_tool(spec) for spec in request.tools],  # type: ignore[misc]
             output_config={"effort": "medium"},
@@ -173,7 +190,12 @@ def _with_pictures(
     return blocks
 
 
-def _conversation(request: TurnRequest, *, with_thinking: bool) -> list[dict[str, Any]]:
+def _conversation(
+    request: TurnRequest,
+    *,
+    with_thinking: bool,
+    marks: tuple[int | None, int | None] | None = None,
+) -> list[dict[str, Any]]:
     """The conversation as Claude takes it. A turn's calls go in one assistant message, its
     thinking first; their results in one user message. A turn starts at a call that carries
     reasoning; calls after it without reasoning belong to the same turn. What the system says
@@ -188,6 +210,8 @@ def _conversation(request: TurnRequest, *, with_thinking: bool) -> list[dict[str
             messages.append({"role": role, "content": blocks})
 
     pending_results: list[dict[str, Any]] = []
+    # The last block of each conversation item, for the markers.
+    last_block: list[dict[str, Any]] = []
 
     def flush_results() -> None:
         if pending_results:
@@ -198,11 +222,15 @@ def _conversation(request: TurnRequest, *, with_thinking: bool) -> list[dict[str
         if isinstance(each, Said):
             flush_results()
             role = "user" if each.by == "user" else "assistant"
-            add(role, _with_pictures(each.text, each.pictures, images))
+            blocks = _with_pictures(each.text, each.pictures, images)
+            add(role, blocks)
+            last_block.append(blocks[-1])
             continue
         if isinstance(each, StepFinished):
             flush_results()
-            add("user", _with_pictures(f"[System note] {each.text}", each.pictures, images))
+            blocks = _with_pictures(f"[System note] {each.text}", each.pictures, images)
+            add("user", blocks)
+            last_block.append(blocks[-1])
             continue
         # A tool use.
         starts_turn = bool(each.reasoning)
@@ -215,14 +243,18 @@ def _conversation(request: TurnRequest, *, with_thinking: bool) -> list[dict[str
         if not starts_turn and last is not None and last["role"] == "assistant":
             # Another call of the same turn.
             last["content"].append(use)
-        elif starts_turn and not pending_results and last is not None and last["role"] == "assistant":
+        elif (
+            starts_turn and not pending_results and last is not None and last["role"] == "assistant"
+        ):
             # The turn's words are already there: its thinking goes first, its call after.
             last["content"] = thinking + last["content"] + [use]
         else:
             flush_results()
             messages.append({"role": "assistant", "content": thinking + [use]})
         result: list[dict[str, Any]] = _with_pictures(each.result, each.pictures, images)
-        pending_results.append({"type": "tool_result", "tool_use_id": each.call_id, "content": result})
+        pending_results.append(
+            {"type": "tool_result", "tool_use_id": each.call_id, "content": result}
+        )
     flush_results()
     # Everything so far is the same next turn: cache up to here.
     if messages:

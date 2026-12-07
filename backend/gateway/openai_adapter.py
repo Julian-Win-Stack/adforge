@@ -290,6 +290,10 @@ class OpenAIProvider:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             reasoning="\n\n".join(reasoning),
+            cached_tokens=int((usage.get("input_tokens_details") or {}).get("cached_tokens") or 0),
+            cache_write_tokens=int(
+                (usage.get("input_tokens_details") or {}).get("cache_write_tokens") or 0
+            ),
         )
 
     def draw(

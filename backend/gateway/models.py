@@ -109,6 +109,12 @@ class ModelCall(models.Model):
     video_seconds = models.FloatField(
         null=True, blank=True, help_text="Seconds of video made, for models billed by them."
     )
+    cached_tokens = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Of input_tokens, those read from the provider's cache."
+    )
+    cache_write_tokens = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Of input_tokens, those written to the provider's cache."
+    )
     cost_usd = models.DecimalField(max_digits=10, decimal_places=6, null=True, blank=True)
     duration_ms = models.PositiveIntegerField()
     decision = models.CharField(max_length=50, blank=True)

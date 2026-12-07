@@ -124,6 +124,12 @@ class Session(models.Model):
         help_text="When the Producer last gathered its conversation for a turn, as it moved "
         "its read mark. Blank when it never has.",
     )
+    producer_picture_view = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Prototype: which pictures each Producer answer shows, decided once and "
+        "saved, with the clean-ups (agents/steady_pictures.py).",
+    )
     producer_idle_since = models.DateTimeField(
         null=True,
         blank=True,
