@@ -29,7 +29,6 @@ from .conftest import (
     READABLE,
     ScriptedProducer,
     chat,
-    facts_ok,
     handoffs,
     recorded,
     results_of,
@@ -121,7 +120,6 @@ def test_a_real_photo_can_be_fitted_while_the_product_card_is_queued(
     release = Event()
     fake_model.respond("check_page", READABLE)
     fake_model.respond(product_card.PURPOSE, MUG_CARD)
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     real_photo = free_plan_from(plan(scenes=[MIXED_SCENES[2]], person=None, voice=None))
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -180,7 +178,6 @@ def test_the_owners_size_correction_reaches_the_producer_and_the_next_scene(
         "estimated": False,
     }
 
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     go = "Go ahead and make the ad."
     producer.told(

@@ -20,21 +20,18 @@ from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs.models import Job, ProducedItem, ProductPhoto, Scene
+from jobs.models import Job, ProducedItem, ProductPhoto
 from jobs.work import NO_FIRECRAWL
 
 from .conftest import (
     MISSING_SHOP_LOGO,
     MUG_FRONT,
     MUG_SIDE,
-    NO_CHOICES,
     READABLE,
     a_producer_last_beat,
     chat,
     given_to_the_producer,
-    handoffs,
     labelled_by_the_call,
-    plan_for_scenes,
     producer_turns,
     recorded,
     results_of,
@@ -309,42 +306,3 @@ def test_the_portrait_paid_for_but_not_kept_when_the_worker_stopped_is_reused(
     item = Job.objects.get().produced.get(kind="portrait")
     assert item.file == paid_for["file"]
     assert "saved library item" in ToolCall.objects.get(tool="create_person").result
-
-
-def test_a_fact_check_batch_is_saved_together_and_replayed_after_a_worker_stops(
-    fake_model: FakeModel, page_read: str, session_id: str, say: Callable[..., None]
-) -> None:
-    from .test_h3_planning import h3_plan
-    from .test_producer_checks import failing
-    from .test_write_plan import free_plan_from
-
-    plan = h3_plan()
-    line = plan["plan"]["scenes"][2]["line"]
-    problem = "The price is wrong."
-    fake_model.respond(
-        "produce",
-        turn(calls=[("write_plan", free_plan_from(plan_for_scenes(plan)))]),
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-    )
-    fake_model.respond("fact_check", failing(3, problem, passing=(1, 2)))
-    with (
-        the_worker_stops(
-            post_save, Scene, when=lambda scene: scene.number == 2 and scene.fact_checked
-        ),
-        pytest.raises(WorkerStopped),
-    ):
-        say("Plan it and check it")
-
-    assert not Scene.objects.filter(fact_checked=True).exists()
-    assert times_paid_for("fact_check") == 1
-    the_producer_died(session_id)
-    fake_model.respond("produce", turn(says="The last scene's price needs a change."))
-    restart_dead_producers()
-
-    (finding,) = results_of("run_planning_checks")
-    assert f"Scene 3: {problem}" in finding
-    assert Job.objects.get().scenes.get(number=3).line == line
-    assert set(Scene.objects.filter(fact_checked=True).values_list("number", flat=True)) == {1, 2}
-    (checked,) = handoffs("fact_check")
-    assert [given["scene"] for given in checked["lines"]] == [1, 2, 3]

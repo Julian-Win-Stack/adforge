@@ -21,7 +21,6 @@ from gateway.types import BlockedBySafetyFilter
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from .conftest import (
-    FACTS_OK,
     NO_CHOICES,
     READABLE,
     HeldSteps,
@@ -67,7 +66,6 @@ def draw(scene: int, *, ad: int | None = None) -> tuple[str, dict[str, Any]]:
 @pytest.fixture
 def ad_1_planned(producer: ScriptedProducer, product_page_url: str) -> None:
     producer.fake_model.respond("check_page", READABLE)
-    producer.fake_model.respond("fact_check", FACTS_OK)
     producer.told(
         f"Make an ad for {product_page_url}",
         ("read_page", {"link": product_page_url, "target_seconds": None}),

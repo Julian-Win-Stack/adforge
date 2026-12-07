@@ -132,5 +132,5 @@ def test_the_producer_continues_a_chat_with_an_earlier_scene_run(
     assert change.answer == "made", change.result
     scene.refresh_from_db()
     assert scene.overlay == "Keep it simple"
-    assert not scene.fact_checked
+    assert scene.fact_checked
     assert run.agent_fix.tries.filter(clip__isnull=False).count() == 2

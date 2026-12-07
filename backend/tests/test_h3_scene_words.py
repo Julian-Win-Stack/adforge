@@ -18,7 +18,6 @@ from .conftest import (
     REVIEW_FIRST_AD,
     HeldSteps,
     chat,
-    facts_ok,
     handoffs,
     paid_for,
     recorded,
@@ -134,7 +133,6 @@ def test_wrong_words_pass_and_finished_captions_show_the_script(
         scene.update(line=line)
     script_plan(fake_model, product_page_url, plan)
     say(product_page_url)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     heard = lines[0].replace("gunk", "junk")
     fake_model.respond(

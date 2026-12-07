@@ -11,23 +11,17 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, ModelRequest
+from gateway.types import BlockedBySafetyFilter
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
 from .conftest import (
-    FACTS_OK,
     READABLE,
-    HeldSteps,
     OpenAIText,
     ScriptedProducer,
     chat,
-    checked_plan,
     openai_turn,
-    recorded,
-    results_of,
 )
-from .test_fact_check_safety_filter import checking_facts
 from .test_one_agent_recovery import _approved_plan
 from .test_one_agent_scene_pictures import draw
 from .test_safety_filter_split import five_photos_page, refused_over_picture  # noqa: F401
@@ -37,172 +31,6 @@ pytestmark = [
     pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
-
-
-@pytest.mark.parametrize("reason", ["sexual, medium", "image content_policy_violation"])
-def test_azure_refused_fact_check_is_answered_on_openai(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
-    api: APIClient,
-    session_id: str,
-    sentry_events: list[dict[str, Any]],
-    reason: str,
-    steps: HeldSteps,
-) -> None:
-    settings.OPENAI_TEXT_ON_AZURE = True
-    checking_facts(
-        fake_model,
-        product_page_url,
-        checked_plan(product_photos=[1]),
-        after_checks=[turn(calls=[draw(2)])],
-    )
-    fake_model.respond("fact_check", BlockedBySafetyFilter(reason), provider="azure")
-    fake_model.respond("fact_check", FACTS_OK, provider="openai")
-
-    say(product_page_url)
-
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-    assert results_of("draw_scene_picture")[0].startswith("Started scene 2's starting picture")
-    assert len(steps.held) == 1
-    calls = list(ModelCall.objects.filter(purpose="fact_check"))
-    assert [(call.provider, call.outcome) for call in calls] == [
-        ("azure-openai", "failed"),
-        ("openai", "succeeded"),
-    ]
-    azure, openai = calls
-    assert openai.handoff == azure.handoff
-    assert openai.images == azure.images
-    assert openai.system_prompt_id == azure.system_prompt_id
-    assert openai.model == azure.model
-    assert openai.cost_usd is not None and openai.cost_usd > 0
-    notices = [text for _, text in recorded(api, session_id) if reason in text]
-    assert len(notices) == 1
-    assert "fact_check" in notices[0]
-    assert not any(notices[0] in text for _, text in chat(api, session_id))
-    assert [
-        event["extra"]["text"]
-        for event in sentry_events
-        if event["tags"]["kind"] == "text_on_openai"
-    ] == notices
-
-
-def test_a_fact_check_refused_by_both_services_never_counts_as_checked(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    settings.OPENAI_TEXT_ON_AZURE = True
-    reply = "Send the link for another product."
-    checking_facts(fake_model, product_page_url, checked_plan(product_photos=[1]), reply=reply)
-    fake_model.respond("fact_check", BlockedBySafetyFilter("text blocked"), provider="azure")
-
-    def refused(_: ModelRequest[Any]) -> dict[str, Any]:
-        raise BlockedBySafetyFilter("text blocked")
-
-    fake_model.answer_unscripted("fact_check", refused, provider="openai")
-
-    say(product_page_url)
-
-    assert results_of("run_planning_checks")[0].startswith("Failed:")
-    assert not Job.objects.get().scenes.filter(fact_checked=True).exists()
-    calls = list(ModelCall.objects.filter(purpose="fact_check"))
-    assert calls[0].provider == "azure-openai"
-    assert calls[1:] and all(call.provider == "openai" for call in calls[1:])
-    assert all(call.outcome == "failed" for call in calls)
-    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
-    assert all(warning["kind"] != "ad_blocked_by_filter" for warning in warnings)
-    assert any(
-        warning["kind"] == "tool_failed"
-        and "run_planning_checks" in warning["text"]
-        and "text blocked" in warning["text"]
-        for warning in warnings
-    )
-
-    assert chat(api, session_id)[-1] == ("agent", reply)
-    last_call = ModelCall.objects.last()
-    assert last_call is not None and last_call.purpose == "produce"
-    assert last_call.provider == "azure-openai"
-
-
-def test_both_services_refuse_a_fact_check_photo_then_it_passes_on_openai_without_it(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    settings.OPENAI_TEXT_ON_AZURE = True
-    checking_facts(fake_model, product_page_url, checked_plan(product_photos=[1, 2]))
-    fake_model.respond("fact_check", BlockedBySafetyFilter("image blocked"), provider="azure")
-    refused_photo: str | None = None
-
-    def answering(request: ModelRequest[Any]) -> dict[str, Any]:
-        nonlocal refused_photo
-        if refused_photo is None:
-            assert request.images
-            refused_photo = request.images[-1].label
-        if refused_photo in [image.label for image in request.images]:
-            raise BlockedBySafetyFilter("image blocked")
-        return FACTS_OK
-
-    fake_model.answer_unscripted("fact_check", answering, provider="openai")
-
-    say(product_page_url)
-
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-    calls = list(ModelCall.objects.filter(purpose="fact_check"))
-    assert [(call.provider, call.outcome) for call in calls] == [
-        ("azure-openai", "failed"),
-        ("openai", "failed"),
-        ("openai", "succeeded"),
-    ]
-    assert calls[0].images == calls[1].images
-    assert calls[2].images and len(calls[2].images) == len(calls[0].images) - 1
-    assert Job.objects.get().scenes.filter(fact_checked=True).count() == 3
-    assert refused_photo is not None
-    notices = [
-        text
-        for _, text in recorded(api, session_id)
-        if "Azure's safety filter" in text or refused_photo in text
-    ]
-    assert len(notices) == 2
-    assert all(text not in [message for _, message in chat(api, session_id)] for text in notices)
-
-
-def test_an_azure_blocked_answer_is_remade_on_openai_and_every_attempt_is_billed(
-    fake_model: FakeModel,
-    product_page_url: str,
-    say: Callable[..., None],
-    settings: Settings,
-) -> None:
-    settings.OPENAI_TEXT_ON_AZURE = True
-    checking_facts(fake_model, product_page_url, checked_plan(product_photos=[1]))
-
-    def filtered() -> BlockedBySafetyFilter:
-        return BlockedBySafetyFilter(
-            "content_filter", of_what_was_made=True, input_tokens=1_000, output_tokens=100
-        )
-
-    fake_model.respond("fact_check", filtered(), provider="azure")
-    fake_model.respond("fact_check", filtered(), FACTS_OK, provider="openai")
-
-    say(product_page_url)
-
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-    calls = list(ModelCall.objects.filter(purpose="fact_check"))
-    assert [(call.provider, call.outcome) for call in calls] == [
-        ("azure-openai", "failed"),
-        ("openai", "failed"),
-        ("openai", "succeeded"),
-    ]
-    assert all(call.cost_usd is not None and call.cost_usd > 0 for call in calls)
-    assert all(call.images == calls[0].images for call in calls)
 
 
 def test_a_producer_turn_refused_by_azure_is_taken_on_openai_then_azure_resumes(

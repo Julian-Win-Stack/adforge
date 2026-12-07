@@ -22,7 +22,6 @@ from .conftest import (
     READABLE,
     REVIEW_FIRST_AD,
     ScriptedProducer,
-    facts_ok,
     paid_for,
     results_of,
 )
@@ -107,7 +106,6 @@ def test_a_shorter_plan_keeps_two_scene_versions_and_films_only_the_new_scene(
     write_through_chat(
         producer, fake_model, product_page_url, _plan(scenes=SHOTS), target_seconds=24
     )
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
     go = "Go ahead with the four scenes."
     producer.told(
         go,
@@ -170,7 +168,6 @@ def test_a_shorter_plan_keeps_two_scene_versions_and_films_only_the_new_scene(
         == 2
     )
 
-    fake_model.respond("fact_check", facts_ok(3))
     go = "Go ahead and make the shorter version."
     producer.told(
         go,
@@ -337,7 +334,6 @@ def test_a_replan_waits_for_the_scene_that_is_already_being_made(
     write_through_chat(
         producer, fake_model, product_page_url, _plan(scenes=SHOTS[:2]), target_seconds=13
     )
-    fake_model.respond("fact_check", facts_ok(1, 2))
     go = "Go ahead with the second scene first."
     producer.told(
         go,

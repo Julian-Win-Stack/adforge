@@ -13,13 +13,12 @@ import re
 import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
 from copy import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 import PIL.Image
@@ -60,15 +59,12 @@ from gateway.types import (
     Judgement,
     ModelRequestFailed,
     MusicHandoff,
-    NotSetUp,
     ReferenceVideo,
-    RefusedForMoney,
     UnusableReply,
 )
 from jobs.ad_photos import photos_for_ad
 from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 from jobs.notices import warnings_for_ad
-from jobs.presenter_words import presenter_words
 
 from . import (
     ad_words,
@@ -99,17 +95,12 @@ from . import (
 from .beats import music_beats, on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
-    FACT_CHECK_INSTRUCTIONS,
     LENGTH_ALLOWANCE_SECONDS,
-    PLAN_FORM_FACT_RULES,
     SHORTEN_LINE_INSTRUCTIONS,
-    FactCheck,
-    FactCheckHandoff,
     LineToCheck,
     RewrittenLine,
     ShortenLineHandoff,
     count_words,
-    fact_check_for,
     line_seconds,
 )
 from .job_locks import one_job_at_a_time as _one_job_at_a_time
@@ -127,7 +118,6 @@ from .models import (
     ProducedItem,
     ProductPhoto,
     ProductVideo,
-    ReferenceAdBreakdown,
     ReferencePhoto,
     Scene,
     SceneStep,
@@ -162,7 +152,7 @@ from .plan_form import CastMember
 from .reference_photos import ReferencePhotoUnusable
 from .scene_details import Need
 from .scene_look import with_ad_look
-from .scene_paths import is_silent, legacy_silent_plan, silent_scene_seconds
+from .scene_paths import is_silent, silent_scene_seconds
 from .scenes import (
     AD_ROOM_WORDS,
     BEFORE_PICTURE_INSTRUCTIONS,
@@ -1487,34 +1477,6 @@ def _photos_of_pictures(job: Job) -> _PhotosOfPictures:
     )
 
 
-def _labelled(photo: ProductPhoto, picked_by: list[int]) -> Image:
-    """A photo as the fact check is shown it: by its number, and a frame cut from a page
-    video also by that video, the second it was cut at, the scenes in `picked_by` that picked
-    it and what it shows."""
-    label = f"Photo {photo.position}"
-    if photo.from_video is not None:
-        picked = (
-            f", picked by scene{'s' if len(picked_by) > 1 else ''} "
-            + ", ".join(str(scene) for scene in picked_by)
-            if picked_by
-            else ""
-        )
-        label += (
-            f" (a frame of the product's video {photo.from_video.position} at "
-            f"{photo.at_second:.1f} s{picked}: {photo.note})"
-        )
-    return Image(label=label, key=photo.file)
-
-
-def _video_transcripts(job: Job, *, excluded_videos: Collection[int] = ()) -> list[str]:
-    """What the job's product videos say, in order, including old "music only" notes."""
-    return list(
-        job.product.videos.exclude(position__in=excluded_videos)
-        .exclude(transcript="")
-        .values_list("transcript", flat=True)
-    )
-
-
 def _photos_to_pick_from(photos: Sequence[PhotoInAd], room: int) -> list[ProductPhoto]:
     """The product photos a starting picture's writer picks its photo from, at most `room`,
     in order: every one when they fit, else those in the ad's colour first, then the page's,
@@ -1760,7 +1722,7 @@ def _paid_calls(
 class PlanningProblem:
     """A finding from a planning check to give to the Producer."""
 
-    about: Literal["line", "line_length", "owner_line_length", "ad_length"]
+    about: Literal["line_length", "owner_line_length", "ad_length"]
     detail: str
     reason: str
     # The scene the producer must fix.
@@ -1771,30 +1733,13 @@ class PlanningProblem:
 class PlanReview:
     problems: list[PlanningProblem]
     duration: float | None
-    fact_error: Exception | None
 
 
 def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
-    """Review facts and report timing from the current plan, even if facts are unverified."""
-
-    fact_error = None
-    try:
-        facts = fact_findings(
-            job,
-            overlays_only=job.words_page is None and legacy_silent_plan(job),
-            save_review=save_review,
-        )
-    except (
-        BlockedBySafetyFilter,
-        UnusableReply,
-        OutsideServiceDown,
-        UnreadableImage,
-        ReferencePhotoUnusable,
-        NotSetUp,
-        RefusedForMoney,
-    ) as error:
-        facts = []
-        fact_error = error
+    """Report speech and ad timing from the current plan."""
+    if save_review:
+        # The historical review marker still records that these scenes can proceed.
+        job.scenes.filter(fact_checked=False).update(fact_checked=True)
     job.refresh_from_db(fields=["target_seconds", "status", "words_page"])
     scenes = list(job.scenes.all())
     duration = ad_seconds(
@@ -1805,7 +1750,17 @@ def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
     if save_review and not timing and job.status != Job.Status.READY_TO_RENDER:
         job.status = Job.Status.READY_TO_RENDER
         job.save(update_fields=["status"])
-    if length_finding := target_length_finding(duration, job.target_seconds):
+    target = job.target_seconds
+    if duration is not None and target is not None and duration < target:
+        timing.append(
+            PlanningProblem(
+                about="ad_length",
+                detail=f"The scenes and end card total {duration:g} seconds, "
+                f"{target - duration:g} seconds short of the {target}-second target.",
+                reason="The planned cuts leave part of the owner's requested length unused.",
+            )
+        )
+    elif length_finding := target_length_finding(duration, target):
         timing.append(
             PlanningProblem(
                 about="ad_length",
@@ -1813,267 +1768,22 @@ def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
                 reason=f"The target allows up to {LENGTH_ALLOWANCE_SECONDS} seconds extra.",
             )
         )
-    return PlanReview([*facts, *timing], duration, fact_error)
+    return PlanReview(timing, duration)
 
 
-def fact_findings(
-    job: Job, *, overlays_only: bool = False, save_review: bool = True
-) -> list[PlanningProblem]:
-    """Check current unreviewed work and return all outstanding factual findings."""
-    conversation = _conversation(job, for_fact_check=True)
-    excluded_videos = _reference_video_positions(job)
-    owner_words = [message.text for message in conversation if message.by == "user"]
-    evidence_source = (
-        {"owner_words": owner_words, "excluded_videos": sorted(excluded_videos)}
-        if excluded_videos
-        else owner_words
-    )
-    evidence = hashlib.sha256(json.dumps(evidence_source).encode()).hexdigest()
-    scenes = list(job.scenes.order_by("number"))
-    pending: dict[int, tuple[LineToCheck, str]] = {}
-    for scene in scenes:
-        given = _fact_input_for(scene, overlays_only=overlays_only)
-        if given is None:
-            continue
-        signature = _fact_input_hash(given)
-        if not _fact_review_is_current(scene, given, signature, evidence):
-            pending[scene.pk] = (given, signature)
-
-    lines = [
-        given
-        for given, _ in pending.values()
-        if not overlays_only or given.overlay or given.end_card_line is not None
-    ]
-    check = (
-        _ask_fact_check(job, lines, conversation, pay_once=True, excluded_videos=excluded_videos)
-        if lines
-        else None
-    )
-    verdicts = {verdict.scene: verdict for verdict in check.lines} if check is not None else {}
-    if pending:
-        # Keep the paid receipt outside this transaction. If saving stops halfway, the same
-        # full batch is still pending and replays that receipt. A concurrent edit is left alone.
-        with transaction.atomic() if save_review else nullcontext():
-            if save_review:
-                current = Job.with_dropped.select_for_update().get(pk=job.pk)
-                scenes = list(current.scenes.select_for_update().order_by("number"))
-            for scene in scenes:
-                asked = pending.get(scene.pk)
-                if asked is None:
-                    continue
-                given, signature = asked
-                current_given = _fact_input_for(scene, overlays_only=overlays_only)
-                if current_given is None or signature != _fact_input_hash(current_given):
-                    continue
-                verdict = verdicts.get(given.scene)
-                scene.fact_checked = verdict is None or verdict.verdict == "ok"
-                scene.fact_check_input = signature
-                if not scene.fact_checked and verdict is not None:
-                    scene.fact_problems.append(
-                        {
-                            "wrong": verdict.wrong,
-                            "problem": verdict.problem,
-                            "page_says": verdict.page_says,
-                            "owner_evidence": evidence,
-                        }
-                    )
-                if save_review:
-                    scene.save(update_fields=["fact_checked", "fact_check_input", "fact_problems"])
-
-    findings = []
-    for scene in scenes:
-        given = _fact_input_for(scene, overlays_only=overlays_only)
-        if given is None:
-            continue
-        if not _fact_review_is_current(scene, given, _fact_input_hash(given), evidence):
-            continue
-        problem = _last_fact_problem(scene, evidence)
-        if problem is not None:
-            findings.append(
-                PlanningProblem(
-                    about="line",
-                    detail=f"Scene {scene.number}: {problem['problem']}",
-                    reason=f"The page says: {problem['page_says']}",
-                    scene=scene,
-                )
-            )
-    return findings
-
-
-def _fact_input_hash(given: LineToCheck) -> str:
-    # Renumbering doesn't change the review, but moving the end card to a different scene does.
-    return hashlib.sha256(given.model_dump_json(exclude={"scene"}).encode()).hexdigest()
-
-
-def _fact_review_is_current(
-    scene: Scene, given: LineToCheck, signature: str, evidence: str
-) -> bool:
-    if scene.fact_check_input:
-        if scene.fact_check_input != signature:
-            return False
-    elif (scene.job.end_card or scene.kind == Scene.Kind.TEXT) and given.end_card_line is not None:
-        # Before these receipts, a verdict on the last scene might cover only the planned text.
-        return False
-    return scene.fact_checked or _last_fact_problem(scene, evidence) is not None
-
-
-def _last_fact_problem(scene: Scene, evidence: str) -> dict[str, Any] | None:
-    """Reuse a saved finding until the scene or the owner's evidence changes."""
-    if not scene.fact_checked and scene.fact_problems:
-        last = scene.fact_problems[-1]
-        # A pre-upgrade row can already have received a rewrite and need a fresh check.
-        if not last.get("rewritten", False) and last.get("owner_evidence", evidence) == evidence:
-            return cast(dict[str, Any], last)
-    return None
-
-
-def check_words_page(job: Job, words: list[str]) -> str:
-    """Report claims in the retained, rendered page without changing the page or script."""
-    if not words:
-        return "The words page has no readable text to check."
-    checked = _ask_fact_check(
-        job,
-        [LineToCheck(scene=0, line="", overlay="\n".join(words))],
-        _conversation(job, skip_attachment_only_agent_messages=True, for_fact_check=True),
-        pay_once=True,
-    )
-    verdict = checked.lines[0]
-    if verdict.verdict == "ok":
-        return "The fact check reported no problems in the words page."
-    return f"Words page fact check: {verdict.problem} What the shop page says: {verdict.page_says}"
-
-
-def _ask_fact_check(
-    job: Job,
-    lines: list[LineToCheck],
-    conversation: list[ChatMessage],
-    *,
-    pay_once: bool = False,
-    excluded_videos: set[int] | None = None,
-) -> FactCheck:
-    """Have `lines`, and what their scenes show, checked against the page and what the user
-    said. With `pay_once`, a check already made with the same evidence is answered from its
-    record."""
-    if excluded_videos is None:
-        excluded_videos = _reference_video_positions(job)
-    showing = [line.scene for line in lines if line.shows]
-    # What a scene shows may be supported by how the product looks in its photos: those in
-    # the ad's colour, and those the scenes picked from the library (spec #210 point 11),
-    # among them the frames cut from the page videos, which show how the shop uses it. A
-    # script where the person talks throughout is checked on text alone.
-    positions = library_sheets.photo_positions(job) if showing else {}
-    ad_photos = photos_for_ad(job).exclude(from_video__position__in=excluded_videos)
-    if excluded_videos and positions:
-        kept_positions = set(ad_photos.values_list("position", flat=True))
-        positions = {
-            item: position for item, position in positions.items() if position in kept_positions
-        }
-    picked_by: dict[int, list[int]] = {}
-    for scene in job.scenes.filter(number__in=showing).order_by("number"):
-        for picture in scene.scene_pictures:
-            position = positions.get(picture["number"])
-            if position is not None and scene.number not in picked_by.get(position, []):
-                picked_by.setdefault(position, []).append(scene.number)
-    # A plan may mark no photo in the ad's colour: then every photo that fits is shown, with
-    # the scenes' own picks always among them.
-    marked = ad_photos.filter(shows_product_colour=True).exists()
-    photos: list[ProductPhoto] = []
-    if showing:
-        if marked:
-            shown = Q(shows_product_colour=True)
-        else:
-            fits = _photos_to_pick_from(
-                list(ad_photos.order_by("position")), clip_judge.MOST_PICTURES - len(picked_by)
-            )
-            shown = Q(position__in=[photo.position for photo in fits])
-        photos = list(
-            ad_photos.filter(shown | Q(position__in=picked_by))
-            .select_related("from_video")
-            .order_by("position")
-        )
-    video_positions = (
-        set(
-            job.product.videos.exclude(position__in=excluded_videos).values_list(
-                "position", flat=True
-            )
-        )
-        if excluded_videos
-        else None
-    )
-    handoff = FactCheckHandoff(
-        page_text=page.for_model(job.product.page_text),
-        conversation=conversation,
-        product_colour=job.product_colour,
-        lines=lines,
-        video_transcripts=_video_transcripts(job, excluded_videos=excluded_videos),
-        video_moments=library_sheets.moments_text(job, positions=video_positions),
-    )
-    numbers = [line.scene for line in lines]
-    output = fact_check_for(numbers, showing=showing)
-    planned_scenes = list(
-        job.scenes.filter(number__in=numbers)
-        .exclude(on_screen="")
-        .order_by("number")
-        .values_list("number", flat=True)
-    )
-    instructions = FACT_CHECK_INSTRUCTIONS
-    if planned_scenes:
-        named = ", ".join(map(str, planned_scenes))
-        instructions += f"\nFor scenes {named} from the plan form, also apply these rules.\n"
-        instructions += PLAN_FORM_FACT_RULES
-    instructions = presenter_words(job.person_gender).render(instructions)
-
-    def ask(images: list[Image]) -> FactCheck:
-        return call_model(
-            job=job,
-            purpose="fact_check",
-            instructions=instructions,
-            handoff=handoff,
-            output=output,
-            images=images,
-            pay_once=pay_once,
-        )
-
-    checked, left_out = past_the_safety_filter(
-        ask, [_labelled(photo, picked_by.get(photo.position, [])) for photo in photos]
-    )
-    if left_out:
-        post_left_out_by_the_filter(
-            job, [image.label for image in left_out], "the script's facts were checked"
-        )
-    return checked
-
-
-def _reference_video_positions(job: Job) -> set[int]:
-    """Keep a dual-use attachment's library watch available for movement, away from facts."""
-    if job.session_id is None:
-        return set()
-    files = ReferenceAdBreakdown.objects.filter(session_id=job.session_id).values("file")
-    return set(job.product.videos.filter(file__in=files).values_list("position", flat=True))
-
-
-def _fact_input_for(scene: Scene, *, overlays_only: bool) -> LineToCheck | None:
-    given = _to_check(scene, overlays_only=overlays_only)
-    if scene.kind == Scene.Kind.TEXT and not (given.end_card_line or given.end_card_price):
-        # Review a text cut's visible words through the words page.
-        return None
-    return given
-
-
-def _to_check(scene: Scene, *, overlays_only: bool = False) -> LineToCheck:
+def _to_check(scene: Scene) -> LineToCheck:
     """The scene's claims, including legacy on-screen words when the ad displays them."""
     has_words_page = scene.job.words_page is not None
     text_only = scene.kind == Scene.Kind.TEXT
-    overlays_only = overlays_only or text_only
     end_line, end_price = (
         _end_card_words(scene.job) if not has_words_page and _is_last(scene) else (None, None)
     )
     return LineToCheck(
         scene=scene.number,
-        line="" if overlays_only else scene.line,
-        shows=None if overlays_only else scene.shows or None,
-        usage=None if overlays_only else scene.usage or None,
-        result=None if overlays_only else scene.result or None,
+        line="" if text_only else scene.line,
+        shows=None if text_only else scene.shows or None,
+        usage=None if text_only else scene.usage or None,
+        result=None if text_only else scene.result or None,
         overlay=None if has_words_page or text_only else scene.overlay or None,
         end_card_line=end_line,
         end_card_price=end_price,
@@ -2203,40 +1913,19 @@ def _shorten_line(job: Job, scene: Scene, most_words: int) -> None:
 
 
 def _new_line(scene: Scene, line: str) -> None:
-    """Give the scene a rewritten line, which is fact checked again."""
+    """Keep the previous line and save the shorter one."""
     remember_line(scene)
     scene.change_line(" ".join(line.split()))
-    scene.fact_checked = False
-    scene.fact_check_input = ""
-    scene.fact_problems = []
-    scene.save(
-        update_fields=[
-            "line",
-            "shortened_from",
-            "owner_words",
-            "status",
-            "fact_checked",
-            "fact_check_input",
-            "fact_problems",
-        ]
-    )
+    scene.save(update_fields=["line", "shortened_from", "owner_words", "status"])
 
 
 def why_the_checks_passed(job: Job) -> str:
     """Describe the checks that found no problems in this plan."""
 
-    if job.words_page is None and legacy_silent_plan(job):
-        return "Every overlay and the end card match the page or what the shop owner said."
-    facts = (
-        "Every line matches the product page or what you told me."
-        if job.produced.filter(kind="finished_ad").exists()
-        else "Every line matches the product page."
-    )
+    speech = "Every spoken line fits its clip."
     if job.target_seconds is None:
-        return facts
-    return (
-        facts.rstrip(".") + f", and the planned cuts fit your {job.target_seconds}-second target."
-    )
+        return speech
+    return f"{speech} The planned cuts fit your {job.target_seconds}-second target."
 
 
 def why_the_checks_havent_passed(job: Job) -> str | None:
@@ -3369,7 +3058,7 @@ def _as_the_last_try_filmed_it(scene: Scene, step: SceneStep) -> ProducedItem:
         # step snapshot too; an automatic give-up must not undo that outside change.
         for name, value in {"owner_words": [], **filmed.scene_row}.items():
             setattr(scene, name, value)
-        # A try's new line, or what it shows, was fact checked before it was filmed.
+        # The kept filmed row counts as settled in the historical review fields.
         if (scene.line, scene.shows, scene.result) != was:
             scene.fact_checked = True
             scene.fact_check_input = ""
@@ -4379,7 +4068,7 @@ def _bring_back(scene: Scene, number: int, *, show: bool) -> GoneBack:
             require_key_moment_mark_for_replacement(scene, earlier.clip)
         for field, value in version_scene_row(earlier).items():
             setattr(scene, field, value)
-        # This exact row and clip were checked together when filmed.
+        # A restored row with its clip counts as settled in the historical review fields.
         if earlier.clip is not None:
             scene.fact_checked = True
             scene.fact_check_input = ""
@@ -5542,8 +5231,6 @@ def _conversation(
     job: Job,
     *,
     until: datetime | None = None,
-    skip_attachment_only_agent_messages: bool = False,
-    for_fact_check: bool = False,
 ) -> list[ChatMessage]:
     """What the user and the producer have said, for the models that plan and check the ad
     and plan its scenes: all of it, or what was said by `until`. Facts may come from the
@@ -5554,23 +5241,10 @@ def _conversation(
         # A job started before sessions existed has no conversation.
         return []
     said = waiting_messages.read_for_check(job.session, until=until)
-    if skip_attachment_only_agent_messages:
-        # Showing the joined ad supplies no evidence for checking its words.
-        said = [message for message in said if message.role != Message.Role.AGENT or message.text]
     conversation = []
     for message in said:
         owner = message.role == Message.Role.USER
-        if for_fact_check and (card := message.answers_plan_card) is not None:
-            if not owner:
-                # A receipt repeats the Producer's proposed idea, which cannot support claims.
-                continue
-            # Import here because the card uses the Producer's tools, which use work.
-            from agents.plan_card import owner_answer_for_facts
-
-            text = owner_answer_for_facts(card)
-            if not text:
-                continue
-        else:
-            text = messages.as_read(message)
-        conversation.append(ChatMessage(by="user" if owner else "producer", text=text))
+        conversation.append(
+            ChatMessage(by="user" if owner else "producer", text=messages.as_read(message))
+        )
     return conversation

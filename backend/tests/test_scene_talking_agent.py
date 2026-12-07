@@ -8,7 +8,7 @@ from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem, Scene
 from jobs.plan_form import EARLIER_PRESENTER
 
-from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, handoffs, results_of
+from .conftest import NO_CHOICES, HeldSteps, handoffs, results_of
 from .legacy_ads import save_legacy_ad
 from .test_free_scene_plan import free_scene
 from .test_h3_planning import h3_plan
@@ -26,7 +26,6 @@ def talking_ready(
     say: Callable[..., None],
 ) -> None:
     save_legacy_ad(h3_plan())
-    fake_model.respond("fact_check", FACTS_OK)
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
 
 

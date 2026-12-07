@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from jobs.models import Job
 
-from .conftest import chat, facts_ok, paid_for, recorded, results_of
+from .conftest import chat, paid_for, recorded, results_of
 from .test_h3_planning import h3_plan, script_historical_plan
 
 pytestmark = [
@@ -40,11 +40,6 @@ def with_line(kind: str, line: str) -> dict[str, Any]:
     return plan
 
 
-def all_facts_ok(plan: dict[str, Any]) -> dict[str, Any]:
-    """A fact check that passes every scene of `plan`."""
-    return facts_ok(*range(1, len(plan["plan"]["scenes"]) + 1))
-
-
 @pytest.mark.parametrize("kind", ["talking", "broll"])
 @pytest.mark.parametrize("line", [FITS, " ".join(["mug"] * 39)])
 def test_lines_at_both_fixed_speed_boundaries_need_no_rewrite(
@@ -52,7 +47,6 @@ def test_lines_at_both_fixed_speed_boundaries_need_no_rewrite(
 ) -> None:
     plan = with_line(kind, line)
     script_historical_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", all_facts_ok(plan))
     say(product_page_url)
     assert "lengthen_line" not in paid_for()
     assert "shorten_line" not in paid_for()
@@ -79,7 +73,6 @@ def test_the_check_reports_a_line_that_cannot_fit_without_changing_it(
 ) -> None:
     plan = with_line(kind, line)
     script_historical_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", all_facts_ok(plan))
 
     say(product_page_url)
 

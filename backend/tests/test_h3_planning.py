@@ -14,8 +14,6 @@ from .conftest import (
     READABLE,
     a_plan_with,
     broll,
-    facts_ok,
-    handoffs,
     paid_for,
     plan_for_scenes,
     results_of,
@@ -146,13 +144,12 @@ def test_an_owners_long_target_allows_more_than_four_scenes_and_needs_no_measure
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], settings: Settings
 ) -> None:
     script_historical_plan(fake_model, product_page_url, h3_plan(7), target=70, checks=True)
-    fake_model.respond("fact_check", facts_ok(*range(1, 8)))
 
     say(f"Make a 70 second ad for {product_page_url}")
 
     job = Job.objects.get()
     assert job.scenes.count() == 7
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
+    assert "short of the 70-second target" in results_of("run_planning_checks")[0]
     assert not {"design_voice", "measure_voice"} & set(paid_for())
 
 
@@ -163,14 +160,12 @@ def test_a_no_face_scene_may_show_her_feet(
     action = "Her feet walk across the kitchen floor beside the mug on a low stool."
     plan["plan"]["scenes"][1]["shows"] = action
     script_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(product_page_url)
 
     assert results_of("run_planning_checks")[0].startswith("The checks passed.")
     scene = Job.objects.get().scenes.get(number=2)
     assert (scene.saved_person_in_shot, scene.shows) == (False, action)
-    assert handoffs("fact_check")[0]["lines"][1]["shows"] == action
 
 
 @pytest.mark.parametrize("target", [None, 50], ids=["no target", "owner target"])
@@ -182,13 +177,15 @@ def test_a_43_second_ad_keeps_its_plan_with_an_optional_target(
         scene["line"] = "Stoneware Mug " + " ".join(["tea"] * 23)
     plan["plan"]["scenes"][-1]["line"] = "Kiln & Co " + " ".join(["tea"] * 22)
     script_historical_plan(fake_model, product_page_url, plan, target=target, checks=True)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
 
     say(product_page_url)
 
     result = results_of("run_planning_checks")[-1]
-    assert result.startswith("The checks passed.")
-    assert "Planned length with the end card: 43 seconds" in result
+    if target is None:
+        assert result.startswith("The checks passed.")
+        assert "Planned length with the end card: 43 seconds" in result
+    else:
+        assert "43 seconds, 7 seconds short of the 50-second target" in result
     assert list(Job.objects.get().scenes.values_list("line", flat=True)) == [
         scene["line"] for scene in plan["plan"]["scenes"]
     ]

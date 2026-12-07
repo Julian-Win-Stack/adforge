@@ -53,7 +53,7 @@ TOOLS = {
         "offer three original ideas."
     ),
     "run_planning_checks": (
-        "After a finding, make the supported correction and check again. Keep a scene with "
+        "After a length finding, adjust the timing and check again. Keep a scene with "
         "an exact owner line that needs a choice waiting and continue the other scenes. "
         "Follow the answer's split or shorten directions when the owner decides."
     ),

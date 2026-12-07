@@ -1323,17 +1323,6 @@ def _idea_label(idea: dict[str, Any], seconds: int | None = None) -> str:
     return f"“{idea['title']}” ({_idea_kind(idea)}, {seconds or idea['seconds']} s)"
 
 
-def owner_answer_for_facts(card: PlanCard) -> str:
-    """Keep the owner's words and answers to product questions, without generated Idea labels."""
-    assert card.answer is not None
-    answers = [
-        _said(q, card.answer) for q in card.card["questions"] if q["key"] not in ("plan", LENGTH)
-    ]
-    if idea := card.answer.get("idea"):
-        answers.append(idea)
-    return "\n".join(answers)
-
-
 def for_producer(card: PlanCard) -> str:
     """The selected ideas and answers read beside the owner's chat message."""
     kept = chosen(card)

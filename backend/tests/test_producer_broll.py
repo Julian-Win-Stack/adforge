@@ -16,7 +16,6 @@ from jobs.models import Job, ProducedItem, Scene
 from jobs.pace import h3_clip_seconds
 
 from .conftest import (
-    FACTS_OK,
     FIRST_SEND_SENTENCE,
     NO_CHOICES,
     PLAN,
@@ -105,7 +104,6 @@ def check_broll_plan(fake_model: FakeModel, say: Callable[..., None]) -> None:
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script is checked."),
     )
-    fake_model.respond("fact_check", FACTS_OK)
     say("Make the person and check the script")
     assert Scene.objects.get(number=2).shows == SHOWS
 
