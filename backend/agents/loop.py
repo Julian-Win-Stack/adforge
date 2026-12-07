@@ -244,6 +244,8 @@ def _with_why(tool: type[Tool]) -> type[BaseModel]:
 
 @cache
 def _with_later_note(arguments: type[BaseModel]) -> type[BaseModel]:
+    if "not_asked" in arguments.model_fields:
+        raise TypeError(f"{arguments.__name__} already defines the reserved field `not_asked`")
     return create_model(
         arguments.__name__, __base__=arguments, not_asked=(str, Field(description=NOT_ASKED))
     )

@@ -431,6 +431,15 @@ def test_a_tool_of_its_own_why_cant_be_offered_to_an_agent_that_asks_why() -> No
     assert Explain.spec().arguments is Explain
 
 
+def test_a_tool_with_its_own_note_cannot_be_offered_to_an_agent_that_asks_for_one() -> None:
+    class ExistingNote(Explain):
+        not_asked: str
+
+    agent = replace(PICKER, tools=[ExistingNote], asks_why=False, asks_for_later_note=True)
+    with pytest.raises(TypeError, match="ExistingNote.*not_asked"):
+        agent.tool_specs()
+
+
 def test_a_page_that_cant_be_read_is_a_cant_whatever_its_words(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
