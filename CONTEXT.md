@@ -123,7 +123,7 @@ A file of advice for one kind of scene or one step in making the ad.
 The playbook advice the Producer receives once per chat with the answer for the step when it applies. It can ask to read a file again. The owner's words take precedence.
 
 **Gift season**:
-The days each year when people buy presents (Christmas: November 1 to December 24). The Producer offers a gift idea as one of the three Ideas card options when people give this kind of product as a present. The giver wraps the gift, and the shop's own packaging is shown only from a photo of it (`backend/agents/gift_season.py`).
+The days each year when people buy presents (Christmas: November 1 to December 24). The Producer offers a gift idea as one of the three Ideas card options when people give this kind of product as a present. It mentions delivery before the holiday only when the page gives a date (`backend/agents/gift_season.py`).
 
 **See**:
 The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, a scene card's numbered starting or end picture, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
@@ -167,7 +167,7 @@ The light, place, colours and movement of the whole ad, chosen from its feeling 
 The people saved for one ad. Each has a name, a description of their looks, voice words if they speak, and one portrait when they appear.
 
 **Ideas card**:
-The session's card with three proposed ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. An idea that shows a gift box can ask for a photo of the shop's own box. Adding the photo is optional. A **Plan card** is the earlier version still found in chat history.
+The session's card with three proposed ideas and the Producer's questions, each with a recommended answer. After reading the page, the Producer shows the card and waits for the shop owner's go. A **Plan card** is the earlier version still found in chat history.
 _Avoid_: Brief, form, questionnaire
 
 **First reply**:

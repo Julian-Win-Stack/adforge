@@ -77,7 +77,7 @@ the numbered pictures (alt text, and where the picture links to if it links to a
 and a list of the numbered text pieces (the piece's first line or heading, and its text, \
 including text a visitor has to click open).
 
-Keep every selling picture, wherever it sits: the big photo at the top, the gallery and its \
+Keep every picture the shop uses to sell: the big photo at the top, the gallery and its \
 thumbnails, photos in the description, lifestyle and in-use photos, how-to pictures, size \
 charts, packaging and pictures of every version the shopper can choose. If the page sells \
 two products together, keep the pictures of both. Keep pictures that show what this page \
