@@ -159,7 +159,7 @@ limits.
 
 ## 10. Clip length is fixed, it fills spare time, and it stretches her speech over it
 
-- **What H3 does:** A clip is 5 to 15 whole seconds, at least as long as its line. Spare time gets an invented action, and she speaks slower to fill it (round 11: 1.93 to 2.10 words a second). Slow voice words slow her more. A clip can open on silence.
+- **What H3 does:** A clip is 3 to 15 whole seconds and has to fit any spoken line. Spare time gets an invented action, and she speaks slower to fill it (round 11: 1.93 to 2.10 words a second). Slow voice words slow her more. A clip can open on silence.
 - **How we get around it:**
   - Lines are planned at 2.8 words a second wherever length is counted (`jobs/pace.py:FIXED_WORDS_PER_SECOND`).
   - Length is words ÷ 2.8 + 0.6 s, rounded up, 5 to 15 s (`jobs/pace.py:h3_clip_seconds`). A line over 14 s is refused before filming, never cut (`agents/one_agent_filming.py:FilmScene.clip_seconds`).
