@@ -8,8 +8,11 @@ One Producer handles every chat. Saved conversations still show their cards, ver
 1. **Read the page and agree on an idea.** A single link can start the page read before
    the Producer's first model turn. The first reply gives the owner questions they can
    answer while the page's photos and the rest of the evidence are gathered. Two to five links
-   from one site can start a comparison first. The Producer sees numbered library sheets and
-   watched video moments, offers the Ideas card, and waits for the owner's go. Product facts
+   from one site can start a comparison first. The photo library keeps the shop's selling photos
+   and skips photos from customer reviews. It fetches Etsy listing photos at the uploaded size
+   when available and keeps the largest fetched copy of each photo. Photos saved on an earlier
+   read keep their original files. The Producer sees numbered library sheets and watched video
+   moments, offers the Ideas card, and waits for the owner's go. Product facts
    come from the page and the owner. An attached reference ad can supply the hook, scene order
    and pace when the owner asks to follow it. The first page tool that brings the page into the
    conversation carries the planning, people and talking-scene tips. The first Ideas card's tool

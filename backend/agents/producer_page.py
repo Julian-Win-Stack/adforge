@@ -400,9 +400,12 @@ class ReadPage(Tool):
         # Without Firecrawl set up nothing is picked off the page, which is a setup mistake
         # the notice already names, not a doubt about this page's photos.
         declared = picked.urls is None and read.marked is not None
+        declared_urls = [
+            url for url in product_page.photo_urls if photos.same_key(url) not in picked.review_keys
+        ]
         with step_lines.showing(call.session, step_lines.NOTING_PHOTOS):
             if picked.urls is None:
-                skipped = save_photos(job, product_page.photo_urls)
+                skipped = save_photos(job, declared_urls)
             else:
                 logo_urls = product_page.shop_logo_urls
                 if logo_urls and isinstance(read.marked, firecrawl.Marked):
@@ -417,7 +420,7 @@ class ReadPage(Tool):
                     and photos.same_key(picked.as_given.get(url, url)) not in logos
                 ]
                 if picked.urls and not urls:
-                    urls = product_page.photo_urls
+                    urls = declared_urls
                     declared = True
                 skipped = save_photos(
                     job,
@@ -439,7 +442,7 @@ class ReadPage(Tool):
                         _none_kept(skipped),
                         Message.Level.PROBLEM,
                     )
-                    skipped = save_photos(job, product_page.photo_urls)
+                    skipped = save_photos(job, declared_urls)
                     declared = True
                 elif skipped:
                     post_notice(

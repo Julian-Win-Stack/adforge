@@ -18,13 +18,10 @@ def full_size(url: str) -> str:
     height and crop, and its `_<w>x<h>` size in the file name; Amazon's `._..._.` part.
     BigCommerce's stencil size; WordPress's -<w>x<h> copy; and Etsy's sized or cropped
     copies. Other shops' links are left as they are."""
+    etsy = etsy_original(url)
+    if etsy != url:
+        return etsy
     parts = urlparse(url)
-    host = parts.hostname or ""
-    if (host == "etsystatic.com" or host.endswith(".etsystatic.com")) and ETSY_SIZE.search(
-        parts.path
-    ):
-        path = ETSY_SIZE.sub("/il_fullxfull.", ETSY_CROP.sub("/r/il/", parts.path))
-        return urlunparse(parts._replace(path=path))
     if "/cdn/shop/" in parts.path or "cdn.shopify.com" in parts.netloc:
         kept = [
             (key, value)
@@ -51,6 +48,21 @@ ETSY_SIZE = re.compile(r"/il_(?:\d+|full)x(?:\d+|N|full)\.", re.IGNORECASE)
 ETSY_CROP = re.compile(r"/c/(?:\d+/){4}il/")
 BIGCOMMERCE_SIZE = re.compile(r"/images/stencil/(?:\d+x\d+|\d+w)/")
 WORDPRESS_SIZE = re.compile(r"-\d+x\d+(?=\.(?:jpe?g|png|webp|gif)$)", re.IGNORECASE)
+
+
+def _host_is(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f".{domain}")
+
+
+def etsy_original(url: str) -> str:
+    """Use Etsy's uncropped original when the link is for a listing photo."""
+    parts = urlparse(url)
+    if not _host_is((parts.hostname or "").rstrip("."), "etsystatic.com"):
+        return url
+    if not ETSY_SIZE.search(parts.path):
+        return url
+    path = ETSY_SIZE.sub("/il_fullxfull.", ETSY_CROP.sub("/r/il/", parts.path))
+    return urlunparse(parts._replace(path=path))
 
 
 def same_key(url: str) -> str:
@@ -83,6 +95,6 @@ def from_reviews(url: str) -> bool:
     """Whether the URL identifies an Etsy review photo or a review app's image host."""
     parts = urlparse(url)
     host = (parts.hostname or "").rstrip(".")
-    if host == "etsystatic.com" or host.endswith(".etsystatic.com"):
+    if _host_is(host, "etsystatic.com"):
         return parts.path.casefold().startswith("/iap/")
-    return any(host == domain or host.endswith(f".{domain}") for domain in REVIEW_PHOTO_HOSTS)
+    return any(_host_is(host, domain) for domain in REVIEW_PHOTO_HOSTS)
