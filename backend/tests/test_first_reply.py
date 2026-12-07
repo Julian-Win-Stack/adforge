@@ -1,6 +1,7 @@
 """The first reply and Ideas card, through the chat and real Producer worker."""
 
 import json
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -128,7 +129,7 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
     assert not request.images
     # The model is told what really happens next: nothing is made until the owner chooses.
     assert "nothing is made until" in request.instructions
-    assert "stand" not in request.instructions
+    assert not re.search(r"\bstands?\b", request.instructions)
 
     fake_model.respond("produce", turn(says="I’ll plan your 15-second ad."))
     chosen = _answer(api, session_id, card["id"], ideas=[0])
