@@ -75,14 +75,19 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    saved clip look goes last in the shot. A replan can leave the clip look blank to keep it.
    The soundscape lists what is heard, including the planned speaker's voice when applicable.
    The music part is `N/A` because the join adds the soundtrack.
+   A silent clip defaults to at least half a second over the planned action, rounded up within
+   3 to 15 seconds. A clip with a spoken line still has a 5-second minimum.
    The same Producer gets the clip's
    frames, check findings and words heard. It has up to two filmed tries as written, then two
    for a different scene that serves the same purpose. It can `keep_clip` with a finding and
    the clean seconds or `give_up` with a reason and an alternative. Giving up is accepted
    while tries remain, and the tool advises a different shot first. A failed scene can prompt
    a change to the whole ad. [Filming](../backend/agents/one_agent_filming.py) · [Clip judge](../backend/jobs/clip_judge.py)
-   A shorter clean stretch can be kept. When it is more than half a second short, the answer
-   gives its playing time and suggests extending a neighbouring scene. If the cut drops
+   Before keeping a clip, the Producer describes what its frames show second by second and can
+   mark when the action ends. The mark can shorten the kept stretch to half a second after the
+   action when the clip does not carry the scene's spoken line. If the action cut leaves a
+   shortfall, the answer suggests extending a neighbouring scene with more action, or adding a
+   short shot the story is missing. Other short clean stretches can also be kept. If a clean cut drops
    spoken words, the answer recommends a refilm when there is a remaining try
    (`backend/agents/one_agent_filming.py:shortfall_note`).
 5. **Edit and join.** The last settled scene triggers the editing tips. It also brings the

@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel
 from jobs.cast import members
 from jobs.models import Job, ProducedItem
-from jobs.pace import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS, h3_clip_seconds, h3_planned_clip_seconds
 
 from .conftest import NO_CHOICES, REVIEW_FIRST_AD, ScriptedProducer, chat, paid_for, recorded
 from .test_h3_leading_words import only_scene
@@ -28,6 +28,18 @@ pytestmark = [
 
 # Scene 2's line: 14 words, a 6-second clip at 2.8 words a second.
 LINE = "This handmade mug costs only $10 and keeps your tea warm all morning long."
+
+
+@pytest.mark.parametrize(
+    ("planned", "asked"), [(2.5, 3), (3.5, 4), (4, 5), (5, 6), (14.8, 15), (20, 15)]
+)
+def test_silent_clips_are_asked_a_little_longer_than_the_action(planned: float, asked: int) -> None:
+    assert h3_planned_clip_seconds(planned) == asked
+
+
+@pytest.mark.parametrize(("words", "asked"), [(1, 5), (12, 5), (14, 6), (39, 15)])
+def test_spoken_clips_keep_the_time_their_words_need(words: int, asked: int) -> None:
+    assert h3_clip_seconds(words) == asked
 
 
 def test_the_voice_rules_are_told_to_the_planner_and_never_send_a_plan_back(

@@ -65,7 +65,8 @@ def free_from_checked(scene: Mapping[str, Any]) -> dict[str, Any]:
         shows=scene["shows"],
         saved_person_in_shot=scene["saved_person_in_shot"],
         line=scene["line"],
-        seconds=h3_planned_clip_seconds(scene["seconds"]),
+        # These fixtures use the old five-second floor and have no separate source padding.
+        seconds=h3_planned_clip_seconds(scene["seconds"], spoken=True),
         start_photo=scene["start_photo"],
         text_only=scene["on_screen"] == "text",
     )

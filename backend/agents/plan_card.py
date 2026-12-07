@@ -108,9 +108,10 @@ class Shot(BaseModel):
     seconds: float = Field(
         gt=0,
         allow_inf_nan=False,
-        description="How long this shot's action takes at real speed, in seconds: usually 4 to "
-        "8. Give a positive duration. A shot where the camera travels or someone walks takes "
-        "the longer end. A spoken "
+        description="How long the shot's action takes at real speed, in seconds. The video model "
+        "fills extra time with slow motion or a held frame. A lift, look or reaction takes "
+        "two to three seconds, and a walk or camera travel takes longer. Each silent clip "
+        "is asked a little longer than its shot and trimmed. Give a positive duration. A spoken "
         f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
         "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
         f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip.",

@@ -488,11 +488,11 @@ MOST_CLIP_SECONDS = 20
 LEAST_CLIP_SECONDS = 1
 
 
-# Boreal-H3 makes B-roll clips of 5 to 15 whole seconds, and takes up to 9 example pictures,
+# Boreal-H3 makes B-roll clips of 3 to 15 whole seconds, and takes up to 9 example pictures,
 # the first 5 for free (docs/adr/0012-legacy/broll-picture-logic.md, "What Boreal-H3 takes"; spec
 # #210 point
 # 13 and Further Notes).
-LEAST_BROLL_SECONDS = 5
+LEAST_BROLL_SECONDS = 3
 MOST_BROLL_SECONDS = 15
 MOST_EXAMPLE_PICTURES = 9
 FREE_EXAMPLE_PICTURES = 5

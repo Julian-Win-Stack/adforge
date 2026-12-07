@@ -5,7 +5,7 @@ in docs/runs/second-run-review/check/ (docs/adr/0012-legacy/broll-picture-logic.
 Boreal-H3 takes"):
 `POST /api/boreal/` asks for a clip and hands back its task `id`; `GET /api/boreal/{id}/`
 says how it is getting on, `done` with a `video_output` link that only works for a while,
-`failed` or `rejected` with a `failed_reason`, and anything else until then. A clip is 5 to
+`failed` or `rejected` with a `failed_reason`, and anything else until then. A clip is 3 to
 15 whole seconds at 0.4 credits a second at 768p. It is made from a starting picture, its
 exact first frame (`image_url`), or from up to 9 example pictures (`reference_image_urls`),
 the first 5 free; mixing the two is refused. With a starting picture the video takes its
