@@ -5439,7 +5439,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   min-width: 0;
   padding: 5px 10px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-8);
+  border-radius: var(--radius-12);
   background: var(--bg);
   color: var(--text);
   font-size: var(--font-size-13);

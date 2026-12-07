@@ -36,7 +36,7 @@ type Call = { method: string; path: string };
 
 /** Opens a chat whose server holds the shop's link and then one finished video per url, and
  * answers share calls as the server does: one working link per video until it is stopped. */
-async function chatWithAds(urls: string[], { shareFails = false } = {}) {
+async function chatWithAds(urls: string[], { shareFails = false, stopFails = false } = {}) {
   const messages: Message[] = [
     said("user", "https://shop.example/mug"),
     ...urls.map((url, index) => said("agent", `Take ${index + 1}.`, [finishedAd(url)])),
@@ -50,6 +50,7 @@ async function chatWithAds(urls: string[], { shareFails = false } = {}) {
     if (address.pathname.endsWith("/share/")) {
       calls.push({ method, path: address.pathname });
       if (shareFails) return new Response(null, { status: 500 });
+      if (method === "DELETE" && stopFails) return new Response(null, { status: 500 });
       if (method === "DELETE") {
         working.delete(address.pathname);
         return new Response(null, { status: 204 });
@@ -166,4 +167,18 @@ test("a failed share says so and can be tried again", async () => {
   expect(panel().queryByLabelText("Link to share")).toBeNull();
   await user.click(panel().getByRole("button", { name: "Share" }));
   expect(calls).toHaveLength(2);
+});
+
+test("a failed stop says so and keeps the link shown", async () => {
+  const { calls, user } = await chatWithAds(["/media/ad.mp4"], { stopFails: true });
+  await user.click(panel().getByRole("button", { name: "Share" }));
+  await panel().findByLabelText("Link to share");
+
+  await user.click(panel().getByRole("button", { name: "Stop sharing" }));
+
+  expect(await panel().findByText("Couldn't stop sharing. Try again.")).toBeTruthy();
+  expect((panel().getByLabelText("Link to share") as HTMLInputElement).value).toBe(
+    "https://app.example/watch/code-1",
+  );
+  expect(calls.at(-1)).toEqual({ method: "DELETE", path: SHARE });
 });
