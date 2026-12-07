@@ -528,7 +528,7 @@ def _joined_since(job: Job, since: datetime) -> bool:
 
 def _chat_is_waiting(session: Session, since: datetime) -> bool:
     """The shared conditions that can hold work in every ad."""
-    if loop.paused(session) or loop.on_hold(session) or loop.held_by_the_step_limit(session):
+    if loop.paused(session) or loop.on_hold(session):
         return True
     if messages.page_panel_wanted(session) or plan_card.open_card(session) is not None:
         return True

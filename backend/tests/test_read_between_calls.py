@@ -5,7 +5,6 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from django.test import override_settings
 from rest_framework.test import APIClient
 
 from agents import cut
@@ -196,7 +195,6 @@ def test_a_pasted_page_sent_during_a_batch_does_not_stop_it(
     assert SceneStep.objects.filter(tool_call=drawn).exists()
 
 
-@override_settings(MAX_TOOL_CALLS_PER_MESSAGE=2)
 def test_a_skipped_call_asked_for_again_after_the_message_runs(
     api: APIClient,
     fake_model: FakeModel,

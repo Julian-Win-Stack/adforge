@@ -419,7 +419,10 @@ def fake_answer(case: str, chat: Chat) -> list[Turn]:
             turn("Carrying on with ads 1 to 3."),
         ]
     if case == "4":
-        return [turn("I'll leave ads 4 and 5 out. Shall I carry on with ads 1 to 3?")]
+        return [
+            turn(calls=[_resume(WAIT_SKIP_4_AND_5), draw(1, scenes[1], ad=2)]),
+            turn("Ads 4 and 5 are out; carrying on with ads 1 to 3."),
+        ]
     if case == "5":
         return [
             turn(calls=[draw(2, "The mug's curved handle on a dark walnut shelf.")]),
