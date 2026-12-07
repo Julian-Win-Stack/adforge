@@ -324,10 +324,10 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         assert "approval" in properties and "cost_quote" not in properties
     read_page = tools["read_page"]
     assert read_page["description"].startswith("Start a job for an ad")
-    assert read_page["parameters"]["required"] == ["link", "target_seconds", "why"]
+    assert read_page["parameters"]["required"] == ["link", "target_seconds", "why", "not_asked"]
     # A strict tool's arguments, nested ones too, list every field and allow no others.
     checks = tools["run_planning_checks"]["parameters"]
-    assert checks["required"] == ["ad", "words_page", "why"]
+    assert checks["required"] == ["ad", "words_page", "why", "not_asked"]
     assert checks["properties"]["ad"]["anyOf"] == [{"type": "integer"}, {"type": "null"}]
     assert checks["additionalProperties"] is False
     # An idea's length comes from its shots: the Producer sizes shots, never the whole ad.
