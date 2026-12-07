@@ -443,7 +443,8 @@ def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
     tried = step.tool_call.scene_run.agent_fix.tries.get(tool_call=step.tool_call)
     assert tried.step is not None and tried.sent is not None
     shot_prompt = tried.video_prompt
-    tried.video_prompt = f"{shot_prompt}\n\n{look}"
+    saved_prompt = shot_prompt if retry_outcome == "another refusal" else ACTION
+    tried.video_prompt = f"{saved_prompt}\n\n{look}"
     tried.sent = tried.sent | {"prompt": tried.video_prompt}
     tried.save(update_fields=["video_prompt", "sent"])
     tried.step.motion_prompt = tried.video_prompt
@@ -630,6 +631,12 @@ def test_example_film_removes_a_duplicate_and_makes_room_for_the_owners_part(
     before, after = handoffs("make_broll_clip")
     assert len(before["example_pictures"]) == len(after["example_pictures"]) == 9
     assert before["example_pictures"] == after["example_pictures"]
+    for request in (before, after):
+        shot, soundscape, music = request["prompt"].splitlines()
+        assert shot.startswith("integrated_multimodal_description: [Shot 1] ")
+        assert REFERENCE_START not in shot
+        assert soundscape.startswith("overall_soundscape: ")
+        assert music == "non_diegetic_music: N/A"
 
 
 def test_a_line_supplies_the_clip_length_when_no_length_is_planned() -> None:

@@ -66,7 +66,12 @@ One Producer handles every chat. Saved conversations still show their cards, ver
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned
    ending or crop, or with example pictures. A watched moment of a video the owner sent goes with the examples; the shop's page videos are for watching only and never reach filming.
-   Code adds product, reference and speech lines using the planned speaker's voice.
+   Code builds every H3 request in three labeled parts. The shot starts with `[Shot 1]`
+   and gives the starting description, camera term and framing when supplied, the
+   continuous-shot instruction, actions, speech, and what must stay the same. The ad's
+   saved clip look goes last in the shot. A replan can leave the clip look blank to keep it.
+   The soundscape lists what is heard, including the planned speaker's voice when applicable.
+   The music part is `N/A` because the join adds the soundtrack.
    The same Producer gets the clip's
    frames, check findings and words heard. It has up to two filmed tries as written, then two
    for a different scene that serves the same purpose. It can `keep_clip` with a finding and

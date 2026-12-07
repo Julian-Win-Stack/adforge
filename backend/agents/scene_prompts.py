@@ -11,20 +11,39 @@ PRODUCT_DESIGN_LINE = "Do not alter the product design."
 LIP_SYNC_LINE = "Her mouth moves in sync with every word."
 REFERENCE_START = "The clip starts exactly like Image 1."
 REFERENCE_END = "Image 1 is the first frame and Image 2 is the last frame."
-BROLL_SOUND = "Sound: room tone, the action's sounds and the presenter's voice. No music."
+ONE_SHOT = "One continuous shot, no cuts."
+ON_CAMERA_VOICE = "the speaker's voice close to the phone mic."
+OFF_CAMERA_VOICE = "the presenter's voice off camera."
+_SHOT_PREFIX = "integrated_multimodal_description: [Shot 1]"
+_SOUNDSCAPE_PREFIX = "overall_soundscape: "
+_MUSIC_PART = "non_diegetic_music: N/A"
 
 # A pinned shot moves the camera between the starting picture and its crop.
-ClipMove = Literal["action", "pull back", "push in"]
+PinnedMove = Literal["pull back", "push in"]
+ClipMove = Literal["action", PinnedMove]
 StillShot = Literal["not a still shot", "pull back", "push in"]
 NOT_STILL: StillShot = "not a still shot"
-PULL_BACK: StillShot = "pull back"
-PUSH_IN: StillShot = "push in"
-STILL_SHOT_CAMERA: dict[StillShot, str] = {
-    NOT_STILL: "",
-    PULL_BACK: "The camera pulls back from a close view of the product to the whole scene "
-    "of the last frame.",
-    PUSH_IN: "The camera pushes in from the whole scene to a close view of the detail "
-    "in the last frame.",
+PULL_BACK: Literal["pull back"] = "pull back"
+PUSH_IN: Literal["push in"] = "push in"
+
+CameraTerm = Literal[
+    "Push In",
+    "Pull Out",
+    "Pan Left",
+    "Pan Right",
+    "Tilt Up",
+    "Tilt Down",
+    "Arc Shot",
+    "Tracking Shot",
+    "Crane Up",
+    "Handheld",
+    "Shake Slightly",
+    "Static Shot",
+]
+CameraSize = Literal["small", "medium", "large"]
+_PINNED_FRAMINGS: dict[PinnedMove, tuple[CameraTerm, str, str]] = {
+    PULL_BACK: ("Pull Out", "a close view of the product", "the whole scene of the last frame"),
+    PUSH_IN: ("Push In", "the whole scene", "a close view of the detail in the last frame"),
 }
 PRODUCT_STAYS_STILL = "The product stays still and keeps its exact shape."
 _PLACED_MOTION = re.compile(
@@ -63,11 +82,12 @@ def _box(text: str) -> str:
 
 
 def product_clip_direction(move: ClipMove, event: str) -> str:
-    """Direct the product and the movement around it with the same pinned frame choices."""
-    camera = STILL_SHOT_CAMERA[move] if move != "action" else ""
-    area = "Movement in the light or background" if camera else "Visible event"
-    action = f"{area}: {event.strip()}" if event.strip() else ""
-    return " ".join(part for part in (camera, PRODUCT_STAYS_STILL, action) if part)
+    """Describe what stays fixed on a product shot and what moves around it."""
+    if not (event := event.strip()):
+        return PRODUCT_STAYS_STILL
+    area = "Visible event" if move == "action" else "Movement in the light or background"
+    punctuation = "" if event.endswith((".", "!", "?")) else "."
+    return f"{PRODUCT_STAYS_STILL} {area}: {event}{punctuation}"
 
 
 def pinned_product_motion(event: str) -> bool:
@@ -113,7 +133,7 @@ def edit_prompt(edit: PictureEdit, picture_jobs: Sequence[str]) -> str:
 def _off_camera_voice(line: str, voice_words: str) -> str:
     return (
         f"Off camera, the presenter says with {voice_words.strip().rstrip('.')}: "
-        f"<d>[English] {line}</d> {BROLL_SOUND}"
+        f"<d>[English] {line}</d>"
     )
 
 
@@ -121,6 +141,36 @@ PINNED_CAMERA_PACE = (
     "The camera is already moving in the first frame. Spread the camera move evenly over "
     "the whole clip so it reaches the last frame only at the end."
 )
+
+
+def _framing(words: str) -> str:
+    return words.strip().rstrip(".").rstrip()
+
+
+def camera_sentence(term: CameraTerm, start: str, end: str, size: CameraSize) -> str:
+    start, end = _framing(start), _framing(end)
+    if not start or not end:
+        return ""
+    return f"[{term}] from {start} to {end}, {size} amplitude."
+
+
+def pinned_camera(
+    move: PinnedMove, start: str = "", end: str = "", size: CameraSize = "medium"
+) -> str:
+    term, default_start, default_end = _PINNED_FRAMINGS[move]
+    return camera_sentence(
+        term, _framing(start) or default_start, _framing(end) or default_end, size
+    )
+
+
+def is_labeled_video_prompt(prompt: str) -> bool:
+    parts = prompt.splitlines()
+    return (
+        len(parts) == 3
+        and parts[0].startswith(f"{_SHOT_PREFIX} ")
+        and parts[1].startswith(_SOUNDSCAPE_PREFIX)
+        and parts[2] == _MUSIC_PART
+    )
 
 
 def prose_video_prompt(
@@ -135,11 +185,16 @@ def prose_video_prompt(
     has_end: bool = False,
     has_start: bool = True,
     pinned: bool = False,
+    camera: str = "",
+    actions: str = "",
+    keep: str = "",
+    look: str = "",
 ) -> str:
-    """Keep the agent's prose and add the video model's reference, product and speech lines."""
+    """Build the video model's labeled shot, soundscape and music parts."""
     words = presenter_words(gender)
     if not line:
-        speech = NO_SILENT_VOCALS
+        speech = ""
+        voice_in_soundscape = NO_SILENT_VOCALS
     elif on_camera:
         voice = voice_words.strip().rstrip(".")
         subject = words.subject.capitalize()
@@ -150,19 +205,26 @@ def prose_video_prompt(
             if speaker_description
             else f"{subject} says with {voice}: <d>[English] {line}</d> "
         ) + words.render(LIP_SYNC_LINE)
+        voice_in_soundscape = ON_CAMERA_VOICE
     else:
         speech = _off_camera_voice(line, voice_words)
-    sound = _box(sounds) or "Quiet room tone."
-    return " ".join(
-        part
-        for part in (
-            description.strip(),
-            PINNED_CAMERA_PACE if pinned else "",
-            REFERENCE_END if has_end else REFERENCE_START if has_start else "",
-            PRODUCT_DESIGN_LINE,
-            f"Sound: {sound}",
-            speech,
-            "No music." if not line or on_camera else "",
-        )
-        if part
+        voice_in_soundscape = OFF_CAMERA_VOICE
+    parts = (
+        description,
+        camera,
+        PINNED_CAMERA_PACE if pinned else "",
+        ONE_SHOT,
+        actions,
+        speech,
+        keep,
+        REFERENCE_END if has_end else REFERENCE_START if has_start else "",
+        PRODUCT_DESIGN_LINE,
+        look,
+    )
+    shot = " ".join(piece.strip() for piece in "\n".join(parts).splitlines() if piece.strip())
+    sound = " ".join(sounds.split()).rstrip(".!?, ")
+    if not sound or NOT_NEEDED.match(sound):
+        sound = "quiet room tone"
+    return (
+        f"{_SHOT_PREFIX} {shot}\n{_SOUNDSCAPE_PREFIX}{sound}, {voice_in_soundscape}\n{_MUSIC_PART}"
     )
