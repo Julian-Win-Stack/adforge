@@ -11,7 +11,14 @@ from typing import Any, Literal, Self
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
-from pydantic import BaseModel, Field, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ModelWrapValidatorHandler,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
 from adforge import file_store
@@ -139,6 +146,13 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
 class _ReasonFirst(BaseModel):
     """The last base so Pydantic puts these fields first in the Producer's form."""
 
+    story: str = Field(
+        description="Write this first: the whole ad in your own words, as long as it needs. "
+        "Describe who is in it, where it takes place, what happens moment by moment, what "
+        "each person does, what the viewer understands and feels, and why this product "
+        "belongs in it. The boxes after this one sum up what you write here, and the plan "
+        "starts from it. The shop owner does not see this box."
+    )
     built_on: str = Field(description="The one reason to buy that this idea is built on.")
     feeling: str | None = Field(
         default=None,
@@ -172,7 +186,7 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "pulls it close on the train.'"
     )
     shots: list[Shot] = Field(
-        description="Write the idea's beats first, in the order they play: each beat is one "
+        description="List the beats from your story in the order they play: each beat is one "
         "shot, as long as its action takes at real speed. Don't start from a length: the app "
         "adds the end card to the shots, and that total is the idea's length. The end card is "
         "not a shot. Usually two or more shots, each one action. Without a length from the "
@@ -202,6 +216,22 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "box under this idea; it never holds up the ads."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _resume_before_story(
+        cls, value: Any, validate: ModelWrapValidatorHandler[Self], info: ValidationInfo
+    ) -> Self:
+        if (
+            info.context
+            and info.context.get("restarted")
+            and isinstance(value, dict)
+            and "story" not in value
+        ):
+            idea = validate(value | {"story": ""})
+            idea.model_fields_set.discard("story")
+            return idea
+        return validate(value)
 
 
 # How the card's option boxes work, told once in Question.product_options (see _problem).
@@ -544,8 +574,10 @@ class OneAgentShowPlanCard(ShowPlanCard):
     def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if problem := super()._problem(job, question_numbers):
             return problem
-        for box in ("special_shot", "reason_seen"):
+        for box in ("story", "special_shot", "reason_seen"):
             for number, idea in enumerate(self.ideas, start=1):
+                if box == "story" and box not in idea.model_fields_set:
+                    continue  # The saved call predates the story box.
                 if not getattr(idea, box).strip():
                     return f"idea {number}, {idea.title!r}, has a blank {box} box."
         for number, idea in enumerate(self.ideas, start=1):
@@ -594,6 +626,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
         questions = card["questions"]
         given = _page_length(job)
         for idea, made in zip(questions[0]["choices"], self.ideas, strict=True):
+            if "story" not in made.model_fields_set:
+                idea.pop("story", None)
             idea["seconds"] = given if given is not None else idea_seconds(made)
         card[WHOLE_AD] = True
         box_number = self.own_gift_box_photo
@@ -752,6 +786,7 @@ def gift_box_number(card: dict[str, Any]) -> int | None:
 
 
 _NOT_SHOWN = {
+    "story",
     "who_is_on_screen",
     "face_on_screen",
     "spoken_lines",
@@ -1230,6 +1265,8 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         f"built on: {idea['built_on']} {line}: {idea['opens']} Why it fits: {why}"
         + (f" Different from their video: {difference}" if difference else "")
     )
+    if story := idea.get("story"):
+        detail += f" The story you wrote for it: {story}"
     if shots:
         detail += " Shots the owner approved, in order: " + " ".join(
             f"{number}. {shot['shows']}"
