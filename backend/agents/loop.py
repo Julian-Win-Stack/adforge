@@ -1288,13 +1288,14 @@ def _the_same(now: Happened, then: Happened) -> bool:
     if isinstance(now, Said) and isinstance(then, Said) and now.marked_message is not None:
         if then.marked_message is not None:
             return now.marked_message == then.marked_message
-        return now.model_copy(update={"marked_message": None}) == then
+        now = now.model_copy(update={"marked_message": None})
     if isinstance(now, StepFinished) and isinstance(then, StepFinished):
         if now.scene_step_id is not None:
             return now.scene_step_id == then.scene_step_id
         if now.system_note_id is not None:
             return now.system_note_id == then.system_note_id
-    return now == then
+    # The saved handoff has the rendered items and omits their internal source IDs.
+    return now.model_dump() == then.model_dump()
 
 
 def _limit() -> int:
