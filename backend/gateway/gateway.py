@@ -318,9 +318,9 @@ def take_turn(
     snapshot: str = "",
 ) -> Turn:
     """Give an agent its conversation and the tools it may call, and have it take one turn:
-    say something, ask for tools, or both. The pictures its tools handed back are read here
-    from the file store and shown with their labels, as `call_model`'s images are. An agent
-    whose conversations start afresh passes when this one started (`since`): a turn taken in
+    say something, ask for tools, or both. The pictures its tools handed back are shown
+    with their labels. Claude reuses uploads of those pictures. An agent whose conversations
+    start afresh passes when this one started (`since`): a turn taken in
     an earlier one, handed the same words, isn't this one's to take again. A `snapshot` of
     what the agent works on is given after its conversation."""
     handoff, shown = _turn_input(conversation, tools, snapshot=snapshot)
@@ -337,14 +337,30 @@ def take_turn(
         reasoning_dropped = True
         notices.record(session, notices.REASONING_DROPPED, detail, Message.Level.PROBLEM)
 
+    def replace_file() -> None:
+        from chat.models import Message
+        from jobs import notices
+
+        notices.record(
+            session,
+            notices.CLAUDE_FILE_REJECTED,
+            "Claude no longer had an uploaded picture. Uploading it again before retrying.",
+            Message.Level.PROBLEM,
+        )
+
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    provider = _agents(model)
+    uses_file_ids = provider.name == "anthropic"
     request = TurnRequest(
         purpose=purpose,
-        model=catalog.MODEL_FOR_PURPOSE[purpose],
+        model=model,
         instructions=instructions,
         handoff=handoff,
         tools=tuple(tools),
-        images=tuple(_load(image) for image in shown),
+        images=tuple(shown) if uses_file_ids else tuple(_load(image) for image in shown),
         on_reasoning_dropped=drop_reasoning,
+        on_file_rejected=replace_file if uses_file_ids else None,
+        load_image=_load if uses_file_ids else None,
     )
     images = _shown(shown)
     # A turn paid for before the worker stopped, but not yet kept, is taken again for free.
@@ -353,7 +369,6 @@ def take_turn(
     )
     if answered is not None:
         return _turn_from(answered)
-    provider = _agents(request.model)
 
     def take(on_openai: bool = False) -> _Made[Turn]:
         # Any fallback after the provider discarded encrypted items uses the same input.
@@ -1462,7 +1477,7 @@ def _recorded[Result](
     }
     attempts = 0
 
-    shown = _files_given(handoff, images)
+    shown = _files_in_trace(handoff, images, provider)
 
     def attempt() -> Result:
         nonlocal attempts
@@ -1599,9 +1614,14 @@ def _billed_tokens(error: Exception) -> tuple[int, int] | None:
     return None
 
 
-def _files_given(handoff: Handoff, images: list[dict[str, str]] | None) -> list[str]:
-    """The files in the file store a call was given, by their keys: the pictures shown with
-    its handoff, and any the handoff names."""
+def _files_in_trace(
+    handoff: Handoff, images: list[dict[str, str]] | None, provider: str
+) -> list[str]:
+    """Files to embed in the trace, by their keys."""
+    if isinstance(handoff, TurnHandoff) and provider == "anthropic":
+        # Its handoff already lists the labels and keys. Tracing the media would read the
+        # pictures again even when Claude has them by file id.
+        return []
     given = [image["key"] for image in images or []]
     if isinstance(handoff, PictureEditHandoff):
         given += handoff.pictures
@@ -1747,7 +1767,7 @@ def _answered_before(
         model=answered.model,
         told=_told_in_trace(answered.system_prompt),
         handoff=answered.handoff,
-        shown=_files_given(handoff, images),
+        shown=_files_in_trace(handoff, images, answered.provider),
         output=answered.output,
     )
     return answered.output
@@ -1828,7 +1848,7 @@ def _shrink(image: Image, content: bytes) -> tuple[str, bytes]:
     return media_type, shrunk.getvalue()
 
 
-def _shown(images: Sequence[Image | LoadedImage]) -> list[dict[str, str]]:
+def _shown(images: Sequence[Image]) -> list[dict[str, str]]:
     """Which images a call showed, by their keys: the bytes are already in the file store."""
     return [{"label": image.label, "key": image.key} for image in images]
 
