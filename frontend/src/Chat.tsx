@@ -522,11 +522,13 @@ export function Chat({
       />
     </li>
   );
-  const conversation = groupNotices(
-    joinStarts(
-      messages.filter((message) => shown(message) && !onlyInBox(message, latest)),
-      work.multiAd,
-    ),
+  // A message whose only video is in the box leaves no row; it is dropped after notices are
+  // joined and grouped, so the notices on either side of it stay apart as before.
+  const onlyBoxed = new Set(
+    messages.filter((message) => onlyInBox(message, latest)).map(({ seq }) => seq),
+  );
+  const conversation = groupNotices(joinStarts(messages.filter(shown), work.multiAd)).filter(
+    (entry) => Array.isArray(entry) || !onlyBoxed.has(entry.seq),
   );
   // The box sits right above the owner's first message after the newest video, else last.
   const boxAt = latest?.before

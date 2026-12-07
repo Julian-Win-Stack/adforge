@@ -11,8 +11,8 @@ export interface LatestRow {
 }
 
 /** The chat's one Latest versions box: the newest finished video of every ad not dropped, in
- * ad order, and where it goes. `before` is the first owner message after the newest of those
- * videos, which the box sits right above; null puts it last in the conversation. `newest` is
+ * ad order, and where it goes. `before` is the first owner message after the newest finished
+ * video of any ad (a dropped ad's too), which the box sits right above; null puts it last in the conversation. `newest` is
  * that video's message, so the box keeps one identity until a newer video moves it. */
 export interface LatestVersions {
   rows: LatestRow[];
@@ -29,12 +29,14 @@ export function latestVersions(
   const latest = new Map<number, { message: Message; attachment: Attachment; at: number }>();
   messages.forEach((message, at) => {
     for (const attachment of message.attachments) {
-      if (!isFinishedAd(message, attachment)) continue;
-      const ad = attachmentAd(message, attachment);
-      if (!dropped.includes(ad)) latest.set(ad, { message, attachment, at });
+      if (isFinishedAd(message, attachment))
+        latest.set(attachmentAd(message, attachment), { message, attachment, at });
     }
   });
-  if (latest.size === 0) return null;
+  const kept = [...latest.entries()].filter(([ad]) => !dropped.includes(ad));
+  if (kept.length === 0) return null;
+  // Where the box goes counts every ad's newest video, a dropped ad's too: dropping an ad
+  // doesn't move the box, only a new video does.
   const newestAt = Math.max(...[...latest.values()].map(({ at }) => at));
   const ownerAfter = messages.slice(newestAt + 1).find((message) => message.role === "user");
   let lastOwnerBefore = -1;
@@ -42,7 +44,7 @@ export function latestVersions(
     if (message.role === "user") lastOwnerBefore = at;
   });
   return {
-    rows: [...latest.entries()]
+    rows: kept
       .sort(([a], [b]) => a - b)
       .map(([ad, { message, attachment, at }]) => ({
         ad,

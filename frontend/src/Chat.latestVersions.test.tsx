@@ -100,7 +100,7 @@ function firstDelivery(): Message[] {
     owner(1, "Make three ads for my necklace."),
     ...ideas(THREE, [1, 2, 3]),
     video(10, 1),
-    video(11, 2),
+    { ...video(11, 2), text: "Ad 2 is ready too." },
     message(12, { role: "notice", text: "Ad 3's music was swapped." }),
     video(13, 3),
     message(14, { text: "Here are your three ads." }),
@@ -152,7 +152,7 @@ function rows() {
     .getAllByRole("button")
     .map(
       (row) =>
-        `${row.querySelector("strong")?.textContent}${row.querySelector(".latest-versions-new") ? " · New" : ""}`,
+        `${row.querySelector("strong")?.textContent}${row.textContent?.endsWith("New") ? " · New" : ""}`,
     );
 }
 
@@ -177,9 +177,10 @@ test("the first delivery shows one box last, every ad in order and New, and no c
   ]);
   expect(within(box()).getAllByRole("button")[0].textContent).toContain("0:14 · Watch");
   expect(cardsOutsideBox()).toEqual([]);
-  // The three video messages leave no empty rows: the owner's two messages, the Ideas card, the
-  // notice, the summary and the box.
-  expect(conversationRows()).toHaveLength(6);
+  // Ad 2's message keeps its words; the other two video messages leave no empty rows: the
+  // owner's two messages, the Ideas card, Ad 2's words, the notice, the summary and the box.
+  expect(screen.getByText("Ad 2 is ready too.")).toBeTruthy();
+  expect(conversationRows()).toHaveLength(7);
 });
 
 test("two fixes back to back: the first lands with its ads New, the second moves the box down with all New", async () => {
@@ -300,4 +301,42 @@ test("nothing in the box is named the way ad blockers hide", async () => {
   expect(names.filter(readsLikeAnAdvert)).toEqual([]);
   const labels = everything.map((one) => one.getAttribute("aria-label") ?? "");
   expect(labels.filter(isAnAdvertWord)).toEqual([]);
+});
+
+test("dropping the ad that changed last leaves the box where it was", async () => {
+  const dropped = { value: null as string | null };
+  const { poll } = await renderChat(firstDelivery(), dropped);
+  await poll(owner(20, "Fix Ad 3."), video(21, 3, 2), owner(22, "Drop Ad 3."));
+  const boxBefore = box();
+  const above = conversationRows().findIndex((row) => row.contains(boxBefore));
+  expect(conversationRows()[above + 1].textContent).toContain("Drop Ad 3.");
+
+  dropped.value = "3";
+  await poll();
+
+  // The box keeps its place and identity; Ad 3's newest video shows where it landed again.
+  expect(box()).toBe(boxBefore);
+  const now = conversationRows();
+  expect(now[now.findIndex((row) => row.contains(box())) + 1].textContent).toContain("Drop Ad 3.");
+  expect(rows()).toEqual(["Ad 1 · The Floating Pearl", "Ad 2 · Coffee to Cocktails"]);
+});
+
+test("routine notices on either side of a video in the box stay as they were", async () => {
+  const started = (seq: number, scene: number) =>
+    message(seq, {
+      role: "notice",
+      text: `Filming scene ${scene}.`,
+      step: { scene, ad: 1, kind: "clip", state: "started" },
+    });
+  await renderChat(
+    [
+      owner(1, "Make an ad."),
+      started(2, 1),
+      video(3, 1),
+      started(4, 2),
+      message(5, { text: "Done." }),
+    ],
+    { value: null },
+  );
+  expect(screen.getAllByRole("list", { name: "Routine notices" })).toHaveLength(2);
 });
