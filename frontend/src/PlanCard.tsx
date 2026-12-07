@@ -1,4 +1,11 @@
-import { useId, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { AgentProse } from "./AgentProse";
 import {
   ApiError,
@@ -10,6 +17,7 @@ import {
 } from "./api";
 import { CheckIcon, ChevronIcon } from "./icons";
 import { PickedWords } from "./Passages";
+import { PHOTO_TYPES } from "./photos";
 
 type OtherQuestion = Exclude<CardQuestion, { key: "plan" }>;
 
@@ -29,16 +37,56 @@ function selectedWords(event: MouseEvent<HTMLElement>) {
  * more; once answered it folds to one line that opens again to read. */
 export function PlanCardView({
   card,
+  revision = 0,
   state,
   answer,
   onAnswer,
+  onGiftBox,
 }: {
   card: PlanCard;
+  /** The enclosing chat message's latest revision from the poll. */
+  revision?: number;
   /** How the card stands as the chat sees it, which may be newer than `card.state`. */
   state: CardState;
   answer: PlanCard["answer"];
   onAnswer: (answer: PlanCardAnswer) => Promise<void>;
+  onGiftBox?: (photo: File | null) => Promise<PlanCard>;
 }) {
+  const savedGiftBoxUrl = card.gift_box?.url ?? null;
+  const [giftBox, setGiftBox] = useState({
+    revision,
+    savedUrl: savedGiftBoxUrl,
+    url: savedGiftBoxUrl,
+  });
+  if (giftBox.revision !== revision || giftBox.savedUrl !== savedGiftBoxUrl) {
+    setGiftBox({ revision, savedUrl: savedGiftBoxUrl, url: savedGiftBoxUrl });
+  }
+  const giftBoxUrl = giftBox.url;
+  const [giftBusy, setGiftBusy] = useState(false);
+  const [giftProblem, setGiftProblem] = useState<string | null>(null);
+  const giftRequestRunning = useRef(false);
+
+  async function changeGiftBox(photo: File | null) {
+    if (!onGiftBox || giftRequestRunning.current) return;
+    giftRequestRunning.current = true;
+    setGiftBusy(true);
+    setGiftProblem(null);
+    try {
+      const updated = await onGiftBox(photo);
+      // A poll can deliver a card change while this request is in flight.
+      setGiftBox((current) =>
+        current.revision === revision && current.savedUrl === savedGiftBoxUrl
+          ? { ...current, url: updated.gift_box?.url ?? null }
+          : current,
+      );
+    } catch (error) {
+      setGiftProblem(error instanceof ApiError ? error.message : "That photo couldn't be added.");
+    } finally {
+      giftRequestRunning.current = false;
+      setGiftBusy(false);
+    }
+  }
+
   const label = useId();
   const plans = card.questions.find((question) => question.key === "plan");
   const questions = card.questions.filter(
@@ -272,7 +320,11 @@ export function PlanCardView({
                   choice={choice}
                   showLength={!length}
                   why={
-                    index === plans.pick ? card.pick_why || ("why" in choice ? choice.why : "") : ""
+                    index === plans.pick
+                      ? ((choice.shots
+                          ? card.pick_why
+                          : card.pick_why || ("why" in choice ? choice.why : "")) ?? "")
+                      : ""
                   }
                   several={modern}
                   picked={(answered ? savedIdeas : selectedIdeas).includes(index)}
@@ -280,6 +332,17 @@ export function PlanCardView({
                   readOnly={readOnly}
                   disabled={sending}
                   onChoose={() => chooseIdea(index)}
+                  giftBox={
+                    choice.gift_box_ask && (!readOnly || giftBoxUrl)
+                      ? {
+                          url: giftBoxUrl,
+                          busy: giftBusy,
+                          problem: readOnly ? null : giftProblem,
+                          canChange: !readOnly && !sending && onGiftBox !== undefined,
+                          onChange: changeGiftBox,
+                        }
+                      : undefined
+                  }
                 />
               ))}
             </div>
@@ -349,6 +412,7 @@ function IdeaRow({
   readOnly,
   disabled,
   onChoose,
+  giftBox,
 }: {
   /** The row's place on the card: its question and choice. */
   place: string;
@@ -363,6 +427,7 @@ function IdeaRow({
   readOnly: boolean;
   disabled: boolean;
   onChoose: () => void;
+  giftBox?: GiftBox;
 }) {
   const content = (
     <>
@@ -380,22 +445,45 @@ function IdeaRow({
         {recommended && <span className="plan-card-pick">Agent's pick</span>}
       </span>
       <span className="plan-card-kind">
-        {"kind" in choice ? (
-          <span data-passage-text={choice.kind} data-passage-place={`${place}:kind`}>
-            <PickedWords text={choice.kind} place={`${place}:kind`} inButton={!readOnly} />
-          </span>
-        ) : (
-          choice.style
+        {"kind" in choice
+          ? choice.kind.trim() && (
+              <span data-passage-text={choice.kind} data-passage-place={`${place}:kind`}>
+                <PickedWords text={choice.kind} place={`${place}:kind`} inButton={!readOnly} />
+              </span>
+            )
+          : choice.style}
+        {showLength && (
+          <>
+            {("kind" in choice ? choice.kind.trim() : choice.style) && " · "}
+            {choice.seconds} s
+          </>
         )}
-        {showLength && <> · {choice.seconds} s</>}
       </span>
-      <span
-        className="plan-card-opens"
-        data-passage-text={choice.opens}
-        data-passage-place={`${place}:opens`}
-      >
-        <PickedWords text={choice.opens} place={`${place}:opens`} inButton={!readOnly} />
-      </span>
+      {choice.opens.trim() && (
+        <span
+          className="plan-card-opens"
+          data-passage-text={choice.opens}
+          data-passage-place={`${place}:opens`}
+        >
+          <PickedWords text={choice.opens} place={`${place}:opens`} inButton={!readOnly} />
+        </span>
+      )}
+      {choice.feeling?.trim() && (
+        <span className="plan-card-feeling">
+          <span className="plan-card-feeling-label">Feeling:</span> {choice.feeling}
+        </span>
+      )}
+      {choice.shots && choice.shots.length > 0 && (
+        // Spans, not a list element: the row can be a button, which holds only inline content.
+        <span className="plan-card-shots" role="list" aria-label="Shots">
+          {choice.shots.map((shot, index) => (
+            <span key={index} className="plan-card-shot" role="listitem">
+              <span className="plan-card-shot-number">{index + 1}.</span>
+              <span>{shot.shows}</span>
+            </span>
+          ))}
+        </span>
+      )}
       {why && (
         <span className="plan-card-why" data-passage-text={why} data-passage-place={`${place}:why`}>
           <PickedWords text={why} place={`${place}:why`} inButton={!readOnly} />
@@ -416,8 +504,35 @@ function IdeaRow({
           </span>
         </span>
       )}
+      {giftBox && <GiftBoxAsk {...giftBox} />}
     </>
   );
+  if (giftBox && !readOnly) {
+    // The file controls are buttons themselves, so the selectable row cannot be a button element.
+    return (
+      <div
+        role="button"
+        tabIndex={disabled ? -1 : 0}
+        className="plan-card-row"
+        data-picked={picked}
+        aria-label={choice.title}
+        aria-pressed={picked}
+        aria-disabled={disabled}
+        onClick={(event) => {
+          if (!disabled && !selectedWords(event)) onChoose();
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || disabled) return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onChoose();
+          }
+        }}
+      >
+        {content}
+      </div>
+    );
+  }
   return readOnly ? (
     <div className="plan-card-row" data-picked={picked}>
       {content}
@@ -436,6 +551,108 @@ function IdeaRow({
     >
       {content}
     </button>
+  );
+}
+
+type GiftBox = {
+  url: string | null;
+  busy: boolean;
+  problem: string | null;
+  canChange: boolean;
+  onChange: (photo: File | null) => Promise<void>;
+};
+
+function GiftBoxAsk({ url, busy, problem, canChange, onChange }: GiftBox) {
+  const input = useRef<HTMLInputElement>(null);
+  const description = useId();
+  return (
+    <span
+      className="plan-card-gift-box"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {url ? (
+        <img className="plan-card-gift-box-thumb" src={url} alt="Your gift box" />
+      ) : (
+        <span className="plan-card-gift-box-icon">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 8h18v4H3zm2 4v9h14v-9M12 8v13m0-13C5 8 5 2 8 3c2 0 4 3 4 5zm0 0c7 0 7-6 4-5-2 0-4 3-4 5z" />
+          </svg>
+        </span>
+      )}
+      <span className="plan-card-gift-box-words">
+        <strong>{url ? "Your gift box is added" : "This idea shows a gift box"}</strong>
+        <span id={description}>
+          {url
+            ? "This idea will show your box."
+            : "Do you send it in your own box? Add a photo and the ad will show it. Without one, I’ll show a plain wrapped gift."}
+        </span>
+        {problem && (
+          <span className="plan-card-gift-box-problem" role="alert">
+            {problem}
+          </span>
+        )}
+      </span>
+      {canChange && (
+        <span className="plan-card-gift-box-actions">
+          <input
+            ref={input}
+            type="file"
+            accept={PHOTO_TYPES.join(",")}
+            hidden
+            disabled={busy}
+            onChange={(event) => {
+              const photo = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (photo) void onChange(photo);
+            }}
+          />
+          <button
+            className={url ? "plan-card-gift-box-link" : "plan-card-gift-box-button"}
+            type="button"
+            disabled={busy}
+            aria-describedby={description}
+            onClick={() => input.current?.click()}
+          >
+            {!url && (
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z" />
+                <circle cx="12" cy="13.2" r="3.2" />
+              </svg>
+            )}
+            {busy ? "Adding…" : url ? "Change" : "Add a photo"}
+          </button>
+          {url && (
+            <button
+              className="plan-card-gift-box-link"
+              type="button"
+              disabled={busy}
+              onClick={() => void onChange(null)}
+            >
+              Remove
+            </button>
+          )}
+        </span>
+      )}
+    </span>
   );
 }
 

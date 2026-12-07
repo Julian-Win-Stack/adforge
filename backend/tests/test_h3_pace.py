@@ -1,5 +1,5 @@
 """She speaks in a natural chatty voice (#451): unsuitable voices are planned again, each pace is
-measured and kept without filming it again, and the ad opens on its first word."""
+measured and kept without filming it again, and the ad keeps the action before its first word."""
 
 import json
 from collections.abc import Callable
@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel
 from jobs.cast import members
 from jobs.models import Job, ProducedItem
-from jobs.pace import END_CARD_SECONDS
+from jobs.pace import END_CARD_SECONDS, h3_clip_seconds, h3_planned_clip_seconds
 
 from .conftest import NO_CHOICES, REVIEW_FIRST_AD, ScriptedProducer, chat, paid_for, recorded
 from .test_h3_leading_words import only_scene
@@ -18,7 +18,7 @@ from .test_h3_planning import h3_plan, script_plan
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_broll import calling
-from .test_producer_broll_line_length import all_facts_ok, with_line
+from .test_producer_broll_line_length import with_line
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
@@ -28,6 +28,18 @@ pytestmark = [
 
 # Scene 2's line: 14 words, a 6-second clip at 2.8 words a second.
 LINE = "This handmade mug costs only $10 and keeps your tea warm all morning long."
+
+
+@pytest.mark.parametrize(
+    ("planned", "asked"), [(2.5, 3), (3.5, 4), (4, 5), (5, 6), (14.8, 15), (20, 15)]
+)
+def test_silent_clips_are_asked_a_little_longer_than_the_action(planned: float, asked: int) -> None:
+    assert h3_planned_clip_seconds(planned) == asked
+
+
+@pytest.mark.parametrize(("words", "asked"), [(1, 5), (12, 5), (14, 6), (39, 15)])
+def test_spoken_clips_keep_the_time_their_words_need(words: int, asked: int) -> None:
+    assert h3_clip_seconds(words) == asked
 
 
 def test_the_voice_rules_are_told_to_the_planner_and_never_send_a_plan_back(
@@ -64,7 +76,6 @@ def talking_scene_2(fake_model: FakeModel, product_page_url: str, say: Callable[
     plan["plan"]["scenes"][1].update(person_shown="has face")
     script_plan(fake_model, product_page_url, plan)
     say(product_page_url)
-    fake_model.respond("fact_check", all_facts_ok(plan))
     calling(
         fake_model,
         say,
@@ -116,7 +127,7 @@ def test_a_slow_clip_has_its_pace_recorded_and_is_kept_without_filming_again(
     assert not any("words_per_second" in text for _, text in chat(api, session_id))
 
 
-def test_the_ad_opens_on_its_first_word_not_on_the_silence_before_it(
+def test_the_ad_keeps_the_action_before_its_first_word(
     fake_model: FakeModel,
     talking_scene_2: Job,
     producer: ScriptedProducer,
@@ -139,9 +150,9 @@ def test_the_ad_opens_on_its_first_word_not_on_the_silence_before_it(
     assert clip.seconds is not None
     ad = talking_scene_2.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert ad.cuts[0]["clip"] == clip.pk
-    assert ad.cuts[0]["clip_start"] == pytest.approx(1.15, abs=0.001)
-    assert ad.cuts[0]["voice_clip_start"] == pytest.approx(1.15, abs=0.001)
-    assert ad.seconds == pytest.approx(clip.seconds - 1.15 + END_CARD_SECONDS, abs=0.001)
-    # The first word, and its caption, come within 0.3 seconds of the ad's start.
-    assert 0 < ad.captions[0]["start"] <= 0.3
+    assert ad.cuts[0]["clip_start"] == ad.cuts[0]["voice_clip_start"] == 0
+    transcript = talking_scene_2.produced.get(kind=ProducedItem.Kind.TRANSCRIPT)
+    cut_end = min(clip.seconds, float(transcript.words[-1]["end"]) + 0.5)
+    assert ad.seconds == pytest.approx(cut_end + END_CARD_SECONDS, abs=0.001)
+    assert ad.captions[0]["start"] == pytest.approx(1.2, abs=0.01)
     assert " ".join(row["text"] for row in ad.captions) == LINE

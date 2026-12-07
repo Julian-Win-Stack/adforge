@@ -1,6 +1,6 @@
 """Create and change the presenter and the places where scenes are filmed."""
 
-from typing import Any, Literal
+from typing import Literal, Self
 
 from django.db import transaction
 from pydantic import AliasChoices, Field, StrictInt
@@ -19,7 +19,8 @@ from jobs.models import (
     Scene,
     SceneStep,
 )
-from jobs.plan_form import EARLIER_PRESENTER, CastMember, CastName, is_cast_age
+from jobs.pace import LONGEST_BROLL_LINE_SECONDS
+from jobs.plan_form import EARLIER_PRESENTER, CastMember, CastName
 from jobs.scene_details import PersonGender
 from jobs.scene_paths import legacy_silent_plan
 from jobs.work import (
@@ -66,7 +67,8 @@ class CreatePerson(AdTool):
 
     photo: int | None = Field(
         default=None,
-        description="The owner chat photo number to use as the portrait. Null draws from the plan.",
+        description="The owner chat photo number to use as the portrait. Null draws from the plan. "
+        "If they already have a portrait, use remake_person to replace it.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -157,37 +159,52 @@ class RemakePerson(AdTool):
     confirmation: str | None = Field(
         default=None,
         description="The owner's full later confirmation message, exactly as written; "
-        "never an extracted yes.",
+        "never an extracted yes. With several ads or offers open, the owner's reply must say "
+        "which ad it agrees to.",
     )
+
+    def _fit_remake(self, current_gender: str) -> tuple[Self, list[str]]:
+        """Use both for a gender change, otherwise leave out boxes for the other kind."""
+        if self.gender is not None and self.gender != current_gender and self.remake != "both":
+            return self.model_copy(update={"remake": "both"}), [
+                'A new gender is seen and heard, so the remake is "both".'
+            ]
+        if self.remake == "voice":
+            unused = [
+                name
+                for name in ("looks", "photo", "age", "wears_product", "worn_photo")
+                if getattr(self, name, None) is not None
+            ]
+            if unused:
+                return self.model_copy(update=dict.fromkeys(unused)), [
+                    f"Only the voice is remade, so {', '.join(unused)} were left out."
+                ]
+        if self.remake == "look" and self.voice is not None:
+            return self.model_copy(update={"voice": None}), [
+                "Only the look is remade, so the voice description was left out."
+            ]
+        return self, []
 
     def run(self, call: ToolCall) -> str:
         if completed := voice_changes.completed(call):
             return completed
         job = _the_ad(call, self.ad)
-        if job is None or (
-            (self.photo is None or legacy_silent_plan(job))
-            and latest(job, ProducedItem.Kind.PORTRAIT) is None
-        ):
+        if job is None:
             raise Refused("the person hasn't been made yet: create the person first.")
+        fitted, notes = self._fit_remake(job.person_gender)
+        if (fitted.photo is None or legacy_silent_plan(job)) and latest(
+            job, ProducedItem.Kind.PORTRAIT
+        ) is None:
+            raise Refused("the person hasn't been made yet: create the person first.")
+        return fitted._remake_presenter(job, call, notes)
+
+    def _remake_presenter(self, job: Job, call: ToolCall, notes: list[str]) -> str:
         look = self.remake in ("look", "both")
         voice = self.remake in ("voice", "both")
-        refilm = voice_changes.affected_scenes(job, look=look, voice=voice)
-        if self.looks is not None and not look:
-            raise Refused('new looks are drawn in a new portrait: remake "look" or "both".')
-        if self.voice is not None and not voice:
-            raise Refused('a new voice description needs a new voice: remake "voice" or "both".')
-        if self.gender is not None and self.gender != job.person_gender and self.remake != "both":
-            raise Refused(
-                'a new gender is both seen and heard: remake "both", so the portrait and the '
-                "voice match."
-            )
-        photo = None
-        if self.photo is not None:
-            if not look:
-                raise Refused('a photo changes the presenter\'s look: remake "look" or "both".')
-            photo = _presenter_photo(call, self.photo)
-        changed: dict[str, Any] = {
-            field: value.strip() if isinstance(value, str) else value
+        photo = _presenter_photo(call, self.photo) if self.photo is not None else None
+        instruction = (self.instruction or "").strip()
+        changed: dict[str, str] = {
+            field: value.strip()
             for field, value in (
                 ("person_gender", self.gender),
                 ("person_looks", self.looks),
@@ -195,17 +212,24 @@ class RemakePerson(AdTool):
             )
             if value is not None
         }
-        if voice:
-            if not refilm:
-                raise Refused("this ad has no spoken scenes to refilm with a new voice.")
-            if (
-                not self.instruction
-                and changed.get("person_voice", job.person_voice) == job.person_voice
-                and changed.get("person_gender", job.person_gender) == job.person_gender
-            ):
-                raise Refused(
-                    "describe the new voice in full, or give the instruction that changes it."
+        if voice and (
+            not instruction
+            and changed.get("person_voice", job.person_voice) == job.person_voice
+            and changed.get("person_gender", job.person_gender) == job.person_gender
+        ):
+            if not look:
+                return "\n".join(
+                    [
+                        *notes,
+                        "The voice description and gender are the same as before: nothing changed.",
+                    ]
                 )
+            voice = False
+            changed.pop("person_voice", None)
+            notes.append("The voice and gender are the same as before, so only the look is remade.")
+
+        refilm = voice_changes.affected_scenes(job, look=look, voice=voice) if voice else []
+        if refilm:
             proposal = self.model_dump(
                 exclude={"ad", "approval", "confirmation", "age", "wears_product", "worn_photo"}
             )
@@ -218,11 +242,11 @@ class RemakePerson(AdTool):
                 confirmation=self.confirmation,
             )
             if quote is not None:
-                return quote
-            if self.instruction:
-                changed["person_voice"] = (
-                    f"{changed.get('person_voice', job.person_voice)}. {self.instruction.strip()}"
-                )
+                return "\n".join([quote, *notes])
+        if voice and instruction:
+            changed["person_voice"] = (
+                f"{changed.get('person_voice', job.person_voice)}. {instruction}"
+            )
         # Made from the person as described now; the plan keeps the new description only once
         # they are made, so a failed remake leaves it describing the person the ad shows.
         for field, value in changed.items():
@@ -258,6 +282,8 @@ class RemakePerson(AdTool):
                     f"Refilm {voice_changes.refilm_scope(job, refilm)} with draw_scene_picture "
                     "and film, "
                     "then assemble the ad. "
+                    if refilm
+                    else "The voice words are saved; no spoken scene needs refilming. "
                     if voice
                     else ""
                 )
@@ -265,8 +291,9 @@ class RemakePerson(AdTool):
             )
             # Description, owner attachments and recovery result commit together,
             # after provider calls have already kept their paid checkpoints.
-            voice_changes.checkpoint(call, voice_changed=voice, text=result)
-        return call.result
+            return voice_changes.checkpoint(
+                call, voice_changed=voice, text="\n".join([result, *notes])
+            )
 
 
 def _cast_member(job: Job, name: str | None) -> CastMember:
@@ -308,7 +335,8 @@ def _show_cast_portrait(call: ToolCall, job: Job, member: CastMember, picture: P
 
 class CreateCastPerson(CreatePerson):
     """Draw the named cast member's saved picture from the plan, or use an owner photo.
-    The picture is shown in the chat and saved in the library."""
+    The picture is shown in the chat and saved in the library. Needs the person's look in the
+    plan or an owner photo."""
 
     person_name: CastName | None = Field(default=None, alias="name")
 
@@ -350,8 +378,12 @@ class CreateCastPerson(CreatePerson):
 
 
 class RemakeCastPerson(RemakePerson):
-    """Change one named cast member's look, voice or both. If their existing clips need
-    refilming, get the owner's clear approval using the named proposal and exact reply."""
+    __doc__ = (
+        "Change one named cast member's look, voice or both. Wait until the person's scenes are "
+        "no longer being made. "
+        f"A line over {LONGEST_BROLL_LINE_SECONDS} seconds can't be refilmed with a new voice; "
+        "shorten it first."
+    )
 
     person_name: CastName | None = Field(default=None, alias="name")
     age: str | None = Field(
@@ -378,30 +410,31 @@ class RemakeCastPerson(RemakePerson):
         if job.cast is None and self.person_name in (None, EARLIER_PRESENTER):
             return super().run(call)
         member = _cast_member(job, self.person_name)
+        fitted, notes = self._fit_remake(member.gender)
+        wears_product = (
+            member.wears_product if fitted.wears_product is None else fitted.wears_product
+        )
+        if isinstance(fitted.worn_photo, int) and not wears_product:
+            fitted = fitted.model_copy(update={"wears_product": True})
+            notes.append(
+                f'"{member.name}" is marked as wearing the product, to use the worn photo.'
+            )
+        return fitted._remake_cast_member(job, member, call, notes)
+
+    def _remake_cast_member(
+        self, job: Job, member: CastMember, call: ToolCall, notes: list[str]
+    ) -> str:
         look = self.remake in ("look", "both")
         voice = self.remake in ("voice", "both")
         if look and ad_cast.portrait(job, member.name) is None:
             raise Refused(f'Use create_person to make the portrait of "{member.name}" first.')
-        if not look and any(
-            value is not None
-            for value in (self.looks, self.photo, self.age, self.wears_product, self.worn_photo)
-        ):
-            raise Refused('Change the portrait with remake "look" or "both".')
-        if not voice and self.voice is not None:
-            raise Refused('Change the voice with remake "voice" or "both".')
-        if self.gender and member.gender != self.gender and self.remake != "both":
-            raise Refused('Change the gender with remake "both", so the portrait and voice match.')
         age = member.age if self.age is None else self.age.strip()
-        if self.age is not None and not is_cast_age(age):
-            raise Refused(f'Give "{member.name}" an age in words as part of a decade.')
         proposed_voice = member.voice if self.voice is None else self.voice.strip()
         if voice and self.instruction:
             proposed_voice = " ".join(
                 words for words in (proposed_voice, self.instruction.strip()) if words
             )
         wears_product = member.wears_product if self.wears_product is None else self.wears_product
-        if isinstance(self.worn_photo, int) and not wears_product:
-            raise Refused(f'Mark that "{member.name}" wears the product to use a worn photo.')
         worn_photo = self.worn_photo if self.worn_photo is not None else member.worn_photo
         if self.worn_photo == "clear" or self.wears_product is False:
             worn_photo = None
@@ -426,7 +459,14 @@ class RemakeCastPerson(RemakePerson):
             }
         )
         if voice and not look and updated == member:
-            raise Refused("Describe the new voice or give an instruction that changes it.")
+            return "\n".join(
+                [*notes, f'The voice of "{member.name}" is the same as before: nothing changed.']
+            )
+        remake = self.remake
+        if look and voice and updated.voice == member.voice and updated.gender == member.gender:
+            remake = "look"
+            voice = False
+            notes.append("The voice and gender are the same as before, so only the look is remade.")
         affected = ad_cast.affected_scenes(job, member.name, look=look, voice=voice)
         refilm = []
         for scene in affected:
@@ -436,25 +476,30 @@ class RemakeCastPerson(RemakePerson):
                 refilm.append(scene)
         photo = _presenter_photo(call, self.photo) if self.photo is not None else None
         if refilm:
-            change = "look and voice" if self.remake == "both" else self.remake
+            change = "look and voice" if remake == "both" else remake
             excluded = {"ad", "approval", "confirmation", "person_name"}
             excluded.update(
                 name
                 for name in ("age", "wears_product", "worn_photo")
                 if getattr(self, name) is None
             )
-            proposal = self.model_dump(exclude=excluded)
+            proposal = self.model_dump(exclude=excluded) | {
+                "remake": remake,
+                "voice": self.voice if voice else None,
+                "name": member.name,
+                "photo_file": photo,
+            }
             quote = voice_changes.consent(
                 job,
                 call,
-                proposal | {"name": member.name, "photo_file": photo},
+                proposal,
                 refilm,
                 request_id=self.approval,
                 confirmation=self.confirmation,
                 description=f'Changing the {change} of "{member.name}"',
             )
             if quote is not None:
-                return quote
+                return "\n".join([quote, *notes])
         file = (
             remade_portrait_file(
                 job,
@@ -494,7 +539,9 @@ class RemakeCastPerson(RemakePerson):
                     status=Scene.Status.PLANNED
                 )
                 result += " Refilm " + _scenes([scene.number for scene in refilm]) + "."
-            return voice_changes.checkpoint(call, voice_changed=voice, text=result)
+            return voice_changes.checkpoint(
+                call, voice_changed=voice, text="\n".join([result, *notes])
+            )
 
 
 def _shown_before(session: Session, file: str) -> bool:
@@ -542,7 +589,8 @@ class SetPlace(AdTool):
     saved person, they are drawn in the new place. Other scenes use the room alone.
     That picture is what its clips are sent of where it happens. Hands back the
     picture made and which steps it made stale: nothing is filmed until you make the scene's
-    clip again. Use see (what "place") before you do."""
+    clip again. Use see (what "place") before you do. A scene that shows a person needs their
+    portrait first."""
 
     name = "set_place"
 
@@ -554,7 +602,8 @@ class SetPlace(AdTool):
     edit: str | None = Field(
         default=None,
         description="A small change to the picture of the scene's place as it is now, such as "
-        "the light or what to clear away. Null for a new place.",
+        "the light or what to clear away. Null for a new place. Only when the scene already has "
+        "a place picture; otherwise give a new place.",
     )
 
     def run(self, call: ToolCall) -> str:

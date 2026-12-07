@@ -107,15 +107,18 @@ def test_the_producer_can_choose_and_clear_scene_photos_without_filming(
     scene = Scene.objects.get(number=2)
     assert scene.scene_pictures == pictures and scene.excluded == [2]
 
-    conflict = set_references(fake_model, say, pictures=pictures, exclude=[1])
-    assert "both a scene picture and excluded" in conflict
-    retained_conflict = set_references(fake_model, say, exclude=[1])
-    assert "both a scene picture and excluded" in retained_conflict
+    repeated = set_references(fake_model, say, pictures=pictures * 2)
+    assert "Code changed: a picture named twice is kept once." in repeated
     scene.refresh_from_db()
     assert scene.scene_pictures == pictures and scene.excluded == [2]
+
+    conflict = set_references(fake_model, say, exclude=[1])
+    assert "Code changed: a picture both sent and excluded was dropped" in conflict
+    scene.refresh_from_db()
+    assert scene.scene_pictures == [] and scene.excluded == [1]
     assert paid_for() == before and not steps.held
 
-    answer = set_references(fake_model, say, pictures=[])
+    answer = set_references(fake_model, say, pictures=[], exclude=[2])
     assert not answer.startswith("Refused:")
     scene.refresh_from_db()
     assert scene.scene_pictures == [] and scene.excluded == [2]

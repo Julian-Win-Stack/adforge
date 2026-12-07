@@ -367,16 +367,155 @@ def test_scripts_and_requests_for_unlisted_resources_are_reported_together(tmp_p
     output = tmp_path / "words.mov"
     drawing = draw_words_page(html, seconds=1, output=output)
     problems = " ".join(drawing.problems)
-    assert "contains a script" in problems
-    assert "inline script or event handler" in problems
+    assert "A script was removed: the page runs no script." in drawing.notes
+    assert "An inline script or event handler was removed." in drawing.notes
     assert 'file that was not given ("missing.png")' in problems
     assert "internet address (shop.invalid)" in problems
     assert "resource using file:" in problems
     assert 'file that was not given ("hidden-choice.png")' in problems
-    assert 'file that was not given ("missing-font.woff2")' in problems
+    assert "missing-font.woff2" not in problems
     assert "internet address (unused.invalid)" in problems
     assert drawing.value is None
     assert not output.exists()
+
+
+@pytest.mark.real_words_page
+def test_page_draws_with_fixed_markup_fonts_timing_and_animated_picture(tmp_path: Path) -> None:
+    animated = tmp_path / "loop.gif"
+    first = Image.new("RGB", (16, 16), "red")
+    first.save(
+        animated,
+        save_all=True,
+        append_images=[Image.new("RGB", (16, 16), "blue")],
+        duration=40,
+        loop=0,
+    )
+    html = """
+        <link href="https://example.invalid/styles.css">
+        <base href="https://example.invalid/">
+        <iframe src="https://example.invalid/embed"></iframe>
+        <style>
+          @font-face {font-family: example; src:url(missing.woff2)}
+          @media screen { @counter-style example { system: cyclic; symbols: x; } }
+          @media screen { @supports (display:block) {
+              @font-face {font-family: nested; src:url(missing-nested.woff2)}
+          } }
+        </style>
+        <img src="loop.gif" style="position:fixed; top:10px; left:10px">
+        <p style="font-family:var(--font)" data-start="0.8" data-end="-3">Moving words</p>
+        <p data-start="100">Too late</p>
+    """
+    output = tmp_path / "fixed.mov"
+    result = draw_words_page(
+        html, seconds=1, output=output, files={"loop.gif": animated.read_bytes()}
+    )
+
+    assert result.value == output
+    assert not result.problems
+    assert set(result.notes) == {
+        "A <link> element was removed: external files are not loaded.",
+        "A <base> element was removed: external files are not loaded.",
+        "An unsupported <iframe> element was removed.",
+        "The page's own @font-face rule was removed.",
+        "The page's own @counter-style rule was removed.",
+        "A font set through var() could not be checked.",
+        "An element timed 0.8 to -3 plays 0 to 0.8, in order within the 1-second ad.",
+        "An element timed 100 to 1 never shows in the 1-second ad.",
+        'The animated picture "loop.gif" shows its first frame.',
+    }
+    assert len(result.notes) == len(set(result.notes))
+    assert _frame(output, 0.7).getpixel((15, 15)) == (255, 0, 0, 255)
+
+
+@pytest.mark.parametrize("time", ["NaN", "inf", "-inf"])
+def test_nonfinite_timing_is_refused_before_drawing(time: str) -> None:
+    result = draw_words_frame(f'<p data-start="{time}">Words</p>', seconds=1, at=0)
+    assert result.value is None
+    assert result.problems == (
+        f'The time "{time}" must be seconds or refer to a cut or the end card.',
+    )
+
+
+@pytest.mark.real_words_page
+def test_words_draw_between_cut_anchors_with_offsets() -> None:
+    cuts = (Cut(0, 0.4), Cut(0.4, 0.8), Cut(0.8, 1.4))
+    html = '<p data-start="cut:2:start+0.25" data-end="cut:3:end-0.2">Words</p>'
+    for second, visible in [(0.6, False), (0.7, True), (1.16, True), (1.2, False)]:
+        drawing = draw_words_frame(html, seconds=2, cuts=cuts, at=second)
+        assert drawing.problems == ()
+        assert (_picture(drawing.value).getbbox() is not None) is visible
+
+
+@pytest.mark.parametrize(
+    ("time", "problem"),
+    [
+        (
+            "end-card:start-0.2",
+            'The time "end-card:start-0.2" must be seconds or refer to a cut or the end card.',
+        ),
+        ("cut:2:end-0.2", "There is no cut 2 on the ad's timeline."),
+    ],
+)
+def test_an_invalid_anchor_still_stops_the_draw(time: str, problem: str) -> None:
+    drawing = draw_words_frame(
+        f'<p data-end="{time}">Words</p>', seconds=2, cuts=(Cut(0, 1),), at=0
+    )
+    assert drawing.value is None
+    assert drawing.problems == (problem,)
+
+
+@pytest.mark.real_words_page
+def test_the_draft_reports_visible_words_with_rendered_line_breaks_and_intervals(
+    tmp_path: Path,
+) -> None:
+    html = """
+    <style>
+      .hidden { display: none; }
+      .generated::before { content: attr(data-label); }
+    </style>
+    <p hidden data-start="0">Hidden attribute</p>
+    <p class="hidden" data-start="0">Hidden in CSS</p>
+    <p data-start=".12" data-end=".16">Two<br>lines</p>
+    <p data-start=".2" data-end=".32">mor<strong>ning</strong></p>
+    <p class="generated" data-label="Made with CSS" data-start=".36" data-end=".48"></p>
+    <section data-start=".52" data-end=".76">Parent words
+      <p data-start=".64" data-end=".9">Child words</p>
+    </section>
+    <p>Untimed words</p>
+    """
+    drawing = draw_words_draft(
+        html, seconds=1, cuts=(Cut(0, 0.8),), output=tmp_path / "words.mov", files={}
+    )
+    assert drawing.value is not None, drawing.problems
+    rendered = drawing.value.rendered_text
+    assert rendered is not None
+    assert {(line.text, line.start, line.end) for line in rendered.timed} == {
+        ("Two lines", 0.12, 0.16),
+        ("morning", 0.2, 0.32),
+        ("Made with CSS", 0.36, 0.48),
+        ("Parent words", 0.52, 0.76),
+        ("Child words", 0.64, 0.76),
+    }
+    assert set(rendered.visible) == {
+        "Untimed words",
+        "Two lines",
+        "morning",
+        "Made with CSS",
+        "Parent words",
+        "Child words",
+    }
+
+
+@pytest.mark.real_words_page
+def test_an_unshipped_system_font_uses_the_specified_fallback() -> None:
+    markup = '<p style="font-size:64px;font-family:{family}">Wide letters</p>'
+    supplied = draw_words_frame(markup.format(family="DejaVu Sans Mono, serif"), seconds=1, at=0)
+    fallback = draw_words_frame(markup.format(family="serif"), seconds=1, at=0)
+    assert supplied.value is not None and fallback.value is not None
+    assert _picture(supplied.value).tobytes() == _picture(fallback.value).tobytes()
+    assert supplied.notes == (
+        'The font "DejaVu Sans Mono" was not given, so the fallback font is drawn.',
+    )
 
 
 @pytest.mark.real_words_page
@@ -459,9 +598,9 @@ def test_unlisted_fonts_and_unsupported_generated_text_are_reported_together() -
     """
     drawn = draw_words_draft(html, seconds=1, cuts=(), output=Path("unused.mov"), files={})
     assert drawn.value is None and not drawn.technical_failure
-    assert len(drawn.problems) == 5
+    assert len(drawn.problems) == 1
     assert all(
-        any(font in issue for issue in drawn.problems)
+        any(font in note for note in drawn.notes)
         for font in ("Unknown Condensed", "Unknown Fallback", "Unknown HTML", "Unknown Inline")
     )
     assert any("literal strings" in issue for issue in drawn.problems)

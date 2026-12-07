@@ -42,6 +42,11 @@ def refuse_page_video(scene: Scene, piece: ScenePiece | None) -> None:
         )
 
 
+def holds_page_video(scene: Scene) -> bool:
+    """Whether the scene's saved moment is from a shop page video, which filming leaves out."""
+    return scene.piece is not None and _is_page_video(scene, ScenePiece.model_validate(scene.piece))
+
+
 def _is_page_video(scene: Scene, piece: ScenePiece) -> bool:
     video = scene.job.product.videos.filter(position=piece.video).first()
     return video is not None and owner_video_attachment(scene.job, video.file) is None

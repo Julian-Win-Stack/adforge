@@ -151,6 +151,9 @@ REFUSED_BY_THE_FILTER = _developer("refused_by_the_filter")
 END_PICTURE_UNCHECKED = _developer("end_picture_unchecked")
 END_PICTURE_CLIP_REFUSED = _developer("end_picture_clip_refused")
 FAILED_END_PICTURE_FILMED = _developer("failed_end_picture_filmed")
+FILM_ARGUMENTS_FITTED = _developer("film_arguments_fitted", failure=False)
+CLIP_SELECTION_FITTED = _developer("clip_selection_fitted", failure=False)
+CUT_WINDOWS_FITTED = _developer("cut_windows_fitted", failure=False)
 # The clip judge could not answer its pass-through question.
 CLIP_PASS_THROUGH_UNAVAILABLE = _developer("clip_pass_through_unavailable")
 # A starting picture and end picture filmed again after the clip judge failed their clip:
@@ -225,6 +228,10 @@ EVAL_JUDGE_UNAVAILABLE = _developer("eval_judge_unavailable")
 PAGE_READ_AGAIN = _developer("page_read_again", product_wide=True)
 PICTURES_ON_AZURE = _developer("pictures_on_azure")
 TEXT_ON_OPENAI = _developer("text_on_openai")
+REASONING_DROPPED = _developer("reasoning_dropped")
+CLAUDE_SERVICE_DOWN = _developer("claude_service_down")
+CLAUDE_REPLY_UNUSABLE = _developer("claude_reply_unusable")
+CLAUDE_REQUEST_FAILED = _developer("claude_request_failed")
 JUDGE_FIRST_QUESTION = _developer("judge_first_question")
 CLIP_DESCRIPTION_UNAVAILABLE = _developer("clip_description_unavailable")
 PART_CHECK_UNCHECKED = _developer("part_check_unchecked")
@@ -237,6 +244,8 @@ SHOP_PHOTO_DETAIL_OWNER_OVERRIDE = _developer("shop_photo_detail_owner_override"
 # failed it; the shop owner's own ask let such a picture through.
 ON_SCREEN_CHECK_FAILED = _developer("on_screen_check_failed", product_wide=True)
 ON_SCREEN_REFUSED = _developer("on_screen_refused", failure=False)
+ON_SCREEN_FAILED_SHOWN = _developer("on_screen_failed_shown", failure=False)
+WORDS_PAGE_FIXED = _developer("words_page_fixed", failure=False)
 ON_SCREEN_OWNER_OVERRIDE = _developer("on_screen_owner_override", failure=False)
 LABELLED_FOR_THE_PICKER = _developer("labelled_for_the_picker", product_wide=True)
 # Page photos the picker saw only small, labelled again from their own files; and one whose
@@ -260,6 +269,7 @@ PENDING_NOTE_FAILED = _developer("pending_note_failed")
 MADE_PICTURE_FAILED = _developer("made_picture_failed")
 # ffmpeg couldn't join the clips and music into the ad: the producer is told it failed.
 ASSEMBLY_FAILED = _developer("assembly_failed")
+MUSIC_MIX_FITTED = _developer("music_mix_fitted", failure=False)
 TOO_FEW_FILMED_SCENES = _developer("too_few_filmed_scenes", failure=False)
 AD_LOUDNESS_NOT_MEASURED = _developer("ad_loudness_not_measured")
 # A product-shots clip shorter than its scene's planned length, so the ad is shorter.
@@ -269,8 +279,6 @@ BEATS_NOT_FOUND = _developer("beats_not_found")
 # An earlier track was too short for a music-only ad's full timeline.
 MUSIC_REPEATED_FOR_AD = _developer("music_repeated_for_ad")
 MUSIC_REFUSED = _developer("music_refused")
-# The ad's music faded at its end instead of ending on its song's own final hit (#1180).
-MUSIC_ENDING_NOT_FOUND = _developer("music_ending_not_found")
 ANSWER_BROKE_A_RULE = _developer("answer_broke_a_rule")
 FACE_NOT_NOTED = _developer("face_not_noted")
 # No product photo could go on the end card (spec #401): it is drawn without one.
@@ -313,6 +321,7 @@ VOICE_FREED = _developer("voice_freed")
 
 # The producer's show_plan_card call couldn't make a card that can be shown (#777).
 PLAN_CARD_INVALID = _developer("plan_card_invalid")
+PLAN_CARD_ADJUSTED = _developer("plan_card_adjusted", failure=False)
 # An answer came for a plan card a newer one replaced, as from a stale tab (#781).
 PLAN_CARD_REPLACED = _owner("plan_card_replaced", failure=False)
 # The plan of scenes couldn't keep what the owner picked on the plan card (#778).

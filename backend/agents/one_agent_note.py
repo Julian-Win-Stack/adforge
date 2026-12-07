@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from enum import Enum, auto
-from math import floor
+from math import floor, isfinite
 
 from django.db.models import Q
 
@@ -29,6 +29,7 @@ def for_ad(
     date: str,
     chat_pictures: Mapping[str, int],
     editing: bool,
+    waits_after_filter: bool,
 ) -> str:
     """Give the Producer one short, current note for this ad."""
     name = product_card.card_of(job).name
@@ -37,6 +38,8 @@ def for_ad(
         part for part in (name, option, _price(job)) if isinstance(part, str) and part
     )
     lines = [f"Today: {date}." + (f" Product: {product}." if product else "")]
+    if waits_after_filter:
+        lines.append(f"Ad {job.number} waits for the owner after a safety-filter stop.")
     if library := library_items.ad_library_line(job):
         lines.append(library)
     if job.idea:
@@ -107,8 +110,10 @@ def _accepted_idea_title(job: Job) -> str:
 def _scene_line(scene: Scene, states: Sequence[str]) -> str:
     key = ""
     if scene.pk == scene.job.key_moment_id:
-        face = f", face: {scene.job.key_moment_face}" if scene.job.key_moment_face else ""
-        key = f" [key moment{face}]"
+        action = _short(scene.job.key_moment_action, words=20)
+        happens = f": {action}" if action else ""
+        face = f"; face in view: {scene.job.key_moment_face}" if scene.job.key_moment_face else ""
+        key = f" [key moment{happens}{face}]"
     purpose = f" (purpose: {scene.purpose})" if scene.purpose else ""
     shown = f": {_short(scene.shows, words=12)}." if scene.shows else "."
     distance = f" ({scene.distance})" if scene.distance else ""
@@ -156,13 +161,19 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
             if scene.pk == scene.job.key_moment_id
             else None
         )
+        milliseconds = (clip.seconds or 0.0) * 1000
+        # Round down so a window as long as the clip reads as fitting inside it.
+        duration = (
+            f"{floor(milliseconds) / 1000:g} s long."
+            if isfinite(milliseconds) and milliseconds > 0
+            else ""
+        )
         return [
             selected,
             *([f"Key moment at clip seconds {marked[0]:g} to {marked[1]:g}."] if marked else []),
             f"Check: {_clip_finding(clip)}.",
             f"Clip {clip.pk}.",
-            # Rounded down, so a window as long as the clip reads as fitting inside it.
-            *([f"{floor(clip.seconds * 1000) / 1000:g} s long."] if clip.seconds else []),
+            *([duration] if duration else []),
             *([f"Picture {picture.pk}."] if picture is not None else []),
             *saved_labels,
             *([given_up] if given_up else []),

@@ -1,4 +1,4 @@
-"""The Producer cannot deliver an ad that has lost most of its filmed scenes."""
+"""Joins report how much planned footage is missing."""
 
 import pytest
 from pytest_django import Settings
@@ -43,7 +43,7 @@ def one_kept_scene(
     indirect=True,
 )
 class TestFilmedSceneFloor:
-    def test_the_join_waits_for_at_least_half_the_planned_scenes_to_be_filmed(
+    def test_the_join_reports_missing_footage_after_unfinished_scenes_are_removed(
         self,
         one_kept_scene: None,
         producer: ScriptedProducer,
@@ -70,27 +70,41 @@ class TestFilmedSceneFloor:
         producer.told("Is the ad ready?", ("create_music", {}), ("assemble_ad", {}))
 
         [refusal] = results_of("assemble_ad")
-        assert refusal.startswith("Refused") and "1 of 3 planned scenes" in refusal
-        assert "Scene 2 has 3 tries left" in refusal and "Scene 3 has 3 tries left" in refusal
-        assert "Re-plan the missing scenes" in refusal
-        assert "tell the owner" in refusal and "closest idea" in refusal
+        assert refusal.startswith("Refused:") and "aren't finished" in refusal
+        assert "remove_scene" in refusal
         assert not ads()
         assert not ads_shown(api, producer.session_id)
-        assert any(
-            "1 of 3" in text
-            for _, text in recorded(
-                api, producer.session_id, kind=notices.TOO_FEW_FILMED_SCENES.name
-            )
-        )
+        assert not recorded(api, producer.session_id, kind=notices.TOO_FEW_FILMED_SCENES.name)
 
         producer.told(
             "Could it work without those angles?",
             ("remove_scene", {"scene": 3}),
             ("remove_scene", {"scene": 2}),
             ("assemble_ad", {}),
+            REVIEW_FIRST_AD,
+            "Here it is.",
         )
-        assert "1 of 3 planned scenes" in results_of("assemble_ad")[-1]
-        assert not ads()
+        expected = (
+            "1 of 3 planned scenes is filmed. Tell the owner which idea could not be filmed "
+            "and why, and offer the closest idea that can be filmed."
+        )
+        answer = results_of("assemble_ad")[-1]
+        assert answer.startswith("Assembled the ad ")
+        assert expected in answer
+        assert recorded(api, producer.session_id, kind=notices.TOO_FEW_FILMED_SCENES.name) == [
+            ("info", expected)
+        ]
+        [first] = ads()
+
+        producer.told("Check that cut again.", ("assemble_ad", {}))
+        reused = results_of("assemble_ad")[-1]
+        assert reused.startswith("The ad was already assembled ")
+        assert expected in reused
+        assert ads() == [first]
+        assert recorded(api, producer.session_id, kind=notices.TOO_FEW_FILMED_SCENES.name)[-1] == (
+            "info",
+            expected,
+        )
 
         producer.told(
             "Try a simpler shot of the same moment.",
@@ -111,7 +125,7 @@ class TestFilmedSceneFloor:
         )
 
         assert results_of("assemble_ad")[-1].startswith("Assembled the ad")
-        assert len(ads_shown(api, producer.session_id)) == 1
+        assert len(ads_shown(api, producer.session_id)) == 2
 
     def test_text_only_scenes_count_on_neither_side_of_the_floor(
         self, one_kept_scene: None, producer: ScriptedProducer, api: APIClient
@@ -154,15 +168,17 @@ class TestFilmedSceneFloor:
         producer.told(
             "Would another cut work?", ("remove_scene", {"scene": 1}), ("assemble_ad", {})
         )
-        assert "0 of 2 planned scenes" in results_of("assemble_ad")[-1]
-        assert ads() == [first, second]
-        first_url, second_url = [
+        assert "0 of 2 planned scenes are filmed" in results_of("assemble_ad")[-1]
+        _, _, third = ads()
+        assert [cut["clip"] for cut in third.cuts] == [None]
+        first_url, second_url, third_url = [
             attached["url"]
             for message in videos_shown(api, producer.session_id)
             for attached in message["attachments"]
             if attached["finished_ad"]
         ]
         assert first_url.endswith(first.file) and second_url.endswith(second.file)
+        assert third_url.endswith(third.file)
 
     def test_a_historical_ad_with_no_saved_count_can_still_be_joined(
         self, one_kept_scene: None, producer: ScriptedProducer, api: APIClient

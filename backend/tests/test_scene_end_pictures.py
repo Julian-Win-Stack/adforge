@@ -10,7 +10,7 @@ from agents.models import ToolCall
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ClipFailed, UnusableReply
-from jobs.models import AgentFixTry, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .conftest import ScriptedProducer, handoffs, recorded, results_of
 from .test_one_agent_film import film
@@ -59,31 +59,16 @@ def made(producer: ScriptedProducer, call: tuple[str, dict[str, Any]]) -> None:
     producer.woken(turn())
 
 
-def test_an_action_needs_a_reason_to_use_an_exact_end_frame(producer: ScriptedProducer) -> None:
+def test_an_action_can_use_an_exact_end_frame_without_a_reason(producer: ScriptedProducer) -> None:
     made(producer, draw())
     made(producer, end_picture())
     end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
 
-    producer.told("Film that ending.", film(end_picture=end.pk, end_picture_reason="  "), turn())
-
-    answer = results_of("film")[-1]
-    assert answer.startswith("Refused: Scene 1")
-    assert all(
-        choice in answer
-        for choice in ("starting picture alone", "show_close_frame", "end_picture_reason")
-    )
-    assert "undoing itself" in answer
-    assert not producer.steps.held
-    assert not handoffs("make_broll_clip")
-
-    made(producer, film(end_picture=end.pk, end_picture_reason=EXACT_RESULT))
-
+    made(producer, film(end_picture=end.pk, end_picture_reason="  "))
+    assert results_of("film")[-1].startswith("Started filming")
+    assert "Code " not in results_of("film")[-1]
     (sent,) = handoffs("make_broll_clip")
     assert sent["end_picture"] == end.file
-    attempt = AgentFixTry.objects.get()
-    assert attempt.sent is not None and attempt.sent["end_picture_reason"] == EXACT_RESULT
-    assert EXACT_RESULT not in sent["prompt"]
-    assert EXACT_RESULT in recent_results(producer.fake_model)[-1].text
 
 
 def test_a_queued_action_with_an_old_end_frame_call_is_still_filmed(

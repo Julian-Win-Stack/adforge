@@ -43,7 +43,7 @@ from .one_agent_eval_play import (  # noqa: F401
     quality_checks,
 )
 from .repeated_asks_play import use_the_real_producer
-from .test_write_plan import plan
+from .test_write_plan import plan, with_plan_detail
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -315,14 +315,16 @@ def five_ads_paused_while_filming(chat: Chat) -> None:
         [
             (
                 "write_plan",
-                plan(
-                    ad=n,
-                    idea=IDEA,
-                    key_moment=1,
-                    scenes=SIMPLE_SCENES[:2],
-                    person=None,
-                    voice=None,
-                    cast=[],
+                with_plan_detail(
+                    plan(
+                        ad=n,
+                        idea=IDEA,
+                        key_moment=1,
+                        scenes=SIMPLE_SCENES[:2],
+                        person=None,
+                        voice=None,
+                        cast=[],
+                    )
                 ),
             )
             for n in (2, 3, 4, 5)

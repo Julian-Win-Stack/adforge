@@ -228,6 +228,8 @@ def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
             product_photos=[1],
         )
     )
+    for box in ("message", "place", "riskiest_shot"):
+        del submitted[box]
     fake_model.respond("check_page", READABLE)
     fake_model.respond(
         "produce",
@@ -248,8 +250,12 @@ def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
     with provider.replay_first_version():
         make_first_version(Chat(), ad, most_rounds=3)
 
-    assert ToolCall.objects.get(tool="write_plan").answer == "made"
+    write_plan = ToolCall.objects.get(tool="write_plan")
+    assert write_plan.answer == "made"
+    assert "message" not in write_plan.arguments
+    assert "hands" not in write_plan.arguments["scenes"][0]
     job = Job.objects.get()
+    assert "plan_detail" not in (job.chosen_plan or {})
     scene = job.scenes.get()
     assert scene.line == line
     assert scene.key_moment_seconds is None

@@ -18,8 +18,6 @@ from jobs.pace import END_CARD_SECONDS
 from .conftest import (
     ScriptedProducer,
     _rgb,
-    facts_ok,
-    handoffs,
     loudness,
     paid_for,
     picture_at,
@@ -52,65 +50,27 @@ TEXT_REQUEST = "Add a screen with just the words 'Ready to go'."
 def write_an_owner_text_plan(
     producer: ScriptedProducer, fake_model: FakeModel, link: str, arguments: dict[str, Any]
 ) -> None:
-    scenes = [
-        scene | {"owner_text_only_quote": TEXT_REQUEST} if scene["on_screen"] == "text" else scene
-        for scene in arguments["scenes"]
-    ]
-    write_through_chat(
-        producer, fake_model, link, arguments | {"scenes": scenes}, owner_request=TEXT_REQUEST
-    )
+    write_through_chat(producer, fake_model, link, arguments, owner_request=TEXT_REQUEST)
 
 
-@pytest.mark.parametrize(
-    ("owner_request", "quote"),
-    [
-        ("", None),
-        ("Make the opening shorter.", "Make the opening shorter."),
-        ("The product page has no video.", "The product page has no video."),
-        ("I already tried a text-only scene.", "I already tried a text-only scene."),
-        (
-            "Replace the text-only screen with footage.",
-            "Replace the text-only screen with footage.",
-        ),
-        ("Don't add a text-only scene.", "add a text-only scene."),
-        (
-            "Keep the filmed opening, not a text-only scene.",
-            "Keep the filmed opening, not a text-only scene.",
-        ),
-    ],
-    ids=[
-        "no-quote",
-        "unrelated",
-        "no-video-description",
-        "text-only-description",
-        "texts-removed",
-        "negated-fragment",
-        "negated-sentence",
-    ],
-)
-def test_new_text_cuts_need_the_owners_request(
+def test_a_new_text_cut_saves_without_an_owner_quote(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
-    owner_request: str,
-    quote: str | None,
 ) -> None:
     write_through_chat(
         producer,
         fake_model,
         product_page_url,
-        plan(scenes=[TEXT_SCENE | {"owner_text_only_quote": quote}], person=None, voice=None),
-        owner_request=owner_request,
+        plan(scenes=[TEXT_SCENE], person=None, voice=None),
     )
 
     [written] = results_of("write_plan")
-    assert written.startswith("Refused:")
-    assert "over a filmed shot" in written and "on the end card" in written
-    assert "guarantee" in written and "returns" in written and "warranty" in written
-    assert not Job.objects.get().scenes.exists()
+    assert written.startswith("Saved 1 scene")
+    assert Job.objects.get().scenes.get().kind == Scene.Kind.TEXT
 
 
-def test_the_producer_cannot_add_text_or_replace_failed_footage_without_an_owner_request(
+def test_the_producer_can_add_text_and_replace_failed_footage_without_an_owner_quote(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
 ) -> None:
     settings.QUALITY_CHECKS = False
@@ -134,19 +94,19 @@ def test_the_producer_cannot_add_text_or_replace_failed_footage_without_an_owner
             {
                 "scene": 1,
                 "owner_asked": True,
-                "scene_plan": text | {"owner_text_only_quote": "Please use a text-only scene."},
+                "scene_plan": text,
             },
         ),
-        "I'll suggest a new shot.",
+        "I added the text scenes.",
     )
 
     assert "ended without a new clip" in results_of("give_up")[-1]
     for tool in ("add_scene", "edit_scene"):
         [answer] = results_of(tool)
-        assert answer.startswith("Refused:")
-        assert "over a filmed shot" in answer and "on the end card" in answer
+        assert answer.startswith("Changed the plan:")
     job = Job.objects.get()
-    assert job.scenes.count() == 2 and not job.scenes.filter(kind=Scene.Kind.TEXT).exists()
+    assert job.scenes.count() == 3
+    assert list(job.scenes.filter(kind=Scene.Kind.TEXT).values_list("number", flat=True)) == [1, 3]
 
 
 @pytest.mark.real_words_page
@@ -239,9 +199,14 @@ def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
     assert results_of("create_person")[-1].startswith("Refused:")
     assert "write_words_page" in results_of("film")[-1]
     assert "write_words_page" in results_of("set_place")[-1]
-    rejected, timeline = results_of("set_cut_windows")
-    assert rejected.startswith("Refused:") and "no clip" in rejected
-    assert "Scene 1 has no clip. In the ad it plays from 0 to 1.1." in timeline
+    skipped, timeline = results_of("set_cut_windows")
+    assert skipped.startswith(
+        "Scene 1 has no clip, so its window was skipped. Its text cut uses the planned length."
+    )
+    text_timing = "Scene 1 has no clip. In the ad it plays from 0 to 1.1."
+    assert text_timing in skipped and text_timing in timeline
+    scene.refresh_from_db()
+    assert scene.cut_window is None and scene.seconds == pytest.approx(1.1)
     assert "text" in results_of("read_ad")[-1] and "no clip" in results_of("read_ad")[-1]
     assert not scene.steps.exists()
     assert not scene.produced.exists()
@@ -254,57 +219,6 @@ def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
     assert ad.end_card is not None and ad.end_card["start"] == pytest.approx(1.1)
     assert max(_rgb(picture_at(file_store.read(ad.file), 0.4), 20, 630)) < 15
     assert {"draw_person", "fact_check", "make_broll_clip"}.isdisjoint(paid_for())
-
-
-def test_a_text_cut_checks_a_fallback_card_without_checking_its_direction(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    write_an_owner_text_plan(
-        producer, fake_model, product_page_url, plan(scenes=[TEXT_SCENE], person=None, voice=None)
-    )
-    job = Job.objects.get()
-    job.end_card_line = "A lifetime guarantee."
-    job.save(update_fields=["end_card_line"])
-    finding = facts_ok(1)
-    finding["lines"][0].update(
-        verdict="wrong",
-        wrong="line",
-        problem="The guarantee is unsupported.",
-        page_says="No guarantee is stated.",
-    )
-    fake_model.respond("fact_check", finding)
-
-    producer.told(
-        "Check the ad and use a short heading in the text cut.",
-        ("run_planning_checks", {}),
-        (
-            "edit_scene",
-            {
-                "scene": 1,
-                "scene_plan": free_scene_from(
-                    {**TEXT_SCENE, "shows": "A short heading on a plain background."}
-                ),
-            },
-        ),
-        ("run_planning_checks", {}),
-        "I checked it.",
-    )
-
-    [given] = handoffs("fact_check")[0]["lines"]
-    assert given["end_card_line"] == "A lifetime guarantee."
-    assert not (given["line"] or given["shows"] or given["overlay"])
-    assert results_of("edit_scene")[-1].startswith("Changed the plan")
-    assert all(
-        "The guarantee is unsupported." in each for each in results_of("run_planning_checks")
-    )
-    assert len(handoffs("fact_check")) == 1
-
-    job.end_card_line = ""
-    job.save(update_fields=["end_card_line"])
-    producer.told("Check again.", ("run_planning_checks", {}), "I checked it again.")
-
-    assert len(handoffs("fact_check")) == 1
-    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
 
 
 def test_the_plan_explains_why_a_text_cut_cannot_have_a_voice_over(
@@ -344,7 +258,7 @@ def test_the_plan_refuses_text_shorter_than_one_video_frame(
             "write_plan",
             free_plan_from(
                 plan(
-                    scenes=[{**TEXT_SCENE, "seconds": 0.04, "owner_text_only_quote": TEXT_REQUEST}],
+                    scenes=[{**TEXT_SCENE, "seconds": 0.04}],
                     person=None,
                     voice=None,
                 )
@@ -371,7 +285,7 @@ def test_plan_edits_keep_text_ready_and_only_footage_needs_filming(
             {
                 "ad": job.number,
                 "at": 2,
-                "scene_plan": free_scene_from(TEXT_SCENE) | {"owner_text_only_quote": request},
+                "scene_plan": free_scene_from(TEXT_SCENE),
             },
         ),
         "I added the cut.",
@@ -406,7 +320,6 @@ def test_plan_edits_keep_text_ready_and_only_footage_needs_filming(
     )
     cut.refresh_from_db()
     assert cut.kind == Scene.Kind.SILENT and cut.status == Scene.Status.PLANNED
-    assert not cut.fact_checked
     assert not cut.steps.exists()
     assert paid_for() == paid
 

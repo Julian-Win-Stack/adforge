@@ -50,7 +50,6 @@ from .conftest import (
     HeldSteps,
     a_plan_with,
     broll,
-    facts_ok,
     picture,
     plan_for_scenes,
     shots_for,
@@ -62,6 +61,7 @@ from .test_one_agent_film import keep
 from .test_one_agent_scene_pictures import draw
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import with_plan_detail
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -213,13 +213,8 @@ def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
         assert said is not None
         return {"text": said[1]}
 
-    def checked_lines(request: Any) -> dict[str, Any]:
-        lines = request.handoff.model_dump().get("lines") or []
-        return facts_ok(*[line["scene"] for line in lines])
-
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("transcribe_line", heard)
-    fake_model.answer_unscripted("fact_check", checked_lines)
     fake_model.answer_unscripted("check_page", lambda _: READABLE)
 
     def check_direct_clip(_: object) -> dict[str, Any]:
@@ -253,16 +248,23 @@ def make_the_ad(
     card = {
         "opening": "Here are three ways to show your product.",
         "buy": "A practical purchase for everyday use.",
+        "special": shop.page_text,
+        "buyers": "People who use it as part of their routine.",
+        "buy_reasons": "It helps them with an everyday task.",
         "ideas": [
             {
                 "kind": kind,
                 "shots": shots_for(15 if seconds < 23 else 30),
                 "title": title,
+                "story": f"{opening} The presenter shows what the product does.",
                 "built_on": shop.page_text,
+                "reason_seen": "The presenter uses the product during a familiar task.",
+                "special_shot": "A close shot shows the product doing the task.",
                 "opens": opening,
                 "why": "It shows what the product does.",
                 "length_reason": "It gives the demonstration time to read clearly.",
                 "who_is_on_screen": "A presenter shows how they use the product.",
+                "key_moment": "",
                 "face_on_screen": "face_shows_feeling",
                 "spoken_lines": sum(bool(scene["line"]) for scene in plan["scenes"]),
                 "feeling": "It feels easier to get a familiar task done.",
@@ -282,7 +284,7 @@ def make_the_ad(
     fake_model.respond(
         "produce",
         turn(calls=[("show_plan_card", card)]),
-        turn(calls=[("write_plan", plan)]),
+        turn(calls=[("write_plan", with_plan_detail(plan))]),
         turn(calls=[("create_person", {})]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(calls=[("create_music", {"mood": "light upbeat"})]),

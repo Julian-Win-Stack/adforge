@@ -16,7 +16,7 @@ from evals.regression.store import Store, read_json
 from gateway.fake import FakeModel, turn
 from gateway.gateway import running_tool
 
-from .conftest import CLIP_PRODUCT_OK, READABLE, facts_ok, shop_owner, signed_in_client
+from .conftest import CLIP_PRODUCT_OK, READABLE, shop_owner, signed_in_client
 from .test_clip_judge import product
 from .test_regression_full_runner import deliver, draws, films, keeps, script_render, script_scenes
 from .test_regression_runner import (
@@ -38,7 +38,6 @@ def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(
 ) -> None:
     store, scenario = saved_scenario
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     # The page checkpoint also contains these unstarted same-turn future calls.
     fake_model.respond(
         "produce",
@@ -72,7 +71,6 @@ def test_from_plan_restores_the_page_but_takes_a_new_plan_and_only_new_costs(
     monkeypatch.setattr(httpx, "post", offline)
     changed = eval_plan()
     changed["scenes"][0]["line"] = changed["scenes"][0]["line"].replace("Meet", "Try")
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.respond(
         "produce",
         turn(calls=[("show_plan_card", CARD)]),

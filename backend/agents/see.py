@@ -241,11 +241,15 @@ class See(AdTool):
         if self.what == "finished_ad":
             finished = self._finished_ad_job(call)
             return step_lines.showing(finished, "Looking at the finished ad")
-        action = _look_action(self.what, self.scene, self.number)
+        action = _look_action(self.what, self.scene, self._view_number)
         if action is not None and (job := self._job(call)) is not None:
             scope = call.session if self._shared_library else job
             return step_lines.showing(scope, action)
         return super().while_working(call)
+
+    @property
+    def _view_number(self) -> int | None:
+        return None if self.what in ("clip", "person", "place") else self.number
 
     @property
     def _shared_library(self) -> bool:
@@ -255,18 +259,35 @@ class See(AdTool):
         return _product_job(call) if self._shared_library else _the_ad(call, self.ad)
 
     def _finished_ad_job(self, call: ToolCall) -> Job:
-        if self.scene is not None or self.number is not None:
-            raise Refused("use the ad field alone to name the finished ad.")
         job = self._job(call)
         if job is None:
             raise Refused("there is no ad yet. Join one before asking to see it.")
         return job
 
     def run(self, call: ToolCall) -> ToolResult:
+        shown = self._show(call)
+        changes = self._changes()
+        return ToolResult("\n".join([shown.text, *changes]), shown.pictures) if changes else shown
+
+    def _changes(self) -> list[str]:
+        changes = []
+        if self.fix_number is not None and self.what != "marked_fixes":
+            changes.append("Code changed: fix_number was ignored; it is only for marked fixes.")
+        if self.what == "finished_ad" and (self.scene is not None or self.number is not None):
+            changes.append(
+                "Code changed: scene and number were ignored; "
+                "the finished ad is named by the ad box alone."
+            )
+        if self.number is not None and self._view_number is None:
+            changes.append(
+                "Code changed: number was ignored; "
+                "the clip, the person and the place take no number."
+            )
+        return changes
+
+    def _show(self, call: ToolCall) -> ToolResult:
         if self.what == "marked_fixes":
             return self._marked_fixes(call)
-        if self.fix_number is not None:
-            raise Refused("fix_number is only for marked fixes.")
         if self.what == "finished_ad":
             return _finished_ad_shown(self._finished_ad_job(call))
         job = self._job(call)
@@ -276,17 +297,19 @@ class See(AdTool):
             raise Refused(
                 "name the version, try, library item or scene-card picture by its number."
             )
-        if self.what not in (*_NUMBERED, "library") and self.number is not None:
-            raise Refused("the clip, the person and the place take no number.")
         scene = _scene_of(job, self.scene, needed=self.what in _SCENE_MEDIA)
         if self.what == "library":
-            first = self.number if self.number is not None else 1
-            if first < 1:
-                raise Refused("the first library number must be at least 1.")
-            return page_for_producer.with_the_page(
+            first = 1 if self.number is None else max(1, self.number)
+            library_page = page_for_producer.with_the_page(
                 job, "The current library:", from_library_number=first
             )
-        title, shown, pictures = _what_is_shown(job, scene, self.what, self.number)
+            if self.number is not None and self.number < first:
+                return ToolResult(
+                    f"{library_page.text}\nCode changed: the library starts at 1.",
+                    library_page.pictures,
+                )
+            return library_page
+        title, shown, pictures = _what_is_shown(job, scene, self.what, self._view_number)
         parts = [f"Showing {title}.", shown]
         if scene is not None:
             parts.append(scene_facts(scene))
@@ -329,7 +352,13 @@ class OneAgentSee(See):
     video: int | None = Field(default=None, description="Watched video number when using library.")
     scene_run: int | None = Field(default=None, description="Earlier scene run when using try.")
 
-    def run(self, call: ToolCall) -> ToolResult:
+    def _changes(self) -> list[str]:
+        changes = super()._changes()
+        if self.scene_run is not None and self.what != "try":
+            changes.append("Code changed: scene_run was ignored; it is only for a try.")
+        return changes
+
+    def _show(self, call: ToolCall) -> ToolResult:
         if self.video is not None:
             if self.what != "library" or self.number is None or self.scene_run is not None:
                 raise Refused("For a watched moment choose library, with video and moment number.")
@@ -339,10 +368,8 @@ class OneAgentSee(See):
             if self.scene is not None:
                 _scene_of(job, self.scene, needed=False)
             return watched_moment(job, self.video, self.number)
-        if self.scene_run is not None and self.what != "try":
-            raise Refused("Use the scene run number only when looking at a try.")
         if self.what != "try":
-            return super().run(call)
+            return super()._show(call)
         job = self._job(call)
         if job is None or self.number is None:
             raise Refused("Name the ad's scene and try number.")

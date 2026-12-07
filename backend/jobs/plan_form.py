@@ -5,17 +5,34 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import IntFlag
-from typing import Annotated, Any, ClassVar, Literal, Self
+from typing import Annotated, Any, Literal
 
 from pydantic import (
-    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
-    StrictInt,
     StringConstraints,
+    field_validator,
     model_validator,
 )
+
+from . import pace
+
+
+def speech_budget() -> str:
+    """Describe the speech limits using the same pace as the plan checks."""
+    words_per_second = pace.FIXED_WORDS_PER_SECOND
+    shortest = pace.SHORTEST_SPOKEN_CLIP_SECONDS
+    longest_line = pace.LONGEST_BROLL_LINE_SECONDS
+    return (
+        f"Speech is planned at {words_per_second:g} words a second. A filmed clip runs the "
+        f"line plus {pace.SECONDS_AFTER_THE_LINE:g} s, at least {shortest:g} s and "
+        f"at most {pace.LONGEST_CLIP_SECONDS:g} s, so a line takes under "
+        f"{longest_line:g} s to say (about {int(longest_line * words_per_second)} words). "
+        "Saying the line must take no longer than the scene's planned seconds: about "
+        f"{int(shortest * words_per_second)} words in a {shortest:g}-second scene."
+    )
+
 
 type OnScreen = Literal["talking", "using", "product", "text"]
 type StartsFrom = Literal["real_photo", "drawn"]
@@ -57,12 +74,6 @@ def restore_archived_plan() -> Iterator[None]:
         _restoring_archived_plan.reset(token)
 
 
-def _not_blank(words: str) -> str:
-    if not words.strip():
-        raise ValueError("give words for this field")
-    return words
-
-
 AdLook = Annotated[str, StringConstraints(strip_whitespace=False)]
 MUSIC_FROM_FEELING = (
     "Write a short timed script. Start with what the ad is for and its one feeling. "
@@ -71,8 +82,17 @@ MUSIC_FROM_FEELING = (
     "at which second as the scenes play, with the lift on the key moment. Say how it ends "
     "at the ad's length. Instrumental only."
 )
-PlanWords = Annotated[str, StringConstraints(strip_whitespace=False), AfterValidator(_not_blank)]
+# A blank one is filled by the tool that reads it, which says so in its answer.
+PlanWords = Annotated[str, StringConstraints(strip_whitespace=False)]
 PURPOSE_DESCRIPTION = "The one thing this scene must show for the ad's idea to work."
+FILMED_CUT_LIMIT = (
+    f"More than 0, and at most {pace.LONGEST_CLIP_SECONDS} for a filmed scene, "
+    "the video model's longest clip. A text-only scene needs at least one frame."
+)
+AD_TARGET_LIMIT = (
+    f"The ad's target can be at most {pace.MAX_AD_TARGET_SECONDS:,} seconds, "
+    "including the end card."
+)
 CastName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 EARLIER_PRESENTER = "presenter"
 CAST_AGE_DESCRIPTION = (
@@ -107,7 +127,9 @@ class ScenePlan(BaseModel):
         description='A person speaking on screen ("speaking"), a "voice_over", or only "music".'
     )
     seconds: float | None = Field(default=None, description="The scene's length in seconds.")
-    line: str | None = Field(default=None, description="The spoken words, or null for music only.")
+    line: str | None = Field(
+        default=None, description="The spoken words, or null for music only. " + speech_budget()
+    )
     saved_person_in_shot: bool = Field(
         description="Whether the ad's saved person appears. Always true for a talking scene."
     )
@@ -127,6 +149,14 @@ class ScenePlan(BaseModel):
     product_motion: ProductMotion | None = None
 
 
+CLOSE_VIEW_FACT = (
+    "The picture model tends to redraw small fine detail wrong "
+    "(thin chains, small charms, fine print come out heavier or changed) when asked for a "
+    "new close view. So a close view is best a crop of the shop photo's real pixels, used "
+    "as the end of a pinned push-in (show_close_frame): wide plus close is one shot, not two."
+)
+
+
 class ProductShotChoices(BaseModel):
     product_setting: str = Field(
         default="",
@@ -136,14 +166,13 @@ class ProductShotChoices(BaseModel):
     distance: ShotDistance | None = Field(
         default=None,
         description="For a product shot, wide shows it in its setting, close fills the frame with "
-        "the product, and detail fills the frame with one part.",
+        "the product, and detail fills the frame with one part. " + CLOSE_VIEW_FACT,
     )
     plain_photo_reason: str = Field(
         default="",
         description="Why the shot needs a plain shop photo: the studio look is the idea, "
         "the original pixels preserve fine detail or lettering, or buyers must see it as shipped.",
     )
-    owner_shot_quote: str = Field(default="", description=owner_shot_quote_help("shows"))
 
 
 class SceneWithPurpose(ScenePlan, ProductShotChoices):
@@ -152,13 +181,13 @@ class SceneWithPurpose(ScenePlan, ProductShotChoices):
     )
     people: list[str] | None = None
     speaker: str = ""
+    # Saved on scenes planned while an owner quote could allow a plain, repeated or still shot.
+    owner_shot_quote: str = ""
     owner_shot_permissions: int = 0
 
 
 class FreeScenePlan(ProductShotChoices):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
-    _reads_archived_motion: ClassVar[bool] = False
-
     purpose: PlanWords | None = Field(
         default=None, description=PURPOSE_DESCRIPTION + " Null keeps the saved purpose."
     )
@@ -168,27 +197,37 @@ class FreeScenePlan(ProductShotChoices):
     )
     speaker: CastName | None = Field(
         default=None,
-        description="The one cast member who says the line. Outside people means off camera.",
+        description="The one cast member who says the line. Outside people means off camera. "
+        "Required when the scene shows people and has a line.",
     )
-    line: str | None = Field(default=None, description="The words to say, or null for no speech.")
-    seconds: float = Field(description="The planned cut in seconds before the edit.")
+    line: str | None = Field(
+        default=None,
+        description="The words to say, or null for no speech. " + speech_budget(),
+    )
+    seconds: float = Field(
+        description=f"The planned cut in seconds before the edit. {FILMED_CUT_LIMIT} "
+        f"{AD_TARGET_LIMIT}"
+    )
     start_photo: int | None = Field(
-        default=None, description="The library number of an original shop photo, or null to draw."
+        default=None,
+        description="The library number of an original shop photo of this ad's product option, "
+        "or null to draw.",
     )
     text_only: bool = Field(
         description="True only for a words-page scene the owner asked to have no clip."
     )
-    owner_text_only_quote: str | None = Field(
-        default=None,
-        description="When making a scene text-only, quote the owner's full sentence asking for it.",
-    )
     product_motion: ProductMotion | None = Field(
         default=None,
-        description='Required for a filmed scene. "not shown" when the product is absent. '
+        description='For a filmed scene. "not shown" when the product is absent. '
         '"still" when the product stays still even if the camera or hands next to it move. '
         '"moved" when the product is carried, turned, opened or otherwise moves, including '
         "when worn on a body that moves. Null for a words-page scene with no clip.",
     )
+
+    @field_validator("purpose")
+    @classmethod
+    def _blank_purpose(cls, value: str | None) -> str | None:
+        return value if value and value.strip() else None
 
     @model_validator(mode="before")
     @classmethod
@@ -202,25 +241,9 @@ class FreeScenePlan(ProductShotChoices):
                 value.setdefault("speaker", EARLIER_PRESENTER)
         return value
 
-    def _keeps_earlier_choices(self) -> bool:
-        """Whether empty boxes take a kept earlier scene's saved choices."""
-        return False
-
-    @model_validator(mode="after")
-    def _filmed_scene_names_product_motion(self) -> Self:
-        archived = self._reads_archived_motion and restoring_archived_plan()
-        if (
-            not archived
-            and not self._keeps_earlier_choices()
-            and not self.text_only
-            and self.product_motion is None
-        ):
-            raise ValueError(
-                "choose product_motion for this filmed scene: not shown, still or moved"
-            )
-        return self
-
-    def for_storage(self, *, owner_shot_permissions: int = 0) -> SceneWithPurpose:
+    def for_storage(
+        self, *, owner_shot_permissions: int = 0, owner_shot_quote: str = ""
+    ) -> SceneWithPurpose:
         """Give the existing card, clip and caption code the choices it reads."""
         starts: StartsFrom = "real_photo" if self.start_photo is not None else "drawn"
         if self.text_only:
@@ -246,14 +269,14 @@ class FreeScenePlan(ProductShotChoices):
             product_setting=self.product_setting,
             distance=self.distance,
             plain_photo_reason=self.plain_photo_reason,
-            owner_shot_quote=self.owner_shot_quote if owner_shot_permissions else "",
+            owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,
             product_motion=None if self.text_only else self.product_motion,
         )
 
 
 class NewFreeScenePlan(FreeScenePlan):
-    purpose: PlanWords = Field(description=PURPOSE_DESCRIPTION)
+    purpose: PlanWords | None = Field(default=None, description=PURPOSE_DESCRIPTION)
 
 
 class SavedPerson(BaseModel):
@@ -266,7 +289,10 @@ class SavedPerson(BaseModel):
 class CastMember(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    name: CastName = Field(description="A short name used when this person appears or speaks.")
+    name: CastName = Field(
+        description="A short name used when this person appears or speaks. Each person gets a "
+        "different name."
+    )
     looks: str = Field(
         description="Describe hair, grooming, clothes and small accessories that fit the brand. "
         "Cast a good-looking, well-styled person the buyer might know, or an ordinary-looking "
@@ -281,11 +307,11 @@ class CastMember(BaseModel):
         default=False,
         description="True when this person wears or carries the product on their body.",
     )
-    worn_photo: StrictInt | None = Field(
+    worn_photo: int | None = Field(
         default=None,
-        description="An original shop photo's library number showing the product worn on a person, "
-        "or null if there is none. A real photo gives the model a more reliable reference for "
-        "build, fit and how the product hangs than a description.",
+        description="An original shop photo's library number showing someone wearing this ad's "
+        "product option, or null if there is none. A real photo gives the model a more reliable "
+        "reference for build, fit and how the product hangs than a description.",
     )
 
     def identity(self) -> str:
@@ -325,7 +351,9 @@ class AdPlanChoices(BaseModel):
     )
     music_mood: str = Field(description="How the ad's music should sound.")
     product_option: str | None = Field(
-        default=None, description="The pack, size or other option sold, in the shop's own words."
+        default=None,
+        description="The pack, size or other option sold, in the shop's own words. When the owner "
+        "chose an option on the card, use it or leave this empty.",
     )
     product_colour: str | None = Field(default=None, description="The colour the ad shows, if any.")
     product_photos: list[int] = Field(

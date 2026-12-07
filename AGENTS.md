@@ -16,6 +16,16 @@ AdForge: a chat agent that turns a product page into a short video ad. Django + 
 - **Replies:** short and plain, problems named in words, one question at a time. Apologize first when wrong.
 - Pushing, opening PRs and merging don't need his yes.
 
+## What the Producer is told or refused
+
+Julian, Dec 5 2026: no absolute rule and no refusal in code unless it is necessary. Sort every rule the Producer reads, and every refusal, by one test:
+
+1. **Truth**: breaking it makes the ad false or unusable (wrong product or option; a claim, price or review the page and owner don't give; something made up shown as the shop's own; against the owner's own words; an ad that can't play). It stays, and only this group may be a refusal, as the last net after the Producer was told.
+2. **Model fact**: what the picture or video model breaks. Tell it as a fact with its reason ("the model does Y, so Z helps") at the step where it matters, never as "never".
+3. **Story or taste**: reasons to buy, shots, how many, order, length, where a story line comes from. No rule, no refusal; advice with its reason may stay.
+
+A required box may refuse a blank, but never judges what is written in it. A contradictory call to a paid step is refused; a harmless slip in a free step is fixed by code and the answer says so. When proposing a change to what the Producer is told or refused: tell first (the fact, or what a box means, at the step where it writes); a new refusal needs group 1 plus a real run where the Producer still got it wrong after being told, and the proposal names it as a refusal with that evidence; advice from another company's agent never becomes an "every ad must" rule or box; a rule nobody can tie to a graded or measured failure is removed, not kept because it exists.
+
 ## Coding standards
 
 - Prompt rules must be general, never hardcoded to a tested product: `CODING_STANDARDS.md`. Find the root cause first.
@@ -44,7 +54,7 @@ AdForge: a chat agent that turns a product page into a short video ad. Django + 
 - Azure (production and paid test runs): setup in `deploy/README.md`; getting on the VM, deploying and running ads there in `docs/azure.md`; run scripts in `scripts/ad-runs/`; API rate limits in `docs/rate-limits.md`.
 - **Never start a second Celery worker or restart the worker while ads are being made**: worker startup reconciles running steps and resumes checkpointed work (`carry_on_after_the_worker_starts` in `backend/agents/tasks.py`). `deploy.sh` checks first.
 - **Paid runs (evals and test ads):** copy saved runs as whole folders; watch the run's `STOP:` lines and tell Julian at once.
-- Paid services: OpenAI (pictures), Creatify/Boreal-H3 (scene clips), Firecrawl, ElevenLabs, fal. Text and vision models run on Azure OpenAI when its keys are set; Azure is paid by Julian, so keep usage reasonable and never call it free.
+- Paid services: the Producer runs on Claude Opus 5.5 through the Anthropic API, paid by Julian without credits. The other OpenAI text and vision jobs use Azure OpenAI when its keys are set. Julian pays for Azure too. Keep usage reasonable. Other paid services include OpenAI pictures, Creatify/Boreal-H3 scene clips, Firecrawl, ElevenLabs and fal.
 
 ## Gotchas
 

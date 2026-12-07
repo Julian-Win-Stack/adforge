@@ -3,6 +3,7 @@
 import pytest
 
 from jobs import watcher
+from jobs.photos import PICK_INSTRUCTIONS
 
 from .test_frozen_fact_check_rules import FACT_CHECK_VIDEO_WORDS
 
@@ -34,10 +35,24 @@ def test_the_product_videos_lines_name_no_shop_or_product(name: str) -> None:
 
 def test_the_draw_tool_keeps_product_reference_requirements() -> None:
     from agents.one_agent_scenes import DrawScenePicture
-    from jobs.picture_rules import OPEN_RULE, SIDE_RULE
+    from jobs.picture_rules import OPEN_RULE
 
     assert OPEN_RULE in DrawScenePicture.spec().description
-    assert SIDE_RULE in DrawScenePicture.spec().description
+
+
+def test_both_scene_tools_tell_the_side_fact() -> None:
+    from agents.one_agent_filming import FilmScene
+    from agents.one_agent_scenes import DrawScenePicture
+
+    side_fact = (
+        "The model invents any side or part of the product that no photo shows (a back, an "
+        "inside, a clasp, an open state), so keep a photographed side to the camera. The product "
+        "as photographed can be shown in a new situation, such as in a hand or on a table."
+    )
+    for tool in (DrawScenePicture, FilmScene):
+        description = tool.spec().description
+        assert side_fact in description
+        assert "Never show a side or part no photo shows" not in description
 
 
 def test_a_scene_place_edit_keeps_the_room_and_a_new_place_shows_the_room_alone() -> None:
@@ -64,3 +79,26 @@ def test_starting_picture_readiness_follows_the_visible_state_and_the_action() -
         "start with the product closed, or the scene only shows the problem, it passes."
     ) in question
     assert OPEN_RULE not in question
+
+
+# Julian approved keeping selling pictures across the whole page in #953 on Dec 1, 2026.
+# He approved the customer-photo exclusions in #1305 on Dec 6, 2026.
+PICKER_KEEP_RULE_AS_APPROVED = """\
+Keep every picture the shop uses to sell: the big photo at the top, the gallery and its \
+thumbnails, photos in the description, lifestyle and in-use photos, how-to pictures, size \
+charts, packaging and pictures of every version the shopper can choose. If the page sells \
+two products together, keep the pictures of both. Keep pictures that show what this page \
+sells next to other items and label them as a line-up, with where it stands (see target below).
+
+Leave out cards made of words alone and distractions: rows sending the shopper to other \
+products, any picture linking to another product's page, ads for something else, the shop logo, \
+icons, badges, payment marks, and pictures in pop-ups and sign-up forms. If you're unsure \
+whether a photo is a distraction, keep it.
+
+Leave out photos from reviews, customer photos, buyer, creator, social, "shop the look" and \
+shoppable sections, even when they show the product. That includes photos next to a buyer's \
+name, rating or review."""
+
+
+def test_the_photo_picker_keeps_selling_pictures_as_approved() -> None:
+    assert PICKER_KEEP_RULE_AS_APPROVED in PICK_INSTRUCTIONS

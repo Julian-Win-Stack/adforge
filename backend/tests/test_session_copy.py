@@ -10,6 +10,7 @@ from django.db import models
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agents.models import ToolCall
 from chat import session_copy
 from chat.models import Folder, Message, PictureProgress, Session, StepLine
 from evals.owner_notes.chat import Chat
@@ -275,6 +276,39 @@ def test_a_session_still_working_is_not_copied(
     assert Session.objects.count() == 1
     assert Message.objects.count() == messages_before
     assert [w["kind"] for w in warnings_for_ad(original.jobs.get())][-1] == "copy_refused"
+
+
+def test_the_copy_keeps_opaque_provider_reasoning_unchanged(
+    api: APIClient, session_id: str
+) -> None:
+    call = ToolCall.objects.create(
+        session_id=session_id,
+        agent="producer",
+        tool="read_page",
+        call_id="call_1",
+        arguments={},
+        finished_at=timezone.now(),
+    )
+    reasoning = [
+        {
+            "type": "reasoning",
+            "id": f"rs_{call.pk}",
+            "summary": [{"type": "summary_text", "text": "The product is a mug."}],
+            "encrypted_content": "opaque-ciphertext",
+        }
+    ]
+    call.reasoning_items = reasoning
+    call.save(update_fields=["reasoning_items"])
+
+    made = api.post(f"/api/sessions/{session_id}/copy/")
+
+    assert made.status_code == 201, made.content
+    copied = ToolCall.objects.get(session_id=made.json()["id"])
+    assert copied.pk != call.pk
+    assert copied.call_id == call.call_id
+    assert copied.reasoning_items == reasoning
+    call.refresh_from_db()
+    assert call.reasoning_items == reasoning
 
 
 def test_every_table_that_belongs_to_a_session_is_copied() -> None:

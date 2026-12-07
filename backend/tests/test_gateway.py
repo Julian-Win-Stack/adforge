@@ -422,7 +422,7 @@ def test_a_b_roll_clip_from_example_pictures_is_sent_each_in_order(
     )
 
 
-@pytest.mark.parametrize("seconds", [5, 7, 15])
+@pytest.mark.parametrize("seconds", [3, 4, 5, 7, 15])
 def test_a_b_roll_clip_is_billed_for_every_second_asked_for(
     fake_model: FakeModel, seconds: int
 ) -> None:
@@ -463,7 +463,7 @@ def test_a_b_roll_clip_is_billed_for_each_example_picture_past_the_first_5(
             id="10 example pictures",
         ),
         pytest.param({"start": None}, "needs a starting picture or example", id="no picture"),
-        pytest.param({"seconds": 4}, "greater than or equal to 5", id="4 seconds"),
+        pytest.param({"seconds": 2}, "greater than or equal to 3", id="2 seconds"),
         pytest.param({"seconds": 16}, "less than or equal to 15", id="16 seconds"),
         pytest.param({"seconds": 5.5}, "valid integer", id="part of a second"),
     ],

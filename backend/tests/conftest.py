@@ -33,6 +33,7 @@ from agents import producer_page, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from chat.models import Session
+from gateway import catalog
 from gateway.fake import FakeModel, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
@@ -536,8 +537,10 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = "http://openai.invalid/v1"
     settings.OPENAI_TEXT_ON_AZURE = False
+    settings.ADFORGE_RAW_ARGUMENTS_LOG = ""
     # The other providers hold no real key either, as on CI. A test that calls one sets its
     # key and points its address at a stand-in.
+    settings.CLAUDE_API_KEY = ""
     settings.ELEVENLABS_API_KEY = ""
     settings.FAL_KEY = ""
     settings.CREATIFY_API_ID = ""
@@ -1307,8 +1310,20 @@ def shots_for(seconds: int) -> list[dict[str, Any]]:
     end_card = 2.4 if seconds <= 20 else 3
     half = (seconds - end_card) / 2
     return [
-        {"shows": "A hand picks up the mug.", "spoken_words": 0, "seconds": half},
-        {"shows": "Steam rises from the coffee.", "spoken_words": 0, "seconds": half},
+        {
+            "shows": "A hand picks up the mug.",
+            "product_where": "In the hand lifting it.",
+            "differs_from_before": "First shot.",
+            "spoken_words": 0,
+            "seconds": half,
+        },
+        {
+            "shows": "Steam rises from the coffee.",
+            "product_where": "On the counter, under the rising steam.",
+            "differs_from_before": "A closer view of the mug.",
+            "spoken_words": 0,
+            "seconds": half,
+        },
     ]
 
 
@@ -1404,7 +1419,11 @@ def openai_answer(answer: dict[str, Any]) -> dict[str, Any]:
 
 
 def openai_turn(
-    says: str = "", *calls: tuple[str, str, dict[str, Any]], reasoning: Sequence[str] = ()
+    says: str = "",
+    *calls: tuple[str, str, dict[str, Any]],
+    reasoning: Sequence[str] = (),
+    reasoning_id: str = "rs_1",
+    encrypted_content: str | None = None,
 ) -> dict[str, Any]:
     """An agent's turn as OpenAI sends it: the summary of its reasoning, in parts, when it
     gives one, then what it says, then each tool it calls, given as (call id, tool,
@@ -1412,9 +1431,12 @@ def openai_turn(
     reply = openai_reply({"type": "output_text", "text": says, "annotations": []})
     if not says:
         reply["output"] = []
-    if reasoning:
+    if reasoning or encrypted_content is not None:
         summary = [{"type": "summary_text", "text": part} for part in reasoning]
-        reply["output"].insert(0, {"type": "reasoning", "id": "rs_1", "summary": summary})
+        item: dict[str, Any] = {"type": "reasoning", "id": reasoning_id, "summary": summary}
+        if encrypted_content is not None:
+            item["encrypted_content"] = encrypted_content
+        reply["output"].insert(0, item)
     reply["output"] += [
         {
             "type": "function_call",
@@ -1437,6 +1459,8 @@ def openai_server(
     Call it with the replies the server should send, one per request, in order."""
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
+    # Exercise the OpenAI wire protocol and its billing with an OpenAI Producer model.
+    monkeypatch.setitem(catalog.MODEL_FOR_PURPOSE, "produce", "gpt-6.2-sol")
 
     def reply_with(*replies: dict[str, Any]) -> None:
         for reply in replies:
@@ -1547,7 +1571,6 @@ def checked(fake_model: FakeModel, planned: None, say: Callable[..., None]) -> N
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script is checked."),
     )
-    fake_model.respond("fact_check", FACTS_OK)
     say("Make the person and check the script")
 
 

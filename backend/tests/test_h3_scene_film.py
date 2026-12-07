@@ -7,7 +7,7 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.scene_prompts import BROLL_SOUND, LIP_SYNC_LINE
+from agents.scene_prompts import LIP_SYNC_LINE, OFF_CAMERA_VOICE
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, Scene
@@ -18,7 +18,6 @@ from .conftest import (
     HeldSteps,
     ScriptedProducer,
     WorkerStopped,
-    facts_ok,
     handoffs,
     paid_for,
     plan_for_scenes,
@@ -124,7 +123,7 @@ def test_h3_scene_films_without_line_audio_and_transcribes_its_own_sound(
     assert sent[0]["prompt_enhancement"] is False
     assert f"<d>[English] {line}</d>" in sent[0]["prompt"]
     assert h3_agent_ready.person_voice.rstrip(".") in sent[0]["prompt"]
-    assert (LIP_SYNC_LINE if talking else BROLL_SOUND) in sent[0]["prompt"]
+    assert (LIP_SYNC_LINE if talking else OFF_CAMERA_VOICE) in sent[0]["prompt"]
     assert not {"design_voice", "speak_line", "measure_voice"} & set(paid_for())
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.LINE_AUDIO).exists()
     clip = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP)
@@ -145,7 +144,7 @@ def test_h3_scene_films_without_line_audio_and_transcribes_its_own_sound(
     assert "passes" in recent_results(fake_model)[-1].text.casefold()
 
 
-def test_changed_h3_line_is_checked_without_being_voiced_in_advance(
+def test_changed_h3_line_is_timed_without_being_voiced_in_advance(
     fake_model: FakeModel,
     h3_agent_ready: Job,
     picture_checked: None,  # noqa: F811
@@ -159,20 +158,21 @@ def test_changed_h3_line_is_checked_without_being_voiced_in_advance(
     from .test_one_agent_scene_pictures import draw, recent_results
 
     line = "This mug holds three hundred and fifty millilitres of tea every day."
-    fake_model.respond("fact_check", facts_ok(2))
     fake_model.respond("transcribe_line", {"text": line})
     scene = h3_agent_ready.scenes.get(number=2)
     edit = free_scene(shows=scene.shows, line=line, speaker=EARLIER_PRESENTER, seconds=6)
     calling(fake_model, say, ("edit_scene", {"scene": 2, "scene_plan": edit}))
     updated = h3_agent_ready.scenes.get(number=2)
-    assert updated.line == line and not updated.fact_checked
+    assert updated.line == line
     calling(fake_model, say, ("run_planning_checks", NO_CHOICES))
     assert h3_agent_ready.scenes.get(number=2).fact_checked
     calling(fake_model, say, draw(2))
     run(fake_model, steps)
     calling(fake_model, say, film(2, seconds=h3_clip_seconds(len(line.split()))))
     run(fake_model, steps)
-    assert handoffs("fact_check")[-1]["lines"][0]["line"] == line
+    timing = results_of("run_planning_checks")[-1]
+    assert "Scene 2's line takes about 4.3 seconds to say." in timing
+    assert "This line makes a 5-second clip." in timing
     assert f"<d>[English] {line}</d>" in handoffs("make_broll_clip")[0]["prompt"]
     assert fake_model.spoken == []
     assert "passes" in recent_results(fake_model)[-1].text.casefold()
@@ -194,7 +194,6 @@ def test_a_clip_description_can_quote_a_product_detail_and_keep_the_script(
     planned["plan"]["person_voice"] = voice
     line = planned["plan"]["scenes"][0]["line"]
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("transcribe_line", {"text": line})
     detail = 'The mug has a stamp reading "Kiln & Co"'

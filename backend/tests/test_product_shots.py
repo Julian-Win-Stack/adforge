@@ -17,7 +17,6 @@ from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import BlockedBySafetyFilter, ClipFailed, Turn
 from jobs import assembly, work
 from jobs.models import Job, ProducedItem, Product, Scene
-from jobs.music_ending import MusicJoin
 from jobs.music_mix import MusicMix
 from jobs.pace import END_CARD_SECONDS
 
@@ -28,7 +27,6 @@ from .conftest import (
     READABLE,
     REVIEW_FIRST_AD,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     paid_for,
     recorded,
@@ -161,7 +159,6 @@ def film_shot(number: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
 def filmed_product_shots(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
     """Open, check and make the three saved music-only scenes through the Producer."""
     planned_product_shots(producer, fake, link, THREE_SCENES)
-    fake.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         "Make the music and the three pictures.",
         ("run_planning_checks", NO_CHOICES),
@@ -224,57 +221,6 @@ def test_no_person_is_created_for_a_product_shots_ad(
     assert "draw_person" not in paid_for()
 
 
-@pytest.mark.parametrize(("number", "source"), [(2, "overlay"), (3, "end card")])
-def test_a_legacy_words_finding_is_reported_and_the_scene_can_film(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-    number: int,
-    source: str,
-) -> None:
-    planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
-    wrong = facts_ok(1, 2, 3)
-    wrong["lines"][number - 1] = {
-        "scene": number,
-        "verdict": "wrong",
-        "wrong": "line",
-        "problem": f"The {source} claim is unsupported.",
-        "page_says": "Holds 350 ml.",
-    }
-    fake_model.respond("fact_check", wrong)
-
-    producer.told(
-        "Check the plan and draw the scene.",
-        ("run_planning_checks", NO_CHOICES),
-        draw_shot(number),
-        turn(),
-    )
-    producer.steps.run_next()
-    producer.told("Film the saved shot.", film_shot(number), turn())
-    producer.steps.run_next()
-
-    (checked,) = handoffs("fact_check")
-    assert [line["overlay"] for line in checked["lines"]] == [
-        "Hand-thrown",
-        "Holds 350 ml",
-        None,
-    ]
-    result = results_of("run_planning_checks")[-1]
-    assert f"Scene {number}" in result and source in result
-    assert f"The {source} claim is unsupported." in result
-    assert results_of("film")[-1].startswith("Started")
-    job = Job.objects.get()
-    assert job.end_card_price == "$24.00"
-    assert job.scenes.get(number=2).overlay == "Holds 350 ml"
-    scene = job.scenes.get(number=number)
-    assert not scene.fact_checked
-    assert scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
-    assert "rewrite_line" not in paid_for()
-    assert any(f"Scene {number}" in text for _, text in recorded(api, session_id))
-
-
 def test_an_owner_note_can_refilm_one_silent_scene(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
@@ -302,7 +248,6 @@ def test_an_overlay_is_changed_on_a_filmed_ad_without_filming_again(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     filmed_product_shots(producer, fake_model, product_page_url)
-    fake_model.respond("fact_check", facts_ok(1))
 
     producer.told(
         "Make scene 1 say Made by hand",
@@ -314,7 +259,6 @@ def test_an_overlay_is_changed_on_a_filmed_ad_without_filming_again(
     scene = Job.objects.get().scenes.get(number=1)
     assert scene.overlay == "Made by hand"
     assert scene.fact_checked
-    assert [line["overlay"] for line in handoffs("fact_check")[-1]["lines"]] == ["Made by hand"]
     assert "Nothing made for the ad is stale." in results_of("edit_scene")[-1]
     assert paid_for().count("make_broll_clip") == 3
 
@@ -323,7 +267,6 @@ def test_silent_scenes_can_film_before_music_is_made_for_this_plan(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     planned_product_shots(producer, fake_model, product_page_url, THREE_SCENES)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     # Music from an earlier plan, with a voice over it in mind and too short for this one.
     ProducedItem.objects.create(
         job=Job.objects.get(),
@@ -392,10 +335,11 @@ def test_a_filmed_product_shots_ad_is_put_together_with_its_overlays_and_the_mus
         ad_seconds: float,
         speech: list[tuple[float, float]],
         mix: MusicMix,
-        ending: MusicJoin | None = None,
+        *,
+        card_start: float,
     ) -> str:
         spoken.append(list(speech))
-        return fit_the_music(music_seconds, ad_seconds, speech, mix, ending)
+        return fit_the_music(music_seconds, ad_seconds, speech, mix, card_start=card_start)
 
     monkeypatch.setattr(assembly, "music_filters", music_filters)
     producer.told("Put it together", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here's your ad!")

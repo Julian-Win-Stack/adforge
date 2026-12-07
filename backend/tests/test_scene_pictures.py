@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from agents.one_agent_scenes import DEFAULT_TAKE
 from gateway.fake import FakeModel
 from jobs import scene_pictures
 from jobs.models import Job, ProducedItem, Product, Scene
@@ -353,7 +354,6 @@ def test_seventeen_picks_are_refused_before_any_picture_is_paid_for(
     ("item", "take", "excluded", "reason"),
     [
         (99, "Use its handle.", [], "no picture 99"),
-        (1, "  ", [], "Say what to take from each reference photo"),
         (1, "Use its handle.", [1], "The owner excluded a picked photo"),
     ],
 )
@@ -376,6 +376,26 @@ def test_a_draw_requires_an_allowed_library_photo_and_a_job_for_it(
     assert answer.startswith("Refused:")
     assert reason in answer
     assert not handoffs("draw_scene_picture")
+
+
+def test_a_draw_supplies_a_take_for_a_reference_left_blank(
+    fake_model: FakeModel,
+    scene_agent_ready: None,  # noqa: F811
+    say: Callable[..., None],
+    steps: HeldSteps,
+    picture_checked: None,
+) -> None:
+    from .conftest import results_of
+    from .test_one_agent_scene_pictures import draw
+
+    calling(fake_model, say, draw(2, picks=[{"library_item": 1, "take": "  "}]))
+
+    (answer,) = results_of("draw_scene_picture")
+    assert answer.startswith("Started")
+    assert "Code used the take 'Match this picture.'" in answer
+    run(fake_model, steps)
+    (request,) = handoffs("draw_scene_picture")
+    assert DEFAULT_TAKE in request["prompt"]
 
 
 def test_a_provider_safety_refusal_does_not_make_a_starting_picture(

@@ -14,7 +14,7 @@ Evals are built so Julian can keep extending the project and make the agent bett
 
 ## The Ideas card
 
-The Producer proposes Ideas and waits for the owner's go. Evals that start from a link answer through the chat, just like pressing "Use the agent's picks". The regression runner also takes `--plan N` to select an Idea by number. The owner-notes runner uses the recommended idea and answers. [Regression runner](regression/README.md)
+The Producer proposes Ideas and waits for the owner's go. The card checks that the available pictures show the selected product option when the pictures are labelled by option. The plan carries that selection forward. Evals that start from a link answer through the chat, just like pressing "Use the agent's picks". The regression runner also takes `--plan N` to select an Idea by number. The owner-notes runner uses the recommended idea and answers. [Regression runner](regression/README.md)
 
 ## Cases
 
@@ -75,9 +75,9 @@ Then every false alarm, miss and unsure case: id, his label and words, the check
 
 ## Questions
 
-| id | The question | Earliest step where the failure shows | App check that answers it today |
+| id | The question | Earliest step where the failure shows | Check that answers it today |
 |---|---|---|---|
-| `fact_check` | Does a scene's line, or what it shows, claim something the product page, the shop owner or the product photos don't back? | The script, before any picture or clip | `jobs/work.py:_ask_fact_check` (prompt `jobs/checks.py:FACT_CHECK_INSTRUCTIONS`) |
+| `fact_check` | Does a scene's line, or what it shows, claim something the product page, the shop owner or the product photos don't back? | The script, before any picture or clip | Standalone saved-case eval `evals/fact_check.py:check` (prompt `jobs/checks.py:FACT_CHECK_INSTRUCTIONS`) |
 | `on_screen` | Would a shop show this exact library picture, as it is, full-screen or on the closing card of a paid ad? | The library, before a picture is shown | `jobs/on_screen_check.py:check` (prompt `INSTRUCTIONS`) |
 | `clip_product` | Is the product in the B-roll clip the real one (as in the reference photos), and does it behave like the real one? | The clip | The clip judge's product check (`PRODUCT_CHECK`, call purpose `check_clip_product`): `jobs/clip_judge.py:judge_clip` |
 | `presenter_real_person` | Does the presenter feel like a real person (natural voice with expression, natural face)? | Finished ad | None |
@@ -161,6 +161,20 @@ describes a behaviour to review. A provider or setup error is counted separately
 does, and passes when a first plan is saved and making starts after it with no go ask in the
 Producer's own words. It reads the model's text before code removes a go ask, so it measures
 the model. On Dec 4 2026 main asked in 5 of 5 chats and the fixed wording in 0 of 5.
+
+`keep-a-short-clean-stretch` (#1267) prepares an ad whose scene 1 is kept with spare footage
+and whose scene 2 (not the key moment) came back with its handle gone in the last second.
+Faked clips show the drawn mug, so the Producer sees the flaw. It passes when the first
+`keep_clip` of scene 2 keeps a clean stretch more than half a second short of the plan, is
+not refused, and the ad joins with both scenes. A chat costs about $1 of text: pass
+`--usd-per-chat 1.20`. On Dec 6 2026, main refused that keep in 3 of 3 chats and the
+Producer filmed scene 2 again; with the change all 3 keeps were accepted with no new film.
+
+`short-ideas-card-lines` (#1257) asks a page-read chat for three ideas and measures the first
+`show_plan_card` call, refused or not: it passes when every idea's whole-ad sentence has at most
+24 words and every shot line at most 16. The app itself never counts words; the boxes'
+descriptions only advise. On Dec 5 2026 main passed 1 of 3 chats (shot lines up to 19 words)
+and the branch 3 of 3 (sentences 14 to 16 words, shot lines 9 to 14).
 
 ### Timed music briefs (#1143)
 

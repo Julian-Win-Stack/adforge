@@ -1,16 +1,21 @@
+import json
 from pathlib import Path
 
 import pytest
+from django.conf import settings
 from rest_framework.test import APIClient
 
 from agents.current_limits import current_limits
+from agents.first_reply import INSTRUCTIONS as FIRST_REPLY_INSTRUCTIONS
+from agents.first_reply import QUESTION_RULES
 from agents.hard_limits import hard_limits
 from agents.models import ToolCall
+from agents.one_agent_scenes import WEARER_PICK_GUIDANCE
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs import product_card
 from jobs.models import Job, PlanCard, ReferenceAdBreakdown
 
-from .conftest import READABLE, HeldSteps, facts_ok, handoffs, paid_for, results_of, scripted_turns
+from .conftest import READABLE, HeldSteps, handoffs, paid_for, results_of, scripted_turns
 from .test_compare_product_pages import product_links  # noqa: F401 (a fixture)
 from .test_free_scene_plan import free_plan, free_scene
 from .test_idea_feeling import _directions
@@ -36,6 +41,174 @@ def test_the_one_agents_chat_turn_has_short_system_instructions(
     assert len(request.instructions.removesuffix(limits).split()) <= 700
     references = next(tool for tool in request.tools if tool.name == "set_references")
     assert "pass_note" not in references.description
+
+
+def test_every_call_tells_each_instruction_where_the_producer_uses_it(
+    api: APIClient, fake_model: FakeModel, session_id: str
+) -> None:
+    fake_model.respond("produce", turn())
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "I'd like an ad."})
+    assert response.status_code == 201, response.json()
+
+    (request,) = fake_model.turns_taken
+    specs = {spec.name: spec for spec in request.tools}
+    # A tool's own description, followed by the guidance appended to it for the Producer.
+    guidance = {name: spec.description.partition("\n\n")[2] for name, spec in specs.items()}
+    schemas = {name: spec.arguments.model_json_schema() for name, spec in specs.items()}
+    descriptions = {name: " ".join(spec.description.split()) for name, spec in specs.items()}
+    prompt = "\n".join(
+        (" ".join(request.instructions.split()), *descriptions.values(), json.dumps(schemas))
+    )
+
+    def field(tool: str, name: str) -> str:
+        description = schemas[tool]["properties"][name]["description"]
+        assert isinstance(description, str)
+        return description
+
+    assert (
+        request.instructions.count("Every product fact comes from the page or the shop owner.") == 1
+    )
+    assert "Only a claim the owner never stated" not in request.instructions
+    assert "give the ad number in every call" not in request.instructions
+    assert "give the ad and scene numbers in every call" not in request.instructions.lower()
+    assert "The ad's number in this chat." in field("keep_try", "ad")
+    assert "The number of the scene." in field("keep_try", "scene")
+    assert f"You have {settings.MAX_TOOL_CALLS_PER_MESSAGE} tool calls per owner message." in (
+        request.instructions
+    )
+    assert f"at most {settings.WATCH_VIDEO_MOST_SECONDS} seconds long." in field(
+        "break_down_reference_ad", "video"
+    )
+
+    card = guidance["show_plan_card"]
+    questions = QUESTION_RULES.splitlines()
+    assert questions[1] in card and questions[2] in card
+    assert questions[0] not in card and questions[3] not in card
+    assert QUESTION_RULES in FIRST_REPLY_INSTRUCTIONS
+    assert (
+        "Carry forward any still-open questions and picks from your first reply as written." in card
+    )
+    assert "except an option no photo shows" not in card
+    question = schemas["show_plan_card"]["$defs"]["Question"]
+    assert "the shop owner's messages do not answer" in question["description"]
+    assert "Your pick:" in question["properties"]["pick"]["description"]
+    assert (
+        "Offer and pick only options the photos show"
+        in (question["properties"]["product_options"]["description"])
+    )
+    assert "Use its exact name from the page" in field("show_plan_card", "option_named")
+
+    assert "A comparison requested later" not in guidance["compare_product_pages"]
+    assert (
+        descriptions["compare_product_pages"].count(
+            "A comparison never replaces the product already read for the ad."
+        )
+        == 1
+    )
+    assert "Recorded answers stand." not in guidance["take_owners_idea"]
+    assert "Answers already submitted on the card stand." in field(
+        "take_owners_idea", "question_answers"
+    )
+    assert "The answer gives the resulting timeline" not in guidance["set_cut_windows"]
+    assert (
+        descriptions["set_cut_windows"].count(
+            "Choose parts of already filmed clips, then give the ad's timeline."
+        )
+        == 1
+    )
+    assert "Joining again shows a words-page change" not in guidance["write_words_page"]
+    assert "If an edit the owner requested cannot be made" not in guidance["write_words_page"]
+    assert (
+        "Save the words and graphics as HTML with inline CSS over the ad."
+        in (descriptions["write_words_page"])
+    )
+    assert descriptions["write_words_page"].count("without filming anything.") == 1
+    assert "Ask again only if the work cannot continue at all." in request.instructions
+    assert "Report remaining problems with the finished videos." in request.instructions
+
+    plan = guidance["write_plan"]
+    assert "Put spoken lines in the plan and visible words on the words page." not in plan
+    assert "If something still cannot be made" not in plan
+    assert "give same_as and leave its other boxes empty" not in plan
+    assert (
+        "When several ideas were approved on the card or in chat, give each ad a different "
+        "opening shot. Reuse saved pictures or scenes when they serve the idea."
+    ) in plan
+    scenes = schemas["write_plan"]["$defs"]["OneAgentReplannedScene"]["properties"]
+    assert "The words to say, or null for no speech." in scenes["line"]["description"]
+    assert "leave the scene's other boxes empty" in scenes["same_as"]["description"]
+
+    assert "When the owner names a clip to keep" not in guidance["keep_try"]
+    assert (
+        descriptions["keep_try"].count(
+            "Keep a clip the shop owner names on the scene card, even if it failed a check."
+        )
+        == 1
+    )
+    assert "Use the corrected part in every shot" not in guidance["correct_owner_part"]
+    assert (
+        "every scene showing it without a clip yet takes the change"
+        in (descriptions["correct_owner_part"])
+    )
+    assert "If a clip is already being filmed" not in guidance["file_scene_change"]
+    assert "Draw or film for the filed change only if" not in guidance["file_scene_change"]
+    assert (
+        guidance["drop_ad"]
+        == "Name only the ads they named. After the drop, carry on with the ads left."
+    )
+    assert "To take one scene out, use remove_scene." in descriptions["drop_ad"]
+    assert "The shop owner's exact words" in field("drop_ad", "owner_words")
+    assert "Then call again the tools still needed" in descriptions["resume"]
+    assert "The shop owner's exact words" in field("resume", "owner_words")
+    assert "The owner video's chat number when your pick follows its breakdown." in field(
+        "show_plan_card", "reference_video"
+    )
+    idea = schemas["show_plan_card"]["$defs"]["OneAgentIdea"]["properties"]
+    assert (
+        "Empty when there is no difference or no reference ad"
+        in idea["different_from_video"]["description"]
+    )
+    assert "A slower playback speed isn't available." in guidance["film"]
+    assert WEARER_PICK_GUIDANCE in descriptions["draw_scene_picture"]
+
+    # Scene numbers and the Idea schema recur in the tools that use them. Option guidance
+    # applies to both card option boxes. These lines each have one place in the prompt.
+    for retained in (
+        "Every product fact comes from the page or the shop owner.",
+        "A comparison never replaces the product already read for the ad.",
+        "Answers already submitted on the card stand.",
+        "Choose parts of already filmed clips, then give the ad's timeline.",
+        "Replaces this ad's page without filming anything.",
+        "To keep it, leave the scene's other boxes empty",
+        "Keep a clip the shop owner names on the scene card, even if it failed a check.",
+        "every scene showing it without a clip yet takes the change",
+        "Name only the ads they named.",
+        "Then call again the tools still needed",
+        "The owner video's chat number when your pick follows its breakdown.",
+        "A slower playback speed isn't available.",
+    ):
+        assert prompt.count(retained) == 1, retained
+
+    lower_prompt = prompt.casefold()
+    for duplicate in (
+        "give the ad number in every call about an ad",
+        "give the ad and scene numbers in every call about a scene",
+        "A comparison requested later can answer a question",
+        "except an option no photo shows",
+        "Recorded answers stand.",
+        "The answer gives the resulting timeline",
+        "Joining again shows a words-page change",
+        "If an edit the owner requested cannot be made",
+        "Put spoken lines in the plan and visible words on the words page.",
+        "If something still cannot be made",
+        "give same_as and leave its other boxes empty",
+        "When the owner names a clip to keep",
+        "Use the corrected part in every shot",
+        "If a clip is already being filmed",
+        "Draw or film for the filed change only if",
+        "Use this when the owner asks to stop, cancel, ignore, skip",
+    ):
+        assert duplicate.casefold() not in lower_prompt, duplicate
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
@@ -108,7 +281,6 @@ def test_the_one_agent_saves_the_owners_product_correction_before_checking_work(
     job.refresh_from_db()
     assert product_card.card_of(job).size_words == corrected_size
 
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond(
         "produce",
         *scripted_turns(
@@ -118,9 +290,8 @@ def test_the_one_agent_saves_the_owners_product_correction_before_checking_work(
     )
     response = api.post(endpoint, {"text": "Go ahead and make the ad."})
     assert response.status_code == 201, response.json()
-    (checking,) = handoffs("fact_check")
-    assert corrected_size in str(checking)
-    assert str(MUG_CARD["real_size"]) not in str(checking)
+    assert corrected_size in job.scenes.get().line
+    assert corrected_size in str(handoffs("produce")[-1])
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
@@ -135,7 +306,6 @@ def test_the_one_agent_starts_no_new_picture_after_the_owner_pauses(
     first = free_scene(line="Take it with you in the morning.")
     second = free_scene(line="Set it down by the window.")
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2))
     fake_model.respond(
         "produce",
         *scripted_turns(
@@ -214,6 +384,8 @@ def test_the_one_agent_replies_with_its_pick_when_it_starts_reading_the_chosen_p
     assert response.status_code == 201, response.json()
     _, late_comparison = results_of("compare_product_pages")
     assert second in late_comparison and "read_page" not in late_comparison
+    assert "Use the comparison to answer their question." in late_comparison
+    assert "Keep this chat's ads on the product" not in late_comparison
     assert Job.objects.get(session_id=session_id).product.product_url == first
 
 

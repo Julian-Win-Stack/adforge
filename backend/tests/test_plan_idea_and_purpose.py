@@ -9,7 +9,14 @@ from gateway.fake import FakeModel
 from jobs.models import Job, SceneStep
 
 from .conftest import READABLE, ScriptedProducer, handoffs, results_of
-from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan, write_through_chat
+from .test_write_plan import (
+    MIXED_SCENES,
+    free_plan_from,
+    free_scene_from,
+    plan,
+    with_plan_detail,
+    write_through_chat,
+)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -38,7 +45,7 @@ def a_plan() -> dict[str, Any]:
     )
 
 
-def test_the_plan_requires_an_idea_and_every_purpose_and_reads_back_saved_words(
+def test_the_plan_requires_an_idea_and_fills_missing_or_blank_purposes(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     fake_model.respond("check_page", READABLE)
@@ -53,28 +60,35 @@ def test_the_plan_requires_an_idea_and_every_purpose_and_reads_back_saved_words(
         f"Plan an ad for {product_page_url}.",
         ("read_page", {"link": product_page_url, "target_seconds": None}),
         ("write_plan", incomplete),
-        ("write_plan", without_purpose),
         ("write_plan", blank_idea),
-        ("write_plan", blank_purpose),
         ("read_ad", {"scene": None}),
+        ("write_plan", without_purpose),
+        ("read_ad", {"scene": 2}),
+        ("write_plan", blank_purpose),
+        ("read_ad", {"scene": 2}),
         ("write_plan", a_plan()),
         ("read_ad", {"scene": None}),
         "The plan is ready.",
     )
 
-    writes = results_of("write_plan")
-    for failure, field in zip(writes[:4], ["idea", "purpose", "idea", "purpose"], strict=True):
-        assert failure.startswith("Refused:") and field in failure
-    assert writes[-1].startswith("Saved 3 scenes")
-    before, read = results_of("read_ad")
+    invalid, blank, omitted_purpose, empty_purpose, complete = results_of("write_plan")
+    assert invalid.startswith("Refused:") and "idea" in invalid
+    assert blank.startswith("Refused:") and "idea box" in blank
+    for saved in (omitted_purpose, empty_purpose):
+        assert saved.startswith("Saved 3 scenes")
+        assert "Code changed: Scene 2 had no purpose, so its shows words are used." in saved
+    assert complete.startswith("Saved 3 scenes")
+    before, filled, filled_again, read = results_of("read_ad")
     assert before.startswith("Refused:")
+    for scene in (filled, filled_again):
+        assert f"Purpose: {FREE_SCENES[1]['shows']}" in scene
     snapshot = handoffs("produce")[-1]["snapshot"]
     for words in (IDEA, *PURPOSES):
         assert words in read
         assert words in snapshot
 
 
-def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_one(
+def test_editing_keeps_a_purpose_until_replaced_and_adding_fills_a_missing_purpose(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, a_plan())
@@ -93,7 +107,8 @@ def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_on
     producer.told(
         "Add a scene and move the opening moment.",
         ("add_scene", {"at": 4, "scene_plan": new_scene}),
-        ("add_scene", {"at": 4, "scene_plan": {**new_scene, "purpose": new_purpose}}),
+        ("read_ad", {"scene": 4}),
+        ("edit_scene", {"scene": 4, "scene_plan": {**new_scene, "purpose": new_purpose}}),
         ("edit_scene", {"scene": 1, "scene_plan": changed_scene}),
         ("read_ad", {"scene": 1}),
         ("edit_scene", {"scene": 1, "scene_plan": {**changed_scene, "purpose": changed_purpose}}),
@@ -102,10 +117,11 @@ def test_editing_preserves_a_purpose_until_it_is_replaced_and_new_scenes_need_on
         "The new opening and scene are ready.",
     )
 
-    refused, added = results_of("add_scene")
-    assert refused.startswith("Refused:") and "purpose" in refused
+    [added] = results_of("add_scene")
     assert added.startswith("Changed the plan:")
-    before, after, added_scene = results_of("read_ad")
+    assert "Code changed: Scene 4 had no purpose, so its shows words are used." in added
+    filled, before, after, added_scene = results_of("read_ad")
+    assert f"Purpose: {new_scene['shows']}" in filled
     assert changed_showing in before and PURPOSES[0] in before
     assert changed_purpose in after and PURPOSES[0] not in after
     assert new_purpose in added_scene
@@ -151,7 +167,7 @@ def test_replanning_replaces_the_idea_and_keeps_the_purposes_of_kept_scenes(
     ]
     producer.told(
         "Keep the same shots and change how they fit together.",
-        ("write_plan", a_plan() | {"idea": new_idea, "scenes": kept}),
+        ("write_plan", with_plan_detail(a_plan() | {"idea": new_idea, "scenes": kept})),
         ("read_ad", {"scene": None}),
         "The plan now follows the new idea.",
     )

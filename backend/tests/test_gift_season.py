@@ -49,12 +49,33 @@ def test_in_the_christmas_season_the_producer_is_told_every_turn_to_offer_a_gift
     assert len(snapshots) == 2
     for snapshot in snapshots:
         assert f"Today: {day}" in snapshot
-        note = snapshot.split(GIFT_SEASON_WORDS, 1)[1]
+        note = snapshot.split(GIFT_SEASON_WORDS, 1)[1].partition("\n")[0]
         assert "until December 24" in note
-        assert "gift moment" in note
-        assert "Make the gift idea your pick whenever people often give" in note
-        assert "say in pick_why why the gift idea is not the pick" in note
-        assert "only when the page states it" in note
+        assert (
+            "make one of the three ideas a gift idea when people give this kind of product "
+            "as a present" in note
+        )
+        assert "a present from one person to another" in note
+        assert "What happens in it is yours to choose" in note
+        assert "The gift idea is one option among the three" in note
+        assert "recommend the idea that shows what is special about this item best" in note
+        assert (
+            "Leave the gift idea out only when nobody would give this product as a present "
+            "or the shop owner asked for other ideas, and say why in one line" in note
+        )
+        expected = gift_season.note_for(datetime.date.fromisoformat(day))
+        assert note == expected.removeprefix(GIFT_SEASON_WORDS)
+        for packaging_word in ("box", "wrap", "parcel", "packaging"):
+            assert packaging_word not in note.lower()
+        for removed in (
+            "someone gives",
+            "a person they love",
+            "opens, wears or uses",
+            "your pick",
+            "is not the pick",
+            "The shop owner's ask wins",
+        ):
+            assert removed not in note
 
 
 @pytest.mark.parametrize("day", ["2026-10-31", "2026-12-25", "2027-03-10"])

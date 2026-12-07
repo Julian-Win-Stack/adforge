@@ -28,7 +28,7 @@ from gateway.types import EDITING_FOR, Picture, PictureQuality, RefusedForMoney,
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
-from .conftest import NO_CHOICES, READABLE, REVIEW_FIRST_AD, facts_ok
+from .conftest import NO_CHOICES, READABLE, REVIEW_FIRST_AD
 from .test_regression_runner import (
     WORDS,
     WORDS_PAGE,
@@ -36,6 +36,7 @@ from .test_regression_runner import (
     read_and_offer_ideas,
     saved_scenario,  # noqa: F401
 )
+from .test_write_plan import with_plan_detail
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -130,7 +131,6 @@ def script_render(
     retry_clip: bool = False,
 ) -> None:
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     if full:
 
@@ -148,7 +148,7 @@ def script_render(
     fake_model.respond(
         "produce",
         *read_and_offer_ideas(scenario),
-        turn(calls=[("write_plan", plan if plan is not None else eval_plan())]),
+        turn(calls=[("write_plan", with_plan_detail(plan) if plan is not None else eval_plan())]),
         turn(calls=[("create_person", {"name": name}) for name in ("Presenter", "Guest")]),
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         *(

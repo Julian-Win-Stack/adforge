@@ -111,8 +111,13 @@ class DropAd(Tool):
             if unknown:
                 raise Refused(f"this chat has no ad {listed_numbers(unknown)}.")
             already = [number for number in numbers if every[number].dropped_at is not None]
+            numbers = [number for number in numbers if number not in already]
+            already_line = ""
             if already:
-                raise Refused(f"ad {listed_numbers(already)} is dropped already.")
+                verb = "was" if len(already) == 1 else "were"
+                already_line = f"{_ads(already).capitalize()} {verb} dropped already."
+            if not numbers:
+                return f"{already_line} Nothing changed."
             jobs = [every[number] for number in numbers]
             _owners_words(
                 call,
@@ -149,7 +154,7 @@ class DropAd(Tool):
                 f"{'it' if len(numbers) == 1 else 'them'}.",
             )
             left = list(session.jobs.order_by("number").values_list("number", flat=True))
-        said = [f"Dropped {named}."]
+        said = [part for part in (already_line, f"Dropped {named}.") if part]
         said.append(
             f"Cancelled {len(cancelled)} step{'s' if len(cancelled) != 1 else ''} no worker had "
             "taken."
@@ -193,7 +198,7 @@ class BringBackAd(Tool):
             if job is None:
                 raise Refused(f"this chat has no ad {self.ad}.")
             if job.dropped_at is None:
-                raise Refused(f"ad {self.ad} isn't dropped.")
+                return f"Ad {self.ad} isn't dropped, so there was nothing to bring back."
             _owners_words(
                 call, self.owner_words, said_after=job.dropped_at, what="bring the ad back"
             )

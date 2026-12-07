@@ -75,18 +75,6 @@ EDITABLE = (
     "overlay",
     *QUALITY_FIELDS,
 )
-# What the planning checks check: a change to any of them has the scene checked again.
-CHECKED = (
-    "kind",
-    "kind_why",
-    "line",
-    "shows",
-    "broll_kind",
-    "person_shown",
-    "usage",
-    "result",
-    "overlay",
-)
 # The fields an edit saves.
 _SAVED = [
     "kind",
@@ -102,9 +90,6 @@ _SAVED = [
     *QUALITY_FIELDS,
     "second_state",
     "status",
-    "fact_checked",
-    "fact_check_input",
-    "fact_problems",
 ]
 
 
@@ -115,8 +100,8 @@ class Edited:
 
     changed: dict[int, list[str]] = field(default_factory=dict)
     stale: list[str] = field(default_factory=list)
-    to_check: list[int] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    code_changes: list[str] = field(default_factory=list)
 
 
 def edit_form_scene(
@@ -140,9 +125,6 @@ def edit_form_scene(
         warnings: list[str] = []
         old_plan = scene_plan(scene)
         changed_view = replacement is not None and _changed_product_view(old_plan, replacement)
-        legacy_view = not changed_view and not (
-            scene.product_setting or scene.distance or scene.owner_shot_permissions
-        )
         if replacement is not None or person is not None or voice is not None:
             if (
                 isinstance(old_plan, SceneWithPurpose)
@@ -170,7 +152,7 @@ def edit_form_scene(
                 candidate,
                 person=person,
                 voice=voice,
-                product_checks=() if legacy_view or replacement is None else (number,),
+                product_checks=(number,) if replacement is not None else (),
                 reused=reused,
                 motion_warning_for=index + 1,
             )
@@ -220,8 +202,7 @@ def edit_form_scene(
         text_only = scene.kind == Scene.Kind.TEXT
         if was_text != text_only:
             scene.status = Scene.Status.FINISHED if text_only else Scene.Status.PLANNED
-            scene.fact_check_input = ""
-            saved.extend(("status", "fact_check_input"))
+            saved.append("status")
         if new_owner_line:
             remember_line(scene, replace=True, through=through)
         if "line" in filmed:
@@ -231,16 +212,6 @@ def edit_form_scene(
             scene.scene_pictures = []
             scene.piece = None
             saved.extend(("scene_pictures", "piece"))
-        if was_text != text_only or (
-            not text_only
-            and (
-                filmed - {"seconds", "silent"}
-                or ("overlay" in changed and (job.words_page is None or scene.fact_problems))
-            )
-        ):
-            scene.fact_checked = text_only
-            scene.fact_problems = []
-            saved.extend(("fact_checked", "fact_problems"))
         scene.save(update_fields=saved)
         _save_form_choices(job, person, voice)
         if "line" in changed and not new_owner_line and line_change_reason.strip():
@@ -267,8 +238,11 @@ def add_form_scene(
     with transaction.atomic():
         job = Job.with_dropped.select_for_update().get(pk=job.pk)
         scenes = list(job.scenes.select_for_update().order_by("number"))
-        if not 1 <= at <= len(scenes) + 1:
-            raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
+        position = min(max(at, 1), len(scenes) + 1)
+        notes = []
+        if position != at:
+            notes.append(f"scene number {at} is outside the plan, so it is {position}.")
+        at = position
         candidate = [scene_plan(scene) for scene in scenes]
         candidate.insert(at - 1, new)
         reused = tuple(
@@ -292,6 +266,8 @@ def add_form_scene(
             checked.paths[at - 1],
             overlay=" ".join((overlay or "").split()),
         )
+        if isinstance(new, SceneWithPurpose) and not new.purpose and new.shows:
+            notes.append(f"Scene {at} had no purpose, so its shows words are used.")
         remember_line(added, replace=True, through=through)
         added.save()
         _save_form_choices(job, person, voice)
@@ -299,8 +275,8 @@ def add_form_scene(
         renumber(job, scenes)
         return Edited(
             changed={at: ["added"]},
-            to_check=[] if added.fact_checked else [at],
             warnings=checked.warnings,
+            code_changes=notes,
         )
 
 
@@ -391,7 +367,7 @@ def _check_form(
         product_colour=job.product_colour or None,
         product_photos=job.product_photos,
     )
-    target, own_length_problem = _length_after_edit(job, scenes)
+    target, own_length_advice = _length_after_edit(job, scenes)
     library = library_of(job)
     checked = check_plan(
         candidate,
@@ -404,10 +380,10 @@ def _check_form(
         cast=members(job),
         motion_warnings_for=() if motion_warning_for is None else (motion_warning_for,),
     )
-    if own_length_problem:
-        checked.problems.append(own_length_problem)
+    if own_length_advice:
+        checked.warnings.append(own_length_advice)
     if product_checks:
-        checked.problems.extend(
+        checked.warnings.extend(
             product_shot_problems(scenes, library, checking=product_checks, reused=reused)
         )
     if person is not None and saved_person is not None and saved_person != person:
@@ -425,7 +401,8 @@ def _check_form(
 
 
 def _length_after_edit(job: Job, scenes: Sequence[ScenePlan]) -> tuple[int | None, str | None]:
-    """The ad's target after an edit: an ad the owner gave no length keeps its own length."""
+    """The ad's target after an edit and, when an ad the owner gave no length runs outside the
+    usual band, advice on it: its own length is the agent's choice, not a refusal."""
     cuts = [scene.seconds for scene in scenes]
     if (
         (job.chosen_plan or {}).get(pace.OWNER_LENGTH) is not False
@@ -434,9 +411,7 @@ def _length_after_edit(job: Job, scenes: Sequence[ScenePlan]) -> tuple[int | Non
     ):
         return job.target_seconds, None
     own = pace.own_ad_seconds(sum(seconds for seconds in cuts if seconds is not None))
-    if problem := pace.length_problem(own, "The scenes and end card add up to"):
-        return job.target_seconds, problem
-    return own, None
+    return own, pace.length_problem(own, "The scenes and end card add up to")
 
 
 def _save_form_choices(job: Job, person: SavedPerson | None, voice: str | None) -> None:
@@ -515,8 +490,7 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
     on moved one later. CantEdit, with nothing changed, when it breaks the plan."""
     with transaction.atomic():
         scenes = list(Job.with_dropped.select_for_update().get(pk=job.pk).scenes.order_by("number"))
-        if not 1 <= at <= len(scenes) + 1:
-            raise CantEdit(f"a new scene goes at 1 to {len(scenes) + 1}, so there is no {at}.")
+        at = min(max(at, 1), len(scenes) + 1)
         line = " ".join(str(fields.get("line") or "").split())
         scene = Scene(job=job, number=0, line=line)
         _apply(scene, {key: value for key, value in fields.items() if value is not None})
@@ -528,7 +502,7 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
         scene.save()
         renumber(job, [*scenes[: at - 1], scene, *scenes[at - 1 :]])
         scene.refresh_from_db()
-        edited = Edited(changed={scene.number: ["added"]}, to_check=[scene.number])
+        edited = Edited(changed={scene.number: ["added"]})
     return edited
 
 
@@ -567,7 +541,8 @@ def take_out(job: Job, scenes: Sequence[Scene]) -> None:
     if job.key_moment_id in removed:
         job.key_moment_id = None
         job.key_moment_face = ""
-        job.save(update_fields=["key_moment", "key_moment_face"])
+        job.key_moment_action = ""
+        job.save(update_fields=["key_moment", "key_moment_face", "key_moment_action"])
     _move_chat_scenes(job, dict.fromkeys(scene.number for scene in scenes))
 
 
@@ -640,12 +615,7 @@ def _apply(scene: Scene, changes: dict[str, Any]) -> list[str]:
         scene.shows_to_lens = bool(changes["shows_to_lens"])
     if "packaging_photo" in changes:
         scene.packaging_photo = changes["packaging_photo"]
-    changed = [name for name in EDITABLE if getattr(scene, name) != before[name]]
-    if any(name in CHECKED for name in changed):
-        scene.fact_checked = False
-        scene.fact_check_input = ""
-        scene.fact_problems = []
-    return changed
+    return [name for name in EDITABLE if getattr(scene, name) != before[name]]
 
 
 def packaging_missing(scene: Scene, *, number: int | None = None) -> str | None:
@@ -675,8 +645,6 @@ def _told(edited: Edited, scene: Scene) -> None:
     said = stale.after_edit(scene)
     if said:
         edited.stale.append(said)
-    if not scene.fact_checked:
-        edited.to_check.append(scene.number)
 
 
 def _move_chat_scenes(job: Job, numbers: dict[int, int | None]) -> None:

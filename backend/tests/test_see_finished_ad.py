@@ -67,7 +67,7 @@ def test_finished_ad_uses_its_number_and_may_be_opened_again(
     monkeypatch.setattr(clip_judge, "cut_frames", while_looking)
     producer.told(
         "Look at the second ad twice, then the first one.",
-        _see(2),
+        ("see", _see(2)[1] | {"scene": 4, "number": 19}),
         _see(2),
         _see(1),
         "They have different coloured footage.",
@@ -76,6 +76,10 @@ def test_finished_ad_uses_its_number_and_may_be_opened_again(
     second_view, again, first_view = _answers()
     assert "finished ad 2" in second_view["result"].lower()
     assert "These frames carry no sound." in second_view["result"]
+    assert (
+        "Code changed: scene and number were ignored; the finished ad is named by the ad box alone."
+        in second_view["result"]
+    )
     assert "Scene 1: 0 to 0.8 s" in second_view["result"]
     assert "End card: 0.8 to 1.2 s" in second_view["result"]
     assert "finished ad 1" in first_view["result"].lower()

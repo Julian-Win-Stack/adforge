@@ -18,15 +18,13 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 - On-set sound belongs to each clip. An ad cannot share room sound across clips.
 - H3 makes speech with the clip. AdForge cannot lip-sync a separate voice track to saved footage.
-- An opening clip with speech still starts just before its first word. Its cut can be
-  shorter than the planned scene or a requested window.
 
 ## Developer notes
 
-- **Minimum footage.** The join refuses an ad when fewer than half of its planned video scenes
-  play a kept clip. The join rounds up, excludes text-only scenes and the end card, and uses
-  the updated count when the owner changes the plan. Older ads without a saved count keep
-  their previous join behavior.
+- **Minimum footage.** Every video scene still in the plan needs a kept clip before the ad can
+  join. If the Producer takes scenes out and fewer than half the saved video-scene count play,
+  the join goes ahead and its answer names the shortfall. Text-only scenes and the end card
+  do not count toward that number.
 
 - **Shop logo:** A logo found on the product page goes to the Producer as its own picture.
 

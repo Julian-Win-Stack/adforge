@@ -1,5 +1,6 @@
 """The one-agent Ideas card carries people and feeling into the chosen plan."""
 
+from copy import deepcopy
 from typing import Any
 
 import pytest
@@ -8,8 +9,8 @@ from rest_framework.test import APIClient
 from gateway.fake import turn
 from jobs.models import Job, PlanCard
 
-from .conftest import ScriptedProducer, given_to_the_producer, handoffs, results_of, shots_for
-from .test_plan_card import CARD, _answer, _card_shown, _messages, _the_card
+from .conftest import ScriptedProducer, given_to_the_producer, handoffs, shots_for
+from .test_plan_card import CARD, _answer, _card_shown, _the_card
 from .test_plan_idea_and_purpose import a_plan
 
 pytestmark = [
@@ -28,10 +29,14 @@ def _directions() -> list[dict[str, Any]]:
             "shots": shots_for(15),
             "title": title,
             "built_on": reason,
+            "story": f"{opens} The product stays in view until the end.",
+            "reason_seen": f"The action makes the reason for {title} easy to see.",
+            "special_shot": f"The recipient turns the mug to show its finish in {title}.",
             "opens": opens,
             "why": "It gives the buyer a way to imagine the product in use.",
             "length_reason": "The idea shows one change.",
             "who_is_on_screen": people,
+            "key_moment": f"The product settles into place in {title}.",
             "face_on_screen": "no_one" if people.startswith("No one") else "face_shows_feeling",
             "spoken_lines": lines,
             "feeling": feeling,
@@ -68,51 +73,61 @@ def _directions() -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.parametrize(
-    ("missing", "box_name"), [("who_is_on_screen", "who is on screen"), ("feeling", "feeling")]
-)
-def test_an_idea_missing_a_box_keeps_the_card_out_of_chat(
-    missing: str,
-    box_name: str,
-    api: APIClient,
-    session_id: str,
-    producer: ScriptedProducer,
-    product_page_url: str,
-) -> None:
-    ideas = _directions()
-    del ideas[1][missing]
-    producer.fake_model.answer_unscripted("produce", lambda _: turn())
-
-    _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
-
-    [refused] = results_of("show_plan_card")
-    assert refused.startswith("Refused:")
-    assert ideas[1]["title"] in refused and box_name in refused
-    assert not any(message["plan_card"] for message in _messages(api, session_id))
-    assert not PlanCard.objects.filter(session_id=session_id).exists()
-
-
 def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     api: APIClient, session_id: str, producer: ScriptedProducer, product_page_url: str
 ) -> None:
     ideas = _directions()
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
 
+    offered = next(
+        tool for tool in producer.fake_model.turns_taken[-1].tools if tool.name == "show_plan_card"
+    )
+    idea_schema = offered.arguments.model_json_schema()["$defs"]["OneAgentIdea"]
+    assert "key_moment" in idea_schema["required"]
+
     card = _the_card(api, session_id)
+    saved_card = PlanCard.objects.get(session_id=session_id)
+    for box in ("special", "buyers", "buy_reasons"):
+        assert saved_card.card[box] == CARD[box] and box not in card
+    assert saved_card.card["questions"][0]["choices"] == [{**idea, "seconds": 15} for idea in ideas]
     assert card["questions"][0]["choices"] == [
         {
             **{
                 key: value
                 for key, value in idea.items()
-                if key not in {"who_is_on_screen", "face_on_screen", "spoken_lines", "feeling"}
+                if key
+                not in {
+                    "story",
+                    "who_is_on_screen",
+                    "face_on_screen",
+                    "key_moment",
+                    "spoken_lines",
+                    "shots",
+                    "special_shot",
+                    "reason_seen",
+                }
             },
+            "shots": [{"shows": shot["shows"]} for shot in idea["shots"]],
             "different_from_video": "",
             "seconds": 15,
         }
         for idea in ideas
     ]
-    saved = PlanCard.objects.get(session_id=session_id).card["questions"][0]["choices"]
-    assert saved == [{**idea, "seconds": 15} for idea in ideas]
+    full_card = deepcopy(saved_card.card)
+    for box in ("special", "buyers", "buy_reasons"):
+        saved_card.card.pop(box)
+    for old_idea in saved_card.card["questions"][0]["choices"]:
+        old_idea.pop("story")
+        old_idea.pop("key_moment")
+        old_idea.pop("special_shot")
+        old_idea.pop("reason_seen")
+        for shot in old_idea["shots"]:
+            shot.pop("product_where")
+            shot.pop("differs_from_before")
+    saved_card.save(update_fields=["card"])
+    assert _the_card(api, session_id) == card
+    saved_card.card = full_card
+    saved_card.save(update_fields=["card"])
 
     sentence = "A friend opens a remembered gift without speaking and feels known by its giver."
     plan = {**a_plan(), "idea": sentence, "key_moment_face": "presenter"}
@@ -124,10 +139,21 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     job = Job.objects.get(session_id=session_id)
     assert job.chosen_plan and job.chosen_plan["idea"] == {**ideas[0], "seconds": 15}
     assert job.idea == sentence and job.scenes.count() == 3
+    assert job.key_moment_action == ideas[0]["key_moment"]
     assert sentence in handoffs("produce")[-1]["snapshot"]
     accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
     assert PEOPLE in accepted and FEELING in accepted
+    assert ideas[0]["key_moment"] in accepted
+    assert all(idea["key_moment"] not in accepted for idea in ideas[1:])
     assert ideas[1]["feeling"] not in accepted
+    assert CARD["special"] in accepted
+    assert f"{ideas[0]['special_shot']} Keep that shot in the plan." in accepted
+    for shot in ideas[0]["shots"]:
+        assert f"{shot['shows']} (product: {shot['product_where']})" in accepted
+        assert shot["differs_from_before"] not in accepted
+    assert CARD["buyers"] not in accepted and CARD["buy_reasons"] not in accepted
+    assert all(idea["reason_seen"] not in accepted for idea in ideas)
+    assert all(idea["special_shot"] not in accepted for idea in ideas[1:])
 
 
 def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
@@ -138,14 +164,35 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
             **{
                 key: value
                 for key, value in idea.items()
-                if key not in {"who_is_on_screen", "spoken_lines", "feeling", "length_reason"}
+                if key
+                not in {
+                    "story",
+                    "who_is_on_screen",
+                    "spoken_lines",
+                    "feeling",
+                    "length_reason",
+                    "key_moment",
+                    "special_shot",
+                    "reason_seen",
+                    "shots",
+                }
             },
             "seconds": 15,
+            "shots": [
+                {
+                    key: value
+                    for key, value in shot.items()
+                    if key not in {"product_where", "differs_from_before"}
+                }
+                for shot in idea["shots"]
+            ],
         }
         for idea in _directions()
     ]
     _card_shown(producer, product_page_url, card={**CARD, "ideas": _directions()})
     saved = PlanCard.objects.get(session_id=session_id)
+    for box in ("special", "buyers", "buy_reasons"):
+        saved.card.pop(box)
     saved.card["questions"][0]["choices"] = plain_ideas
     saved.card["questions"] = saved.card["questions"][:1]
     saved.save(update_fields=["card"])
@@ -160,3 +207,6 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
     assert job.chosen_plan and job.chosen_plan["idea"] == plain_ideas[1]
     accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
     assert plain_ideas[1]["title"] in accepted
+    assert "What is special about this item:" not in accepted
+    assert "Keep that shot in the plan." not in accepted
+    assert "(product:" not in accepted

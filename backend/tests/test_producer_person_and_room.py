@@ -5,10 +5,12 @@ from dataclasses import asdict
 from typing import Any
 
 import pytest
+from django.db.models.signals import post_save
 
 from adforge import file_store
 from agents.models import ToolCall
 from agents.producer_versions import assembly_inputs
+from agents.tasks import restart_dead_producers
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
@@ -24,7 +26,6 @@ from .conftest import (
     PLAN,
     HeldSteps,
     broll,
-    facts_ok,
     given_to_the_producer,
     handoffs,
     paid_for,
@@ -40,6 +41,7 @@ from .test_producer_broll import (
     checked,  # noqa: F401 (a fixture)
     run,
 )
+from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
@@ -250,7 +252,6 @@ def test_an_owner_photo_changes_only_the_look_and_the_next_scene_uses_the_new_po
 @pytest.mark.parametrize(
     ("remake", "photo", "reason"),
     [
-        ("voice", 1, 'remake "look" or "both"'),
         ("look", 2, "owner photo 1"),
         ("look", 0, "owner photo 1"),
     ],
@@ -288,30 +289,79 @@ def test_a_new_look_alone_keeps_voice_words_and_face_free_scene(
         fake_model,
         say,
         "Give her short hair.",
-        ("remake_person", {"remake": "look", "instruction": "Short hair."}),
+        ("remake_person", {"remake": "look", "instruction": "Short hair.", "voice": VOICE}),
     )
 
     assert paid_for()[paid_before:] == ["draw_person"]
     assert "pictures" not in handoffs("draw_person")[-1]
+    assert "Only the look is remade, so the voice description was left out." in answer_of(
+        "remake_person"
+    )
     assert Job.objects.get().person_voice == voice_before
     every = ["starting_picture", "clip"]
     assert stale_by_scene() == [every, [], every]
 
 
-def test_a_new_gender_with_only_the_look_remade_is_refused_and_nothing_changes(
+@pytest.mark.parametrize("person_name", [None, "\t presenter "])
+def test_a_new_gender_widens_a_look_remake_and_keeps_the_approved_change_on_restart(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Say,
+    session_id: str,
+    person_name: str | None,
 ) -> None:
     paid_before = len(paid_for())
-    owner_says(
-        fake_model, say, "Make it a man.", ("remake_person", {"remake": "look", "gender": "man"})
-    )
+    job = shown.job
+    spoken_clip = job.produced.filter(kind=ProducedItem.Kind.CLIP, scene__number=2).get()
+    spoken_clip.sent = None  # This historical clip predates snapshots of its voice words.
+    spoken_clip.save(update_fields=["sent"])
+    assert spoken_clip.scene is not None
+    assert work.clip_voice_is_current(spoken_clip.scene, spoken_clip)
 
-    answer = answer_of("remake_person")
-    assert answer.startswith("Refused:") and '"both"' in answer
+    proposal = {"remake": "look", "gender": "man", "name": person_name}
+    owner_says(fake_model, say, "Make it a man.", ("remake_person", proposal))
+
+    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
+    assert quote.result.startswith("voice-change-quote:v1 ")
+    assert 'A new gender is seen and heard, so the remake is "both".' in quote.result
+    assert Message.objects.filter(role=Message.Role.AGENT, text__contains="look and voice").exists()
     assert paid_for()[paid_before:] == []
     assert Job.objects.get().person_gender == "woman"
+
+    reply = "Yes, change the look and voice."
+    with (
+        the_worker_stops(
+            post_save,
+            ToolCall,
+            when=lambda call: "Changed the H3 person." in call.result,
+            after_commit=True,
+        ),
+        pytest.raises(WorkerStopped),
+    ):
+        owner_says(
+            fake_model,
+            say,
+            reply,
+            ("remake_person", proposal | {"approval": quote.pk, "confirmation": reply}),
+        )
+
+    applied = ToolCall.objects.filter(tool="remake_person").latest("pk")
+    answer = applied.result
+    assert not applied.finished
+    assert answer.startswith("voice-change-applied:v1 ")
+    assert 'A new gender is seen and heard, so the remake is "both".' in answer
+    the_producer_died(session_id)
+    restart_dead_producers()
+    applied.refresh_from_db()
+    assert applied.finished
+    assert applied.result == answer
+
+    job.refresh_from_db()
+    assert job.person_gender == "man"
+    assert job.produced.filter(kind="portrait").latest("version").version == 2
+    assert not job.scenes.filter(status="finished").exists()
+    assert paid_for()[paid_before:] == ["draw_person"]
+    assert not work.clip_voice_is_current(spoken_clip.scene, spoken_clip)
 
 
 def test_a_remake_that_fails_leaves_the_plans_person_as_the_ad_shows_them(
@@ -328,20 +378,110 @@ def test_a_remake_that_fails_leaves_the_plans_person_as_the_ad_shows_them(
     assert Job.objects.get().person_looks != LOOKS
 
 
-def test_new_looks_with_only_the_voice_remade_are_refused_and_nothing_changes(
+def test_new_looks_are_left_out_of_an_approved_voice_remake(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Say,
 ) -> None:
     paid_before = len(paid_for())
+    old_looks = shown.job.person_looks
+    proposal = {"remake": "voice", "looks": LOOKS, "voice": VOICE}
+    owner_says(fake_model, say, "Please change the voice.", ("remake_person", proposal))
+
+    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
+    assert quote.result.startswith("voice-change-quote:v1 ")
+    assert "Only the voice is remade, so looks were left out." in quote.result
+    assert Message.objects.filter(role=Message.Role.AGENT, text__contains="filming").exists()
+    reply = "Yes, change the voice."
     owner_says(
-        fake_model, say, "Make it a man.", ("remake_person", {"remake": "voice", "looks": LOOKS})
+        fake_model,
+        say,
+        reply,
+        ("remake_person", proposal | {"approval": quote.pk, "confirmation": reply}),
+    )
+    answer = answer_of("remake_person")
+    assert answer.startswith("voice-change-applied:v1 ")
+    assert "Only the voice is remade, so looks were left out." in answer
+    assert "Refused" not in answer
+    job = Job.objects.get()
+    assert job.person_looks == old_looks
+    assert job.person_voice == VOICE
+    assert paid_for()[paid_before:] == []
+
+
+@pytest.mark.parametrize("unused_photo", [False, True])
+def test_unchanged_presenter_voice_does_nothing_even_with_an_unused_photo(
+    fake_model: FakeModel,
+    shown: ProducedItem,  # noqa: F811
+    say: Say,
+    unused_photo: bool,
+) -> None:
+    job = shown.job
+    paid_before = len(paid_for())
+    proposal: dict[str, str | int] = {
+        "remake": "voice",
+        "voice": job.person_voice,
+        "gender": job.person_gender,
+    }
+    if unused_photo:
+        proposal["photo"] = 1  # The chat has no such owner photo.
+    owner_says(fake_model, say, "Keep her voice.", ("remake_person", proposal))
+
+    answer = answer_of("remake_person")
+    assert not answer.startswith("Refused:")
+    assert "The voice description and gender are the same as before: nothing changed." in answer
+    if unused_photo:
+        assert "Only the voice is remade, so photo were left out." in answer
+    assert paid_for()[paid_before:] == []
+    assert stale_by_scene() == [[], [], []]
+    assert Job.objects.get().person_voice == job.person_voice
+
+
+def test_voice_instructions_are_saved_even_without_spoken_scenes(
+    fake_model: FakeModel,
+    shown: ProducedItem,  # noqa: F811
+    say: Say,
+) -> None:
+    job = shown.job
+    job.scenes.update(sound="music")
+    paid_before = len(paid_for())
+    owner_says(
+        fake_model,
+        say,
+        "Change the voice if the ad later needs it.",
+        ("remake_person", {"remake": "voice", "instruction": ASKED}),
     )
 
-    assert answer_of("remake_person").startswith("Refused:")
+    assert Job.objects.get().person_voice == f"{job.person_voice}. {ASKED}"
+    assert "The voice words are saved; no spoken scene needs refilming." in answer_of(
+        "remake_person"
+    )
+    assert not Message.objects.filter(
+        role=Message.Role.AGENT, text__contains="Would you like me to go ahead?"
+    ).exists()
     assert paid_for()[paid_before:] == []
-    assert Job.objects.get().person_looks != LOOKS
-    assert stale_by_scene() == [[], [], []]
+
+
+def test_both_with_unchanged_voice_makes_the_new_look_without_a_voice_remake(
+    fake_model: FakeModel,
+    shown: ProducedItem,  # noqa: F811
+    say: Say,
+) -> None:
+    job = shown.job
+    paid_before = len(paid_for())
+    owner_says(
+        fake_model,
+        say,
+        "Change only what she looks like.",
+        ("remake_person", {"remake": "both", "voice": job.person_voice, "looks": LOOKS}),
+    )
+
+    answer = answer_of("remake_person")
+    assert "The voice and gender are the same as before, so only the look is remade." in answer
+    assert paid_for()[paid_before:] == ["draw_person"]
+    assert Job.objects.get().person_looks == LOOKS
+    assert Job.objects.get().person_voice == job.person_voice
+    assert stale_by_scene()[1] == []
 
 
 # --- "Show her in five different rooms" -------------------------------------------------------
@@ -534,7 +674,6 @@ def shown(
 def five_shown(fake_model: FakeModel, page_read: str, steps: HeldSteps, say: Say) -> ProducedItem:
     """A delivered older ad before the owner asks for five different rooms."""
     save_legacy_ad(ROOMS_PLAN)
-    fake_model.respond("fact_check", facts_ok(*SCENES))
     owner_says(
         fake_model,
         say,

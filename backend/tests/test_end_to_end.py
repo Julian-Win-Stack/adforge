@@ -7,7 +7,6 @@ delivers the finished ad. Other cases exercise scene-specific pictures, narratio
 first-message flow."""
 
 from collections.abc import Callable
-from typing import Any
 
 import pytest
 from pytest_django import Settings
@@ -33,7 +32,6 @@ from .conftest import (
     broll,
     chat,
     colour_at,
-    facts_ok,
     given_to_the_producer,
     handoffs,
     lines,
@@ -51,7 +49,7 @@ from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import BROLL_PLAN, assemble_through_the_chat
 from .test_producer_fold import fold_past, last_turn_tokens
 from .test_producer_fold import sized as sized  # a fixture
-from .test_write_plan import free_plan_from
+from .test_write_plan import free_plan_from, free_scene_from
 
 # The lines of the mug's plan with scene 2 showing the mug.
 BROLL_LINES = [scene["line"] for scene in BROLL_PLAN["plan"]["scenes"]]
@@ -62,7 +60,7 @@ pytestmark = [
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
-# What scene 2 shows as planned, which the page doesn't support, and once rewritten.
+# What scene 2 shows before and after the timing edit.
 POUR = "tea poured from a teapot into the mug"
 TURNED = "the mug turned slowly in a hand"
 
@@ -71,23 +69,6 @@ EDITED_LINE = "This hand-thrown mug holds your favourite hot drink at home every
 # The original script exceeds the owner's 15-second target.
 PLANNED = h3_plan()
 PLANNED["plan"]["scenes"][1]["shows"] = POUR
-
-# The fact check of the planned script: nothing on the page supports scene 2's pour.
-POUR_UNSUPPORTED: dict[str, Any] = {
-    "decision": "checked",
-    "reason": "The page doesn't mention tea.",
-    "question": None,
-    "lines": [
-        *facts_ok(1, 3)["lines"],
-        {
-            "scene": 2,
-            "verdict": "wrong",
-            "wrong": "shows",
-            "problem": "The page doesn't mention tea.",
-            "page_says": "The page doesn't mention it.",
-        },
-    ],
-}
 
 # The Producer can make a shorter edit explicitly after reading the findings.
 EDITED_LINES = (
@@ -105,19 +86,18 @@ def ad_made_through_the_chat(
     steps: HeldSteps,
     producer: ScriptedProducer,
 ) -> None:
-    """The Producer addresses fact and length findings before filming."""
-    plan = free_plan_from(plan_for_scenes(PLANNED))
+    """The Producer addresses timing findings before filming."""
+    plan = plan_for_scenes(PLANNED)
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", POUR_UNSUPPORTED, facts_ok(1, 2, 3))
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": 15}),
-        ("write_plan", plan),
+        ("write_plan", free_plan_from(plan)),
         ("run_planning_checks", NO_CHOICES),
-        "The pour claim and the length need an edit.",
+        "The ad's length needs an edit.",
     )
     assert "over the 15-second target" in results_of("write_plan")[-1]
-    assert "doesn't mention tea" in results_of("run_planning_checks")[-1]
+    assert "over the 15-second target" in results_of("run_planning_checks")[-1]
     producer.told(
         "Please make that change and shorten the script.",
         [
@@ -126,7 +106,7 @@ def ad_made_through_the_chat(
                 {
                     "scene": number,
                     "scene_plan": {
-                        **scene,
+                        **free_scene_from(scene),
                         "line": line,
                         "shows": TURNED if number == 2 else scene["shows"],
                         "seconds": 5,
@@ -144,6 +124,7 @@ def ad_made_through_the_chat(
     assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
     fake_model.answer_unscripted("produce", lambda _: turn())
     assemble_through_the_chat(fake_model, steps, say)
+    assert all(request.purpose != "fact_check" for request in fake_model.asked)
     # Asking for an already assembled ad again reuses every paid scene.
     producer.told("Put it together again", ("assemble_ad", {}), "Here's your ad!")
 
@@ -234,7 +215,6 @@ def ad_made_with_needs(
 ) -> None:
     """Make the four-scene ad with a dedicated handle photo in scene 3."""
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
     producer.told(
         f"Make an ad for {product_page_url}",
         ("read_page", {"link": product_page_url, "target_seconds": None}),
@@ -432,7 +412,6 @@ def test_show_me_the_plan_first_shows_the_plan_and_makes_nothing_until_the_next_
     assert not Job.objects.get().produced.exists()
 
     # The next message carries on from the plan.
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         "Looks good, make it",
         ("create_person", {}),

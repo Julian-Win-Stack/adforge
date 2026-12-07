@@ -14,7 +14,6 @@ from .conftest import (
     READABLE,
     REVIEW_FIRST_AD,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     paid_for,
     plan_for_scenes,
@@ -56,7 +55,6 @@ def file_change(scene: int, words: str, instruction: str) -> tuple[str, dict[str
 def first_h3_ad(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
     planned = h3_plan()
     fake.respond("check_page", READABLE)
-    fake.respond("fact_check", facts_ok(1, 2, 3))
     script_h3_scenes(fake, [scene["line"] for scene in planned["plan"]["scenes"]])
     producer.told(
         link,
@@ -128,7 +126,6 @@ def test_one_link_makes_every_scene_with_h3_and_no_voice_sample(
 
 def first_h3_person(producer: ScriptedProducer, fake: FakeModel, link: str) -> None:
     fake.respond("check_page", READABLE)
-    fake.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         link,
         ("read_page", {"link": link, "target_seconds": None}),
@@ -367,7 +364,9 @@ def test_old_clips_still_assemble_and_a_new_clip_uses_h3(
     )
     producer.told("Assemble it now", ("assemble_ad", {}), "I must film the new voice first.")
     assert job.produced.filter(kind="finished_ad").count() == 2
-    assert "0 of 3 planned scenes are filmed" in results_of("assemble_ad")[-1]
+    answer = results_of("assemble_ad")[-1]
+    assert answer.startswith("Refused:") and "aren't finished" in answer
+    assert "Film them again or remove them" in answer
     assert (
         list(
             job.produced.filter(pk__in=[pk for pk, _ in old_sent])
@@ -395,7 +394,6 @@ def test_old_long_talking_lines_need_shortening_before_new_filming_or_a_voice_qu
     line = line.removesuffix(" home")
     scenes = [{**BROLL_PLAN["plan"]["scenes"][0], "line": line}, *BROLL_PLAN["plan"]["scenes"][1:]]
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         product_page_url,
         ("read_page", {"link": product_page_url, "target_seconds": None}),

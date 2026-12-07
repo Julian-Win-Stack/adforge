@@ -345,7 +345,12 @@ def test_a_page_read_again_adds_only_the_photos_the_job_doesnt_have(
     httpserver: HTTPServer,
 ) -> None:
     job = Job.objects.get()
-    kept = list(job.product.photos.order_by("position").values_list("source_url", flat=True))
+    before = list(
+        job.product.photos.order_by("position").values_list(
+            "pk", "position", "source_url", "file", "has_face"
+        )
+    )
+    kept = [url for _pk, _position, url, _file, _has_face in before]
     # The page now also has a copy of its front photo under another name, and a new photo.
     httpserver.expect_request("/cdn/mug-front-copy.png").respond_with_data(
         MUG_FRONT, content_type="image/png"
@@ -358,18 +363,17 @@ def test_a_page_read_again_adds_only_the_photos_the_job_doesnt_have(
         httpserver.url_for("/cdn/mug-back.png"),
     )
 
-    # The picker put the copy in the front photo's copy group.
-    work.save_photos(
-        job,
-        [new, *kept, copy],
-        copies={new: (new,), **{url: (url,) for url in kept}, copy: (kept[0], copy)},
-        faces=frozenset(),
-    )
+    # The identical downloaded bytes prove it is a copy. A new face mark on the copy
+    # cannot change the earlier read's stored photo.
+    assert work.save_photos(job, [new, *kept, copy], faces=frozenset({copy})) == []
 
-    assert list(job.product.photos.order_by("position").values_list("source_url", flat=True)) == [
-        *kept,
-        new,
-    ]
+    after = list(
+        job.product.photos.order_by("position").values_list(
+            "pk", "position", "source_url", "file", "has_face"
+        )
+    )
+    assert after[:-1] == before
+    assert after[-1][2] == new
 
 
 # --- The ad's colour is advice, never a gate ------------------------------------------------
@@ -621,10 +625,7 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
     edited = ToolCall.objects.get(tool="edit_scene")
     assert edited.answer == "made", edited.result
     assert Scene.objects.get(number=3).line == ON_SALE
-    # The new line isn't checked by the edit: it waits for the producer's planning checks
-    # (#254: the checks run again on changed lines; code never reruns on its own).
-    assert "Run the planning checks to review the claims in scene 3" in edited.result
-    assert not Scene.objects.get(number=3).fact_checked
+    assert "review the claims" not in edited.result
     assert ModelCall.objects.filter(purpose="fact_check").count() == checked_before
 
 

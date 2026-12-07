@@ -28,6 +28,7 @@ so you can follow how the design changed.
 | [0022](0022-one-checked-plan-form.md) | Dec 1 | The Producer writes one checked plan form for mixed scenes | |
 | [0023](0023-read-one-link-before-the-producer-turn.md) | Dec 1 | Read one product link directly and give the owner a fast first reply before the Ideas card | |
 | [0024](0024-one-agent-makes-the-whole-ad.md) | Dec 2 | The Producer plans, makes and edits the whole ad through background scene steps | |
+| [0025](0025-run-the-producer-on-claude-opus.md) | Dec 6 | The Producer runs on Claude Opus 5.5 | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

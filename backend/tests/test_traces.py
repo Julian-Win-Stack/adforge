@@ -163,7 +163,12 @@ def test_an_agents_turn_is_shown_with_its_system_prompt_and_the_tools_it_was_off
     assert list(offered) == [tool.name for tool in PRODUCER.tools]
     read_page = offered["read_page"]
     assert read_page["description"].startswith("Start a job for an ad")
-    assert set(read_page["parameters"]["properties"]) == {"link", "target_seconds", "why"}
+    assert set(read_page["parameters"]["properties"]) == {
+        "link",
+        "target_seconds",
+        "why",
+        "not_asked",
+    }
     assert given["handoff"]["conversation"] == [
         {"kind": "said", "by": "user", "text": f"Make an ad for {page_read}"}
     ]
@@ -186,6 +191,8 @@ def test_an_agents_turn_is_shown_with_the_summary_of_its_reasoning_its_tokens_an
 
     (asked,) = [request.get_json() for request, _ in httpserver.log]
     assert asked["reasoning"] == {"summary": "auto"}
+    assert asked["store"] is False
+    assert asked["include"] == ["reasoning.encrypted_content"]
     (trace,) = traces.all()
     (produce,) = trace.find(name="produce", kind="generation")
     assert produce.value("output") == {
@@ -200,6 +207,35 @@ def test_an_agents_turn_is_shown_with_the_summary_of_its_reasoning_its_tokens_an
     (recorded,) = ModelCall.objects.filter(purpose="produce")
     assert recorded.cost_usd is not None
     assert produce.value("cost_details") == {"total": float(recorded.cost_usd)}
+
+
+def test_encrypted_reasoning_is_kept_in_the_model_record_and_left_out_of_the_trace(
+    traces: Traces, openai_server: Callable[..., None], say: Callable[..., None]
+) -> None:
+    ciphertext = "opaque-test-ciphertext"
+    openai_server(
+        openai_turn(
+            "",
+            ("call_1", "unused_tool", {}),
+            reasoning=["A summary."],
+            encrypted_content=ciphertext,
+        ),
+        openai_turn("Done."),
+    )
+
+    say("Hi")
+
+    first, second = ModelCall.objects.filter(purpose="produce").order_by("pk")
+    assert first.output is not None
+    assert first.output["reasoning_items"][0]["encrypted_content"] == ciphertext
+    assert all("reasoning" not in item for item in second.handoff["conversation"])
+    (trace,) = traces.all()
+    for generation in trace.find(name="produce", kind="generation"):
+        assert ciphertext not in str(generation.value("output"))
+        assert ciphertext not in str(generation.value("input"))
+    assert trace.find(name="produce", kind="generation")[0].value("output")["output"][
+        "reasoning"
+    ] == ("A summary.")
 
 
 def test_an_ads_system_prompt_is_stored_once_and_again_only_when_its_text_changes(

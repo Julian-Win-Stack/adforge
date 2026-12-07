@@ -17,7 +17,6 @@ from .conftest import (
     NO_CHOICES,
     READABLE,
     HeldSteps,
-    facts_ok,
     handoffs,
     paid_for,
     recorded,
@@ -86,7 +85,6 @@ def video_scene_ready(
     )
     say(page_with_a_video)
     save_legacy_ad(a_plan(item_of(Job.objects.get(), "I104"), 1))
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("produce", lambda _: turn())
@@ -101,26 +99,49 @@ def test_a_page_video_moment_is_never_sent_to_filming(
     video_scene_ready: None,
     steps: HeldSteps,
     say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
 ) -> None:
     # The archived plan gave scene 2 a page-video moment before page videos were barred.
     _make(fake_model, steps, say, draw(2))
-    calling(fake_model, say, _film(2, examples=[_example()]))
-    assert results_of("film")[-1].startswith("Refused:")
-    assert not steps.held
+    _make(fake_model, steps, say, _film(2))
+    answer = results_of("film")[-1]
+    assert answer.startswith("Started filming")
+    assert "Code films without the scene's page-video moment" in answer
+    assert any("page video 1" in text for _, text in recorded(api, session_id))
 
     calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
-    assert results_of("set_references")[-1].startswith("Refused:")
+    assert (
+        "Code changed: page video 1 is the shop's own footage" in results_of("set_references")[-1]
+    )
     assert Scene.objects.get(number=3).piece is None
 
-    calling(fake_model, say, ("set_references", {"scene": 2, "no_piece": True}))
-    _make(fake_model, steps, say, draw(2))
-    _make(fake_model, steps, say, _film(2))
     (sent,) = handoffs("make_broll_clip")
     assert (
         sent["starting_picture"]
         == Scene.objects.get(number=2).produced.filter(kind="starting_picture").latest("pk").file
     )
     assert not sent.get("reference_videos")
+
+
+@pytest.mark.parametrize("video_scene_ready", ["colours"], indirect=True)
+def test_a_page_video_reference_keeps_the_earlier_owner_video_moment(
+    fake_model: FakeModel, video_scene_ready: None, say: Callable[..., None]
+) -> None:
+    job = Job.objects.get()
+    page_video = job.product.videos.get(position=2)
+    Attachment.objects.filter(kind=Attachment.Kind.VIDEO, file=page_video.file).delete()
+    scene = job.scenes.get(number=2)
+    previous = scene.piece
+    assert previous == {"video": 1, "moment": 1}
+
+    calling(fake_model, say, ("set_references", {"scene": 2, "piece": {"video": 2, "moment": 1}}))
+
+    [answer] = results_of("set_references")
+    assert "Code changed: page video 2 is the shop's own footage" in answer
+    assert "the earlier video moment was kept" in answer
+    scene.refresh_from_db()
+    assert scene.piece == previous
 
 
 @pytest.mark.without_end_card_rules
@@ -184,7 +205,8 @@ def test_a_talking_scene_can_take_and_remove_a_video_moment_before_filming(
         # Earlier talking scenes have no stored action; the kind still says talking.
         Scene.objects.filter(number=3).update(shows="")
         calling(fake_model, say, ("set_references", {"scene": 3, "exclude": [1]}))
-        assert results_of("set_references")[-1].startswith("Refused:")
+        assert "exclude was ignored" in results_of("set_references")[-1]
+        assert Scene.objects.get(number=3).excluded == []
     calling(fake_model, say, ("set_references", {"scene": 3, "piece": {"video": 1, "moment": 1}}))
     assert "Video moment: video 1, moment 1." in results_of("set_references")[-1]
     if remove_piece:

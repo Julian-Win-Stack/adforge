@@ -1578,6 +1578,55 @@ class PlanCardAnswerSerializer(serializers.Serializer[None]):
     )
 
 
+@api_view(["POST", "DELETE"])
+def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Response:
+    """Link an owner's library photo to an open Ideas card, or clear its link."""
+    from agents.ads_in_making import being_made
+    from jobs.library_items import add_owner_photo
+
+    found = _session_for_view(request, session_id)
+    card = get_object_or_404(PlanCard, pk=card_id, session=found)
+    if card.answered_at or card.replaced_at or being_made(found):
+        return Response({"detail": "This card is closed."}, status=status.HTTP_409_CONFLICT)
+    job = found.jobs.order_by("number").first()
+    if job is None:
+        return Response({"detail": "This card has no ad."}, status=status.HTTP_400_BAD_REQUEST)
+
+    box = None
+    if request.method == "POST":
+        photo = request.FILES.get("photo")
+        if photo is None or photo.content_type not in IMAGE_TYPES:
+            return Response({"detail": "Add a photo."}, status=status.HTTP_400_BAD_REQUEST)
+        if (photo.size or 0) > MAX_PHOTO_BYTES:
+            return Response(
+                {"detail": "That photo is too large."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        extension = mimetypes.guess_extension(photo.content_type) or ""
+        key = file_store.save(f"sessions/{found.pk}/photos/{uuid.uuid4()}{extension}", photo.read())
+        item = add_owner_photo(job, key, key, "the shop's own gift box")
+        if item is None:
+            return Response(
+                {"detail": "That photo couldn't be read. Try another."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        box = {"file": key, "library": item.number}
+
+    # The go and card replacement hold the session lock first too. Labelling stays outside
+    # the lock, so the owner can still give their go while the photo is being read.
+    with transaction.atomic():
+        found = _session_for_view(request, session_id, lock=True)
+        card = get_object_or_404(PlanCard.objects.select_for_update(), pk=card_id, session=found)
+        if card.answered_at or card.replaced_at or being_made(found):
+            return Response({"detail": "This card is closed."}, status=status.HTTP_409_CONFLICT)
+        if box is None:
+            card.card.pop(plan_card.GIFT_BOX, None)
+        else:
+            card.card[plan_card.GIFT_BOX] = box
+        card.save(update_fields=["card"])
+        found.messages.filter(plan_card=card).update(change=messages.next_change(found))
+    return Response({"card": plan_card.shown(card)})
+
+
 @api_view(["POST"])
 def answer_plan_card(request: Request, session_id: str, card_id: int) -> Response:
     """Answer the session's plan card: keeps the shop owner's choices, posts their message

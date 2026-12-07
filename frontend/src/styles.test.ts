@@ -58,6 +58,9 @@ const brandMarks = new Set([
   '.plan-card-row[data-picked="true"]',
   '.plan-card-row[data-picked="true"] .plan-card-tick',
   ".plan-card-pick",
+  ".plan-card-gift-box", // the ask for the shop's own gift box on the Ideas card
+  ".plan-card-gift-box-icon",
+  ".plan-card-gift-box-words strong",
   '.plan-card-progress-bar[data-filled="true"]',
   ".link-chip",
   ".prose a",

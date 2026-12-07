@@ -33,7 +33,7 @@ from .test_h3_scene_words import LINE, TALKING_PICTURE
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_producer_broll import calling, run
-from .test_producer_broll_line_length import all_facts_ok, with_line
+from .test_producer_broll_line_length import with_line
 from .test_scene_pictures import picture_checked  # noqa: F401
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -45,7 +45,6 @@ def trim_ready(fake_model: FakeModel, product_page_url: str, say: Callable[..., 
     plan["plan"]["scenes"][1].update(person_shown="has face")
     script_plan(fake_model, product_page_url, plan)
     say(product_page_url)
-    fake_model.respond("fact_check", all_facts_ok(plan))
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     return Job.objects.get()
 

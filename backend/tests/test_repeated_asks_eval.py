@@ -79,8 +79,7 @@ def revise(
         if new
         else filed_note(scene, ask.say, asked_change=change)
     )
-    filings = [turn(calls=[note])] if new else [turn(calls=[note]), turn(calls=[note])]
-    return [*filings, *filmed_turns(ask, (scene,), finished=finished)]
+    return [turn(calls=[note]), *filmed_turns(ask, (scene,), finished=finished)]
 
 
 @pytest.fixture

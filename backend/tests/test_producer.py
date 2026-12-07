@@ -27,7 +27,6 @@ from jobs.models import Job
 from jobs.work import NO_FIRECRAWL
 
 from .conftest import (
-    FACTS_OK,
     KEEP_PAGE_TEXT,
     LABELLED,
     MISSING_SHOP_LOGO,
@@ -324,17 +323,37 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         assert "approval" in properties and "cost_quote" not in properties
     read_page = tools["read_page"]
     assert read_page["description"].startswith("Start a job for an ad")
-    assert read_page["parameters"]["required"] == ["link", "target_seconds", "why"]
+    assert read_page["parameters"]["required"] == ["link", "target_seconds", "why", "not_asked"]
     # A strict tool's arguments, nested ones too, list every field and allow no others.
     checks = tools["run_planning_checks"]["parameters"]
-    assert checks["required"] == ["ad", "words_page", "why"]
+    assert checks["required"] == ["ad", "words_page", "why", "not_asked"]
     assert checks["properties"]["ad"]["anyOf"] == [{"type": "integer"}, {"type": "null"}]
     assert checks["additionalProperties"] is False
     # An idea's length comes from its shots: the Producer sizes shots, never the whole ad.
-    card_types = tools["show_plan_card"]["parameters"]["$defs"]
+    card_form = tools["show_plan_card"]["parameters"]
+    assert card_form["required"][:6] == [
+        "opening",
+        "buy",
+        "special",
+        "buyers",
+        "buy_reasons",
+        "ideas",
+    ]
+    assert "own_gift_box_photo" not in card_form["properties"]
+    card_types = card_form["$defs"]
     assert "seconds" not in card_types["OneAgentIdea"]["properties"]
-    assert "shots" in card_types["OneAgentIdea"]["required"]
-    assert card_types["Shot"]["required"] == ["shows", "spoken_words", "seconds"]
+    idea_boxes = card_types["OneAgentIdea"]["required"]
+    assert idea_boxes[:5] == ["story", "built_on", "feeling", "reason_seen", "special_shot"]
+    assert idea_boxes.index("kind") < idea_boxes.index("title") < idea_boxes.index("opens")
+    assert idea_boxes.index("opens") < idea_boxes.index("shots")
+    assert "shows_gift_box" not in card_types["OneAgentIdea"]["properties"]
+    assert card_types["Shot"]["required"] == [
+        "shows",
+        "product_where",
+        "differs_from_before",
+        "spoken_words",
+        "seconds",
+    ]
     # Its second turn is given its first: what it said, the tool it called, and the result.
     checkpoint = ToolCall.objects.get()
     assert (checkpoint.call_id, checkpoint.arguments) == ("call_a1", arguments)
@@ -485,7 +504,6 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
         turn(says="Meet your presenter! The script is checked and ready to make."),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", FACTS_OK)
 
     say(f"Make me an 18 second ad for {product_page_url}")
 
@@ -534,9 +552,10 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
         ),
         ("write_plan", job.pk, []),
         ("create_person", job.pk, ["draw_person"]),
-        ("run_planning_checks", job.pk, ["fact_check"]),
+        ("run_planning_checks", job.pk, []),
     ]
     assert "ready to render" in checkpoints[3].result
+    assert all(request.purpose != "fact_check" for request in fake_model.asked)
     # Every model call knows the session it was for, the producer's own turns included, so
     # the session's whole cost adds up from them.
     assert {str(call.session_id) for call in ModelCall.objects.all()} == {session_id}

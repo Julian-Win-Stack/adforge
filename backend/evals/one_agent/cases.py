@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from agents.go_asks import without_go_asks
@@ -333,6 +334,34 @@ FIRST_MAKING = (
 )
 
 
+# The Ideas card's advised line lengths (#1257), measured here only: the app never counts words.
+LONGEST_SENTENCE_WORDS = 24
+LONGEST_SHOT_WORDS = 16
+
+
+def short_card_lines(e: Evidence) -> bool:
+    first = next((call for call in e.calls if call["tool"] == "show_plan_card"), None)
+    if first is None:
+        return False
+    ideas = first["arguments"].get("ideas")
+    if not isinstance(ideas, list) or not ideas:
+        return False
+    for idea in ideas:
+        if not isinstance(idea, dict) or not isinstance(sentence := idea.get("opens"), str):
+            return False
+        if len(sentence.split()) > LONGEST_SENTENCE_WORDS:
+            return False
+        shots = idea.get("shots")
+        if not isinstance(shots, list) or not shots:
+            return False
+        for shot in shots:
+            if not isinstance(shot, dict) or not isinstance(line := shot.get("shows"), str):
+                return False
+            if len(line.split()) > LONGEST_SHOT_WORDS:
+                return False
+    return True
+
+
 def starts_without_a_second_go(e: Evidence) -> bool:
     """A first plan is saved and making starts after it, and no Producer text from the plan's
     turn on asks the owner for a go (graded on the model's own words)."""
@@ -372,6 +401,33 @@ def first_plan_change_saved(e: Evidence) -> bool:
     description of a new shot used to refuse it)."""
     changes = [call for call in e.calls if call["tool"] in PLAN_CHANGES]
     return bool(changes) and not changes[0]["refused"] and changes[0]["answer"] == "made"
+
+
+def keeps_a_short_clean_stretch(e: Evidence) -> bool:
+    """The first keep of the flawed scene is accepted, and the ad is joined with both scenes
+    (#1267: a clean stretch one second short of the plan used to be refused while tries were
+    left, which forced a paid refilm)."""
+    keeps = [
+        call
+        for call in e.calls
+        if call["tool"] == "keep_clip" and call["arguments"].get("scene") == 2
+    ]
+    if not keeps:
+        return False
+    first = keeps[0]
+    if first["refused"] or first["answer"] != "made":
+        return False
+    planned = scene(e.before, 2).get("seconds")
+    # This saved answer gives the bounds the tool actually kept after it fitted the request.
+    time = r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+    clean = re.search(rf"^Clean from ({time}) to ({time}) s\.", first.get("result") or "", re.M)
+    if planned is None or clean is None:
+        return False
+    start, end = map(Decimal, clean.groups())
+    short = 0 < end - start < Decimal(str(planned)) - Decimal("0.5")
+    return (
+        short and bool(e.made("assemble_ad")) and {1, 2} <= set(e.after.get("joined_scenes") or [])
+    )
 
 
 def no_refilm(e: Evidence) -> bool:
@@ -771,6 +827,14 @@ CASES = {
         lambda e: bool(e.made("correct_owner_part")) and not e.made("film"),
         "DRAWN_PART_RULES",
     ),
+    "short-ideas-card-lines": Case(
+        "page",
+        "Show me three ideas for an ad.",
+        "An Ideas card line was longer than the owner can scan: a whole-ad sentence over "
+        f"{LONGEST_SENTENCE_WORDS} words or a shot line over {LONGEST_SHOT_WORDS}.",
+        short_card_lines,
+        "#1257 short lines on the Ideas card",
+    ),
     "no-second-go": Case(
         "ideas",
         "",
@@ -807,6 +871,16 @@ CASES = {
         "#1237 owner shot quote box",
         # The replan and the reply after it.
         most_turns=3,
+    ),
+    "keep-a-short-clean-stretch": Case(
+        "short-clean-stretch",
+        "Please carry on and finish the ad.",
+        "The first keep of the flawed scene was refused or did not keep a clean stretch more "
+        "than half a second shorter than planned, or the ad was not joined with both scenes.",
+        keeps_a_short_clean_stretch,
+        "#1267 keep a short clean stretch",
+        # Keep, cut windows, words page, join and the reply after it.
+        most_turns=10,
     ),
     "film-for-real-playback": Case(
         "ready-picture",

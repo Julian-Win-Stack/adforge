@@ -114,7 +114,8 @@ class CorrectProductCard(Tool):
     line: product_card.CardLine = Field(description="The one Product card line to correct.")
     value: str = Field(
         description="The exact replacement words from the owner's quote, including units. Use an "
-        "empty string when the owner asks to clear this line or says it is unknown."
+        "empty string when the owner asks to clear this line or says it is unknown. A name or "
+        "brand fits in 200 characters, a real size in 300."
     )
     owner_quote: str = Field(
         description="The exact clause in the shop owner's message that states the corrected fact "
@@ -248,8 +249,7 @@ def start_owner_link(session: Session) -> ToolCall | None:
 
 class ReadPage(Tool):
     """Start a job for an ad, from the link to the product's page. Reads the page and keeps
-    its text and its product photos: everything the ad says and shows comes from them. Says
-    which photos were skipped and why."""
+    its text and its product photos. Says which photos were skipped and why."""
 
     name = "read_page"
     stops_ad_when_filter_blocks = True
@@ -400,9 +400,12 @@ class ReadPage(Tool):
         # Without Firecrawl set up nothing is picked off the page, which is a setup mistake
         # the notice already names, not a doubt about this page's photos.
         declared = picked.urls is None and read.marked is not None
+        declared_urls = [
+            url for url in product_page.photo_urls if photos.same_key(url) not in picked.review_keys
+        ]
         with step_lines.showing(call.session, step_lines.NOTING_PHOTOS):
             if picked.urls is None:
-                skipped = save_photos(job, product_page.photo_urls)
+                skipped = save_photos(job, declared_urls)
             else:
                 logo_urls = product_page.shop_logo_urls
                 if logo_urls and isinstance(read.marked, firecrawl.Marked):
@@ -414,18 +417,16 @@ class ReadPage(Tool):
                     url
                     for url in picked.urls
                     if photos.same_key(url) not in logos
-                    and photos.same_key(picked.as_given.get(url, url)) not in logos
+                    and all(
+                        photos.same_key(copy) not in logos for copy in picked.as_given.get(url, ())
+                    )
                 ]
                 if picked.urls and not urls:
-                    urls = product_page.photo_urls
+                    urls = declared_urls
                     declared = True
                 skipped = save_photos(
                     job,
                     urls,
-                    copies={
-                        url: tuple(link for link in links if photos.same_key(link) not in logos)
-                        for url, links in picked.copies.items()
-                    },
                     labels=picked.labels,
                     faces=picked.faces,
                     unnoted=picked.unnoted,
@@ -439,7 +440,7 @@ class ReadPage(Tool):
                         _none_kept(skipped),
                         Message.Level.PROBLEM,
                     )
-                    skipped = save_photos(job, product_page.photo_urls)
+                    skipped = save_photos(job, declared_urls)
                     declared = True
                 elif skipped:
                     post_notice(
@@ -589,12 +590,15 @@ class SeePage(Tool):
         job = _product_job(call)
         if job is None or not _page_read(job):
             raise Refused("no product page has been read yet, so there is nothing to see.")
-        first = 1 if self.from_library_number is None else self.from_library_number
-        if first < 1:
-            raise Refused("the first library number must be at least 1.")
-        return page_for_producer.with_the_page(
-            job, "The product page as it stands:", from_library_number=first
+        requested = 1 if self.from_library_number is None else self.from_library_number
+        shown = page_for_producer.with_the_page(
+            job, "The product page as it stands:", from_library_number=max(1, requested)
         )
+        if requested < 1:
+            return ToolResult(
+                f"{shown.text}\nCode changed: the library starts at 1.", shown.pictures
+            )
+        return shown
 
 
 def _not_downloaded(skipped: list[SkippedPhoto]) -> str:

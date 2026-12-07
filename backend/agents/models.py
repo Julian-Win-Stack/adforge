@@ -4,6 +4,7 @@ from django.db import models
 from django.db.models import Sum
 
 REPLAN_GO = "replan go"
+PLAN_DETAIL = "plan_detail"
 AUTOMATIC_PAGE_CALL = "call_owner_product_link_"
 COMPARE_PRODUCT_PAGES = "compare_product_pages"
 
@@ -48,7 +49,9 @@ class ToolCall(models.Model):
     call_id = models.CharField(
         max_length=200, help_text="The model's id for the call, which pairs it with its result."
     )
-    arguments = models.JSONField(help_text="The tool's own arguments, without its `why`.")
+    arguments = models.JSONField(
+        help_text="The tool's own arguments, without the agent's `why` or note for later."
+    )
     started_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -66,6 +69,12 @@ class ToolCall(models.Model):
         blank=True,
         help_text="The one sentence the agent wrote with the call saying why it made it (spec "
         "#247 point 7). Blank for an agent whose tools ask for none.",
+    )
+    left_for_later = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="What the Producer wrote in `not_asked`, shown to it again on later turns.",
     )
     result = models.TextField(
         blank=True, help_text="What the tool handed back to the agent. Blank until it finishes."
@@ -90,6 +99,13 @@ class ToolCall(models.Model):
         "shown them: each one's label, written by code, and its file-store key.",
     )
     pictures_hidden = models.BooleanField(default=False, db_default=False)
+    reasoning_items = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="On a turn's first call only: the model's reasoning items from that turn "
+        "(type, id, summary, encrypted_content), given back right before the call on later "
+        "turns until the owner speaks again. Empty otherwise.",
+    )
     tip_files = models.JSONField(default=list, blank=True)
     asked_about = models.CharField(
         max_length=50,

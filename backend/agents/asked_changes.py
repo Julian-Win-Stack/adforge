@@ -33,12 +33,6 @@ DID_NOT_COUNT = "This run did not count as a try."
 _KEEP_THE_CLIP = "Keep the scene's clip. Tell the owner what was tried and how it went."
 
 
-class BriefBeforeRepeat(Refused):
-    def __init__(self, filing: AskedChangeFiling, reason: str) -> None:
-        self.filing = filing
-        super().__init__(reason)
-
-
 class AskedChangeRefused(Refused):
     def __init__(self, change: AskedChange, reason: str) -> None:
         self.change_id = change.pk
@@ -147,47 +141,37 @@ def file_note(
         tool_call=call,
         defaults={"owner_message": message, "instruction": instruction, "refusal": refusal},
     )
-    if asked_change is not None and not filing.refusal:
-        _brief_repeat(filing)
     return filing
 
 
-def _brief_repeat(filing: AskedChangeFiling) -> None:
+def repeat_history(filing: AskedChangeFiling) -> str:
+    """Give earlier try history as advice once per scene and owner message."""
     coverage = filing.coverage
     message = filing.owner_message
-    if AskedChangeBrief.objects.filter(scene_id=coverage.scene_id, owner_message=message).exists():
-        return
+    if (
+        filing.refusal
+        or AskedChangeBrief.objects.filter(
+            scene_id=coverage.scene_id, owner_message=message
+        ).exists()
+    ):
+        return ""
     previous = [
         run
         for run in tries_before_note(coverage, message)
         if run.asked_filing is not None and run.asked_filing.owner_message.seq < message.seq
     ]
-    if previous:
-        history = (
-            f"Try history for asked change #{coverage.change.number}\n"
-            f"{try_history(previous)}\n"
-            "Send the note again for the next try. Use a clearly different kind of action "
-            "from every earlier try. If the note you just sent already does that, resend it "
-            "as is. Tries remain, so tell the owner what is still wrong without saying the "
-            "change can't be made."
-        )
-        raise BriefBeforeRepeat(filing, history)
-
-
-def record_repeat_brief(brief: BriefBeforeRepeat, answer: str) -> None:
-    """Store what was told after the refused scene handoff has rolled back."""
-    filing = brief.filing
-    AskedChangeBrief.objects.get_or_create(
-        scene_id=filing.coverage.scene_id, owner_message_id=filing.owner_message_id
+    if not previous:
+        return ""
+    _, created = AskedChangeBrief.objects.get_or_create(
+        scene_id=coverage.scene_id, owner_message=message
     )
-    AskedChangeFiling.objects.update_or_create(
-        coverage_id=filing.coverage_id,
-        tool_call_id=filing.tool_call_id,
-        defaults={
-            "owner_message_id": filing.owner_message_id,
-            "instruction": filing.instruction,
-            "refusal": answer,
-        },
+    if not created:
+        return ""
+    return (
+        f"Try history for asked change #{coverage.change.number}\n"
+        f"{try_history(previous)}\n"
+        "A clearly different kind of action from every earlier try works best. Tries remain, "
+        "so tell the owner what is still wrong without saying the change can't be made."
     )
 
 

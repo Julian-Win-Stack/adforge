@@ -4,7 +4,8 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.one_agent_filming import UNCHANGED_THIRD_TRY, retry_advice
+from agents.models import ToolCall
+from agents.one_agent_filming import GIVE_UP_ADVICE, UNCHANGED_THIRD_TRY, retry_advice
 from agents.one_agent_scenes import CLIP_LIMIT_REACHED
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed
@@ -19,6 +20,7 @@ from .test_one_agent_scene_pictures import draw, recent_results
 from .test_plan_card import CARD
 from .test_producer_auto_fix import failing
 from .test_scene_pictures import PICTURE_PASSES
+from .test_write_plan import with_plan_detail
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -29,14 +31,11 @@ FINDING = "The hand briefly moves away from the handle."
 
 def _approved_plan() -> dict[str, object]:
     plan = product_plan()
-    return {
-        **plan,
-        "idea": IDEA,
-        "scenes": [
-            free_from_checked(scene) | {"purpose": PURPOSE, "seconds": 7}
-            for scene in plan["scenes"]
-        ],
-    }
+    plan["idea"] = IDEA
+    plan["scenes"] = [
+        free_from_checked(scene) | {"purpose": PURPOSE, "seconds": 7} for scene in plan["scenes"]
+    ]
+    return with_plan_detail(plan)
 
 
 @pytest.mark.parametrize("change_scene", [False, True], ids=["same-scene", "changed-scene"])
@@ -208,13 +207,17 @@ def _give_up_opening() -> tuple[str, dict[str, str | int]]:
     }
 
 
-@pytest.mark.parametrize("shot_change", ["camera-move", "starting-picture", "description"])
-def test_giving_up_after_two_failed_takes_requires_a_different_shot(
+@pytest.mark.parametrize(
+    "shot_change",
+    [None, "camera-move", "starting-picture", "description"],
+    ids=["after-two-tries", "camera-move", "starting-picture", "description"],
+)
+def test_giving_up_with_tries_left_is_accepted_and_a_different_shot_is_advised(
     page_read: str,
     producer: ScriptedProducer,
     fake_model: FakeModel,
     api: APIClient,
-    shot_change: str,
+    shot_change: str | None,
 ) -> None:
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -238,16 +241,8 @@ def test_giving_up_after_two_failed_takes_requires_a_different_shot(
         )
         producer.steps.run_held()
 
-    producer.told("Is there another way to show the detail?", _give_up_opening(), turn())
-    answer = results_of("give_up")[-1]
-    assert answer.startswith("Refused") and "2 tries left" in answer
-    assert "different starting picture" in answer and "scene description" in answer
-    assert "same purpose" in answer and "keep_clip" in answer
-    url = f"/api/sessions/{producer.session_id}/scenes/"
-    assert not next(card for card in api.get(url).json() if card["scene"] == 1).get("gave_up")
-    assert not any(
-        "run ended without a new clip" in text for _, text in recorded(api, producer.session_id)
-    )
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    assert GIVE_UP_ADVICE in tools["give_up"].description
 
     if shot_change == "starting-picture":
         producer.told(
@@ -268,30 +263,46 @@ def test_giving_up_after_two_failed_takes_requires_a_different_shot(
             turn(),
         )
         assert results_of("edit_scene")[-1].startswith("Changed the plan")
-    producer.told(
-        "Try with the camera moving left.",
-        film(1, picture=picture_number, description="Move left."),
-        turn(),
-    )
-    assert results_of("film")[-1].startswith("Started")
-    producer.steps.run_held()
-    same_shot = shot_change == "camera-move"
-    assert (UNCHANGED_THIRD_TRY in recent_results(fake_model)[-1].text) == same_shot
-    sent = handoffs("make_broll_clip")
-    assert (sent[2]["starting_picture"] != sent[1]["starting_picture"]) == (
-        shot_change == "starting-picture"
-    )
-    producer.told("Can we carry the detail in the next scene?", _give_up_opening(), turn())
+    if shot_change is not None:
+        producer.told(
+            "Try with the camera moving left.",
+            film(1, picture=picture_number, description="Move left."),
+            turn(),
+        )
+        assert results_of("film")[-1].startswith("Started")
+        producer.steps.run_held()
+        same_shot = shot_change == "camera-move"
+        assert (UNCHANGED_THIRD_TRY in recent_results(fake_model)[-1].text) == same_shot
+        sent = handoffs("make_broll_clip")
+        assert (sent[2]["starting_picture"] != sent[1]["starting_picture"]) == (
+            shot_change == "starting-picture"
+        )
+    give_up = _give_up_opening()
+    producer.told("Can we carry the detail in the next scene?", give_up, turn())
 
     answer = results_of("give_up")[-1]
-    warnings = api.get(f"/api/sessions/{producer.session_id}/warnings/").json()
-    if same_shot:
-        assert answer.startswith("Refused") and "1 try left" in answer
-        assert not any(warning["kind"] == "scene_without_clip" for warning in warnings)
-    else:
-        assert "run ended without a new clip" in answer
-        assert IDEA in answer
-        assert any(warning["kind"] == "scene_without_clip" for warning in warnings)
+    _, decision = give_up
+    assert answer.startswith("Scene 1's run ended without a new clip.")
+    assert str(decision["reason"]) in answer and str(decision["alternative"]) in answer
+    assert IDEA in answer
+    assert Scene.objects.get(number=1).status == Scene.Status.PLANNED
+    url = f"/api/sessions/{producer.session_id}/scenes/"
+    [card] = [card for card in api.get(url).json() if card["scene"] == 1]
+    saved_reason = (
+        ToolCall.objects.filter(tool="give_up", answer="made", scene_run__finished_at__isnull=False)
+        .values_list("scene_run__reason", flat=True)
+        .get()
+    )
+    assert saved_reason == f"{decision['reason']} Alternative: {decision['alternative']}"
+    if shot_change is None:
+        assert card["gave_up"] == {
+            "reason": decision["reason"],
+            "alternative": decision["alternative"],
+        }
+    assert len(card["versions"]) == (2 if shot_change is None else 3)
+    assert all(version["in_ad"] is False for version in card["versions"])
+    [notice] = recorded(api, producer.session_id, kind="scene_without_clip")
+    assert str(decision["reason"]) in notice[1]
 
 
 @pytest.mark.parametrize("the_plan", [_approved_plan()], indirect=True)
@@ -326,7 +337,6 @@ def test_a_text_only_scene_can_be_changed_back_to_footage(
         **footage,
         "text_only": True,
         "shows": "The offer appears on plain text.",
-        "owner_text_only_quote": request,
     }
     producer.told(
         request,

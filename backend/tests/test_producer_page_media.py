@@ -18,7 +18,7 @@ from adforge import file_store
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ModelRequest, UnusableReply
-from jobs import picker_grids
+from jobs import page, picker_grids, work
 from jobs.library import library_of
 from jobs.models import Job
 
@@ -31,6 +31,7 @@ from .conftest import (
     recorded,
     shampoo_picked,
 )
+from .test_photo_matching import png, product_photo
 from .test_producer_page import (
     interrupt_first_page_save,  # noqa: F401 (fixture)
     notices,
@@ -324,6 +325,252 @@ def test_every_record_photo_is_offered_and_a_picked_one_is_kept_once(
     ]
     # The picker notes faces only on the page's pictures: the record's photo gets its own call.
     assert paid_for().count("note_face") == 1
+
+
+@pytest.mark.parametrize("also_in_gallery", [False, True])
+def test_a_review_pick_is_left_out_even_when_listed_in_the_gallery(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    also_in_gallery: bool,
+) -> None:
+    with_hidden_gallery(firecrawl, httpserver)
+    if also_in_gallery:
+        marks = marks_of(firecrawl)
+        gallery = next(pic for pic in marks["imgs"] if pic["n"] == 8)
+        review = next(pic for pic in marks["imgs"] if pic["n"] == 40)
+        review.update(src=gallery["src"], srcset=gallery["srcset"])
+        mark(firecrawl, marks)
+    reading(fake_model, shampoo_page_url)
+    fake_model.respond("check_page", READABLE)
+    answer = shampoo_picked({"gallery_images": [8, 40]})
+    answer["pictures"][0]["place"] = "gallery"
+    answer["pictures"][1]["place"] = "reviews"
+    fake_model.respond("pick_photos", answer)
+
+    say(f"Make an ad for {shampoo_page_url}")
+
+    job = Job.objects.get()
+    assert list(job.product.photos.values_list("source_url", flat=True)) == [
+        f"{firecrawl.shop}{SHAMPOO_PHOTO_PATH}?v=1783623478"
+    ]
+    assert len(library_of(job)) == 1
+    assert library_of(job)[0].label == "The product, in picture I8."
+
+
+def test_review_redirect_leaves_the_declared_shop_photo_available(
+    api: APIClient,
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    session_id: str,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    picked = f"{firecrawl.shop}/photo/unknown.png"
+    declared = f"{firecrawl.shop}/photo/declared.png"
+    review = "https://cdn.airreviews.io/cdn/image/submitReview/one.webp"
+    marks = marks_of(firecrawl)
+    marks["imgs"].append(hidden_picture(firecrawl, 40, src=picked, shown=True))
+    mark(firecrawl, marks)
+    product = {"@type": "Product", "name": "Shampoo", "image": [declared]}
+    firecrawl.page_read["data"]["rawHtml"] = (
+        "<html><body>Shampoo</body>"
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "</html>"
+    )
+    download = page.download
+
+    def download_pictures(url: str, **options: Any) -> page.Download:
+        if url == picked:
+            return page.Download(review, photo(240), "image/png", None)
+        if url == declared:
+            return page.Download(declared, photo(241), "image/png", None)
+        return download(url, **options)
+
+    monkeypatch.setattr(page, "download", download_pictures)
+    reading(fake_model, shampoo_page_url)
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [40]}))
+    say(f"Make an ad for {shampoo_page_url}")
+
+    [kept] = Job.objects.get().product.photos.all()
+    assert kept.source_url == declared
+    assert any(
+        "redirects to a customer review photo" in notice for _, notice in recorded(api, session_id)
+    )
+
+
+def test_picked_etsy_photo_keeps_the_biggest_available_page_copy(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = "https://i.etsystatic.com/123/r/il/abcd/"
+    original = base + "il_fullxfull.987_xyz.jpg"
+    large = base + "il_794xN.987_xyz.jpg"
+    small = base + "il_340x270.987_xyz.jpg"
+    marks = marks_of(firecrawl)
+    marks["imgs"] += [
+        hidden_picture(firecrawl, 40, src=large, shown=True),
+        hidden_picture(firecrawl, 41, src=small, shown=True),
+    ]
+    mark(firecrawl, marks)
+    download = page.download
+    requests = []
+
+    def download_etsy(url: str, **options: Any) -> page.Download:
+        if not url.startswith(base):
+            return download(url, **options)
+        requests.append(url)
+        if url == original:
+            raise page.PageUnreadable("Etsy has no full-size copy")
+        size = 720 if url == large else 300
+        content = png(product_photo(1).resize((size, size)))
+        return page.Download(url, content, "image/png", None)
+
+    monkeypatch.setattr(page, "download", download_etsy)
+    reading(fake_model, shampoo_page_url)
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [40, 41]}))
+    say(f"Make an ad for {shampoo_page_url}")
+
+    [kept] = Job.objects.get().product.photos.all()
+    assert requests.count(original) == 1
+    assert kept.source_url == large
+    assert small in kept.copy_links
+    with PIL.Image.open(io.BytesIO(file_store.read(kept.file))) as image:
+        assert image.size == (720, 720)
+
+
+@pytest.mark.parametrize("full_available", [True, False])
+def test_declared_etsy_photo_uses_the_original_and_leaves_out_reviews(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    full_available: bool,
+) -> None:
+    base = "https://i.etsystatic.com/123/r/il/abcd/"
+    original = base + "il_fullxfull.987_xyz.jpg"
+    thumbnail = base + "il_340x270.987_xyz.jpg"
+    review = "https://i.etsystatic.com/iap/abcd/123/il_340x270.988_xyz.jpg"
+    product = {"@type": "Product", "name": "Shampoo", "image": [thumbnail, review]}
+    firecrawl.page_read["data"]["rawHtml"] = (
+        "<html><body>Shampoo</body>"
+        f'<script type="application/ld+json">{json.dumps(product)}</script>'
+        "</html>"
+    )
+    reading(fake_model, shampoo_page_url)
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("pick_photos", shampoo_picked({"gallery_images": []}))
+    requests: list[str] = []
+    download = page.download
+
+    def download_etsy(url: str, **options: Any) -> page.Download:
+        if not url.startswith("https://i.etsystatic.com/"):
+            return download(url, **options)
+        requests.append(url)
+        if url == original and not full_available:
+            raise page.PageUnreadable("Etsy has no full-size copy")
+        size = 720 if url == original else 300
+        content = png(product_photo(1).resize((size, size)))
+        return page.Download(url, content, "image/png", None)
+
+    monkeypatch.setattr(page, "download", download_etsy)
+    say(f"Make an ad for {shampoo_page_url}")
+
+    assert requests == ([original] if full_available else [original, thumbnail])
+    job = Job.objects.get()
+    [stored] = job.product.photos.all()
+    assert len(library_of(job)) == 1
+    expected = 720 if full_available else 300
+    with PIL.Image.open(io.BytesIO(file_store.read(stored.file))) as image:
+        assert image.size == (expected, expected)
+
+
+@pytest.mark.parametrize(
+    ("same_read", "same_picture"), [(True, True), (False, True), (True, False)]
+)
+def test_page_reads_keep_one_photo_and_only_replace_a_copy_from_the_same_read(
+    fake_model: FakeModel,
+    httpserver: HTTPServer,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    same_read: bool,
+    same_picture: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with_hidden_gallery(firecrawl, httpserver)
+    small_url = f"{firecrawl.shop}/copies/small.png"
+    full_url = f"{firecrawl.shop}/copies/full.png"
+    marks = marks_of(firecrawl)
+    for picture in marks["imgs"]:
+        if picture["n"] == 40:
+            picture.update(src=small_url, shown=True, nw=280, nh=280)
+        elif picture["n"] == 41:
+            picture.update(src=full_url, shown=True, nw=480, nh=480)
+    mark(firecrawl, marks)
+    full = product_photo(1)
+    small = (full if same_picture else product_photo(2)).resize((280, 280))
+    small_content = png(small)
+    full_content = png(full)
+    httpserver.expect_request("/copies/small.png").respond_with_data(
+        small_content, content_type="image/png"
+    )
+    httpserver.expect_request("/copies/full.png").respond_with_data(
+        full_content, content_type="image/png"
+    )
+    if same_read and same_picture:
+        monkeypatch.setattr(page, "MAX_PHOTOS", 1)
+    stored_copies = []
+    save = file_store.save
+
+    def save_copy(key: str, content: bytes) -> str:
+        if "/photos/" in key and content in (small_content, full_content):
+            stored_copies.append(content)
+        return save(key, content)
+
+    monkeypatch.setattr(file_store, "save", save_copy)
+    reading(fake_model, shampoo_page_url)
+    fake_model.respond("check_page", READABLE)
+    picks = [40, 41] if same_read else [40]
+    answer = shampoo_picked({"gallery_images": picks})
+    for picture in answer["pictures"]:
+        picture["copy_group"] = 1
+    fake_model.respond("pick_photos", answer)
+    say(f"Make an ad for {shampoo_page_url}")
+
+    job = Job.objects.get()
+    if not same_picture:
+        assert list(job.product.photos.values_list("source_url", flat=True)) == [
+            small_url,
+            full_url,
+        ]
+        assert stored_copies == [small_content, full_content]
+        return
+    if not same_read:
+        [before] = job.product.photos.all()
+        work.save_photos(job, [full_url], faces=frozenset())
+    [stored] = job.product.photos.all()
+    if same_read:
+        assert stored.source_url == full_url
+        assert small_url in stored.copy_links
+        assert stored_copies == [full_content]
+    else:
+        assert stored.pk == before.pk
+        assert stored.source_url == before.source_url == small_url
+        assert stored.file == before.file
+        assert stored.copy_links == before.copy_links
+    assert len(library_of(job)) == 1
+    with PIL.Image.open(io.BytesIO(file_store.read(stored.file))) as image:
+        assert image.size == (full.size if same_read else small.size)
 
 
 TINY_MP4_PATH = "/cdn/videos/demo.mp4"

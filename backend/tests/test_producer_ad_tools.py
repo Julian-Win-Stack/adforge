@@ -22,7 +22,6 @@ from .conftest import (
     MUG_FRONT,
     MUG_SIDE,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     paid_for,
     photo,
@@ -37,7 +36,7 @@ from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import checked  # noqa: F401 (a fixture)
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import free_plan_from, plan, write_through_chat
+from .test_write_plan import free_plan_from, free_scene_from, plan, write_through_chat
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -52,10 +51,11 @@ def test_two_ads_require_a_number_to_write_edit_and_read_the_right_plan(
 
     overlay = "A warm start to your morning"
     new_action = "The presenter warms both hands around the mug."
-    payload = free_plan_from(plan())
+    arguments = plan()
+    payload = free_plan_from(arguments)
     edit = {
         "scene": 1,
-        "scene_plan": payload["scenes"][0] | {"shows": new_action},
+        "scene_plan": free_scene_from(arguments["scenes"][0]) | {"shows": new_action},
         "overlay": overlay,
     }
     producer.told(
@@ -147,7 +147,6 @@ def test_person_voice_checks_music_and_scene_work_stay_on_the_named_ad(
         seconds=8,
     )
 
-    fake_model.respond("fact_check", facts_ok(1))
     producer.told(
         "Make the person and music and check the lines for ad 2.",
         ("create_person", {"ad": 2}),
@@ -155,7 +154,7 @@ def test_person_voice_checks_music_and_scene_work_stay_on_the_named_ad(
         ("create_music", {"ad": 2, "mood": "Soft acoustic guitar"}),
         "Ad 2 is ready to film.",
     )
-    assert handoffs("fact_check")[-1]["lines"][0]["line"] == line
+    assert line in results_of("run_planning_checks")[-1]
     assert second.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
     assert second.produced.filter(kind=ProducedItem.Kind.MUSIC).exists()
 

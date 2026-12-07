@@ -14,7 +14,7 @@ from chat import messages
 from chat.models import Session
 from jobs.models import Job, PlanCard, ProducedItem, Scene, SceneStep
 
-from .models import ToolCall
+from .models import PLAN_DETAIL, ToolCall
 
 # An ad with no work for this long and no finished video (given up, failed or left) no
 # longer counts as being made, so the chat can start another ad.
@@ -43,6 +43,12 @@ def being_made(session: Session) -> list[int]:
     return list(
         session.jobs.filter(chosen_plan__isnull=False)
         .exclude(chosen_plan__has_key=NO_PHOTO)
+        # A saved draft can have plan details before the owner chooses an idea.
+        .exclude(
+            chosen_plan__has_key=PLAN_DETAIL,
+            chosen_plan__idea__isnull=True,
+            chosen_plan__owner_idea__isnull=True,
+        )
         .exclude(Exists(made.filter(kind=ProducedItem.Kind.FINISHED_AD)))
         .filter(started & working)
         .order_by("number")

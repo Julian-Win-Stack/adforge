@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 import PIL.Image
@@ -59,15 +59,12 @@ from gateway.types import (
     Judgement,
     ModelRequestFailed,
     MusicHandoff,
-    NotSetUp,
     ReferenceVideo,
-    RefusedForMoney,
     UnusableReply,
 )
 from jobs.ad_photos import photos_for_ad
 from jobs.music_mix import DEFAULT_MUSIC_MIX, MusicMix
 from jobs.notices import warnings_for_ad
-from jobs.presenter_words import presenter_words
 
 from . import (
     ad_words,
@@ -87,6 +84,7 @@ from . import (
     page_source,
     page_text,
     photo_quality,
+    photo_urls,
     photos,
     picker_grids,
     product_card,
@@ -95,20 +93,15 @@ from . import (
     side_photos,
     step_lines,
 )
-from .beats import music_beats, music_join, on_the_beat
+from .beats import music_beats, on_the_beat
 from .card_parts import PICTURES, CardParts, PartKind, sale_end_words
 from .checks import (
-    FACT_CHECK_INSTRUCTIONS,
     LENGTH_ALLOWANCE_SECONDS,
-    PLAN_FORM_FACT_RULES,
     SHORTEN_LINE_INSTRUCTIONS,
-    FactCheck,
-    FactCheckHandoff,
     LineToCheck,
     RewrittenLine,
     ShortenLineHandoff,
     count_words,
-    fact_check_for,
     line_seconds,
 )
 from .job_locks import one_job_at_a_time as _one_job_at_a_time
@@ -126,13 +119,11 @@ from .models import (
     ProducedItem,
     ProductPhoto,
     ProductVideo,
-    ReferenceAdBreakdown,
     ReferencePhoto,
     Scene,
     SceneStep,
 )
 from .music_audio import MusicTiming
-from .music_ending import MusicJoin, NoEnding, Placement
 from .notices import post_left_out_by_the_filter, post_notice, post_refused_by_the_filter
 from .owner_direction import (
     keeps_exact_line,
@@ -162,7 +153,7 @@ from .plan_form import CastMember
 from .reference_photos import ReferencePhotoUnusable
 from .scene_details import Need
 from .scene_look import with_ad_look
-from .scene_paths import is_silent, legacy_silent_plan, silent_scene_seconds
+from .scene_paths import is_silent, silent_scene_seconds
 from .scenes import (
     AD_ROOM_WORDS,
     BEFORE_PICTURE_INSTRUCTIONS,
@@ -543,14 +534,10 @@ class Picked:
     # The video players the picker picked from the product's gallery, as the page script
     # found them.
     videos: tuple[dict[str, Any], ...] = ()
-    # Each picked link that was sized up, with the link as the page gave it: fetched instead
-    # when the biggest size can't be, as when a size-like word was the shop's own name.
-    as_given: dict[str, str] = field(default_factory=dict)
+    # Each sized-up link can have several page copies if the original is unavailable.
+    as_given: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The picker's fixed fields for each picked link it labelled.
     labels: dict[str, PictureLabel] = field(default_factory=dict)
-    # Each picked link's copy group: every picked link the picker gave the same copy group,
-    # in pick order. A link it gave no label is a group of its own.
-    copies: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The product's colour list, as the picker wrote it (#273 point 2).
     colours: tuple[str, ...] = ()
     # The product options the page sells, as the picker named them (#780).
@@ -558,6 +545,7 @@ class Picked:
     # The picked links the picker saw only small or not at all (photos.seen_small): each is
     # labelled again from its own file, and its copies found by comparing files.
     seen_small: frozenset[str] = frozenset()
+    review_keys: frozenset[str] = frozenset()
 
 
 DECLARED_INSTEAD = (
@@ -649,7 +637,7 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
     if picked.page_blocked:
         told.append((PAGE_BLOCKED, Message.Level.PROBLEM))
         return Picked(None, told, blocked=True)
-    links = photos.picked_links(
+    links, review_keys = photos.picked_links(
         picked, read.marked.marks, photos.record_photo_urls(record) if record else []
     )
     videos = tuple(_picked_videos(picked, read.marked.marks))
@@ -660,8 +648,8 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
                 Message.Level.PROBLEM,
             )
         )
-        return Picked(None, told, videos=videos)
-    labels, copies, unlabelled = _labels_and_copies(picked, links)
+        return Picked(None, told, videos=videos, review_keys=review_keys)
+    labels, unlabelled = _picked_labels(picked, links)
     if unlabelled:
         told.append((_kept_unlabelled(unlabelled), Message.Level.PROBLEM))
     shown_tiles = {tile for image in images for tile in picker_grids.tiles_of(image.label)} - set(
@@ -672,30 +660,32 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         for link in links
         if not photos.seen_small(link.mark, read.marked.marks, shown_tiles)
     }
+    as_given: dict[str, list[str]] = {}
+    for link in links:
+        if link.as_given != link.url:
+            as_given.setdefault(link.url, []).append(link.as_given)
     return Picked(
-        [link.url for link in links],
+        list(dict.fromkeys(link.url for link in links)),
         told,
         frozenset(link.url for link in links if link.has_face),
         unnoted=frozenset(link.url for link in links if link.has_face is None),
         videos=videos,
-        as_given={link.url: link.as_given for link in links if link.as_given != link.url},
+        as_given={url: tuple(dict.fromkeys(copies)) for url, copies in as_given.items()},
         labels=labels,
-        copies=copies,
         colours=tuple(picked.colours),
         options=tuple(picked.options),
         seen_small=frozenset(link.url for link in links if link.url not in seen_big),
+        review_keys=review_keys,
     )
 
 
-def _labels_and_copies(
+def _picked_labels(
     picked: photos.PickedPhotos, links: list[photos.PickedLink]
-) -> tuple[dict[str, PictureLabel], dict[str, tuple[str, ...]], list[str]]:
+) -> tuple[dict[str, PictureLabel], list[str]]:
     """Each picked link's label from the picker, from the last of its marks with fields
-    that keep the library's rules; each link's copy group, by that mark's; and the first
-    mark of each link left with no such fields."""
+    that keep the library's rules, and the first mark of each link with no such fields."""
     by_mark = {picture.picture: picture for picture in picked.pictures}
     labels: dict[str, PictureLabel] = {}
-    group_of: dict[str, int] = {}
     for link in links:
         found = by_mark.get(link.mark)
         if found is None:
@@ -704,19 +694,11 @@ def _labels_and_copies(
             labels[link.url] = found.label_of(picked.colours, picked.options)
         except ValueError:
             continue
-        group_of[link.url] = found.copy_group
-    groups: dict[int, list[str]] = {}
-    for url, group in group_of.items():
-        groups.setdefault(group, []).append(url)
-    copies = {
-        link.url: tuple(groups[group_of[link.url]]) if link.url in group_of else (link.url,)
-        for link in links
-    }
     unlabelled: dict[str, str] = {}
     for link in links:
         if link.url not in labels:
             unlabelled.setdefault(link.url, link.mark)
-    return labels, copies, list(unlabelled.values())
+    return labels, list(unlabelled.values())
 
 
 def _kept_unlabelled(marks: list[str]) -> str:
@@ -725,9 +707,7 @@ def _kept_unlabelled(marks: list[str]) -> str:
     listed = f"{', '.join(marks[:-1])} and {marks[-1]}" if len(marks) > 1 else marks[0]
     return (
         f"The photo picker kept picture{'s' if len(marks) > 1 else ''} {listed} off the page "
-        "without usable fields saying what each shows (its kind, side, colour and label), so "
-        f"{'they' if len(marks) > 1 else 'it'} may each be kept twice if the page has another "
-        "copy."
+        "without usable fields saying what each shows (its kind, side, colour and label)."
     )
 
 
@@ -983,160 +963,176 @@ class SkippedPhoto:
     reason: str
 
 
+@dataclass
+class _StagedPagePhoto:
+    file: Path
+    source_url: str
+    content_type: str
+    size: tuple[int, int]
+    look: photos.PhotoLook | None
+    face: bool | None
+    label: PictureLabel | None
+    seen_small: bool
+    copy_links: list[str] = field(default_factory=list)
+
+
 def save_photos(
     job: Job,
     urls: list[str],
     *,
-    copies: Mapping[str, Sequence[str]] | None = None,
     labels: Mapping[str, PictureLabel] | None = None,
     faces: frozenset[str] | None = None,
     unnoted: frozenset[str] = frozenset(),
-    as_given: dict[str, str] | None = None,
+    as_given: Mapping[str, Sequence[str]] | None = None,
     seen_small: frozenset[str] = frozenset(),
 ) -> list[SkippedPhoto]:
-    """Download and keep each photo, after any the job already has, up to MAX_PHOTOS, with
-    the picker's fields for it in `labels`. With the picker's `copies`, each link's copy
-    group, one photo of each group is kept, the first that can be, and the one kept has a
-    face if any copy does; a link of a group is also the same photo at any other size.
-    Without them, as for the page's declared photos, every link is kept. `faces` are the
-    links the picker marked with a face; without them, or for the `unnoted` links it didn't
-    note, each photo kept is given its Face note by a call of its own. A link that can't be
-    fetched is fetched `as_given` instead, when that names another link for it. Gives back
-    each one that was skipped, with why.
+    """Keep distinct shop photos up to MAX_PHOTOS, preserving earlier reads and their numbers.
 
-    A link the picker saw only small (`seen_small`) is kept as seen small, to be labelled
-    again from its own file (jobs.library_items.add_kept_photos), and the picker's copy
-    groups don't count for it: it is a copy of a kept photo, or a kept photo seen small is a
-    copy of it, only when their files look alike (photos.alike).
-
-    A page read again, as after a crash or by a second read of the same page, only adds the
-    photos the job doesn't have yet: one at a link already kept, or with `copies` one in a
-    copy group a kept photo was kept for, is left out. Photos already kept are never deleted
-    or changed, so their numbers and what the plan marked on them stay."""
-    page_photos = (
-        job.product.photos.exclude(source_url="").filter(from_video=None).order_by("position")
-    )
-    links = set(page_photos.values_list("source_url", flat=True))
-    # The photo kept for each link of its copy group, by what its links share at every size.
-    kept_for: dict[str, ProductPhoto] = {}
-    for had in page_photos:
-        _keep_for_its_copies(kept_for, had, [had.source_url, *had.copy_links])
-    # Each kept photo's fingerprint: only needed when a link was seen small, so a read with
-    # none reads no kept file again.
-    prints: list[tuple[int, ProductPhoto]] = []
-    if seen_small:
-        for had in page_photos:
-            if (kept_print := photos.fingerprint_of(file_store.read(had.file))) is not None:
-                prints.append((kept_print, had))
-    this_read: list[tuple[ProductPhoto, bool, tuple[int, int] | None]] = []
-    count = page_photos.count()
-    skipped = []
-    for url in urls:
-        if count >= page.MAX_PHOTOS:
-            break
-        if url in links:
-            continue
-        group = list(copies.get(url, (url,))) if copies is not None else []
-        if url in seen_small:
-            group = [url]
-        else:
-            group = [link for link in group if link not in seen_small]
-        if copies is not None and (copy := _kept_copy(kept_for, [url, *group])) is not None:
-            _merge_face(copy, url, faces)
-            continue
+    Within this read, compare downloaded pictures by pixels and stage only the largest copy
+    of each. Persist the winners with their known copy links and the picker's usable labels.
+    A photo the picker saw only small is labelled from its own file.
+    """
+    earlier = list(job.product.photos.exclude(source_url="").filter(from_video=None))
+    capacity = max(0, page.MAX_PHOTOS - len(earlier))
+    if not capacity:
+        return []
+    links = {photo.source_url for photo in earlier}
+    earlier_looks = []
+    for photo in earlier:
         try:
-            photo = _photo_at(url, (as_given or {}).get(url))
-        except (page.PageUnreadable, OutsideServiceDown) as error:
-            skipped.append(SkippedPhoto(url, str(error).rstrip(".") + "."))
+            look = photos.photo_look(file_store.read(photo.file))
+        except FileNotFoundError:
             continue
-        # Only formats the models can read, so every kept photo can be shown to them: judged
-        # by its bytes, any other picture Pillow opens is kept as a PNG.
-        made_readable = photos.readable(photo.content)
-        if made_readable is None:
-            skipped.append(
-                SkippedPhoto(
-                    url,
-                    f"It came back as {photo.content_type or 'an unknown type'}, "
-                    f"not a {IMAGE_TYPE_NAMES} image.",
-                )
+        if look is not None:
+            earlier_looks.append(look)
+    staged: list[_StagedPagePhoto] = []
+    skipped: list[SkippedPhoto] = []
+    with tempfile.TemporaryDirectory() as directory:
+        for url, alternatives in _page_photo_urls(urls, as_given or {}).items():
+            if url in links or any(copy in links for copy in alternatives):
+                continue
+            try:
+                downloaded = _photo_at(url, alternatives)
+            except (page.PageUnreadable, OutsideServiceDown) as error:
+                skipped.append(SkippedPhoto(url, str(error).rstrip(".") + "."))
+                continue
+            look = photos.photo_look(downloaded.content)
+            if look is not None and any(photos.same_photo(look, prior) for prior in earlier_looks):
+                continue
+            kept = _matching_staged_photo(staged, look)
+            face = url in faces if faces is not None and url not in unnoted else None
+            if kept is None and len(staged) >= capacity:
+                continue
+            candidate = _StagedPagePhoto(
+                Path(directory) / str(len(staged)),
+                downloaded.url,
+                downloaded.content_type,
+                downloaded.size,
+                look,
+                face,
+                (labels or {}).get(url),
+                url in seen_small,
+                [url, *alternatives] if alternatives else [],
             )
-            continue
-        content, content_type = made_readable
-        size = photos.size_of(content)
-        if size is not None and min(size) < photos.SMALLEST_PHOTO:
-            skipped.append(
-                SkippedPhoto(
-                    url, f"It's only {size[0]} by {size[1]} px, too small to be a product photo."
-                )
+            if kept is None:
+                candidate.file.write_bytes(downloaded.content)
+                staged.append(candidate)
+            else:
+                _keep_larger_page_photo(kept, candidate, downloaded.content)
+        prepared = [
+            (
+                _prepare_photo(
+                    job,
+                    None,
+                    photo.file.read_bytes(),
+                    photo.content_type,
+                    source_url=photo.source_url,
+                    has_face=bool(photo.face),
+                    picked_as=photo.label,
+                    copy_links=photo.copy_links,
+                    seen_small=photo.seen_small,
+                ),
+                photo.face is None,
+                photo.size,
             )
-            continue
-        fingerprint = photos.fingerprint_of(content) if seen_small else None
-        if (
-            fingerprint is not None
-            and (copy := _alike_kept(prints, fingerprint, any_kept=url in seen_small)) is not None
-        ):
-            _merge_face(copy, url, faces)
-            continue
-        count += 1
-        links.add(url)
-        has_face = url in faces if faces is not None and url not in unnoted else None
-        kept = _prepare_photo(
-            job,
-            None,
-            content,
-            content_type,
-            source_url=url,
-            has_face=bool(has_face),
-            picked_as=(labels or {}).get(url),
-            copy_links=group,
-            seen_small=url in seen_small,
-        )
-        this_read.append((kept, has_face is None, size))
-        _keep_for_its_copies(kept_for, kept, [url, *group])
-        if fingerprint is not None:
-            prints.append((fingerprint, kept))
-    to_note = [photo for photo, needs_note, _ in this_read if needs_note]
+            for photo in staged
+        ]
 
     def face_in(photo: ProductPhoto) -> bool:
         return note_face(job, photo.source_url, photo.file, remember_failure=True)
 
-    with page_photo_answers(face_in, to_note) as noted:
-        for prepared, needs_note, size in this_read:
+    with page_photo_answers(
+        face_in, [photo for photo, needs_note, _ in prepared if needs_note]
+    ) as noted:
+        for photo, needs_note, size in prepared:
             if needs_note:
-                found_face = next(noted)
-                prepared.has_face = prepared.has_face or found_face
-            saved = save_prepared_photo(prepared)
+                photo.has_face = next(noted)
+            saved = save_prepared_photo(photo)
             _note_tiny_page_photo(job, saved, size)
     return skipped
 
 
-def _alike_kept(
-    prints: Sequence[tuple[int, ProductPhoto]], fingerprint: int, *, any_kept: bool
-) -> ProductPhoto | None:
-    """The kept photo whose file looks like the one with `fingerprint`, if one does: among
-    every kept photo when `any_kept` (the new one was seen small), else among the kept photos
-    seen small only, as the picker's copy groups decide the rest."""
+def _page_photo_urls(
+    urls: Sequence[str], as_given: Mapping[str, Sequence[str]]
+) -> dict[str, tuple[str, ...]]:
+    """Group sized URLs for the same original while retaining every fallback in page order."""
+    grouped: dict[str, list[str]] = {}
+    for url in urls:
+        original = photo_urls.etsy_original(url)
+        if photo_urls.from_reviews(original) or photo_urls.from_reviews(url):
+            continue
+        copies = grouped.setdefault(original, [])
+        copies.extend(as_given.get(url, ()))
+        if url != original:
+            copies.append(url)
+    return {
+        url: tuple(
+            dict.fromkeys(
+                copy for copy in copies if copy != url and not photo_urls.from_reviews(copy)
+            )
+        )
+        for url, copies in grouped.items()
+    }
+
+
+def _matching_staged_photo(
+    staged: Sequence[_StagedPagePhoto], look: photos.PhotoLook | None
+) -> _StagedPagePhoto | None:
+    if look is None:
+        return None
     return next(
         (
-            kept
-            for kept_print, kept in prints
-            if (any_kept or kept.seen_small) and photos.alike(fingerprint, kept_print)
+            photo
+            for photo in staged
+            if photo.look is not None and photos.same_photo(look, photo.look)
         ),
         None,
     )
 
 
-def _keep_for_its_copies(
-    kept_for: dict[str, ProductPhoto], kept: ProductPhoto, group: Sequence[str]
+def _keep_larger_page_photo(
+    kept: _StagedPagePhoto, candidate: _StagedPagePhoto, content: bytes
 ) -> None:
-    """Note `kept` as the photo kept for every link of its copy `group`."""
-    for link in group:
-        kept_for.setdefault(photos.same_key(link), kept)
-
-
-def _kept_copy(kept_for: Mapping[str, ProductPhoto], group: Sequence[str]) -> ProductPhoto | None:
-    """The photo already kept for any link of a copy `group`, if one is."""
-    return next((kept_for[key] for key in map(photos.same_key, group) if key in kept_for), None)
+    kept.copy_links = list(
+        dict.fromkeys(
+            [*kept.copy_links, kept.source_url, candidate.source_url, *candidate.copy_links]
+        )
+    )
+    if (
+        kept.look is not None
+        and candidate.look is not None
+        and candidate.look.pixels > kept.look.pixels
+    ):
+        kept.file.write_bytes(content)
+        kept.source_url = candidate.source_url
+        kept.content_type = candidate.content_type
+        kept.size = candidate.size
+        kept.look = candidate.look
+        kept.face = True if kept.face else candidate.face
+        kept.label = candidate.label or kept.label
+        kept.seen_small = candidate.seen_small
+    elif candidate.face:
+        kept.face = True
 
 
 # How far, in seconds, a look frame's second may be from the pulled frame it names.
@@ -1197,24 +1193,52 @@ def prepare_video_pictures(
     return saved
 
 
-def _photo_at(url: str, as_given: str | None) -> page.Download:
-    """The photo at `url`, else at `as_given`; the error from `url` if neither can be had."""
+@dataclass(frozen=True)
+class _DownloadedPagePhoto:
+    url: str
+    content: bytes
+    content_type: str
+    size: tuple[int, int]
+
+    @property
+    def pixels(self) -> int:
+        return self.size[0] * self.size[1]
+
+
+def _photo_at(url: str, as_given: Sequence[str]) -> _DownloadedPagePhoto:
+    """Use the original if available, else the largest usable page copy."""
     try:
-        return page.download(url, max_bytes=page.MAX_PHOTO_BYTES, what="product photo")
+        return _download_page_photo(url)
     except page.PageUnreadable, OutsideServiceDown:
-        if not as_given:
-            raise
-        try:
-            return page.download(as_given, max_bytes=page.MAX_PHOTO_BYTES, what="product photo")
-        except page.PageUnreadable, OutsideServiceDown:
-            pass
+        largest: _DownloadedPagePhoto | None = None
+        for copy in as_given:
+            try:
+                photo = _download_page_photo(copy)
+            except page.PageUnreadable, OutsideServiceDown:
+                continue
+            if largest is None or photo.pixels > largest.pixels:
+                largest = photo
+        if largest is not None:
+            return largest
         raise
 
 
-def _merge_face(kept: ProductPhoto, url: str, faces: frozenset[str] | None) -> None:
-    """Keep a copy's face mark on a photo being saved in this read."""
-    if kept.pk is None and faces is not None and url in faces:
-        kept.has_face = True
+def _download_page_photo(url: str) -> _DownloadedPagePhoto:
+    photo = page.download(url, max_bytes=page.MAX_PHOTO_BYTES, what="product photo")
+    if photo_urls.from_reviews(photo.final_url):
+        raise page.PageUnreadable("It redirects to a customer review photo")
+    readable = photos.readable(photo.content)
+    size = photos.size_of(readable.content) if readable is not None else None
+    if readable is None or size is None:
+        raise page.PageUnreadable(
+            f"It came back as {photo.content_type or 'an unknown type'}, "
+            f"not a {IMAGE_TYPE_NAMES} image"
+        )
+    if min(size) < photos.SMALLEST_PHOTO:
+        raise page.PageUnreadable(
+            f"It's only {size[0]} by {size[1]} px, too small to be a product photo"
+        )
+    return _DownloadedPagePhoto(url, readable.content, readable.content_type, size)
 
 
 def keep_photo(
@@ -1487,34 +1511,6 @@ def _photos_of_pictures(job: Job) -> _PhotosOfPictures:
     )
 
 
-def _labelled(photo: ProductPhoto, picked_by: list[int]) -> Image:
-    """A photo as the fact check is shown it: by its number, and a frame cut from a page
-    video also by that video, the second it was cut at, the scenes in `picked_by` that picked
-    it and what it shows."""
-    label = f"Photo {photo.position}"
-    if photo.from_video is not None:
-        picked = (
-            f", picked by scene{'s' if len(picked_by) > 1 else ''} "
-            + ", ".join(str(scene) for scene in picked_by)
-            if picked_by
-            else ""
-        )
-        label += (
-            f" (a frame of the product's video {photo.from_video.position} at "
-            f"{photo.at_second:.1f} s{picked}: {photo.note})"
-        )
-    return Image(label=label, key=photo.file)
-
-
-def _video_transcripts(job: Job, *, excluded_videos: Collection[int] = ()) -> list[str]:
-    """What the job's product videos say, in order, including old "music only" notes."""
-    return list(
-        job.product.videos.exclude(position__in=excluded_videos)
-        .exclude(transcript="")
-        .values_list("transcript", flat=True)
-    )
-
-
 def _photos_to_pick_from(photos: Sequence[PhotoInAd], room: int) -> list[ProductPhoto]:
     """The product photos a starting picture's writer picks its photo from, at most `room`,
     in order: every one when they fit, else those in the ad's colour first, then the page's,
@@ -1760,7 +1756,7 @@ def _paid_calls(
 class PlanningProblem:
     """A finding from a planning check to give to the Producer."""
 
-    about: Literal["line", "line_length", "owner_line_length", "ad_length"]
+    about: Literal["line_length", "owner_line_length", "ad_length"]
     detail: str
     reason: str
     # The scene the producer must fix.
@@ -1771,26 +1767,13 @@ class PlanningProblem:
 class PlanReview:
     problems: list[PlanningProblem]
     duration: float | None
-    fact_error: Exception | None
 
 
-def run_checks(job: Job) -> PlanReview:
-    """Review facts and report timing from the current plan, even if facts are unverified."""
-
-    fact_error = None
-    try:
-        facts = fact_findings(job, overlays_only=job.words_page is None and legacy_silent_plan(job))
-    except (
-        BlockedBySafetyFilter,
-        UnusableReply,
-        OutsideServiceDown,
-        UnreadableImage,
-        ReferencePhotoUnusable,
-        NotSetUp,
-        RefusedForMoney,
-    ) as error:
-        facts = []
-        fact_error = error
+def run_checks(job: Job, *, save_review: bool = True) -> PlanReview:
+    """Report speech and ad timing from the current plan."""
+    if save_review:
+        # The historical review marker still records that these scenes can proceed.
+        job.scenes.filter(fact_checked=False).update(fact_checked=True)
     job.refresh_from_db(fields=["target_seconds", "status", "words_page"])
     scenes = list(job.scenes.all())
     duration = ad_seconds(
@@ -1798,10 +1781,20 @@ def run_checks(job: Job) -> PlanReview:
         end_card_seconds=job.words_page["end_card_seconds"] if job.words_page else END_CARD_SECONDS,
     )
     timing = [finding for scene in scenes if (finding := _line_length_finding(scene))]
-    if not timing and job.status != Job.Status.READY_TO_RENDER:
+    if save_review and not timing and job.status != Job.Status.READY_TO_RENDER:
         job.status = Job.Status.READY_TO_RENDER
         job.save(update_fields=["status"])
-    if length_finding := target_length_finding(duration, job.target_seconds):
+    target = job.target_seconds
+    if duration is not None and target is not None and duration < target:
+        timing.append(
+            PlanningProblem(
+                about="ad_length",
+                detail=f"The scenes and end card total {duration:g} seconds, "
+                f"{target - duration:g} seconds short of the {target}-second target.",
+                reason="The planned cuts leave part of the owner's requested length unused.",
+            )
+        )
+    elif length_finding := target_length_finding(duration, target):
         timing.append(
             PlanningProblem(
                 about="ad_length",
@@ -1809,263 +1802,22 @@ def run_checks(job: Job) -> PlanReview:
                 reason=f"The target allows up to {LENGTH_ALLOWANCE_SECONDS} seconds extra.",
             )
         )
-    return PlanReview([*facts, *timing], duration, fact_error)
+    return PlanReview(timing, duration)
 
 
-def fact_findings(job: Job, *, overlays_only: bool = False) -> list[PlanningProblem]:
-    """Check current unreviewed work and return all outstanding factual findings."""
-    conversation = _conversation(job, for_fact_check=True)
-    excluded_videos = _reference_video_positions(job)
-    owner_words = [message.text for message in conversation if message.by == "user"]
-    evidence_source = (
-        {"owner_words": owner_words, "excluded_videos": sorted(excluded_videos)}
-        if excluded_videos
-        else owner_words
-    )
-    evidence = hashlib.sha256(json.dumps(evidence_source).encode()).hexdigest()
-    scenes = list(job.scenes.order_by("number"))
-    pending: dict[int, tuple[LineToCheck, str]] = {}
-    for scene in scenes:
-        given = _fact_input_for(scene, overlays_only=overlays_only)
-        if given is None:
-            continue
-        signature = _fact_input_hash(given)
-        if not _fact_review_is_current(scene, given, signature, evidence):
-            pending[scene.pk] = (given, signature)
-
-    lines = [
-        given
-        for given, _ in pending.values()
-        if not overlays_only or given.overlay or given.end_card_line is not None
-    ]
-    check = (
-        _ask_fact_check(job, lines, conversation, pay_once=True, excluded_videos=excluded_videos)
-        if lines
-        else None
-    )
-    verdicts = {verdict.scene: verdict for verdict in check.lines} if check is not None else {}
-    if pending:
-        # Keep the paid receipt outside this transaction. If saving stops halfway, the same
-        # full batch is still pending and replays that receipt. A concurrent edit is left alone.
-        with transaction.atomic():
-            current = Job.with_dropped.select_for_update().get(pk=job.pk)
-            scenes = list(current.scenes.select_for_update().order_by("number"))
-            for scene in scenes:
-                asked = pending.get(scene.pk)
-                if asked is None:
-                    continue
-                given, signature = asked
-                current_given = _fact_input_for(scene, overlays_only=overlays_only)
-                if current_given is None or signature != _fact_input_hash(current_given):
-                    continue
-                verdict = verdicts.get(given.scene)
-                scene.fact_checked = verdict is None or verdict.verdict == "ok"
-                scene.fact_check_input = signature
-                if not scene.fact_checked and verdict is not None:
-                    scene.fact_problems.append(
-                        {
-                            "wrong": verdict.wrong,
-                            "problem": verdict.problem,
-                            "page_says": verdict.page_says,
-                            "owner_evidence": evidence,
-                        }
-                    )
-                scene.save(update_fields=["fact_checked", "fact_check_input", "fact_problems"])
-
-    findings = []
-    for scene in scenes:
-        given = _fact_input_for(scene, overlays_only=overlays_only)
-        if given is None:
-            continue
-        if not _fact_review_is_current(scene, given, _fact_input_hash(given), evidence):
-            continue
-        problem = _last_fact_problem(scene, evidence)
-        if problem is not None:
-            findings.append(
-                PlanningProblem(
-                    about="line",
-                    detail=f"Scene {scene.number}: {problem['problem']}",
-                    reason=f"The page says: {problem['page_says']}",
-                    scene=scene,
-                )
-            )
-    return findings
-
-
-def _fact_input_hash(given: LineToCheck) -> str:
-    # Renumbering doesn't change the review, but moving the end card to a different scene does.
-    return hashlib.sha256(given.model_dump_json(exclude={"scene"}).encode()).hexdigest()
-
-
-def _fact_review_is_current(
-    scene: Scene, given: LineToCheck, signature: str, evidence: str
-) -> bool:
-    if scene.fact_check_input:
-        if scene.fact_check_input != signature:
-            return False
-    elif (scene.job.end_card or scene.kind == Scene.Kind.TEXT) and given.end_card_line is not None:
-        # Before these receipts, a verdict on the last scene might cover only the planned text.
-        return False
-    return scene.fact_checked or _last_fact_problem(scene, evidence) is not None
-
-
-def _last_fact_problem(scene: Scene, evidence: str) -> dict[str, Any] | None:
-    """Reuse a saved finding until the scene or the owner's evidence changes."""
-    if not scene.fact_checked and scene.fact_problems:
-        last = scene.fact_problems[-1]
-        # A pre-upgrade row can already have received a rewrite and need a fresh check.
-        if not last.get("rewritten", False) and last.get("owner_evidence", evidence) == evidence:
-            return cast(dict[str, Any], last)
-    return None
-
-
-def check_words_page(job: Job, words: list[str]) -> str:
-    """Report claims in the retained, rendered page without changing the page or script."""
-    if not words:
-        return "The words page has no readable text to check."
-    checked = _ask_fact_check(
-        job,
-        [LineToCheck(scene=0, line="", overlay="\n".join(words))],
-        _conversation(job, skip_attachment_only_agent_messages=True, for_fact_check=True),
-        pay_once=True,
-    )
-    verdict = checked.lines[0]
-    if verdict.verdict == "ok":
-        return "The fact check reported no problems in the words page."
-    return f"Words page fact check: {verdict.problem} What the shop page says: {verdict.page_says}"
-
-
-def _ask_fact_check(
-    job: Job,
-    lines: list[LineToCheck],
-    conversation: list[ChatMessage],
-    *,
-    pay_once: bool = False,
-    excluded_videos: set[int] | None = None,
-) -> FactCheck:
-    """Have `lines`, and what their scenes show, checked against the page and what the user
-    said. With `pay_once`, a check already made with the same evidence is answered from its
-    record."""
-    if excluded_videos is None:
-        excluded_videos = _reference_video_positions(job)
-    showing = [line.scene for line in lines if line.shows]
-    # What a scene shows may be supported by how the product looks in its photos: those in
-    # the ad's colour, and those the scenes picked from the library (spec #210 point 11),
-    # among them the frames cut from the page videos, which show how the shop uses it. A
-    # script where the person talks throughout is checked on text alone.
-    positions = library_sheets.photo_positions(job) if showing else {}
-    ad_photos = photos_for_ad(job).exclude(from_video__position__in=excluded_videos)
-    if excluded_videos and positions:
-        kept_positions = set(ad_photos.values_list("position", flat=True))
-        positions = {
-            item: position for item, position in positions.items() if position in kept_positions
-        }
-    picked_by: dict[int, list[int]] = {}
-    for scene in job.scenes.filter(number__in=showing).order_by("number"):
-        for picture in scene.scene_pictures:
-            position = positions.get(picture["number"])
-            if position is not None and scene.number not in picked_by.get(position, []):
-                picked_by.setdefault(position, []).append(scene.number)
-    # A plan may mark no photo in the ad's colour: then every photo that fits is shown, with
-    # the scenes' own picks always among them.
-    marked = ad_photos.filter(shows_product_colour=True).exists()
-    photos: list[ProductPhoto] = []
-    if showing:
-        if marked:
-            shown = Q(shows_product_colour=True)
-        else:
-            fits = _photos_to_pick_from(
-                list(ad_photos.order_by("position")), clip_judge.MOST_PICTURES - len(picked_by)
-            )
-            shown = Q(position__in=[photo.position for photo in fits])
-        photos = list(
-            ad_photos.filter(shown | Q(position__in=picked_by))
-            .select_related("from_video")
-            .order_by("position")
-        )
-    video_positions = (
-        set(
-            job.product.videos.exclude(position__in=excluded_videos).values_list(
-                "position", flat=True
-            )
-        )
-        if excluded_videos
-        else None
-    )
-    handoff = FactCheckHandoff(
-        page_text=page.for_model(job.product.page_text),
-        conversation=conversation,
-        product_colour=job.product_colour,
-        lines=lines,
-        video_transcripts=_video_transcripts(job, excluded_videos=excluded_videos),
-        video_moments=library_sheets.moments_text(job, positions=video_positions),
-    )
-    numbers = [line.scene for line in lines]
-    output = fact_check_for(numbers, showing=showing)
-    planned_scenes = list(
-        job.scenes.filter(number__in=numbers)
-        .exclude(on_screen="")
-        .order_by("number")
-        .values_list("number", flat=True)
-    )
-    instructions = FACT_CHECK_INSTRUCTIONS
-    if planned_scenes:
-        named = ", ".join(map(str, planned_scenes))
-        instructions += f"\nFor scenes {named} from the plan form, also apply these rules.\n"
-        instructions += PLAN_FORM_FACT_RULES
-    instructions = presenter_words(job.person_gender).render(instructions)
-
-    def ask(images: list[Image]) -> FactCheck:
-        return call_model(
-            job=job,
-            purpose="fact_check",
-            instructions=instructions,
-            handoff=handoff,
-            output=output,
-            images=images,
-            pay_once=pay_once,
-        )
-
-    checked, left_out = past_the_safety_filter(
-        ask, [_labelled(photo, picked_by.get(photo.position, [])) for photo in photos]
-    )
-    if left_out:
-        post_left_out_by_the_filter(
-            job, [image.label for image in left_out], "the script's facts were checked"
-        )
-    return checked
-
-
-def _reference_video_positions(job: Job) -> set[int]:
-    """Keep a dual-use attachment's library watch available for movement, away from facts."""
-    if job.session_id is None:
-        return set()
-    files = ReferenceAdBreakdown.objects.filter(session_id=job.session_id).values("file")
-    return set(job.product.videos.filter(file__in=files).values_list("position", flat=True))
-
-
-def _fact_input_for(scene: Scene, *, overlays_only: bool) -> LineToCheck | None:
-    given = _to_check(scene, overlays_only=overlays_only)
-    if scene.kind == Scene.Kind.TEXT and not (given.end_card_line or given.end_card_price):
-        # Review a text cut's visible words through the words page.
-        return None
-    return given
-
-
-def _to_check(scene: Scene, *, overlays_only: bool = False) -> LineToCheck:
+def _to_check(scene: Scene) -> LineToCheck:
     """The scene's claims, including legacy on-screen words when the ad displays them."""
     has_words_page = scene.job.words_page is not None
     text_only = scene.kind == Scene.Kind.TEXT
-    overlays_only = overlays_only or text_only
     end_line, end_price = (
         _end_card_words(scene.job) if not has_words_page and _is_last(scene) else (None, None)
     )
     return LineToCheck(
         scene=scene.number,
-        line="" if overlays_only else scene.line,
-        shows=None if overlays_only else scene.shows or None,
-        usage=None if overlays_only else scene.usage or None,
-        result=None if overlays_only else scene.result or None,
+        line="" if text_only else scene.line,
+        shows=None if text_only else scene.shows or None,
+        usage=None if text_only else scene.usage or None,
+        result=None if text_only else scene.result or None,
         overlay=None if has_words_page or text_only else scene.overlay or None,
         end_card_line=end_line,
         end_card_price=end_price,
@@ -2195,40 +1947,19 @@ def _shorten_line(job: Job, scene: Scene, most_words: int) -> None:
 
 
 def _new_line(scene: Scene, line: str) -> None:
-    """Give the scene a rewritten line, which is fact checked again."""
+    """Keep the previous line and save the shorter one."""
     remember_line(scene)
     scene.change_line(" ".join(line.split()))
-    scene.fact_checked = False
-    scene.fact_check_input = ""
-    scene.fact_problems = []
-    scene.save(
-        update_fields=[
-            "line",
-            "shortened_from",
-            "owner_words",
-            "status",
-            "fact_checked",
-            "fact_check_input",
-            "fact_problems",
-        ]
-    )
+    scene.save(update_fields=["line", "shortened_from", "owner_words", "status"])
 
 
 def why_the_checks_passed(job: Job) -> str:
     """Describe the checks that found no problems in this plan."""
 
-    if job.words_page is None and legacy_silent_plan(job):
-        return "Every overlay and the end card match the page or what the shop owner said."
-    facts = (
-        "Every line matches the product page or what you told me."
-        if job.produced.filter(kind="finished_ad").exists()
-        else "Every line matches the product page."
-    )
+    speech = "Every spoken line fits its clip."
     if job.target_seconds is None:
-        return facts
-    return (
-        facts.rstrip(".") + f", and the planned cuts fit your {job.target_seconds}-second target."
-    )
+        return speech
+    return f"{speech} The planned cuts fit your {job.target_seconds}-second target."
 
 
 def why_the_checks_havent_passed(job: Job) -> str | None:
@@ -3361,7 +3092,7 @@ def _as_the_last_try_filmed_it(scene: Scene, step: SceneStep) -> ProducedItem:
         # step snapshot too; an automatic give-up must not undo that outside change.
         for name, value in {"owner_words": [], **filmed.scene_row}.items():
             setattr(scene, name, value)
-        # A try's new line, or what it shows, was fact checked before it was filmed.
+        # The kept filmed row counts as settled in the historical review fields.
         if (scene.line, scene.shows, scene.result) != was:
             scene.fact_checked = True
             scene.fact_check_input = ""
@@ -4371,7 +4102,7 @@ def _bring_back(scene: Scene, number: int, *, show: bool) -> GoneBack:
             require_key_moment_mark_for_replacement(scene, earlier.clip)
         for field, value in version_scene_row(earlier).items():
             setattr(scene, field, value)
-        # This exact row and clip were checked together when filmed.
+        # A restored row with its clip counts as settled in the historical review fields.
         if earlier.clip is not None:
             scene.fact_checked = True
             scene.fact_check_input = ""
@@ -4800,18 +4531,9 @@ class AdTimeline:
     repeat_music: bool = False
     beat_cuts: tuple[int, ...] = ()
     end_card_seconds: float = END_CARD_SECONDS
-    ending: MusicJoin | NoEnding | None = None
-
-    @property
-    def music_join(self) -> MusicJoin | None:
-        return self.ending if isinstance(self.ending, MusicJoin) else None
 
     def ending_record(self) -> dict[str, Any] | None:
-        """How the music ends, as saved on the finished ad (ProducedItem.music_ending)."""
-        if isinstance(self.ending, MusicJoin):
-            return self.ending.record()
-        if isinstance(self.ending, NoEnding):
-            return {"faded": self.ending.why}
+        """New joins play the song's opening without a recorded splice."""
         return None
 
     @property
@@ -4842,8 +4564,6 @@ class AdTimeline:
         result.append(
             f"End card starts at {self.end_card_start:g}. The ad is {self.seconds:g} seconds long."
         )
-        if line := music_ending_line(self.ending_record()):
-            result.append(line)
         return result
 
     def records(self) -> list[dict[str, Any]]:
@@ -5000,7 +4720,6 @@ def ad_timeline(
     heard = []
     timed = []
     last_words: list[float | None] = []
-    first_word: float | None = None
     warnings: list[tuple[notices.Kind, str]] = []
     for part in scenes:
         scene, clip, transcript = part.scene, part.clip, part.transcript
@@ -5048,9 +4767,6 @@ def ad_timeline(
                 speech = _words_in_window(speech, begin, end)
             lengths.append(end - begin)
             spoken = _words_in_window(words, begin, end) if limited else words
-            opening_words = spoken if window is not None else speech
-            if not measured and opening_words:
-                first_word = opening_words[0]["start"] - begin
             last_word = assembly.last_word_end(spoken)
             if spoken and not assembly.usable_last_word(last_word, held):
                 warnings.append(
@@ -5080,8 +4796,7 @@ def ad_timeline(
         frame = None
         if window is not None or clean is not None:
             assert clip is not None
-            opening = assembly.opening_silence(first_word, lengths[0]) if not measured else 0.0
-            frame = _first_window_frame(clip, begin + opening, end)
+            frame = _first_window_frame(clip, begin, end)
         source_frames.append(frame)
         clip_starts.append(begin)
         measured.append(
@@ -5095,12 +4810,10 @@ def ad_timeline(
     no_footage = [part.clip is None for part in scenes]
     align_with_words = bool(page) or any(no_footage)
     fixed = [text_only or sound for text_only, sound in zip(no_footage, sounded, strict=True)]
-    opening = assembly.opening_silence(first_word, lengths[0])
     end_card_seconds = page["end_card_seconds"] if page else END_CARD_SECONDS
     repeat_music = assembly.music_can_repeat(has_words_layer=bool(page), has_speech=any(sounded))
     # Beats are read only as far as the ad can reach, never the whole song.
     beat_room = 0.0 if repeat_music else MUSIC_BEAT_ROOM_SECONDS
-    opening_beats: list[float] | None = None
     if music is not None and not all(fixed):
         basis = "selected" if any(windows) else "planned"
         held_lengths = [row[2] for row in measured]
@@ -5118,7 +4831,6 @@ def ad_timeline(
                 )
             )
         else:
-            opening_beats = found.times
             playable_from = [
                 max(
                     assembly.minimum_film_seconds(opening=index == 0),
@@ -5164,7 +4876,6 @@ def ad_timeline(
                     start, end = assembly.spoken_clip_bounds(
                         clip_starts[index],
                         lengths[index],
-                        opening if index == 0 else 0.0,
                         last_words[index],
                     )
                     played_lengths[index] = round(end - start, 3)
@@ -5197,13 +4908,11 @@ def ad_timeline(
     for index, (_, _, held) in enumerate(measured):
         if keep_ends[index]:
             clip_starts[index] = max(0.0, held - lengths[index])
-    # Only a spoken opening trims its lead-in beyond the selected clip start.
     placed = assembly.planned_cuts(
         [
             (scene.number, clip, length, "" if page or clip is None else scene.overlay)
             for (scene, clip, _), length in zip(measured, lengths, strict=True)
         ],
-        opening_cut=opening,
         last_words=last_words,
         sounded=sounded,
         clip_starts=clip_starts,
@@ -5220,11 +4929,6 @@ def ad_timeline(
         if not (short or moved):
             continue
         changes = adjustments[index]
-        if index == 0 and opening > 0 and first_word is not None:
-            changes.append(
-                f"Scene {cut.scene}'s cut starts just before its first word at "
-                f"clip second {clip_starts[0] + first_word:g}."
-            )
         spoken_end = spoken_ends[index]
         if spoken_end is not None and round(cut.clip_end, 3) < round(spoken_end, 3):
             changes.append(
@@ -5261,33 +4965,6 @@ def ad_timeline(
                 f"{length} There is no video frame in that cut. Choose a wider window."
             )
     captions = assembly.captions(placed, timed)
-    ending: MusicJoin | NoEnding | None = None
-    if music is not None:
-        if all(fixed):
-            opening_beats = music_beats(
-                music,
-                through=sum(row[2] for row in measured) + end_card_seconds + beat_room,
-                repeat=repeat_music,
-            ).times
-        card_start = placed[-1].end
-        ending = music_join(
-            music,
-            Placement(
-                card_start=card_start,
-                ad_seconds=round(card_start + end_card_seconds, 3),
-                opening_beats=opening_beats,
-                cuts=[cut.start for cut in placed[1:]],
-                speech=assembly.speech_times(placed, captions, sounded=sounded, heard=heard),
-            ),
-        )
-        if isinstance(ending, NoEnding):
-            warnings.append(
-                (
-                    notices.MUSIC_ENDING_NOT_FOUND,
-                    "The music fades out at the ad's end instead of ending on its song's own "
-                    f"final hit: {ending.why}.",
-                )
-            )
     return AdTimeline(
         placed,
         captions,
@@ -5299,7 +4976,6 @@ def ad_timeline(
         repeat_music=repeat_music,
         beat_cuts=beat_cuts,
         end_card_seconds=end_card_seconds,
-        ending=ending,
     )
 
 
@@ -5360,7 +5036,6 @@ def assemble_ad(
             words_layer=layer,
             music_mix=music_mix,
             music_timing=timeline.music_timing,
-            music_ending=timeline.music_join,
             loudness_problem=loudness_problems.append,
         )
         for problem in loudness_problems:
@@ -5590,8 +5265,6 @@ def _conversation(
     job: Job,
     *,
     until: datetime | None = None,
-    skip_attachment_only_agent_messages: bool = False,
-    for_fact_check: bool = False,
 ) -> list[ChatMessage]:
     """What the user and the producer have said, for the models that plan and check the ad
     and plan its scenes: all of it, or what was said by `until`. Facts may come from the
@@ -5602,23 +5275,10 @@ def _conversation(
         # A job started before sessions existed has no conversation.
         return []
     said = waiting_messages.read_for_check(job.session, until=until)
-    if skip_attachment_only_agent_messages:
-        # Showing the joined ad supplies no evidence for checking its words.
-        said = [message for message in said if message.role != Message.Role.AGENT or message.text]
     conversation = []
     for message in said:
         owner = message.role == Message.Role.USER
-        if for_fact_check and (card := message.answers_plan_card) is not None:
-            if not owner:
-                # A receipt repeats the Producer's proposed idea, which cannot support claims.
-                continue
-            # Import here because the card uses the Producer's tools, which use work.
-            from agents.plan_card import owner_answer_for_facts
-
-            text = owner_answer_for_facts(card)
-            if not text:
-                continue
-        else:
-            text = messages.as_read(message)
-        conversation.append(ChatMessage(by="user" if owner else "producer", text=text))
+        conversation.append(
+            ChatMessage(by="user" if owner else "producer", text=messages.as_read(message))
+        )
     return conversation

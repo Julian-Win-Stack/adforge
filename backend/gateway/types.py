@@ -1,6 +1,6 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
 
@@ -96,12 +96,14 @@ class UnusableReply(Exception):
         output_tokens: int,
         cached_tokens: int = 0,
         cache_write_tokens: int = 0,
+        thinking_mismatches: int | None = None,
     ) -> None:
         super().__init__(message)
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
         self.cached_tokens = cached_tokens
         self.cache_write_tokens = cache_write_tokens
+        self.thinking_mismatches = thinking_mismatches
 
 
 class AnswerBrokeItsRules(UnusableReply):
@@ -233,6 +235,9 @@ class ToolUse(Handoff):
     arguments: dict[str, Any]
     result: str
     pictures: list[Shown] = Field(default_factory=list)
+    # The model's reasoning items from the turn that made this call, given back right before
+    # it: only on a turn's first call, and only since the owner last spoke.
+    reasoning: list[dict[str, Any]] = Field(default_factory=list)
 
     @model_serializer(mode="wrap")
     def _no_pictures_left_out(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -240,6 +245,8 @@ class ToolUse(Handoff):
         dumped: dict[str, Any] = dump(self)
         if not self.pictures:
             dumped.pop("pictures", None)
+        if not self.reasoning:
+            dumped.pop("reasoning", None)
         return dumped
 
 
@@ -311,6 +318,9 @@ class TurnRequest:
     handoff: TurnHandoff
     tools: tuple[ToolSpec, ...]
     images: tuple[LoadedImage, ...] = ()
+    on_reasoning_dropped: Callable[[str], None] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True)
@@ -329,6 +339,8 @@ class Turn:
 
     says: str
     calls: tuple[ToolRequest, ...]
+    # The turn's provider reasoning blocks, given back with its calls on later turns.
+    reasoning_items: tuple[dict[str, Any], ...] = ()
 
 
 def step_line_text(value: object) -> str | None:
@@ -351,6 +363,9 @@ class TurnReply:
     input_tokens: int
     output_tokens: int
     reasoning: str = ""
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    thinking_mismatches: int | None = None
 
 
 class AgentProvider(Protocol):
@@ -473,11 +488,11 @@ MOST_CLIP_SECONDS = 20
 LEAST_CLIP_SECONDS = 1
 
 
-# Boreal-H3 makes B-roll clips of 5 to 15 whole seconds, and takes up to 9 example pictures,
+# Boreal-H3 makes B-roll clips of 3 to 15 whole seconds, and takes up to 9 example pictures,
 # the first 5 for free (docs/adr/0012-legacy/broll-picture-logic.md, "What Boreal-H3 takes"; spec
 # #210 point
 # 13 and Further Notes).
-LEAST_BROLL_SECONDS = 5
+LEAST_BROLL_SECONDS = 3
 MOST_BROLL_SECONDS = 15
 MOST_EXAMPLE_PICTURES = 9
 FREE_EXAMPLE_PICTURES = 5

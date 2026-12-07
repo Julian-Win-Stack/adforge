@@ -1,4 +1,4 @@
-"""No library picture that fails the on-screen check is shown on screen in an ad (#1182)."""
+"""The Producer sees the verdict on a picture used for the words page or a scene start."""
 
 from pathlib import Path
 from typing import Any
@@ -8,12 +8,18 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.producer_words import WORDS_PAGE_RULES
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import ModelRequestFailed
 from jobs import ad_words, end_card_example, library, library_items, on_screen_check, words_page
 from jobs.models import Job, LibraryItem, ProducedItem, SceneAgentRun
-from jobs.notices import ON_SCREEN_CHECK_FAILED, ON_SCREEN_OWNER_OVERRIDE, ON_SCREEN_REFUSED
+from jobs.notices import (
+    ON_SCREEN_CHECK_FAILED,
+    ON_SCREEN_FAILED_SHOWN,
+    ON_SCREEN_OWNER_OVERRIDE,
+    ON_SCREEN_REFUSED,
+)
 from jobs.work import end_card_photo
 
 from .conftest import ScriptedProducer, handoffs, picture, recorded, results_of
@@ -80,7 +86,7 @@ def _card(name: str) -> tuple[str, dict[str, Any]]:
     return "write_words_page", {"ad": 1, "html": f'<p>Shop now</p><img src="{name}">'}
 
 
-def test_a_failing_picture_on_the_end_card_is_refused_before_drawing_and_a_passing_one_joins(
+def test_a_failing_picture_is_drawn_and_reported_before_a_passing_one_joins(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -104,17 +110,21 @@ def test_a_failing_picture_on_the_end_card_is_refused_before_drawing_and_a_passi
         "Here's the ad.",
     )
 
-    refused, stored = results_of("write_words_page")
-    assert refused.startswith("Refused:")
-    assert failing in refused and BUYER_REASON in refused and passing in refused
+    warned, stored = results_of("write_words_page")
+    assert warned.startswith("Stored the words page")
+    assert (
+        f"Drawn, though these pictures failed the on-screen check: {failing}: {BUYER_REASON}"
+        in warned
+    )
     assert stored.startswith("Stored the words page")
-    assert len(drawn) == 1 and passing in drawn[0]
+    assert len(drawn) == 2 and failing in drawn[0] and passing in drawn[1]
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
-    ((_, text),) = recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
-    assert failing in text
+    assert not recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
+    ((_, text),) = recorded(api, producer.session_id, kind=ON_SCREEN_FAILED_SHOWN.name)
+    assert text.startswith("write_words_page: Drawn") and failing in text
 
 
-def test_when_every_photo_fails_the_producer_is_told_to_make_a_clean_picture_and_may_show_it(
+def test_when_every_photo_fails_the_producer_may_show_one_or_make_a_clean_picture(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -125,8 +135,10 @@ def test_when_every_photo_fails_the_producer_is_told_to_make_a_clean_picture_and
     for item in job.product.library.all():
         _answered(job, item.number, "no", "Covered by text.")
     _drawn(monkeypatch)
-    producer.told("Make the end card.", _card(_name(job, 1)), "I'll make a clean picture.")
-    assert "make_picture" in results_of("write_words_page")[-1]
+    producer.told("Make the end card.", _card(_name(job, 1)), "The page is drawn.")
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Stored the words page")
+    assert f"{_name(job, 1)}: Covered by text." in answer
 
     label = library.PictureLabel(
         kind="side", side="front", alone="yes", colour="green", label="The product, made clean."
@@ -210,38 +222,53 @@ def test_the_owners_own_ask_starts_a_scene_from_a_failing_shop_photo(
     assert recorded(api, producer.session_id, kind=ON_SCREEN_OWNER_OVERRIDE.name)
 
 
-def test_the_owners_own_ask_puts_a_failing_picture_on_the_end_card(
+@pytest.mark.real_words_page
+def test_words_page_reports_a_script_font_and_failed_picture_in_the_same_answer(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     api: APIClient,
 ) -> None:
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    job.target_seconds = 20
+    job.save(update_fields=["target_seconds"])
     buyer = _buyer_photo(job)
     _answered(job, buyer.number, "no", BUYER_REASON)
-    drawn = _drawn(monkeypatch)
     failing = _name(job, buyer.number)
-    ask = f"Put picture {buyer.number} on the end card, I like it."
-    tool, arguments = _card(failing)
-
     producer.told(
-        ask,
-        (tool, arguments | {"owner_picture_quote": "Put picture 1 on the end card."}),
-        (tool, arguments | {"owner_picture_quote": ask}),
-        "Done.",
+        "Make the end card.",
+        (
+            "write_words_page",
+            {
+                "ad": 1,
+                "html": "<script>document.body.replaceChildren()</script>"
+                f'<p style="font-family: Missing">Shop now</p><img src="{failing}">',
+                "end_card_seconds": 6,
+            },
+        ),
+        "The end card is drawn.",
     )
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Stored the words page")
+    assert "A script was removed: the page runs no script." in answer
+    assert 'The font "Missing" was not given, so the fallback font is drawn.' in answer
+    assert (
+        f"Drawn, though these pictures failed the on-screen check: {failing}: {BUYER_REASON}"
+        in answer
+    )
+    assert (
+        "The end card is 2.5 seconds, the nearest allowed length to 6 (2 to 2.5 for this ad)."
+        in answer
+    )
+    job.refresh_from_db()
+    assert job.words_page is not None
+    assert job.words_page["end_card_seconds"] == 2.5
+    assert "Shop now" in job.words_page["text"]
+    assert not recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
 
-    refused, stored = results_of("write_words_page")
-    assert refused.startswith("Refused:")
-    assert stored.startswith("Stored the words page")
-    assert len(drawn) == 1 and failing in drawn[0]
-    ((_, text),) = recorded(api, producer.session_id, kind=ON_SCREEN_OWNER_OVERRIDE.name)
-    assert failing in text
 
-
-def test_the_owner_saying_no_to_a_picture_does_not_put_it_on_the_end_card_but_a_list_does(
+def test_the_page_reports_every_failing_picture_without_a_quote(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -253,19 +280,55 @@ def test_the_owner_saying_no_to_a_picture_does_not_put_it_on_the_end_card_but_a_
     _answered(job, 1, "no", "Covered by text.")
     _answered(job, buyer.number, "no", BUYER_REASON)
     drawn = _drawn(monkeypatch)
-    tool, arguments = _card(_name(job, 1))
-    both = arguments | {
-        "html": f'<img src="{_name(job, 1)}"><img src="{_name(job, buyer.number)}">'
-    }
-
-    no = f"Don't put picture {buyer.number} on the end card."
-    producer.told(no, (tool, both | {"owner_picture_quote": no}), "OK.")
-    assert results_of("write_words_page")[-1].startswith("Refused:")
-
-    listed = f"Put photos 1 and {buyer.number} on the end card."
-    producer.told(listed, (tool, both | {"owner_picture_quote": listed}), "Done.")
-    assert results_of("write_words_page")[-1].startswith("Stored the words page")
+    first, second = _name(job, 1), _name(job, buyer.number)
+    producer.told(
+        "Use both photos on the end card.",
+        ("write_words_page", {"ad": 1, "html": f'<img src="{first}"><img src="{second}">'}),
+        "The end card is drawn.",
+    )
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Stored the words page")
+    assert f"{first}: Covered by text." in answer and f"{second}: {BUYER_REASON}" in answer
     assert len(drawn) == 1
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    tool = tools["write_words_page"]
+    assert "owner_picture_quote" not in tool.arguments.model_fields
+    assert " ".join(WORDS_PAGE_RULES.split()) in " ".join(tool.description.split())
+
+
+def test_discarded_picture_references_do_not_warn_that_the_picture_was_drawn(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+) -> None:
+    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    buyer = _buyer_photo(job)
+    _answered(job, buyer.number, "no", BUYER_REASON)
+    failing = _name(job, buyer.number)
+    _drawn(monkeypatch)
+    producer.told(
+        "Render only the words on the end card.",
+        (
+            "write_words_page",
+            {
+                "ad": 1,
+                "html": f"""
+            <!-- {failing} -->
+            <object><img src="{failing}"></object>
+            <p data-start="100"><img src="{failing}"></p>
+            <p>Shop now</p>
+        """,
+            },
+        ),
+        "The end card is drawn.",
+    )
+    answer = results_of("write_words_page")[-1]
+    assert answer.startswith("Stored the words page")
+    assert "Drawn, though these pictures failed the on-screen check" not in answer
+    assert not recorded(api, producer.session_id, kind=ON_SCREEN_FAILED_SHOWN.name)
 
 
 def test_neither_end_card_picks_a_failing_photo_and_the_producer_reads_why(
@@ -315,7 +378,7 @@ def test_a_page_photo_that_never_entered_the_library_is_not_the_end_card_photo(
     assert chosen is not None and chosen.file != unchecked
 
 
-def test_a_failed_check_keeps_no_answer_and_the_picture_is_refused_as_unchecked(
+def test_a_failed_check_keeps_no_answer_and_reports_that_the_page_drew_it_unchecked(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -334,9 +397,10 @@ def test_a_failed_check_keeps_no_answer_and_the_picture_is_refused_as_unchecked(
     producer.told("Make the end card.", _card(_name(job, 1)), "I'll try again later.")
 
     answer = results_of("write_words_page")[-1]
-    assert answer.startswith("Refused:") and on_screen_check.COULD_NOT_CHECK in answer
+    assert answer.startswith("Stored the words page") and on_screen_check.COULD_NOT_CHECK in answer
     assert job.product.library.get(number=1).on_screen == ""
     assert recorded(api, producer.session_id, kind=ON_SCREEN_CHECK_FAILED.name)
+    assert recorded(api, producer.session_id, kind=ON_SCREEN_FAILED_SHOWN.name)
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")

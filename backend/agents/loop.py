@@ -101,14 +101,6 @@ class Failed(Exception):
     did before it failed, as a notice shown to the shop owner, stays."""
 
 
-class PartialFailure(Exception):
-    """A tool has independent findings to return alongside an expected external failure."""
-
-    def __init__(self, error: Exception, findings: str) -> None:
-        self.error = error
-        super().__init__(findings)
-
-
 class RequiredStepBlocked(Exception):
     """Required ad work exhausted its safety-filter handling: end this run, without
     retrying the producer's turn or running any of its remaining tools."""
@@ -226,6 +218,12 @@ WHY = (
     "with the call for the people who review your work; the tool doesn't read it."
 )
 
+NOT_ASKED = (
+    "What does this ad need that this form did not ask? Write as much as you need about an "
+    "unusual case, a worry or something a later step must know. This note is kept and shown "
+    'back to you at later steps. Write "nothing" if there is nothing to add.'
+)
+
 
 @cache
 def _with_why(tool: type[Tool]) -> type[BaseModel]:
@@ -234,6 +232,15 @@ def _with_why(tool: type[Tool]) -> type[BaseModel]:
     if "why" in tool.model_fields:
         raise TypeError(f"the {tool.name} tool has its own `why`, which the agent's would hide")
     return create_model(tool.__name__, __base__=tool, why=(str, Field(description=WHY)))
+
+
+@cache
+def _with_later_note(arguments: type[BaseModel]) -> type[BaseModel]:
+    if "not_asked" in arguments.model_fields:
+        raise TypeError(f"{arguments.__name__} already defines the reserved field `not_asked`")
+    return create_model(
+        arguments.__name__, __base__=arguments, not_asked=(str, Field(description=NOT_ASKED))
+    )
 
 
 @dataclass(frozen=True)
@@ -252,6 +259,7 @@ class Agent:
     # Whether each of its tools takes a required `why`, kept on the call's row (spec #247
     # point 7): the producer's do.
     asks_why: bool = False
+    asks_for_later_note: bool = False
     # Whether the shop owner's pause holds it: its tools that aren't free answer paused while
     # it does (`Tool.runs_while_paused`). The producer's are.
     pausable: bool = False
@@ -287,6 +295,8 @@ class Agent:
 
     def tool_specs(self) -> list[ToolSpec]:
         specs = [tool.spec(asks_why=self.asks_why) for tool in self.tools]
+        if self.asks_for_later_note:
+            specs = [replace(spec, arguments=_with_later_note(spec.arguments)) for spec in specs]
         if self.tool_guidance is None:
             return specs
         return [
@@ -583,9 +593,11 @@ def _turns(
                         turn_stamp=stamp,
                         tool=asked.tool,
                         call_id=asked.call_id,
+                        # The turn's reasoning goes with its first call.
+                        reasoning_items=list(turn.reasoning_items) if number == 0 else [],
                         **_why_apart(agent, asked.arguments),
                     )
-                    for asked in turn.calls
+                    for number, asked in enumerate(turn.calls)
                 ]
             if not calls:
                 if agent.holds_the_turn is not None and agent.holds_the_turn(session):
@@ -618,11 +630,18 @@ def _decide_which_arrived_mid_work(locked: Session) -> None:
 
 def _why_apart(agent: Agent, arguments: dict[str, Any]) -> dict[str, Any]:
     """A call's row fields from the arguments it was asked with: for an agent that asks why,
-    the `why` apart from the tool's own arguments. A `why` that isn't words is none."""
+    the `why` apart from the tool's own arguments. The Producer's last box is kept apart
+    too. A field that isn't words is empty."""
+    fields: dict[str, Any] = {}
+    if agent.asks_for_later_note:
+        arguments = arguments.copy()
+        note = arguments.pop("not_asked", None)
+        fields["left_for_later"] = note.strip() if isinstance(note, str) else ""
     if not agent.asks_why:
-        return {"arguments": arguments}
+        return {**fields, "arguments": arguments}
     why = arguments.get("why")
     return {
+        **fields,
         "arguments": {key: value for key, value in arguments.items() if key != "why"},
         "why": why.strip() if isinstance(why, str) else "",
     }
@@ -846,11 +865,10 @@ def settle(
     handed back, as a ToolAnswer: whatever the tool does, refuses or raises, the agent is
     answered and the run goes on. A call not `counted` against the limit is code's work, as
     the fixing agent's is, not an answer to the shop owner's message. A `new` call, just
-    asked for, of an agent that asks why is refused when it has no `why`, once per tool in
-    the session; one `restarted`, left unfinished by a worker that stopped, is run as it was
-    asked. Either one run with no `why` is said in red. A `new` call of a turn the shop
-    owner cut since it began is left unrun for the caller to answer, and settle gives False;
-    otherwise True."""
+    asked for, or one `restarted` after a worker stopped, runs as asked. When either runs
+    without the required `why`, its answer reminds the agent and a warning is recorded.
+    A `new` call from a turn the shop owner cut is left unrun for the caller to answer.
+    In that case settle returns False. Otherwise it returns True."""
     from . import producer_tips
 
     if new:
@@ -874,6 +892,7 @@ def settle(
         None if committed else next((tool for tool in agent.tools if tool.name == call.tool), None)
     )
     blocked = None
+    ran_without_why = False
     with tracing.tool(call.tool, call.arguments, why=call.why) as traced:
         # Kept before the tool runs, for the scene steps it starts to find. A tool run again
         # after a restart is traced again, and the steps it starts then go inside that run.
@@ -895,8 +914,6 @@ def settle(
                 "plainly that you hit the limit of work for one message, what is done so far, "
                 "and that sending a message lets you carry on."
             )
-        elif new and agent.asks_why and not call.why and not _asked_why_before(agent, call):
-            answer = ToolAnswer.cant(f"{NO_WHY} Nothing was done.")
         elif _held_by_the_pause(agent, call, tool, exempt=not counted or began):
             answer = ToolAnswer.cant(
                 f"{REFUSED} {PAUSED} Nothing was done."
@@ -905,12 +922,13 @@ def settle(
             )
         else:
             try:
-                answer = _run(agent, call, tool)
+                answer = _run(agent, call, tool, restarted=restarted)
             except RequiredStepBlocked as error:
                 blocked = error
                 answer = ToolAnswer.cant(f"{FAILED} {why_it_failed(error.error, 'the tool')}")
             # Said once it ran, so a tool that starts the ad's job keeps the line with it.
-            if (new or restarted) and agent.asks_why and not call.why:
+            ran_without_why = (new or restarted) and agent.asks_why and not call.why
+            if ran_without_why:
                 _say_it_ran_without_a_why(call)
         call.result = answer.text
         call.answer = answer.kind
@@ -931,6 +949,9 @@ def settle(
                 if call.answer == "made":
                     producer_tips.append_to(call)
                     fields.append("tip_files")
+            if ran_without_why:
+                answer = replace(answer, text=f"{call.result}\n{NO_WHY}")
+                call.result = answer.text
             call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
     if agent.name == "producer":
@@ -950,27 +971,13 @@ def settle(
     return True
 
 
-# What an agent that asks why is told of a call made without one. Said once per tool: the
-# same call made again without one runs, so a missing reason never stops the work.
-NO_WHY = (
-    f"{REFUSED} the call has no `why`. Every call takes one sentence saying why you are "
-    "making it now: call the tool again with it."
-)
-
-
-def _asked_why_before(agent: Agent, call: ToolCall) -> bool:
-    """Whether a call of the same tool before `call` in the session was refused for having
-    no `why`: the agent was told once, and isn't refused for it again."""
-    return call.session.tool_calls.filter(
-        agent=agent.name, tool=call.tool, id__lt=call.pk, result__startswith=NO_WHY
-    ).exists()
+NO_WHY = "This call had no `why`: give one sentence saying why you make each call next time."
 
 
 def _say_it_ran_without_a_why(call: ToolCall) -> None:
-    """Record, with a warning line, that a call ran with no reason kept for it, after the
-    agent was told once."""
+    """Record a warning when a call ran with no reason kept for it."""
     text = (
-        f"The {call.agent} made its {call.tool} call again without saying why, so it ran with "
+        f"The {call.agent} made its {call.tool} call without saying why, so it ran with "
         "no reason kept for it."
     )
     logger.warning("Session %s: %s", call.session_id, text)
@@ -1016,7 +1023,7 @@ _RETIRED_PRODUCER_TOOLS = {"plan_ad", "choose_ad_style", "plan_product_shots", "
 _RETIRED_SCENE_TOOLS = {"start_scene_agent", "pass_note"}
 
 
-def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
+def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None, *, restarted: bool) -> ToolAnswer:
     """What the tool answers: what it made, why it refused or failed, or its one question.
     A tool that fails hands the reason back, so the agent can tell the user or try something
     else. A required step's exhausted safety block ends the run instead. A picture no model
@@ -1034,7 +1041,7 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
                 )
             raise KeyError(call.tool)
         try:
-            given = tool.model_validate(call.arguments)
+            given = tool.model_validate(call.arguments, context={"restarted": restarted})
         except ValidationError as invalid:
             raise Refused(
                 f"it was called with arguments it can't use ({_what_is_wrong(invalid)})."
@@ -1055,10 +1062,6 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
     except Failed as failed:
         return ToolAnswer.cant(f"{FAILED} {failed}")
     except Exception as error:
-        findings = ""
-        if isinstance(error, PartialFailure):
-            findings = f"\n{error}"
-            error = error.error
         if (
             isinstance(error, BlockedBySafetyFilter)
             and tool is not None
@@ -1077,7 +1080,7 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
             _say_it_broke_a_rule_again(call, error)
         else:
             _say_the_tool_failed(call, error)
-        return ToolAnswer.cant(f"{FAILED} {why_it_failed(error, 'the tool')}{findings}")
+        return ToolAnswer.cant(f"{FAILED} {why_it_failed(error, 'the tool')}")
 
 
 def _stop_only_its_ad(call: ToolCall, tool: type[Tool], error: BlockedBySafetyFilter) -> Job | None:
@@ -1412,6 +1415,12 @@ def _conversation(
         )
         else None
     )
+    # The model's reasoning is given back for the turns since the owner last spoke: older
+    # reasoning isn't used by the model.
+    owner_spoke = max(
+        (message.created_at for message in said if message.role == Message.Role.USER),
+        default=None,
+    )
     conversation: list[Happened] = []
     for each in in_order:
         if (
@@ -1451,6 +1460,8 @@ def _conversation(
                 folded_advice=work.restore(each)
                 if work is not None and isinstance(each, ToolCall) and each.fold_line
                 else "",
+                reasoning=isinstance(each, ToolCall)
+                and (owner_spoke is None or each.created_at > owner_spoke),
             )
         )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes
@@ -1578,9 +1589,9 @@ RESUMED = "The work carries on."
 # to make.
 ON_HOLD_LINE = (
     "The work is still on hold since the Pause. The message above decides. If it means carry "
-    "on, with or without changes, or picks one of the options you offered, call resume with "
-    "their words, then call again what is still needed. If they want to talk or decide "
-    "first, answer them and start nothing. If it only changes what to make and does not say "
+    "on, with or without changes, or picks one of the options you offered, resume. If they "
+    "want to talk or decide first, answer them and start nothing. If it only changes what to "
+    "make and does not say "
     "whether to carry on, apply the change and ask them in one short question whether to "
     "carry on with the rest."
 )
@@ -1714,6 +1725,7 @@ def _as_given(
     still_shown: bool = False,
     numbered_ads: bool = False,
     folded_advice: str = "",
+    reasoning: bool = False,
 ) -> Happened:
     if isinstance(happened, SceneStep):
         prefix = (
@@ -1766,13 +1778,18 @@ def _as_given(
         if happened.pictures_hidden:
             hint = picture_budget.saved_pictures_hint(happened.call_id)
             result += f"\nIts pictures are no longer shown. {hint}"
+        # Replay both fields, which were saved apart from the tool's own arguments.
+        if happened.why:
+            arguments = {**arguments, "why": happened.why}
+        if happened.left_for_later:
+            arguments = {**arguments, "not_asked": happened.left_for_later}
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,
-            # As the agent made the call: its why, kept apart on the row, too.
-            arguments={**arguments, "why": happened.why} if happened.why else arguments,
+            arguments=arguments,
             result=result,
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
+            reasoning=happened.reasoning_items if reasoning else [],
         )
     text = messages.as_read(happened, numbered=True)
     if happened.role == Message.Role.AGENT:

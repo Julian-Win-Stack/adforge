@@ -123,7 +123,7 @@ A file of advice for one kind of scene or one step in making the ad.
 The playbook advice the Producer receives once per chat with the answer for the step when it applies. It can ask to read a file again. The owner's words take precedence.
 
 **Gift season**:
-The days each year when people buy presents (Christmas: November 1 to December 24). In one, the Producer is told on every turn to put a gift-moment idea on its Ideas card and to make it its pick when the product is a common present (`backend/agents/gift_season.py`).
+The days each year when people buy presents (Christmas: November 1 to December 24). The Producer offers a gift idea as one of the three Ideas card options when people give this kind of product as a present. It mentions delivery before the holiday only when the page gives a date (`backend/agents/gift_season.py`).
 
 **See**:
 The Producer tool that shows requested pictures or time-labelled clip frames in its own conversation. It can open a clip, scene version or try, a scene card's numbered starting or end picture, the presenter, a place, a full-size library picture or the numbered library sheets. Older pictures can leave the conversation and be requested again. See ADR 0021.
@@ -134,7 +134,7 @@ The Producer tool that shows requested pictures or time-labelled clip frames in 
 The record of the one product a session is about. It holds the page, its photos and videos, the library, product facts, and notices shared by every ad.
 
 **On-screen check**:
-One vision answer per library picture: whether a shop would show that exact picture, as it is, on screen in a paid ad. A picture that fails (a buyer's casual snapshot, a text-covered graphic) is never shown as itself, but can still be a reference for drawing.
+One vision answer per library picture: whether a shop would show that exact picture, as it is, on screen in a paid ad. A picture that fails (a buyer's casual snapshot, a text-covered graphic) can guide a drawing. It starts a clip only on the owner's explicit ask. The words page can draw it and tells the Producer why it failed.
 _Avoid_: quality check, photo grade
 
 **Job**:
@@ -150,11 +150,11 @@ A job that points at another job in the same session as the one it varies, so th
 _Avoid_: Version, copy, alternative
 
 **Run**:
-One stretch of making a scene, from its first making step to a kept clip or a give-up decision. It has separate allowances for starting pictures, end pictures and filmed tries. A later requested remake can open a new run.
+One stretch of making a scene, from its first making step to a kept clip or a give-up decision. It has separate allowances for starting pictures, end pictures and filmed tries. The Producer can give up with tries unused if it gives a reason and an alternative. A later requested remake can open a new run.
 _Avoid_: Session, fix, try
 
 **Idea**:
-The ad's idea in one sentence, kept word for word when the Producer saves the plan. The Ideas card offers proposals with titles so the owner can choose.
+The ad's idea in one sentence, kept word for word when the Producer saves the plan. The Ideas card offers proposals with titles so the owner can choose. Each proposal starts with a private story that the Producer uses to write the plan for the chosen idea.
 
 **Purpose**
 The one thing a scene needs to show for the ad's idea to work. A different scene can serve the same purpose.
@@ -181,7 +181,7 @@ _Avoid_: Option, concept
 The Producer's way to save the ad after the owner's go. It keeps the idea, look, cast, music and product choices. The ordered scenes say what each needs to show, who appears and speaks, where its first picture comes from and how long it plays.
 
 **Key moment**:
-The scene where the ad's feeling lands, or the scene a product idea is about. The Producer names it in the plan. Each Ideas card idea names whether a person's face shows the feeling, people appear without a face, or no one appears. Only when a face shows the feeling does the plan name a cast member whose face is visible in the filmed scene; otherwise the key moment has no face. The shop owner can ask for hands only, a hidden face or no people. The note marks the key moment and its face, and a replan keeps them when it keeps the same scene with that person. For a kept clip, the Producer marks the source seconds where the moment is visible. The cut must show at least one second of that mark, or all of it when the mark is shorter.
+The scene where the ad's feeling lands, or the scene a product idea is about. The Producer describes what happens on screen and who does it, first in each Ideas card idea and then in the plan for the chosen scene. Each idea also names who is in view then, with a face shown, with people but no face shown, or with only the product. When a person carries the feeling, the plan can name the cast member whose face stays in view. The shop owner can ask for hands only, a hidden face or no people. The note marks the scene, action and any named face. The key scene's starting-picture request carries that action too. For a kept clip, the Producer marks the source seconds where the planned action is visible. The cut must show at least one second of that mark, or all of it when the mark is shorter.
 
 **Saved person**:
 A named cast member whose looks and voice words are kept for the ad. The plan says who appears in a scene and which one person speaks. A speaker outside the scene's visible people is heard off camera.
@@ -300,8 +300,7 @@ The final stretch of a finished ad after its last cut, with music alone for 3 se
 _Avoid_: CTA, outro, closing frame
 
 **Music ending**:
-How the ad's music finishes: the song's own final hit (its last chord or hit that rings out to silence) lands as the end card starts, joined onto the song's opening on a beat. Music editors call this capping a track. A song with no usable ending fades out instead.
-_Avoid_: Outro, fade-out (that is the fallback)
+The ad plays an unbroken stretch from the song's first sound and fades it under the end card. When a shorter track repeats, it fades under the card too. If it plays once and runs out during the ad, it fades over its own last two seconds.
 
 **Accent colour**:
 The one colour an ad's end card headline, price and badge are drawn in, readable on white. Near-black until something sets it. Not the product colour, which stays the colour option the ad is for.
@@ -361,7 +360,7 @@ Page text the shop owner pasted in the page panel, kept and used as the page tex
 _Avoid_: Override, manual input, pasted facts
 
 **User-supplied fact**:
-Something the user states that the page does not, such as a promo code or a replacement line. Used as written and not fact checked.
+Something the user states that the page does not, such as a promo code or a replacement line. Used as written.
 _Avoid_: Override, manual input
 
 ### The library
@@ -490,12 +489,8 @@ _Avoid_: Fixture ad, test ad
 ### Checks
 
 **Planning check**:
-A check on text only, before anything is rendered: the fact check and the length fit. Always runs.
+A timing check: whether each spoken line fits its clip and whether the ad fits the shop owner's target length.
 _Avoid_: Validation, pre-flight, gate
-
-**Fact check**:
-Comparing every price, number, product name and claim in a line against the page text. A claim the page does not state does not match. A line that has not passed cannot be rendered.
-_Avoid_: Verification, accuracy check
 
 **Quality check**:
 Checks on produced work, switched on or off together: the picture check and the clip judge.

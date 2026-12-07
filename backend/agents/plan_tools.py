@@ -1,10 +1,10 @@
 """The Producer's tool for saving a checked plan."""
 
 from collections.abc import Sequence
-from typing import Any, ClassVar
+from typing import Any
 
 from django.db import transaction
-from pydantic import Field, PrivateAttr, StrictInt, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from jobs import cast as ad_cast
 from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
@@ -14,7 +14,9 @@ from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
 from jobs.plan_checks import CheckedPlan, advice, check_plan, new_scene, product_shot_problems
 from jobs.plan_form import (
+    AD_TARGET_LIMIT,
     EARLIER_PRESENTER,
+    FILMED_CUT_LIMIT,
     MUSIC_FROM_FEELING,
     AdLook,
     AdPlanChoices,
@@ -26,15 +28,14 @@ from jobs.plan_form import (
     PlanWords,
     ScenePlan,
     SceneWithPurpose,
-    is_cast_age,
     restoring_archived_plan,
 )
 
-from . import owner_face_requests, page_video_watch, product_shot_request
+from . import page_video_watch
 from .loop import Refused
-from .models import REPLAN_GO, ToolCall
+from .models import PLAN_DETAIL, REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
-from .producer_common import AdTool, _with_its_page, text_only_refusal, whole_ad_reminder
+from .producer_common import AdTool, _with_its_page, whole_ad_reminder
 from .replan_go import owner_wrote_since_first_plan
 
 
@@ -50,34 +51,45 @@ class ReplannedScene(ScenePlan):
 class _StoredReplannedScene(ReplannedScene, SceneWithPurpose):
     """A free scene with its derived choices, ready to save."""
 
-    owner_text_only_quote: str | None = Field(default=None, exclude=True)
-
 
 class OneAgentReplannedScene(FreeScenePlan):
-    _reads_archived_motion: ClassVar[bool] = True
-
     same_as: int | None = Field(
         default=None,
         description="The earlier scene number to keep unchanged, with its clips and versions. "
         "To keep it, leave the scene's other boxes empty: each empty box keeps the earlier "
-        "scene's choice. A box filled with something different makes it a new scene.",
+        "scene's choice. A box filled with something different makes it a new scene. If the "
+        "earlier scene cannot be read, give this scene its seconds.",
     )
     seconds: float | None = Field(  # type: ignore[assignment]
         default=None,
-        description="The planned cut in seconds before the edit. Null on a kept scene keeps "
-        "its length.",
+        description=f"The planned cut in seconds before the edit. {FILMED_CUT_LIMIT} "
+        f"{AD_TARGET_LIMIT} Null on a kept scene keeps its length.",
+    )
+    hands: str = Field(
+        default="",
+        description="What each person's hands do in this scene, whose hand is which, or "
+        '"no people". Blank on a kept scene keeps what it said.',
+    )
+    words_on_screen: str = Field(
+        default="",
+        description='The words shown on screen during this scene, or "none". The words page '
+        "shows them over this scene. Words say what the picture cannot, such as who it is "
+        "for or what it means; when the action explains itself, it needs none. Blank on a "
+        "kept scene keeps what it said.",
+    )
+    carries: str = Field(
+        default="",
+        description="What does the viewer see or read in this shot that tells them its part "
+        "of the message? Name the thing in the frame, or the words on screen, concretely "
+        'enough that it goes into the picture request; or "nothing". Blank on a kept '
+        "scene keeps what it said.",
     )
 
     @model_validator(mode="after")
-    def _purpose_for_new_scene(self) -> OneAgentReplannedScene:
-        if self.same_as is None and self.purpose is None:
-            raise ValueError("give this scene a purpose")
+    def _seconds_for_new_scene(self) -> OneAgentReplannedScene:
         if self.same_as is None and self.seconds is None:
             raise ValueError("give this scene its seconds")
         return self
-
-    def _keeps_earlier_choices(self) -> bool:
-        return self.same_as is not None
 
     def kept_from(self, earlier: dict[str, Any]) -> OneAgentReplannedScene:
         """Fill each box left empty with the earlier scene's saved choice."""
@@ -88,11 +100,10 @@ class OneAgentReplannedScene(FreeScenePlan):
         }
         return self.model_copy(update=empty)
 
-    def for_storage(self, *, owner_shot_permissions: int = 0) -> _StoredReplannedScene:
+    def for_replan(self) -> _StoredReplannedScene:
         return _StoredReplannedScene(
-            **super().for_storage(owner_shot_permissions=owner_shot_permissions).model_dump(),
+            **self.for_storage().model_dump(),
             same_as=self.same_as,
-            owner_text_only_quote=self.owner_text_only_quote,
         )
 
 
@@ -105,11 +116,6 @@ _SAME_FIELDS = (
     ("saved_person_in_shot", "whether the saved person appears"),
     ("line", "the spoken words"),
     ("start_photo", "the starting picture's library number"),
-)
-FACE_AT_KEY_MOMENT = (
-    "Plan a scene where that person's face is seen at the key moment, or, if no face shows "
-    "the feeling in this idea, show a new Ideas card whose face_on_screen box says "
-    '"people_without_face" or "no_one".'
 )
 FACE_LEFT_OUT = (
     "The key-moment face was left out because the chosen idea shows no face at the key moment."
@@ -126,8 +132,10 @@ class _PlanTarget(AdTool):
     @field_validator("target_seconds")
     @classmethod
     def _valid_length(cls, seconds: int | None) -> int | None:
-        if seconds is not None and not 1 <= seconds <= 32_767:
-            raise ValueError("the target length has to be from 1 to 32,767 seconds")
+        if seconds is not None and not 1 <= seconds <= pace.MAX_AD_TARGET_SECONDS:
+            raise ValueError(
+                f"the target length has to be from 1 to {pace.MAX_AD_TARGET_SECONDS:,} seconds"
+            )
         return seconds
 
 
@@ -147,9 +155,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
     name = "write_plan"
     scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
     _own_length: int | None = PrivateAttr(default=None)
-    _face_left_out: bool = PrivateAttr(default=False)
-    # Scenes whose owner_shot_quote asked for nothing it can allow, so it was left out.
-    _left_out_quotes: tuple[int, ...] = PrivateAttr(default=())
+    _story: str = PrivateAttr(default="")
+    # What code changed in the call before saving, one short line each, for the answer.
+    _changed: list[str] = PrivateAttr(default_factory=list)
 
     def save_plan(
         self,
@@ -159,14 +167,11 @@ class _SavedPlan(_PlanTarget, PlanForm):
         idea: str,
         cast: list[CastMember],
         key_moment: int | None,
+        key_moment_action: str | None,
         key_moment_face: str | None,
-        owner_no_face_quote: str | None,
+        needs_watch: bool,
     ) -> str:
-        needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
-            job, call.created_at
-        )
         with transaction.atomic():
-            job = Job.with_dropped.select_for_update().get(pk=job.pk)
             old = {scene.number: scene for scene in job.scenes.all()}
             running = (
                 SceneStep.objects.filter(scene__in=old.values(), status=SceneStep.Status.RUNNING)
@@ -179,6 +184,11 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     f"scene {running} is still being made. Plan the ad again when it is ready."
                 )
             chosen = job.chosen_plan or {}
+            if not idea.strip():
+                idea = _chosen_idea_words(chosen)
+                if not idea:
+                    raise Refused("Give words for the idea box when there is no chosen idea.")
+                self._changed.append("The idea was blank, so it was taken from the chosen idea.")
             current = job.target_seconds
             if not old and (picked := chosen.get(LENGTH_TARGET)) is not None:
                 current = picked
@@ -194,15 +204,15 @@ class _SavedPlan(_PlanTarget, PlanForm):
             if asked is not None and job.chosen_plan is not None:
                 job.chosen_plan = {**job.chosen_plan, OWNER_LENGTH: True}
             self._own_length = None
-            own_length_problem = None
+            own_length_advice = None
             if (job.chosen_plan or {}).get(OWNER_LENGTH) is False and (
                 own := _plan_seconds(self.scenes)
             ) is not None:
-                own_length_problem = pace.length_problem(
+                # A length the agent picked itself is advice, not a refusal.
+                own_length_advice = pace.length_problem(
                     own, "The plan's scenes and end card add up to"
                 )
-                if own_length_problem is None:
-                    target = self._own_length = own
+                target = self._own_length = own
             library = library_of(job)
             by_number = {item.number: item for item in library}
             checked = check_plan(
@@ -214,7 +224,6 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 listed_colours=job.product.colours,
                 target_seconds=target,
                 cast=cast,
-                require_photographed_option=True,
             )
             if cast is not None:
                 earlier = {person.name: person for person in ad_cast.members(job)}
@@ -223,27 +232,13 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 )
                 for member in cast:
                     saved = earlier.get(member.name)
-                    previously_unspecified = saved is not None and not saved.age and not member.age
-                    legacy = member.name == EARLIER_PRESENTER and "cast" not in call.arguments
-                    if not (previously_unspecified or legacy or is_cast_age(member.age)):
+                    if member.worn_photo is not None and (
+                        library_items.worn_shop_photo(member.worn_photo, cast_references) is None
+                    ):
                         checked.problems.append(
-                            f'Give "{member.name}" an age in words as part of a decade.'
+                            f'Worn photo {member.worn_photo} for "{member.name}" must be an '
+                            "original shop photo showing someone wearing this ad's product option."
                         )
-                    if member.worn_photo is not None:
-                        if not member.wears_product:
-                            checked.problems.append(
-                                f'Clear the worn photo for "{member.name}" or mark that they wear '
-                                "the product."
-                            )
-                        elif (
-                            library_items.worn_shop_photo(member.worn_photo, cast_references)
-                            is None
-                        ):
-                            checked.problems.append(
-                                f'Worn photo {member.worn_photo} for "{member.name}" must be an '
-                                "original shop photo showing someone wearing this ad's product "
-                                "option."
-                            )
                     if saved is None or saved == member:
                         continue
                     affected = ad_cast.affected_scenes(
@@ -261,16 +256,6 @@ class _SavedPlan(_PlanTarget, PlanForm):
                             f'Use remake_person to change the saved cast member "{member.name}".'
                         )
             kept = self._scenes_to_keep(job, old, checked, by_number, cast=cast)
-            for number, scene in enumerate(self.scenes, 1):
-                if number in kept or scene.on_screen != "text":
-                    continue
-                quote = (
-                    scene.owner_text_only_quote
-                    if isinstance(scene, _StoredReplannedScene)
-                    else None
-                )
-                if refusal := text_only_refusal(call, quote):
-                    checked.problems.append(f"Scene {number}: {refusal}")
             new = set(range(1, len(self.scenes) + 1)) - kept.keys()
             reused_views = {
                 number
@@ -283,7 +268,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 )
             }
             if not (restoring_archived_plan() or replaying_archived_clip()):
-                checked.problems.extend(
+                checked.warnings.extend(
                     product_shot_problems(
                         [
                             plan_edits.scene_plan(kept[number]) if number in kept else scene
@@ -294,19 +279,14 @@ class _SavedPlan(_PlanTarget, PlanForm):
                         reused=reused_views,
                     )
                 )
-            if own_length_problem:
-                checked.problems.append(own_length_problem)
+            if own_length_advice:
+                checked.warnings.append(own_length_advice)
             key_moment = self._key_moment(job, kept, checked, key_moment)
-            face = self._key_moment_face(
-                call,
-                job,
-                checked,
-                kept,
-                key_moment,
-                cast,
-                key_moment_face,
-                owner_no_face_quote,
-                old_scene_count=len(old),
+            face = self._key_moment_face(job, kept, key_moment, cast, key_moment_face)
+            action = (
+                (key_moment_action or "").strip()
+                or job.key_moment_action
+                or _chosen_key_moment_action(chosen)
             )
             if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
@@ -324,6 +304,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     idea=idea,
                     cast=cast,
                     key_moment=key_moment,
+                    key_moment_action=action,
                     key_moment_face=face,
                 )
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
@@ -348,49 +329,41 @@ class _SavedPlan(_PlanTarget, PlanForm):
             for number, scene in kept.items():
                 if scene.pk == job.key_moment_id:
                     return number
-            checked.problems.append(
-                "Choose the key moment. Give the number of the scene where the ad's feeling lands."
-            )
+            filmed = [
+                number for number, scene in enumerate(self.scenes, 1) if scene.on_screen != "text"
+            ]
+            if filmed or self.scenes:
+                chosen = filmed[-1] if filmed else len(self.scenes)
+                last = "last filmed scene" if filmed else "last scene"
+                self._changed.append(
+                    f"No key moment was given, so scene {chosen}, the {last}, is it."
+                )
+                return chosen
+            checked.problems.append("Add a scene and choose it as the key moment.")
         return None
 
     def _key_moment_face(
         self,
-        call: ToolCall,
         job: Job,
-        checked: CheckedPlan,
         kept: dict[int, Scene],
         key_moment: int | None,
         cast: list[CastMember],
         face: str | None,
-        owner_no_face_quote: str | None,
-        *,
-        old_scene_count: int,
     ) -> str:
-        # The answer saves a separate snapshot of plan_card.chosen for each ad.
+        """The face to save. One that can't be used is left out and the answer says so."""
         answer = job.chosen_plan or {}
         idea = answer.get("idea")
-        if answer.get("owner_idea") or not isinstance(idea, dict):
-            return ""
-        kind = face_kind(idea)
-        if kind is None:
-            return ""
-        if kind != "face_shows_feeling":
-            self._face_left_out = face is not None
+        if (
+            not answer.get("owner_idea")
+            and isinstance(idea, dict)
+            and face_kind(idea) not in (None, "face_shows_feeling")
+        ):
+            if face is not None:
+                self._changed.append(FACE_LEFT_OUT)
             return ""
         if key_moment is None:
             return ""
-
         earlier = kept.get(key_moment)
-        if owner_face_requests.allows_no_face(
-            call,
-            job,
-            owner_no_face_quote,
-            key_moment=key_moment,
-            scene_count=len(self.scenes),
-            earlier=earlier,
-            old_scene_count=old_scene_count,
-        ):
-            return ""
         scene = self.scenes[key_moment - 1]
         people = (scene.people or []) if isinstance(scene, _StoredReplannedScene) else []
         if (
@@ -400,21 +373,21 @@ class _SavedPlan(_PlanTarget, PlanForm):
             and job.key_moment_face in people
         ):
             face = job.key_moment_face
-
-        if not cast:
-            problem = "The person idea needs a named cast member."
-        elif face is None:
-            problem = "Name whose face the viewer reads at the key moment."
-        elif face not in {member.name for member in cast}:
-            problem = f"The key-moment face {face!r} is not a cast member."
-        elif scene.on_screen == "text":
-            problem = "The key-moment scene is text-only."
-        elif face not in people:
-            problem = f"The key-moment scene does not list {face!r} in its people."
-        else:
-            return face
-        checked.problems.append(f"{problem} {FACE_AT_KEY_MOMENT}")
-        return ""
+        if face is None:
+            return ""
+        if face not in {member.name for member in cast}:
+            self._changed.append(f"The key-moment face {face!r} is not a cast member: left out.")
+            return ""
+        if scene.on_screen == "text":
+            self._changed.append("The key-moment scene is text-only, so its face was left out.")
+            return ""
+        if face not in people:
+            self._changed.append(
+                f"The key-moment scene does not list {face!r} in its people, "
+                "so its face was left out."
+            )
+            return ""
+        return face
 
     def _scenes_to_keep(
         self,
@@ -452,13 +425,6 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 )
                 continue
             used.add(same_as)
-            if (
-                isinstance(requested, _StoredReplannedScene)
-                and not previous.purpose
-                and requested.purpose is None
-            ):
-                checked.problems.append(f"Scene {number}: Give the earlier scene a purpose.")
-                continue
             existing = _readable_plan(previous, library)
             if existing is None:
                 self._cannot_keep(
@@ -517,8 +483,6 @@ class _SavedPlan(_PlanTarget, PlanForm):
     ) -> None:
         if not isinstance(requested, _StoredReplannedScene):
             checked.problems.append(f"Scene {number}: {text}")
-        elif requested.purpose is None:
-            checked.problems.append(f"Scene {number}: {text} Give the new scene a purpose.")
         else:
             checked.warnings.append(f"Scene {number}: {text} Saved as a new scene.")
 
@@ -534,6 +498,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         idea: str | None,
         cast: list[CastMember] | None,
         key_moment: int | None,
+        key_moment_action: str,
         key_moment_face: str,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
@@ -542,6 +507,10 @@ class _SavedPlan(_PlanTarget, PlanForm):
         # together into their new order.
         offset = max([len(self.scenes), *old]) if old else 0
         new_numbers = [number for number in range(1, len(self.scenes) + 1) if number not in kept]
+        for number in new_numbers:
+            planned = self.scenes[number - 1]
+            if isinstance(planned, _StoredReplannedScene) and not planned.purpose and planned.shows:
+                self._changed.append(f"Scene {number} had no purpose, so its shows words are used.")
         new = Scene.objects.bulk_create(
             new_scene(job, offset + number, scene, path)
             for number, (scene, path) in enumerate(zip(self.scenes, checked.paths, strict=True), 1)
@@ -563,13 +532,13 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 if scene.seconds is None:
                     scene.seconds = planned.seconds
                     legacy.append(scene)
-                if (
-                    isinstance(planned, _StoredReplannedScene)
-                    and not scene.purpose
-                    and planned.purpose is not None
-                ):
-                    scene.purpose = planned.purpose
+                if isinstance(planned, _StoredReplannedScene) and not scene.purpose:
+                    scene.purpose = planned.purpose or scene.shows
                     new_purposes.append(scene)
+                    if not planned.purpose and scene.shows:
+                        self._changed.append(
+                            f"Scene {number} had no purpose, so its shows words are used."
+                        )
                 if scene.product_motion != (planned.product_motion or ""):
                     scene.product_motion = planned.product_motion or ""
                     revised_product_motion.append(scene)
@@ -611,8 +580,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 key_scene.save(update_fields=["key_moment_seconds"])
             job.idea = idea
             job.key_moment = key_scene
+            job.key_moment_action = key_moment_action
             job.key_moment_face = key_moment_face
-            updated.extend(("idea", "key_moment", "key_moment_face"))
+            updated.extend(("idea", "key_moment", "key_moment_action", "key_moment_face"))
         if cast is not None:
             job.cast = [member.model_dump(exclude_defaults=True) for member in cast]
             updated.append("cast")
@@ -622,18 +592,17 @@ class _SavedPlan(_PlanTarget, PlanForm):
         count = len(self.scenes)
         scenes = "scene" if count == 1 else "scenes"
         result = f"Saved {count} {scenes} with a total scene length of {total:g} seconds."
+        if self._story:
+            result += f"\nThe story you wrote for this plan: {self._story}"
         # The card's go covers the Producer's own rewrites before the owner writes again.
         needs_go = bool(old) and owner_wrote_since_first_plan(job, call.session)
-        result += "".join(
-            f"\nScene {number}: {product_shot_request.LEFT_OUT}" for number in self._left_out_quotes
-        )
+        if self._changed:
+            result += "\nCode changed: " + " ".join(self._changed)
         if old:
             result += "\n" + _replan_result(kept, new_numbers, removed)
         if needs_go:
             result += "\nShow the new plan and wait for the owner's go before making it."
             call.asked_about = REPLAN_GO
-        if self._face_left_out:
-            result += f"\n{FACE_LEFT_OUT}"
         if self._own_length is not None:
             result += f"\nThe ad runs {target} seconds, including the end card."
         elif target is not None and (old or self.target_seconds is not None):
@@ -645,12 +614,14 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
         if key_scene is not None:
             assert key_moment is not None
-            result += advice(checked.warnings) + PLAN_QUESTIONS
+            result += advice(checked.warnings)
             purpose = " ".join(key_scene.purpose.split())
             result += (
                 f"\nKey moment: scene {key_moment} ({purpose}). "
                 "Keep it on screen long enough for the feeling to land."
             )
+            if key_moment_action:
+                result += f"\nWhat happens: {' '.join(key_moment_action.split())}"
             result += (
                 (
                     "\n\nOnce the owner has given the go for this plan, run the planning checks. "
@@ -659,9 +630,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     "needs no second go. Tell the owner the plan in a few lines and, in this "
                     "same turn, run the planning checks. "
                 )
-                + "When ready, start the music and any cast photos still needed. Draw starting "
-                "pictures for independent scenes together. When a picture needs a cast photo, "
-                "start it once that photo is ready. Keep earlier work that still fits."
+                + "When ready, start the music and any cast photos still needed. When a picture "
+                "needs a cast photo, start it once that photo is ready."
             )
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
@@ -673,54 +643,95 @@ class _SavedPlan(_PlanTarget, PlanForm):
         return result
 
 
-PLAN_QUESTIONS = (
-    "\n\nDoes the first second stop the scroll?\n"
-    "Can you say the idea in one sentence?\n"
-    "Does the product cause the ending?\n"
-    "Would the buyer see themselves in it?"
-)
+PER_SHOT_PLACE = "per shot:"
+_PLAN_DETAIL_BOXES = ("story", "message", "place", "riskiest_shot", "clip_look")
+_SCENE_DETAIL_BOXES = ("hands", "words_on_screen", "carries")
 
 
-class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
-    """Save a new plan or replan the ad. Give the ad's idea and each new scene's purpose.
-    Use same_as for a scene whose plan is unchanged to keep its purpose, clips and versions.
-    Saving a plan does not make anything."""
-
-    name = "write_plan"
+class _PlanMessage(BaseModel):
+    # The model's strict schema requires these boxes. Archived plans can omit them.
+    story: str = Field(
+        default="",
+        description="Write the whole ad first, in your own words and as long as it needs, "
+        "second by second. Start from the story you wrote for the chosen idea. For each "
+        "stretch of seconds, describe what is seen, what every person and every hand in "
+        "frame is doing, and what the viewer understands at that point. The boxes after "
+        "this one sum up what you write here.",
+    )
+    message: str = Field(
+        default="",
+        description="The one sentence a stranger should understand and feel "
+        "after watching this ad with the sound off. Build it on what is special about this "
+        "item, and say what the viewer takes away rather than repeating that box.",
+    )
+    place: str = Field(
+        default="",
+        description="The one place and light the whole ad happens in, in a few words (a room, "
+        "a time of day). The app adds it to every drawn picture request with the look, so the "
+        "shots match. Name more than one place only when the idea moves on purpose. A story "
+        "keeps one place so it reads as continuous. An ad with no story to keep continuous, "
+        f"such as product shots only, may write '{PER_SHOT_PLACE}' followed by the colours and "
+        "warmth of light every shot keeps; then each scene's product_setting names its own "
+        "setting, and the app adds no one place to the picture requests.",
+    )
+    riskiest_shot: str = Field(
+        default="",
+        description="The scene the picture or video model is most likely to get wrong, why, "
+        'and what is filmed instead if it fails twice. "none" when no shot is risky.',
+    )
     look: AdLook | None = Field(
         default=None,
         description="In one or two sentences, describe the light, place, colours and movement "
         "that fit the ad's feeling and product. The app adds the look to every drawn picture "
-        "request and shows it with the words page. The video model never receives it.",
+        "request and shows it with the words page. The video model never receives it. When "
+        f"the place box says '{PER_SHOT_PLACE}', leave the place out of the look.",
     )
+    clip_look: str = Field(
+        default="",
+        description="One sentence on the camera, light, colour and texture all clips of this "
+        "ad share, so the shots cut together. Code adds it word for word to the end of the "
+        "shot description in every clip request. Leave it blank on a replan to keep it.",
+    )
+
+
+class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
+    """Save a new plan or replan the ad. Tell the whole ad second by second in `story` first,
+    then give its message, idea and each scene. Saving a plan does not make anything.
+    A replan waits until no scene is being made."""
+
+    name = "write_plan"
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(
         description="The ad's idea in one sentence, in your own words. Name who is on screen "
         "and the feeling the ad leaves with the viewer. Follow the idea the owner chose."
     )
-    key_moment: StrictInt | None = Field(
+    key_moment: int | None = Field(
         default=None,
         description="The number in this plan of the scene where the feeling lands. Give it in a "
         "first plan or when replacing the previous key moment. "
         "On a replan, leave it null to keep the same scene using same_as.",
     )
+    key_moment_action: PlanWords | None = Field(
+        default=None,
+        description="What happens on screen in that scene when the feeling lands, and who "
+        "does it. Leave it null to keep the saved words or use the chosen idea's key moment "
+        "when none has been saved.",
+    )
     key_moment_face: CastName | None = Field(
         default=None,
-        description="Whose face the viewer reads at the key moment. Give the cast member's name "
-        "when the chosen idea's face_on_screen box says face_shows_feeling. Leave it null when "
-        "the box says people_without_face or no_one, or when the owner asks to hide faces. "
-        "On a replan, null keeps the saved name if the same scene still lists that person.",
+        description="When a person carries the feeling at the key moment, whose face stays in "
+        "view then. Name a cast member listed in that scene's people. Usually given when the "
+        "chosen idea's face_on_screen box says face_shows_feeling. Leave it null for "
+        "people_without_face or no_one, or when the owner asks to hide faces. On a replan, "
+        "null keeps the saved name if the same scene still lists that person.",
     )
-    owner_no_face_quote: str | None = Field(
-        default=None,
-        description="Only the shop owner's own words: their full sentence from the chat asking "
-        "for a hidden face, hands only, or no people. Keep any ad or scene they named in the "
-        "quote. Never the idea's words or yours. An idea whose face_on_screen box is not "
-        "face_shows_feeling needs no quote. Leave it null when the owner made no such request.",
+    scenes: list[OneAgentReplannedScene] = Field(
+        description="At least one scene, in the order they play."
     )
-    scenes: list[OneAgentReplannedScene] = Field(description="The scenes, in the order they play.")
     cast: list[PlannedCastMember] = Field(
-        default_factory=list, description="The named people in the ad."
+        default_factory=list,
+        description="The named people in the ad. To change a person who already has a portrait "
+        "or a filmed clip, use remake_person.",
     )
 
     @model_validator(mode="before")
@@ -729,6 +740,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
         if not isinstance(value, dict):
             return value
         value = value.copy()
+        # Archived tool calls can include the retired self-check boxes.
+        value.pop("added", None)
+        value.pop("cut", None)
         person = value.pop("person", None)
         voice = value.pop("voice", None)
         if "cast" not in value and (isinstance(person, dict) or voice):
@@ -755,50 +769,74 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
 
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
-        earlier = _earlier_choices(job)
-        kept_permissions = {
-            scene.number: scene.owner_shot_permissions for scene in job.scenes.all()
-        }
-        scenes: list[tuple[OneAgentReplannedScene, int]] = []
+        needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
+            job, call.created_at
+        )
+        # Keep the detail, look and completed checkpoint together, including when a worker stops.
+        with transaction.atomic():
+            job = Job.with_dropped.select_for_update().get(pk=job.pk)
+            earlier = _earlier_choices(job)
+            detail = None if restoring_archived_plan() else self._plan_detail(job, earlier)
+            look = self.look if detail is None else _look_with_place(self.look or "", self.place)
+            answer = self._save_plan(call, job, earlier, needs_watch=needs_watch, look=look)
+            if detail is not None and call.answer == "made":
+                job.refresh_from_db(fields=["chosen_plan"])
+                job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
+                job.save(update_fields=["chosen_plan"])
+            return answer
+
+    def _plan_detail(self, job: Job, earlier_choices: dict[int, dict[str, Any]]) -> dict[str, Any]:
+        detail = {box: getattr(self, box).strip() for box in _PLAN_DETAIL_BOXES}
+        for box, words in detail.items():
+            if box not in {"story", "clip_look"} and not words:
+                raise Refused(f"the {box} box is blank.")
+        previous = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
+        clip_look = detail.pop("clip_look") or previous.get("clip_look")
+        if clip_look:
+            detail["clip_look"] = str(clip_look)
+        earlier = previous.get("scenes") or []
+        scenes = []
+        for number, scene in enumerate(self.scenes, 1):
+            before = (
+                earlier[scene.same_as - 1]
+                if scene.same_as is not None
+                and scene.same_as in earlier_choices
+                and 0 < scene.same_as <= len(earlier)
+                else {}
+            )
+            boxes = {
+                box: getattr(scene, box).strip() or (before.get(box) or "").strip()
+                for box in _SCENE_DETAIL_BOXES
+            }
+            for box, words in boxes.items():
+                if not words:
+                    raise Refused(f"Scene {number}: the {box} box is blank.")
+            scenes.append(boxes)
+        return {**detail, "scenes": scenes}
+
+    def _save_plan(
+        self,
+        call: ToolCall,
+        job: Job,
+        earlier: dict[int, dict[str, Any]],
+        *,
+        needs_watch: bool,
+        look: str | None,
+    ) -> str:
+        changed: list[str] = []
+        scenes: list[_StoredReplannedScene] = []
         for number, scene in enumerate(self.scenes, 1):
             saved = earlier.get(scene.same_as) if scene.same_as is not None else None
-            if scene.same_as is not None and saved is not None:
-                filled = scene.kept_from(saved)
-                if all(getattr(filled, name) == value for name, value in saved.items()):
-                    # An unchanged kept scene keeps the permission its owner quote gave.
-                    scenes.append((filled, kept_permissions[scene.same_as]))
-                    continue
-                # A changed scene becomes new, so its own quote is checked for this shot.
-                scene = filled.model_copy(update={"owner_shot_quote": scene.owner_shot_quote})
-            elif scene.same_as is not None:
-                # Nothing readable to keep, so the scene needs what a new scene needs.
-                missing = [
-                    words
-                    for missed, words in (
-                        (scene.seconds is None, "give its seconds"),
-                        (
-                            not scene.text_only
-                            and scene.product_motion is None
-                            and not restoring_archived_plan(),
-                            "choose product_motion for this filmed scene: not shown, still "
-                            "or moved",
-                        ),
-                    )
-                    if missed
-                ]
-                if missing:
-                    raise Refused(
-                        f"Scene {number}: earlier scene {scene.same_as} can't be kept as it "
-                        f"was, so {' and '.join(missing)}."
-                    )
-            scenes.append(
-                (
-                    scene,
-                    product_shot_request.checked(
-                        call, scene.owner_shot_quote, job=job, scene=number, photo=scene.start_photo
-                    ),
+            if saved is not None:
+                # A kept scene retains its owner quote and permissions on the original row.
+                scene = scene.kept_from(saved)
+            elif scene.same_as is not None and scene.seconds is None:
+                # Nothing readable to keep, so the scene needs its length like a new scene.
+                raise Refused(
+                    f"Scene {number}: earlier scene {scene.same_as} can't be kept as it "
+                    "was, so give its seconds."
                 )
-            )
+            scenes.append(scene.for_replan())
         normalized = _SavedPlan.model_validate(
             self.model_dump(
                 exclude={
@@ -806,31 +844,92 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices):
                     "scenes",
                     "cast",
                     "key_moment",
+                    "key_moment_action",
                     "key_moment_face",
-                    "owner_no_face_quote",
+                    *_PLAN_DETAIL_BOXES,
                 }
             )
-            | {
-                "scenes": [
-                    scene.for_storage(owner_shot_permissions=permission)
-                    for scene, permission in scenes
-                ]
-            }
+            | {"scenes": scenes, "look": look}
         )
-        normalized._left_out_quotes = tuple(
-            number
-            for number, (scene, allowed) in enumerate(scenes, 1)
-            if product_shot_request.left_out(scene.owner_shot_quote, allowed)
-        )
+        normalized._changed = changed
+        normalized._story = self.story.strip()
         return normalized.save_plan(
             call,
             job,
             idea=self.idea,
-            cast=[CastMember.model_validate(member.model_dump()) for member in self.cast],
+            cast=_tidied_cast(self.cast, changed),
             key_moment=self.key_moment,
+            key_moment_action=self.key_moment_action,
             key_moment_face=self.key_moment_face,
-            owner_no_face_quote=self.owner_no_face_quote,
+            needs_watch=needs_watch,
         )
+
+
+def _look_with_place(look: str, place: str) -> str:
+    place = place.strip().rstrip(".").rstrip()
+    label = "Place"
+    if place.casefold().startswith(PER_SHOT_PLACE):
+        place = place[len(PER_SHOT_PLACE) :].strip()
+        label = "Every shot keeps"
+    if not place or place.casefold() in look.casefold():
+        return look
+    return f"{look} {label}: {place}.".strip()
+
+
+def _chosen_idea_words(chosen: dict[str, Any]) -> str:
+    if isinstance(owner := chosen.get("owner_idea"), str) and owner.strip():
+        return owner
+    if isinstance(idea := chosen.get("idea"), dict):
+        return ": ".join(str(words) for key in ("title", "built_on") if (words := idea.get(key)))
+    return ""
+
+
+def _chosen_key_moment_action(chosen: dict[str, Any]) -> str:
+    idea = chosen.get("idea")
+    if isinstance(idea, dict) and isinstance(action := idea.get("key_moment"), str):
+        return action.strip()
+    return ""
+
+
+_DECADES = {
+    1: "teens",
+    2: "twenties",
+    3: "thirties",
+    4: "forties",
+    5: "fifties",
+    6: "sixties",
+    7: "seventies",
+    8: "eighties",
+    9: "nineties",
+}
+
+
+def _age_in_words(age: str) -> str:
+    """An age given as a number, such as "28", as the decade words the picture prompt reads."""
+    digits = age.strip()
+    if len(digits) != 2 or not digits.isdecimal():
+        return age
+    years = int(digits)
+    decade = _DECADES.get(years // 10) if years >= 13 else None
+    if decade is None:
+        return age
+    part = years % 10
+    return f"{'early' if part <= 3 else 'mid' if part <= 6 else 'late'} {decade}"
+
+
+def _tidied_cast(cast: Sequence[PlannedCastMember], changed: list[str]) -> list[CastMember]:
+    """The cast with harmless slips fixed; each fix is added to `changed`."""
+    tidy = []
+    for member in cast:
+        update: dict[str, Any] = {}
+        if (age := _age_in_words(member.age)) != member.age:
+            update["age"] = age
+            changed.append(f'"{member.name}" is {age}, from the age {member.age}.')
+        if member.worn_photo is not None and not member.wears_product:
+            update["wears_product"] = True
+            changed.append(f'"{member.name}" has a worn photo, so they wear the product.')
+        tidy.append(CastMember.model_validate(member.model_dump() | update))
+    return tidy
 
 
 def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
@@ -855,7 +954,6 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "product_setting": previous.product_setting,
             "distance": previous.distance or None,
             "plain_photo_reason": previous.plain_photo_reason,
-            "owner_shot_quote": previous.owner_shot_quote,
         }
     return choices
 

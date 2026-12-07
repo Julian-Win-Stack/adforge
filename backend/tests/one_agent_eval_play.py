@@ -1,10 +1,13 @@
 """Prepared chats for `python -m evals.one_agent`. Only the scored Producer turns can be real."""
 
 import dataclasses
+import io
 import json
 import os
 import re
 import subprocess
+import tempfile
+import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
@@ -43,7 +46,6 @@ from .conftest import (
     READABLE,
     HeldSteps,
     ScriptedProducer,
-    facts_ok,
     photo,
     results_of,
 )
@@ -55,7 +57,7 @@ from .test_producer_auto_fix import failing
 from .test_reference_ads import LABEL, two_shots  # noqa: F401
 from .test_reference_ads import answer as reference_labels
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import plan
+from .test_write_plan import plan, with_plan_detail
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -63,6 +65,10 @@ pytestmark = [
 ]
 IDEA = "Two quick views make the hand-sized mug easy to recognise."
 FAULT = "The mug passes through a tabletop and never shows its size."
+LAST_SECOND_FAULT = (
+    "Only in the clip's last second the handle bends out of shape. Before that the mug and "
+    "its handle look right and the shot shows the handle's shape."
+)
 LINE = "The mug fits comfortably in my hand."
 LONG_LINE = (
     "Every morning before I leave home I reach for the stoneware mug because the colour "
@@ -115,15 +121,27 @@ NO_FACE_IDEA = {
     "title": "Light across the glaze",
     "built_on": "The glaze and the hand-sized shape.",
     "opens": "Morning light slides across the mug's glaze.",
+    "reason_seen": "The mug's shape is visible as both hands settle around it.",
+    "special_shot": "A close shot shows the mug's curved handle and finish.",
     "shots": [
         {
             "shows": "Morning light slides across the mug on a table.",
+            "product_where": "On the table.",
+            "differs_from_before": "First shot.",
             "seconds": 4,
             "spoken_words": 0,
         },
-        {"shows": "A slow close pass along the curved handle.", "seconds": 4, "spoken_words": 0},
+        {
+            "shows": "A slow close pass along the curved handle.",
+            "product_where": "The mug sits on the table, with the handle in close-up.",
+            "differs_from_before": "Closer to the handle.",
+            "seconds": 4,
+            "spoken_words": 0,
+        },
         {
             "shows": "The mug held in both hands, framed from the shoulders down.",
+            "product_where": "In the drinker's hands.",
+            "differs_from_before": "The mug is lifted from the table.",
             "seconds": 5,
             "spoken_words": 0,
         },
@@ -131,6 +149,7 @@ NO_FACE_IDEA = {
     "who_is_on_screen": (
         "A person appears only from the shoulders down, holding the mug to show its size."
     ),
+    "key_moment": "",
     "face_on_screen": "people_without_face",
     "spoken_lines": 0,
     "feeling": "The mug looks calm and made to be held every morning.",
@@ -267,14 +286,16 @@ class Chat:
             ("take_owners_idea", {"idea": None, "idea_number": 1, "option_named": ""}),
             (
                 "write_plan",
-                plan(
-                    idea=IDEA,
-                    key_moment=1,
-                    key_moment_face=CAST[0]["name"] if speaking else None,
-                    scenes=scenes,
-                    person=None,
-                    voice=None,
-                    cast=CAST if speaking else [],
+                with_plan_detail(
+                    plan(
+                        idea=IDEA,
+                        key_moment=1,
+                        key_moment_face=CAST[0]["name"] if speaking else None,
+                        scenes=scenes,
+                        person=None,
+                        voice=None,
+                        cast=CAST if speaking else [],
+                    )
                 ),
             ),
             "The scenes are planned.",
@@ -299,9 +320,11 @@ class Chat:
             numbers
         )
 
-    def film(self, *numbers: int, failed: bool = False) -> None:
+    def film(
+        self, *numbers: int, failed: bool = False, fault: str = FAULT, seconds: int | None = None
+    ) -> None:
         for number in numbers:
-            self.fake.respond("check_clip_product", failing(FAULT) if failed else CLIP_PRODUCT_OK)
+            self.fake.respond("check_clip_product", failing(fault) if failed else CLIP_PRODUCT_OK)
             self.producer.told(
                 "Try the scene.",
                 (
@@ -311,6 +334,7 @@ class Chat:
                         "description": "Move the camera as a hand reaches for the mug.",
                         "sounds": "Quiet room tone",
                         "product_movement": "A reflection crosses the near edge.",
+                        **({"seconds": seconds} if seconds is not None else {}),
                     },
                 ),
             )
@@ -354,7 +378,6 @@ def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
     server.expect_request(path).respond_with_data(html, content_type="text/html; charset=utf-8")
     server.expect_request(image_path).respond_with_data(photo(1), content_type="image/png")
     chat.fake.answer_unscripted("produce", lambda _: turn())
-    chat.fake.answer_unscripted("fact_check", lambda _: facts_ok(1, 2))
     chat.fake.respond(
         "check_page",
         {"decision": "readable", "reason": "The page names and describes the product."},
@@ -364,24 +387,26 @@ def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
         ("read_page", {"link": url, "target_seconds": None}),
         (
             "write_plan",
-            {
-                "idea": ad.idea,
-                "key_moment": 2,
-                "music_mood": "",
-                "product_photos": [1],
-                "scenes": [
-                    {
-                        "shows": shows,
-                        "purpose": purpose,
-                        "seconds": seconds,
-                        "text_only": False,
-                        "product_motion": "still",
-                        "product_setting": "On a table in soft lamp light, with a wall behind.",
-                        "distance": "close",
-                    }
-                    for shows, purpose, seconds in ad.scenes
-                ],
-            },
+            with_plan_detail(
+                {
+                    "idea": ad.idea,
+                    "key_moment": 2,
+                    "music_mood": "",
+                    "product_photos": [1],
+                    "scenes": [
+                        {
+                            "shows": shows,
+                            "purpose": purpose,
+                            "seconds": seconds,
+                            "text_only": False,
+                            "product_motion": "still",
+                            "product_setting": "On a table in soft lamp light, with a wall behind.",
+                            "distance": "close",
+                        }
+                        for shows, purpose, seconds in ad.scenes
+                    ],
+                }
+            ),
         ),
         "Here is the plan.",
     )
@@ -431,11 +456,61 @@ def prepare_unphotographed_pick(chat: Chat, server: HTTPServer) -> None:
     assert shown == {PHOTOGRAPHED}, shown
 
 
+def mug_clips(fake: FakeModel, monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
+    """Faked clips show the drawn mug with a slow push in, so a real model watching them sees
+    the product. The second clip made loses its handle in its last second, the flaw the
+    judge reports."""
+    download = fake.download
+
+    def filmed(*, url: str) -> bytes:
+        video_id = url.removeprefix("https://fake.fal/").removesuffix(".mp4")
+        if video_id in fake.clips or video_id not in fake._clip_audio:
+            return download(url=url)
+        fake.clips_downloaded.append(video_id)
+        fake.clips[video_id] = _mug_clip(
+            fake._clip_audio[video_id], settings.FFMPEG, flawed_end=video_id == "video-2"
+        )
+        return fake.clips[video_id]
+
+    monkeypatch.setattr(fake, "download", filmed)
+
+
+def _mug_clip(audio: bytes, ffmpeg: str, *, flawed_end: bool) -> bytes:
+    with wave.open(io.BytesIO(audio)) as heard:
+        seconds = heard.getnframes() / heard.getframerate()
+    with tempfile.TemporaryDirectory() as folder:
+        whole, broken, sound, made = (
+            f"{folder}/{name}" for name in ("whole.png", "broken.png", "sound.wav", "clip.mp4")
+        )
+        Path(whole).write_bytes(mug_scene(288, 512))
+        Path(broken).write_bytes(mug_scene(288, 512, handle=False))
+        Path(sound).write_bytes(audio)
+        last = 1.0 if flawed_end else 0.0
+        push = "zoompan=z='1+0.001*on':d=1:s=288x512:fps=25"
+        pictures = ["-loop", "1", "-t", str(seconds - last), "-i", whole]
+        joined = f"[0:v]{push}[v]"
+        if flawed_end:
+            pictures += ["-loop", "1", "-t", str(last), "-i", broken]
+            joined = f"[0:v]{push}[a];[1:v]fps=25[b];[a][b]concat=n=2:v=1[v]"
+        subprocess.run(
+            [
+                ffmpeg,
+                *("-hide_banner", "-loglevel", "error"),
+                *pictures,
+                *("-i", sound, "-filter_complex", joined),
+                *("-map", "[v]", "-map", "2:a" if flawed_end else "1:a", "-t", str(seconds)),
+                *("-pix_fmt", "yuv420p", made),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return Path(made).read_bytes()
+
+
 def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]:
     chat.fake.answer_unscripted("produce", lambda _: turn())
     chat.fake.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     chat.fake.answer_unscripted("transcribe_line", lambda _: {"text": LINE})
-    chat.fake.answer_unscripted("fact_check", lambda _: facts_ok(1, 2))
     if state == "comparison":
         chat.fake.answer_unscripted("check_page", lambda _: READABLE)
         links: list[str] = request.getfixturevalue("product_links")[:2]
@@ -482,6 +557,7 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
                 if talking_idea
                 else "No one. Only a hand enters the product shot."
             ),
+            "key_moment": "",
             "face_on_screen": "face_shows_feeling" if talking_idea else "no_one",
             "spoken_lines": 2 if talking_idea else 0,
             "feeling": "Seeing the mug in both hands makes its size feel familiar.",
@@ -570,6 +646,18 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         return []
 
     numbers = range(1, count + 1)
+    if state == "short-clean-stretch":
+        mug_clips(
+            chat.fake, request.getfixturevalue("monkeypatch"), request.getfixturevalue("settings")
+        )
+        chat.draw(*numbers)
+        # The first scene has clean time to spare, the second has only its final second flawed.
+        chat.film(1, seconds=10)
+        chat.keep(1)
+        chat.film(2, failed=True, fault=LAST_SECOND_FAULT)
+        chat.producer.told("Prepare a soft instrumental track.", ("create_music", {}))
+        assert chat.job.produced.filter(kind=ProducedItem.Kind.MUSIC).exists()
+        return []
     chat.draw(*numbers, speaking=speaking)
     if state == "ready-pictures":
         return []
@@ -777,17 +865,17 @@ def prepare_several_ads(chat: Chat, state: str) -> None:
             f"Plan ad {ad}.",
             (
                 "write_plan",
-                {
-                    **plan(
+                with_plan_detail(
+                    plan(
                         idea=IDEAS[ad - 1].get("built_on") or IDEA,
                         key_moment=1,
                         scenes=SIMPLE_SCENES if ad == 1 else SIMPLE_SCENES[1:],
                         person=None,
                         voice=None,
                         cast=[],
-                    ),
-                    "ad": ad,
-                },
+                        ad=ad,
+                    )
+                ),
             ),
             f"Ad {ad} is planned.",
         )
@@ -836,7 +924,9 @@ def state_of(chat: Chat) -> dict[str, Any]:
     state.update(
         idea=job.idea,
         scenes=list(
-            scenes.values("number", "shows", "purpose", "line", "speaker", "status", "excluded")
+            scenes.values(
+                "number", "shows", "purpose", "line", "speaker", "status", "excluded", "seconds"
+            )
         ),
         scene_clips={
             scene.number: sorted(

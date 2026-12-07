@@ -7,7 +7,8 @@ from django.conf import settings
 
 DRAW_SIZE = "720x1280"
 
-PRODUCER_MODEL = "gpt-6.2-sol"
+PRODUCER_MODEL = "claude-opus-5-5"
+CLAUDE_MAX_OUTPUT_TOKENS = 64_000
 SCENE_PICTURE_VISION_MODEL = "gpt-6.2-sol"
 CLIP_JUDGE_MODEL = "gpt-6.2-sol"
 
@@ -182,6 +183,9 @@ class ContextWindow:
 # The producer's conversation folds past a share of it (settings.FOLD_PAST_SHARE_OF_WINDOW).
 CONTEXT_WINDOW: dict[str, ContextWindow] = {
     "gpt-6.2-sol": ContextWindow(context=1_050_000, max_input=922_000),
+    "claude-opus-5-5": ContextWindow(
+        context=1_000_000, max_input=1_000_000 - CLAUDE_MAX_OUTPUT_TOKENS
+    ),
 }
 
 
@@ -190,11 +194,12 @@ def max_input_tokens(model: str) -> int:
     deployment's limit when that is set and lower (settings.AZURE_OPENAI_MAX_INPUT_TOKENS)."""
     window = CONTEXT_WINDOW[model].max_input
     azure: int = settings.AZURE_OPENAI_MAX_INPUT_TOKENS
-    return min(window, azure) if azure else window
+    return min(window, azure) if azure and model.startswith("gpt-") else window
 
 
-# US dollars per million tokens: (input, output). From OpenAI's pricing page.
+# US dollars per million tokens: (input, output). From each provider's pricing page.
 PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
+    "claude-opus-5-5": (Decimal("4.00"), Decimal("20.00")),
     "gpt-5-mini": (Decimal("0.25"), Decimal("2.00")),
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.50")),
     "gpt-6.2-sol": (Decimal("2.00"), Decimal("10.00")),
@@ -202,6 +207,12 @@ PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
     "gpt-5.6-sol": (Decimal("4.00"), Decimal("20.00")),
     "gpt-5.6-terra": (Decimal("2.00"), Decimal("12.00")),
 }
+
+# US dollars per million tokens: (cache read, five-minute cache write).
+CACHE_PRICE_PER_MILLION_TOKENS: dict[str, tuple[Decimal, Decimal]] = {
+    "claude-opus-5-5": (Decimal("0.20"), Decimal("5.00")),
+}
+
 
 # US dollars per million tokens for picture models: (text input, picture input, picture
 # output). From OpenAI's pricing page. Pictures go in when one is made from others, such as
@@ -239,9 +250,22 @@ PRICE_PER_MUSIC_TRACK: dict[str, Decimal] = {
 }
 
 
-def cost_usd(model: str, input_tokens: int, output_tokens: int) -> Decimal:
+def cost_usd(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    cached_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> Decimal:
+    """Price total input tokens, including any cache reads and writes."""
     input_price, output_price = PRICE_PER_MILLION_TOKENS[model]
-    return (input_tokens * input_price + output_tokens * output_price) / 1_000_000
+    cost = input_tokens * input_price + output_tokens * output_price
+    if model in CACHE_PRICE_PER_MILLION_TOKENS:
+        read_price, write_price = CACHE_PRICE_PER_MILLION_TOKENS[model]
+        cost += cached_tokens * (read_price - input_price)
+        cost += cache_write_tokens * (write_price - input_price)
+    return cost / 1_000_000
 
 
 def picture_cost_usd(

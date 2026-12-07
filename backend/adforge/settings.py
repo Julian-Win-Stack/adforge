@@ -226,6 +226,8 @@ def second_azure_account(environ: Mapping[str, str]) -> tuple[str, str, frozense
 
 
 # Tests point the addresses at a local stand-in.
+CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
+CLAUDE_API_BASE_URL = "https://api.anthropic.com"
 OPENAI_API_KEY, OPENAI_BASE_URL = openai_account(os.environ)
 OPENAI_PICTURES_KEY, OPENAI_PICTURES_BASE_URL = openai_pictures_account(os.environ)
 AZURE_PICTURES_KEY, AZURE_PICTURES_BASE_URL = azure_pictures_account(os.environ)
@@ -242,6 +244,7 @@ AZURE_PICTURES_PER_MINUTE = 2
 # turn's record and its trace (spec #247 point 16): "auto", "concise" or "detailed". Empty
 # asks for none, for a deployment that refuses it.
 OPENAI_REASONING_SUMMARY = os.environ.get("OPENAI_REASONING_SUMMARY", "auto")
+ADFORGE_RAW_ARGUMENTS_LOG = os.environ.get("ADFORGE_RAW_ARGUMENTS_LOG", "")
 
 # Firecrawl reads product pages in a real browser. Empty means the page is read with a plain
 # download instead, and the user is told so.

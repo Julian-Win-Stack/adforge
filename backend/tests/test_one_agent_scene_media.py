@@ -13,7 +13,6 @@ from agents.scene_prompts import (
     PRODUCT_STAYS_STILL,
     PUSH_IN,
     REFERENCE_END,
-    STILL_SHOT_CAMERA,
 )
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
@@ -24,7 +23,6 @@ from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 
 from .conftest import ScriptedProducer, a_video, handoffs, picture, recorded, results_of
 from .conftest import WorkerStopped as UnrecordedStepStopped
-from .test_free_scene_plan import free_scene
 from .test_one_agent_film import MOVEMENT, film, keep, product_plan, write_through_chat
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_photo_quality import _detailed_photo, _png
@@ -60,26 +58,8 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
             "continues_below": "Continue the tabletop.",
         },
     )
-    producer.told(
-        "Use the shop photo for the scene.",
-        fit,
-        "The plan needs to name the photo first.",
-    )
-    assert "edit_scene" in results_of("use_shop_photo")[-1]
-    producer.told(
-        "Plan the shot around the original detail.",
-        (
-            "edit_scene",
-            {
-                "scene": 1,
-                "scene_plan": free_scene(
-                    start_photo=2, plain_photo_reason="Keep the stamped detail."
-                ),
-            },
-        ),
-        fit,
-        "The photo is being fitted.",
-    )
+    producer.told("Use the shop photo for the scene.", fit, "The photo is being fitted.")
+    assert "Code fitted plain library photo 2" in results_of("use_shop_photo")[-1]
     assert len(producer.steps.held) == 1
     producer.steps.run_next()
     [start] = recent_results(fake_model)[-1].pictures
@@ -128,10 +108,11 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     producer.steps.run_next()
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)
-    assert all(
-        line in sent["prompt"]
-        for line in (STILL_SHOT_CAMERA[PUSH_IN], PINNED_CAMERA_PACE, PRODUCT_STAYS_STILL, MOVEMENT)
-    )
+    shot = sent["prompt"].splitlines()[0]
+    camera = shot.split("[Push In] from ", 1)[1].partition(", medium amplitude.")[0]
+    start_framing, end_framing = camera.split(" to ", 1)
+    assert start_framing and end_framing and ", medium amplitude." in shot
+    assert all(line in shot for line in (PINNED_CAMERA_PACE, PRODUCT_STAYS_STILL, MOVEMENT))
     producer.told("Keep this shot.", keep(1), "The shot is kept.")
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
     cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
@@ -201,7 +182,9 @@ def test_the_producer_films_the_edited_start_and_its_end_frame(
         ("set_references", {"scene": 1, "piece": {"video": 1, "moment": 1}}),
         "The shop's own video is only for watching.",
     )
-    assert results_of("set_references")[-1].startswith("Refused:")
+    answer = results_of("set_references")[-1]
+    assert answer.startswith("Code changed: page video 1 is the shop's own footage")
+    assert "no video moment was kept; the scene films from its pictures" in answer
     assert Job.objects.get().scenes.get(number=1).piece is None
     producer.told(
         "Film that exact end.",
@@ -296,6 +279,39 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
     ]
     assert len(answer.pictures) == 1
     assert not recent_results(fake_model)
+
+
+def test_out_of_range_crops_are_fitted_and_previewed(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    settings.QUALITY_CHECKS = False
+    write_shop_photo_plan(producer, fake_model, product_page_url)
+    replace_front_photo(_png(_detailed_photo(2000)))
+    producer.told(
+        "Crop the shop photo.",
+        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop", "focus_x": 120}),
+        "Here is the crop.",
+    )
+    assert "Code moved the crop centre to 100%, 50%." in results_of("use_shop_photo")[-1]
+    cropped = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert cropped.sent is not None
+    assert cropped.sent["form"]["focus_x"] == 100
+    producer.told(
+        "Check an unusable crop.",
+        ("show_close_frame", {"scene": 1, "closeness": "NaN"}),
+        "I can preview a different crop.",
+    )
+    refused = results_of("show_close_frame")[-1]
+    assert refused.startswith("Refused:") and "closeness" in refused
+    producer.told(
+        "Preview a closer view.",
+        ("show_close_frame", {"scene": 1, "crop_y": -10, "closeness": 3}),
+        "Here is the closer crop.",
+    )
+    assert (
+        "Code set the crop centre to 50%, 0% and the closeness to 2.5."
+        in (results_of("show_close_frame")[-1])
+    )
 
 
 def replace_front_photo(content: bytes) -> str:
@@ -463,14 +479,6 @@ def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
     producer.told(other_scene, misplaced, "I'll keep scene 1 as planned.")
     refused = notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name
     override = notices.SHOP_PHOTO_DETAIL_OWNER_OVERRIDE.name
-    Job.objects.get().product.library.filter(number=2).update(alone="yes")
-    unplanned = "Use library photo 2 as the first frame of scene 1."
-    producer.told(
-        unplanned,
-        (use_photo[0], use_photo[1] | {"library_item": 2, "owner_photo_quote": unplanned}),
-        "I'll update the plan first.",
-    )
-    assert "edit_scene" in results_of("use_shop_photo")[-1]
     assert len(recorded(api, producer.session_id, kind=refused)) == 5
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
     assert not recorded(api, producer.session_id, kind=override)

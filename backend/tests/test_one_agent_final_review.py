@@ -117,6 +117,13 @@ def test_final_review_keeps_one_delivery_and_uses_the_same_scene_try_budget(
     monkeypatch: pytest.MonkeyPatch,
     outcome: str,
 ) -> None:
+    job = Job.objects.get()
+    assert job.chosen_plan is not None
+    detail = job.chosen_plan["plan_detail"]
+    legacy = outcome == "kept-earlier"
+    if legacy:
+        del job.chosen_plan["plan_detail"]
+        job.save(update_fields=["chosen_plan"])
     fake_model.answer_unscripted("produce", lambda _: turn())
     producer.told("Draw both pictures.", [draw(1), draw(2)])
     producer.steps.run_held()
@@ -166,6 +173,19 @@ def test_final_review_keeps_one_delivery_and_uses_the_same_scene_try_budget(
         return
     [joined] = results_of("assemble_ad")
     assert IDEA in joined and "Scene 1 has 3 tries left" in joined
+    assert "printed design or lettering" not in joined
+    if legacy:
+        assert "\nLook for words over a face" in joined
+        assert "The message:" not in joined
+    else:
+        message = joined.index(f"The message: {detail['message']}")
+        carried = [
+            joined.index(f"Scene {number} carries: {scene['carries']}")
+            for number, scene in enumerate(detail["scenes"], 1)
+        ]
+        sound_off = joined.index("First, with the sound off:")
+        technical = joined.index("Then look for words over a face")
+        assert message < min(carried) <= max(carried) < sound_off < technical
     [first] = ads()
 
     if outcome == "exhausted":

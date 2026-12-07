@@ -38,7 +38,6 @@ from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.models import Job, PageVideoWatch, Product
 from jobs.notices import warnings_for_ad
 from jobs.threads import closing_its_connection
-from jobs.work import _video_transcripts
 
 from .conftest import (
     MUG_FRONT,
@@ -62,7 +61,7 @@ from .test_producer_restarts import (
 from .test_producer_sees_the_page import given_tool
 from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F401
 from .test_scene_step_lines import _line, _step
-from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan
+from .test_write_plan import MIXED_SCENES, free_plan_from, free_scene_from, plan, with_plan_detail
 
 
 def video_warnings(api: APIClient, session_id: str) -> list[tuple[str, str]]:
@@ -499,7 +498,7 @@ def test_a_first_plan_waits_for_the_page_video(
     def from_the_video() -> Turn:
         _assert_video_evidence(fake_model.turns_taken[-1].handoff.model_dump()["conversation"])
         revised = {**first_scene, "shows": "The presenter takes the lid off and shows the pump."}
-        return turn(calls=[("write_plan", {**arguments, "scenes": [revised]})])
+        return turn(calls=[("write_plan", with_plan_detail({**arguments, "scenes": [revised]}))])
 
     with ThreadPoolExecutor() as pool:
 
@@ -733,7 +732,9 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert [pulled] == product_videos.frames_of(demo, [0.5])
     assert product_videos.frames_of(demo, [0.5]) != product_videos.frames_of(demo, [0.0])
     # The Producer reads the transcript with the page and can find the look frames in the library.
-    transcripts = _video_transcripts(job)
+    transcripts = list(
+        job.product.videos.exclude(transcript="").values_list("transcript", flat=True)
+    )
     assert transcripts == ["Twist the lid."]
     (page_shown,) = given_tool("read_page")
     assert "Twist the lid." in page_shown["result"]
@@ -1010,7 +1011,7 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
     # No look frame entered the library.
     assert not [item for item in library_of(job) if isinstance(item.source, LookFrame)]
     assert not job.product.photos.exclude(from_video=None).exists()
-    assert _video_transcripts(job) == []
+    assert not job.product.videos.exclude(transcript="").exists()
     assert video_warnings(api, session_id) == [
         ("info", "Your page's video 1 doesn't show this product, so it is left out of the ad.")
     ]
