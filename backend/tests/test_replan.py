@@ -10,6 +10,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents.models import SystemNote, ToolCall
+from agents.replan_go import awaiting_replan_go
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
@@ -358,7 +359,7 @@ def test_a_replan_waits_for_the_scene_that_is_already_being_made(
     assert list(job.scenes.values_list("pk", flat=True)) == original
 
 
-def test_a_saved_replan_leaves_the_producer_waiting_for_the_owner(
+def test_a_replan_the_owner_asked_for_is_made_in_the_same_turn(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
 ) -> None:
     write_through_chat(
@@ -367,23 +368,51 @@ def test_a_saved_replan_leaves_the_producer_waiting_for_the_owner(
     settings.PRODUCER_MOST_NUDGES = 2
 
     producer.told(
-        "Please shorten it. Let me see the plan before you make it.",
+        "Please make it shorter.",
         ("write_plan", _plan(scenes=[{**SHOTS[0], "same_as": 1}], target_seconds=8)),
-        "The shorter plan is one scene. Shall I make it?",
+        ("run_planning_checks", NO_CHOICES),
+        ("create_person", {"name": "presenter"}),
+        "The ad is now one scene, about eight seconds. Making it now.",
+        "I'll make the clip next.",
     )
 
-    assert "go" in results_of("write_plan")[-1]
-    assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
-    assert not producer.steps.held
-    producer.told("How long is it?", "About eight seconds. Shall I make it?")
-    assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
+    answer = results_of("write_plan")[-1]
+    assert "wait for the owner's go" not in answer
+    assert "Once the owner has given the go" not in answer
+    assert "needs no second go" in answer
+    assert results_of("run_planning_checks") and results_of("create_person")
+    job = Job.objects.get()
+    assert not awaiting_replan_go(job, job.session)  # type: ignore[arg-type]
+    # Stopping before the clip is made is nudged like any unfinished ad.
+    assert SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
+
+
+def test_a_replan_the_producer_asks_about_waits_until_the_owner_writes(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
+) -> None:
+    write_through_chat(
+        producer, fake_model, product_page_url, _plan(scenes=SHOTS[:2]), target_seconds=14
+    )
+    settings.PRODUCER_MOST_NUDGES = 2
 
     producer.told(
-        "Go ahead.",
+        "Can you tighten it up?",
+        ("write_plan", _plan(scenes=[{**SHOTS[0], "same_as": 1}], target_seconds=8)),
+        "Tightening it leaves one scene of about eight seconds. Is one scene what you want?",
+    )
+
+    job = Job.objects.get()
+    assert awaiting_replan_go(job, job.session)  # type: ignore[arg-type]
+    assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
+    assert not producer.steps.held
+
+    producer.told(
+        "Yes, one scene.",
         ("create_person", {"name": "presenter"}),
         "The presenter is ready.",
         "I'll make the clip next.",
     )
+    assert not awaiting_replan_go(job, job.session)  # type: ignore[arg-type]
     assert SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).count() == 1
 
 

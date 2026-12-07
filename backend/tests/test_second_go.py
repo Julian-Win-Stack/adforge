@@ -1,5 +1,5 @@
 """The Ideas card's go covers the first plan: the Producer never asks the owner for a second go
-before making it (#1181). A replan of an approved ad still waits for a new go."""
+before making it (#1181). A replan the owner asked for is made without a new go (#1375)."""
 
 from typing import Any
 
@@ -12,7 +12,7 @@ from agents.models import REPLAN_GO, SystemNote, ToolCall
 from chat.models import Message
 from gateway.fake import FakeModel, turn
 
-from .conftest import ScriptedProducer, recorded
+from .conftest import NO_CHOICES, ScriptedProducer, recorded
 from .test_plan_card import _answer, _card_shown, _the_card
 from .test_replan import SHOTS, _plan
 from .test_write_plan import free_plan_from, plan, write_through_chat
@@ -106,7 +106,7 @@ def test_the_owners_next_message_ends_the_window(
     assert not recorded(api, producer.session_id, kind="second_go_removed")
 
 
-def test_a_replan_still_asks_for_and_waits_for_the_owners_go(
+def test_a_replan_is_marked_and_its_answer_asks_for_no_go(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     api: APIClient,
@@ -117,18 +117,20 @@ def test_a_replan_still_asks_for_and_waits_for_the_owners_go(
         producer, fake_model, product_page_url, _plan(scenes=SHOTS[:2]), target_seconds=14
     )
     settings.PRODUCER_MOST_NUDGES = 2
-    ask = "Give me the go on this plan and I'll start production."
 
     producer.told(
-        "Please shorten it. Let me see the plan before you make it.",
+        "Please shorten it.",
         ("write_plan", _plan(scenes=[{**SHOTS[0], "same_as": 1}], target_seconds=8)),
-        f"The shorter plan is one scene. {ask}",
+        ("run_planning_checks", NO_CHOICES),
+        "The shorter plan is one scene. Making it now.",
+        "I'll make the clip next.",
     )
 
-    assert ToolCall.objects.filter(tool="write_plan").last().asked_about == REPLAN_GO  # type: ignore[union-attr]
-    assert f"The shorter plan is one scene. {ask}" in _agent_texts(producer.session_id)
+    replan = ToolCall.objects.filter(tool="write_plan").last()
+    assert replan is not None and replan.asked_about == REPLAN_GO
+    assert "go before making it" not in replan.result
     assert not recorded(api, producer.session_id, kind="second_go_removed")
-    assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
+    assert SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
 
 
 def test_a_go_ask_in_the_turn_that_writes_the_first_plan_is_removed(

@@ -975,7 +975,7 @@ def test_repeating_a_plan_keeps_the_named_scenes_and_waits_without_paying(
     assert again.startswith("Saved 3 scenes")
     for number in range(1, 4):
         assert f"Scene {number} kept earlier scene {number} and its versions." in again
-    assert "wait for the owner's go" in again
+    assert "needs no second go" in again
     assert paid_for(including_card=False) == [
         "check_page",
         "filter_page_text",

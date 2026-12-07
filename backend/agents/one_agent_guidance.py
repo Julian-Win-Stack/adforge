@@ -78,8 +78,9 @@ TOOLS = {
         "refused, fix the problem and submit it again in the same turn.\n\n"
         "When several ideas were approved on the card or in chat, give each ad a different "
         "opening shot. Reuse saved pictures or scenes when they serve the idea.\n\n"
-        "For a shorter or longer ad, give the new target and whole plan. Show the plan and "
-        "wait for go. Once approved, make only what is still needed, then join."
+        "For a shorter or longer ad, give the new target and whole plan. When the owner asked "
+        "for it, tell them the new plan in a few lines and carry on: make only what is still "
+        "needed, then join."
     ),
     "edit_scene": AFTER_EDIT,
     "add_scene": AFTER_EDIT,

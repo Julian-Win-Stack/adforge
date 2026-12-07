@@ -46,8 +46,10 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    its own setting and keep the same light and colours across shots. The plan tool returns its
    warnings and any tips the chat has yet to receive. The Ideas card's go covers the first plan.
    The Producer tells the owner the plan and starts making it, and code removes a go
-   ask from that reply ([Second go](../backend/agents/second_go.py)). A replan of an approved ad
-   waits for a new go. [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
+   ask from that reply ([Second go](../backend/agents/second_go.py)). A replan the owner asked for
+   needs no new go: the Producer tells them the new plan and makes it in the same turn. Only a
+   replan the Producer asks the owner about waits, until the owner writes
+   ([Replan go](../backend/agents/replan_go.py)). [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
 3. **Make pictures in parallel.** The Producer uses `create_person` with each visible cast
    member's name to draw their portrait or save an owner photo. A cast member who wears the
    product gets a whole-person picture at eye level. The tool includes their age, a worn
