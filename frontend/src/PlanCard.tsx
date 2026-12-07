@@ -142,11 +142,16 @@ export function PlanCardView({
       questions.filter(({ key }) => key !== "length").map(({ key, pick }) => [key, pick]),
     ),
   );
-  const [idea, setIdea] = useState("");
   const modern = card.buy !== undefined;
+  // On an Ideas card the owner's own idea is one more ad beside the ticked ones; on an older
+  // Plan card it takes the place of a pick.
+  const [idea, setIdea] = useState(() => (modern ? (card.own_idea ?? "") : ""));
   const [selectedIdeas, setSelectedIdeas] = useState<number[]>(() =>
     Array.isArray(card.ticked) ? card.ticked : plans ? [plans.pick] : [],
   );
+  // Whether the ticks are the owner's own, not the agent's pick ticked for them: typing an
+  // idea over the agent's pick alone unticks it once, so an own idea alone stays one ad.
+  const [ownTicks, setOwnTicks] = useState(Array.isArray(card.ticked));
   // The owner's notes on ideas to change, by the idea's index; a key is an open box.
   const [notes, setNotes] = useState<Record<number, string>>({});
   const noted = Object.values(notes).some((note) => note.trim() !== "");
@@ -193,12 +198,9 @@ export function PlanCardView({
     const index = answer?.[question.key];
     return typeof index === "number" ? index : undefined;
   };
-  const ideasSummary =
-    savedIdea ||
-    savedIdeas
-      .map((index) => plans?.choices[index]?.title)
-      .filter(Boolean)
-      .join(" · ");
+  const ideasSummary = [...savedIdeas.map((index) => plans?.choices[index]?.title), savedIdea]
+    .filter(Boolean)
+    .join(" · ");
   const answersSummary = questions
     .map((question) => {
       if (question.key === "length" && lengthView) {
@@ -227,9 +229,13 @@ export function PlanCardView({
     return saved === undefined || saved === lengthView?.stand ? 0 : saved;
   })();
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
+  // On an Ideas card the box's words go with the ticks; the agent reads whether they change
+  // the ticked ideas or are a new one.
+  const ownIdea = modern && idea.trim() ? { idea: idea.trim() } : {};
 
   function chooseIdea(index: number) {
-    setIdea("");
+    if (!modern) setIdea("");
+    setOwnTicks(true);
     setSelectedIdeas((was) =>
       modern ? (was.includes(index) ? was.filter((i) => i !== index) : [...was, index]) : [index],
     );
@@ -257,6 +263,7 @@ export function PlanCardView({
       await onChangeIdeas({
         notes: Object.fromEntries(Object.entries(notes).filter(([, note]) => note.trim() !== "")),
         ideas: selectedIdeas,
+        ...ownIdea,
       });
       setNotes({});
     } catch (error) {
@@ -277,7 +284,7 @@ export function PlanCardView({
     } else if (selectedIdeas.length === 0) {
       void send({ choices, idea: idea.trim() });
     } else if (modern) {
-      void send({ choices, ideas: selectedIdeas });
+      void send({ choices, ideas: selectedIdeas, ...ownIdea });
     } else {
       void send({ choices: { ...choices, plan: selectedIdeas[0] } });
     }
@@ -440,7 +447,8 @@ export function PlanCardView({
                 onChange={(event) => {
                   const text = event.target.value;
                   setIdea(text);
-                  if (text) setSelectedIdeas([]);
+                  if (text && (!modern || !ownTicks)) setSelectedIdeas([]);
+                  if (text) setOwnTicks(true);
                 }}
               />
             )}

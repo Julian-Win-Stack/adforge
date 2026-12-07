@@ -249,6 +249,8 @@ export type PlanCard = {
   gift_box?: { url: string } | null;
   /** The ideas the owner had ticked when they asked for changes on the card before. */
   ticked?: number[] | null;
+  /** The owner's own idea, as they had typed it when they asked for changes before. */
+  own_idea?: string;
   longer?: string;
   state: "open" | "answered" | "replaced";
   /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea". */
@@ -263,8 +265,8 @@ export type CardState = PlanCard["state"] | "closed";
 export type PlanCardAnswer =
   { use_picks: true } | { choices: Record<string, number>; ideas?: number[]; idea?: string };
 
-/** The owner's notes on named ideas, by the idea's index, and what they had ticked. */
-export type PlanCardChanges = { notes: Record<string, string>; ideas: number[] };
+/** The owner's notes on named ideas, by the idea's index, and what they had ticked and typed. */
+export type PlanCardChanges = { notes: Record<string, string>; ideas: number[]; idea?: string };
 
 /** One session, as the sidebar lists it. The name is blank until the first message names it. */
 export type Session = {
