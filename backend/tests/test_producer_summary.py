@@ -16,15 +16,15 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agents import playbooks, producer_summary, producer_tips
-from agents.loop import SHOWN_EARLIER
+from agents.loop import SHOWN_EARLIER, SYSTEM_NOTE
 from agents.models import ProducerSummary, ToolCall
 from chat import messages, session_copy
 from chat.models import Attachment, Message, Session
 from gateway import catalog, gateway
 from gateway.anthropic_adapter import AnthropicProvider
-from gateway.fake import FakeModel, turn
+from gateway.fake import FakeModel, Outcome, meanwhile, turn
 from gateway.models import ModelCall
-from gateway.types import Said, StepFinished, Summary, ToolUse
+from gateway.types import Said, StepFinished, Summary, ToolUse, Turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
@@ -354,7 +354,9 @@ def test_a_new_answer_can_show_a_picture_only_the_summary_replaced(
     assert seen_again.pictures[0].key == picture
 
 
-@pytest.mark.parametrize("state", ["making", "making with retained page", "delivered"])
+@pytest.mark.parametrize(
+    "state", ["making", "making with retained page", "delivered", "delivered with recovered page"]
+)
 def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
     session_id: str,
     fake_model: FakeModel,
@@ -369,7 +371,7 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
     product.page_html_key = "read-page.html"
     product.save(update_fields=["page_html_key"])
     product.photos.create(position=1, file=_library_picture(job, 1))
-    if state == "delivered":
+    if state.startswith("delivered"):
         job.scenes.create(number=1, kind=Scene.Kind.TEXT)
         ad = ProducedItem.objects.create(job=job, kind=ProducedItem.Kind.FINISHED_AD, file="ad.mp4")
         messages.add(
@@ -400,16 +402,19 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
     advance(240)
     _check(session)
 
-    _work(fake_model, see_page)
+    recover_page = state == "delivered with recovered page"
+    steps = [("read_earlier_call", {"call_id": first.call_id})] if recover_page else []
+    _work(fake_model, *steps, see_page)
     say("Check the page again.")
-    first_after, next_turn = [turn.handoff.conversation for turn in fake_model.turns_taken[-2:]]
+    first_after = fake_model.turns_taken[-2 - len(steps)].handoff.conversation
+    next_turn = fake_model.turns_taken[-1].handoff.conversation
     assert isinstance(first_after[0], Summary) and first_after[0].block == _BLOCK
     kept = [item for item in before if isinstance(item, ToolUse)][-2:]
     assert first_after[1:3] == kept
     assert isinstance(first_after[3], Said) and first_after[3].text == "Your ad is ready."
     [note] = [item for item in first_after if isinstance(item, StepFinished)]
     assert first_after[4] == note
-    assert note.text.startswith("From the app, not the shop owner:")
+    assert note.text.startswith(SYSTEM_NOTE)
     assert producer_summary.RECOVERY_WITH_PHOTOS in note.text
     assert [(picture.label, picture.key) for picture in note.pictures] == [
         (sheet.label, sheet.key),
@@ -426,17 +431,95 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
         "sound",
         "talking-scene",
     }
-    if state == "delivered":
+    if state.startswith("delivered"):
         expected = set()
     elif page_retained:
         expected = {"checking", "edit", "sound"}
     assert {page for page in playbooks.names() if playbooks.read(page) in note.text} == expected
 
-    repeated = next(item for item in next_turn[len(first_after) :] if isinstance(item, ToolUse))
+    repeated = next(
+        item
+        for item in next_turn[len(first_after) :]
+        if isinstance(item, ToolUse) and item.tool == "see_page"
+    )
     assert not repeated.pictures
     assert sheet.label in repeated.result and SHOWN_EARLIER in repeated.result
     renewed = {page for page in playbooks.names() if playbooks.read(page) in repeated.result}
-    assert renewed == (set() if page_retained else set(producer_tips.PAGE) - expected)
+    assert renewed == (
+        set() if page_retained or recover_page else set(producer_tips.PAGE) - expected
+    )
+    if recover_page:
+        recovered = next(
+            item
+            for item in next_turn[len(first_after) :]
+            if isinstance(item, ToolUse) and item.tool == "read_earlier_call"
+        )
+        assert all(playbooks.read(page) in recovered.result for page in producer_tips.PAGE)
+
+    if state == "making":
+        # The next cut leaves the first recovery note in the recent turns.
+        advance(240)
+        _check(session)
+        fake_model.respond("produce", turn(says="I'll finish the scene."))
+        say("Carry on with the scene.")
+        after_next_summary = fake_model.turns_taken[-1].handoff.conversation
+        older_note, new_note = [
+            item for item in after_next_summary if isinstance(item, StepFinished)
+        ]
+        assert older_note == note
+        assert all(playbooks.read(page) not in new_note.text for page in playbooks.names())
+
+
+@pytest.mark.parametrize("latest_kept", [False, True])
+def test_a_summary_only_restores_the_latest_sheet_for_each_library_start(
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    advance: Callable[[int], None],
+    anthropic_client: MagicMock,
+    latest_kept: bool,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    job = Job.start(session)
+    _library_picture(job, 1)
+    see_first = _see("library", number=1)
+    see_second = _see("library", number=2)
+
+    def working(*calls: tuple[str, dict[str, Any]]) -> Turn:
+        return replace(
+            turn(calls=calls),
+            reasoning_items=({"type": "thinking", "thinking": "Next step", "signature": "signed"},),
+        )
+
+    newer_sheets = meanwhile(lambda: _library_picture(job, 2), working(see_first, see_second))
+    middle = working(_READ)
+    between: tuple[Outcome, ...] = (middle, newer_sheets) if latest_kept else (newer_sheets, middle)
+    fake_model.INPUT_TOKENS = 300_000
+    fake_model.respond(
+        "produce",
+        working(see_first),
+        *between,
+        working(_READ),
+        turn(says="I've seen the new library."),
+    )
+    say("Look over the product photos.")
+    before = fake_model.turns_taken[-1].handoff.conversation
+    older, latest, independent = [
+        picture for item in before if isinstance(item, ToolUse) for picture in item.pictures
+    ]
+    assert older.label != latest.label and older.key != latest.key
+    anthropic_client.files.upload.return_value.id = "file_sheet"
+    anthropic_client.beta.messages.create.return_value = _summary_reply(_BLOCK)
+    advance(240)
+    _check(session)
+
+    fake_model.respond("produce", turn(says="I'll use those photos."))
+    say("Use the product photos in the ad.")
+    after = fake_model.turns_taken[-1].handoff.conversation
+    assert isinstance(after[0], Summary)
+    [note] = [item for item in after if isinstance(item, StepFinished)]
+    assert note.pictures == ([] if latest_kept else [latest, independent])
+    assert [picture for item in after for picture in item.pictures] == [latest, independent]
 
 
 @pytest.mark.parametrize(

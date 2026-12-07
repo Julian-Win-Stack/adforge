@@ -1,6 +1,7 @@
 """Ask Claude to summarize the old part of a quiet Producer conversation."""
 
 import logging
+import re
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 
@@ -274,7 +275,7 @@ def _add_recovery_note(
     from . import playbooks, producer_tips
 
     pictures = _photos_after_summary(attempt.session, summarized, kept)
-    tip_files = producer_tips.for_summary(attempt.session, kept)
+    tip_files, retained_note_tips = producer_tips.for_summary(attempt.session, kept)
     photos_line = RECOVERY_WITH_PHOTOS if pictures else RECOVERY_WITHOUT_PHOTOS
     text = (
         "The earlier part of the conversation was summarized above. The following turns "
@@ -293,21 +294,19 @@ def _add_recovery_note(
         pictures=[picture.model_dump() for picture in pictures],
         read_at=saved_at,
     )
-    attempt.tip_files = tip_files
+    attempt.tip_files = [*tip_files, *retained_note_tips]
 
 
 def _photos_after_summary(
     session: Session, summarized: Sequence[Happened], kept: Sequence[Happened]
 ) -> list[Shown]:
-    sheets: dict[str, Shown] = {}
+    sheets: dict[int, Shown] = {}
     for item in summarized:
         for picture in item.pictures:
-            if "/sheets/" in picture.key and picture.label.startswith(
-                ("Library picture ", "Library pictures ")
-            ):
-                sheets[picture.label] = picture
+            if (start := _library_sheet_start(picture)) is not None:
+                sheets[start] = picture
+    kept_sheets = {_library_sheet_start(picture) for item in kept for picture in item.pictures}
     kept_keys = _pictures(kept)
-    kept_labels = {picture.label for item in kept for picture in item.pictures}
     owner_messages = {
         item.source_id for item in summarized if isinstance(item, Said) and item.by == "user"
     }
@@ -318,10 +317,18 @@ def _photos_after_summary(
         if f"message:{photo.message_id}" in owner_messages or photo.file in summarized_keys
     ]
     return [
-        picture
-        for picture in [*sheets.values(), *owners]
-        if picture.key not in kept_keys and picture.label not in kept_labels
+        *(picture for start, picture in sheets.items() if start not in kept_sheets),
+        *(picture for picture in owners if picture.key not in kept_keys),
     ]
+
+
+def _library_sheet_start(picture: Shown) -> int | None:
+    """The starting library number identifies a sheet across changes to its other tiles."""
+    if "/sheets/" in picture.key and (
+        match := re.match(r"Library pictures? (\d+)\b", picture.label)
+    ):
+        return int(match[1])
+    return None
 
 
 def _source_ref(source_id: str) -> dict[str, int]:

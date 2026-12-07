@@ -961,7 +961,8 @@ def settle(
                     return True
                 if call.answer == "made":
                     producer_tips.append_to(call)
-                    fields.append("tip_files")
+            if call.tip_files:
+                fields.append("tip_files")
             if ran_without_why:
                 answer = replace(answer, text=f"{call.result}\n{NO_WHY}")
                 call.result = answer.text

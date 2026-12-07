@@ -353,6 +353,7 @@ class ProducerSummary(models.Model):
     end_source = models.JSONField(default=dict, blank=True)
     block = models.JSONField(null=True)
     recovery_note = models.OneToOneField(SystemNote, on_delete=models.RESTRICT, null=True)
+    # Tip pages in the current recovery note and any older notes kept after the cut.
     tip_files = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     saved_at = models.DateTimeField(null=True)
