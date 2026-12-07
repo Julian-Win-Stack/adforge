@@ -1022,11 +1022,11 @@ def save_photos(
             if url in links or any(copy in links for copy in alternatives):
                 continue
             try:
-                photo = _photo_at(url, alternatives)
+                downloaded = _photo_at(url, alternatives)
             except (page.PageUnreadable, OutsideServiceDown) as error:
                 skipped.append(SkippedPhoto(url, str(error).rstrip(".") + "."))
                 continue
-            look = photos.photo_look(photo.content)
+            look = photos.photo_look(downloaded.content)
             if look is not None and any(photos.same_photo(look, prior) for prior in earlier_looks):
                 continue
             kept = _matching_staged_photo(staged, look)
@@ -1035,9 +1035,9 @@ def save_photos(
                 continue
             candidate = _StagedPagePhoto(
                 Path(directory) / str(len(staged)),
-                photo.url,
-                photo.content_type,
-                photo.size,
+                downloaded.url,
+                downloaded.content_type,
+                downloaded.size,
                 look,
                 face,
                 (labels or {}).get(url),
@@ -1045,10 +1045,10 @@ def save_photos(
                 [url, *alternatives] if alternatives else [],
             )
             if kept is None:
-                candidate.file.write_bytes(photo.content)
+                candidate.file.write_bytes(downloaded.content)
                 staged.append(candidate)
             else:
-                _keep_larger_page_photo(kept, candidate, photo.content)
+                _keep_larger_page_photo(kept, candidate, downloaded.content)
         prepared = [
             (
                 _prepare_photo(
