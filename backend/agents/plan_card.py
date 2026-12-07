@@ -110,9 +110,11 @@ class Shot(BaseModel):
     seconds: float = Field(
         gt=0,
         allow_inf_nan=False,
-        description="How long the shot's action takes at real speed, in seconds. The video model "
-        "fills extra time with slow motion or a held frame. A lift, look or reaction takes "
-        "two to three seconds, and a walk or camera travel takes longer. Each silent clip "
+        description="How long the shot plays, in seconds: the time its action takes at real "
+        "speed, plus the time a viewer needs to take the moment in and feel it. The shot the ad "
+        "is built on gets the most room. The video model fills time that has no action in it "
+        "with slow motion or a held frame, so a longer shot needs more to happen in it, such as "
+        "an action and then the reaction to it. Each silent clip "
         "is asked a little longer than its shot and trimmed. Give a positive duration. A spoken "
         f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
         "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
@@ -199,9 +201,11 @@ class OneAgentIdea(Idea, _ReasonFirst):
     )
     shots: list[Shot] = Field(
         description="List the beats from your story in the order they play: each beat is one "
-        "shot, as long as its action takes at real speed. Don't start from a length: the app "
+        "shot, long enough for its action at real speed and for the viewer to take it in. "
+        "Don't start from a length: the app "
         "adds the end card to the shots, and that total is the idea's length. The end card is "
-        "not a shot. Usually two or more shots, each one action. Without a length from the "
+        "not a shot. Usually two or more shots, each one moment. Every added shot leaves the "
+        "others less time. Without a length from the "
         f"owner, an idea usually runs {pace.SHORTEST_AD} to {pace.LONGEST_AD} seconds. When the "
         "owner gave a length, make the shots and end card add up to within "
         f"{pace.LENGTH_ALLOWANCE_SECONDS} seconds of it."
