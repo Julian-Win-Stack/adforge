@@ -9,6 +9,24 @@ wording. The Producer receives those lessons as [playbook](playbooks/) tips for 
 
 Paths below are under `backend/`.
 
+## Clip request format
+
+The `film` form gives the opening frame, optional camera term with start and end
+framing and amplitude, actions in time order, and sounds. A pinned move always uses
+`Push In` or `Pull Out` and runs at an even pace from the first frame. H3 receives
+three labeled parts from `agents/scene_prompts.py:prose_video_prompt`.
+
+- `integrated_multimodal_description` starts with `[Shot 1]` and describes a continuous
+  shot with no cuts. It includes any planned speech, the picture or video references
+  and product details to preserve, and ends with the ad's saved clip look when present.
+- `overall_soundscape` lists the scene's sounds and identifies the voice or asks for
+  silence from people.
+- `non_diegetic_music` is `N/A`. The join adds the ad's music.
+
+Creatify's own agent used the three labels for all 77 observed requests in [#1301].
+
+[#1301]: https://github.com/Julian-Win-Stack/adforge/issues/1301
+
 ## Hard limits
 
 The producer reads the `Hard limit` bullets below. The remaining entries describe habits and

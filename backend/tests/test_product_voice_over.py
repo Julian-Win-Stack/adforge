@@ -3,7 +3,7 @@
 import pytest
 
 from adforge import file_store
-from agents.scene_prompts import BROLL_SOUND, NO_SILENT_VOCALS
+from agents.scene_prompts import NO_SILENT_VOCALS, OFF_CAMERA_VOICE
 from gateway.fake import FakeModel, turn
 from gateway.types import ClipFailed
 from jobs.models import Job, ProducedItem, Scene
@@ -96,7 +96,7 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
     prompt = shot_sent["prompt"]
     assert LINE in prompt
     assert written["voice"] in prompt
-    assert BROLL_SOUND in prompt
+    assert OFF_CAMERA_VOICE in prompt
     assert NO_SILENT_VOCALS not in prompt
     assert description in prompt
     assert paid_for().count("transcribe_line") == 1

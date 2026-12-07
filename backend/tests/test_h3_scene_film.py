@@ -7,7 +7,7 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.scene_prompts import BROLL_SOUND, LIP_SYNC_LINE
+from agents.scene_prompts import LIP_SYNC_LINE, OFF_CAMERA_VOICE
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, Scene
@@ -124,7 +124,7 @@ def test_h3_scene_films_without_line_audio_and_transcribes_its_own_sound(
     assert sent[0]["prompt_enhancement"] is False
     assert f"<d>[English] {line}</d>" in sent[0]["prompt"]
     assert h3_agent_ready.person_voice.rstrip(".") in sent[0]["prompt"]
-    assert (LIP_SYNC_LINE if talking else BROLL_SOUND) in sent[0]["prompt"]
+    assert (LIP_SYNC_LINE if talking else OFF_CAMERA_VOICE) in sent[0]["prompt"]
     assert not {"design_voice", "speak_line", "measure_voice"} & set(paid_for())
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.LINE_AUDIO).exists()
     clip = ProducedItem.objects.get(kind=ProducedItem.Kind.CLIP)
