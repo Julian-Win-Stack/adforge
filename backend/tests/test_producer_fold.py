@@ -107,6 +107,7 @@ def test_a_legacy_folded_plan_keeps_its_restored_editing_tips_after_delivery(
 
     producer.told(
         "Show me the finished ad.",
+        ("create_music", {}),
         ("assemble_ad", {}),
         REVIEW_FIRST_AD,
         "Here is the ad.",

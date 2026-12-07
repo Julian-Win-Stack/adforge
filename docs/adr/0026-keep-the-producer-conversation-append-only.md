@@ -23,7 +23,7 @@ conversation's end. Each turn records fresh, read and written tokens and reports
 misses when a turn starts less than 270 seconds after the previous one and reads less than
 90% of the previous turn's cached input. A summary saved in between starts a new prefix.
 If Anthropic rejects a stored file ID, the retry replaces the rejected ID. If Anthropic
-rejects replayed thinking, the retry omits it for that request and records the exception.
+rejects replayed thinking, the retry omits it for that request and records a notice.
 
 Claude's signed summary is the only way the conversation shrinks. After delivery, a check
 runs after 240 seconds of inactivity and considers conversations of at least 200,000 input
