@@ -962,8 +962,6 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )
-        except plan_card.WhileMaking:
-            return Response({"detail": plan_card.WHILE_MAKING}, status=status.HTTP_409_CONFLICT)
         except plan_card.NotOpen:
             return Response(
                 {"detail": "This card was already answered."}, status=status.HTTP_409_CONFLICT
@@ -1641,12 +1639,11 @@ class PlanCardAnswerSerializer(serializers.Serializer[None]):
 @api_view(["POST", "DELETE"])
 def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Response:
     """Link an owner's library photo to an open Ideas card, or clear its link."""
-    from agents.ads_in_making import being_made
     from jobs.library_items import add_owner_photo
 
     found = _session_for_view(request, session_id)
     card = get_object_or_404(PlanCard, pk=card_id, session=found)
-    if card.answered_at or card.replaced_at or being_made(found):
+    if card.answered_at or card.replaced_at:
         return Response({"detail": "This card is closed."}, status=status.HTTP_409_CONFLICT)
     job = found.jobs.order_by("number").first()
     if job is None:
@@ -1676,7 +1673,7 @@ def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Respo
     with transaction.atomic():
         found = _session_for_view(request, session_id, lock=True)
         card = get_object_or_404(PlanCard.objects.select_for_update(), pk=card_id, session=found)
-        if card.answered_at or card.replaced_at or being_made(found):
+        if card.answered_at or card.replaced_at:
             return Response({"detail": "This card is closed."}, status=status.HTTP_409_CONFLICT)
         if box is None:
             card.card.pop(plan_card.GIFT_BOX, None)
@@ -1719,8 +1716,6 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )
-        except plan_card.WhileMaking:
-            return Response({"detail": plan_card.WHILE_MAKING}, status=status.HTTP_409_CONFLICT)
         except plan_card.NotOpen:
             return Response(
                 {"detail": "This card was already answered."},

@@ -6,7 +6,6 @@ import pytest
 from django.db.models.signals import post_save
 from rest_framework.test import APIClient
 
-from agents import plan_card
 from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from gateway.fake import turn
@@ -172,9 +171,10 @@ def test_a_blank_note_is_refused(
     assert sent.status_code == 400
 
 
-def test_notes_while_an_ad_is_being_made_are_refused(
+def test_notes_while_an_ad_is_being_made_rewrite_the_newer_card(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
+    """A card only starts new ads, so it takes changes while other ads are being made."""
     _card_shown(producer, product_page_url, card=LOOK_CARD)
     producer.fake_model.respond("produce", turn(says="On it."))
     first = PlanCard.objects.get()
@@ -184,13 +184,14 @@ def test_notes_while_an_ad_is_being_made_are_refused(
     Job.objects.get(number=1).produced.create(
         kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1
     )
-    before = len(chat(api, session_id))
+    producer.fake_model.respond("produce", _rewrites((2, FROST_AT_NIGHT)))
 
-    sent = _change(api, session_id, newer.pk, notes={"0": "A mother."})
+    sent = _change(api, session_id, newer.pk, notes={"1": "Make it at night."})
 
-    assert sent.status_code == 409
-    assert sent.json()["detail"] == plan_card.WHILE_MAKING
-    assert len(chat(api, session_id)) == before
+    assert sent.status_code == 201, sent.json()
+    newest = PlanCard.objects.latest("pk")
+    assert newest.pk != newer.pk
+    assert newest.card["questions"][0]["choices"][1]["title"] == "A walker out at night"
 
 
 def test_a_pick_out_of_range_stays_and_a_blank_reason_for_a_new_pick_is_said(

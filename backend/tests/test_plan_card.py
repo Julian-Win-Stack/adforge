@@ -1,7 +1,6 @@
 """Ideas and go through the chat, with a scripted Producer and model services faked."""
 
 from copy import deepcopy
-from datetime import timedelta
 from typing import Any, cast
 
 import pytest
@@ -894,94 +893,27 @@ def test_a_later_own_idea_is_numbered_without_replacing_the_first_choice(
     assert two.chosen_plan and two.chosen_plan["owner_idea"] == "Open on a train platform."
 
 
-def test_no_ideas_card_is_shown_while_an_ad_is_being_made(
+def test_a_card_shown_while_an_ad_is_being_made_stays_open_and_starts_its_ads(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
-    """The Ideas card only starts new ads. Shown while one is being made, the shop owner
-    reads it as changing that ad and starts unwanted ones, so it waits until each ad
-    started in the chat is finished."""
-    _card_shown(producer, product_page_url)
-    producer.fake_model.respond("produce", turn(says="On it."))
-    card_id = _the_card(api, session_id)["id"]
-    assert _answer(api, session_id, card_id, use_picks=True).status_code == 201
-    first = Job.objects.get(session_id=session_id)
-    first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
-
-    producer.told(
-        "Change ad 1's idea.",
-        ("show_plan_card", CARD),
-        "I'll change ad 1 in its plan instead.",
-    )
-
-    [refused] = results_of("show_plan_card")[-1:]
-    assert "being made" in refused, refused
-    assert PlanCard.objects.filter(session_id=session_id).count() == 1
-    assert _the_card(api, session_id)["state"] == "answered"
-
-    first.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="first.mp4", version=1)
-    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
-
-    assert PlanCard.objects.filter(session_id=session_id).count() == 2
-
-
-def test_an_open_card_closes_once_an_ad_is_being_made_and_takes_no_answer(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
-) -> None:
-    _card_shown(producer, product_page_url)
-    producer.fake_model.respond("produce", turn(says="On it."))
-    first_card = _the_card(api, session_id)["id"]
-    assert _answer(api, session_id, first_card, use_picks=True).status_code == 201
-    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
-    newer = PlanCard.objects.filter(session_id=session_id).latest("pk")
-    seen = _messages(api, session_id)
-    change = max(message.get("change", 0) for message in seen)
-    # Ad 1 starts being made while the newer card is open.
-    first = Job.objects.get(session_id=session_id, number=1)
-    first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
-
-    refused = _answer(api, session_id, newer.pk, use_picks=True)
-
-    assert refused.status_code == 409
-    assert refused.json()["detail"] == plan_card.WHILE_MAKING
-    assert Job.objects.filter(session_id=session_id).count() == 1
-    polled = api.get(
-        f"/api/sessions/{session_id}/messages/?after={seen[-1]['seq']}&changed_after={change}"
-    ).json()
-    assert [message["plan_card"]["state"] for message in polled if message["plan_card"]] == [
-        "replaced"
-    ]
-
-
-def test_a_card_waiting_on_a_making_tool_closes_after_that_tool(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
-) -> None:
-    _card_shown(producer, product_page_url)
-    producer.fake_model.respond("produce", turn(says="On it."))
-    assert _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
-    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
-    first = Job.objects.get(session_id=session_id, number=1)
-    first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
-
-    producer.told("Carry on with ad 1.", ("show_plan_card", CARD), "I'm on ad 1.")
-
-    assert [card["state"] for card in _cards(api, session_id)] == ["answered", "replaced"]
-
-
-def test_an_ad_with_no_work_for_half_an_hour_no_longer_holds_the_card(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
-) -> None:
+    """Whether a card fits while ads are being made is the Producer's call: it is told that a
+    card's go starts new ads and never changes an ad being made."""
     _card_shown(producer, product_page_url)
     producer.fake_model.respond("produce", turn(says="On it."))
     assert _answer(api, session_id, _the_card(api, session_id)["id"], use_picks=True)
     first = Job.objects.get(session_id=session_id)
-    music = first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
-    long_ago = timezone.now() - timedelta(minutes=31)
-    ProducedItem.objects.filter(pk=music.pk).update(created_at=long_ago)
-    ToolCall.objects.filter(job=first).update(finished_at=long_ago)
+    first.produced.create(kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1)
 
-    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", CARD)]))
+    producer.told("Show me more ideas for a second ad.", turn(calls=[("show_plan_card", CARD)]))
 
-    assert PlanCard.objects.filter(session_id=session_id).count() == 2
+    assert [card["state"] for card in _cards(api, session_id)] == ["answered", "open"]
+    newest = _cards(api, session_id)[-1]["id"]
+    producer.fake_model.respond("produce", turn(says="Starting ad 2."))
+    assert _answer(api, session_id, newest, ideas=[2], choices={}).status_code == 201
+    ads = Job.objects.filter(session_id=session_id).order_by("number")
+    assert [ad.number for ad in ads] == [1, 2]
+    assert ads[1].chosen_plan is not None
+    assert ads[1].chosen_plan["idea"]["title"] == IDEAS[2]["title"]
 
 
 @pytest.mark.parametrize("direction", [None, an_idea("First train", seconds=15)])
@@ -1902,7 +1834,7 @@ def test_the_card_and_typed_go_tell_the_kept_rules_in_the_relevant_boxes() -> No
             in schema["$defs"]["Question"]["properties"]["product_options"]["description"]
         )
         assert plan_card.OPTION_RULES not in schema["properties"]["option_named"]["description"]
-        assert "While an ad is being made, change it through its plan" in schema["description"]
+        assert "an ad being made, which changes through its plan" in schema["description"]
         assert schema["properties"]["ideas"]["description"] == plan_card.IDEAS_GUIDANCE
     idea = plan_card.OneAgentIdea.model_json_schema()
     assert (
