@@ -142,6 +142,9 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     return "no_one" if who.strip().casefold().startswith("no one") else "face_shows_feeling"
 
 
+_IDEA_RESTART_FALLBACK_BOXES = ("story", "key_moment")
+
+
 class _ReasonFirst(BaseModel):
     """The last base so Pydantic puts these fields first in the Producer's form."""
 
@@ -225,7 +228,7 @@ class OneAgentIdea(Idea, _ReasonFirst):
         cls, value: Any, validate: ModelWrapValidatorHandler[Self], info: ValidationInfo
     ) -> Self:
         if info.context and info.context.get("restarted") and isinstance(value, dict):
-            missing = {box: "" for box in ("story", "key_moment") if box not in value}
+            missing = {box: "" for box in _IDEA_RESTART_FALLBACK_BOXES if box not in value}
             idea = validate(value | missing)
             idea.model_fields_set.difference_update(missing)
             return idea
@@ -624,7 +627,7 @@ class OneAgentShowPlanCard(ShowPlanCard):
         questions = card["questions"]
         given = _page_length(job)
         for idea, made in zip(questions[0]["choices"], self.ideas, strict=True):
-            for box in ("story", "key_moment"):
+            for box in _IDEA_RESTART_FALLBACK_BOXES:
                 if box not in made.model_fields_set:
                     idea.pop(box, None)
             idea["seconds"] = given if given is not None else idea_seconds(made)
