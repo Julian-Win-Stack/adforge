@@ -155,6 +155,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
     name = "write_plan"
     scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
     _own_length: int | None = PrivateAttr(default=None)
+    _story: str = PrivateAttr(default="")
     # What code changed in the call before saving, one short line each, for the answer.
     _changed: list[str] = PrivateAttr(default_factory=list)
 
@@ -582,6 +583,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
         count = len(self.scenes)
         scenes = "scene" if count == 1 else "scenes"
         result = f"Saved {count} {scenes} with a total scene length of {total:g} seconds."
+        if self._story:
+            result += f"\nThe story you wrote for this plan: {self._story}"
         # The card's go covers the Producer's own rewrites before the owner writes again.
         needs_go = bool(old) and owner_wrote_since_first_plan(job, call.session)
         if self._changed:
@@ -630,15 +633,23 @@ class _SavedPlan(_PlanTarget, PlanForm):
 
 
 PER_SHOT_PLACE = "per shot:"
-_PLAN_DETAIL_BOXES = ("message", "place", "riskiest_shot", "added", "cut", "clip_look")
+_PLAN_DETAIL_BOXES = ("story", "message", "place", "riskiest_shot", "clip_look")
 _SCENE_DETAIL_BOXES = ("hands", "words_on_screen", "carries")
 
 
 class _PlanMessage(BaseModel):
     # The model's strict schema requires these boxes. Archived plans can omit them.
+    story: str = Field(
+        default="",
+        description="Write the whole ad first, in your own words and as long as it needs, "
+        "second by second. Start from the story you wrote for the chosen idea. For each "
+        "stretch of seconds, describe what is seen, what every person and every hand in "
+        "frame is doing, and what the viewer understands at that point. The boxes after "
+        "this one sum up what you write here.",
+    )
     message: str = Field(
         default="",
-        description="Write this first. The one sentence a stranger should understand and feel "
+        description="The one sentence a stranger should understand and feel "
         "after watching this ad with the sound off. Build it on what is special about this "
         "item, and say what the viewer takes away rather than repeating that box.",
     )
@@ -651,6 +662,11 @@ class _PlanMessage(BaseModel):
         f"such as product shots only, may write '{PER_SHOT_PLACE}' followed by the colours and "
         "warmth of light every shot keeps; then each scene's product_setting names its own "
         "setting, and the app adds no one place to the picture requests.",
+    )
+    riskiest_shot: str = Field(
+        default="",
+        description="The scene the picture or video model is most likely to get wrong, why, "
+        'and what is filmed instead if it fails twice. "none" when no shot is risky.',
     )
     look: AdLook | None = Field(
         default=None,
@@ -665,18 +681,12 @@ class _PlanMessage(BaseModel):
         "ad share, so the shots cut together. Code adds it word for word to the end of the "
         "shot description in every clip request. Leave it blank on a replan to keep it.",
     )
-    riskiest_shot: str = Field(
-        default="",
-        description="The scene the picture or video model is most likely to get wrong, why, "
-        'and what is filmed instead if it fails twice. "none" when no shot is risky.',
-    )
 
 
 class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
-    """Save a new plan or replan the ad. Give the ad's message first, then its idea and each
-    scene. After the scenes, check the plan once against the message: add what a part of the
-    message was missing, cut a scene that carries nothing, and say what you did in `added` and
-    `cut`. Saving a plan does not make anything. A replan waits until no scene is being made."""
+    """Save a new plan or replan the ad. Tell the whole ad second by second in `story` first,
+    then give its message, idea and each scene. Saving a plan does not make anything.
+    A replan waits until no scene is being made."""
 
     name = "write_plan"
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
@@ -701,15 +711,6 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     scenes: list[OneAgentReplannedScene] = Field(
         description="At least one scene, in the order they play."
     )
-    added: str = Field(
-        default="",
-        description="The check, once: read the message against the scenes. What you added "
-        'because a part of the message had no action or words, or "nothing".',
-    )
-    cut: str = Field(
-        default="",
-        description='What you cut because a scene carried nothing of the message, or "nothing".',
-    )
     cast: list[PlannedCastMember] = Field(
         default_factory=list,
         description="The named people in the ad. To change a person who already has a portrait "
@@ -722,6 +723,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         if not isinstance(value, dict):
             return value
         value = value.copy()
+        # Archived tool calls can include the retired self-check boxes.
+        value.pop("added", None)
+        value.pop("cut", None)
         person = value.pop("person", None)
         voice = value.pop("voice", None)
         if "cast" not in value and (isinstance(person, dict) or voice):
@@ -767,10 +771,12 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     def _plan_detail(self, job: Job, earlier_choices: dict[int, dict[str, Any]]) -> dict[str, Any]:
         detail = {box: getattr(self, box).strip() for box in _PLAN_DETAIL_BOXES}
         for box, words in detail.items():
-            if box != "clip_look" and not words:
+            if box not in {"story", "clip_look"} and not words:
                 raise Refused(f"the {box} box is blank.")
         previous = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
-        detail["clip_look"] = detail["clip_look"] or str(previous.get("clip_look") or "")
+        clip_look = detail.pop("clip_look") or previous.get("clip_look")
+        if clip_look:
+            detail["clip_look"] = str(clip_look)
         earlier = previous.get("scenes") or []
         scenes = []
         for number, scene in enumerate(self.scenes, 1):
@@ -828,6 +834,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             | {"scenes": scenes, "look": look}
         )
         normalized._changed = changed
+        normalized._story = self.story.strip()
         return normalized.save_plan(
             call,
             job,
