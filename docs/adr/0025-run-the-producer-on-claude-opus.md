@@ -1,5 +1,7 @@
 # Run the Producer on Claude Opus 5.5
 
+[ADR 0026](0026-keep-the-producer-conversation-append-only.md) updates the conversation handling in this decision.
+
 Approved by Julian on Dec 6, 2026. [Spec #1295](https://github.com/Julian-Win-Stack/adforge/issues/1295)
 
 With the same product page, app and first message, GPT 6.2 Sol showed a hand touching the

@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from agents.loop import SHOWN_EARLIER
 from agents.models import AskedChangeFiling
 from gateway.fake import FakeModel
 from jobs import work
@@ -96,14 +97,24 @@ def test_the_note_is_seen_with_its_starting_picture_and_filed_in_exact_words(
     noted = clip(2)
     paid = len(paid_for())
     filing = _owner_note(producer)
+    conversation = given_to_the_producer(producer_turns())
     [answer] = [
         each
-        for each in given_to_the_producer(producer_turns())
+        for each in conversation
         if each.get("tool") == "see" and each["arguments"]["what"] == "clip"
     ]
     assert noted.picture is not None
-    assert answer["pictures"][0]["key"] == noted.picture.file
-    assert "starting picture" in answer["pictures"][0]["label"].lower()
+    assert [
+        picture["label"]
+        for each in conversation[: conversation.index(answer)]
+        for picture in each.get("pictures", [])
+        if picture["key"] == noted.picture.file
+    ] == [f"Starting picture {noted.picture.pk}"]
+    assert all(picture["key"] != noted.picture.file for picture in answer["pictures"])
+    assert any(
+        "starting picture" in line.lower() and line.endswith(SHOWN_EARLIER)
+        for line in answer["result"].splitlines()
+    )
     assert paid_for()[paid:] == []
     assert filing.owner_message.text == NOTE
     assert filing.tool_call.arguments["quotes"] == [NOTE]

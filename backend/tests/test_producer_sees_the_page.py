@@ -10,13 +10,12 @@ from typing import Any
 import pytest
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import playbooks
-from agents.loop import SHOWN_AGAIN_LATER
+from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from agents.page_for_producer import page_view
 from gateway.fake import FakeModel, turn
@@ -263,21 +262,18 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
 
     (first_after_refresh,) = given_tool("read_page")
     (refreshed,) = given_tool("see_page")
-    assert shown(refreshed)[:-1] == shown(first)
-    assert sheet_labels(refreshed)[-1] == "Library picture 21 (numbered and labelled under it)"
+    assert sheet_labels(refreshed) == ["Library picture 21 (numbered and labelled under it)"]
     assert "21. A new mug view." in refreshed["result"]
-    assert shown(first_after_refresh) == []
-    assert first_after_refresh["result"].endswith(SHOWN_AGAIN_LATER)
+    assert first_after_refresh == first
+    assert all(f"{label} {SHOWN_EARLIER}" in refreshed["result"] for label, _ in shown(first))
 
     producer.told("What stood out?", "The different views of the mug.")
-    assert shown(given_tool("read_page")[0]) == []
+    assert shown(given_tool("read_page")[0]) == shown(first)
     assert shown(given_tool("see_page")[0]) == shown(refreshed)
 
 
-def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
-    read: None, producer: ScriptedProducer, settings: Settings
-) -> None:
-    (page_before_fold,) = given_tool("read_page")
+def test_a_large_library_still_uses_picture_pages(read: None, producer: ScriptedProducer) -> None:
+    (page_at_start,) = given_tool("read_page")
     job = Job.objects.get()
     file = file_store.save(f"jobs/{job.pk}/drawn.png", photo(21, 16, 20))
     LibraryItem.objects.bulk_create(
@@ -305,21 +301,17 @@ def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
         ("see", {"what": "library", "scene": None, "number": 97}),
         "Here is the rest, with the last sheet from the first view for context.",
     )
-    settings.FOLD_PAST_SHARE_OF_WINDOW = 0.0001
-    settings.FOLD_SHARE_OF_CALLS = 0.1
     producer.told("Do you have the pictures?", "I have the latest views.")
     producer.told("And the new one?", "I can see the newest mug view.")
 
     (read_page,) = given_tool("read_page")
-    assert read_page["result"].startswith(page_before_fold["result"] + "\n")
-    assert f"read_earlier_call with call id {page_before_fold['call_id']}" in read_page["result"]
-    assert shown(read_page) == []
+    assert read_page == page_at_start
     (earlier,) = given_tool("see_page")
     (latest,) = given_tool("see")
-    assert len(shown(earlier)) == 24
-    assert "Its pictures are shown again with a later answer." in earlier["result"]
-    assert shown(latest)[0] == shown(first)[-1]
-    assert len(shown(latest)) == 4
+    assert earlier == first
+    last_label, _ = shown(first)[-1]
+    assert f"{last_label} {SHOWN_EARLIER}" in latest["result"]
+    assert len(shown(latest)) == 3
     assert "112. Mug view 112." in latest["result"]
     assert len({key for _, key in shown(earlier) + shown(latest)}) == 28
 
@@ -396,23 +388,27 @@ def test_see_page_before_any_page_is_read_is_refused(producer: ScriptedProducer)
     assert seen.pictures == []
 
 
-def test_a_turn_the_filter_stops_is_taken_again_without_the_photos_for_that_turn_only(
+def test_a_turn_the_filter_stops_is_taken_again_with_the_same_photos(
     read: None, producer: ScriptedProducer, api: APIClient, session_id: str, settings: Any
 ) -> None:
     settings.PRODUCER_MOST_NUDGES = 0
+    settings.PRODUCER_FILTER_RETRY_SECONDS = [0, 0]
 
     producer.told("Carry on", BlockedBySafetyFilter("content_policy_violation"), "Carrying on.")
 
     assert producer.said()[-1] == "Carrying on."
-    # The refusal named no picture, so the turn taken again went without the photos...
+    refused, retried_attempt = [
+        request for request in producer.fake_model.turns_taken if request.purpose == "produce"
+    ][-2:]
+    assert refused.handoff.conversation == retried_attempt.handoff.conversation
+    assert refused.images == retried_attempt.images and retried_attempt.images
+    assert recorded(api, session_id, kind="producer_retried")
+    assert not recorded(api, session_id, kind="left_out_by_the_filter")
+
     (retried,) = given_tool("read_page")
-    assert shown(retried) == []
-    (told,) = developer_told(api, session_id, "given again on the next turn")
-    assert "Library pictures 1 to 2" in told
-    # ...and the next turn is given them again.
-    producer.told("And now?", "I can see the product.")
-    (again,) = given_tool("read_page")
-    assert sheet_labels(again) == ["Library pictures 1 to 2 (each numbered and labelled under it)"]
+    assert sheet_labels(retried) == [
+        "Library pictures 1 to 2 (each numbered and labelled under it)"
+    ]
 
 
 @pytest.fixture

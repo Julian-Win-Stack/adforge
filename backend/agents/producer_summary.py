@@ -1,0 +1,468 @@
+"""Ask Claude to summarize the old part of a quiet Producer conversation."""
+
+import logging
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from celery import shared_task
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from chat import messages
+from chat.models import Message, Session
+from gateway.anthropic_adapter import summary_cut
+from gateway.gateway import summarize_producer
+from gateway.models import ModelCall
+from gateway.types import Happened, Image, Said, Shown, Summary, Turn
+from jobs import notices
+from jobs.models import SceneStep
+
+from .models import ProducerSummary, SystemNote
+
+logger = logging.getLogger(__name__)
+_AFTER_DELIVERY_KEEP = 3
+_SAFETY_KEEP = 12
+RECOVERY_WITH_PHOTOS = "The photos in use follow."
+RECOVERY_WITHOUT_PHOTOS = "No shop or owner photos need to be shown again."
+
+
+@dataclass(frozen=True)
+class PreparedTurn:
+    history: list[Happened]
+    replayed: tuple[Turn, list[Image]] | None = None
+    summarized: bool = False
+
+
+SUMMARY_INSTRUCTIONS = """\
+Summarize the earlier work between the shop owner, the app and the Producer that makes
+video ads. The recent turns follow this summary word for word. Answer with the summary
+text only. Do not call tools.
+
+Keep the following, in order:
+1. Every request, rule and preference from the shop owner, quoted word for word, with
+   the message and point in the ad work when it was given. Include small requests too.
+2. The ads requested, the ideas chosen for each, and their titles, story, people, length,
+   options and prices to show.
+3. The decisions and their reasons for plans, scenes, selected pictures and clips, music,
+   on-screen words and end cards.
+4. What failed, why, and what was done about it.
+5. The names and numbers later work refers to, including library photos, starting pictures,
+   scene and clip tries, ad versions and files.
+6. What is finished, what the shop owner saw, and what remains open or was offered.
+"""
+
+
+def _last_turn(session_id: str) -> ModelCall | None:
+    return (
+        ModelCall.objects.filter(
+            session_id=session_id, purpose="produce", outcome=ModelCall.Outcome.SUCCEEDED
+        )
+        .order_by("created_at", "pk")
+        .last()
+    )
+
+
+def before_turn(
+    session: Session,
+    history: Sequence[Happened],
+    gathered_at: datetime,
+    replay: Callable[[ModelCall], tuple[Turn, list[Image]] | None],
+) -> PreparedTurn:
+    """Shorten an oversized Producer request once, or recover a turn already paid for."""
+    from . import loop
+
+    rendered = with_summaries(session, history)
+    last = _last_turn(str(session.pk))
+    input_tokens = (last.input_tokens or 0) if last is not None else 0
+    max_pictures = settings.PRODUCER_SUMMARY_SAFETY_PICTURES
+    if sum(len(item.pictures) for item in rendered) <= max_pictures and (
+        last is None
+        or input_tokens < settings.PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS
+        or session.producer_summaries.filter(saved_at__gt=last.created_at).exists()
+    ):
+        # A saved summary already addressed the previous turn's input count.
+        return PreparedTurn(rendered)
+    if last is not None and (paid := replay(last)) is not None:
+        # A worker may have paid for this same turn before it stopped. Reuse the answer
+        # before changing its conversation and having to pay for it again.
+        return PreparedTurn(rendered, replayed=paid)
+
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=session.pk)
+        if (
+            locked.deleted_at is not None
+            or locked.paused_at is not None
+            or locked.producer_gathered_at != gathered_at
+            or loop.owner_messages_since(locked, gathered_at).exists()
+        ):
+            return PreparedTurn(rendered)
+        attempt, claimed = ProducerSummary.objects.get_or_create(
+            session=session,
+            after_turn=last,
+            reason=ProducerSummary.Reason.SAFETY_LINE,
+            defaults={"input_tokens_before": input_tokens, "worker_copy": locked.producer_copy},
+        )
+        producer_copy, stamp = locked.producer_copy, locked.cut_stamp
+        abandoned = (
+            not claimed
+            and attempt.outcome == ProducerSummary.Outcome.PENDING
+            and attempt.worker_copy != producer_copy
+            and _finish(attempt, ProducerSummary.Outcome.FAILED)
+        )
+    if abandoned:
+        notices.record(
+            session,
+            notices.CLAUDE_SUMMARY_FAILED,
+            f"Producer safety summary {attempt.pk} was left unfinished by the previous worker.",
+            Message.Level.PROBLEM,
+        )
+    if not claimed:
+        return PreparedTurn(rendered)
+
+    def may_save(locked: Session) -> bool:
+        return (
+            locked.producer_copy == producer_copy
+            and locked.cut_stamp == stamp
+            and locked.producer_gathered_at == gathered_at
+            and not loop.owner_messages_since(locked, gathered_at).exists()
+        )
+
+    summarized = make_summary(attempt, rendered, _SAFETY_KEEP, may_save)
+    if summarized:
+        rendered = with_summaries(session, history)
+        remaining = sum(len(item.pictures) for item in rendered)
+        if remaining > max_pictures:
+            notices.record(
+                session,
+                notices.CLAUDE_SUMMARY_FAILED,
+                f"The Producer's request still has {remaining} pictures after its safety summary. "
+                f"Its safety line is {max_pictures}.",
+                Message.Level.PROBLEM,
+            )
+    elif attempt.outcome == ProducerSummary.Outcome.NO_CUT:
+        notices.record(
+            session,
+            notices.CLAUDE_SUMMARY_FAILED,
+            "The Producer did not have enough complete messages for a safety summary.",
+            Message.Level.PROBLEM,
+        )
+    return PreparedTurn(rendered, summarized=summarized)
+
+
+def report_remaining_input(session: Session, gathered_at: datetime) -> None:
+    """Record when the turn after a safety summary still used too many input tokens."""
+    call = _last_turn(str(session.pk))
+    line = settings.PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS
+    if call is not None and call.created_at >= gathered_at and (call.input_tokens or 0) >= line:
+        notices.record(
+            session,
+            notices.CLAUDE_SUMMARY_FAILED,
+            f"The Producer still used {call.input_tokens} input tokens after its safety summary. "
+            f"Its safety line is {line}.",
+            Message.Level.PROBLEM,
+        )
+
+
+def schedule_after_delivery(session: Session) -> None:
+    """Queue the check when a Producer run has ended, tying it to that run's final turn."""
+    last = _last_turn(str(session.pk))
+    if last is None:
+        return
+    try:
+        summarize_when_idle.apply_async(
+            args=(str(session.pk), last.pk), countdown=settings.PRODUCER_SUMMARY_IDLE_SECONDS
+        )
+    except Exception:
+        logger.exception("Could not schedule a Producer summary for %s", session.pk)
+        notices.record(
+            session,
+            notices.CLAUDE_SUMMARY_FAILED,
+            "The Producer's after-delivery summary could not be scheduled.",
+            Message.Level.PROBLEM,
+        )
+
+
+@shared_task(acks_late=False)
+def summarize_when_idle(session_id: str, after_turn: int) -> None:
+    """Claim under the session lock, then let the owner write while Claude summarizes."""
+    from . import loop
+    from .producer import PRODUCER
+
+    with transaction.atomic():
+        session = Session.objects.select_for_update().filter(pk=session_id).first()
+        if session is None or session.deleted_at is not None or session.producer_running:
+            return
+        last = _last_turn(session_id)
+        if (
+            last is None
+            or last.pk != after_turn
+            or (last.input_tokens or 0) < settings.PRODUCER_SUMMARY_MIN_INPUT_TOKENS
+            or timezone.now() - last.created_at
+            < timedelta(seconds=settings.PRODUCER_SUMMARY_IDLE_SECONDS)
+            or loop.owner_messages_since(session, last.created_at).exists()
+            or SceneStep.objects.filter(
+                tool_call__session=session, finished_at__isnull=True
+            ).exists()
+            or session.producer_summaries.filter(after_turn=last).exists()
+        ):
+            return
+        attempt = ProducerSummary.objects.create(
+            session=session,
+            after_turn=last,
+            reason=ProducerSummary.Reason.AFTER_DELIVERY,
+            input_tokens_before=last.input_tokens or 0,
+        )
+        history, _, steps, notes = loop._conversation(PRODUCER, session, freeze_legacy_folds=True)
+        unread = {f"step:{step.pk}" for step in steps if step.producer_read_at is None} | {
+            f"note:{note.pk}" for note in notes if note.read_at is None
+        }
+        history = [item for item in history if item.source_id not in unread]
+
+    def may_save(locked: Session) -> bool:
+        current = _last_turn(session_id)
+        return (
+            not locked.producer_running
+            and current is not None
+            and current.pk == after_turn
+            and not loop.owner_messages_since(locked, last.created_at).exists()
+        )
+
+    try:
+        history = loop._show_marks(session, history)
+        history = loop.without_refused_pictures(session, PRODUCER.purpose, history)
+        rendered = with_summaries(session, history)
+    except Exception as error:
+        _failed(attempt, error)
+        return
+    make_summary(attempt, rendered, _AFTER_DELIVERY_KEEP, may_save)
+
+
+def make_summary(
+    attempt: ProducerSummary,
+    history: Sequence[Happened],
+    kept_assistants: int,
+    may_save: Callable[[Session], bool],
+) -> bool:
+    """Summarize one claimed history. Only a still-current attempt replaces its prefix."""
+    from .producer import PRODUCER
+
+    def record_call(call: ModelCall) -> None:
+        attempt.model_call = call
+        attempt.save(update_fields=["model_call"])
+        attempt.refresh_from_db(fields=["outcome"])
+        if attempt.outcome != ProducerSummary.Outcome.PENDING:
+            ModelCall.objects.filter(pk=call.pk).update(decision=attempt.outcome)
+
+    try:
+        cut = summary_cut(
+            history,
+            kept_assistants,
+            allow_opening=attempt.reason == ProducerSummary.Reason.SAFETY_LINE,
+        )
+        if cut is None:
+            _finish(attempt, ProducerSummary.Outcome.NO_CUT)
+            return False
+        first_kept = history[cut].source_id
+        last_kept = history[-1].source_id
+        assert first_kept and last_kept, "A Producer summary needs durable conversation boundaries."
+        cut_source = _source_ref(first_kept)
+        end_source = _source_ref(last_kept)
+        block = summarize_producer(
+            attempt.session,
+            instructions=PRODUCER.instructions,
+            tools=PRODUCER.tool_specs(),
+            conversation=history[:cut],
+            summary_instructions=SUMMARY_INSTRUCTIONS,
+            on_recorded=record_call,
+        )
+    except Exception as error:
+        _failed(attempt, error)
+        return False
+
+    try:
+        with transaction.atomic():
+            locked = Session.objects.select_for_update().get(pk=attempt.session_id)
+            pending = ProducerSummary.objects.select_for_update().filter(
+                pk=attempt.pk, outcome=ProducerSummary.Outcome.PENDING
+            )
+            if not pending.exists():
+                return False
+            if locked.deleted_at is not None or not may_save(locked):
+                _finish(attempt, ProducerSummary.Outcome.DISCARDED)
+                return False
+            saved_at = timezone.now()
+            _add_recovery_note(attempt, history[:cut], history[cut:], saved_at)
+            attempt.block = block
+            attempt.cut_source = cut_source
+            attempt.end_source = end_source
+            attempt.saved_at = saved_at
+            return _finish(attempt, ProducerSummary.Outcome.SAVED)
+    except Exception as error:
+        attempt.refresh_from_db()
+        _failed(attempt, error)
+        return False
+
+
+def _failed(attempt: ProducerSummary, error: Exception) -> None:
+    if not _finish(attempt, ProducerSummary.Outcome.FAILED):
+        return
+    logger.warning("Producer summary %s failed", attempt.pk, exc_info=error)
+    notices.record(
+        attempt.session,
+        notices.CLAUDE_SUMMARY_FAILED,
+        f"Claude summary {attempt.pk} failed: {error}",
+        Message.Level.PROBLEM,
+    )
+
+
+def _finish(attempt: ProducerSummary, outcome: ProducerSummary.Outcome) -> bool:
+    updated = ProducerSummary.objects.filter(
+        pk=attempt.pk, outcome=ProducerSummary.Outcome.PENDING
+    ).update(
+        outcome=outcome,
+        block=attempt.block,
+        cut_source=attempt.cut_source,
+        end_source=attempt.end_source,
+        saved_at=attempt.saved_at,
+        recovery_note_id=attempt.recovery_note_id,
+        tip_files=attempt.tip_files,
+    )
+    if not updated:
+        return False
+    attempt.outcome = outcome
+    if attempt.model_call_id is not None:
+        ModelCall.objects.filter(pk=attempt.model_call_id).update(decision=outcome)
+    return True
+
+
+def with_summaries(
+    session: Session,
+    history: Sequence[Happened],
+    *,
+    through: int | None = None,
+    omitted: Sequence[Image] | None = None,
+) -> list[Happened]:
+    """Replay each cut after deduping its original tail, then dedupe new items in view."""
+    from .loop import _as_given, _leaving_out, _refused_pictures, first_pictures
+
+    summaries = session.producer_summaries.filter(outcome=ProducerSummary.Outcome.SAVED)
+    if through is not None:
+        summaries = summaries.filter(pk__lte=through)
+    saved = list(summaries.select_related("recovery_note").order_by("saved_at", "pk"))
+    if not saved:
+        return first_pictures(history)
+
+    if omitted is None:
+        omitted = _refused_pictures(session, "produce")
+    places = {item.source_id: index for index, item in enumerate(history)}
+    rendered: list[Happened] = []
+    start = 0
+    for summary in saved:
+        source = _source_id(summary.cut_source)
+        end = places.get(_source_id(summary.end_source))
+        cut = places.get(source)
+        if end is None or cut is None or end < start or summary.block is None:
+            notices.record(
+                session,
+                notices.CLAUDE_SUMMARY_FAILED,
+                f"Claude summary {summary.pk} has a missing conversation boundary.",
+                Message.Level.PROBLEM,
+            )
+            break
+        rendered.extend(first_pictures(history[start : end + 1], seen=_pictures(rendered)))
+        # Its kept items already carry the same duplicate labels they had before the cut.
+        kept = next(i for i, item in enumerate(rendered) if item.source_id == source)
+        rendered = [
+            Summary(summary_id=summary.pk, block=summary.block, source_id=f"summary:{summary.pk}"),
+            *rendered[kept:],
+        ]
+        if note := summary.recovery_note:
+            visible = _leaving_out([_as_given(note)], omitted, by_key=True)
+            rendered.extend(first_pictures(visible, seen=_pictures(rendered)))
+        start = end + 1
+    rendered.extend(first_pictures(history[start:], seen=_pictures(rendered)))
+    return rendered
+
+
+def _pictures(history: Sequence[Happened]) -> set[str]:
+    return {picture.key for item in history for picture in item.pictures}
+
+
+def _add_recovery_note(
+    attempt: ProducerSummary,
+    summarized: Sequence[Happened],
+    kept: Sequence[Happened],
+    saved_at: datetime,
+) -> None:
+    """Save the photos and pages the Producer needs beside this exact summary cut."""
+    from . import playbooks, producer_tips
+
+    pictures = _photos_after_summary(attempt.session, summarized, kept)
+    tip_files, retained_note_tips = producer_tips.for_summary(attempt.session, kept)
+    photos_line = RECOVERY_WITH_PHOTOS if pictures else RECOVERY_WITHOUT_PHOTOS
+    text = (
+        "The earlier part of the conversation was summarized above. The following turns "
+        "are kept word for word. Pictures from the summarized part have left the conversation. "
+        "Use read_ad, see, see_page or read_earlier_call to see them again. "
+        f"{photos_line}"
+    )
+    if tip_files:
+        text += "\n\nAdvice for the current step\n\n" + "\n\n".join(
+            playbooks.read(page) for page in tip_files
+        )
+    attempt.recovery_note = SystemNote.objects.create(
+        session=attempt.session,
+        kind=SystemNote.Kind.SUMMARY_RECOVERY,
+        text=text,
+        pictures=[picture.model_dump() for picture in pictures],
+        read_at=saved_at,
+    )
+    attempt.tip_files = [*tip_files, *retained_note_tips]
+
+
+def _photos_after_summary(
+    session: Session, summarized: Sequence[Happened], kept: Sequence[Happened]
+) -> list[Shown]:
+    sheets: dict[int, Shown] = {}
+    for item in summarized:
+        for picture in item.pictures:
+            if (start := _library_sheet_start(picture)) is not None:
+                sheets[start] = picture
+    kept_sheets = {_library_sheet_start(picture) for item in kept for picture in item.pictures}
+    kept_keys = _pictures(kept)
+    owner_messages = {
+        item.source_id for item in summarized if isinstance(item, Said) and item.by == "user"
+    }
+    summarized_keys = _pictures(summarized)
+    owners = [
+        Shown(label=f"Owner photo {number}", key=photo.file)
+        for number, photo in messages.owner_photos(session).items()
+        if f"message:{photo.message_id}" in owner_messages or photo.file in summarized_keys
+    ]
+    return [
+        *(picture for start, picture in sheets.items() if start not in kept_sheets),
+        *(picture for picture in owners if picture.key not in kept_keys),
+    ]
+
+
+def _library_sheet_start(picture: Shown) -> int | None:
+    """The starting library number identifies a sheet across changes to its other tiles."""
+    if "/sheets/" in picture.key and (
+        match := re.match(r"Library pictures? (\d+)\b", picture.label)
+    ):
+        return int(match[1])
+    return None
+
+
+def _source_ref(source_id: str) -> dict[str, int]:
+    """Keep a reference the session copier can relink to its own row."""
+    kind, pk = source_id.split(":", 1)
+    return {kind: int(pk)}
+
+
+def _source_id(reference: dict[str, int]) -> str:
+    ((kind, pk),) = reference.items()
+    return f"{kind}:{pk}"

@@ -18,7 +18,7 @@ from jobs.models import (
 
 from . import dropped_ads, picture_budget, producer_history
 from .loop import Refused, Tool, ToolResult
-from .models import ToolCall
+from .models import SystemNote, ToolCall
 from .replan_go import awaiting_replan_go
 
 
@@ -109,8 +109,8 @@ def _a_planned_scene(
 
 
 class ReadEarlierCall(Tool):
-    """Read the original answer and pictures from an earlier tool call or background result
-    by its call id. Use this when old text or pictures leave your conversation."""
+    """Read the whole answer and its pictures from an earlier tool call or background result
+    by its call id."""
 
     name = "read_earlier_call"
     # Reads what is kept; spends nothing.
@@ -119,6 +119,8 @@ class ReadEarlierCall(Tool):
     call_id: str = Field(description="The call id, as the earlier answer gives it.")
 
     def run(self, call: ToolCall) -> ToolResult:
+        from . import playbooks
+
         if page := picture_budget.scene_step_page(self.call_id):
             step_id, first = page
             step = (
@@ -146,9 +148,12 @@ class ReadEarlierCall(Tool):
                     pk=int(number), read_at__isnull=False
                 ).first()
                 if note is not None:
-                    return ToolResult(
-                        producer_history.system_note(note), [Image(**p) for p in note.pictures]
-                    )
+                    answer = producer_history.system_note(note)
+                    if note.kind == SystemNote.Kind.SUMMARY_RECOVERY:
+                        call.tip_files = [
+                            page for page in playbooks.names() if playbooks.read(page) in answer
+                        ]
+                    return ToolResult(answer, [Image(**p) for p in note.pictures])
             raise Refused(f"none of your background results has the call id {self.call_id}.")
         earlier = call.session.tool_calls.filter(
             agent=call.agent, call_id=self.call_id, finished_at__isnull=False
@@ -158,6 +163,8 @@ class ReadEarlierCall(Tool):
         answer = producer_history.tool_answer(
             earlier.tool, picture_budget.saved_answer(earlier.tool, earlier.result)
         )
+        if earlier.tip_files or earlier.tool == self.name:
+            call.tip_files = [page for page in playbooks.names() if playbooks.read(page) in answer]
         if earlier.tool != "look":
             answer = f"Your {earlier.tool} call answered:\n{answer}"
         return ToolResult(answer, [Image(**picture) for picture in earlier.pictures])

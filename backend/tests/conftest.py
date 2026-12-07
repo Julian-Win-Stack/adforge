@@ -14,8 +14,10 @@ from datetime import timedelta
 from itertools import groupby
 from pathlib import Path
 from typing import Any, Literal
+from unittest.mock import MagicMock
 from uuid import UUID
 
+import anthropic
 import PIL.Image
 import pytest
 from django.conf import settings
@@ -33,7 +35,7 @@ from agents import producer_page, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from chat.models import Session
-from gateway import catalog
+from gateway import catalog, gateway
 from gateway.fake import FakeModel, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
@@ -60,6 +62,17 @@ from .monitored import sentry_events  # noqa: F401 (fixture)
 from .traced import _langfuse, traces  # noqa: F401 (fixtures)
 
 celery_app.conf.update(task_always_eager=True, task_eager_propagates=True)
+
+
+@pytest.fixture
+def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[MagicMock]:
+    client = MagicMock()
+    client.with_options.return_value = client
+    settings.CLAUDE_API_KEY = "test-key"
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
+    gateway._anthropic.cache_clear()
+    yield client
+    gateway._anthropic.cache_clear()
 
 
 def _commits(item: pytest.Item) -> bool:

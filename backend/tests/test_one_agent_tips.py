@@ -6,7 +6,7 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents import fold, playbooks, producer_tips
+from agents import playbooks, producer_tips
 from agents.loop import settle
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
@@ -16,7 +16,6 @@ from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
-from gateway.models import ModelCall
 from gateway.types import ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING
 from jobs.models import Job, ProducedItem, Scene
@@ -238,11 +237,10 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
 
 
 @pytest.mark.parametrize("give_up", [False, True])
-def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
+def test_the_last_scene_delivers_edit_tips(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
-    settings: Settings,
     give_up: bool,
 ) -> None:
     write_through_chat(
@@ -264,17 +262,6 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
 
     producer.told("Draw the scenes.", [draw(), draw(2), draw(3)], "The pictures are underway.")
     producer.steps.run_held()
-    settings.FOLD_SHARE_OF_CALLS = 1
-    last = ModelCall.objects.filter(session=job.session, purpose="produce").last()
-    assert last is not None
-    last.input_tokens = fold.fold_point("produce") + 1
-    last.save(update_fields=["input_tokens"])
-    _ = fold.fold_if_past(job.session, "producer", "produce")
-    _ = fold.fold_if_past(job.session, "producer", "produce")
-    page.refresh_from_db()
-    assert not page.fold_line
-    plan.refresh_from_db()
-    assert plan.fold_line == ""
     assert books_in(plan.result) == PRODUCT
 
     if not give_up:
@@ -318,18 +305,6 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     assert positions == sorted(positions)
     assert len([result for result in results_of(finish(3)[0]) if expected[1] in result]) == 1
 
-    last = ModelCall.objects.filter(session=job.session, purpose="produce").last()
-    assert last is not None
-    last.input_tokens = fold.fold_point("produce") + 1
-    last.save(update_fields=["input_tokens"])
-    _ = fold.fold_if_past(job.session, "producer", "produce")
-    page.refresh_from_db()
-    assert page.fold_line
-    plan.refresh_from_db()
-    assert plan.fold_line
-    assert books_in(plan.result) == PRODUCT
-    delivered = job.session.tool_calls.filter(tool=finish(3)[0]).last()
-    assert delivered is not None and delivered.fold_line == ""
     assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
 
     second = Job.start(job.session)
@@ -353,30 +328,46 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
     if give_up:
         assert '- Scene 1: "Start here." with data-start="cut:1:start"' in second_answer
 
+
+@pytest.mark.django_db
+def test_the_tip_step_follows_planning_making_and_delivery() -> None:
+    session = Session.objects.create(owner=shop_owner())
+    assert producer_tips.current_step(session) == producer_tips.TipStep(
+        planning=True,
+        making_scenes=False,
+        scene_advice=frozenset({"people", "talking-scene"}),
+        ads_to_show=False,
+        product_shots=False,
+    )
+
+    job = Job.start(session)
+    scene = job.scenes.create(number=1, kind=Scene.Kind.SILENT)
+    assert producer_tips.current_step(session) == producer_tips.TipStep(
+        planning=False,
+        making_scenes=True,
+        scene_advice=frozenset({"people", "talking-scene"}),
+        ads_to_show=True,
+        product_shots=True,
+    )
+
+    scene.kind = Scene.Kind.TEXT
+    scene.save(update_fields=["kind"])
+    editing = producer_tips.current_step(session)
+    assert editing == producer_tips.TipStep(
+        planning=False,
+        making_scenes=False,
+        scene_advice=frozenset(),
+        ads_to_show=True,
+        product_shots=False,
+    )
+
     ad = job.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="joined.mp4", version=1)
     messages.add(
-        job.session,
+        session,
         role=Message.Role.AGENT,
         carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
     )
-    last = ModelCall.objects.filter(session=job.session, purpose="produce").last()
-    assert last is not None
-    last.input_tokens = fold.fold_point("produce") + 1
-    last.save(update_fields=["input_tokens"])
-    _ = fold.fold_if_past(job.session, "producer", "produce")
-    delivered.refresh_from_db()
-    assert delivered.fold_line == ""
-
-    ad = second.produced.create(kind=ProducedItem.Kind.FINISHED_AD, file="second.mp4", version=1)
-    messages.add(
-        job.session,
-        role=Message.Role.AGENT,
-        carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, ad.file)],
-    )
-    _ = fold.fold_if_past(job.session, "producer", "produce")
-    delivered.refresh_from_db()
-    assert delivered.fold_line
-    assert books_in(delivered.result) == EDIT
+    assert not producer_tips.current_step(session).ads_to_show
 
 
 def test_settling_a_stale_checkpoint_cannot_replace_its_saved_tips() -> None:

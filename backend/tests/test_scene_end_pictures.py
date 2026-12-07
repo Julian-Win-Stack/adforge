@@ -6,6 +6,7 @@ import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -126,10 +127,13 @@ def test_the_producer_sees_each_end_beside_its_start_and_films_the_chosen_pair(
     endings = []
     for _ in range(redos + 1):
         made(producer, end_picture())
-        reply = recent_results(fake_model)[-1]
+        *earlier, reply = recent_results(fake_model)
         end = ProducedItem.objects.filter(kind=ProducedItem.Kind.END_PICTURE).latest("pk")
+        assert [
+            image.label for event in earlier for image in event.pictures if image.key == start.file
+        ] == [f"Starting picture {start.pk}"]
+        assert f"Starting picture {start.pk} {SHOWN_EARLIER}" in reply.text
         assert [(image.label, image.key) for image in reply.pictures] == [
-            (f"Starting picture {start.pk}", start.file),
             (f"End picture {end.pk}", end.file),
         ]
         assert str(PICTURE_PASSES["product_same"]["says"]) in reply.text

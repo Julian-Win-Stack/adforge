@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
+from agents.loop import SHOWN_EARLIER
 from agents.scene_prompts import (
     PINNED_CAMERA_PACE,
     PRODUCT_STAYS_STILL,
@@ -81,9 +82,10 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
         for each in fake_model.turns_taken[-1].handoff.conversation
         if isinstance(each, ToolUse) and each.tool == "show_close_frame"
     ]
-    assert len(preview.pictures) == 2, preview.result
-    [whole, close] = preview.pictures
-    assert whole.key == start.key and close.key != start.key
+    assert recent_results(fake_model)[-1].pictures == [start]
+    assert f"Whole starting picture {fitted.pk} {SHOWN_EARLIER}" in preview.result
+    [close] = preview.pictures
+    assert close.key != start.key
     assert "1200 real pixels" in preview.result and "768 pixels wide" in preview.result
     assert "stretch" not in preview.result
     reference = int(preview.result.split()[2])
@@ -137,9 +139,11 @@ def test_the_producer_films_the_edited_start_and_its_end_frame(
         "The edit is underway.",
     )
     producer.steps.run_next()
-    checked = recent_results(fake_model)[-1]
-    compared, edited = checked.pictures
-    assert compared.key == original.key
+    drawn, checked = recent_results(fake_model)[-2:]
+    assert drawn.pictures == [original]
+    [edited] = checked.pictures
+    original_number = original.label.removeprefix("Starting picture ")
+    assert f"Previous starting picture {original_number} {SHOWN_EARLIER}" in checked.text
     assert str(PICTURE_PASSES["product_same"]["says"]) in checked.text
     assert handoffs("draw_scene_picture")[-1]["pictures"][0] == original.key
 
@@ -151,8 +155,10 @@ def test_the_producer_films_the_edited_start_and_its_end_frame(
     )
     producer.told("Set the last frame.", finishing, "The end picture is underway.")
     producer.steps.run_next()
-    first, last = recent_results(fake_model)[-1].pictures
-    assert first.key == edited.key
+    drawn_edit, end = recent_results(fake_model)[-2:]
+    assert drawn_edit.pictures == [edited]
+    [last] = end.pictures
+    assert f"{edited.label} {SHOWN_EARLIER}" in end.text
     end_number = int(last.label.rsplit(" ", 1)[1])
     producer.told("Try another end picture.", finishing, "The run used its tries.")
     assert "6" in results_of("make_end_picture")[-1]
