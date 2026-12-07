@@ -194,6 +194,55 @@ def test_an_earlier_try_is_kept_against_its_restored_planned_seconds(
     assert (scene.seconds, scene.status) == (4, Scene.Status.FINISHED)
 
 
+@pytest.mark.parametrize("earlier_spoken", [True, False])
+def test_action_cut_uses_the_earlier_takes_restored_sound_choice(
+    direct_plan: None,  # noqa: F811
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    settings: Settings,
+    earlier_spoken: bool,
+) -> None:
+    settings.QUALITY_CHECKS = False
+    scene = Scene.objects.get(number=2)
+    original_line = scene.line
+    spoken: dict[str, object] = {"line": original_line, "speaker": scene.speaker}
+    silent: dict[str, object] = {"line": None, "speaker": None}
+
+    def edit_sound(choices: dict[str, object]) -> None:
+        scene.refresh_from_db()
+        producer.told(
+            "Try this sound choice for the scene.",
+            ("edit_scene", {"scene": 2, "scene_plan": edit_scene_fields(scene, **choices)}),
+        )
+        assert results_of("edit_scene")[-1].startswith("Changed the plan")
+
+    if not earlier_spoken:
+        edit_sound(silent)
+    queue_direct_clip(producer, fake_model)
+    producer.steps.run_next()
+    edit_sound(silent if earlier_spoken else spoken)
+    queue_direct_clip(producer, fake_model, description="The camera approaches from above.")
+    producer.steps.run_next()
+
+    producer.told(
+        "Keep the earlier take.",
+        keep(2, action_over_at=2, seen_in_frames="The camera settles at second two."),
+    )
+
+    [answer] = results_of("keep_clip")
+    assert answer.startswith("Kept try 1 for scene 2")
+    scene.refresh_from_db()
+    if earlier_spoken:
+        assert scene.line == original_line
+        assert scene.clean_seconds is None
+        assert "this clip carries the scene's spoken line" in answer
+    else:
+        assert scene.line == ""
+        assert scene.clean_seconds is not None
+        assert (scene.clean_seconds["start"], scene.clean_seconds["end"]) == (0, 2.5)
+        assert "The kept stretch is 0 to 2.5 s" in answer
+
+
 def test_giving_up_requires_an_alternative_and_leaves_the_take_on_its_card(
     direct_plan: None,  # noqa: F811
     producer: ScriptedProducer,

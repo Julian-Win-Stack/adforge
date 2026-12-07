@@ -1,5 +1,6 @@
 """Film and choose the Producer's own scene clips."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
 from functools import cache
@@ -869,8 +870,8 @@ class _SeenFirst(BaseModel):
         default=None,
         description="The second in this clip when its action is over, from what you wrote above. "
         "Use null when the action runs to the end. The video model fills spare time with slow "
-        "motion or a held frame, so code ends the scene about "
-        f"{pace.SECONDS_PAST_THE_ACTION:g} seconds after the action and tells you what plays.",
+        "motion or a held frame, so code trims the kept stretch to about "
+        f"{pace.SECONDS_PAST_THE_ACTION:g} seconds after the action and tells you its bounds.",
     )
 
 
@@ -937,9 +938,8 @@ class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
             note, clean_seconds, clean_repair = self._clean_note(clip, words)
             if words and clean_seconds is None:
                 raise Refused("Give the clean seconds when keeping a clip with findings.")
-            action_cut, action_note = self._action_cut(scene, clip, clean_seconds)
-            clean_seconds = action_cut or clean_seconds
             marked, mark_note = self._key_moment_mark(scene, clip, clean_seconds)
+            kept_bounds = clean_seconds or work.clip_time_range(scene.clean_seconds, clip.pk)
             restored = _keep(
                 run.agent_fix,
                 run,
@@ -949,21 +949,27 @@ class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
                 clean_seconds=clean_seconds,
                 reason="Kept the earlier clip" if self.try_number == 0 else "",
             )
-            # Keeping a try puts back the plan it was filmed for, so measure against that.
+            kept = run.agent_fix.kept
+            assert kept is not None
+            # The selected try can restore a different line, sound choice, and length.
+            action_cut, action_note = self._action_cut(restored, kept, kept_bounds)
+            if action_cut is not None:
+                start, end = action_cut
+                restored.clean_seconds = {"clip": kept.pk, "start": start, "end": end}
+                restored.save(update_fields=["clean_seconds"])
+                marked, mark_note = self._key_moment_mark(restored, kept, action_cut)
             shortfall = shortfall_note(
                 restored,
                 run,
-                clean_seconds,
+                action_cut or clean_seconds,
                 can_refilm=self.try_number != 0,
                 action_cut=action_cut is not None,
             )
             record_repairs(restored, clean_repair, mark_note)
-            kept = run.agent_fix.kept
-            assert kept is not None
             if marked is not None:
                 start, end = marked
-                scene.key_moment_seconds = {"clip": kept.pk, "start": start, "end": end}
-                scene.save(update_fields=["key_moment_seconds"])
+                restored.key_moment_seconds = {"clip": kept.pk, "start": start, "end": end}
+                restored.save(update_fields=["key_moment_seconds"])
             messages.add(
                 call.session,
                 role=Message.Role.AGENT,
@@ -988,7 +994,7 @@ class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
             )
 
     def _action_cut(
-        self, scene: Scene, clip: ProducedItem, clean_seconds: CleanSeconds | None
+        self, scene: Scene, clip: ProducedItem, bounds: Sequence[float] | None
     ) -> tuple[CleanSeconds | None, str]:
         over_at, clip_end = self.action_over_at, clip.seconds
         if over_at is None or clip_end is None:
@@ -998,17 +1004,19 @@ class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
                 None,
                 "\nThe action cut was skipped because this clip carries the scene's spoken line.",
             )
-        bounds = clean_seconds or work.clip_time_range(scene.clean_seconds, clip.pk)
         start, end = bounds or (0.0, clip_end)
-        stop = min(over_at + pace.SECONDS_PAST_THE_ACTION, clip_end)
+        stop = min(
+            Decimal(str(over_at)) + Decimal(str(pace.SECONDS_PAST_THE_ACTION)),
+            Decimal(str(clip_end)),
+        )
         if (
-            stop >= end
-            or Decimal(str(stop)) - Decimal(str(start)) < Decimal(1) / assembly.FRAME_RATE
+            stop >= Decimal(str(end))
+            or stop - Decimal(str(start)) < Decimal(1) / assembly.FRAME_RATE
         ):
             return None, ""
-        return [start, stop], (
-            f"\nThe action is over at {over_at:g} s, so the scene plays from {start:g} to "
-            f"{stop:g} s of this clip."
+        return [start, float(stop)], (
+            f"\nThe action is over at {over_at:g} s. The kept stretch is {start:g} to "
+            f"{float(stop):g} s of this clip."
         )
 
     def _key_moment_mark(

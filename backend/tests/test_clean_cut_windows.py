@@ -14,6 +14,7 @@ from jobs.models import Job, ProducedItem, SceneAgentRun
 from .conftest import ScriptedProducer, results_of
 from .test_assembly import clip
 from .test_cut_windows import _keep_music
+from .test_free_scene_plan import free_plan, free_scene
 from .test_mixed_assembly import _finished_clip
 from .test_one_agent_film import film, keep, product_plan
 from .test_one_agent_film import write_through_chat as write_product_plan
@@ -34,7 +35,10 @@ def _fake_render(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(assembly, "join", encode)
 
 
-@pytest.mark.parametrize(("clean", "start"), [(None, 0), ([1, 4.5], 1)])
+@pytest.mark.parametrize(
+    ("clean", "start", "planned", "played_to"),
+    [(None, 0, 4.5, 2.5), ([1, 4.5], 1, 4.5, 2.5), (None, 0, 2, 2)],
+)
 def test_the_producer_keeps_the_action_and_a_little_spare_time(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -43,12 +47,12 @@ def test_the_producer_keeps_the_action_and_a_little_spare_time(
     monkeypatch: pytest.MonkeyPatch,
     clean: list[float] | None,
     start: int,
+    planned: float,
+    played_to: float,
 ) -> None:
     settings.QUALITY_CHECKS = False
-    planned = product_plan()
-    planned["key_moment"] = 2
-    planned["scenes"][0]["seconds"] = 4.5
-    write_product_plan(producer, fake_model, product_page_url, planned)
+    plan_form = free_plan(free_scene(seconds=planned), free_scene(seconds=6), key_moment=2)
+    write_through_chat(producer, fake_model, product_page_url, plan_form)
     fake_model.answer_unscripted("produce", lambda _: turn())
     producer.told("Draw both scenes.", [draw(1), draw(2)])
     producer.steps.run_held()
@@ -72,12 +76,17 @@ def test_the_producer_keeps_the_action_and_a_little_spare_time(
         ("set_cut_windows", {}),
     )
     kept, _ = results_of("keep_clip")
-    assert f"The action is over at 2 s, so the scene plays from {start} to 2.5 s" in kept
-    assert kept.index("set_cut_windows") < kept.index("add_scene")
-    assert "film again" not in kept
-    assert f"Scene 1 uses clip seconds {start} to 2.5" in results_of("set_cut_windows")[-1]
+    assert f"The action is over at 2 s. The kept stretch is {start} to 2.5 s" in kept
+    if played_to == 2.5:
+        assert kept.index("set_cut_windows") < kept.index("add_scene")
+        assert "film again" not in kept
+    else:
+        assert "To make up" not in kept
+    assert (
+        f"Scene 1 uses clip seconds {start} to {played_to:g}" in results_of("set_cut_windows")[-1]
+    )
 
-    if clean is None:
+    if clean is None and played_to == 2.5:
         job = Job.objects.get()
         _keep_music(job, fake_model.compose(model="fake", prompt="Gentle percussion", seconds=16))
         monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1.6, 2.4, 3.2, 4]))
