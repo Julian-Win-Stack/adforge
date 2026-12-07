@@ -9,7 +9,7 @@ from django.db.models.signals import post_save, pre_save
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from agents import plan_card
+from agents import cut, loop, plan_card
 from agents.models import SystemNote, ToolCall
 from agents.tasks import restart_dead_producers
 from chat import messages
@@ -1426,14 +1426,46 @@ def test_replacing_a_card_waits_for_an_answer_that_arrived_during_the_model_turn
         "I saw your answer.",
     )
 
+    # The answer stops the turn before its card is shown; the next turn reads the answer.
+    assert results_of("show_plan_card")[-1] == cut.OWNER_WROTE_NOT_RUN
+    assert _the_card(api, session_id)["state"] == "answered"
+
+
+def test_replacing_a_card_waits_for_an_answer_that_lands_as_the_call_starts(
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _card_shown(producer, product_page_url)
+    card_id = _the_card(api, session_id)["id"]
+
+    def answered_while_thinking() -> None:
+        assert _answer(api, session_id, card_id, use_picks=True).status_code == 201
+
+    # The answer lands just after the loop looked for one before the call.
+    monkeypatch.setattr(loop, "_owner_wrote_since", lambda *_: False)
+    producer.told(
+        "Could you change the third idea?",
+        meanwhile(answered_while_thinking, turn(calls=[("show_plan_card", CARD)])),
+        "I saw your answer.",
+    )
+
     assert "answered" in results_of("show_plan_card")[-1]
     assert _the_card(api, session_id)["state"] == "answered"
 
 
 def test_the_accepted_idea_comes_from_the_owner_message_the_producer_saw(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _card_shown(producer, product_page_url)
+    # The later message lands just after the loop looked for one before the call.
+    monkeypatch.setattr(loop, "_owner_wrote_since", lambda *_: False)
     direction = an_idea("Commute", kind="Daily routine")
 
     def later_message() -> None:

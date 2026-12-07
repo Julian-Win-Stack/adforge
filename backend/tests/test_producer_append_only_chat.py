@@ -95,7 +95,9 @@ def test_three_ads_keep_the_whole_conversation(
                 {"type": "thinking", "thinking": "Plan each approved idea.", "signature": "signed"},
             ),
         ),
+        # The note stops that turn before its calls; the next turn reads it and asks again.
         meanwhile(lambda: say(note), look_at(numbers[:17])),
+        look_at(numbers[:17]),
         look_at(numbers[17:34]),
         look_at(numbers[34:]),
         turn(says="I will keep the light soft in all three ads."),
