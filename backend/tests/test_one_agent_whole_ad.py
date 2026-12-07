@@ -92,7 +92,6 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         "who_is_on_screen": "The host offers the mug to the guest. Each says one line.",
         "key_moment": "",
         "face_on_screen": "face_shows_feeling",
-        "shows_gift_box": False,
         "spoken_lines": 2,
         "feeling": "Sharing a familiar mug makes the morning feel a little warmer.",
     }

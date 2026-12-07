@@ -41,7 +41,6 @@ def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str
         "who_is_on_screen": "A father and his daughter.",
         "key_moment": "",
         "face_on_screen": "face_shows_feeling",
-        "shows_gift_box": False,
         "spoken_lines": 0,
         "feeling": feeling,
     }

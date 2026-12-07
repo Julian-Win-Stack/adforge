@@ -38,7 +38,6 @@ def _directions() -> list[dict[str, Any]]:
             "who_is_on_screen": people,
             "key_moment": f"The product settles into place in {title}.",
             "face_on_screen": "no_one" if people.startswith("No one") else "face_shows_feeling",
-            "shows_gift_box": False,
             "spoken_lines": lines,
             "feeling": feeling,
         }
@@ -104,7 +103,6 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
                     "key_moment",
                     "spoken_lines",
                     "shots",
-                    "shows_gift_box",
                     "special_shot",
                     "reason_seen",
                 }
