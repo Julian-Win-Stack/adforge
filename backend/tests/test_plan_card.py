@@ -76,7 +76,6 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
         "length_reason": "That gives the moment time to play at real speed.",
         "who_is_on_screen": "No one.",
         "face_on_screen": "no_one",
-        "shows_gift_box": False,
         "spoken_lines": 0,
         "feeling": "It feels easy to choose what fits.",
     }

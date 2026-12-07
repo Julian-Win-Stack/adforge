@@ -319,7 +319,6 @@ VOICE_FREED = _developer("voice_freed")
 # The producer's show_plan_card call couldn't make a card that can be shown (#777).
 PLAN_CARD_INVALID = _developer("plan_card_invalid")
 PLAN_CARD_ADJUSTED = _developer("plan_card_adjusted", failure=False)
-GIFT_BOX_PHOTO_MISSING = _developer("gift_box_photo_missing", failure=False)
 # An answer came for a plan card a newer one replaced, as from a stale tab (#781).
 PLAN_CARD_REPLACED = _owner("plan_card_replaced", failure=False)
 # The plan of scenes couldn't keep what the owner picked on the plan card (#778).

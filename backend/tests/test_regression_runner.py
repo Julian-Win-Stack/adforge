@@ -518,7 +518,6 @@ IDEAS = [
         "length_reason": "The product demonstration needs room for each step.",
         "who_is_on_screen": "A customer uses the product. No spoken lines.",
         "face_on_screen": "face_shows_feeling",
-        "shows_gift_box": False,
         "spoken_lines": 0,
         "feeling": "The customer feels ready to try a simpler routine.",
     }
