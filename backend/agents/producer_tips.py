@@ -1,18 +1,20 @@
 """The moments when the one agent gets advice, and how long it stays in view."""
 
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from chat.models import Attachment, Message, Session
+from gateway.types import Happened, StepFinished, ToolUse
 from jobs.end_card_example import EXAMPLE_HEADING, working_card
 from jobs.models import PlanCard, ProducedItem, Scene
 
 from . import one_agent_note, plan_card, playbooks
 from .loop import NO_WHY
-from .models import ToolCall
+from .models import ProducerSummary, SystemNote, ToolCall
 from .plan_words import planned_lines
 
 PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
@@ -92,13 +94,7 @@ def append_to(call: ToolCall) -> None:
     wanted = _at_this_step(call)
     if not wanted:
         return
-    already = {
-        name
-        for files in call.session.tool_calls.exclude(tip_files=[]).values_list(
-            "tip_files", flat=True
-        )
-        for name in files
-    }
+    already = _in_view(call.session)
     fresh = [name for name in wanted if name not in already]
     if (
         "edit" in wanted
@@ -160,6 +156,111 @@ class TipStep:
         if self.ads_to_show:
             names = names.union(EDITING)
         return "" if names.isdisjoint(call.tip_files) else _saved_advice(call, names)
+
+
+def pages_after_summary(step: TipStep) -> list[playbooks.Playbook]:
+    """Pick the full pages the Producer needs to carry on at the current step."""
+    pages: list[playbooks.Playbook] = []
+    if step.planning:
+        pages.extend(PAGE)
+    if step.planning or step.making_scenes:
+        pages.extend((*EARLY_SCENE_ADVICE, "sound"))
+    if step.making_scenes:
+        pages.extend(PLANNED)
+    pages.extend(sorted(step.scene_advice))
+    if step.ads_to_show:
+        pages.extend(EDITING)
+    return list(dict.fromkeys(pages))
+
+
+def for_summary(
+    session: Session, kept: Sequence[Happened]
+) -> tuple[list[playbooks.Playbook], list[playbooks.Playbook]]:
+    """Pick pages to add and remember any pages in older notes that stay in view."""
+    retained_notes = {
+        int(item.source_id.removeprefix("note:")): item.text
+        for item in kept
+        if isinstance(item, StepFinished) and item.source_id and item.source_id.startswith("note:")
+    }
+    recovery_texts = [
+        retained_notes[pk]
+        for pk in session.system_notes.filter(
+            kind=SystemNote.Kind.SUMMARY_RECOVERY, pk__in=retained_notes
+        ).values_list("pk", flat=True)
+    ]
+    recovery_pages = [
+        page
+        for page in playbooks.names()
+        if any(playbooks.read(page) in text for text in recovery_texts)
+    ]
+    wanted = pages_after_summary(current_step(session))
+    if not wanted:
+        return [], recovery_pages
+    already = _pages_in((item.result for item in kept if isinstance(item, ToolUse)), wanted)
+    return [
+        page for page in wanted if page not in already and page not in recovery_pages
+    ], recovery_pages
+
+
+def _in_view(session: Session) -> set[str]:
+    calls = session.tool_calls.all()
+    latest = (
+        session.producer_summaries.filter(outcome=ProducerSummary.Outcome.SAVED)
+        .order_by("saved_at", "pk")
+        .last()
+    )
+    if latest is None:
+        return _tips_in(calls)
+    if (pk := latest.cut_source.get("tool")) is not None:
+        cut = calls.get(pk=pk)
+        calls = calls.filter(
+            Q(created_at__gt=cut.created_at) | Q(created_at=cut.created_at, pk__gte=pk)
+        )
+    else:
+        first_message = session.messages.get(pk=latest.cut_source["message"])
+        calls = calls.filter(created_at__gte=first_message.created_at)
+    full = calls.filter(fold_line="")
+    visible = set(latest.tip_files) | _tips_in(full)
+    legacy_reads = full.filter(
+        tool="read_earlier_call", tip_files=[], result__contains=_ADVICE_HEADING
+    )
+    visible |= _pages_in(legacy_reads.values_list("result", flat=True), playbooks.names())
+    folded = set(calls.exclude(fold_line="").exclude(tip_files=[]).values_list("pk", flat=True))
+    if folded:
+        # Older chats can still have folded results, of which only part of the advice is sent.
+        from .loop import _conversation
+        from .producer import PRODUCER
+
+        history, _, _, _ = _conversation(PRODUCER, session)
+        sources = {f"tool:{pk}" for pk in folded}
+        visible |= _pages_in(
+            (
+                item.result
+                for item in history
+                if isinstance(item, ToolUse) and item.source_id in sources
+            ),
+            playbooks.names(),
+        )
+    return visible
+
+
+def _pages_in(texts: Iterable[str], pages: Sequence[playbooks.Playbook]) -> set[playbooks.Playbook]:
+    remaining = set(pages)
+    for text in texts:
+        remaining.difference_update(
+            page for page in tuple(remaining) if playbooks.read(page) in text
+        )
+        if not remaining:
+            break
+    return set(pages) - remaining
+
+
+def _tips_in(calls: QuerySet[ToolCall]) -> set[str]:
+    return {
+        name
+        for files in calls.exclude(tip_files=[]).values_list("tip_files", flat=True)
+        for name in files
+    }
 
 
 def current_step(session: Session) -> TipStep:

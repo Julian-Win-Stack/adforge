@@ -654,7 +654,7 @@ def take_a_turn(
 
     def show(omitted: Sequence[Image]) -> list[Happened]:
         request = _leaving_out(conversation, omitted, by_key=keep_first_pictures)
-        return with_summaries(session, request) if keep_first_pictures else request
+        return with_summaries(session, request, omitted=omitted) if keep_first_pictures else request
 
     first_request = show(refused_pictures)
     # A picture shown twice is one picture.
@@ -961,7 +961,8 @@ def settle(
                     return True
                 if call.answer == "made":
                     producer_tips.append_to(call)
-                    fields.append("tip_files")
+            if call.tip_files:
+                fields.append("tip_files")
             if ran_without_why:
                 answer = replace(answer, text=f"{call.result}\n{NO_WHY}")
                 call.result = answer.text
@@ -1411,8 +1412,13 @@ def _conversation(
     # A version swapped in from a card waits until code has assembled the ad for it, at the
     # start of the producer's next run, so the producer is never told of a swap before the ad
     # has it.
+    # Summary notes join their kept turns in with_summaries, even on the turn doing the cut.
     notes = (
-        list(session.system_notes.exclude(kind=SystemNote.Kind.VERSION_USED, assembled=False))
+        list(
+            session.system_notes.exclude(
+                kind=SystemNote.Kind.VERSION_USED, assembled=False
+            ).exclude(kind=SystemNote.Kind.SUMMARY_RECOVERY)
+        )
         if agent.reads_system_notes
         else []
     )
@@ -1800,7 +1806,8 @@ def _as_given(
         return StepFinished(
             text=text,
             source_id=f"note:{happened.pk}",
-            passive=happened.kind == SystemNote.Kind.PAGE_VIDEOS,
+            passive=happened.kind
+            in (SystemNote.Kind.PAGE_VIDEOS, SystemNote.Kind.SUMMARY_RECOVERY),
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             system_note_id=happened.pk if happened.pictures else None,
         )

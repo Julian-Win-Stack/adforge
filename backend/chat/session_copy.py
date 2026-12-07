@@ -113,7 +113,10 @@ _SUMMARY_SOURCE: list[tuple[Path, Model]] = [
     (("note",), SystemNote),
 ]
 IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
-    (ModelCall, "handoff"): [(("conversation", "*", "summary_id"), ProducerSummary)],
+    (ModelCall, "handoff"): [
+        (("conversation", "*", "summary_id"), ProducerSummary),
+        (("conversation", "*", "system_note_id"), SystemNote),
+    ],
     (ProducerSummary, "cut_source"): _SUMMARY_SOURCE,
     (ProducerSummary, "end_source"): _SUMMARY_SOURCE,
     (Job, "ad_warnings"): [(("*", "scene_id"), Scene)],
@@ -155,6 +158,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (PageVideoWatch, "players"),
     (ReferenceAdBreakdown, "shots"),
     (ProducerSummary, "block"),
+    (ProducerSummary, "tip_files"),
     (ModelCall, "images"),
     (ModelCall, "output"),
     (SystemPrompt, "tools"),

@@ -1,26 +1,30 @@
 """Ask Claude to summarize the old part of a quiet Producer conversation."""
 
 import logging
+import re
 from collections.abc import Callable, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from celery import shared_task
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from chat import messages
 from chat.models import Message, Session
 from gateway.anthropic_adapter import summary_cut
 from gateway.gateway import summarize_producer
 from gateway.models import ModelCall
-from gateway.types import Happened, Summary
+from gateway.types import Happened, Image, Said, Shown, Summary
 from jobs import notices
 from jobs.models import SceneStep
 
-from .models import ProducerSummary
+from .models import ProducerSummary, SystemNote
 
 logger = logging.getLogger(__name__)
 _AFTER_DELIVERY_KEEP = 3
+RECOVERY_WITH_PHOTOS = "The photos in use follow."
+RECOVERY_WITHOUT_PHOTOS = "No shop or owner photos need to be shown again."
 
 SUMMARY_INSTRUCTIONS = """\
 Summarize the earlier work between the shop owner, the app and the Producer that makes
@@ -160,16 +164,23 @@ def make_summary(
         _failed(attempt, error)
         return False
 
-    with transaction.atomic():
-        locked = Session.objects.select_for_update().get(pk=attempt.session_id)
-        if locked.deleted_at is not None or not may_save(locked):
-            _finish(attempt, ProducerSummary.Outcome.DISCARDED)
-            return False
-        attempt.block = block
-        attempt.cut_source = cut_source
-        attempt.end_source = end_source
-        attempt.saved_at = timezone.now()
-        _finish(attempt, ProducerSummary.Outcome.SAVED)
+    try:
+        with transaction.atomic():
+            locked = Session.objects.select_for_update().get(pk=attempt.session_id)
+            if locked.deleted_at is not None or not may_save(locked):
+                _finish(attempt, ProducerSummary.Outcome.DISCARDED)
+                return False
+            saved_at = timezone.now()
+            _add_recovery_note(attempt, history[:cut], history[cut:], saved_at)
+            attempt.block = block
+            attempt.cut_source = cut_source
+            attempt.end_source = end_source
+            attempt.saved_at = saved_at
+            _finish(attempt, ProducerSummary.Outcome.SAVED)
+    except Exception as error:
+        attempt.refresh_from_db()
+        _failed(attempt, error)
+        return False
     return True
 
 
@@ -186,24 +197,40 @@ def _failed(attempt: ProducerSummary, error: Exception) -> None:
 
 def _finish(attempt: ProducerSummary, outcome: ProducerSummary.Outcome) -> None:
     attempt.outcome = outcome
-    attempt.save(update_fields=["outcome", "block", "cut_source", "end_source", "saved_at"])
+    attempt.save(
+        update_fields=[
+            "outcome",
+            "block",
+            "cut_source",
+            "end_source",
+            "saved_at",
+            "recovery_note",
+            "tip_files",
+        ]
+    )
     if attempt.model_call_id is not None:
         ModelCall.objects.filter(pk=attempt.model_call_id).update(decision=outcome)
 
 
 def with_summaries(
-    session: Session, history: Sequence[Happened], *, through: int | None = None
+    session: Session,
+    history: Sequence[Happened],
+    *,
+    through: int | None = None,
+    omitted: Sequence[Image] | None = None,
 ) -> list[Happened]:
     """Replay each cut after deduping its original tail, then dedupe new items in view."""
-    from .loop import first_pictures
+    from .loop import _as_given, _leaving_out, _refused_pictures, first_pictures
 
     summaries = session.producer_summaries.filter(outcome=ProducerSummary.Outcome.SAVED)
     if through is not None:
         summaries = summaries.filter(pk__lte=through)
-    saved = list(summaries.order_by("saved_at", "pk"))
+    saved = list(summaries.select_related("recovery_note").order_by("saved_at", "pk"))
     if not saved:
         return first_pictures(history)
 
+    if omitted is None:
+        omitted = _refused_pictures(session, "produce")
     places = {item.source_id: index for index, item in enumerate(history)}
     rendered: list[Happened] = []
     start = 0
@@ -226,6 +253,9 @@ def with_summaries(
             Summary(summary_id=summary.pk, block=summary.block, source_id=f"summary:{summary.pk}"),
             *rendered[kept:],
         ]
+        if note := summary.recovery_note:
+            visible = _leaving_out([_as_given(note)], omitted, by_key=True)
+            rendered.extend(first_pictures(visible, seen=_pictures(rendered)))
         start = end + 1
     rendered.extend(first_pictures(history[start:], seen=_pictures(rendered)))
     return rendered
@@ -233,6 +263,72 @@ def with_summaries(
 
 def _pictures(history: Sequence[Happened]) -> set[str]:
     return {picture.key for item in history for picture in item.pictures}
+
+
+def _add_recovery_note(
+    attempt: ProducerSummary,
+    summarized: Sequence[Happened],
+    kept: Sequence[Happened],
+    saved_at: datetime,
+) -> None:
+    """Save the photos and pages the Producer needs beside this exact summary cut."""
+    from . import playbooks, producer_tips
+
+    pictures = _photos_after_summary(attempt.session, summarized, kept)
+    tip_files, retained_note_tips = producer_tips.for_summary(attempt.session, kept)
+    photos_line = RECOVERY_WITH_PHOTOS if pictures else RECOVERY_WITHOUT_PHOTOS
+    text = (
+        "The earlier part of the conversation was summarized above. The following turns "
+        "are kept word for word. Pictures from the summarized part have left the conversation. "
+        "Use read_ad, see, see_page or read_earlier_call to see them again. "
+        f"{photos_line}"
+    )
+    if tip_files:
+        text += "\n\nAdvice for the current step\n\n" + "\n\n".join(
+            playbooks.read(page) for page in tip_files
+        )
+    attempt.recovery_note = SystemNote.objects.create(
+        session=attempt.session,
+        kind=SystemNote.Kind.SUMMARY_RECOVERY,
+        text=text,
+        pictures=[picture.model_dump() for picture in pictures],
+        read_at=saved_at,
+    )
+    attempt.tip_files = [*tip_files, *retained_note_tips]
+
+
+def _photos_after_summary(
+    session: Session, summarized: Sequence[Happened], kept: Sequence[Happened]
+) -> list[Shown]:
+    sheets: dict[int, Shown] = {}
+    for item in summarized:
+        for picture in item.pictures:
+            if (start := _library_sheet_start(picture)) is not None:
+                sheets[start] = picture
+    kept_sheets = {_library_sheet_start(picture) for item in kept for picture in item.pictures}
+    kept_keys = _pictures(kept)
+    owner_messages = {
+        item.source_id for item in summarized if isinstance(item, Said) and item.by == "user"
+    }
+    summarized_keys = _pictures(summarized)
+    owners = [
+        Shown(label=f"Owner photo {number}", key=photo.file)
+        for number, photo in messages.owner_photos(session).items()
+        if f"message:{photo.message_id}" in owner_messages or photo.file in summarized_keys
+    ]
+    return [
+        *(picture for start, picture in sheets.items() if start not in kept_sheets),
+        *(picture for picture in owners if picture.key not in kept_keys),
+    ]
+
+
+def _library_sheet_start(picture: Shown) -> int | None:
+    """The starting library number identifies a sheet across changes to its other tiles."""
+    if "/sheets/" in picture.key and (
+        match := re.match(r"Library pictures? (\d+)\b", picture.label)
+    ):
+        return int(match[1])
+    return None
 
 
 def _source_ref(source_id: str) -> dict[str, int]:
