@@ -541,7 +541,8 @@ def take_out(job: Job, scenes: Sequence[Scene]) -> None:
     if job.key_moment_id in removed:
         job.key_moment_id = None
         job.key_moment_face = ""
-        job.save(update_fields=["key_moment", "key_moment_face"])
+        job.key_moment_action = ""
+        job.save(update_fields=["key_moment", "key_moment_face", "key_moment_action"])
     _move_chat_scenes(job, dict.fromkeys(scene.number for scene in scenes))
 
 

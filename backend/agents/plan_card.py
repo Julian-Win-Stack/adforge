@@ -123,7 +123,7 @@ OWNER_LENGTH = pace.OWNER_LENGTH
 FaceOnScreen = Literal["face_shows_feeling", "people_without_face", "no_one"]
 # What the Producer reads about each kind with the owner's go.
 FACE_KINDS: dict[FaceOnScreen, str] = {
-    "face_shows_feeling": "a person's face is in view and shows the feeling",
+    "face_shows_feeling": "a person is in view with their face shown",
     "people_without_face": "people appear without a face in view",
     "no_one": "no one appears, only the product",
 }
@@ -140,6 +140,9 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     if not isinstance(who, str) or not who.strip():
         return None
     return "no_one" if who.strip().casefold().startswith("no one") else "face_shows_feeling"
+
+
+_IDEA_RESTART_FALLBACK_BOXES = ("story", "key_moment")
 
 
 class _ReasonFirst(BaseModel):
@@ -203,27 +206,26 @@ class OneAgentIdea(Idea, _ReasonFirst):
         description="Who appears and what they do with the product, or 'no one' for a product-only "
         "idea.",
     )
+    key_moment: str = Field(
+        description="What happens on screen at the moment the feeling lands, and who does it."
+    )
     face_on_screen: FaceOnScreen = Field(
-        description="Whether a face carries the feeling. 'face_shows_feeling': a person's face "
-        "is in view and shows the feeling. 'people_without_face': people appear but no face is "
-        "in view (hands, a neck, a body, the product worn or held in a frame below the chin). "
+        description="Who is in view at that moment. 'face_shows_feeling': a person is in view "
+        "with their face shown. 'people_without_face': people appear but no face is in view "
+        "(hands, a neck, a body, the product worn or held in a frame below the chin). "
         "'no_one': only the product appears."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
 
     @model_validator(mode="wrap")
     @classmethod
-    def _resume_before_story(
+    def _resume_older_idea(
         cls, value: Any, validate: ModelWrapValidatorHandler[Self], info: ValidationInfo
     ) -> Self:
-        if (
-            info.context
-            and info.context.get("restarted")
-            and isinstance(value, dict)
-            and "story" not in value
-        ):
-            idea = validate(value | {"story": ""})
-            idea.model_fields_set.discard("story")
+        if info.context and info.context.get("restarted") and isinstance(value, dict):
+            missing = {box: "" for box in _IDEA_RESTART_FALLBACK_BOXES if box not in value}
+            idea = validate(value | missing)
+            idea.model_fields_set.difference_update(missing)
             return idea
         return validate(value)
 
@@ -614,8 +616,9 @@ class OneAgentShowPlanCard(ShowPlanCard):
         questions = card["questions"]
         given = _page_length(job)
         for idea, made in zip(questions[0]["choices"], self.ideas, strict=True):
-            if "story" not in made.model_fields_set:
-                idea.pop("story", None)
+            for box in _IDEA_RESTART_FALLBACK_BOXES:
+                if box not in made.model_fields_set:
+                    idea.pop(box, None)
             idea["seconds"] = given if given is not None else idea_seconds(made)
         card[WHOLE_AD] = True
         if given is not None:
@@ -744,6 +747,7 @@ _NOT_SHOWN = {
     "story",
     "who_is_on_screen",
     "face_on_screen",
+    "key_moment",
     "spoken_lines",
     "shots",
     "special_shot",
@@ -1230,8 +1234,10 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
         )
     if people := idea.get("who_is_on_screen"):
         detail += f" Who is on screen: {people}"
+    if moment := idea.get("key_moment"):
+        detail += f" At the moment the feeling lands: {moment}"
     if (face := face_kind(idea)) is not None:
-        detail += f" Face: {FACE_KINDS[face]}."
+        detail += f" At that moment: {FACE_KINDS[face]}."
     if feeling := idea.get("feeling"):
         detail += f" Feeling: {feeling}"
     if special:

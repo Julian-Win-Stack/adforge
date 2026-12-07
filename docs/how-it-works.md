@@ -22,14 +22,15 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    keeps existing footage available. The plan keeps the cast, product choices and a music
    brief that opens with the ad’s feeling. Each scene has its own action, duration, visible
    people, speaker and starting reference. A speaker outside the visible cast is heard off camera.
-   Code derives the older scene labels used by the edit and cards. The plan answer names the
-   key moment scene and repeats its purpose. Each Ideas card idea says in a box of its own
-   whether a person's face shows the feeling, people appear without a face (hands, a neck, a
-   body), or no one appears. The go tells the Producer that kind. The plan may name a cast
-   member visible in the filmed key moment, and the answer says when code leaves out a face.
-   A card saved before the box is read from its words. "No one" means no face. The owner can ask
-   for hands only, a hidden face or no people in the chat. A replan carries the same scene and
-   face through a reorder and checks the choice again if the scene or visible person changes.
+   Code derives the older scene labels used by the edit and cards. Each Ideas card idea describes
+   what happens when the feeling lands, who does it, and who is in view then. The go gives the
+   Producer those details for the selected idea. The plan names the key scene and its action,
+   which appears in the plan reply, the scene note and the starting-picture request. A replan can
+   keep the saved action. A first plan can use the chosen idea's action.
+   When a person carries the feeling, the plan can name the cast member whose face stays in
+   view. An older card's words still guide that choice. The owner can ask for hands only, a
+   hidden face or no people in the chat. A replan carries the key scene and face through a
+   reorder and checks the choice again if the scene or visible person changes.
    Each cast member has a planned age, style, voice and whether they wear the product, with
    an original shop photo as a worn reference when available. When showing the plan, the
    Producer names each cast member's gender, age and style.
@@ -85,7 +86,7 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    sound tips when the chat skipped the Ideas card. A plan made entirely of text or
    already-kept footage can enter editing on save.
    The Producer sets cut windows, makes or reuses the music, saves a words page and joins.
-   When it keeps the key-moment clip, it marks where the moment happens inside that clip.
+   When it keeps the key-moment clip, it marks the seconds that show the planned action.
    The cut must show at least one second of the marked moment, or all of a shorter moment.
    Beat fitting preserves that range and the join checks the final cut. If a replan names a
    different key moment with footage already kept, the Producer marks it with `set_cut_windows`.

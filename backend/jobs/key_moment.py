@@ -29,6 +29,7 @@ class InvalidMark(ValueError):
 
 
 SHORTEST_MARK = Decimal("0.5")
+ON_SCREEN_ACTION = "what the plan says happens at the key moment is on screen"
 
 
 def fixed_mark(

@@ -256,7 +256,12 @@ class Job(models.Model):
         help_text="The scene where the ad's feeling lands, from its plan.",
     )
     key_moment_face = models.CharField(
-        max_length=100, blank=True, help_text="The cast member whose face shows the key moment."
+        max_length=100, blank=True, help_text="The cast member whose face is in view then."
+    )
+    key_moment_action = models.TextField(
+        blank=True,
+        default="",
+        help_text="What happens on screen at the key moment, and who does it.",
     )
     status = models.CharField(
         max_length=20,

@@ -149,6 +149,7 @@ NO_FACE_IDEA = {
     "who_is_on_screen": (
         "A person appears only from the shoulders down, holding the mug to show its size."
     ),
+    "key_moment": "",
     "face_on_screen": "people_without_face",
     "spoken_lines": 0,
     "feeling": "The mug looks calm and made to be held every morning.",
@@ -556,6 +557,7 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
                 if talking_idea
                 else "No one. Only a hand enters the product shot."
             ),
+            "key_moment": "",
             "face_on_screen": "face_shows_feeling" if talking_idea else "no_one",
             "spoken_lines": 2 if talking_idea else 0,
             "feeling": "Seeing the mug in both hands makes its size feel familiar.",
