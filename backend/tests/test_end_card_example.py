@@ -115,8 +115,9 @@ def _drawn_card(job: Job) -> dict[str, tuple[int, int, int, int]]:
         ((700, 1400), False, False),
         ((900, 900), True, False),
         ((700, 1400), True, True),
+        ((700, 1400), True, "longest"),
     ],
-    ids=["square", "wide", "tall", "with-logo", "long-name"],
+    ids=["square", "wide", "tall", "with-logo", "long-name", "longest-name"],
 )
 def test_the_working_end_card_sits_on_the_frames_middle(
     producer: ScriptedProducer,
@@ -125,7 +126,7 @@ def test_the_working_end_card_sits_on_the_frames_middle(
     tmp_path: Path,
     shape: tuple[int, int],
     logo: bool,
-    long_name: bool,
+    long_name: bool | str,
 ) -> None:
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
     _replace_pictures(job, *shape)
@@ -134,7 +135,11 @@ def test_the_working_end_card_sits_on_the_frames_middle(
         logo_picture = io.BytesIO()
         PIL.Image.new("RGB", (400, 160), LOGO_COLOUR).save(logo_picture, "PNG")
         product.shop_logo = file_store.save("shop-logo.png", logo_picture.getvalue())
-    if long_name:
+    if long_name == "longest":
+        # As long as the shop's product name can be.
+        field = type(product)._meta.get_field("product_name")
+        product.product_name = ("Freshwater Pearl Necklace " * 10)[: field.max_length].strip()
+    elif long_name:
         product.product_name = (
             "Hand Knotted Freshwater Pearl Necklace with Sterling Silver Clasp, "
             "Gift Boxed for Bridesmaids, Mothers and Graduates"
@@ -160,5 +165,7 @@ def test_the_working_end_card_sits_on_the_frames_middle(
     if long_name:
         # Too tall to centre on the middle and stay clear of the bottom strip.
         assert block_bottom - block_top > 2 * (COVERED_BOTTOM - MIDDLE_DOWN)
+        # It keeps clear of the bottom strip and rises only as far as it must.
+        assert block_bottom >= COVERED_BOTTOM - 20, block_bottom
     else:
         assert abs((block_top + block_bottom) / 2 - MIDDLE_DOWN) <= 2, (block_top, block_bottom)

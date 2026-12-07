@@ -68,6 +68,8 @@ _STYLE = f"""
 #example-card .card-copy {{ display:grid; gap:13px; justify-items:center; width:100%; }}
 #example-card .card-row {{ overflow:hidden; max-width:100%; }}
 #example-card .card-row > div {{ animation:card-rise .40s ease-out both; }}
+#example-card .card-name > div {{ display:-webkit-box; -webkit-box-orient:vertical;
+  -webkit-line-clamp:4; overflow:hidden; }}
 #example-card .card-name, #example-card .card-price {{
   font:700 67px/.99 'Cormorant Garamond',serif;
 }}
