@@ -34,7 +34,7 @@ SITE_ADDRESS=<the machine's name>.<region>.cloudapp.azure.com
 # WEBSITE_ADDRESS=<domain>        the website; leave it out of SITE_ADDRESS, or Caddy refuses both
 DJANGO_SECRET_KEY=<long random>
 DJANGO_DEBUG=0
-DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS>,localhost,127.0.0.1,backend   every SITE_ADDRESS name; the first makes manage.py invite links
+DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS names>,localhost,127.0.0.1,backend   commas only, no spaces; the first makes manage.py invite links
 ADFORGE_MACHINE_KEY=<long random>   scripts on the machine send it (python3 -c "import secrets; print(secrets.token_urlsafe(48))")
 # WORKER_CONCURRENCY=48          how many tasks the one worker runs at once
 # WORKER_MAX_MEMORY_KB=1500000   a worker process past this is replaced after its task
@@ -89,6 +89,8 @@ answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask f
   restarts nothing); save the database to
   `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
   stops the deploy); then restart on the built images. `FORCE=1` skips the wait.
+- A changed `deploy/.env` (a new `SITE_ADDRESS` or `WEBSITE_ADDRESS`, say) takes effect only
+  when `deploy.sh` restarts the services; `caddy reload` keeps the old values.
 - Never start a second worker, and never restart the worker while ads are being made: a
   worker that starts marks every running step dead (`agents/tasks.py`,
   `carry_on_after_the_worker_starts`). A machine reboot restarts the worker too.
