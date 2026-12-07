@@ -1,6 +1,7 @@
 """The first reply and Ideas card, through the chat and real Producer worker."""
 
 import json
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -126,6 +127,9 @@ def test_one_link_starts_the_read_before_the_producer_and_keeps_the_whole_messag
     [request] = [request for request in fake_model.asked if request.purpose == PURPOSE]
     assert request.model == "gpt-6-luna"
     assert not request.images
+    # The model is told what really happens next: nothing is made until the owner chooses.
+    assert "nothing is made until" in request.instructions
+    assert not re.search(r"\bstands?\b", request.instructions)
 
     fake_model.respond("produce", turn(says="I’ll plan your 15-second ad."))
     chosen = _answer(api, session_id, card["id"], ideas=[0])
@@ -142,7 +146,7 @@ def test_early_reply_is_visible_before_the_screenshot_and_the_owner_can_answer_i
 ) -> None:
     first_reply = (
         "This is a clarifying shampoo. Which price is live? I’d use the sale price. "
-        "Three ideas are on the way, and the pick stands if you don’t answer."
+        "Three ideas are next, and nothing is made until you choose."
     )
     owner_answer = "The sale is over. Use the regular price."
     late_answer = "Open on a quick rinse, please."

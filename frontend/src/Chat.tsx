@@ -19,7 +19,8 @@ import {
   type StepLine,
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
-import { ideaTitles } from "./FinishedAd";
+import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
+import { latestVersions, onlyInBox } from "./latestVersions";
 import { MarkFixPanel, type MarkFixSource } from "./MarkFixPanel";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
@@ -447,6 +448,10 @@ export function Chat({
     revisionOf(scenePlan, ad) > 0 && !videos.get(ad)?.at(-1)?.attachment.scene_times?.length;
   const titles = ideaTitles(messages);
   const adLabel = (ad: number) => (work.multiAd ? `Ad ${ad}` : "Your ad");
+  const adTitle = (ad: number) => titles.get(ad) ?? (work.multiAd ? null : titles.get(0)) ?? null;
+  // Each ad's newest finished video, shown together in one box instead of where it landed.
+  const latest = latestVersions(messages, dropped);
+  const inBox = new Set(latest?.rows.map((row) => row.attachment));
   // Work in progress has scene cards before the first delivery.
   const asked = sceneAsk && !videos.has(sceneAsk.ad) ? [sceneAsk.ad] : [];
   const sceneAds = [...work.byAd.values()]
@@ -490,6 +495,7 @@ export function Chat({
   const attachmentView = (message: Message, attachment: Attachment, index: number) => {
     const ad = attachmentAd(message, attachment);
     const finished = isFinishedAd(message, attachment);
+    if (inBox.has(attachment)) return null;
     const earlier = finished && attachment !== videos.get(ad)?.at(-1)?.attachment;
     const label = attachmentLabel(message, attachment, index, work.multiAd);
     return (
@@ -515,7 +521,7 @@ export function Chat({
           finished
             ? {
                 label: adLabel(ad),
-                title: titles.get(ad) ?? (work.multiAd ? null : titles.get(0)) ?? null,
+                title: adTitle(ad),
                 picture: adPicture(ad),
                 earlier,
                 onOpen: () => {
@@ -532,11 +538,87 @@ export function Chat({
     cards.flatMap((card) => card.clips.map((clip) => [clip.file, clip.picture])),
   );
 
+  const latestBox = latest && (
+    <li key={`latest-versions-${latest.newest}`} className="message latest-versions-message">
+      <LatestVersionsBox
+        box={latest}
+        row={({ ad }) => ({
+          label: adLabel(ad),
+          title: adTitle(ad),
+          picture: adPicture(ad),
+          onOpen: () => openAds(ad),
+        })}
+      />
+    </li>
+  );
+  // A message whose only video is in the box leaves no row; it is dropped after notices are
+  // joined and grouped, so the notices on either side of it stay apart as before.
+  const onlyBoxed = new Set(
+    messages.filter((message) => onlyInBox(message, latest)).map(({ seq }) => seq),
+  );
+  const conversation = groupNotices(joinStarts(messages.filter(shown), work.multiAd)).filter(
+    (entry) => Array.isArray(entry) || !onlyBoxed.has(entry.seq),
+  );
+  // The box sits right above the owner's first message after the newest video, else last.
+  const boxAt = latest?.before
+    ? conversation.findIndex((entry) => !Array.isArray(entry) && entry.seq === latest.before)
+    : -1;
+
   const watchNotice = (message: Message, target: NonNullable<Message["watch"]>) =>
     openAds(messageAd(message), target.scene, target.clip);
   const noticeView = (message: Message) => (
     <NoticeRow message={message} attachmentView={attachmentView} onWatch={watchNotice} />
   );
+
+  const entryRow = (entry: (typeof conversation)[number]) => {
+    if (Array.isArray(entry)) {
+      return (
+        <li key={entry[0].seq} className="message notice-message notice-routine">
+          <ul role="list" aria-label="Routine notices" className="notice-list">
+            {entry.map((message) => (
+              <li key={message.seq} className="notice-list-item">
+                {noticeView(message)}
+              </li>
+            ))}
+          </ul>
+        </li>
+      );
+    }
+    const message = entry;
+    return message.tries ? (
+      <li key={message.seq} className="message notice-message">
+        <TriesView
+          text={message.text}
+          tries={message.tries}
+          adLabel={work.multiAd ? adLabel(messageAd(message)) : undefined}
+          onMarkFix={openMarkFix}
+        />
+      </li>
+    ) : message.role === "notice" ? (
+      <li key={message.seq} className="message notice-message notice-action">
+        {noticeView(message)}
+      </li>
+    ) : (
+      <ChatMessage
+        key={message.seq}
+        message={message}
+        sessionId={sessionId}
+        attachmentView={attachmentView}
+        cardStates={cardStates}
+        cardAnswers={cardAnswers}
+        answerCard={answerCard}
+        changeCard={changeCard}
+        producerReadUpTo={producerReadUpTo}
+        pendingPastedPages={pendingPastedPages}
+        taken={taken}
+        onEdited={(edited) => {
+          if (edited) show([edited], false);
+          else show([], false, [message.seq]);
+        }}
+        onRefresh={() => pollNow.current()}
+      />
+    );
+  };
 
   const chat = (
     <section className="chat">
@@ -613,55 +695,11 @@ export function Chat({
               )}
 
               <ol aria-label="Conversation" className="messages">
-                {groupNotices(joinStarts(messages.filter(shown), work.multiAd)).map((entry) => {
-                  if (Array.isArray(entry)) {
-                    return (
-                      <li key={entry[0].seq} className="message notice-message notice-routine">
-                        <ul role="list" aria-label="Routine notices" className="notice-list">
-                          {entry.map((message) => (
-                            <li key={message.seq} className="notice-list-item">
-                              {noticeView(message)}
-                            </li>
-                          ))}
-                        </ul>
-                      </li>
-                    );
-                  }
-                  const message = entry;
-                  return message.tries ? (
-                    <li key={message.seq} className="message notice-message">
-                      <TriesView
-                        text={message.text}
-                        tries={message.tries}
-                        adLabel={work.multiAd ? adLabel(messageAd(message)) : undefined}
-                        onMarkFix={openMarkFix}
-                      />
-                    </li>
-                  ) : message.role === "notice" ? (
-                    <li key={message.seq} className="message notice-message notice-action">
-                      {noticeView(message)}
-                    </li>
-                  ) : (
-                    <ChatMessage
-                      key={message.seq}
-                      message={message}
-                      sessionId={sessionId}
-                      attachmentView={attachmentView}
-                      cardStates={cardStates}
-                      cardAnswers={cardAnswers}
-                      answerCard={answerCard}
-                      changeCard={changeCard}
-                      producerReadUpTo={producerReadUpTo}
-                      pendingPastedPages={pendingPastedPages}
-                      taken={taken}
-                      onEdited={(edited) => {
-                        if (edited) show([edited], false);
-                        else show([], false, [message.seq]);
-                      }}
-                      onRefresh={() => pollNow.current()}
-                    />
-                  );
-                })}
+                {conversation.flatMap((entry, at) => [
+                  ...(at === boxAt ? [latestBox] : []),
+                  entryRow(entry),
+                ])}
+                {boxAt === -1 && latestBox}
               </ol>
 
               {pictureActivity.active.length + pictureActivity.departing.length > 0 && (
@@ -772,8 +810,8 @@ export function Chat({
 
 /** How each plan card stands, by its id, from the whole chat rather than from when its
  * message was read: answered once the owner's answer to it is in the chat, replaced once a
- * newer card is, closed when the app closed the newest one because ads are being made
- * (backend agents/ads_in_making.py:close_open_card), open otherwise. */
+ * newer card is, closed when an older chat's app closed it while ads were being made (the
+ * app no longer closes cards), open otherwise. */
 export function planCardStates(messages: Message[]): Map<number, CardState> {
   const answered = new Set(messages.map((message) => message.answers_plan_card).filter(Boolean));
   const cards = messages.flatMap((message) => (message.plan_card ? [message.plan_card] : []));
