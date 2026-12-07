@@ -347,7 +347,7 @@ button:disabled {
   scrollbar-color: var(--surface-3) transparent;
 }
 
-/* Folders, Today, Yesterday, Older: small grey words, not capitals. */
+/* Folders, Today, Yesterday, the dates: small grey words, not capitals. */
 .session-group-title {
   padding: 14px 10px 4px;
   font-size: var(--font-size-12);

@@ -655,7 +655,9 @@ export function SessionList({
             {groups.map(([title, members]) => (
               <div key={title}>
                 <div className="session-group-title">{title}</div>
-                <ul className="session-list">{members.map(sessionRow)}</ul>
+                <ul aria-label={title} className="session-list">
+                  {members.map(sessionRow)}
+                </ul>
               </div>
             ))}
           </section>
@@ -818,23 +820,45 @@ function decoded(part: string): string {
   }
 }
 
-/** Today's sessions, yesterday's, then everything older, each newest first as given. */
+/** Sessions under one heading per local day, newest day first: Today, Yesterday, then the
+ * date ("Thu, Dec 3", with the year when it isn't this year), each newest first as given. A
+ * copy stays under the day of the chat it was copied after. */
 function groupByDay(
   sessions: Session[],
   copiedAfter: Record<string, string>,
 ): [string, Session[]][] {
-  const today = new Date();
-  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
-  const buckets: Record<string, Session[]> = { Today: [], Yesterday: [], Older: [] };
-  const dayOf = new Map<string, string>();
+  const now = new Date();
+  const today = startOfDay(now);
+  // Half a day back is always in yesterday, however long the clock change made it.
+  const yesterday = startOfDay(new Date(today - 12 * 60 * 60 * 1000));
+  const byDay = new Map<number, Session[]>();
+  const dayOf = new Map<string, number>();
   for (const session of sessions) {
-    const at = new Date(session.created_at).getTime();
-    const key =
+    // A session made later than now, by a clock ahead of this one, counts as today.
+    const day =
       dayOf.get(copiedAfter[session.id]) ??
-      (at >= startOfToday ? "Today" : at >= startOfYesterday ? "Yesterday" : "Older");
-    buckets[key].push(session);
-    dayOf.set(session.id, key);
+      Math.min(startOfDay(new Date(session.created_at)), today);
+    byDay.set(day, [...(byDay.get(day) ?? []), session]);
+    dayOf.set(session.id, day);
   }
-  return Object.entries(buckets).filter(([, members]) => members.length > 0);
+  return [...byDay.entries()]
+    .sort(([a], [b]) => b - a)
+    .map(([day, members]) => [dayTitle(day, today, yesterday, now.getFullYear()), members]);
+}
+
+/** Midnight at the start of the local day the moment falls in, in milliseconds. */
+function startOfDay(at: Date): number {
+  return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+}
+
+function dayTitle(day: number, today: number, yesterday: number, thisYear: number): string {
+  if (day === today) return "Today";
+  if (day === yesterday) return "Yesterday";
+  const date = new Date(day);
+  return date.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === thisYear ? {} : { year: "numeric" }),
+  });
 }
