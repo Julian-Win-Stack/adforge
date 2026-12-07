@@ -24,7 +24,7 @@ from pydantic.json_schema import SkipJsonSchema
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import library, notices, pace, product_options
+from jobs import notices, pace, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 
 from .ads_in_making import NO_PHOTO, being_made, close_open_card, in_words
@@ -86,7 +86,7 @@ class Idea(BaseModel):
 class Shot(BaseModel):
     shows: str = Field(
         description="One short line for the shop owner, about 12 words: who does what. Name an "
-        "object only when it is the product or the action needs it (a gift box, a mirror). Leave "
+        "object only when it is the product or the action needs it (a mirror). Leave "
         "out clothes, colours, light and camera words: they belong in the plan, written after "
         "the go. Example for an invented scarf: 'He wraps it around his daughter's neck and "
         "tucks the end in.'"
@@ -209,11 +209,6 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "is in view and shows the feeling. 'people_without_face': people appear but no face is "
         "in view (hands, a neck, a body, the product worn or held in a frame below the chin). "
         "'no_one': only the product appears."
-    )
-    shows_gift_box: bool = Field(
-        description="Whether this idea shows a gift box or a wrapped gift. When it does and no "
-        "library photo shows the shop's own box, the card asks the owner for a photo of their "
-        "box under this idea; it never holds up the ads."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
 
@@ -565,12 +560,6 @@ class OneAgentShowPlanCard(ShowPlanCard):
         description="Your questions, each with your pick. The card asks about length itself."
     )
 
-    own_gift_box_photo: int | None = Field(
-        default=None,
-        description="The library number of a photo that shows the shop's own gift box or "
-        "packaging, or null when no photo does.",
-    )
-
     def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if problem := super()._problem(job, question_numbers):
             return problem
@@ -630,22 +619,6 @@ class OneAgentShowPlanCard(ShowPlanCard):
                 idea.pop("story", None)
             idea["seconds"] = given if given is not None else idea_seconds(made)
         card[WHOLE_AD] = True
-        box_number = self.own_gift_box_photo
-        if box_number is not None and not any(
-            item.number == box_number for item in library.library_of(job)
-        ):
-            correction = (
-                f"library photo {box_number} does not exist, so own_gift_box_photo was left empty"
-            )
-            changed.append(correction)
-            notices.post_notice(
-                job,
-                notices.GIFT_BOX_PHOTO_MISSING,
-                f"Code changed: {correction}.",
-                Message.Level.INFO,
-            )
-            box_number = None
-        card["own_gift_box_photo"] = box_number
         if given is not None:
             card[LENGTH_TARGET] = given
         else:
@@ -741,12 +714,6 @@ def shown(card: PlanCard) -> dict[str, object]:
                             if key not in _NOT_SHOWN and (whole_ad or key != "feeling")
                         },
                         **(_shots_shown(idea) if whole_ad else {}),
-                        **(
-                            {"gift_box_ask": True}
-                            if gift_box_ask(card.card, idea)
-                            or (idea.get("shows_gift_box") and card.card.get(GIFT_BOX))
-                            else {}
-                        ),
                     }
                     for idea in question["choices"]
                 ],
@@ -772,17 +739,6 @@ def shown(card: PlanCard) -> dict[str, object]:
             gift_box={"url": file_store.url(box["file"])} if box else None,
         )
     return view
-
-
-def gift_box_ask(card: dict[str, Any], idea: dict[str, Any]) -> bool:
-    return bool(idea.get("shows_gift_box") and gift_box_number(card) is None)
-
-
-def gift_box_number(card: dict[str, Any]) -> int | None:
-    if box := card.get(GIFT_BOX):
-        return int(box["library"])
-    number = card.get("own_gift_box_photo")
-    return int(number) if number is not None else None
 
 
 _NOT_SHOWN = {
@@ -1288,15 +1244,7 @@ def _idea_detail(idea: dict[str, Any], *, whole_ad: bool, special: str) -> str:
 
 def _detail(card: PlanCard | None, idea: dict[str, Any]) -> str:
     special = card.card.get("special", "") if card is not None else ""
-    detail = _idea_detail(idea, whole_ad=_whole_ad(card, idea), special=special)
-    if card is not None and idea.get("shows_gift_box"):
-        if (number := gift_box_number(card.card)) is not None:
-            detail += f" {gift_box_direction(number)}"
-    return detail
-
-
-def gift_box_direction(number: int) -> str:
-    return f"The shop's own gift box is library photo {number}: draw the gift box from that photo."
+    return _idea_detail(idea, whole_ad=_whole_ad(card, idea), special=special)
 
 
 def _said(question: dict[str, Any], picked: dict[str, Any], *, seconds: int | None = None) -> str:

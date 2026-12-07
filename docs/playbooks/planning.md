@@ -20,7 +20,6 @@ This playbook gives advice. A line that code checks says so.
 - Use the real logo and real screen text whenever the shot needs them.
 - Look at every reference picture and write down what it is, such as the logo or a product shot. Each clip must match these references.
 - Never invent the shop's packaging, workshop, team or customers and show them as real. Words on screen may state what the page says about them.
-- A gift in the story is wrapped by the giver: a plain parcel or plain gift box, in seasonal wrap during a gift season, with no shop name, logo or printing. It needs no photo and no mention on the page. The shop's own box, pouch, card or note is shown only from a photo of it, and words on screen may state what the page says about the shop's packaging.
 - When the owner already answered or says "just make it", use what they told you or make an assumption and say what it was.
 - Ask for an input you cannot guess, such as a missing voice file, in one plain sentence.
 

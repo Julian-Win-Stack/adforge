@@ -18,6 +18,7 @@ from jobs import (
     step_lines,
 )
 from jobs.models import ProducedItem, Scene, SceneStep
+from jobs.picture_rules import PACKAGING_FACT
 
 from . import one_agent_scenes, reusable_media, shop_photo_detail, step_signals
 from .loop import Refused, ToolResult
@@ -233,7 +234,7 @@ class ChangeScenePicture(AdTool):
     picture: int | None = Field(
         default=None, description="Starting picture number. Null uses the latest."
     )
-    change: str = Field(description="The one visible change to make.")
+    change: str = Field(description=f"The one visible change to make. {PACKAGING_FACT}")
     keep: list[str] = Field(description="What stays as it is in the original picture.")
 
     def edit(self) -> PictureEdit:

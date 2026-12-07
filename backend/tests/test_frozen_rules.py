@@ -46,8 +46,7 @@ def test_both_scene_tools_tell_the_side_fact() -> None:
     side_fact = (
         "The model invents any side or part of the product that no photo shows (a back, an "
         "inside, a clasp, an open state), so keep a photographed side to the camera. The product "
-        "as photographed can be shown in a new situation, such as in a hand, on a table or lying "
-        "in a parcel the giver wrapped."
+        "as photographed can be shown in a new situation, such as in a hand or on a table."
     )
     for tool in (DrawScenePicture, FilmScene):
         description = tool.spec().description
