@@ -214,6 +214,8 @@ export type CardPlan = (
   sells?: string;
   /** Each shot's line in playing order, without its timing. */
   shots?: { shows: string }[];
+  /** Rewritten at the owner's ask on the card this one replaced. */
+  changed?: boolean;
   gift_box_ask?: boolean;
 };
 
@@ -245,6 +247,8 @@ export type PlanCard = {
   buy?: string;
   pick_why?: string;
   gift_box?: { url: string } | null;
+  /** The ideas the owner had ticked when they asked for changes on the card before. */
+  ticked?: number[] | null;
   longer?: string;
   state: "open" | "answered" | "replaced";
   /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea". */
@@ -258,6 +262,9 @@ export type CardState = PlanCard["state"] | "closed";
 /** What the plan card sends: every pick at once, or the choice in each question by key. */
 export type PlanCardAnswer =
   { use_picks: true } | { choices: Record<string, number>; ideas?: number[]; idea?: string };
+
+/** The owner's notes on named ideas, by the idea's index, and what they had ticked. */
+export type PlanCardChanges = { notes: Record<string, string>; ideas: number[] };
 
 /** One session, as the sidebar lists it. The name is blank until the first message names it. */
 export type Session = {
@@ -746,6 +753,21 @@ export async function answerPlanCard(
     await apiFetch(
       `/api/sessions/${sessionId}/plan-cards/${card}/answer/`,
       jsonRequest("POST", answer),
+    ),
+  );
+}
+
+/** Sends the owner's notes on named ideas of an open Ideas card: their message comes back, and
+ * the producer rewrites only those ideas. Nothing is made. */
+export async function changePlanCard(
+  sessionId: string,
+  card: number,
+  changes: PlanCardChanges,
+): Promise<Sent> {
+  return readJson<Sent>(
+    await apiFetch(
+      `/api/sessions/${sessionId}/plan-cards/${card}/changes/`,
+      jsonRequest("POST", changes),
     ),
   );
 }

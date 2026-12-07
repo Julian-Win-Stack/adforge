@@ -919,6 +919,66 @@ def session_messages(request: Request, session_id: str) -> Response:
     return Response(shown, headers=poll_headers)
 
 
+class PlanCardChangesSerializer(serializers.Serializer[None]):
+    """The owner's notes on named ideas, by the idea's zero-based index, and what they had
+    ticked, which the card that replaces this one keeps."""
+
+    notes = serializers.DictField(
+        child=serializers.CharField(allow_blank=True, max_length=plan_card.MOST_IDEA_CHARACTERS)
+    )
+    ideas = serializers.ListField(
+        child=serializers.IntegerField(min_value=0), required=False, default=list, max_length=3
+    )
+
+
+@api_view(["POST"])
+def change_plan_card(request: Request, session_id: str, card_id: int) -> Response:
+    """Send the owner's notes on named ideas of an open Ideas card as their message. The
+    Producer rewrites only those ideas; nothing is made. A closed card is refused."""
+    found = _session_for_view(request, session_id)
+    card = get_object_or_404(PlanCard, pk=card_id, session=found)
+    changing = PlanCardChangesSerializer(data=request.data)
+    changing.is_valid(raise_exception=True)
+    try:
+        notes = {int(index): note for index, note in changing.validated_data["notes"].items()}
+    except ValueError:
+        return Response(
+            {"detail": "Name each idea by its place."}, status=status.HTTP_400_BAD_REQUEST
+        )
+    with transaction.atomic():
+        hold_one_at_a_time_lock()
+        found = _session_for_view(request, session_id)
+        if another_session_is_busy(found):
+            return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
+        try:
+            message = plan_card.ask_changes(card, notes, changing.validated_data["ideas"])
+        except plan_card.Replaced:
+            post_notice(
+                notices.product_for(found),
+                notices.PLAN_CARD_REPLACED,
+                plan_card.ANSWER_THE_NEWEST,
+                Message.Level.INFO,
+            )
+            return Response(
+                {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
+            )
+        except plan_card.WhileMaking:
+            return Response({"detail": plan_card.WHILE_MAKING}, status=status.HTTP_409_CONFLICT)
+        except plan_card.NotOpen:
+            return Response(
+                {"detail": "This card was already answered."}, status=status.HTTP_409_CONFLICT
+            )
+        except plan_card.NotAChoice as wrong:
+            return Response({"detail": str(wrong)}, status=status.HTTP_400_BAD_REQUEST)
+        pause.clear(found, message)
+        wake_producer(str(found.pk))
+    found.refresh_from_db(fields=["name", "paused_at"])
+    return Response(
+        {"session": SessionSerializer(found).data, "message": MessageSerializer(message).data},
+        status=status.HTTP_201_CREATED,
+    )
+
+
 class EditMessageSerializer(serializers.Serializer[None]):
     text = serializers.CharField(max_length=2 * MAX_PASTED_PAGE_CHARACTERS, allow_blank=True)
 

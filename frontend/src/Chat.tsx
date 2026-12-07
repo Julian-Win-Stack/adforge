@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   INITIAL_SCENE_PLAN,
   answerPlanCard,
+  changePlanCard,
   getMessagesSince,
   revisionOf,
   sameScenePlan,
@@ -12,6 +13,7 @@ import {
   type Message,
   type CardState,
   type PlanCardAnswer,
+  type PlanCardChanges,
   type SendAs,
   type Sent,
   type StepLine,
@@ -350,6 +352,14 @@ export function Chat({
     pollNow.current();
   }
 
+  /** Sends the owner's notes on named ideas, and shows their message at once. */
+  async function changeCard(card: number, changes: PlanCardChanges) {
+    const sent = await changePlanCard(sessionId as string, card, changes);
+    setPaused(sent.session.paused ?? false);
+    show([sent.message], false);
+    pollNow.current();
+  }
+
   const empty = sessionId === null && messages.length === 0;
   const cardStates = planCardStates(messages);
   const cardAnswers = new Map(
@@ -611,6 +621,7 @@ export function Chat({
                       cardStates={cardStates}
                       cardAnswers={cardAnswers}
                       answerCard={answerCard}
+                      changeCard={changeCard}
                       producerReadUpTo={producerReadUpTo}
                       pendingPastedPages={pendingPastedPages}
                       taken={taken}
