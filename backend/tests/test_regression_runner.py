@@ -508,6 +508,7 @@ IDEAS = [
         "kind": kind,
         "shots": shots_for(seconds),
         "title": title,
+        "story": f"The presenter shows {title.lower()} during their routine.",
         "built_on": f"{title} is what sets it apart.",
         "reason_seen": "The presenter shows how the product fits their routine.",
         "special_shot": "A close view shows the product as they use it.",

@@ -64,7 +64,7 @@ def test_the_live_producer_only_offers_the_free_scene_plan() -> None:
         ),
     ],
 )
-def test_the_approved_plan_saves_its_detailed_message_and_place(
+def test_the_approved_plan_saves_and_returns_its_story_with_the_scene_detail(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -86,12 +86,12 @@ def test_the_approved_plan_saves_its_detailed_message_and_place(
     chosen = job.chosen_plan
     assert chosen and not job.scenes.exists()
     arguments = free_plan_from(plan(person=None, voice=None, scenes=[MIXED_SCENES[2]]))
+    story = "From zero to three seconds, two hands warm around the mug."
     arguments.update(
+        story=f"  {story}  ",
         message="  Something familiar makes the rush feel manageable.  ",
         place=place,
         riskiest_shot="  none  ",
-        added="  Show the mug beside the keys.  ",
-        cut="  nothing  ",
         look=look,
     )
     arguments["scenes"][0].update(
@@ -101,16 +101,16 @@ def test_the_approved_plan_saves_its_detailed_message_and_place(
 
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved 1 scene")
+    assert story in saved
     assert "Does the first second stop the scroll?" not in saved
     job.refresh_from_db()
     assert job.look == saved_look
     assert job.chosen_plan == chosen | {
         "plan_detail": {
+            "story": story,
             "message": "Something familiar makes the rush feel manageable.",
             "place": place.strip(),
             "riskiest_shot": "none",
-            "added": "Show the mug beside the keys.",
-            "cut": "nothing",
             "scenes": [
                 {
                     "hands": "no people",
@@ -124,10 +124,10 @@ def test_the_approved_plan_saves_its_detailed_message_and_place(
     schema: dict[str, Any] | None = _tool(offered)["parameters"]
     assert schema is not None
     order = list(schema["properties"])
-    assert order[:3] == ["message", "place", "riskiest_shot"]
-    assert order.index("look") < order.index("scenes") == order.index("added") - 1
-    assert order.index("added") < order.index("cut") < order.index("cast")
-    assert {"message", "place", "riskiest_shot", "added", "cut"} <= set(schema["required"])
+    assert order[:4] == ["story", "message", "place", "riskiest_shot"]
+    assert order.index("look") < order.index("scenes") < order.index("cast")
+    assert {"story", "message", "place", "riskiest_shot"} <= set(schema["required"])
+    assert not {"added", "cut"}.intersection(order)
     scene = schema["$defs"]["OneAgentReplannedScene"]
     assert {"hands", "words_on_screen", "carries"} <= set(scene["required"])
 
@@ -151,12 +151,10 @@ def test_blank_plan_detail_boxes_refuse_without_saving_the_plan(
         message="A calm morning.",
         place="A kitchen.",
         riskiest_shot="none",
-        added="nothing",
-        cut="nothing",
     )
     for scene in good["scenes"]:
         scene.update(hands="no people", words_on_screen="none", carries="nothing")
-    top = ("message", "place", "riskiest_shot", "added", "cut")
+    top = ("message", "place", "riskiest_shot")
     per_scene = ("hands", "words_on_screen", "carries")
     producer.told(
         "Work out the details for my ad.",
