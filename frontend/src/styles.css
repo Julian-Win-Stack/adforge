@@ -381,6 +381,8 @@ button:disabled {
 }
 
 .session-open {
+  display: flex;
+  align-items: center;
   flex: 1;
   min-width: 0;
   min-height: 32px;
@@ -397,6 +399,22 @@ button:disabled {
   transition: color 120ms;
 }
 
+.session-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The chat waits on the owner's answer (spec #1377): a word, not a dot, as the open chat
+   already has the Ember dot. */
+.session-waiting {
+  flex: none;
+  margin-inline-start: 8px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
 .session-item:hover .session-open,
 .session-item.active .session-open {
   color: var(--text);
@@ -409,6 +427,7 @@ button:disabled {
   height: 6px;
   margin-inline-end: 8px;
   border-radius: 50%;
+  flex: none;
   background: var(--accent);
   vertical-align: 2px;
 }

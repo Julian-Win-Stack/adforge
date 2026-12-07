@@ -42,7 +42,14 @@ from jobs.models import (
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
-from . import marked_fixes, messages, picture_progress, session_copy, waiting_messages
+from . import (
+    marked_fixes,
+    messages,
+    owner_waiting,
+    picture_progress,
+    session_copy,
+    waiting_messages,
+)
 from . import sent as sent_lists
 from .models import (
     Attachment,
@@ -76,6 +83,8 @@ PAUSED_HEADER = "X-Session-Paused"
 DROPPED_ADS_HEADER = "X-Dropped-Ads"
 READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
 PRODUCER_WORKING_HEADER = "X-Producer-Working"
+# Whether the chat waits on the shop owner (spec #1377): "true" or "false".
+WAITING_ON_OWNER_HEADER = "X-Waiting-On-Owner"
 SCENE_CARD_VERSION_HEADER = "X-Scene-Card-Version"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 STEP_LINE_HEADER = "X-Step-Line"
@@ -356,14 +365,23 @@ class SessionSerializer(serializers.ModelSerializer[Session]):
     paused = serializers.SerializerMethodField()
     # Whose it is, for staff looking at someone else's: null for one's own or ownerless.
     owner_email = serializers.SerializerMethodField()
+    # Whether the chat waits on the shop owner (spec #1377). The list works it out for every
+    # chat at once and passes the ids as "waiting"; one session alone is asked directly.
+    waiting = serializers.SerializerMethodField()
 
     class Meta:
         model = Session
-        fields = ["id", "name", "created_at", "paused", "folder", "owner_email"]
+        fields = ["id", "name", "created_at", "paused", "folder", "owner_email", "waiting"]
         read_only_fields = ["id", "created_at", "folder"]
 
     def get_paused(self, session: Session) -> bool:
         return session.paused_at is not None
+
+    def get_waiting(self, session: Session) -> bool:
+        listed: set[uuid.UUID] | None = self.context.get("waiting")
+        if listed is not None:
+            return session.pk in listed
+        return owner_waiting.is_waiting(session)
 
     def get_owner_email(self, session: Session) -> str | None:
         request = self.context.get("request")
@@ -382,8 +400,9 @@ def sessions(request: Request) -> Response:
             SessionSerializer(session, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
-    visible = sessions_visible_to(signed_in(request)).select_related("owner")
-    return Response(SessionSerializer(visible, many=True, context={"request": request}).data)
+    visible = list(sessions_visible_to(signed_in(request)).select_related("owner"))
+    context = {"request": request, "waiting": owner_waiting.listed_waiting(visible)}
+    return Response(SessionSerializer(visible, many=True, context=context).data)
 
 
 def _session_for_view(request: Request, session_id: str, *, lock: bool = False) -> Session:
@@ -879,6 +898,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
     poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
+    poll_headers[WAITING_ON_OWNER_HEADER] = "true" if owner_waiting.is_waiting(found) else "false"
     latest_card_change = (
         found.tool_calls.filter(
             agent="producer",
