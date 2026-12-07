@@ -630,7 +630,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
 
 
 PER_SHOT_PLACE = "per shot:"
-_PLAN_DETAIL_BOXES = ("message", "place", "riskiest_shot", "added", "cut")
+_PLAN_DETAIL_BOXES = ("message", "place", "riskiest_shot", "added", "cut", "clip_look")
 _SCENE_DETAIL_BOXES = ("hands", "words_on_screen", "carries")
 
 
@@ -652,6 +652,19 @@ class _PlanMessage(BaseModel):
         "warmth of light every shot keeps; then each scene's product_setting names its own "
         "setting, and the app adds no one place to the picture requests.",
     )
+    look: AdLook | None = Field(
+        default=None,
+        description="In one or two sentences, describe the light, place, colours and movement "
+        "that fit the ad's feeling and product. The app adds the look to every drawn picture "
+        "request and shows it with the words page. The video model never receives it. When "
+        f"the place box says '{PER_SHOT_PLACE}', leave the place out of the look.",
+    )
+    clip_look: str = Field(
+        default="",
+        description="One sentence on the camera, light, colour and texture all clips of this "
+        "ad share, so the shots cut together. Code adds it word for word to the end of the "
+        "shot description in every clip request. Leave it blank on a replan to keep it.",
+    )
     riskiest_shot: str = Field(
         default="",
         description="The scene the picture or video model is most likely to get wrong, why, "
@@ -666,13 +679,6 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     `cut`. Saving a plan does not make anything. A replan waits until no scene is being made."""
 
     name = "write_plan"
-    look: AdLook | None = Field(
-        default=None,
-        description="In one or two sentences, describe the light, place, colours and movement "
-        "that fit the ad's feeling and product. The app adds the look to every drawn picture "
-        "request and shows it with the words page. The video model never receives it. When "
-        f"the place box says '{PER_SHOT_PLACE}', leave the place out of the look.",
-    )
     music_mood: str = Field(description=MUSIC_FROM_FEELING)
     idea: PlanWords = Field(
         description="The ad's idea in one sentence, in your own words. Name who is on screen "
@@ -761,9 +767,10 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     def _plan_detail(self, job: Job, earlier_choices: dict[int, dict[str, Any]]) -> dict[str, Any]:
         detail = {box: getattr(self, box).strip() for box in _PLAN_DETAIL_BOXES}
         for box, words in detail.items():
-            if not words:
+            if box != "clip_look" and not words:
                 raise Refused(f"the {box} box is blank.")
         previous = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
+        detail["clip_look"] = detail["clip_look"] or str(previous.get("clip_look") or "")
         earlier = previous.get("scenes") or []
         scenes = []
         for number, scene in enumerate(self.scenes, 1):
