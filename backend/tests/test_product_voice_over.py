@@ -129,7 +129,12 @@ def test_the_producer_can_edit_a_product_shots_spoken_line(
 ) -> None:
     shot = MIXED_SCENES[1]
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[shot], person=None))
-    Scene.objects.update(fact_checked=True)
+    previous_review = {
+        "fact_checked": True,
+        "fact_check_input": "previous-review",
+        "fact_problems": [{"problem": "An earlier version named the wrong colour."}],
+    }
+    Scene.objects.update(**previous_review)
     if legacy:
         Scene.objects.update(on_screen="", people=None, speaker="", seconds=None)
 
@@ -151,7 +156,7 @@ def test_the_producer_can_edit_a_product_shots_spoken_line(
 
     scene = Scene.objects.get()
     assert scene.line == LINE
-    assert not scene.fact_checked
+    assert all(getattr(scene, field) == value for field, value in previous_review.items())
     assert (scene.on_screen, scene.starts_from, scene.sound) == ("product", "drawn", "voice_over")
     assert scene.kind == Scene.Kind.SILENT
     assert "make_broll_clip" not in paid_for()

@@ -93,18 +93,7 @@ def saved_line(scene: Scene, line: str) -> None:
     """Seed an earlier saved script so the advisory checks can report on it."""
     scene.change_line(line)
     remember_line(scene)
-    scene.fact_checked = False
-    scene.fact_check_input = ""
-    scene.save(
-        update_fields=[
-            "line",
-            "shortened_from",
-            "status",
-            "owner_words",
-            "fact_checked",
-            "fact_check_input",
-        ]
-    )
+    scene.save(update_fields=["line", "shortened_from", "status", "owner_words"])
 
 
 def owner_line_too_long(fake_model: FakeModel, say: Callable[..., None]) -> None:
@@ -142,12 +131,16 @@ def test_an_owner_who_chooses_shorten_gets_the_line_shortened_and_is_told(
     from .conftest import chat, handoffs
 
     owner_line_too_long(fake_model, say)
+    previous_findings = [{"problem": "An earlier version named the wrong colour."}]
+    Scene.objects.filter(number=2).update(fact_problems=previous_findings)
     shorter = "Our mug holds your favourite morning tea, hot and ready."
     fake_model.respond("shorten_line", {"line": shorter})
 
     owner_says(fake_model, say, "Shorten it.", ("shorten_owner_line", {"scene": 2}))
 
-    assert Scene.objects.get(number=2).line == shorter
+    scene = Scene.objects.get(number=2)
+    assert scene.line == shorter
+    assert scene.fact_problems == previous_findings
     assert LONG_OWNER_LINE in handoffs("shorten_line")[-1]["owner_words"]
     visible = " ".join(text for _, text in chat(api, session_id))
     assert LONG_OWNER_LINE in visible and shorter in visible

@@ -1916,20 +1916,7 @@ def _new_line(scene: Scene, line: str) -> None:
     """Keep the previous line and save the shorter one."""
     remember_line(scene)
     scene.change_line(" ".join(line.split()))
-    scene.fact_checked = False
-    scene.fact_check_input = ""
-    scene.fact_problems = []
-    scene.save(
-        update_fields=[
-            "line",
-            "shortened_from",
-            "owner_words",
-            "status",
-            "fact_checked",
-            "fact_check_input",
-            "fact_problems",
-        ]
-    )
+    scene.save(update_fields=["line", "shortened_from", "owner_words", "status"])
 
 
 def why_the_checks_passed(job: Job) -> str:

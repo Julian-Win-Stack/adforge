@@ -163,7 +163,7 @@ def test_changed_h3_line_is_timed_without_being_voiced_in_advance(
     edit = free_scene(shows=scene.shows, line=line, speaker=EARLIER_PRESENTER, seconds=6)
     calling(fake_model, say, ("edit_scene", {"scene": 2, "scene_plan": edit}))
     updated = h3_agent_ready.scenes.get(number=2)
-    assert updated.line == line and not updated.fact_checked
+    assert updated.line == line
     calling(fake_model, say, ("run_planning_checks", NO_CHOICES))
     assert h3_agent_ready.scenes.get(number=2).fact_checked
     calling(fake_model, say, draw(2))

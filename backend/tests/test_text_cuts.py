@@ -320,7 +320,6 @@ def test_plan_edits_keep_text_ready_and_only_footage_needs_filming(
     )
     cut.refresh_from_db()
     assert cut.kind == Scene.Kind.SILENT and cut.status == Scene.Status.PLANNED
-    assert not cut.fact_checked
     assert not cut.steps.exists()
     assert paid_for() == paid
 

@@ -75,18 +75,6 @@ EDITABLE = (
     "overlay",
     *QUALITY_FIELDS,
 )
-# What the planning checks check: a change to any of them has the scene checked again.
-CHECKED = (
-    "kind",
-    "kind_why",
-    "line",
-    "shows",
-    "broll_kind",
-    "person_shown",
-    "usage",
-    "result",
-    "overlay",
-)
 # The fields an edit saves.
 _SAVED = [
     "kind",
@@ -102,9 +90,6 @@ _SAVED = [
     *QUALITY_FIELDS,
     "second_state",
     "status",
-    "fact_checked",
-    "fact_check_input",
-    "fact_problems",
 ]
 
 
@@ -217,8 +202,7 @@ def edit_form_scene(
         text_only = scene.kind == Scene.Kind.TEXT
         if was_text != text_only:
             scene.status = Scene.Status.FINISHED if text_only else Scene.Status.PLANNED
-            scene.fact_check_input = ""
-            saved.extend(("status", "fact_check_input"))
+            saved.append("status")
         if new_owner_line:
             remember_line(scene, replace=True, through=through)
         if "line" in filmed:
@@ -228,16 +212,6 @@ def edit_form_scene(
             scene.scene_pictures = []
             scene.piece = None
             saved.extend(("scene_pictures", "piece"))
-        if was_text != text_only or (
-            not text_only
-            and (
-                filmed - {"seconds", "silent"}
-                or ("overlay" in changed and (job.words_page is None or scene.fact_problems))
-            )
-        ):
-            scene.fact_checked = text_only
-            scene.fact_problems = []
-            saved.extend(("fact_checked", "fact_problems"))
         scene.save(update_fields=saved)
         _save_form_choices(job, person, voice)
         if "line" in changed and not new_owner_line and line_change_reason.strip():
@@ -640,12 +614,7 @@ def _apply(scene: Scene, changes: dict[str, Any]) -> list[str]:
         scene.shows_to_lens = bool(changes["shows_to_lens"])
     if "packaging_photo" in changes:
         scene.packaging_photo = changes["packaging_photo"]
-    changed = [name for name in EDITABLE if getattr(scene, name) != before[name]]
-    if any(name in CHECKED for name in changed):
-        scene.fact_checked = False
-        scene.fact_check_input = ""
-        scene.fact_problems = []
-    return changed
+    return [name for name in EDITABLE if getattr(scene, name) != before[name]]
 
 
 def packaging_missing(scene: Scene, *, number: int | None = None) -> str | None:
