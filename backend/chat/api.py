@@ -269,7 +269,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
         if instance.step_ad is not None:
             data["ad"] = instance.step_ad
         if instance.answers_plan_card is not None:
-            data["plan_card_answer"] = instance.answers_plan_card.answer
+            data["plan_card_answer"] = plan_card.answer_shown(instance.answers_plan_card)
         if instance.change:
             data["change"] = instance.change
         return data

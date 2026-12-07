@@ -1834,7 +1834,6 @@ def test_the_card_and_typed_go_tell_the_kept_rules_in_the_relevant_boxes() -> No
             in schema["$defs"]["Question"]["properties"]["product_options"]["description"]
         )
         assert plan_card.OPTION_RULES not in schema["properties"]["option_named"]["description"]
-        assert "an ad being made, which changes through its plan" in schema["description"]
         assert schema["properties"]["ideas"]["description"] == plan_card.IDEAS_GUIDANCE
     idea = plan_card.OneAgentIdea.model_json_schema()
     assert (

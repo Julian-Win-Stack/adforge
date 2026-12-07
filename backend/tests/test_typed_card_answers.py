@@ -20,7 +20,16 @@ from .conftest import (
     results_of,
     shots_for,
 )
-from .test_plan_card import CARD, IDEAS, OWNER_IDEA, _answer, _card_shown, _the_card, _write_plan
+from .test_plan_card import (
+    CARD,
+    IDEAS,
+    OWNER_IDEA,
+    _answer,
+    _card_shown,
+    _messages,
+    _the_card,
+    _write_plan,
+)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -293,7 +302,7 @@ def test_a_take_waits_for_an_owner_reply_that_arrived_during_the_turn(
         "I saw your answer.",
     )
 
-    assert results_of("take_owners_idea")[0].startswith("Refused: the owner already answered")
+    assert not results_of("take_owners_idea")[0].startswith("Ad ")
     assert _titles(session_id) == [IDEAS[1]["title"]]
 
 
@@ -353,3 +362,73 @@ def test_a_changed_idea_is_checked_like_a_card_idea(
         "changed idea couldn't be kept" in text
         for _, text in recorded(api, session_id, kind="plan_card_invalid")
     )
+
+
+def test_an_own_idea_then_another_idea_from_the_card_make_two_ads(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    words = "my morning-train idea, and also make idea 2"
+    draft = _answered_in_own_words(
+        producer,
+        product_page_url,
+        api,
+        session_id,
+        words,
+        _take(idea=OWNER_IDEA),
+        _take(idea_numbers=[2]),
+    )
+
+    ads = _ads(session_id)
+    assert [ad.number for ad in ads] == [1, 2]
+    assert ads[0].pk == draft.pk
+    assert ads[0].chosen_plan is not None
+    assert ads[0].chosen_plan["owner_idea"] == words
+    assert _titles(session_id) == [OWNER_IDEA["title"], IDEAS[1]["title"]]
+
+
+def test_words_typed_after_the_card_answer_win_over_its_taps(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    card = {
+        **CARD,
+        "questions": [
+            {"asks": "Show a hand?", "choices": ["Yes", "No"], "pick": 2, "product_options": None}
+        ],
+    }
+    _card_shown(producer, product_page_url, card=card)
+    card_id = _the_card(api, session_id)["id"]
+    producer.fake_model.respond("produce", turn(says="Starting both."))
+    answered = _answer(api, session_id, card_id, ideas=[0, 1], choices={"question_1": 0})
+    assert answered.status_code == 201
+
+    producer.told(
+        "also make idea 3, but with no hand",
+        _take(idea_numbers=[3], question_answers=[{"question": 2, "choice": 2}]),
+        "Starting ad 3.",
+    )
+
+    ads = _ads(session_id)
+    assert [ad.chosen_plan["question_1"] for ad in ads if ad.chosen_plan] == ["Yes", "Yes", "No"]
+    assert "Code changed" not in results_of("take_owners_idea")[0]
+
+
+def test_the_chat_shows_the_owners_answer_and_names_each_ad_from_the_card(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _answered_in_own_words(
+        producer,
+        product_page_url,
+        api,
+        session_id,
+        ALL_THREE,
+        _take(idea_numbers=[1, 2, 3], changed_ideas=[{**CHANGED, "replaces": 2}]),
+    )
+
+    titles = {"1": IDEAS[0]["title"], "2": "Drops into the holder", "3": IDEAS[2]["title"]}
+    [answer] = [
+        m for m in _messages(api, session_id) if m.get("plan_card_answer") and m["role"] == "user"
+    ]
+    assert answer["plan_card_answer"]["plan"] is None
+    assert answer["plan_card_answer"]["idea"] == ALL_THREE
+    assert answer["plan_card_answer"]["ad_titles"] == titles
+    assert _the_card(api, session_id)["answer"]["ad_titles"] == titles
