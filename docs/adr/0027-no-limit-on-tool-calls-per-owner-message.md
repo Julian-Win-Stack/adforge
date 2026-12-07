@@ -19,10 +19,14 @@ that takes. Its instructions no longer give it a number of tool calls.
 ## Consequences
 
 - A Producer that loops is no longer stopped by a count of its calls. Julian accepted this risk.
-- Paid work is still bounded by the tools: four clip tries per scene
+- Some paid work is still bounded by the tools: four clip tries per scene
   (`backend/agents/one_agent_scenes.py:CLIP_LIMIT_REACHED`), the try limit on an asked change
   (`ASKED_CHANGE_TRY_LIMIT`), at most two nudges per owner message (`PRODUCER_MOST_NUDGES`), a
   tool asked to redo finished work handing back what exists, and the retry limits on outside
   services.
+- Not bounded by any count: remaking a person's look (`remake_person` with `remake="look"`),
+  pictures made for an ad (`MakePicture.run`), and the number of Producer turns
+  (`backend/agents/loop.py:_turns`). A Producer that loops on these keeps spending; Julian
+  accepted this risk.
 - The "I had to stop for a moment" notice stays for the other stops: an unusable model answer
   and an outside service that stays down.

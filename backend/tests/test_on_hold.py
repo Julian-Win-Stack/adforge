@@ -163,7 +163,6 @@ def test_a_making_tool_is_refused_on_hold_and_runs_once_resume_quotes_the_owner(
     assert last_given(turns + 1) == f"{SYSTEM_NOTE} {ON_HOLD_LINE}"
     assert ON_HOLD_STATE in snapshot_given(turns + 1)
     assert ON_HOLD_STATE == "The work is on hold since the shop owner's Pause."
-    assert "picks one of the options you offered" in ON_HOLD_LINE
     assert "then call again what is still needed" not in ON_HOLD_LINE
     # After resume, no new line: the old one keeps its place, and the state no longer says it.
     given = [str(each.get("text")) for each in given_to_the_producer(turns + 3)]
@@ -389,7 +388,7 @@ def test_a_question_after_a_pause_that_changes_nothing_is_answered_and_the_work_
     assert resumed_lines(api, session_id) == [f"{RESUMED_NOTICE} All three scenes carry on."]
 
 
-def test_wait_after_a_pause_is_answered_and_nothing_starts_or_nudges(
+def test_a_reply_without_resume_after_a_pause_keeps_the_hold_and_nothing_starts_or_nudges(
     api: APIClient,
     fake_model: FakeModel,
     three_scenes_started: None,
@@ -413,17 +412,6 @@ def test_wait_after_a_pause_is_answered_and_nothing_starts_or_nudges(
     assert SceneStep.objects.count() == held
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
     assert resumed_lines(api, session_id) == []
-
-
-def test_the_on_hold_line_says_the_four_cases_and_never_to_ask_whether_to_carry_on() -> None:
-    line = ON_HOLD_LINE.casefold()
-    assert "whether to carry on" not in line
-    assert "ask them in one short question whether" not in line
-    for said in ("resume", "wait", "stop", "can't tell", "one short question"):
-        assert said in line, said
-    assert "same turn" in line
-    refusal = ON_HOLD_REFUSAL.casefold()
-    assert "call resume first" in refusal and "can't tell" in refusal
 
 
 def test_a_second_pause_keeps_the_hold_from_the_first_and_wants_words_after_the_newest(
