@@ -159,7 +159,7 @@ function addMark(
   fireEvent.change(inPanel.getByRole("textbox", { name: "What should change here?" }), {
     target: { value: words },
   });
-  fireEvent.click(inPanel.getByRole("button", { name: "Add" }));
+  fireEvent.click(inPanel.getByRole("button", { name: "Add fix" }));
 }
 
 test("marking a finished ad opens that video and one tenth controls update the scene chip", async () => {
@@ -179,7 +179,7 @@ test("marking a finished ad opens that video and one tenth controls update the s
   expect(player.currentTime).toBe(5.1);
   fireEvent.click(inPanel.getByRole("button", { name: "Back a tenth of a second" }));
   expect(player.currentTime).toBe(5);
-  const add = inPanel.getByRole("button", { name: "Add" }) as HTMLButtonElement;
+  const add = inPanel.getByRole("button", { name: "Add fix" }) as HTMLButtonElement;
   const field = inPanel.getByRole("textbox", {
     name: "What should change here?",
   }) as HTMLTextAreaElement;
@@ -289,11 +289,84 @@ test("a fix send holds at most ten marks", async () => {
   for (let number = 1; number <= 11; number++) {
     addMark(inPanel, player, number, `Change ${number}.`);
   }
-  const add = inPanel.getByRole("button", { name: "Add" }) as HTMLButtonElement;
+  const add = inPanel.getByRole("button", { name: "Add fix" }) as HTMLButtonElement;
   expect(add.disabled).toBe(true);
   expect(inPanel.getByRole("heading", { name: "Fixes · 10" })).toBeTruthy();
   expect(inPanel.getByText("10 fixes is the most for one send.")).toBeTruthy();
   expect(inPanel.getAllByRole("listitem")).toHaveLength(10);
+});
+
+function sentWords(sent: unknown[]) {
+  return (sent as { fixes: { fixes: { words: string }[] } }[]).map((body) =>
+    body.fixes.fixes.map((fix) => fix.words),
+  );
+}
+
+function noteBox(inPanel: ReturnType<typeof within>) {
+  return inPanel.getByRole("textbox", { name: "What should change here?" }) as HTMLTextAreaElement;
+}
+
+test("Enter adds the typed fix and keeps the note box focused; Shift+Enter and composing don't", async () => {
+  const { sent } = await renderMarkableAd();
+  const { inPanel, player } = openMarkFix();
+  markTime(player, 5);
+  const field = noteBox(inPanel);
+  field.focus();
+  expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(false);
+  expect(inPanel.queryByRole("list", { name: "Marked fixes" })).toBeNull();
+  expect(field.value).toBe("");
+
+  fireEvent.change(field, { target: { value: "Show the handle." } });
+  const newLine = fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+  expect(newLine).toBe(true);
+  const composing = fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  expect(composing).toBe(true);
+  expect(inPanel.queryByRole("list", { name: "Marked fixes" })).toBeNull();
+
+  const adding = fireEvent.keyDown(field, { key: "Enter" });
+  expect(adding).toBe(false);
+  expect(inPanel.getByRole("heading", { name: "Fixes · 1" })).toBeTruthy();
+  expect(inPanel.getByText("Show the handle.")).toBeTruthy();
+  expect(field.value).toBe("");
+  expect(document.activeElement).toBe(field);
+  expect(sent).toEqual([]);
+});
+
+test("clicking Add fix leaves focus in the note box", async () => {
+  await renderMarkableAd();
+  const { inPanel, player } = openMarkFix();
+  addMark(inPanel, player, 5, "Show the handle.");
+  expect(document.activeElement).toBe(noteBox(inPanel));
+});
+
+test("Send waits for typed words to be added, then sends every fix", async () => {
+  const { sent } = await renderMarkableAd();
+  const { inPanel, player } = openMarkFix();
+  addMark(inPanel, player, 2, "Show the handle.");
+  addMark(inPanel, player, 5, "Show the back.");
+  fireEvent.change(noteBox(inPanel), { target: { value: "Brighter here." } });
+  const send = inPanel.getByRole("button", { name: "Send 2 fixes" }) as HTMLButtonElement;
+  expect(send.disabled).toBe(true);
+  expect(inPanel.getByText("Add your note first, then send.")).toBeTruthy();
+  fireEvent.click(inPanel.getByRole("button", { name: "Add fix" }));
+  expect(inPanel.queryByText("Add your note first, then send.")).toBeNull();
+  await act(async () => fireEvent.click(inPanel.getByRole("button", { name: "Send 3 fixes" })));
+  expect(sentWords(sent)).toEqual([["Show the handle.", "Show the back.", "Brighter here."]]);
+});
+
+test("clearing typed words makes Send ready again and sends only the added fixes", async () => {
+  const { sent } = await renderMarkableAd();
+  const { inPanel, player } = openMarkFix();
+  addMark(inPanel, player, 2, "Show the handle.");
+  addMark(inPanel, player, 5, "Show the back.");
+  fireEvent.change(noteBox(inPanel), { target: { value: "Maybe this." } });
+  expect(inPanel.getByText("Add your note first, then send.")).toBeTruthy();
+  fireEvent.change(noteBox(inPanel), { target: { value: "  " } });
+  expect(inPanel.queryByText("Add your note first, then send.")).toBeNull();
+  const send = inPanel.getByRole("button", { name: "Send 2 fixes" }) as HTMLButtonElement;
+  expect(send.disabled).toBe(false);
+  await act(async () => fireEvent.click(send));
+  expect(sentWords(sent)).toEqual([["Show the handle.", "Show the back."]]);
 });
 
 /** A chat whose three ads are finished, each with two versions of its scene 1. */

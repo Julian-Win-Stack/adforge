@@ -99,7 +99,7 @@ async function mark(
   fireEvent.change(dialog.getByRole("textbox", { name: "What should change here?" }), {
     target: { value: WORDS },
   });
-  await user.click(dialog.getByRole("button", { name: "Add" }));
+  await user.click(dialog.getByRole("button", { name: "Add fix" }));
   const saved = within(dialog.getByRole("list", { name: "Marked fixes" }));
   expect(saved.getByText(WORDS)).toBeTruthy();
   expect(saved.getByText(moment)).toBeTruthy();
