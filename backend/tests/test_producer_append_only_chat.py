@@ -191,8 +191,8 @@ def test_three_ads_keep_the_whole_conversation(
     assert any(photo.label.startswith("Library picture") for photo in recovery_note.pictures)
     assert summary.tip_files == []
     assert isinstance(owner_change, Said) and owner_change.text == change
-    for earlier, later in pairwise(after):
-        assert later[: len(earlier)] == earlier
+    for earlier_history, later_history in pairwise(after):
+        assert later_history[: len(earlier_history)] == earlier_history
     counts = [
         Job.objects.get(session=session, number=ad)
         .produced.filter(kind=ProducedItem.Kind.FINISHED_AD)
