@@ -75,8 +75,8 @@ def test_a_blocked_reader_plans_with_the_pages_declared_photos(
     say(f"Make an ad for {shampoo_page_url}")
 
     job = Job.objects.get()
-    # The page's declared photos were kept instead: the shampoo's page declares 2.
-    assert job.product.photos.count() == 2
+    # The page declares two links for the same photo, so only one is kept.
+    assert job.product.photos.count() == 1
     assert all("Thumbnail_Hover" not in photo.source_url for photo in job.product.photos.all())
     assert ("problem", BLOCKED_NOTICE) in recorded(api, session_id)
     # Only recorded for the developer: the shop owner sees the photos and the producer's ask.
@@ -143,18 +143,17 @@ def _screenshot_fails(httpserver: HTTPServer, firecrawl: FakeFirecrawl) -> None:
 
 
 @pytest.mark.parametrize(
-    ("picks", "why", "kept"),
+    ("picks", "why"),
     [
-        pytest.param(_picks_nothing, "no photos could be picked off the page", 2, id="none"),
+        pytest.param(_picks_nothing, "no photos could be picked off the page", id="none"),
         pytest.param(
             _picks_photos_that_wont_download,
             "no photos could be picked off the page",
-            2,
             id="picked ones won't download",
         ),
-        pytest.param(_picks_1_photo, "only 1 product photo was found", 1, id="1 photo"),
+        pytest.param(_picks_1_photo, "only 1 product photo was found", id="1 photo"),
         pytest.param(
-            _screenshot_fails, "no photos could be picked off the page", 2, id="no screenshot"
+            _screenshot_fails, "no photos could be picked off the page", id="no screenshot"
         ),
     ],
 )
@@ -169,7 +168,6 @@ def test_doubtful_photos_are_planned_without_waiting_for_the_owner(
     say: Callable[..., None],
     picks: Callable[[HTTPServer, FakeFirecrawl], dict[str, object] | None],
     why: str,
-    kept: int,
 ) -> None:
     read_then_plan(fake_model, shampoo_page_url)
     if (answer := picks(httpserver, firecrawl)) is not None:
@@ -183,7 +181,7 @@ def test_doubtful_photos_are_planned_without_waiting_for_the_owner(
     assert ModelCall.objects.filter(purpose="plan_ad").count() == 0
 
     job = Job.objects.get()
-    assert job.product.photos.count() == kept
+    assert job.product.photos.count() == 1
     assert job.scenes.count() == 3
 
 

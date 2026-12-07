@@ -84,6 +84,7 @@ from . import (
     page_source,
     page_text,
     photo_quality,
+    photo_urls,
     photos,
     picker_grids,
     product_card,
@@ -533,14 +534,10 @@ class Picked:
     # The video players the picker picked from the product's gallery, as the page script
     # found them.
     videos: tuple[dict[str, Any], ...] = ()
-    # Each picked link that was sized up, with the link as the page gave it: fetched instead
-    # when the biggest size can't be, as when a size-like word was the shop's own name.
-    as_given: dict[str, str] = field(default_factory=dict)
+    # Each sized-up link can have several page copies if the original is unavailable.
+    as_given: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The picker's fixed fields for each picked link it labelled.
     labels: dict[str, PictureLabel] = field(default_factory=dict)
-    # Each picked link's copy group: every picked link the picker gave the same copy group,
-    # in pick order. A link it gave no label is a group of its own.
-    copies: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The product's colour list, as the picker wrote it (#273 point 2).
     colours: tuple[str, ...] = ()
     # The product options the page sells, as the picker named them (#780).
@@ -548,6 +545,7 @@ class Picked:
     # The picked links the picker saw only small or not at all (photos.seen_small): each is
     # labelled again from its own file, and its copies found by comparing files.
     seen_small: frozenset[str] = frozenset()
+    review_keys: frozenset[str] = frozenset()
 
 
 DECLARED_INSTEAD = (
@@ -639,7 +637,7 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
     if picked.page_blocked:
         told.append((PAGE_BLOCKED, Message.Level.PROBLEM))
         return Picked(None, told, blocked=True)
-    links = photos.picked_links(
+    links, review_keys = photos.picked_links(
         picked, read.marked.marks, photos.record_photo_urls(record) if record else []
     )
     videos = tuple(_picked_videos(picked, read.marked.marks))
@@ -650,8 +648,8 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
                 Message.Level.PROBLEM,
             )
         )
-        return Picked(None, told, videos=videos)
-    labels, copies, unlabelled = _labels_and_copies(picked, links)
+        return Picked(None, told, videos=videos, review_keys=review_keys)
+    labels, unlabelled = _picked_labels(picked, links)
     if unlabelled:
         told.append((_kept_unlabelled(unlabelled), Message.Level.PROBLEM))
     shown_tiles = {tile for image in images for tile in picker_grids.tiles_of(image.label)} - set(
@@ -662,30 +660,32 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         for link in links
         if not photos.seen_small(link.mark, read.marked.marks, shown_tiles)
     }
+    as_given: dict[str, list[str]] = {}
+    for link in links:
+        if link.as_given != link.url:
+            as_given.setdefault(link.url, []).append(link.as_given)
     return Picked(
-        [link.url for link in links],
+        list(dict.fromkeys(link.url for link in links)),
         told,
         frozenset(link.url for link in links if link.has_face),
         unnoted=frozenset(link.url for link in links if link.has_face is None),
         videos=videos,
-        as_given={link.url: link.as_given for link in links if link.as_given != link.url},
+        as_given={url: tuple(dict.fromkeys(copies)) for url, copies in as_given.items()},
         labels=labels,
-        copies=copies,
         colours=tuple(picked.colours),
         options=tuple(picked.options),
         seen_small=frozenset(link.url for link in links if link.url not in seen_big),
+        review_keys=review_keys,
     )
 
 
-def _labels_and_copies(
+def _picked_labels(
     picked: photos.PickedPhotos, links: list[photos.PickedLink]
-) -> tuple[dict[str, PictureLabel], dict[str, tuple[str, ...]], list[str]]:
+) -> tuple[dict[str, PictureLabel], list[str]]:
     """Each picked link's label from the picker, from the last of its marks with fields
-    that keep the library's rules; each link's copy group, by that mark's; and the first
-    mark of each link left with no such fields."""
+    that keep the library's rules, and the first mark of each link with no such fields."""
     by_mark = {picture.picture: picture for picture in picked.pictures}
     labels: dict[str, PictureLabel] = {}
-    group_of: dict[str, int] = {}
     for link in links:
         found = by_mark.get(link.mark)
         if found is None:
@@ -694,19 +694,11 @@ def _labels_and_copies(
             labels[link.url] = found.label_of(picked.colours, picked.options)
         except ValueError:
             continue
-        group_of[link.url] = found.copy_group
-    groups: dict[int, list[str]] = {}
-    for url, group in group_of.items():
-        groups.setdefault(group, []).append(url)
-    copies = {
-        link.url: tuple(groups[group_of[link.url]]) if link.url in group_of else (link.url,)
-        for link in links
-    }
     unlabelled: dict[str, str] = {}
     for link in links:
         if link.url not in labels:
             unlabelled.setdefault(link.url, link.mark)
-    return labels, copies, list(unlabelled.values())
+    return labels, list(unlabelled.values())
 
 
 def _kept_unlabelled(marks: list[str]) -> str:
@@ -715,9 +707,7 @@ def _kept_unlabelled(marks: list[str]) -> str:
     listed = f"{', '.join(marks[:-1])} and {marks[-1]}" if len(marks) > 1 else marks[0]
     return (
         f"The photo picker kept picture{'s' if len(marks) > 1 else ''} {listed} off the page "
-        "without usable fields saying what each shows (its kind, side, colour and label), so "
-        f"{'they' if len(marks) > 1 else 'it'} may each be kept twice if the page has another "
-        "copy."
+        "without usable fields saying what each shows (its kind, side, colour and label)."
     )
 
 
@@ -973,160 +963,176 @@ class SkippedPhoto:
     reason: str
 
 
+@dataclass
+class _StagedPagePhoto:
+    file: Path
+    source_url: str
+    content_type: str
+    size: tuple[int, int]
+    look: photos.PhotoLook | None
+    face: bool | None
+    label: PictureLabel | None
+    seen_small: bool
+    copy_links: list[str] = field(default_factory=list)
+
+
 def save_photos(
     job: Job,
     urls: list[str],
     *,
-    copies: Mapping[str, Sequence[str]] | None = None,
     labels: Mapping[str, PictureLabel] | None = None,
     faces: frozenset[str] | None = None,
     unnoted: frozenset[str] = frozenset(),
-    as_given: dict[str, str] | None = None,
+    as_given: Mapping[str, Sequence[str]] | None = None,
     seen_small: frozenset[str] = frozenset(),
 ) -> list[SkippedPhoto]:
-    """Download and keep each photo, after any the job already has, up to MAX_PHOTOS, with
-    the picker's fields for it in `labels`. With the picker's `copies`, each link's copy
-    group, one photo of each group is kept, the first that can be, and the one kept has a
-    face if any copy does; a link of a group is also the same photo at any other size.
-    Without them, as for the page's declared photos, every link is kept. `faces` are the
-    links the picker marked with a face; without them, or for the `unnoted` links it didn't
-    note, each photo kept is given its Face note by a call of its own. A link that can't be
-    fetched is fetched `as_given` instead, when that names another link for it. Gives back
-    each one that was skipped, with why.
+    """Keep distinct shop photos up to MAX_PHOTOS, preserving earlier reads and their numbers.
 
-    A link the picker saw only small (`seen_small`) is kept as seen small, to be labelled
-    again from its own file (jobs.library_items.add_kept_photos), and the picker's copy
-    groups don't count for it: it is a copy of a kept photo, or a kept photo seen small is a
-    copy of it, only when their files look alike (photos.alike).
-
-    A page read again, as after a crash or by a second read of the same page, only adds the
-    photos the job doesn't have yet: one at a link already kept, or with `copies` one in a
-    copy group a kept photo was kept for, is left out. Photos already kept are never deleted
-    or changed, so their numbers and what the plan marked on them stay."""
-    page_photos = (
-        job.product.photos.exclude(source_url="").filter(from_video=None).order_by("position")
-    )
-    links = set(page_photos.values_list("source_url", flat=True))
-    # The photo kept for each link of its copy group, by what its links share at every size.
-    kept_for: dict[str, ProductPhoto] = {}
-    for had in page_photos:
-        _keep_for_its_copies(kept_for, had, [had.source_url, *had.copy_links])
-    # Each kept photo's fingerprint: only needed when a link was seen small, so a read with
-    # none reads no kept file again.
-    prints: list[tuple[int, ProductPhoto]] = []
-    if seen_small:
-        for had in page_photos:
-            if (kept_print := photos.fingerprint_of(file_store.read(had.file))) is not None:
-                prints.append((kept_print, had))
-    this_read: list[tuple[ProductPhoto, bool, tuple[int, int] | None]] = []
-    count = page_photos.count()
-    skipped = []
-    for url in urls:
-        if count >= page.MAX_PHOTOS:
-            break
-        if url in links:
-            continue
-        group = list(copies.get(url, (url,))) if copies is not None else []
-        if url in seen_small:
-            group = [url]
-        else:
-            group = [link for link in group if link not in seen_small]
-        if copies is not None and (copy := _kept_copy(kept_for, [url, *group])) is not None:
-            _merge_face(copy, url, faces)
-            continue
+    Within this read, compare downloaded pictures by pixels and stage only the largest copy
+    of each. Persist the winners with their known copy links and the picker's usable labels.
+    A photo the picker saw only small is labelled from its own file.
+    """
+    earlier = list(job.product.photos.exclude(source_url="").filter(from_video=None))
+    capacity = max(0, page.MAX_PHOTOS - len(earlier))
+    if not capacity:
+        return []
+    links = {photo.source_url for photo in earlier}
+    earlier_looks = []
+    for photo in earlier:
         try:
-            photo = _photo_at(url, (as_given or {}).get(url))
-        except (page.PageUnreadable, OutsideServiceDown) as error:
-            skipped.append(SkippedPhoto(url, str(error).rstrip(".") + "."))
+            look = photos.photo_look(file_store.read(photo.file))
+        except FileNotFoundError:
             continue
-        # Only formats the models can read, so every kept photo can be shown to them: judged
-        # by its bytes, any other picture Pillow opens is kept as a PNG.
-        made_readable = photos.readable(photo.content)
-        if made_readable is None:
-            skipped.append(
-                SkippedPhoto(
-                    url,
-                    f"It came back as {photo.content_type or 'an unknown type'}, "
-                    f"not a {IMAGE_TYPE_NAMES} image.",
-                )
+        if look is not None:
+            earlier_looks.append(look)
+    staged: list[_StagedPagePhoto] = []
+    skipped: list[SkippedPhoto] = []
+    with tempfile.TemporaryDirectory() as directory:
+        for url, alternatives in _page_photo_urls(urls, as_given or {}).items():
+            if url in links or any(copy in links for copy in alternatives):
+                continue
+            try:
+                downloaded = _photo_at(url, alternatives)
+            except (page.PageUnreadable, OutsideServiceDown) as error:
+                skipped.append(SkippedPhoto(url, str(error).rstrip(".") + "."))
+                continue
+            look = photos.photo_look(downloaded.content)
+            if look is not None and any(photos.same_photo(look, prior) for prior in earlier_looks):
+                continue
+            kept = _matching_staged_photo(staged, look)
+            face = url in faces if faces is not None and url not in unnoted else None
+            if kept is None and len(staged) >= capacity:
+                continue
+            candidate = _StagedPagePhoto(
+                Path(directory) / str(len(staged)),
+                downloaded.url,
+                downloaded.content_type,
+                downloaded.size,
+                look,
+                face,
+                (labels or {}).get(url),
+                url in seen_small,
+                [url, *alternatives] if alternatives else [],
             )
-            continue
-        content, content_type = made_readable
-        size = photos.size_of(content)
-        if size is not None and min(size) < photos.SMALLEST_PHOTO:
-            skipped.append(
-                SkippedPhoto(
-                    url, f"It's only {size[0]} by {size[1]} px, too small to be a product photo."
-                )
+            if kept is None:
+                candidate.file.write_bytes(downloaded.content)
+                staged.append(candidate)
+            else:
+                _keep_larger_page_photo(kept, candidate, downloaded.content)
+        prepared = [
+            (
+                _prepare_photo(
+                    job,
+                    None,
+                    photo.file.read_bytes(),
+                    photo.content_type,
+                    source_url=photo.source_url,
+                    has_face=bool(photo.face),
+                    picked_as=photo.label,
+                    copy_links=photo.copy_links,
+                    seen_small=photo.seen_small,
+                ),
+                photo.face is None,
+                photo.size,
             )
-            continue
-        fingerprint = photos.fingerprint_of(content) if seen_small else None
-        if (
-            fingerprint is not None
-            and (copy := _alike_kept(prints, fingerprint, any_kept=url in seen_small)) is not None
-        ):
-            _merge_face(copy, url, faces)
-            continue
-        count += 1
-        links.add(url)
-        has_face = url in faces if faces is not None and url not in unnoted else None
-        kept = _prepare_photo(
-            job,
-            None,
-            content,
-            content_type,
-            source_url=url,
-            has_face=bool(has_face),
-            picked_as=(labels or {}).get(url),
-            copy_links=group,
-            seen_small=url in seen_small,
-        )
-        this_read.append((kept, has_face is None, size))
-        _keep_for_its_copies(kept_for, kept, [url, *group])
-        if fingerprint is not None:
-            prints.append((fingerprint, kept))
-    to_note = [photo for photo, needs_note, _ in this_read if needs_note]
+            for photo in staged
+        ]
 
     def face_in(photo: ProductPhoto) -> bool:
         return note_face(job, photo.source_url, photo.file, remember_failure=True)
 
-    with page_photo_answers(face_in, to_note) as noted:
-        for prepared, needs_note, size in this_read:
+    with page_photo_answers(
+        face_in, [photo for photo, needs_note, _ in prepared if needs_note]
+    ) as noted:
+        for photo, needs_note, size in prepared:
             if needs_note:
-                found_face = next(noted)
-                prepared.has_face = prepared.has_face or found_face
-            saved = save_prepared_photo(prepared)
+                photo.has_face = next(noted)
+            saved = save_prepared_photo(photo)
             _note_tiny_page_photo(job, saved, size)
     return skipped
 
 
-def _alike_kept(
-    prints: Sequence[tuple[int, ProductPhoto]], fingerprint: int, *, any_kept: bool
-) -> ProductPhoto | None:
-    """The kept photo whose file looks like the one with `fingerprint`, if one does: among
-    every kept photo when `any_kept` (the new one was seen small), else among the kept photos
-    seen small only, as the picker's copy groups decide the rest."""
+def _page_photo_urls(
+    urls: Sequence[str], as_given: Mapping[str, Sequence[str]]
+) -> dict[str, tuple[str, ...]]:
+    """Group sized URLs for the same original while retaining every fallback in page order."""
+    grouped: dict[str, list[str]] = {}
+    for url in urls:
+        original = photo_urls.etsy_original(url)
+        if photo_urls.from_reviews(original) or photo_urls.from_reviews(url):
+            continue
+        copies = grouped.setdefault(original, [])
+        copies.extend(as_given.get(url, ()))
+        if url != original:
+            copies.append(url)
+    return {
+        url: tuple(
+            dict.fromkeys(
+                copy for copy in copies if copy != url and not photo_urls.from_reviews(copy)
+            )
+        )
+        for url, copies in grouped.items()
+    }
+
+
+def _matching_staged_photo(
+    staged: Sequence[_StagedPagePhoto], look: photos.PhotoLook | None
+) -> _StagedPagePhoto | None:
+    if look is None:
+        return None
     return next(
         (
-            kept
-            for kept_print, kept in prints
-            if (any_kept or kept.seen_small) and photos.alike(fingerprint, kept_print)
+            photo
+            for photo in staged
+            if photo.look is not None and photos.same_photo(look, photo.look)
         ),
         None,
     )
 
 
-def _keep_for_its_copies(
-    kept_for: dict[str, ProductPhoto], kept: ProductPhoto, group: Sequence[str]
+def _keep_larger_page_photo(
+    kept: _StagedPagePhoto, candidate: _StagedPagePhoto, content: bytes
 ) -> None:
-    """Note `kept` as the photo kept for every link of its copy `group`."""
-    for link in group:
-        kept_for.setdefault(photos.same_key(link), kept)
-
-
-def _kept_copy(kept_for: Mapping[str, ProductPhoto], group: Sequence[str]) -> ProductPhoto | None:
-    """The photo already kept for any link of a copy `group`, if one is."""
-    return next((kept_for[key] for key in map(photos.same_key, group) if key in kept_for), None)
+    kept.copy_links = list(
+        dict.fromkeys(
+            [*kept.copy_links, kept.source_url, candidate.source_url, *candidate.copy_links]
+        )
+    )
+    if (
+        kept.look is not None
+        and candidate.look is not None
+        and candidate.look.pixels > kept.look.pixels
+    ):
+        kept.file.write_bytes(content)
+        kept.source_url = candidate.source_url
+        kept.content_type = candidate.content_type
+        kept.size = candidate.size
+        kept.look = candidate.look
+        kept.face = True if kept.face else candidate.face
+        kept.label = candidate.label or kept.label
+        kept.seen_small = candidate.seen_small
+    elif candidate.face:
+        kept.face = True
 
 
 # How far, in seconds, a look frame's second may be from the pulled frame it names.
@@ -1187,24 +1193,52 @@ def prepare_video_pictures(
     return saved
 
 
-def _photo_at(url: str, as_given: str | None) -> page.Download:
-    """The photo at `url`, else at `as_given`; the error from `url` if neither can be had."""
+@dataclass(frozen=True)
+class _DownloadedPagePhoto:
+    url: str
+    content: bytes
+    content_type: str
+    size: tuple[int, int]
+
+    @property
+    def pixels(self) -> int:
+        return self.size[0] * self.size[1]
+
+
+def _photo_at(url: str, as_given: Sequence[str]) -> _DownloadedPagePhoto:
+    """Use the original if available, else the largest usable page copy."""
     try:
-        return page.download(url, max_bytes=page.MAX_PHOTO_BYTES, what="product photo")
+        return _download_page_photo(url)
     except page.PageUnreadable, OutsideServiceDown:
-        if not as_given:
-            raise
-        try:
-            return page.download(as_given, max_bytes=page.MAX_PHOTO_BYTES, what="product photo")
-        except page.PageUnreadable, OutsideServiceDown:
-            pass
+        largest: _DownloadedPagePhoto | None = None
+        for copy in as_given:
+            try:
+                photo = _download_page_photo(copy)
+            except page.PageUnreadable, OutsideServiceDown:
+                continue
+            if largest is None or photo.pixels > largest.pixels:
+                largest = photo
+        if largest is not None:
+            return largest
         raise
 
 
-def _merge_face(kept: ProductPhoto, url: str, faces: frozenset[str] | None) -> None:
-    """Keep a copy's face mark on a photo being saved in this read."""
-    if kept.pk is None and faces is not None and url in faces:
-        kept.has_face = True
+def _download_page_photo(url: str) -> _DownloadedPagePhoto:
+    photo = page.download(url, max_bytes=page.MAX_PHOTO_BYTES, what="product photo")
+    if photo_urls.from_reviews(photo.final_url):
+        raise page.PageUnreadable("It redirects to a customer review photo")
+    readable = photos.readable(photo.content)
+    size = photos.size_of(readable.content) if readable is not None else None
+    if readable is None or size is None:
+        raise page.PageUnreadable(
+            f"It came back as {photo.content_type or 'an unknown type'}, "
+            f"not a {IMAGE_TYPE_NAMES} image"
+        )
+    if min(size) < photos.SMALLEST_PHOTO:
+        raise page.PageUnreadable(
+            f"It's only {size[0]} by {size[1]} px, too small to be a product photo"
+        )
+    return _DownloadedPagePhoto(url, readable.content, readable.content_type, size)
 
 
 def keep_photo(

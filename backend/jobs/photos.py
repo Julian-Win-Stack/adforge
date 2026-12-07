@@ -11,7 +11,7 @@ import io
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, NamedTuple, Self
+from typing import Any, Literal, NamedTuple, Self
 from urllib.parse import urlparse
 
 from PIL import Image, ImageOps, ImageStat
@@ -25,6 +25,7 @@ from . import colours, product_options
 from .colours import NONE, entries, entry
 from .library import Alone, Kind, PictureLabel, PrintedText, Side
 from .models import Job
+from .photo_urls import from_reviews
 from .photo_urls import full_size as full_size
 from .photo_urls import same_key as same_key
 
@@ -82,10 +83,14 @@ charts, packaging and pictures of every version the shopper can choose. If the p
 two products together, keep the pictures of both. Keep pictures that show what this page \
 sells next to other items and label them as a line-up, with where it stands (see target below).
 
-Leave out only cards made of words alone and distractions: rows sending the shopper to other \
+Leave out cards made of words alone and distractions: rows sending the shopper to other \
 products, any picture linking to another product's page, ads for something else, the shop logo, \
 icons, badges, payment marks, and pictures in pop-ups and sign-up forms. If you're unsure \
 whether a photo is a distraction, keep it.
+
+Leave out photos from reviews, customer photos, buyer, creator, social, "shop the look" and \
+shoppable sections, even when they show the product. That includes photos next to a buyer's \
+name, rating or review.
 
 Answer gallery_images with the I numbers you kept from the product's own gallery and \
 more_images with the I numbers you kept from elsewhere on the page.
@@ -104,9 +109,11 @@ version only. Give colours in the colour chooser's own names whenever it has one
 Last, pictures: one entry for every picture you picked, in gallery_images, more_images or \
 record_images, each with these fields:
 - picture: its mark, "I<n>", or "R<n>" for an official photo.
+- place: where the picture sits: gallery (including official photos), description, reviews \
+(including buyer, customer, creator, social and shoppable sections), or elsewhere.
 - copy_group: a number shared by every copy of one photo: the same shot at another size, crop \
 or file, on the page or among the official photos. Every other photo gets a number of its own. \
-Pick every copy as usual; the group says they are one photo, and one copy is kept.
+Pick every copy as usual. The library compares downloaded files to keep the largest copy.
 {LABEL_FIELDS}
 {OPTION_FIELD}
 
@@ -199,6 +206,9 @@ class PickedPicture(BaseModel):
 
     picture: str = Field(
         description='The picture\'s mark: "I<n>", or "R<n>" for an official photo.'
+    )
+    place: Literal["gallery", "description", "reviews", "elsewhere"] = Field(
+        default="elsewhere", description="The section of the page where this picture appears."
     )
     copy_group: int = Field(
         description="The same number for every copy of one photo (another size, crop or file "
@@ -474,12 +484,13 @@ class PickedLink(NamedTuple):
 
 def picked_links(
     picked: PickedPhotos, marks: dict[str, Any], record_urls: list[str]
-) -> list[PickedLink]:
+) -> tuple[list[PickedLink], frozenset[str]]:
     """The picked photos' links, the gallery's, then the rest of the page's, then the
     record's official photos. Numbers the page or record didn't show are dropped, and so are
-    marks of pictures that weren't picked."""
+    marks of pictures that weren't picked. Review links are returned separately as exclusion
+    keys so a photo marked as a review stays out if the declared photos are used later."""
     by_number = {picture["n"]: picture for picture in numbered(marks)}
-    return [
+    links = [
         PickedLink(
             best_url(by_number[number]),
             widest_url(by_number[number]),
@@ -493,6 +504,37 @@ def picked_links(
         for number in picked.record_images
         if 1 <= number <= len(record_urls)
     ]
+    review_marks = {picture.picture for picture in picked.pictures if picture.place == "reviews"}
+    shop_marks = {
+        picture.picture
+        for picture in picked.pictures
+        if picture.place in ("gallery", "description")
+    }
+    shop_marks.update(f"R{number}" for number in range(1, len(record_urls) + 1))
+
+    def keys_for(wanted: set[str]) -> set[str]:
+        keys = {
+            same_key(url)
+            for number, picture in by_number.items()
+            if f"I{number}" in wanted
+            for url in (best_url(picture), widest_url(picture), str(picture.get("src") or ""))
+            if url
+        }
+        keys.update(
+            same_key(url) for number, url in enumerate(record_urls, 1) if f"R{number}" in wanted
+        )
+        return keys
+
+    review_keys = keys_for(review_marks) - keys_for(shop_marks - review_marks)
+    kept = [
+        link
+        for link in links
+        if link.mark not in review_marks
+        and same_key(link.url) not in review_keys
+        and not from_reviews(link.url)
+        and not from_reviews(link.as_given)
+    ]
+    return kept, frozenset(review_keys)
 
 
 def seen_small(mark: str, marks: dict[str, Any], shown_tiles: set[str]) -> bool:
@@ -692,9 +734,17 @@ def dhash(content: bytes) -> int:
     shades gets nearly the same bits too: that is accepted."""
     with Image.open(io.BytesIO(content)) as image:
         # A see-through background counts as white, as in the photos it was tested on.
-        flat = Image.new("RGBA", image.size, "white")
-        flat.alpha_composite(image.convert("RGBA"))
-        pixels = flat.convert("L").resize((17, 16)).tobytes()
+        return _fingerprint(_on_white(image))
+
+
+def _on_white(image: Image.Image) -> Image.Image:
+    flat = Image.new("RGBA", image.size, "white")
+    flat.alpha_composite(image.convert("RGBA"))
+    return flat
+
+
+def _fingerprint(image: Image.Image) -> int:
+    pixels = image.convert("L").resize((17, 16)).tobytes()
     bits = 0
     for y in range(16):
         for x in range(16):
@@ -713,6 +763,61 @@ def fingerprint_of(content: bytes) -> int | None:
 def alike(one: int, other: int) -> bool:
     """Whether two fingerprints are of copies of one photo: at most MOST_BITS_APART apart."""
     return (one ^ other).bit_count() <= MOST_BITS_APART
+
+
+class PhotoLook(NamedTuple):
+    size: tuple[int, int]
+    sample: Image.Image
+
+    @property
+    def pixels(self) -> int:
+        return self.size[0] * self.size[1]
+
+
+def photo_look(content: bytes) -> PhotoLook | None:
+    """Keep the original dimensions and a small colour sample for comparing shop pictures."""
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            upright = ImageOps.exif_transpose(image)
+            size = upright.size
+            upright.thumbnail((256, 256))
+            return PhotoLook(size, _on_white(upright).convert("RGB"))
+    except OSError, ValueError, Image.DecompressionBombError:
+        return None
+
+
+def _photo_crops(image: Image.Image, shape: float) -> Iterator[Image.Image]:
+    """Try the full sample at like aspect ratios, or nine offsets of the shorter crop."""
+    width, height = image.size
+    ratio = width / height
+    if abs(ratio - shape) <= 0.03 * shape:
+        yield image
+    elif ratio > shape:
+        crop_width = max(1, round(height * shape))
+        for step in range(9):
+            left = round((width - crop_width) * step / 8)
+            yield image.crop((left, 0, left + crop_width, height))
+    else:
+        crop_height = max(1, round(width / shape))
+        for step in range(9):
+            top = round((height - crop_height) * step / 8)
+            yield image.crop((0, top, width, top + crop_height))
+
+
+def same_photo(one: PhotoLook, other: PhotoLook) -> bool:
+    """Match the smaller picture's fingerprint and colour against the original or its crops."""
+    small, large = sorted((one, other), key=lambda look: (look.pixels, look.size))
+    width, height = small.size
+    fingerprint = _fingerprint(small.sample)
+    mean = ImageStat.Stat(small.sample).mean
+    return any(
+        alike(fingerprint, _fingerprint(crop))
+        and all(
+            abs(channel - candidate) <= 10
+            for channel, candidate in zip(mean, ImageStat.Stat(crop).mean, strict=True)
+        )
+        for crop in _photo_crops(large.sample, width / height)
+    )
 
 
 class Copies:

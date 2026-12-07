@@ -1018,13 +1018,13 @@ def test_without_a_firecrawl_key_the_page_is_read_plainly_and_says_so(
     say(f"Make an ad for {shampoo_page_url}")
 
     assert firecrawl.requests == []
-    assert read_page_result().endswith("Kept 2 product photos.")
+    assert "Kept 1 product photo." in read_page_result()
     assert f"{ON_THE_PAGE}\n" in Job.objects.get().product.page_text
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
     assert recorded(api, session_id) == [
         ("problem", NO_FIRECRAWL),
-        ("info", labelled_by_the_call(2)),
+        ("info", labelled_by_the_call(1)),
         MISSING_SHOP_LOGO,
     ]
 
@@ -1180,8 +1180,8 @@ def test_a_failed_screenshot_falls_back_to_the_declared_photos(
 
     say(f"Make an ad for {shampoo_page_url}")
 
-    # The page declares the shampoo's photo twice: at full size, and 1,920 px wide.
-    assert "Kept 2 product photos." in read_page_result()
+    # The two declared sizes of the shampoo's photo serve identical bytes.
+    assert "Kept 1 product photo." in read_page_result()
     assert ON_THE_PAGE in Job.objects.get().product.page_text
     assert "pick_photos" not in paid_for()
     # Only recorded for the developer: the shop owner's chat doesn't show it.
@@ -1193,8 +1193,8 @@ def test_a_failed_screenshot_falls_back_to_the_declared_photos(
             "Actions failed), so this product's photos couldn't be picked off it. "
             + DECLARED_INSTEAD,
         ),
-        # The picker never saw the declared photos: a call of their own labels them.
-        ("info", labelled_by_the_call(2)),
+        # The picker never saw the declared photo: a separate call labels it.
+        ("info", labelled_by_the_call(1)),
         MISSING_SHOP_LOGO,
     ]
 
@@ -1308,17 +1308,16 @@ def test_a_picker_that_fails_or_picks_nothing_falls_back_to_the_declared_photos(
 
     say(f"Make an ad for {shampoo_page_url}")
 
-    assert "Kept 2 product photos." in read_page_result()
+    assert "Kept 1 product photo." in read_page_result()
     shop = firecrawl.shop
-    assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
-        f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478&width=1920",
-        f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478",
-    ]
+    [photo] = Job.objects.get().product.photos.all()
+    assert photo.source_url == f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478&width=1920"
+    assert f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478" in photo.copy_links
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
     assert recorded(api, session_id) == [
         ("problem", why + DECLARED_INSTEAD),
-        ("info", labelled_by_the_call(2)),
+        ("info", labelled_by_the_call(1)),
         MISSING_SHOP_LOGO,
     ]
 
@@ -1336,9 +1335,9 @@ def test_a_picker_that_fails_or_picks_nothing_falls_back_to_the_declared_photos(
         ),
         pytest.param(
             {"gallery_images": [10, 15]},
-            "Kept 2 product photos.",
-            # The page declares the shampoo's photo twice: at full size, and 1,920 px wide.
-            [f"{SHAMPOO_PHOTO_PATH}?v=1783623478&width=1920", f"{SHAMPOO_PHOTO_PATH}?v=1783623478"],
+            "Kept 1 product photo.",
+            # The two declared sizes serve identical bytes, so the first link is kept.
+            [f"{SHAMPOO_PHOTO_PATH}?v=1783623478&width=1920"],
             "None of the 2 product photos picked off the page could be kept. " + DECLARED_INSTEAD,
             id="all fail, so the declared photos are used instead",
         ),
@@ -1382,8 +1381,8 @@ def test_picked_photos_that_wont_download_are_named_and_the_rest_or_the_declared
             f"- {splash}: {splash} answered 404 NOT FOUND, so trying again won't help.\n"
             f"- {lather}: It came back as text/html, not a PNG, JPEG, WebP or GIF image.",
         ),
-        # The declared photos used instead are labelled by a call of their own.
-        *([("info", labelled_by_the_call(2))] if DECLARED_INSTEAD in notice else []),
+        # A separate call labels the declared photo.
+        *([("info", labelled_by_the_call(1))] if DECLARED_INSTEAD in notice else []),
         MISSING_SHOP_LOGO,
     ]
 

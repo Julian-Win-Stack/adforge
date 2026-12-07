@@ -42,7 +42,7 @@ pytestmark = [
 
 # The shampoo's page grows these pictures, each at its own link: I<n> for n here.
 BACK = photo(101)
-BACK_BIGGER = photo(101, 224, 280)  # The same back photo at another size and name.
+BACK_SMALLER = photo(101, 224, 280)  # The same back photo at another size and name.
 SIDE = photo(102)
 CAP_OFF = photo(103)
 IN_USE = photo(104)
@@ -52,7 +52,7 @@ LINE_UP = photo(105)
 FRONT_IN_BLACK = picture(300, 400, (20, 20, 20), format="JPEG")
 ADDED = {
     101: BACK,
-    106: BACK_BIGGER,
+    106: BACK_SMALLER,
     102: SIDE,
     103: CAP_OFF,
     104: IN_USE,
@@ -307,11 +307,10 @@ def test_a_picker_answer_with_a_value_outside_the_fixed_fields_is_refused(
     assert notices(api, session_id) == []
 
 
-def unlabelled_notice(marks: str, many: bool) -> str:
+def unlabelled_notice(marks: str) -> str:
     return (
         f"The photo picker kept {marks} off the page without usable fields saying what each "
-        f"shows (its kind, side, colour and label), so {'they' if many else 'it'} may each be "
-        "kept twice if the page has another copy."
+        "shows (its kind, side, colour and label)."
     )
 
 
@@ -354,7 +353,7 @@ def test_a_picture_whose_fields_break_their_rules_is_kept_unlabelled_and_named_i
         "in-use",
         "line-up",
     }
-    text = unlabelled_notice("picture I102", many=False)
+    text = unlabelled_notice("picture I102")
     # The labelling call labels it for the library instead, which is said too.
     assert recorded(api, session_id) == [
         ("problem", text),
@@ -429,7 +428,7 @@ def test_a_picked_picture_the_picker_gave_no_fields_is_kept_and_named_in_red(
     assert by_link["102.png"]["kind"] == by_link["104.png"]["kind"] == ""
     assert by_link["101.png"]["kind"] == "side"
     assert by_link[SHAMPOO_PHOTO_PATH.rsplit("/", 1)[-1]]["side"] == "front"
-    text = unlabelled_notice("pictures I102 and I104", many=True)
+    text = unlabelled_notice("pictures I102 and I104")
     assert recorded(api, session_id) == [
         ("problem", text),
         ("info", labelled_by_the_call(2)),
@@ -444,7 +443,7 @@ def test_a_picked_picture_the_picker_gave_no_fields_is_kept_and_named_in_red(
     ]
 
 
-def test_a_page_read_again_keeps_each_copy_group_once_without_comparing_the_photos(
+def test_a_page_read_again_keeps_the_same_photo_rows_and_recognized_copies(
     api: APIClient,
     fake_model: FakeModel,
     labelled_page: str,
@@ -485,12 +484,12 @@ def test_a_page_read_again_keeps_each_copy_group_once_without_comparing_the_phot
     assert "106.png" not in " ".join(url for _pk, url in first)
     assert "107.png" in " ".join(url for _pk, url in first)
     assert paid_for().count("pick_photos") == 1
-    # The kept back photo names its copy group, for the library to copy in.
+    # The kept back photo lists the two matching source links.
     back = ProductPhoto.objects.get(source_url__endswith="101.png")
     assert back.copy_links == [back.source_url, back.source_url.replace("101.png", "106.png")]
 
 
-def test_a_copy_marked_with_a_face_gives_the_photo_kept_for_its_group_the_face(
+def test_a_matching_copy_marked_with_a_face_marks_the_kept_photo(
     fake_model: FakeModel, labelled_page: str, say: Callable[..., None]
 ) -> None:
     reading(fake_model, labelled_page)
@@ -513,7 +512,7 @@ def test_a_copy_marked_with_a_face_gives_the_photo_kept_for_its_group_the_face(
     }
 
 
-def test_a_later_read_never_keeps_a_copy_the_first_read_grouped_with_a_kept_photo(
+def test_a_later_read_never_keeps_a_copy_the_first_read_matched_with_a_kept_photo(
     fake_model: FakeModel, labelled_page: str, say: Callable[..., None]
 ) -> None:
     reading(fake_model, labelled_page)
@@ -526,6 +525,6 @@ def test_a_later_read_never_keeps_a_copy_the_first_read_grouped_with_a_kept_phot
     copy = back.replace("101.png", "106.png")
 
     # The page read again shows only the back's other copy, in a group of its own.
-    work.save_photos(job, [copy], copies={copy: (copy,)}, faces=frozenset())
+    work.save_photos(job, [copy], faces=frozenset())
 
     assert list(job.product.photos.values_list("pk", flat=True)) == before

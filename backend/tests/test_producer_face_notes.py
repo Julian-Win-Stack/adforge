@@ -210,7 +210,7 @@ def test_a_page_uses_at_most_three_workers_for_face_notes_and_for_labels(
     assert [item.number for item in library_of(Job.objects.get())] == [1, 2, 3, 4, 5]
 
 
-def test_when_picking_fails_each_declared_photo_gets_its_own_face_note(
+def test_a_kept_declared_photo_gets_its_own_face_note_when_picking_fails(
     fake_model: FakeModel,
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
@@ -226,15 +226,15 @@ def test_when_picking_fails_each_declared_photo_gets_its_own_face_note(
 
     say(f"Make an ad for {shampoo_page_url}")
 
-    assert faces() == [True, False]
-    # Each call was shown its own photo, as kept, and named it by its link on the page.
+    assert faces() == [True]
+    # Both declared links show the same photo. The face note reads the one kept file.
     photos = list(Job.objects.get().product.photos.all())
     calls = {
         call.handoff["photo"]: [image["key"] for image in call.images]
         for call in ModelCall.objects.filter(purpose="note_face")
     }
     assert calls == {photo.source_url: [photo.file] for photo in photos}
-    assert paid_for().count("note_face") == 2
+    assert paid_for().count("note_face") == 1
 
 
 def test_a_photo_the_shop_owner_attaches_gets_its_own_face_note(
