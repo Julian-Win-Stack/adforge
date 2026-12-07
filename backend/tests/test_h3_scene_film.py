@@ -170,7 +170,9 @@ def test_changed_h3_line_is_timed_without_being_voiced_in_advance(
     run(fake_model, steps)
     calling(fake_model, say, film(2, seconds=h3_clip_seconds(len(line.split()))))
     run(fake_model, steps)
-    assert "The checks passed." in results_of("run_planning_checks")[-1]
+    timing = results_of("run_planning_checks")[-1]
+    assert "Scene 2's line takes about 4.3 seconds to say." in timing
+    assert "This line makes a 5-second clip." in timing
     assert f"<d>[English] {line}</d>" in handoffs("make_broll_clip")[0]["prompt"]
     assert fake_model.spoken == []
     assert "passes" in recent_results(fake_model)[-1].text.casefold()
