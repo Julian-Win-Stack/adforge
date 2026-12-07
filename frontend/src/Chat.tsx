@@ -781,8 +781,8 @@ export function Chat({
 
 /** How each plan card stands, by its id, from the whole chat rather than from when its
  * message was read: answered once the owner's answer to it is in the chat, replaced once a
- * newer card is, closed when the app closed the newest one because ads are being made
- * (backend agents/ads_in_making.py:close_open_card), open otherwise. */
+ * newer card is, closed when an older chat's app closed it while ads were being made (the
+ * app no longer closes cards), open otherwise. */
 export function planCardStates(messages: Message[]): Map<number, CardState> {
   const answered = new Set(messages.map((message) => message.answers_plan_card).filter(Boolean));
   const cards = messages.flatMap((message) => (message.plan_card ? [message.plan_card] : []));
