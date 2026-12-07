@@ -953,6 +953,12 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         try:
             message = plan_card.ask_changes(card, notes, changing.validated_data["ideas"])
         except plan_card.Replaced:
+            post_notice(
+                notices.product_for(found),
+                notices.PLAN_CARD_REPLACED,
+                plan_card.ANSWER_THE_NEWEST,
+                Message.Level.INFO,
+            )
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )

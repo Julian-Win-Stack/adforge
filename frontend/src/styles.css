@@ -1757,6 +1757,17 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   gap: 4px 12px;
 }
 
+.plan-card-change-close {
+  padding: 4px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  text-decoration: underline;
+}
+
+.plan-card-change-close:disabled {
+  opacity: 0.7;
+}
+
 .plan-card-change-note {
   color: var(--text-3);
   font-size: var(--font-size-13);

@@ -661,7 +661,7 @@ function IdeaRow({
             </span>
             <button
               type="button"
-              className="plan-card-gift-box-link"
+              className="plan-card-change-close"
               disabled={note.disabled}
               onClick={() => note.onChange(null)}
             >

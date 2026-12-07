@@ -721,15 +721,17 @@ class ChangeIdeas(Tool):
     runs_while_paused = True
 
     ideas: list[ChangedIdea] = Field(
-        description="Only the ideas the owner asked to change, each naming the idea it replaces."
+        description="Only the ideas the owner asked to change, each naming the idea it replaces. "
+        + IDEAS_GUIDANCE.replace("Three ideas, each built", "Each idea is built", 1)
     )
     ideas_pick: int | None = Field(
         description="When your pick changes, the number of the idea you now recommend, from 1. "
         "Null to keep your pick."
     )
     pick_why: str = Field(
-        description="When your pick changes, why, in one short plain line for the shop owner, "
-        "about 12 words. Empty when the pick stays. Example for an invented scarf: "
+        description="When your pick changes or you rewrite the picked idea, why you recommend "
+        "the pick now, in one short plain line for the shop owner, about 12 words. Empty when "
+        "the pick and its idea stay as they were. Example for an invented scarf: "
         "'A night walk shows how warm it keeps you.'"
     )
 
@@ -762,34 +764,49 @@ class ChangeIdeas(Tool):
                         f"the card has no idea {number}; its ideas are numbered 1 to "
                         f"{len(saved)}. Name the idea each rewrite replaces."
                     )
-            if len(set(numbers)) != len(numbers):
-                raise Refused("it rewrites the same idea twice. Write one idea for each.")
             changed: list[str] = []
+            last = {idea.replaces: idea for idea in self.ideas}
+            if len(last) != len(numbers):
+                twice = sorted({n for n in numbers if numbers.count(n) > 1})
+                changed.append(f"{_named(twice)} came more than once, so the last rewrite is kept")
             ideas = [
                 (
-                    idea.replaces,
+                    number,
                     _tidied_one_agent_idea(
-                        _tidied_base_idea(idea.replaces, idea, changed), idea.replaces, changed
+                        _tidied_base_idea(number, idea, changed), number, changed
                     ),
                 )
-                for idea in self.ideas
+                for number, idea in sorted(last.items())
             ]
             given = card.card.get(LENGTH_TARGET)
             if problem := _ideas_problem(ideas, given):
+                notices.record(
+                    session,
+                    notices.PLAN_CARD_INVALID,
+                    f"The Producer's changed ideas couldn't be shown: {problem}",
+                    Message.Level.PROBLEM,
+                )
                 raise Refused(f"the ideas can't be shown: {problem} Fix it and call it again.")
             new = copy.deepcopy(card.card)
             choices = new["questions"][0]["choices"]
             for number, idea in ideas:
                 choices[number - 1] = _saved_idea(idea, given)
             new[CHANGED] = sorted(number - 1 for number, _ in ideas)
-            if self.ideas_pick is not None:
-                if not 1 <= self.ideas_pick <= len(choices):
-                    changed.append(f"the pick was {self.ideas_pick}, so the pick stays")
-                else:
-                    new["questions"][0]["pick"] = self.ideas_pick - 1
-                    new["pick_why"] = self.pick_why
-                    if not self.pick_why.strip():
-                        changed.append("pick_why was blank, so the card shows no such line")
+            plans = new["questions"][0]
+            if self.ideas_pick is not None and not 1 <= self.ideas_pick <= len(choices):
+                changed.append(f"the pick was {self.ideas_pick}, so the pick stays")
+            elif self.ideas_pick is not None and self.ideas_pick - 1 != plans["pick"]:
+                plans["pick"] = self.ideas_pick - 1
+                new["pick_why"] = self.pick_why
+                if not self.pick_why.strip():
+                    changed.append("pick_why was blank, so the card shows no reason for the pick")
+            if self.pick_why.strip():
+                new["pick_why"] = self.pick_why
+            elif plans["pick"] + 1 in last and new["pick_why"].strip():
+                changed.append(
+                    "the picked idea was rewritten and pick_why was blank, so the card keeps "
+                    "the reason it gave before"
+                )
             card.replaced_at = timezone.now()
             card.save(update_fields=["replaced_at"])
             call.result = (
@@ -818,17 +835,9 @@ def ask_changes(card: PlanCard, notes: dict[int, str], ticked: list[int]) -> Mes
     """Post the owner's notes on named ideas as their message, which wakes the Producer. The
     card stays open; nothing is made. What they had ticked is kept for the card that replaces
     it."""
+    _refuse_while_making(card)
     with transaction.atomic():
-        closed = close_open_card(Session.objects.select_for_update().get(pk=card.session_id))
-    if closed is not None and closed.pk == card.pk:
-        raise WhileMaking
-    with transaction.atomic():
-        session = Session.objects.select_for_update().get(pk=card.session_id)
-        card = PlanCard.objects.select_for_update().get(pk=card.pk)
-        if card.replaced_at is not None and card.answered_at is None:
-            raise Replaced
-        if card.answered_at is not None:
-            raise NotOpen
+        session, card = _locked_open(card)
         if not card.card.get(WHOLE_AD):
             raise NotAChoice(
                 "This card's ideas can't be changed. Write what to change in the chat."
@@ -1032,6 +1041,27 @@ class NotAChoice(ValueError):
     """An answer that names a question or choice the card hasn't got."""
 
 
+def _refuse_while_making(card: PlanCard) -> None:
+    """Close the card if ads are being made, and refuse it then. Closed in its own
+    transaction, so the refusal doesn't undo the closing."""
+    with transaction.atomic():
+        closed = close_open_card(Session.objects.select_for_update().get(pk=card.session_id))
+    if closed is not None and closed.pk == card.pk:
+        raise WhileMaking
+
+
+def _locked_open(card: PlanCard) -> tuple[Session, PlanCard]:
+    """The session and card locked for the caller's transaction, or a refusal when the card
+    was replaced or answered."""
+    session = Session.objects.select_for_update().get(pk=card.session_id)
+    card = PlanCard.objects.select_for_update().get(pk=card.pk)
+    if card.replaced_at is not None and card.answered_at is None:
+        raise Replaced
+    if card.answered_at is not None:
+        raise NotOpen
+    return session, card
+
+
 def answer(
     card: PlanCard,
     choices: dict[str, int] | None,
@@ -1041,18 +1071,9 @@ def answer(
 ) -> Message:
     """Keep the owner's answer and post the chat message that wakes the Producer."""
     owner_idea = idea.strip() if choices is not None else ""
-    # Closed in its own transaction, so the refusal below doesn't undo the closing.
+    _refuse_while_making(card)
     with transaction.atomic():
-        closed = close_open_card(Session.objects.select_for_update().get(pk=card.session_id))
-    if closed is not None and closed.pk == card.pk:
-        raise WhileMaking
-    with transaction.atomic():
-        session = Session.objects.select_for_update().get(pk=card.session_id)
-        card = PlanCard.objects.select_for_update().get(pk=card.pk)
-        if card.replaced_at is not None and card.answered_at is None:
-            raise Replaced
-        if card.answered_at is not None:
-            raise NotOpen
+        session, card = _locked_open(card)
         modern = "buy" in card.card
         if ideas is not None and not modern:
             raise NotAChoice("This plan card takes one plan.")

@@ -3,15 +3,19 @@
 from typing import Any
 
 import pytest
+from django.db.models.signals import post_save
 from rest_framework.test import APIClient
 
+from agents import plan_card
 from agents.models import ToolCall
+from agents.tasks import restart_dead_producers
 from gateway.fake import turn
-from jobs.models import Job, PlanCard
+from jobs.models import Job, PlanCard, ProducedItem
 
 from .conftest import ScriptedProducer, chat, given_to_the_producer
 from .test_ideas_card_look import IDEAS, LOOK_CARD
 from .test_plan_card import _answer, _card_shown, _messages
+from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -87,7 +91,7 @@ def test_a_note_on_one_idea_rewrites_only_that_idea_and_starts_nothing(
     assert shown["ticked"] == [0]
     assert not Job.objects.filter(chosen_plan__isnull=False).exists()
     result = ToolCall.objects.get(tool="change_ideas").result
-    assert "idea 2" in result and "word for word" in result
+    assert "idea 2" in result
 
 
 def test_notes_on_two_ideas_rewrite_both_and_may_move_the_pick(
@@ -148,12 +152,12 @@ def test_notes_to_a_closed_card_are_refused_and_change_nothing(
         assert _answer(api, session_id, card.pk, ideas=[0]).status_code == 201
     else:
         PlanCard.objects.filter(pk=card.pk).update(replaced_at="2026-12-07T00:00:00Z")
-    before = len(chat(api, session_id))
+    before = [said for said in chat(api, session_id) if said[0] != "notice"]
 
     sent = _change(api, session_id, card.pk, notes={"0": "A mother."})
 
     assert sent.status_code == 409
-    assert len(chat(api, session_id)) == before
+    assert [said for said in chat(api, session_id) if said[0] != "notice"] == before
     assert PlanCard.objects.count() == 1
 
 
@@ -166,3 +170,90 @@ def test_a_blank_note_is_refused(
     sent = _change(api, session_id, card.pk, notes={"0": "  "})
 
     assert sent.status_code == 400
+
+
+def test_notes_while_an_ad_is_being_made_are_refused(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    first = PlanCard.objects.get()
+    assert _answer(api, session_id, first.pk, ideas=[0]).status_code == 201
+    producer.told("Show me more ideas.", turn(calls=[("show_plan_card", LOOK_CARD)]))
+    newer = PlanCard.objects.latest("pk")
+    Job.objects.get(number=1).produced.create(
+        kind=ProducedItem.Kind.MUSIC, file="music.mp3", version=1
+    )
+    before = len(chat(api, session_id))
+
+    sent = _change(api, session_id, newer.pk, notes={"0": "A mother."})
+
+    assert sent.status_code == 409
+    assert sent.json()["detail"] == plan_card.WHILE_MAKING
+    assert len(chat(api, session_id)) == before
+
+
+def test_a_pick_out_of_range_stays_and_a_blank_reason_for_a_new_pick_is_said(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    old = PlanCard.objects.get()
+    producer.fake_model.respond("produce", _rewrites((2, FROST_AT_NIGHT), ideas_pick=7))
+    assert _change(api, session_id, old.pk, notes={"1": "At night."}).status_code == 201
+    kept = PlanCard.objects.latest("pk")
+    assert kept.card["questions"][0]["pick"] == old.card["questions"][0]["pick"]
+    assert "the pick was 7, so the pick stays" in ToolCall.objects.get(tool="change_ideas").result
+
+    producer.fake_model.respond("produce", _rewrites((3, MOTHER), ideas_pick=3, pick_why=" "))
+    assert _change(api, session_id, kept.pk, notes={"2": "A mother."}).status_code == 201
+
+    newest = PlanCard.objects.latest("pk")
+    assert newest.card["questions"][0]["pick"] == 2
+    assert newest.card["pick_why"] == " "
+    result = ToolCall.objects.filter(tool="change_ideas").latest("pk").result
+    assert "pick_why was blank" in result
+
+
+def test_rewriting_the_picked_idea_takes_its_new_reason(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    old = PlanCard.objects.get()
+    pick = old.card["questions"][0]["pick"] + 1
+    producer.fake_model.respond(
+        "produce", _rewrites((pick, MOTHER), pick_why="A mother's gift is why most people buy it.")
+    )
+
+    assert _change(api, session_id, old.pk, notes={str(pick - 1): "A mother."}).status_code == 201
+
+    new = PlanCard.objects.latest("pk")
+    assert new.card["pick_why"] == "A mother's gift is why most people buy it."
+    assert new.card["questions"][0]["pick"] == pick - 1
+
+
+def test_a_worker_that_stops_after_the_new_card_finishes_the_call_without_another_card(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    old = PlanCard.objects.get()
+    producer.fake_model.respond("produce", _rewrites((2, FROST_AT_NIGHT)))
+
+    with (
+        pytest.raises(WorkerStopped),
+        the_worker_stops(
+            post_save, PlanCard, when=lambda card: card.pk != old.pk, after_commit=True
+        ),
+    ):
+        _change(api, session_id, old.pk, notes={"1": "At night."})
+
+    call = ToolCall.objects.get(tool="change_ideas")
+    assert not call.finished
+    the_producer_died(session_id)
+    producer.fake_model.answer_unscripted("produce", lambda _: turn())
+
+    restart_dead_producers()
+
+    call.refresh_from_db()
+    assert call.finished and call.answer == "made"
+    assert PlanCard.objects.count() == 2
+    assert "idea 2" in call.result
