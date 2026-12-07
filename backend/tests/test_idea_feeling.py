@@ -29,6 +29,7 @@ def _directions() -> list[dict[str, Any]]:
             "shots": shots_for(15),
             "title": title,
             "built_on": reason,
+            "story": f"{opens} The product stays in view until the end.",
             "reason_seen": f"The action makes the reason for {title} easy to see.",
             "special_shot": f"The recipient turns the mug to show its finish in {title}.",
             "opens": opens,
@@ -90,6 +91,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
                 for key, value in idea.items()
                 if key
                 not in {
+                    "story",
                     "who_is_on_screen",
                     "face_on_screen",
                     "spoken_lines",
@@ -109,6 +111,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     for box in ("special", "buyers", "buy_reasons"):
         saved_card.card.pop(box)
     for old_idea in saved_card.card["questions"][0]["choices"]:
+        old_idea.pop("story")
         old_idea.pop("special_shot")
         old_idea.pop("reason_seen")
         for shot in old_idea["shots"]:
@@ -153,6 +156,7 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
                 for key, value in idea.items()
                 if key
                 not in {
+                    "story",
                     "who_is_on_screen",
                     "spoken_lines",
                     "feeling",
