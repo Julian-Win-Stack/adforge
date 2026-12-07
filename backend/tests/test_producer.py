@@ -27,7 +27,6 @@ from jobs.models import Job
 from jobs.work import NO_FIRECRAWL
 
 from .conftest import (
-    FACTS_OK,
     KEEP_PAGE_TEXT,
     LABELLED,
     MISSING_SHOP_LOGO,
@@ -510,7 +509,6 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
         turn(says="Meet your presenter! The script is checked and ready to make."),
     )
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", FACTS_OK)
 
     say(f"Make me an 18 second ad for {product_page_url}")
 
@@ -559,9 +557,10 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
         ),
         ("write_plan", job.pk, []),
         ("create_person", job.pk, ["draw_person"]),
-        ("run_planning_checks", job.pk, ["fact_check"]),
+        ("run_planning_checks", job.pk, []),
     ]
     assert "ready to render" in checkpoints[3].result
+    assert all(request.purpose != "fact_check" for request in fake_model.asked)
     # Every model call knows the session it was for, the producer's own turns included, so
     # the session's whole cost adds up from them.
     assert {str(call.session_id) for call in ModelCall.objects.all()} == {session_id}

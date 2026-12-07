@@ -109,12 +109,11 @@ def saved_line(scene: Scene, line: str) -> None:
 
 def owner_line_too_long(fake_model: FakeModel, say: Callable[..., None]) -> None:
     """Check a saved scene that still carries the owner's unsplit line."""
-    from .conftest import NO_CHOICES, facts_ok
+    from .conftest import NO_CHOICES
 
     fake_model.respond("produce", turn(says="I have your exact line."))
     say(f'Scene 2 must say exactly: "{LONG_OWNER_LINE}"')
     saved_line(Scene.objects.get(number=2), LONG_OWNER_LINE)
-    fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Go on.", ("run_planning_checks", NO_CHOICES))
 
 
@@ -205,7 +204,7 @@ def test_an_owner_who_chooses_split_keeps_every_word_across_two_scenes(
     shown: ProducedItem,  # noqa: F811
     say: Callable[..., None],
 ) -> None:
-    from .conftest import NO_CHOICES, facts_ok
+    from .conftest import NO_CHOICES
 
     owner_line_too_long(fake_model, say)
     original = Scene.objects.get(number=2)
@@ -221,7 +220,6 @@ def test_an_owner_who_chooses_split_keeps_every_word_across_two_scenes(
         "shows": "A hand lifts the mug from the table.",
     }
     before = paid_for()
-    fake_model.respond("fact_check", facts_ok(2, 3))
 
     owner_says(
         fake_model,
@@ -241,7 +239,7 @@ def test_an_owner_who_chooses_split_keeps_every_word_across_two_scenes(
     assert first_scene.pk == original.pk
     assert " ".join((first_scene.line, second_scene.line)) == LONG_OWNER_LINE
     assert first_scene.owner_words == [first] and second_scene.owner_words == [second]
-    assert paid_for() == [*before, "fact_check"]
+    assert paid_for() == before
     assert answer_of("run_planning_checks").startswith("The checks passed")
 
 
@@ -410,12 +408,11 @@ def test_a_target_finding_preserves_the_owners_scene_and_paid_history(
     api: Any,
     session_id: str,
 ) -> None:
-    from .conftest import NO_CHOICES, facts_ok
+    from .conftest import NO_CHOICES
     from .test_h3_planning import script_historical_plan
     from .test_producer_broll import BROLL_PLAN, assemble_through_the_chat
 
     script_historical_plan(fake_model, product_page_url, BROLL_PLAN, target=12, checks=True)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     say(f"Make a 12 second ad for {product_page_url}")
     owner_says(fake_model, say, "Make the presenter.", ("create_person", {}))
     assemble_through_the_chat(fake_model, steps, say)
@@ -439,7 +436,6 @@ def test_a_target_finding_preserves_the_owners_scene_and_paid_history(
             },
         ),
     )
-    fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Go on.", ("run_planning_checks", NO_CHOICES))
 
     assert "12-second target" in answer_of("run_planning_checks")

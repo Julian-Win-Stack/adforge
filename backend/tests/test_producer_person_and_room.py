@@ -26,7 +26,6 @@ from .conftest import (
     PLAN,
     HeldSteps,
     broll,
-    facts_ok,
     given_to_the_producer,
     handoffs,
     paid_for,
@@ -675,7 +674,6 @@ def shown(
 def five_shown(fake_model: FakeModel, page_read: str, steps: HeldSteps, say: Say) -> ProducedItem:
     """A delivered older ad before the owner asks for five different rooms."""
     save_legacy_ad(ROOMS_PLAN)
-    fake_model.respond("fact_check", facts_ok(*SCENES))
     owner_says(
         fake_model,
         say,

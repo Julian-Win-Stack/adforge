@@ -115,7 +115,6 @@ class Edited:
 
     changed: dict[int, list[str]] = field(default_factory=dict)
     stale: list[str] = field(default_factory=list)
-    to_check: list[int] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     code_changes: list[str] = field(default_factory=list)
 
@@ -302,7 +301,6 @@ def add_form_scene(
         renumber(job, scenes)
         return Edited(
             changed={at: ["added"]},
-            to_check=[] if added.fact_checked else [at],
             warnings=checked.warnings,
             code_changes=notes,
         )
@@ -530,7 +528,7 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
         scene.save()
         renumber(job, [*scenes[: at - 1], scene, *scenes[at - 1 :]])
         scene.refresh_from_db()
-        edited = Edited(changed={scene.number: ["added"]}, to_check=[scene.number])
+        edited = Edited(changed={scene.number: ["added"]})
     return edited
 
 
@@ -677,8 +675,6 @@ def _told(edited: Edited, scene: Scene) -> None:
     said = stale.after_edit(scene)
     if said:
         edited.stale.append(said)
-    if not scene.fact_checked:
-        edited.to_check.append(scene.number)
 
 
 def _move_chat_scenes(job: Job, numbers: dict[int, int | None]) -> None:

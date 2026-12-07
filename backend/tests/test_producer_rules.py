@@ -25,7 +25,6 @@ from gateway.types import UnusableReply
 from jobs.models import Job
 
 from .conftest import (
-    FACTS_OK,
     NO_CHOICES,
     READABLE,
     chat,
@@ -118,19 +117,19 @@ def test_a_tool_that_fails_hands_the_reason_back_to_the_producer(
 ) -> None:
     fake_model.respond(
         "produce",
-        turn(calls=[("run_planning_checks", {})]),
-        turn(says="I couldn't check the ad just now."),
+        turn(calls=[("create_music", {"mood": "Soft piano"})]),
+        turn(says="I couldn't make the music just now."),
     )
-    fake_model.respond("fact_check", *failure)
+    fake_model.respond("make_music", *failure)
 
-    say("Check it")
+    say("Make the music")
 
-    (result,) = results_of("run_planning_checks")
+    (result,) = results_of("create_music")
     assert result.startswith(told)
     # The producer's next turn was given the reason, and carried on from it.
     assert given_to_the_producer(6)[-1]["result"] == result
-    assert chat(api, session_id)[-1] == ("agent", "I couldn't check the ad just now.")
-    assert not Job.objects.get().scenes.filter(fact_checked=True).exists()
+    assert chat(api, session_id)[-1] == ("agent", "I couldn't make the music just now.")
+    assert not Job.objects.get().produced.filter(kind="music").exists()
 
 
 @pytest.mark.parametrize(
@@ -882,7 +881,6 @@ def test_planning_checks_use_the_fixed_speed_before_the_presenter_is_drawn(
 ) -> None:
     request.getfixturevalue(state)
     before = paid_for()
-    fake_model.respond("fact_check", FACTS_OK)
     fake_model.respond(
         "produce",
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
@@ -892,7 +890,7 @@ def test_planning_checks_use_the_fixed_speed_before_the_presenter_is_drawn(
     say("Check the script first")
 
     assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
-    assert paid_for()[len(before) :] == ["fact_check"]
+    assert paid_for()[len(before) :] == []
     assert not Job.objects.get().produced.exists()
 
 

@@ -15,7 +15,7 @@ from gateway.fake import FakeModel, meanwhile, turn
 from jobs import product_card
 from jobs.models import Job, PlanCard, ReferenceAdBreakdown
 
-from .conftest import READABLE, HeldSteps, facts_ok, handoffs, paid_for, results_of, scripted_turns
+from .conftest import READABLE, HeldSteps, handoffs, paid_for, results_of, scripted_turns
 from .test_compare_product_pages import product_links  # noqa: F401 (a fixture)
 from .test_free_scene_plan import free_plan, free_scene
 from .test_idea_feeling import _directions
@@ -281,7 +281,6 @@ def test_the_one_agent_saves_the_owners_product_correction_before_checking_work(
     job.refresh_from_db()
     assert product_card.card_of(job).size_words == corrected_size
 
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond(
         "produce",
         *scripted_turns(
@@ -291,9 +290,8 @@ def test_the_one_agent_saves_the_owners_product_correction_before_checking_work(
     )
     response = api.post(endpoint, {"text": "Go ahead and make the ad."})
     assert response.status_code == 201, response.json()
-    (checking,) = handoffs("fact_check")
-    assert corrected_size in str(checking)
-    assert str(MUG_CARD["real_size"]) not in str(checking)
+    assert corrected_size in job.scenes.get().line
+    assert corrected_size in str(handoffs("produce")[-1])
 
 
 @pytest.mark.usefixtures("producer_starts_page_read")
@@ -308,7 +306,6 @@ def test_the_one_agent_starts_no_new_picture_after_the_owner_pauses(
     first = free_scene(line="Take it with you in the morning.")
     second = free_scene(line="Set it down by the window.")
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2))
     fake_model.respond(
         "produce",
         *scripted_turns(

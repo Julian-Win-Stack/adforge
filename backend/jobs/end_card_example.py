@@ -213,12 +213,18 @@ def _logo(job: Job, assets: ad_words.Assets, *, light_ink: bool) -> str:
 
 
 def working_card(job: Job) -> str:
-    """An example to edit or discard. Calling this never draws or saves a card."""
+    """Build an editable example with the best eligible photo of the product option.
+
+    The end card shows the product even when the filmed shots exclude people, hands or faces.
+    A worn photo can be cropped to the product. If no library photo can be shown, the example
+    tells the Producer to make one from the shop's photos.
+    """
     assets = ad_words.assets_for(job)
     chosen = _photo(job, assets)
     photo_html = (
-        "<!-- No library photo can be shown on this card as it is. Make a clean product "
-        "picture with make_picture and show it here. -->"
+        "<!-- No library photo of the product can be shown. The end card always shows the "
+        "product. Make a product picture with make_picture from the shop's photos and show "
+        "it here. -->"
     )
     colour = main = (70, 70, 70)
     if chosen is not None:

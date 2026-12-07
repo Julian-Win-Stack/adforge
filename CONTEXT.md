@@ -360,7 +360,7 @@ Page text the shop owner pasted in the page panel, kept and used as the page tex
 _Avoid_: Override, manual input, pasted facts
 
 **User-supplied fact**:
-Something the user states that the page does not, such as a promo code or a replacement line. Used as written and not fact checked.
+Something the user states that the page does not, such as a promo code or a replacement line. Used as written.
 _Avoid_: Override, manual input
 
 ### The library
@@ -489,12 +489,8 @@ _Avoid_: Fixture ad, test ad
 ### Checks
 
 **Planning check**:
-A check on text only, before anything is rendered: the fact check and the length fit. Always runs.
+A timing check: whether each spoken line fits its clip and whether the ad fits the shop owner's target length.
 _Avoid_: Validation, pre-flight, gate
-
-**Fact check**:
-Comparing every price, number, product name and claim in a line against the page text. A claim the page does not state does not match. A line that has not passed cannot be rendered.
-_Avoid_: Verification, accuracy check
 
 **Quality check**:
 Checks on produced work, switched on or off together: the picture check and the clip judge.

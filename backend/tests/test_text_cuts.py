@@ -18,8 +18,6 @@ from jobs.pace import END_CARD_SECONDS
 from .conftest import (
     ScriptedProducer,
     _rgb,
-    facts_ok,
-    handoffs,
     loudness,
     paid_for,
     picture_at,
@@ -221,57 +219,6 @@ def test_an_all_text_plan_needs_no_scene_worker_and_keeps_its_planned_seconds(
     assert ad.end_card is not None and ad.end_card["start"] == pytest.approx(1.1)
     assert max(_rgb(picture_at(file_store.read(ad.file), 0.4), 20, 630)) < 15
     assert {"draw_person", "fact_check", "make_broll_clip"}.isdisjoint(paid_for())
-
-
-def test_a_text_cut_checks_a_fallback_card_without_checking_its_direction(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    write_an_owner_text_plan(
-        producer, fake_model, product_page_url, plan(scenes=[TEXT_SCENE], person=None, voice=None)
-    )
-    job = Job.objects.get()
-    job.end_card_line = "A lifetime guarantee."
-    job.save(update_fields=["end_card_line"])
-    finding = facts_ok(1)
-    finding["lines"][0].update(
-        verdict="wrong",
-        wrong="line",
-        problem="The guarantee is unsupported.",
-        page_says="No guarantee is stated.",
-    )
-    fake_model.respond("fact_check", finding)
-
-    producer.told(
-        "Check the ad and use a short heading in the text cut.",
-        ("run_planning_checks", {}),
-        (
-            "edit_scene",
-            {
-                "scene": 1,
-                "scene_plan": free_scene_from(
-                    {**TEXT_SCENE, "shows": "A short heading on a plain background."}
-                ),
-            },
-        ),
-        ("run_planning_checks", {}),
-        "I checked it.",
-    )
-
-    [given] = handoffs("fact_check")[0]["lines"]
-    assert given["end_card_line"] == "A lifetime guarantee."
-    assert not (given["line"] or given["shows"] or given["overlay"])
-    assert results_of("edit_scene")[-1].startswith("Changed the plan")
-    assert all(
-        "The guarantee is unsupported." in each for each in results_of("run_planning_checks")
-    )
-    assert len(handoffs("fact_check")) == 1
-
-    job.end_card_line = ""
-    job.save(update_fields=["end_card_line"])
-    producer.told("Check again.", ("run_planning_checks", {}), "I checked it again.")
-
-    assert len(handoffs("fact_check")) == 1
-    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
 
 
 def test_the_plan_explains_why_a_text_cut_cannot_have_a_voice_over(

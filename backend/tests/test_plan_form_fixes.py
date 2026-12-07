@@ -7,11 +7,10 @@ from gateway.fake import FakeModel, turn
 from jobs import pace, plan_form
 from jobs.models import Job, Scene
 
-from .conftest import ScriptedProducer, facts_ok, results_of
+from .conftest import ScriptedProducer, results_of
 from .test_free_scene_plan import free_plan, free_scene
 from .test_key_moment_face import ELI, PERSON_IDEA, _pick_idea
 from .test_plan_card import _answer, _card_shown, _the_card
-from .test_producer_checks import failing
 from .test_write_plan import write_through_chat
 
 pytestmark = [
@@ -123,28 +122,6 @@ def test_add_clamps_and_fills_a_new_text_cut_while_edit_keeps_the_existing_purpo
     first, second = Job.objects.get().scenes.order_by("number")
     assert (first.seconds, first.purpose) == (4, shot["purpose"])
     assert (second.kind, second.purpose) == (Scene.Kind.TEXT, text["shows"])
-
-
-@pytest.mark.parametrize("matches_page", [True, False])
-def test_words_page_check_without_one_checks_the_script_without_saving_the_review(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, matches_page: bool
-) -> None:
-    shot = free_scene(line="This mug is safe in every oven.")
-    write_through_chat(producer, fake_model, product_page_url, free_plan(shot))
-    job = Job.objects.get()
-    scene_values = job.scenes.values("line", "fact_checked", "fact_check_input", "fact_problems")
-    original = scene_values.get()
-    problem = "The page gives no oven temperature."
-    fake_model.respond("fact_check", facts_ok(1) if matches_page else failing(1, problem))
-    producer.told("What do the checks say?", ("run_planning_checks", {"words_page": True}), "Done.")
-
-    [answer] = results_of("run_planning_checks")
-    assert answer.startswith("This ad has no words page yet, so the script was checked.")
-    assert "Planned length with the end card" in answer
-    assert (problem in answer) is not matches_page
-    job.refresh_from_db()
-    assert job.status == Job.Status.PLANNED and job.words_page is None
-    assert scene_values.get() == original
 
 
 def test_the_producer_receives_the_speech_budget_and_no_plan_quote_boxes(

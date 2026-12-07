@@ -20,7 +20,6 @@ from .conftest import (
     PLAN,
     HeldSteps,
     broll,
-    facts_ok,
     handoffs,
     photo,
     results_of,
@@ -79,9 +78,6 @@ PART_PLAN: dict[str, Any] = {
     },
 }
 
-# The part plan's fact check, when all four lines match the page.
-FACTS_OK = facts_ok(1, 2, 3, 4)
-
 
 @pytest.fixture
 def planned(page_read: str) -> None:
@@ -102,7 +98,6 @@ def check_part_plan(fake_model: FakeModel, say: Callable[..., None]) -> None:
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script is checked."),
     )
-    fake_model.respond("fact_check", FACTS_OK)
     say("Make the person and check the script")
 
 
@@ -184,7 +179,6 @@ def test_an_invented_part_is_drawn_and_filmed_in_one_owner_turn(
         turn(calls=[draw(2, description="Show the planned lid in use.")]),
         turn(says="I started drawing the lid."),
     )
-    fake_model.respond("fact_check", FACTS_OK)
     say("Make the ad")
     assert results_of("draw_scene_picture")[-1].startswith("Started")
     line = scene(2).line

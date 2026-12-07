@@ -18,7 +18,6 @@ from .conftest import (
     HeldSteps,
     ScriptedProducer,
     WorkerStopped,
-    facts_ok,
     handoffs,
     paid_for,
     plan_for_scenes,
@@ -145,7 +144,7 @@ def test_h3_scene_films_without_line_audio_and_transcribes_its_own_sound(
     assert "passes" in recent_results(fake_model)[-1].text.casefold()
 
 
-def test_changed_h3_line_is_checked_without_being_voiced_in_advance(
+def test_changed_h3_line_is_timed_without_being_voiced_in_advance(
     fake_model: FakeModel,
     h3_agent_ready: Job,
     picture_checked: None,  # noqa: F811
@@ -159,7 +158,6 @@ def test_changed_h3_line_is_checked_without_being_voiced_in_advance(
     from .test_one_agent_scene_pictures import draw, recent_results
 
     line = "This mug holds three hundred and fifty millilitres of tea every day."
-    fake_model.respond("fact_check", facts_ok(2))
     fake_model.respond("transcribe_line", {"text": line})
     scene = h3_agent_ready.scenes.get(number=2)
     edit = free_scene(shows=scene.shows, line=line, speaker=EARLIER_PRESENTER, seconds=6)
@@ -172,7 +170,7 @@ def test_changed_h3_line_is_checked_without_being_voiced_in_advance(
     run(fake_model, steps)
     calling(fake_model, say, film(2, seconds=h3_clip_seconds(len(line.split()))))
     run(fake_model, steps)
-    assert handoffs("fact_check")[-1]["lines"][0]["line"] == line
+    assert "The checks passed." in results_of("run_planning_checks")[-1]
     assert f"<d>[English] {line}</d>" in handoffs("make_broll_clip")[0]["prompt"]
     assert fake_model.spoken == []
     assert "passes" in recent_results(fake_model)[-1].text.casefold()
@@ -194,7 +192,6 @@ def test_a_clip_description_can_quote_a_product_detail_and_keep_the_script(
     planned["plan"]["person_voice"] = voice
     line = planned["plan"]["scenes"][0]["line"]
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("transcribe_line", {"text": line})
     detail = 'The mug has a stamp reading "Kiln & Co"'

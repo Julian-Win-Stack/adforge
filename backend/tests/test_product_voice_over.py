@@ -12,7 +12,6 @@ from .conftest import (
     NO_CHOICES,
     REVIEW_FIRST_AD,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     loudness,
     paid_for,
@@ -63,7 +62,6 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
         if source == "real_photo"
         else draw()
     )
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     producer.told(
         "Film the mug with the voice over.",
@@ -179,7 +177,6 @@ def test_the_producer_can_continue_a_saved_drawn_fallback_for_a_real_photo(
     scene.silent = {**(scene.silent or {}), "start": "ai scene"}
     scene.save(update_fields=["silent"])
 
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     producer.told(
         "Work on the scene.",
@@ -200,7 +197,6 @@ def test_an_unsuccessful_product_voice_over_stays_for_spoken_recovery(
 ) -> None:
     shot = {**MIXED_SCENES[1], "line": LINE}
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[shot], person=None))
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("make_clip", ClipFailed("This shot is unavailable."))
     producer.told(

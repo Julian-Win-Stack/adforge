@@ -10,19 +10,14 @@ import pytest
 from pytest_httpserver import HTTPServer
 
 from gateway.fake import FakeModel, turn
-from gateway.models import ModelCall
-from jobs.library import LookFrame, Moment, PictureLabel, VideoWatch, add_to_library, library_of
+from jobs.library import LookFrame, PictureLabel, add_to_library
 from jobs.models import Job, ProductPhoto, ProductVideo
-from jobs.work import keep_photo
 
 from .conftest import (
     NO_CHOICES,
-    PLAN,
     FakeFirecrawl,
     a_plan_with,
     broll,
-    facts_ok,
-    picture,
     results_of,
     styled,
 )
@@ -33,30 +28,6 @@ from .test_product_videos import picks_videos, player, read, tiny_mp4  # noqa: F
 pytestmark = [
     pytest.mark.django_db(transaction=True),
 ]
-
-SAYS = "Rinse it under warm water and the glaze comes up shining."
-PICTURE_NOTE = "the mug's inside, which no photo shows"
-# What the watcher saw in the first video: the mug rinsed, then set down to dry.
-RINSED = Moment(
-    number=1,
-    start=1.0,
-    end=3.0,
-    happens="A hand rinses the mug under the tap.",
-    on_screen="Water runs over the mug's glazed inside.",
-)
-SET_DOWN = Moment(
-    number=2,
-    start=3.0,
-    end=5.0,
-    happens="The mug is set down on a rack.",
-    on_screen="The wet mug upside down on a dish rack.",
-)
-MOMENTS = (
-    "Video 1, moment 1, 1-3 s: A hand rinses the mug under the tap. On screen: Water runs "
-    "over the mug's glazed inside.\n"
-    "Video 1, moment 2, 3-5 s: The mug is set down on a rack. On screen: The wet mug upside "
-    "down on a dish rack."
-)
 
 
 def video(job: Job, position: int, *, transcript: str, file: str = "") -> ProductVideo:
@@ -81,150 +52,6 @@ def look_frame(job: Job, photo: ProductPhoto) -> int:
         PictureLabel(kind="state", side="none", alone="yes", colour="green", label=photo.note),
         LookFrame(video=photo.from_video.position, second=photo.at_second),
     ).number
-
-
-def video_picture(
-    job: Job, position: int, from_video: ProductVideo, at_second: float, note: str
-) -> ProductPhoto:
-    """A picture cut from `from_video`, kept as a product photo with the reader's note and
-    entered in the library as a look frame."""
-    photo = keep_photo(
-        job,
-        position,
-        picture(120, 120, (90, 120, 80)),
-        "image/png",
-        source_url=from_video.source_url,
-    )
-    photo.from_video = from_video
-    photo.at_second = at_second
-    photo.note = note
-    photo.save(update_fields=["from_video", "at_second", "note"])
-    look_frame(job, photo)
-    return photo
-
-
-@pytest.fixture
-def mug_with_videos(page_read: str) -> Job:
-    """The mug's page read with its 2 photos, a video that talks, a music-only one, one with
-    no file, and a picture cut from the first."""
-    job = Job.objects.get()
-    talking = video(job, 1, transcript=SAYS)
-    talking.watched = VideoWatch(
-        moments=[RINSED, SET_DOWN], look_frames=[1.8], colour="green", transcript=SAYS
-    ).model_dump(mode="json")
-    talking.save(update_fields=["watched"])
-    video(job, 2, transcript="music only")
-    video(job, 3, transcript="")
-    video_picture(job, 3, talking, 1.8, PICTURE_NOTE)
-    return job
-
-
-def plan_it(fake_model: FakeModel, say: Callable[..., None], plan: dict[str, Any]) -> None:
-    save_legacy_ad(plan)
-
-
-def test_the_fact_check_is_told_what_the_videos_say_and_show_and_sees_the_frame_a_scene_picked(
-    fake_model: FakeModel, mug_with_videos: Job, say: Callable[..., None]
-) -> None:
-    # Scene 2 shows the mug rinsed, as video 1's first moment does, and picks the picture
-    # cut from the video, by library number: the fact check gets what the planner got of the
-    # videos, so it can see the shop itself shows the product used this way.
-    *_, frame = library_of(mug_with_videos)
-    plan_it(
-        fake_model,
-        say,
-        a_plan_with(
-            scenes=[
-                PLAN["plan"]["scenes"][0],
-                broll(
-                    {
-                        "line": "Rinse it under warm water and it comes up shining every day.",
-                        "shows": "The mug's glazed inside under running water.",
-                        "usage": "Rinse the mug under the tap, as shown in video 1, moment 1.",
-                        "needs": [{"what": "the mug's inside", "photos": [frame.number]}],
-                        "scene_pictures": [{"number": frame.number, "for": "in-use"}],
-                    }
-                ),
-                PLAN["plan"]["scenes"][2],
-            ]
-        ),
-    )
-    fake_model.respond(
-        "produce",
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="The script is checked."),
-    )
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
-    say("Make the person and check the script")
-
-    (call,) = ModelCall.objects.filter(purpose="fact_check")
-    assert call.handoff["video_transcripts"] == [SAYS, "music only"]
-    # Every moment of the page videos, word for word as the planner was told them.
-    assert call.handoff["video_moments"] == MOMENTS
-    # The colour photo and scene 2's scene picture: the picture as a frame of video 1, at
-    # the second it was cut, and the scene that picked it (spec #210 point 11).
-    assert [image["label"] for image in call.images] == [
-        "Photo 1",
-        f"Photo 3 (a frame of the product's video 1 at 1.8 s, picked by scene 2: {PICTURE_NOTE})",
-    ]
-    assert results_of("run_planning_checks")[0].startswith("The checks passed.")
-
-
-def test_a_frame_two_scenes_picked_is_shown_once_naming_both_when_no_photo_is_in_the_colour(
-    fake_model: FakeModel, mug_with_videos: Job, say: Callable[..., None]
-) -> None:
-    # The plan marks no photo in the ad's colour, so every photo that fits is shown; scenes 2
-    # and 3 both pick the picture cut from the video.
-    *_, frame = library_of(mug_with_videos)
-    picks = {
-        "needs": [{"what": "the mug's inside", "photos": [frame.number]}],
-        "scene_pictures": [{"number": frame.number, "for": "in-use"}],
-    }
-    plan_it(
-        fake_model,
-        say,
-        a_plan_with(
-            colour_photos=[],
-            scenes=[
-                PLAN["plan"]["scenes"][0],
-                broll(
-                    {
-                        "line": "Rinse it under warm water and it comes up shining every day.",
-                        "shows": "The mug's glazed inside under running water.",
-                        **picks,
-                    }
-                ),
-                broll(
-                    {
-                        "line": "Set it on the rack and it is ready for your next cup of tea.",
-                        "shows": "The wet mug set upside down on a dish rack.",
-                        **picks,
-                    }
-                ),
-                PLAN["plan"]["scenes"][2],
-            ],
-        ),
-    )
-    fake_model.respond(
-        "produce",
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", NO_CHOICES)]),
-        turn(says="The script is checked."),
-    )
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
-    say("Make the person and check the script")
-
-    (call,) = ModelCall.objects.filter(purpose="fact_check")
-    assert [image["label"] for image in call.images] == [
-        "Photo 1",
-        "Photo 2",
-        f"Photo 3 (a frame of the product's video 1 at 1.8 s, picked by scenes 2, 3: "
-        f"{PICTURE_NOTE})",
-    ]
-
-
-# --- The whole way, from the shop owner's link ------------------------------------------------
 
 
 @pytest.mark.without_end_card_rules
@@ -262,9 +89,7 @@ def test_a_moment_only_the_gallery_video_shows_is_planned_as_a_scene_and_passes_
     frame = look_frame(job, kept)
 
     # Page photos and the video frame are enough to plan at once.
-    plan_it(
-        fake_model,
-        say,
+    save_legacy_ad(
         a_plan_with(
             scenes=styled(
                 [
@@ -302,17 +127,9 @@ def test_a_moment_only_the_gallery_video_shows_is_planned_as_a_scene_and_passes_
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script is checked."),
     )
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     say("Make the person and check the script")
 
-    picture_label = (
-        f"Photo {kept.position} (a frame of the product's video 1 at 0.6 s, picked by scene 2: "
-        "the pump pressed and the lather in a palm)"
-    )
     # The plan names the look frame by its library number; its need is kept as the photo.
     scene = job.scenes.get(number=2)
     assert scene.needs == [{"what": "the lather", "photos": [kept.position]}]
-    (checking,) = ModelCall.objects.filter(purpose="fact_check")
-    assert checking.handoff["video_transcripts"] == [gallery.transcript]
-    assert picture_label in [image["label"] for image in checking.images]
     assert results_of("run_planning_checks")[0].startswith("The checks passed.")

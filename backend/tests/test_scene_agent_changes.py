@@ -10,7 +10,7 @@ from jobs import stale
 from jobs.models import Job
 from jobs.plan_form import EARLIER_PRESENTER
 
-from .conftest import ScriptedProducer, facts_ok, handoffs, paid_for, results_of
+from .conftest import ScriptedProducer, handoffs, paid_for, results_of
 from .test_free_scene_plan import free_plan, free_scene
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
@@ -58,7 +58,6 @@ pytestmark = [
 def test_changing_the_action_can_match_another_scene_and_keeps_the_line(
     producer: ScriptedProducer, fake_model: FakeModel
 ) -> None:
-    fake_model.respond("fact_check", facts_ok(1, 2))
     before = paid_for()
     producer.told(
         "Show the mug by the window in the second scene as well.",
@@ -69,13 +68,10 @@ def test_changing_the_action_can_match_another_scene_and_keeps_the_line(
 
     [edited] = results_of("edit_scene")
     assert edited.startswith("Changed the plan: scene 2's shows.")
-    _, checked_line = handoffs("fact_check")[-1]["lines"]
-    assert checked_line["scene"] == 2
-    assert (checked_line["line"], checked_line["shows"]) == (SPOKEN["line"], OPENING["shows"])
     first, second = Job.objects.get().scenes.order_by("number")
     assert first.shows == second.shows == OPENING["shows"]
     assert second.line == SPOKEN["line"]
-    assert paid_for() == [*before, "fact_check"]
+    assert paid_for() == before
     assert not producer.steps.held
 
 
@@ -84,7 +80,6 @@ def test_a_changed_line_can_drop_the_brand_and_is_checked_without_making_voice(
 ) -> None:
     request = "Keep the handle visible, and there's no need to name the brand."
     line = "This mug holds three hundred and fifty millilitres."
-    fake_model.respond("fact_check", facts_ok(1, 2))
     before = paid_for()
 
     producer.told(
@@ -96,51 +91,9 @@ def test_a_changed_line_can_drop_the_brand_and_is_checked_without_making_voice(
 
     [edited] = results_of("edit_scene")
     assert edited.startswith("Changed the plan: scene 2's line.")
-    check = handoffs("fact_check")[-1]
-    assert check["lines"][1]["line"] == line
-    assert {"by": "user", "text": request} in check["conversation"]
+    assert line in results_of("run_planning_checks")[-1]
     assert Job.objects.get().scenes.get(number=2).line == line
-    assert paid_for() == [*before, "fact_check"]
-    assert not producer.steps.held
-
-
-def test_planning_checks_explain_an_unsupported_claim_in_a_live_edit(
-    producer: ScriptedProducer, fake_model: FakeModel
-) -> None:
-    fake_model.respond(
-        "fact_check",
-        {
-            "decision": "checked",
-            "reason": "Claim not on page.",
-            "question": None,
-            "lines": [
-                *facts_ok(1)["lines"],
-                {
-                    "scene": 2,
-                    "verdict": "wrong",
-                    "wrong": "line",
-                    "problem": "Heat retention is not stated.",
-                    "page_says": "It holds 350 ml.",
-                },
-            ],
-        },
-    )
-    line = "This mug keeps your tea hot for many hours."
-    before = paid_for()
-    producer.told(
-        "Review the proposed claim about heat retention.",
-        ("edit_scene", {"scene": 2, "scene_plan": SPOKEN | {"line": line}}),
-        ("run_planning_checks", {}),
-        "The shop page does not confirm that claim.",
-    )
-
-    [finding] = results_of("run_planning_checks")
-    assert "Scene 2: Heat retention is not stated." in finding
-    assert "The page says: It holds 350 ml." in finding
-    scene = Job.objects.get().scenes.get(number=2)
-    assert not scene.fact_checked
-    assert scene.fact_problems[0]["problem"] == "Heat retention is not stated."
-    assert paid_for() == [*before, "fact_check"]
+    assert paid_for() == before
     assert not producer.steps.held
 
 

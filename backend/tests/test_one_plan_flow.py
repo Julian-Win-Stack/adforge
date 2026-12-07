@@ -24,7 +24,6 @@ from .conftest import (
     READABLE,
     REVIEW_FIRST_AD,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     paid_for,
     results_of,
@@ -190,7 +189,6 @@ def test_the_producer_gets_the_ad_types_guide_for_ideas_planning_and_music(
     producer.told("Read the guide.", ("read_tips", {"name": "ad-types"}), "I have the guide.")
     assert results_of("read_tips") == [ad_types]
 
-    fake_model.respond("fact_check", facts_ok(1))
     brief = "A 20-second instrumental track, 100 BPM, light drums and piano, lift at the reveal."
     fake_model.respond(
         "produce",
@@ -297,7 +295,6 @@ def test_the_owner_goes_from_a_link_through_ideas_and_one_mixed_plan_to_the_ad(
         arguments = free_plan_from(plan(scenes=[{**scenes[0], "shows": opening}, *scenes[1:]]))
         return turn(calls=[("write_plan", arguments | {"idea": approved["title"]})])
 
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.respond("transcribe_line", *({"text": scene["line"]} for scene in complete[:2]))
     fake_model.respond(
         "produce",
@@ -370,7 +367,6 @@ def test_two_ads_use_their_own_person_voice_and_music(
         voice="A bright steady voice",
         music_mood="Brisk soft piano",
     )
-    fake_model.respond("fact_check", facts_ok(1), facts_ok(1))
 
     producer.told(
         "Use a different person, voice, and music in the second ad.",
