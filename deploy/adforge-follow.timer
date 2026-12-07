@@ -1,0 +1,12 @@
+# Checks the followed branch every 20 s (deploy/follow.sh).
+[Unit]
+Description=Check the followed branch every 20 seconds
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=20s
+# systemd's default lets a timer fire up to a minute late.
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

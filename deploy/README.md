@@ -82,7 +82,7 @@ answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask f
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
 - What `deploy.sh` does, in order: fetch and check out the branch; build the new images
   while the old ones keep running; if ads are being made, check every 30 s (printing how
-  many) until none are, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 1 and
+  many) until none are, for up to `DEPLOY_WAIT_MINUTES` (default 60; then it exits 75 and
   restarts nothing); save the database to
   `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
   stops the deploy); then restart on the built images. `FORCE=1` skips the wait.
@@ -92,3 +92,34 @@ answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask f
 - Restore a backup (nightly ones in `/srv/adforge-backups`, pre-deploy ones in the
   deploying user's `~/deploy-backups`): into an empty database,
   `gunzip -c <file> | docker compose -f deploy/compose.yml exec -T db psql -U adforge adforge`.
+
+## Deploying by itself
+
+A machine can follow one branch: every 20 s `deploy/follow.sh` asks GitHub where the branch
+is, and when it has moved, runs `deploy.sh <branch>`. A push is live about a minute later,
+with no one asked. deploy.sh still builds first and waits for running ads (here up to 30 min;
+if ads still run then, the next check tries again). A commit whose deploy failed is left
+alone until the branch moves again.
+
+Turn it on (as root, from `/srv/adforge`, once):
+
+```
+install -m 755 deploy/follow.sh /usr/local/bin/adforge-follow
+install -m 644 deploy/adforge-follow.service deploy/adforge-follow.timer /etc/systemd/system/
+mkdir -p /etc/adforge-follow /var/lib/adforge-follow
+echo main > /etc/adforge-follow/branch
+git rev-parse HEAD > /var/lib/adforge-follow/deployed   # what runs now, so it isn't redeployed
+chown -R adforge: /var/lib/adforge-follow
+systemctl daemon-reload && systemctl enable --now adforge-follow.timer
+```
+
+A newer `follow.sh` goes in place the same way (`install` again). The copy in
+`/usr/local/bin` is what runs, so a branch that doesn't have the file can still be followed.
+
+| To | Do |
+|---|---|
+| Follow another branch | `echo <branch> > /etc/adforge-follow/branch` (picked up within 20 s) |
+| Pause it | `: > /etc/adforge-follow/branch` |
+| Deploy now, killing running ads | `sudo -u adforge -H adforge-follow now` (`FORCE=1`; also retries a failed commit) |
+| See what happened | `/var/log/adforge-follow/follow.log` (one line per deploy), `deploys.log` (deploy.sh's output) |
+| See what runs | `/var/lib/adforge-follow/deployed` |

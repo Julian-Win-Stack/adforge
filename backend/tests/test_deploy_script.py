@@ -114,7 +114,8 @@ def test_it_gives_up_without_restarting_when_ads_keep_running_past_the_wait(
 ) -> None:
     result, steps, backups = _deploy(tmp_path, busy=[1] * 20, DEPLOY_WAIT_MINUTES="1")
 
-    assert result.returncode == 1
+    # Its own code, so deploy/follow.sh can tell "try again" from a failure.
+    assert result.returncode == 75
     assert steps == ["build", "check", "sleep", "check", "sleep", "check"]
     assert "nothing was restarted" in result.stderr
     assert not backups.exists() or not list(backups.iterdir())

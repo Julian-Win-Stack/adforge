@@ -7,7 +7,8 @@
 # carry_on_after_the_worker_starts), so the order is: build the new images while the old
 # ones keep running, wait until no ad is being made, save the database, then restart. The
 # gap between the last check and the restart is only the save, never a build.
-#   DEPLOY_WAIT_MINUTES  how long to wait for running ads before giving up (default 60)
+#   DEPLOY_WAIT_MINUTES  how long to wait for running ads before giving up (default 60; it
+#                        then exits 75 and restarts nothing)
 #   FORCE=1              restart without waiting, killing whatever is running
 # Each deploy saves the database to ~/deploy-backups/before-deploy-<UTC time>.sql.gz and
 # keeps the last 5 (the deploying user can't write /srv; nightly saves are in backup.sh).
@@ -45,7 +46,7 @@ wait_until_idle() {
     [[ "$count" == 0 ]] && return 0
     if ((waited >= wait_minutes * 60)); then
       echo "Still busy after ${wait_minutes} minutes; nothing was restarted. Try again later, or FORCE=1 to kill them." >&2
-      exit 1
+      exit 75 # "try again later", told apart from a failure by deploy/follow.sh
     fi
     sleep "$check_every"
     waited=$((waited + check_every))
