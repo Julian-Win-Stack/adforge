@@ -13,7 +13,6 @@ from agents.scene_prompts import (
     PRODUCT_STAYS_STILL,
     PUSH_IN,
     REFERENCE_END,
-    STILL_SHOT_CAMERA,
 )
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
@@ -109,10 +108,11 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     producer.steps.run_next()
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)
-    assert all(
-        line in sent["prompt"]
-        for line in (STILL_SHOT_CAMERA[PUSH_IN], PINNED_CAMERA_PACE, PRODUCT_STAYS_STILL, MOVEMENT)
-    )
+    shot = sent["prompt"].splitlines()[0]
+    camera = shot.split("[Push In] from ", 1)[1].partition(", medium amplitude.")[0]
+    start_framing, end_framing = camera.split(" to ", 1)
+    assert start_framing and end_framing and ", medium amplitude." in shot
+    assert all(line in shot for line in (PINNED_CAMERA_PACE, PRODUCT_STAYS_STILL, MOVEMENT))
     producer.told("Keep this shot.", keep(1), "The shot is kept.")
     assert results_of("keep_clip")[-1].startswith("Kept try 1")
     cards = api.get(f"/api/sessions/{producer.session_id}/scenes/").json()
