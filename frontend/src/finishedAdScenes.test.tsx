@@ -508,7 +508,7 @@ test("an ad made before scene times were kept still has a button per scene that 
   expect(played).toHaveLength(0);
 });
 
-test("a finished ad is a small card in the chat; an older video's card says Earlier version", async () => {
+test("a finished ad is a small card in the chat's Latest version box; an older video's card says Earlier version", async () => {
   const { user } = await session([
     ...madeAd(),
     said("agent", "Here's the new one.", {
@@ -521,7 +521,7 @@ test("a finished ad is a small card in the chat; an older video's card says Earl
   const cards = within(thread).getAllByRole("button", { name: /^Your ad/ });
   expect(cards.map((card) => card.textContent)).toEqual([
     "Your ad0:15 · Earlier version",
-    "Your ad0:15 · Watch",
+    "Your ad0:15 · WatchNew",
   ]);
   // Its picture: the first scene as it is in the ad.
   await waitFor(() =>

@@ -393,7 +393,11 @@ test("nothing in a chat with finished ads is named the way ad blockers hide", as
   await renderThreeAds();
   expect(panel().getAllByRole("tab")).toHaveLength(3);
   expect(openScene(2, 1).getByRole("button", { name: /v2/ })).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: /Watch$/ })).toHaveLength(3);
+  expect(
+    within(screen.getByRole("list", { name: "Conversation" })).getAllByRole("button", {
+      name: /^Ad \d.*Watch/,
+    }),
+  ).toHaveLength(3);
   const everything = [...document.body.querySelectorAll("*")];
   const names = everything.flatMap((one) => [...one.classList, ...(one.id ? [one.id] : [])]);
   expect([...new Set(names)].filter(readsLikeAnAdvert)).toEqual([]);

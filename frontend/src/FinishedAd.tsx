@@ -1,15 +1,19 @@
+import { useId } from "react";
 import type { Attachment, Message, SceneTime } from "./api";
+import type { LatestVersions } from "./latestVersions";
 
 /** Where a finished ad's message is, the chat shows this small card instead of a player: a
  * small picture of the ad, its name ("Ad 1", or "Your ad" in a chat with one ad) and the
  * idea's title, its length when known, and "Watch". A press opens the ads panel on the ad.
- * An older video of an ad says "Earlier version" and opens that ad's earlier versions. */
+ * An older video of an ad says "Earlier version" and opens that ad's earlier versions. In the
+ * Latest versions box a video that just changed carries a small New mark (`fresh`). */
 export function AdReady({
   attachment,
   label,
   title,
   picture,
   earlier,
+  fresh = false,
   onOpen,
 }: {
   attachment: Attachment;
@@ -17,6 +21,7 @@ export function AdReady({
   title: string | null;
   picture: string | null;
   earlier: boolean;
+  fresh?: boolean;
   onOpen: () => void;
 }) {
   const length = adLength(attachment.scene_times);
@@ -43,7 +48,41 @@ export function AdReady({
         </strong>
         <span>{length === null ? said : `${clock(length)} · ${said}`}</span>
       </span>
+      {fresh && <span className="latest-versions-new">New</span>}
     </button>
+  );
+}
+
+/** The chat's one Latest versions box: each ad's newest finished video as a row, in ad order,
+ * the ones that just changed marked New. Where it goes in the conversation is the chat's. */
+export function LatestVersionsBox({
+  box,
+  row,
+}: {
+  box: LatestVersions;
+  row: (
+    latest: LatestVersions["rows"][number],
+  ) => Omit<Parameters<typeof AdReady>[0], "attachment" | "earlier" | "fresh">;
+}) {
+  const heading = useId();
+  return (
+    <section className="latest-versions" aria-labelledby={heading}>
+      <h2 id={heading} className="latest-versions-heading">
+        {box.rows.length === 1 ? "Latest version" : "Latest versions"}
+      </h2>
+      <ul role="list" className="latest-versions-rows">
+        {box.rows.map((latest) => (
+          <li key={latest.ad}>
+            <AdReady
+              attachment={latest.attachment}
+              earlier={false}
+              fresh={latest.fresh}
+              {...row(latest)}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
