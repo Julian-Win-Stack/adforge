@@ -54,7 +54,6 @@ This playbook gives advice. A line that code checks says so.
 
 - Give the ad a shape. A build, a turn or a release gives the shots a reason to follow each other.
 - The viewer has to be able to see what the product is. A close view somewhere in the ad does that, and the product can be inside the moment.
-- Hold a small, detailed product still and move the camera. A moving hand can blur the detail.
 - Choose how long each shot plays, how fast it moves and the tempo of the music together. Give a tender moment room to breathe and a joke a quicker pace.
 - Pick the ending first, where the product makes the payoff happen. Then pick the hook for the first one to three seconds. The middle leads from the hook to the payoff.
 - Borrow a familiar structure when it fits the idea. Adapt it to the real photos, the time the words take to read and the music.
