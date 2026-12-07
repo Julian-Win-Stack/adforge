@@ -519,6 +519,8 @@ IDEAS = [
         "key_moment": "",
         "face_on_screen": "face_shows_feeling",
         "spoken_lines": 0,
+        "who_in_it": "A person",
+        "sells": "what it does",
         "feeling": "The customer feels ready to try a simpler routine.",
     }
     for title, seconds, kind in (

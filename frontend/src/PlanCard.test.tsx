@@ -730,47 +730,129 @@ test.each([
   },
 );
 
-test("each idea shows the whole ad, its feeling and numbered shots; an older idea shows neither", async () => {
-  const scarf: CardPlan = {
-    ...idea("A scarf from Dad", "Gift moment", 15),
-    opens: "A father wraps the scarf around his daughter, and she pulls it close on the train.",
-    feeling: "Someone is looking out for me.",
-    shots: [
-      { shows: "Dad lifts the scarf out of a gift box on the bench." },
-      { shows: "He wraps it around his daughter's neck and tucks the end in." },
+const SCARF: CardPlan = {
+  ...idea("A father gives it to his daughter", "Gift moment", 15),
+  opens: "A father wraps the scarf around his daughter, and she pulls it close on the train.",
+  facts: ["Father and daughter, faces shown", "No talking", "2 shots"],
+  sells: "a gift that keeps her warm",
+  shots: [
+    { shows: "Dad lifts the scarf out of a gift box on the bench." },
+    { shows: "He wraps it around his daughter's neck and tucks the end in." },
+  ],
+};
+
+function wholeAdCard(more: Partial<PlanCard> = {}): PlanCard {
+  return {
+    ...IDEAS,
+    pick_why: "A gift from a parent is why most people buy it.",
+    questions: [
+      {
+        key: "plan",
+        asks: "Which idea?",
+        choices: [SCARF, idea("First frost", "Daily routine", 20), { ...SCARF, title: "Third" }],
+        pick: 0,
+      },
     ],
+    ...more,
   };
+}
+
+test("each idea shows its name, the whole ad, a facts line and what it sells; no feeling or kind", async () => {
+  await session([LINK, said("agent", "", { plan_card: wholeAdCard() })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  const row = within(card.getByRole("button", { name: SCARF.title }));
+
+  expect(row.getByText(SCARF.opens)).toBeTruthy();
+  expect(
+    row.getByText("Father and daughter, faces shown · No talking · 2 shots · about 15 s"),
+  ).toBeTruthy();
+  expect(
+    row.getByText((_, node) => node?.textContent === "Sells: a gift that keeps her warm"),
+  ).toBeTruthy();
+  expect(row.getByText("Agent's pick")).toBeTruthy();
+  expect(row.getByText("My pick:")).toBeTruthy();
+  expect(row.getByText("A gift from a parent is why most people buy it.")).toBeTruthy();
+  expect(row.queryByText("Gift moment", { exact: false })).toBeNull();
+  expect(row.queryByText("Feeling:")).toBeNull();
+
+  const third = within(card.getByRole("button", { name: "Third" }));
+  expect(third.queryByText("A gift from a parent is why most people buy it.")).toBeNull();
+
+  const older = within(card.getByRole("button", { name: "First frost" }));
+  expect(older.getByText("Opens on First frost.")).toBeTruthy();
+  expect(older.getByText((_, node) => node?.textContent === "Daily routine · 20 s")).toBeTruthy();
+  expect(older.queryByRole("button", { name: /shots/ })).toBeNull();
+});
+
+test("the facts line leaves out the length when the card asks it", async () => {
   await session([
     LINK,
     said("agent", "", {
-      plan_card: {
-        ...IDEAS,
-        questions: [
-          {
-            key: "plan",
-            asks: "Which idea?",
-            choices: [scarf, idea("First frost", "Daily routine", 20), scarf],
-            pick: 0,
-          },
-        ],
-      },
+      plan_card: wholeAdCard({
+        questions: [{ ...wholeAdCard().questions[0] }, LENGTH_QUESTION],
+      }),
     }),
   ]);
+  const row = within(screen.getByRole("button", { name: SCARF.title }));
+
+  expect(row.getByText("Father and daughter, faces shown · No talking · 2 shots")).toBeTruthy();
+});
+
+test("the shots open and close behind their own button, which never ticks the idea", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: wholeAdCard() })]);
   const card = within(screen.getByRole("form", { name: "Ideas card" }));
-  const row = within(card.getAllByRole("button", { name: "A scarf from Dad" })[0]);
-  expect(row.getByText(scarf.opens)).toBeTruthy();
-  expect(row.getByText("Feeling:")).toBeTruthy();
-  expect(row.getByText("Someone is looking out for me.")).toBeTruthy();
-  const shots = within(row.getByRole("list", { name: "Shots" }));
+  const third = card.getByRole("button", { name: "Third", pressed: false });
+  expect(within(third).queryByRole("list", { name: "Shots" })).toBeNull();
+
+  const open = within(third).getByRole("button", { name: "See the 2 shots" });
+  expect(open.getAttribute("aria-expanded")).toBe("false");
+  await userEvent.click(open);
+
+  const shots = within(within(third).getByRole("list", { name: "Shots" }));
   expect(shots.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
     "1.Dad lifts the scarf out of a gift box on the bench.",
     "2.He wraps it around his daughter's neck and tucks the end in.",
   ]);
+  const hide = within(third).getByRole("button", { name: "Hide the shots" });
+  expect(hide.getAttribute("aria-expanded")).toBe("true");
+  expect(third.getAttribute("aria-pressed")).toBe("false");
 
-  const older = within(card.getByRole("button", { name: "First frost" }));
-  expect(older.getByText("Opens on First frost.")).toBeTruthy();
-  expect(older.queryByText("Feeling:")).toBeNull();
-  expect(older.queryByRole("list")).toBeNull();
+  hide.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(within(third).queryByRole("list", { name: "Shots" })).toBeNull();
+  expect(third.getAttribute("aria-pressed")).toBe("false");
+  expect(posted).toEqual([]);
+
+  await userEvent.click(third);
+  expect(third.getAttribute("aria-pressed")).toBe("true");
+});
+
+test("an answered card still opens an idea's shots", async () => {
+  const answered = wholeAdCard({ state: "answered", answer: { plan: [0] } });
+  await session([LINK, said("agent", "", { plan_card: answered })]);
+  await userEvent.click(screen.getByRole("button", { name: /You chose/ }));
+
+  await userEvent.click(screen.getAllByRole("button", { name: "See the 2 shots" })[0]);
+
+  expect(screen.getByRole("list", { name: "Shots" })).toBeTruthy();
+});
+
+test("an older whole-ad idea without a facts line shows its shots behind the button", async () => {
+  const older: CardPlan = { ...SCARF, facts: undefined, sells: undefined };
+  await session([
+    LINK,
+    said("agent", "", {
+      plan_card: wholeAdCard({
+        questions: [{ key: "plan", asks: "Which idea?", choices: [older], pick: 0 }],
+      }),
+    }),
+  ]);
+  const row = within(screen.getByRole("button", { name: SCARF.title }));
+
+  expect(row.getByText(SCARF.opens)).toBeTruthy();
+  expect(row.queryByText(/Sells:/)).toBeNull();
+  expect(row.queryByText(/ · /)).toBeNull();
+  expect(row.getByRole("button", { name: "See the 2 shots" })).toBeTruthy();
 });
 
 function giftIdeas(url?: string): PlanCard {

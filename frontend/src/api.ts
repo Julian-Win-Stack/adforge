@@ -207,8 +207,11 @@ export type CardPlan = (
   /** The whole ad in one sentence; on a card saved before #1257, what its first seconds show. */
   opens: string;
   length_reason?: string;
-  /** The feeling the ad leaves, on cards saved since #1257. */
-  feeling?: string;
+  /** On a whole-ad idea: who is in it and whether a face shows, talking, and how many shots,
+   * each part already worded; parts the idea has no box for are left out. */
+  facts?: string[];
+  /** On a whole-ad idea: what it sells, in a few plain words. */
+  sells?: string;
   /** Each shot's line in playing order, without its timing. */
   shots?: { shows: string }[];
   gift_box_ask?: boolean;
@@ -609,7 +612,7 @@ export async function editWaitingMessage(sessionId: string, seq: number, text: s
 /** Send now: the agent reads this waiting message at once, cutting what it is deciding;
  * work being made keeps running. */
 export async function sendWaitingMessageNow(sessionId: string, seq: number) {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${sessionId}/messages/${seq}/send-now/`,
     jsonRequest("POST", {}),
   );

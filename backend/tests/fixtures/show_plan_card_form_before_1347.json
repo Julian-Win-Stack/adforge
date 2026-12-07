@@ -1,0 +1,320 @@
+{
+  "$defs": {
+    "OneAgentIdea": {
+      "properties": {
+        "story": {
+          "description": "Write this first: the whole ad in your own words, as long as it needs. Describe who is in it, where it takes place, what happens moment by moment, what each person does, what the viewer understands and feels, and why this product belongs in it. The boxes after this one sum up what you write here, and the plan starts from it. The shop owner does not see this box.",
+          "title": "Story",
+          "type": "string"
+        },
+        "built_on": {
+          "description": "The one reason to buy that this idea is built on.",
+          "title": "Built On",
+          "type": "string"
+        },
+        "feeling": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Choose the viewer's one feeling before the rest of the idea. Write it in a full sentence. A mood word gives later steps little to follow. Leave out what doesn't serve it.",
+          "title": "Feeling"
+        },
+        "reason_seen": {
+          "description": "How a stranger watching with the sound off will see, read or hear this idea's reason (built_on), whatever it is about: the item, or the person it is for. Say who or what is on screen and what happens, or the line of on-screen words when a camera cannot show it. A reason about a person is shown through that person, with the item in the same moment: the person and the item share the shot. Examples, for invented products: a scarf picked for a dad who cycles: he is wheeling his bike in, still in his helmet, when she hands it over; a tee's printed joke: the joke is readable when he turns around.",
+          "title": "Reason Seen",
+          "type": "string"
+        },
+        "special_shot": {
+          "description": "The shot in which the viewer sees, reads or hears what is special about this item, and how. Example: a keepsake tin opens to reveal a map etched under its lid; a tee's printed joke is readable; a name necklace's name is seen.",
+          "title": "Special Shot",
+          "type": "string"
+        },
+        "kind": {
+          "description": "The ad type chosen with the ad types playbook.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "description": "A short title, a few words.",
+          "title": "Title",
+          "type": "string"
+        },
+        "opens": {
+          "description": "The whole ad in one sentence for the shop owner, about 15 words: who does what with the product, and how it ends. Leave out the end card. Example for an invented scarf: 'A father wraps the scarf around his daughter at the station, and she pulls it close on the train.'",
+          "title": "Opens",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why this idea fits the product and its buyer.",
+          "title": "Why",
+          "type": "string"
+        },
+        "different_from_video": {
+          "default": "",
+          "description": "For an idea following an attached reference ad, one line saying what will be different. Empty when there is no difference or no reference ad for this idea.",
+          "title": "Different From Video",
+          "type": "string"
+        },
+        "shots": {
+          "description": "List the beats from your story in the order they play: each beat is one shot, as long as its action takes at real speed. Don't start from a length: the app adds the end card to the shots, and that total is the idea's length. The end card is not a shot. Usually two or more shots, each one action. Without a length from the owner, an idea usually runs 15 to 30 seconds. When the owner gave a length, make the shots and end card add up to within 3 seconds of it.",
+          "items": {
+            "$ref": "#/$defs/Shot"
+          },
+          "title": "Shots",
+          "type": "array"
+        },
+        "length_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "In one plain sentence for the owner, say why the idea needs this length, from what its shots must show at real speed.",
+          "title": "Length Reason"
+        },
+        "who_is_on_screen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who appears and what they do with the product, or 'no one' for a product-only idea.",
+          "title": "Who Is On Screen"
+        },
+        "key_moment": {
+          "description": "What happens on screen at the moment the feeling lands, and who does it.",
+          "title": "Key Moment",
+          "type": "string"
+        },
+        "face_on_screen": {
+          "description": "Who is in view at that moment. 'face_shows_feeling': a person is in view with their face shown. 'people_without_face': people appear but no face is in view (hands, a neck, a body, the product worn or held in a frame below the chin). 'no_one': only the product appears.",
+          "enum": [
+            "face_shows_feeling",
+            "people_without_face",
+            "no_one"
+          ],
+          "title": "Face On Screen",
+          "type": "string"
+        },
+        "spoken_lines": {
+          "description": "How many spoken lines this idea has.",
+          "title": "Spoken Lines",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "story",
+        "built_on",
+        "reason_seen",
+        "special_shot",
+        "kind",
+        "title",
+        "opens",
+        "why",
+        "shots",
+        "key_moment",
+        "face_on_screen",
+        "spoken_lines"
+      ],
+      "title": "OneAgentIdea",
+      "type": "object"
+    },
+    "Question": {
+      "description": "One thing the page and the shop owner's messages do not answer.",
+      "properties": {
+        "asks": {
+          "description": "The question in plain words.",
+          "title": "Asks",
+          "type": "string"
+        },
+        "choices": {
+          "description": "Choices the shop owner can select.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Choices",
+          "type": "array"
+        },
+        "pick": {
+          "description": "Your pick: the number of its choice, from 1.",
+          "title": "Pick",
+          "type": "integer"
+        },
+        "product_options": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For the question choosing a product option, the page's exact option name for each choice in the same order, or 'all' for a choice that uses every option. Null for every other question. At most one question on a card sets the product option. When the page sells two kinds of option, such as a material and a size, the question that changes how the product looks carries product_options; ask the other in plain choices with product_options null. Offer and pick only options the photos show (the ad as it stands lists them), or 'all'. A detail that does not change how the product looks, such as a pack or clothing size, stays in the choice's words with product_options null.",
+          "title": "Product Options"
+        }
+      },
+      "required": [
+        "asks",
+        "choices",
+        "pick",
+        "product_options"
+      ],
+      "title": "Question",
+      "type": "object"
+    },
+    "Shot": {
+      "properties": {
+        "shows": {
+          "description": "One short line for the shop owner, about 12 words: who does what. Name an object only when it is the product or the action needs it (a mirror). Leave out clothes, colours, light and camera words: they belong in the plan, written after the go. Example for an invented scarf: 'He wraps it around his daughter's neck and tucks the end in.'",
+          "title": "Shows",
+          "type": "string"
+        },
+        "product_where": {
+          "description": "Hidden from the owner. Where the product is in this shot: worn (on whom, where), held (by whose hand), in its box, on a surface, or 'not in this shot' and why the shot is worth its seconds without it.",
+          "title": "Product Where",
+          "type": "string"
+        },
+        "differs_from_before": {
+          "description": "Hidden from the owner. What a viewer sees change from the shot before: the view, the distance, the setting, or something entering the frame. 'first shot' for the first one. Two shots of the same thing from the same view read as one shot filmed twice.",
+          "title": "Differs From Before",
+          "type": "string"
+        },
+        "spoken_words": {
+          "description": "How many words are said over this shot. 0 when no one speaks.",
+          "title": "Spoken Words",
+          "type": "integer"
+        },
+        "seconds": {
+          "description": "How long the shot's action takes at real speed, in seconds. The video model fills extra time with slow motion or a held frame. A lift, look or reaction takes two to three seconds, and a walk or camera travel takes longer. Each silent clip is asked a little longer than its shot and trimmed. Give a positive duration. A spoken line needs its words at about 2.8 a second, and a moment after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most 15, the video model's longest clip.",
+          "exclusiveMinimum": 0,
+          "title": "Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "shows",
+        "product_where",
+        "differs_from_before",
+        "spoken_words",
+        "seconds"
+      ],
+      "title": "Shot",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "opening": {
+      "description": "Your message above the ideas. When the shop owner asked questions in their messages, answer each one in one short point: write the points as a list, one line each, each line starting with '- ', then two to four bold words in **double stars** that name the question, then the answer in one or two short sentences. When the owner asked nothing, write one or two sentences. Do not list or repeat the ideas; the card shows them. Use plain words.",
+      "title": "Opening",
+      "type": "string"
+    },
+    "buy": {
+      "description": "What kind of buy it is and why, in plain words for the owner.",
+      "title": "Buy",
+      "type": "string"
+    },
+    "special": {
+      "description": "Before any idea: what is special about this item, what makes it this product and not another like it (what it means, does, hides, says, is made of, or is personalised with), in the page's own terms.",
+      "title": "Special",
+      "type": "string"
+    },
+    "buyers": {
+      "description": "Who buys it, and for whom, from the page.",
+      "title": "Buyers",
+      "type": "string"
+    },
+    "buy_reasons": {
+      "description": "What makes them buy it: the page's own reasons, from its description and reviews.",
+      "title": "Buy Reasons",
+      "type": "string"
+    },
+    "ideas": {
+      "description": "Three ideas, each built from what is special about this item (the special box). They may share one true reason to buy, told with different people or moments; never invent a reason. When the owner asks for only product shots, that means no face and no talking: a hand holding the product, or the product worn with no face in view, still fits unless the owner says no people at all. An idea for that ask that shows a hand or a neck says so in its opens line, so the owner can say no.",
+      "items": {
+        "$ref": "#/$defs/OneAgentIdea"
+      },
+      "title": "Ideas",
+      "type": "array"
+    },
+    "ideas_pick": {
+      "description": "Your pick: the number of an idea, from 1.",
+      "title": "Ideas Pick",
+      "type": "integer"
+    },
+    "pick_why": {
+      "description": "Why this idea shows what is special about this item best. The shop owner's ask wins.",
+      "title": "Pick Why",
+      "type": "string"
+    },
+    "reference_video": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The owner video's chat number when your pick follows its breakdown. Null when the pick is an original idea.",
+      "title": "Reference Video"
+    },
+    "questions": {
+      "description": "Your questions, each with your pick. The card asks about length itself.",
+      "items": {
+        "$ref": "#/$defs/Question"
+      },
+      "title": "Questions",
+      "type": "array"
+    },
+    "option_named": {
+      "description": "When no question picks an option, the option already decided. Use its exact name from the page, 'all' for every option, or an empty string when none is decided. A decided option counts as the card's one: leave this empty when a question carries product_options.",
+      "title": "Option Named",
+      "type": "string"
+    },
+    "why": {
+      "description": "One sentence: why you are making this call now, from what you know so far. It is kept with the call for the people who review your work; the tool doesn't read it.",
+      "title": "Why",
+      "type": "string"
+    },
+    "not_asked": {
+      "description": "What does this ad need that this form did not ask? Write as much as you need about an unusual case, a worry or something a later step must know. This note is kept and shown back to you at later steps. Write \"nothing\" if there is nothing to add.",
+      "title": "Not Asked",
+      "type": "string"
+    }
+  },
+  "required": [
+    "opening",
+    "buy",
+    "special",
+    "buyers",
+    "buy_reasons",
+    "ideas",
+    "ideas_pick",
+    "pick_why",
+    "questions",
+    "option_named",
+    "why",
+    "not_asked"
+  ],
+  "title": "OneAgentShowPlanCard",
+  "type": "object"
+}

@@ -1,14 +1,20 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
 import type { Message } from "./api";
 
 const NOW = "2026-12-04T10:00:00Z";
+const CSRF = "csrf-from-cookie";
+
+beforeEach(() => {
+  document.cookie = `csrftoken=${CSRF}; path=/`;
+});
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  document.cookie = "csrftoken=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
 });
 
 function owner(seq: number, text: string, more: Partial<Message> = {}): Message {
@@ -45,6 +51,10 @@ test("Send now shows on a waiting message only, and its mark says it is sending 
   vi.stubGlobal("fetch", async (raw: string, request?: RequestInit) => {
     const url = new URL(raw, "http://x");
     if (request?.method === "POST" && url.pathname.endsWith("/send-now/")) {
+      // Like Django: a signed-in change without the cookie's CSRF token is refused.
+      if (new Headers(request.headers).get("X-CSRFToken") !== CSRF) {
+        return Response.json({ detail: "CSRF Failed: CSRF token missing." }, { status: 403 });
+      }
       sentNow.push(url.pathname);
       const sending = { ...messages[1], sending_now: true, change: ++change };
       messages = [messages[0], sending];
