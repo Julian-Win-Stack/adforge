@@ -113,7 +113,7 @@ record_images, each with these fields:
 (including buyer, customer, creator, social and shoppable sections), or elsewhere.
 - copy_group: a number shared by every copy of one photo: the same shot at another size, crop \
 or file, on the page or among the official photos. Every other photo gets a number of its own. \
-Pick every copy as usual; the group says they are one photo, and one copy is kept.
+Pick every copy as usual. The library compares downloaded files to keep the largest copy.
 {LABEL_FIELDS}
 {OPTION_FIELD}
 
@@ -505,20 +505,32 @@ def picked_links(
         if 1 <= number <= len(record_urls)
     ]
     review_marks = {picture.picture for picture in picked.pictures if picture.place == "reviews"}
-    review_keys = {
-        same_key(url)
-        for number, picture in by_number.items()
-        if f"I{number}" in review_marks
-        for url in (best_url(picture), widest_url(picture), str(picture.get("src") or ""))
-        if url
+    shop_marks = {
+        picture.picture
+        for picture in picked.pictures
+        if picture.place in ("gallery", "description")
     }
-    review_keys.update(
-        same_key(url) for number, url in enumerate(record_urls, 1) if f"R{number}" in review_marks
-    )
+    shop_marks.update(f"R{number}" for number in range(1, len(record_urls) + 1))
+
+    def keys_for(wanted: set[str]) -> set[str]:
+        keys = {
+            same_key(url)
+            for number, picture in by_number.items()
+            if f"I{number}" in wanted
+            for url in (best_url(picture), widest_url(picture), str(picture.get("src") or ""))
+            if url
+        }
+        keys.update(
+            same_key(url) for number, url in enumerate(record_urls, 1) if f"R{number}" in wanted
+        )
+        return keys
+
+    review_keys = keys_for(review_marks) - keys_for(shop_marks - review_marks)
     kept = [
         link
         for link in links
-        if same_key(link.url) not in review_keys
+        if link.mark not in review_marks
+        and same_key(link.url) not in review_keys
         and not from_reviews(link.url)
         and not from_reviews(link.as_given)
     ]

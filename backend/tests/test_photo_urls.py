@@ -67,6 +67,7 @@ def test_review_app_image_is_recognized_by_host(host: str) -> None:
     ("url", "review"),
     [
         ("https://i.etsystatic.com/iap/abcd/123/il_340x270.987_xyz.jpg", True),
+        ("https://cdn.airreviews.io/cdn/image/submitReview/one.webp", True),
         ("https://i.etsystatic.com/123/r/il/abcd/il_340x270.987_xyz.jpg", False),
         ("https://shop.example.com/products/iap/gallery.jpg", False),
         ("https://shop.example.com/products/loox.io-gallery.jpg", False),

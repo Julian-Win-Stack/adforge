@@ -417,7 +417,9 @@ class ReadPage(Tool):
                     url
                     for url in picked.urls
                     if photos.same_key(url) not in logos
-                    and photos.same_key(picked.as_given.get(url, url)) not in logos
+                    and all(
+                        photos.same_key(copy) not in logos for copy in picked.as_given.get(url, ())
+                    )
                 ]
                 if picked.urls and not urls:
                     urls = declared_urls
@@ -425,10 +427,6 @@ class ReadPage(Tool):
                 skipped = save_photos(
                     job,
                     urls,
-                    copies={
-                        url: tuple(link for link in links if photos.same_key(link) not in logos)
-                        for url, links in picked.copies.items()
-                    },
                     labels=picked.labels,
                     faces=picked.faces,
                     unnoted=picked.unnoted,

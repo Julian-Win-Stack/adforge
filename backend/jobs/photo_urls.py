@@ -85,6 +85,7 @@ REVIEW_PHOTO_HOSTS = (
     "trustpilot.com",
     "junip.co",
     "opinew.com",
+    "airreviews.io",
     "air-reviews.com",
     "ali-reviews.com",
     "rivyo.com",
