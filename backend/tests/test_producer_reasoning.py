@@ -8,20 +8,23 @@ from typing import Any
 
 import pytest
 from django.db.models.signals import post_save, pre_save
+from django.utils import timezone
 from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
-from agents.models import ToolCall
+from adforge import file_store
+from agents.models import SystemNote, ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway import gateway
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
-from gateway.types import Said, ToolUse
+from gateway.types import Said, StepFinished, ToolUse
+from jobs.models import SceneStep
 
-from .conftest import openai_turn, recorded
+from .conftest import openai_turn, picture, recorded
 from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -116,6 +119,35 @@ def test_the_producer_keeps_the_full_conversation_past_half_its_window(
     session_id: str,
 ) -> None:
     monkeypatch.setattr(fake_model, "INPUT_TOKENS", 500_000)
+    session = Session.objects.get(pk=session_id)
+    page = session.tool_calls.get(tool="read_page")
+    scene = session.jobs.get().scenes.create(number=1)
+    png = picture(8, 8, (143, 100, 84), "PNG")
+
+    def finished_background(when: str) -> tuple[SystemNote, SceneStep]:
+        watch = f"{when} page watch"
+        frame = f"{when} scene picture"
+        note = session.system_notes.create(
+            kind=SystemNote.Kind.PAGE_VIDEOS,
+            text=watch,
+            pictures=[{"label": watch, "key": file_store.save(f"{watch}.png", png)}],
+        )
+        step = scene.steps.create(
+            tool_call=page,
+            kind=SceneStep.Kind.DRAW_SCENE_PICTURE,
+            status=SceneStep.Status.FINISHED,
+            finished_at=timezone.now(),
+            result=frame,
+            pictures=[{"label": frame, "key": file_store.save(f"{frame}.png", png)}],
+        )
+        return note, step
+
+    background = [finished_background("Earlier")]
+
+    def work_finishes_and_the_owner_writes() -> None:
+        background.append(finished_background("Later"))
+        say("Use warm light, please.")
+
     first_view = turn(calls=[("see", {"what": "library_item", "scene": None, "number": 1})])
     next_view = turn(calls=[("see", {"what": "library_item", "scene": None, "number": 2})])
     first_view = replace(first_view, reasoning_items=(reason(1),))
@@ -124,7 +156,7 @@ def test_the_producer_keeps_the_full_conversation_past_half_its_window(
     fake_model.respond(
         "produce",
         first_view,
-        meanwhile(lambda: say("Use warm light, please."), next_view),
+        meanwhile(work_finishes_and_the_owner_writes, next_view),
         turn(says="I'll use warm light."),
     )
 
@@ -138,7 +170,14 @@ def test_the_producer_keeps_the_full_conversation_past_half_its_window(
         each.reasoning for each in turns[-1] if isinstance(each, ToolUse) and each.reasoning
     ]
     assert thinking == [[reason(1)], [reason(2)]]
-    session = Session.objects.get(pk=session_id)
+    visible = {
+        shown.key for each in turns[-1] if isinstance(each, StepFinished) for shown in each.pictures
+    }
+    for note, step in background:
+        for row in (note, step):
+            row.refresh_from_db()
+            assert not row.pictures_hidden
+            assert row.pictures[0]["key"] in visible
     assert session.messages.get(text="Use warm light, please.").arrived_mid_work
     assert session.model_calls.filter(purpose="produce", input_tokens=500_000).count() == 3
     assert not session.tool_calls.exclude(fold_line="").exists()

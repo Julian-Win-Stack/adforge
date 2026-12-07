@@ -8,6 +8,7 @@ from django.db.models.signals import post_save
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
+from agents.snapshot import AD_AS_IT_STANDS
 from agents.tasks import restart_dead_producers
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
@@ -152,7 +153,7 @@ def test_the_snapshot_reaches_the_model_last_after_the_conversation(
     # Planned only by the second turn: the last one, after the plan, is given the ad.
     *_, given = turns[-1]["input"]
     assert given.get("role") == "developer"
-    assert given["content"].startswith("From the app, not the shop owner: the ad as it stands")
+    assert given["content"].startswith(AD_AS_IT_STANDS)
     assert form["idea"] in given["content"]
     assert form["scenes"][0]["purpose"] in given["content"]
     assert all(form["idea"] not in json.dumps(each) for each in turns[0]["input"])
