@@ -3,6 +3,7 @@
 import pytest
 
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 
 from .conftest import ScriptedProducer, handoffs
 from .test_one_agent_film import film
@@ -43,6 +44,17 @@ def test_saved_presenter_words_reach_the_video_model_and_clip_judge(
     assert presenter_words(gender).render(LIP_SYNC_LINE) in video["prompt"]
     assert f"<d>[English] {line}</d>" in video["prompt"]
     assert any(request.purpose == "check_clip_product" for request in fake_model.asked)
+    # Saving a presenter does not change the Producer's cached tools or instructions.
+    assert (
+        len(
+            set(
+                ModelCall.objects.filter(purpose="produce").values_list(
+                    "system_prompt_id", flat=True
+                )
+            )
+        )
+        == 1
+    )
 
 
 def test_mans_words_render_authored_grammar_without_changing_the_template() -> None:

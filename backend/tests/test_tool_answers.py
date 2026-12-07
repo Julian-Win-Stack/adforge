@@ -373,7 +373,7 @@ def test_the_fixtures_tool_call_why_cant_and_fold_line_are_the_codes_shapes(
 
     # The row's why goes back to the agent with its call, as the fixture's given form says.
     given = ToolUse.model_validate(fixture["tool_call"]["given"])
-    assert loop._as_given(call) == given
+    assert loop._as_given(call).model_dump() == given.model_dump()
     # Folded, it keeps its line on the row.
     call.fold_line = fixture["fold_line"]
     call.save(update_fields=["fold_line"])

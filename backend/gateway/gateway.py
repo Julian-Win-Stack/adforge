@@ -99,6 +99,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _override: object | None = None
+_CLAUDE_CACHE_WARM_SECONDS = 270
+_CLAUDE_CACHE_MIN_READ_SHARE = 0.9
 
 # The tool call whose work is running now. Every model call made meanwhile is recorded
 # against it, so a tool call's cost is the sum of its model calls.
@@ -369,6 +371,22 @@ def take_turn(
     )
     if answered is not None:
         return _turn_from(answered)
+    measure_cache = purpose == "produce" and provider.name == "anthropic"
+    previous = None
+    if measure_cache:
+        turns = ModelCall.objects.filter(session=session, purpose=purpose)
+        previous = turns.last()
+        if previous is not None:
+            # A worker can stop before the provider returns a usable cache boundary.
+            cache_end = (
+                previous.cache_end
+                or turns.exclude(cache_end="").values_list("cache_end", flat=True).last()
+            )
+            if cache_end:
+                request = dataclasses.replace(request, previous_cache_end=cache_end)
+
+    def measure(call: ModelCall) -> None:
+        _log_producer_cache(session, previous, call)
 
     def take(on_openai: bool = False) -> _Made[Turn]:
         # Any fallback after the provider discarded encrypted items uses the same input.
@@ -400,6 +418,9 @@ def take_turn(
                 ),
                 input_tokens=reply.input_tokens,
                 output_tokens=reply.output_tokens,
+                cached_tokens=reply.cached_tokens,
+                cache_write_tokens=reply.cache_write_tokens,
+                cache_end=reply.cache_end,
             ),
         )
 
@@ -419,6 +440,8 @@ def take_turn(
                 told=told,
                 remake=False,
                 retry=False,
+                save_intent=measure_cache,
+                on_recorded=measure if measure_cache else None,
             )
         except (OutsideServiceDown, UnusableReply, ModelRequestFailed) as error:
             _record_claude_failure(session, error)
@@ -450,6 +473,44 @@ def _record_claude_failure(
     else:
         kind = notices.CLAUDE_REQUEST_FAILED
     notices.record(session, kind, str(error), Message.Level.PROBLEM)
+
+
+def _log_producer_cache(session: Session, previous: ModelCall | None, call: ModelCall) -> None:
+    from chat.models import Message
+    from jobs import notices
+
+    read = call.cache_read_input_tokens
+    elapsed = (call.created_at - previous.created_at).total_seconds() if previous else None
+    logger.info(
+        "Producer call %s cache: fresh=%s read=%s written=%s share_read=%s "
+        "seconds_since_previous=%s",
+        call.pk,
+        call.fresh_input_tokens,
+        read,
+        call.cache_write_input_tokens,
+        round(read / call.input_tokens, 3) if read is not None and call.input_tokens else None,
+        elapsed,
+    )
+    if (
+        previous is None
+        or elapsed is None
+        or not 0 <= elapsed < _CLAUDE_CACHE_WARM_SECONDS
+        or read is None
+    ):
+        return
+    previous_read = previous.cache_read_input_tokens
+    previous_written = previous.cache_write_input_tokens
+    if previous_read is None or previous_written is None:
+        return
+    previous_cached = previous_read + previous_written
+    if read < _CLAUDE_CACHE_MIN_READ_SHARE * previous_cached:
+        notices.record(
+            session,
+            notices.CLAUDE_CACHE_MISS,
+            f"Claude read {read} cached input tokens on call {call.pk}; "
+            f"the previous call {previous.pk} read or wrote {previous_cached}.",
+            Message.Level.PROBLEM,
+        )
 
 
 def replay_turn(
@@ -484,7 +545,10 @@ def _turn_input(
         conversation=list(conversation), tools=[tool.name for tool in tools], snapshot=snapshot
     )
     # Validate again here rather than trusting the caller built the handoff properly.
-    handoff = TurnHandoff.model_validate(handoff.model_dump())
+    data = handoff.model_dump()
+    for item, each in zip(data["conversation"], handoff.conversation, strict=True):
+        item["source_id"] = each.source_id
+    handoff = TurnHandoff.model_validate(data)
     return handoff, [
         Image(label=picture.label, key=picture.key)
         for each in handoff.conversation
@@ -1249,6 +1313,22 @@ class _Bill:
     characters: int | None = None
     audio_seconds: float | None = None
     video_seconds: float | None = None
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    cache_end: str = ""
+
+
+def _producer_usage(
+    purpose: str, input_tokens: int | None, read: int, written: int, cache_end: str
+) -> dict[str, int | str]:
+    if purpose != "produce" or input_tokens is None:
+        return {}
+    return {
+        "fresh_input_tokens": input_tokens - read - written,
+        "cache_read_input_tokens": read,
+        "cache_write_input_tokens": written,
+        "cache_end": cache_end,
+    }
 
 
 @dataclass(frozen=True)
@@ -1454,6 +1534,7 @@ def _recorded[Result](
     retry: bool = True,
     save_intent: bool = False,
     paid_work: bool = False,
+    on_recorded: Callable[[ModelCall], None] | None = None,
 ) -> Result:
     """Run `make` with retries, recording every attempt: what was called, what it cost, how
     long it took, whether it worked, and any judgement, and what the model was `told` beside
@@ -1509,6 +1590,11 @@ def _recorded[Result](
                 intent.save(update_fields=outcome.keys())
                 return intent
 
+            def tell_observers(kept: ModelCall) -> None:
+                call_observer.recorded(kept)
+                if on_recorded is not None:
+                    on_recorded(kept)
+
             try:
                 made = make()
             except Exception as error:
@@ -1516,6 +1602,7 @@ def _recorded[Result](
                 # still billed, so its cost is recorded like any other.
                 billed = _billed_tokens(error)
                 failed_output = {}
+                usage = {}
                 cost: Decimal | None
                 if isinstance(error, UnusableReply):
                     cost = catalog.cost_usd(
@@ -1524,6 +1611,13 @@ def _recorded[Result](
                         error.output_tokens,
                         cached_tokens=error.cached_tokens,
                         cache_write_tokens=error.cache_write_tokens,
+                    )
+                    usage = _producer_usage(
+                        purpose,
+                        error.input_tokens,
+                        error.cached_tokens,
+                        error.cache_write_tokens,
+                        error.cache_end,
                     )
                     if error.thinking_mismatches is not None:
                         failed_output = {
@@ -1541,12 +1635,13 @@ def _recorded[Result](
                     cost_usd=cost,
                     duration_ms=_elapsed_ms(started),
                     **failed_output,
+                    **usage,
                 )
                 _send_to_trace(traced, failed_call)
                 # A picture refused for money has its own notice, and may move to Azure.
                 if isinstance(error, RefusedForMoney) and error.service:
                     _say_out_of_money(job, session, error.service, error)
-                call_observer.recorded(failed_call)
+                tell_observers(failed_call)
                 raise
             kept_call = keep_attempt(
                 output=made.output,
@@ -1560,9 +1655,16 @@ def _recorded[Result](
                 duration_ms=_elapsed_ms(started),
                 decision=made.decision,
                 reason=made.reason,
+                **_producer_usage(
+                    purpose,
+                    made.bill.input_tokens,
+                    made.bill.cached_tokens,
+                    made.bill.cache_write_tokens,
+                    made.bill.cache_end,
+                ),
             )
             _send_to_trace(traced, kept_call)
-            call_observer.recorded(kept_call)
+            tell_observers(kept_call)
             return made.result
 
     def make_attempt() -> Result:
