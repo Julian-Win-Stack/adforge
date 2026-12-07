@@ -15,6 +15,7 @@ from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db import models, transaction
+from django.db.models import OuterRef
 
 from agents.models import (
     AskedChange,
@@ -278,24 +279,35 @@ def still_working(session: Session, *, ignore_paused_watch: bool = False) -> str
     """Why the session is busy, in plain words. Deletion can leave a paused watch parked."""
     if session.producer_running:
         return "This chat is still working on the ad. Make a copy once it has finished."
-    if SceneStep.objects.filter(
-        scene__job__session=session, status=SceneStep.Status.RUNNING
-    ).exists():
+    if running_steps(session).exists():
         return "A scene is still being made. Make a copy once it has finished."
-    watch_states = [PageVideoWatch.Status.RUNNING]
-    if not ignore_paused_watch or session.paused_at is None:
-        watch_states.append(PageVideoWatch.Status.QUEUED)
-    if (
-        PageVideoWatch.objects.filter(
-            product__session=session,
-            page_key=models.F("product__page_html_key"),
-            status__in=watch_states,
-        )
-        .exclude(page_key="")
-        .exists()
-    ):
+    if watching_page_videos(
+        session, queued=not ignore_paused_watch or session.paused_at is None
+    ).exists():
         return "The product page's videos are still being watched. Make a copy once they finish."
     return None
+
+
+SessionRef = Session | OuterRef
+
+
+def running_steps(session: SessionRef) -> models.QuerySet[SceneStep]:
+    """The scene steps running in `session`: a Session, or OuterRef("pk") inside a query over
+    sessions."""
+    return SceneStep.objects.filter(scene__job__session=session, status=SceneStep.Status.RUNNING)
+
+
+def watching_page_videos(session: SessionRef, *, queued: bool) -> models.QuerySet[PageVideoWatch]:
+    """The watches of the current product page's videos running in `session`, and those
+    queued to when `queued`."""
+    states = [PageVideoWatch.Status.RUNNING]
+    if queued:
+        states.append(PageVideoWatch.Status.QUEUED)
+    return PageVideoWatch.objects.filter(
+        product__session=session,
+        page_key=models.F("product__page_html_key"),
+        status__in=states,
+    ).exclude(page_key="")
 
 
 def copy(session: Session, *, owner: User | None = None) -> Session:

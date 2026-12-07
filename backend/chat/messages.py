@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import Literal, NamedTuple
 
 from django.db import transaction
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Sum
 from django.utils.text import Truncator
 
 from gateway.types import Handoff
@@ -298,17 +298,22 @@ def page_panel_wanted(session: Session) -> bool:
     """Whether the chat should show the page panel: the latest notice about it asked for it,
     as when the product page couldn't be read, no page has been read since, and no page the
     shop owner pasted after it has been kept."""
-    latest = (
-        session.messages.filter(wants_pasted_page__isnull=False)
-        .order_by("-seq")
-        .values_list("seq", "wants_pasted_page")
-        .first()
+    return (
+        Session.objects.filter(pk=session.pk).filter(page_panel_wanted_in(OuterRef("pk"))).exists()
     )
-    if latest is None or not latest[1]:
-        return False
-    return not session.messages.filter(
-        seq__gt=latest[0], pasted_page_result=PASTE_ACCEPTED
-    ).exists()
+
+
+def page_panel_wanted_in(session: OuterRef) -> Exists:
+    """page_panel_wanted inside a query over sessions, `session` naming the session's id: a
+    notice asked for the panel, and no later notice about it nor a kept paste came after."""
+    settled_later = Message.objects.filter(
+        session_id=OuterRef("session_id"), seq__gt=OuterRef("seq")
+    ).filter(Q(wants_pasted_page__isnull=False) | Q(pasted_page_result=PASTE_ACCEPTED))
+    return Exists(
+        Message.objects.filter(session_id=session, wants_pasted_page=True).exclude(
+            Exists(settled_later)
+        )
+    )
 
 
 def _owner_files_before(message: Message, kind: str) -> int:

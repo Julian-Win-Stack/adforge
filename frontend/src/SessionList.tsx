@@ -367,7 +367,14 @@ export function SessionList({
                 setDropOn(null);
               }}
             >
-              {sessionTitle(session)}
+              <span className="session-name">{sessionTitle(session)}</span>
+              {/* The space keeps the words apart in the row's name; flex layout hides it. */}
+              {session.waiting && (
+                <>
+                  {" "}
+                  <span className="session-waiting">Waiting</span>
+                </>
+              )}
             </button>
             {duplicating.has(session.id) && (
               <span className="spinner session-spinner" role="img" aria-label="Duplicating" />
