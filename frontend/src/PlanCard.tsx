@@ -32,6 +32,17 @@ function selectedWords(event: MouseEvent<HTMLElement>) {
   );
 }
 
+/** The index of the set length (not the idea's own, `null`) nearest an idea's `seconds`. */
+function nearestLength(lengths: (number | null)[], seconds: number) {
+  let nearest = -1;
+  lengths.forEach((length, index) => {
+    const best = nearest < 0 ? null : lengths[nearest]!;
+    if (length !== null && (best === null || Math.abs(length - seconds) < Math.abs(best - seconds)))
+      nearest = index;
+  });
+  return nearest;
+}
+
 /** The Ideas card (or an older Plan card): its opening as agent text, then one filled card
  * that asks one question at a time. The ideas are the first step, each other question one
  * more; once answered it folds to one line that opens again to read. */
@@ -130,22 +141,29 @@ export function PlanCardView({
     length && lengthPick !== undefined && !needed
       ? { ...chosen, length: chosen.length ?? lengthPick }
       : chosen;
+  // The idea's own length stands in for the set length nearest it, so the owner sees only
+  // "About 15 seconds" and "About 30 seconds": an idea of 14 seconds is about 15, and 15 is
+  // not offered beside it. A tap on that set length shows as the idea's own length.
+  const nearest =
+    length && needed && lengthIdea ? nearestLength(length.seconds, lengthIdea.seconds) : -1;
   const lengthLabels =
-    length && needed
-      ? length.choices.map((choice, index) =>
-          length.seconds[index] === null && lengthIdea
-            ? `About ${lengthIdea.seconds} seconds`
-            : choice,
+    length && nearest >= 0
+      ? length.seconds.map((seconds) => `About ${seconds ?? length.seconds[nearest]} seconds`)
+      : undefined;
+  const lengthTradeoffs =
+    length && nearest >= 0
+      ? length.tradeoffs.map((tradeoff, index) =>
+          length.seconds[index] === null ? length.tradeoffs[nearest] : tradeoff,
         )
       : undefined;
-  // A choice the same length as the idea's own is hidden, so no length shows twice; a tap
-  // on it shows as the idea's own length, which is the same number of seconds.
-  const lengthHidden =
-    length && needed
-      ? length.seconds.flatMap((seconds, index) =>
-          seconds !== null && seconds === lengthIdea?.seconds ? [index] : [],
-        )
-      : [];
+  const lengthOrder =
+    length && nearest >= 0
+      ? length.seconds
+          .map((seconds, index) => ({ index, seconds: seconds ?? length.seconds[nearest]! }))
+          .filter(({ index }) => index !== nearest)
+          .sort((one, other) => one.seconds - other.seconds)
+          .map(({ index }) => index)
+      : undefined;
   const savedChoice = (question: OtherQuestion) => {
     const index = answer?.[question.key];
     return typeof index === "number" ? index : undefined;
@@ -181,7 +199,7 @@ export function PlanCardView({
     if (question === undefined) return undefined;
     const saved = answered ? savedChoice(question) : choices[question.key];
     if (question.key !== "length" || !needed) return saved;
-    return saved === undefined || lengthHidden.includes(saved) ? 0 : saved;
+    return saved === undefined || saved === nearest ? 0 : saved;
   })();
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
 
@@ -374,7 +392,8 @@ export function PlanCardView({
               pick={question.key === "length" ? (lengthPick ?? question.pick) : question.pick}
               why={question.key === "length" ? lengthIdea?.length_reason : undefined}
               labels={question.key === "length" ? lengthLabels : undefined}
-              hidden={question.key === "length" ? lengthHidden : undefined}
+              tradeoffs={question.key === "length" ? lengthTradeoffs : undefined}
+              order={question.key === "length" ? lengthOrder : undefined}
               readOnly={readOnly}
               disabled={sending}
               onChoose={(index) => setChosen((was) => ({ ...was, [question.key]: index }))}
@@ -662,7 +681,8 @@ function Question({
   pick,
   why,
   labels,
-  hidden = [],
+  tradeoffs,
+  order,
   readOnly,
   disabled,
   onChoose,
@@ -673,8 +693,10 @@ function Question({
   why?: string;
   /** Words shown for each choice in place of the saved ones. */
   labels?: string[];
-  /** Choices left out, keeping every other choice's index. */
-  hidden?: number[];
+  /** A length step's line under each choice, in place of the saved ones. */
+  tradeoffs?: string[];
+  /** The indexes of the choices shown, in the order shown; every choice when absent. */
+  order?: number[];
   readOnly: boolean;
   disabled: boolean;
   onChoose: (index: number) => void;
@@ -695,16 +717,14 @@ function Question({
         aria-labelledby={readOnly ? undefined : name}
         className="plan-card-rows"
       >
-        {question.choices.map((saved, index) => {
-          if (hidden.includes(index)) return null;
-          const choice = labels?.[index] ?? saved;
+        {(order ?? question.choices.map((_, index) => index)).map((index) => {
+          const choice = labels?.[index] ?? question.choices[index];
+          const tradeoff =
+            question.key === "length" ? (tradeoffs ?? question.tradeoffs)[index] : undefined;
           const picked = index === chosen;
           const recommendationId =
             question.key === "length" && index === pick ? `${name}-pick-${index}` : undefined;
-          const tradeoffId =
-            question.key === "length" && question.tradeoffs[index]
-              ? `${name}-tradeoff-${index}`
-              : undefined;
+          const tradeoffId = tradeoff ? `${name}-tradeoff-${index}` : undefined;
           const reasonId = index === pick && why ? `${name}-reason-${index}` : undefined;
           const content = (
             <>
@@ -729,9 +749,9 @@ function Question({
                   </span>
                 )}
               </span>
-              {question.key === "length" && question.tradeoffs[index] && (
+              {tradeoff && (
                 <span id={tradeoffId} className="plan-card-opens">
-                  {question.tradeoffs[index]}
+                  {tradeoff}
                 </span>
               )}
               {reasonId && (
