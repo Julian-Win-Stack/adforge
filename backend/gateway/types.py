@@ -97,6 +97,7 @@ class UnusableReply(Exception):
         cached_tokens: int = 0,
         cache_write_tokens: int = 0,
         thinking_mismatches: int | None = None,
+        cache_end: str = "",
     ) -> None:
         super().__init__(message)
         self.input_tokens = input_tokens
@@ -104,6 +105,7 @@ class UnusableReply(Exception):
         self.cached_tokens = cached_tokens
         self.cache_write_tokens = cache_write_tokens
         self.thinking_mismatches = thinking_mismatches
+        self.cache_end = cache_end
 
 
 class AnswerBrokeItsRules(UnusableReply):
@@ -203,7 +205,13 @@ class Shown(Handoff):
     key: str = Field(min_length=1)
 
 
-class Said(Handoff):
+class ConversationItem(Handoff):
+    # Identity of the source row (and, for a synthetic note, its use of that row).
+    # Internal metadata: it is neither sent to a model nor used to match a paid turn.
+    source_id: str | None = Field(default=None, exclude=True, repr=False)
+
+
+class Said(ConversationItem):
     """Something said in an agent's conversation: by the user, or by the agent itself."""
 
     kind: Literal["said"] = "said"
@@ -225,7 +233,7 @@ class Said(Handoff):
         return said
 
 
-class ToolUse(Handoff):
+class ToolUse(ConversationItem):
     """A tool the agent called earlier in its conversation, and what the tool handed back:
     its words, and any pictures, which the agent is shown with their labels in this order."""
 
@@ -250,7 +258,7 @@ class ToolUse(Handoff):
         return dumped
 
 
-class StepFinished(Handoff):
+class StepFinished(ConversationItem):
     """Work a tool started in the background finished or failed: what the agent is told,
     by the system rather than the user."""
 
@@ -321,6 +329,7 @@ class TurnRequest:
     on_reasoning_dropped: Callable[[str], None] | None = field(
         default=None, repr=False, compare=False
     )
+    previous_cache_end: str = ""
 
 
 @dataclass(frozen=True)
@@ -366,6 +375,7 @@ class TurnReply:
     cached_tokens: int = 0
     cache_write_tokens: int = 0
     thinking_mismatches: int | None = None
+    cache_end: str = ""
 
 
 class AgentProvider(Protocol):

@@ -511,7 +511,13 @@ def _turns(
         # The turn is traced with the tools it asked for inside it.
         ads = list(session.jobs.order_by("number")[:2])
         job = ads[0] if len(ads) == 1 else None
-        words = presenter_words(job.person_gender if job else "")
+        instructions = agent.instructions
+        tools = agent.tool_specs()
+        # Keep the Producer's instructions and tools stable for Anthropic's prompt cache.
+        if agent.purpose != "produce":
+            words = presenter_words(job.person_gender if job else "")
+            instructions = words.render(instructions)
+            tools = [words.tool(spec) for spec in tools]
         with tracing.agent_turn(agent.name):
             try:
                 turn = cut.ask_unless_cut(
@@ -522,9 +528,9 @@ def _turns(
                         session=session,
                         job=job,
                         purpose=agent.purpose,
-                        instructions=words.render(agent.instructions),
+                        instructions=instructions,
                         conversation=conversation,
-                        tools=[words.tool(spec) for spec in agent.tool_specs()],
+                        tools=tools,
                         done="the work on your ad carried on",
                         snapshot=snapshot,
                     ),
@@ -1431,7 +1437,8 @@ def _conversation(
         ):
             conversation.append(
                 StepFinished(
-                    text=f"{SYSTEM_NOTE} The following owner message is for ad {each.step_ad}."
+                    text=f"{SYSTEM_NOTE} The following owner message is for ad {each.step_ad}.",
+                    source_id=f"message:{each.pk}:ad",
                 )
             )
         if isinstance(each, Message) and each.role == Message.Role.USER:
@@ -1439,11 +1446,16 @@ def _conversation(
             if each.send_now_cut is not None:
                 conversation.append(
                     StepFinished(
-                        text=f"{SYSTEM_NOTE} {send_now.line(cast(Any, each.send_now_cut))}"
+                        text=f"{SYSTEM_NOTE} {send_now.line(cast(Any, each.send_now_cut))}",
+                        source_id=f"message:{each.pk}:send-now",
                     )
                 )
             elif each.arrived_mid_work:
-                conversation.append(StepFinished(text=f"{SYSTEM_NOTE} {MID_WORK}"))
+                conversation.append(
+                    StepFinished(
+                        text=f"{SYSTEM_NOTE} {MID_WORK}", source_id=f"message:{each.pk}:mid-work"
+                    )
+                )
         conversation.append(
             _as_given(
                 each,
@@ -1739,6 +1751,7 @@ def _as_given(
             text += f"\nIts pictures are no longer shown. {hint}"
         return StepFinished(
             text=text,
+            source_id=f"step:{happened.pk}",
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             scene_step_id=happened.pk if happened.pictures else None,
         )
@@ -1751,6 +1764,7 @@ def _as_given(
             )
         return StepFinished(
             text=text,
+            source_id=f"note:{happened.pk}",
             passive=happened.kind == SystemNote.Kind.PAGE_VIDEOS,
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             system_note_id=happened.pk if happened.pictures else None,
@@ -1762,6 +1776,7 @@ def _as_given(
             result += "\n\n" + folded_advice
         return ToolUse(
             call_id=happened.call_id,
+            source_id=f"tool:{happened.pk}",
             tool=happened.tool,
             arguments={"why": happened.why} if happened.why else {},
             result=picture_budget.saved_answer(happened.tool, result),
@@ -1785,6 +1800,7 @@ def _as_given(
             arguments = {**arguments, "not_asked": happened.left_for_later}
         return ToolUse(
             call_id=happened.call_id,
+            source_id=f"tool:{happened.pk}",
             tool=happened.tool,
             arguments=arguments,
             result=result,
@@ -1801,6 +1817,7 @@ def _as_given(
         text = f"{text}\n\n{for_producer(happened.answers_plan_card)}"
     return Said(
         by="user" if happened.role == Message.Role.USER else "agent",
+        source_id=f"message:{happened.pk}",
         text=text,
         first_reply=happened.first_reply,
         marked_message=happened.seq if hasattr(happened, "marked_video") else None,

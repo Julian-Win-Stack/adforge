@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -11,6 +12,7 @@ import anthropic
 import httpx2
 import pytest
 from anthropic.types import Message, ToolUseBlock
+from django.utils import timezone
 from pydantic import BaseModel
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -118,7 +120,9 @@ def test_opus_streams_a_turn_with_tools_and_keeps_its_thinking(
     sent = anthropic_client.messages.stream.call_args.kwargs
     assert sent["model"] == "claude-opus-5-5"
     assert sent["max_tokens"] == 64000
-    assert sent["system"] == "Make the ad."
+    assert sent["system"] == [
+        {"type": "text", "text": "Make the ad.", "cache_control": {"type": "ephemeral"}}
+    ]
     assert sent["output_config"] == {"effort": "medium"}
     assert sent.get("thinking", {"type": "adaptive"}) == {"type": "adaptive"}
     assert sent["extra_headers"] == {"anthropic-beta": "thinking-binding-controls-2026-08-01"}
@@ -170,6 +174,125 @@ def test_a_producer_turn_records_opus_usage_and_mismatches(
     assert (call.input_tokens, call.output_tokens) == (13000, 500)
     assert call.cost_usd == Decimal("0.026")
     assert call.output is not None and call.output["thinking_mismatches"] == 1
+    assert (
+        call.fresh_input_tokens,
+        call.cache_read_input_tokens,
+        call.cache_write_input_tokens,
+    ) == (
+        1000,
+        10000,
+        2000,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("keep_previous", [True, False])
+def test_a_later_claude_request_marks_the_same_block_when_it_is_still_present(
+    anthropic_client: MagicMock, keep_previous: bool
+) -> None:
+    stream = anthropic_client.messages.stream.return_value.__enter__.return_value
+    stream.get_final_message.return_value = answer("Done.")
+    session = Session.objects.create(owner=shop_owner())
+    previous = Said(by="user", text="One more thing", source_id="message:1")
+
+    def ask(conversation: list[Happened]) -> dict[str, Any]:
+        take_turn(
+            session=session,
+            purpose="produce",
+            instructions="Make the ad.",
+            conversation=conversation,
+            tools=[],
+            snapshot="Current status",
+        )
+        return cast(dict[str, Any], anthropic_client.messages.stream.call_args.kwargs)
+
+    def marked_text(request: dict[str, Any]) -> list[str]:
+        return [
+            block["text"]
+            for block in request["system"]
+            + [block for message in request["messages"] for block in message["content"]]
+            if block.get("cache_control") == {"type": "ephemeral"}
+        ]
+
+    first = ask([previous])
+    assert marked_text(first) == ["Make the ad.", "One more thing"]
+    gateway._anthropic.cache_clear()
+
+    later: list[Happened] = [previous] if keep_previous else []
+    later.append(Said(by="user", text=previous.text, source_id="message:2"))
+    later.extend(Said(by="user", text=f"Detail {number}") for number in range(60))
+    second = ask(later)
+
+    expected = (
+        ["Make the ad.", "One more thing", "Detail 59"]
+        if keep_previous
+        else ["Make the ad.", "Detail 59"]
+    )
+    assert marked_text(second) == expected
+    sent = second["messages"][-1]["content"]
+    assert sent[-1] == {"type": "text", "text": "[System note] Current status"}
+    assert "cache_control" not in sent[1 if keep_previous else 0]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("seconds", "read", "missed"), [(60, 0, True), (360, 0, False), (60, 119_000, False)]
+)
+def test_a_claude_cache_miss_is_recorded_only_for_a_warm_turn(
+    api: APIClient,
+    session_id: str,
+    anthropic_client: MagicMock,
+    seconds: int,
+    read: int,
+    missed: bool,
+) -> None:
+    stream = anthropic_client.messages.stream.return_value.__enter__.return_value
+    stream.get_final_message.side_effect = [
+        answer(
+            "Hello",
+            usage={
+                "input_tokens": 1000,
+                "output_tokens": 10,
+                "cache_read_input_tokens": 100_000,
+                "cache_creation_input_tokens": 20_000,
+            },
+        ),
+        answer(
+            "Done",
+            usage={"input_tokens": 1000, "output_tokens": 10, "cache_read_input_tokens": read},
+        ),
+    ]
+    session = Session.objects.get(pk=session_id)
+
+    def ask(text: str) -> None:
+        take_turn(
+            session=session,
+            purpose="produce",
+            instructions="Make the ad.",
+            conversation=[Said(by="user", text=text)],
+            tools=[],
+        )
+
+    ask("Hello")
+    previous = ModelCall.objects.get()
+    ModelCall.objects.filter(pk=previous.pk).update(
+        created_at=timezone.now() - timedelta(seconds=seconds)
+    )
+    ask("A follow-up")
+    current = ModelCall.objects.last()
+    assert current is not None and current.outcome == ModelCall.Outcome.SUCCEEDED
+
+    warnings = recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name)
+    assert len(warnings) == int(missed)
+    if missed:
+        assert warnings == [
+            (
+                "problem",
+                f"Claude read 0 cached input tokens on call {current.pk}; "
+                f"the previous call {previous.pk} read or wrote 120000.",
+            )
+        ]
+    assert chat(api, session_id) == []
 
 
 def test_pictures_parallel_results_and_snapshot_go_in_their_protocol_order(
@@ -344,6 +467,11 @@ def test_a_failed_opus_turn_stops_the_producer_and_the_next_message_carries_on(
     assert failed.error.startswith(f"{expected.__name__}: ")
     if expected is UnusableReply:
         assert failed.cost_usd == Decimal("0.026")
+        assert (
+            failed.fresh_input_tokens,
+            failed.cache_read_input_tokens,
+            failed.cache_write_input_tokens,
+        ) == (1000, 10000, 2000)
 
     say("Carry on")
 

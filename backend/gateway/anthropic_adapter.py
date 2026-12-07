@@ -1,6 +1,8 @@
 """Run a Producer turn through the Anthropic Messages API."""
 
 import base64
+import hashlib
+import json
 import logging
 from collections.abc import Iterator, Sequence
 from time import sleep
@@ -8,7 +10,13 @@ from typing import Any, cast
 
 import anthropic
 import httpx2
-from anthropic.types import Message, MessageParam, ToolParam
+from anthropic.types import (
+    CacheControlEphemeralParam,
+    Message,
+    MessageParam,
+    TextBlockParam,
+    ToolParam,
+)
 from django.conf import settings
 from openai.lib._pydantic import to_strict_json_schema
 
@@ -35,6 +43,7 @@ logger = logging.getLogger(__name__)
 _TURN_MARK = {"type": "claude_turn"}
 _THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking"})
 _THINKING_BETA = "thinking-binding-controls-2026-08-01"
+_CACHE_CONTROL: CacheControlEphemeralParam = {"type": "ephemeral"}
 _STREAM_RETRY_DELAYS = (1, 2)
 _TRANSIENT_API_ERRORS = (
     anthropic.APIConnectionError,
@@ -63,12 +72,12 @@ class AnthropicProvider:
             # It has no opt-out, so clear that layer before the client can send requests.
             client._custom_headers = {}
             self._client = client
-        messages = _conversation(request)
+        messages, cache_end = _conversation(request)
         try:
             try:
                 reply, mismatches = _ask(self._client, request, messages)
             except anthropic.BadRequestError as error:
-                without_thinking = _conversation(request, with_thinking=False)
+                without_thinking, cache_end = _conversation(request, with_thinking=False)
                 if messages == without_thinking or not _refused_thinking(error):
                     raise
                 detail = "Claude refused replayed thinking; taking the turn again without it."
@@ -81,7 +90,7 @@ class AnthropicProvider:
         except anthropic.APIError as error:
             raise ModelRequestFailed(str(error)) from error
         logger.info("Claude turn on %s reported %d thinking mismatches", request.model, mismatches)
-        return _read_turn(request, reply, mismatches)
+        return _read_turn(request, reply, mismatches, cache_end)
 
 
 def _ask(
@@ -107,7 +116,7 @@ def _ask_once(
     with client.messages.stream(
         model=request.model,
         max_tokens=CLAUDE_MAX_OUTPUT_TOKENS,
-        system=request.instructions,
+        system=_marked_instructions(request.instructions),
         messages=cast(list[MessageParam], messages),
         tools=[_tool(spec) for spec in request.tools],
         thinking={"type": "adaptive"},
@@ -151,6 +160,12 @@ def _ask_once(
     return reply, _count_mismatches(transformations)
 
 
+def _marked_instructions(instructions: str) -> str | list[TextBlockParam]:
+    if not instructions:
+        return ""
+    return [{"type": "text", "text": instructions, "cache_control": _CACHE_CONTROL}]
+
+
 def _count_mismatches(transformations: object) -> int:
     if not isinstance(transformations, list):
         return 0
@@ -184,7 +199,7 @@ def _refused_thinking(error: anthropic.BadRequestError) -> bool:
     )
 
 
-def _read_turn(request: TurnRequest, reply: Message, mismatches: int) -> TurnReply:
+def _read_turn(request: TurnRequest, reply: Message, mismatches: int, cache_end: str) -> TurnReply:
     usage = reply.usage
     read = usage.cache_read_input_tokens or 0
     written = usage.cache_creation_input_tokens or 0
@@ -199,6 +214,7 @@ def _read_turn(request: TurnRequest, reply: Message, mismatches: int) -> TurnRep
             cached_tokens=read,
             cache_write_tokens=written,
             thinking_mismatches=mismatches,
+            cache_end=cache_end,
         )
 
     if reply.stop_reason == "refusal":
@@ -237,6 +253,7 @@ def _read_turn(request: TurnRequest, reply: Message, mismatches: int) -> TurnRep
         cached_tokens=read,
         cache_write_tokens=written,
         thinking_mismatches=mismatches,
+        cache_end=cache_end,
     )
 
 
@@ -272,11 +289,14 @@ def _with_pictures(
     return blocks
 
 
-def _conversation(request: TurnRequest, *, with_thinking: bool = True) -> list[dict[str, Any]]:
+def _conversation(
+    request: TurnRequest, *, with_thinking: bool = True
+) -> tuple[list[dict[str, Any]], str]:
     """Put a turn's calls together and give their results back in a single user message."""
     images = iter(request.images)
     messages: list[dict[str, Any]] = []
     pending_results: list[dict[str, Any]] = []
+    item_ends: list[tuple[str | None, dict[str, Any]]] = []
 
     def add(role: str, blocks: list[dict[str, Any]]) -> None:
         if messages and messages[-1]["role"] == role:
@@ -292,14 +312,15 @@ def _conversation(request: TurnRequest, *, with_thinking: bool = True) -> list[d
     for each in request.handoff.conversation:
         if isinstance(each, Said):
             flush_results()
-            add(
-                "user" if each.by == "user" else "assistant",
-                _with_pictures(each.text, each.pictures, images),
-            )
+            blocks = _with_pictures(each.text, each.pictures, images)
+            add("user" if each.by == "user" else "assistant", blocks)
+            item_ends.append((each.source_id, blocks[-1]))
             continue
         if isinstance(each, StepFinished):
             flush_results()
-            add("user", _with_pictures(f"[System note] {each.text}", each.pictures, images))
+            blocks = _with_pictures(f"[System note] {each.text}", each.pictures, images)
+            add("user", blocks)
+            item_ends.append((each.source_id, blocks[-1]))
             continue
 
         thinking = (
@@ -315,19 +336,46 @@ def _conversation(request: TurnRequest, *, with_thinking: bool = True) -> list[d
             messages[-1]["content"] = thinking + messages[-1]["content"] + [use]
         else:
             add("assistant", thinking + [use])
-        pending_results.append(
-            {
-                "type": "tool_result",
-                "tool_use_id": each.call_id,
-                "content": _with_pictures(each.result, each.pictures, images),
-            }
-        )
+        result = {
+            "type": "tool_result",
+            "tool_use_id": each.call_id,
+            "content": _with_pictures(each.result, each.pictures, images),
+        }
+        pending_results.append(result)
+        item_ends.append((each.source_id, result))
 
     flush_results()
-    if messages:
-        messages[-1]["content"][-1]["cache_control"] = {"type": "ephemeral"}
+    cache_end = _mark_conversation(item_ends, request.previous_cache_end)
     if request.handoff.snapshot:
         add("user", [{"type": "text", "text": f"[System note] {request.handoff.snapshot}"}])
     if not messages or messages[0]["role"] != "user":
         messages.insert(0, {"role": "user", "content": [{"type": "text", "text": "(start)"}]})
-    return messages
+    return messages, cache_end
+
+
+def _mark_conversation(
+    item_ends: list[tuple[str | None, dict[str, Any]]], previous_cache_end: str
+) -> str:
+    if not item_ends:
+        return ""
+    source, last = item_ends[-1]
+    current_cache_end = _cache_point(source, last)
+    if previous_cache_end and previous_cache_end != current_cache_end:
+        previous_source, _, _ = previous_cache_end.rpartition(":")
+        matches = [
+            block
+            for source, block in item_ends[:-1]
+            if (source or "") == previous_source
+            and _cache_point(source, block) == previous_cache_end
+        ]
+        # A source can fall out of view after a summary. A caller without source IDs may
+        # instead have several identical items. Never mark a different block in either case.
+        if len(matches) == 1:
+            matches[0]["cache_control"] = _CACHE_CONTROL
+    last["cache_control"] = _CACHE_CONTROL
+    return current_cache_end
+
+
+def _cache_point(source: str | None, block: dict[str, Any]) -> str:
+    digest = hashlib.sha256(json.dumps(block, sort_keys=True).encode()).hexdigest()
+    return f"{source or ''}:{digest}"
