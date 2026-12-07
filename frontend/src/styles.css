@@ -4203,6 +4203,30 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   text-align: center;
 }
 
+/* The Whole ad box under the video: a note about all of the ad, like a scene's note box. */
+.overall-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.overall-note-label {
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+}
+
+/* How many of the ad's whole-ad notes wait in the message box; hidden at none. */
+.overall-note-added {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+}
+
+.overall-note-added:empty {
+  display: none;
+}
+
 .results-panel-hint {
   margin: 0;
   color: var(--text-3);

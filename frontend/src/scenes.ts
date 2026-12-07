@@ -188,34 +188,38 @@ export function sceneCards(messages: Message[]): SceneCard[] {
   return [...cards.values()].sort((a, b) => a.scene - b.scene);
 }
 
-/** A note the owner added on one scene of one ad, waiting in the message box to be sent.
- * `id` says when it was added: a later note has a larger one. */
-export type ListedNote = { id: number; ad: number; scene: number; text: string };
+/** A note the owner added on one scene of one ad, or on the whole ad (`scene` null), waiting
+ * in the message box to be sent. `id` says when it was added: a later note has a larger one. */
+export type ListedNote = { id: number; ad: number; scene: number | null; text: string };
 
-/** The notes in the order the message box lists and sends them: by ad, then scene, then when
- * they were added. */
+/** The notes in the order the message box lists and sends them: by ad; within an ad, its
+ * whole-ad notes first, then its scenes in order; then when they were added. */
 export function notesInOrder<Note extends ListedNote>(notes: readonly Note[]): Note[] {
-  return [...notes].sort((x, y) => x.ad - y.ad || x.scene - y.scene || x.id - y.id);
+  // Scenes are numbered from 1, so a whole-ad note sorts before every scene.
+  return [...notes].sort((x, y) => x.ad - y.ad || (x.scene ?? 0) - (y.scene ?? 0) || x.id - y.id);
 }
 
-/** Where a note is, as its row in the message box names it: "Ad 1 · Scene 2", or "Scene 2"
- * in a chat with one ad. */
+/** Where a note is, as its row in the message box names it: "Ad 1 · Scene 2" or
+ * "Ad 1 · Whole ad", or "Scene 2" or "Whole ad" in a chat with one ad. */
 export function noteWhere({ ad, scene }: ListedNote, multiAd: boolean): string {
-  return multiAd ? `Ad ${ad} · Scene ${scene}` : `Scene ${scene}`;
+  const on = scene === null ? "Whole ad" : `Scene ${scene}`;
+  return multiAd ? `Ad ${ad} · ${on}` : on;
 }
 
 /** The words of a message that carries notes: one line per note, in the list's order, each
- * kept whole (its line breaks too) and written "Ad 2, scene 3: ..." or, in a chat with one
- * ad, "Scene 3: ..."; then a blank line and the typed words when there are any. */
+ * kept whole (its line breaks too) and written "Ad 2, scene 3: ..." or "Ad 2, whole ad: ...",
+ * or, in a chat with one ad, "Scene 3: ..." or "Whole ad: ..."; then a blank line and the
+ * typed words when there are any. */
 export function notesMessage(
   notes: readonly ListedNote[],
   typed: string,
   multiAd: boolean,
 ): string {
-  const lines = notesInOrder(notes).map(
-    ({ ad, scene, text }) =>
-      `${multiAd ? `Ad ${ad}, scene ${scene}` : `Scene ${scene}`}: ${text.trim()}`,
-  );
+  const lines = notesInOrder(notes).map(({ ad, scene, text }) => {
+    const on = scene === null ? "whole ad" : `scene ${scene}`;
+    const where = multiAd ? `Ad ${ad}, ${on}` : on[0].toUpperCase() + on.slice(1);
+    return `${where}: ${text.trim()}`;
+  });
   const words = typed.trim();
   if (lines.length === 0) return typed;
   return words ? `${lines.join("\n")}\n\n${words}` : lines.join("\n");

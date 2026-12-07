@@ -1086,3 +1086,151 @@ test("a dropped ad's listed scene notes leave the note list", async () => {
   const rows = within(screen.getByRole("list", { name: "1 scene note" })).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual(["Ad 1 · Scene 1Brighter on ad 1."]);
 });
+
+/** Ad `ad`'s Whole ad box in the ads panel, choosing its tab first when there are tabs. */
+function wholeAdBox(ad?: number) {
+  if (ad !== undefined) {
+    const tab = panel().getByRole("tab", { name: new RegExp(`^Ad ${ad}\\b`) });
+    if (tab.getAttribute("aria-selected") !== "true") fireEvent.click(tab);
+  }
+  const group = within(panel().getByRole("group", { name: "Whole ad" }));
+  return {
+    box: group.getByRole("textbox", { name: "Whole ad" }) as HTMLTextAreaElement,
+    add: group.getByRole("button", { name: "Add a note on the whole ad" }),
+    status: () => group.getByRole("status").textContent || null,
+  };
+}
+
+/** A chat whose ads 1 to `ads` are finished, each with scenes 1 to 3; it records what is sent. */
+async function renderFinishedAds(ads: number) {
+  const numbers = Array.from({ length: ads }, (_, index) => index + 1);
+  const conversation = [
+    message(1, { role: "user", text: "Make ads for my mug." }),
+    ...numbers.map((ad) => finished(ad + 1, ad)),
+  ];
+  const sent: { text: string; ad?: number }[] = [];
+  vi.stubGlobal("fetch", async (url: string, request?: RequestInit) => {
+    const path = new URL(url, "http://test");
+    if (path.pathname.endsWith("/scenes/"))
+      return Response.json(
+        numbers.flatMap((ad) => [1, 2, 3].map((scene) => ({ ad, scene, versions: [clip(ad, 1)] }))),
+      );
+    if (request?.method === "POST") {
+      sent.push(JSON.parse(String(request.body)));
+      const added = message(conversation.length + 1, { role: "user", text: "sent" });
+      return Response.json({ message: added, session: { id: "session-1", name: "Mug" } });
+    }
+    const after = Number(path.searchParams.get("after") ?? 0);
+    return Response.json(conversation.filter((one) => one.seq > after));
+  });
+  await renderChat();
+  return sent;
+}
+
+function noteListRows() {
+  const list = screen.queryByRole("list", { name: /notes?$/ });
+  return list ? within(list).getAllByRole("listitem") : [];
+}
+
+test("whole-ad notes on one ad of three: added one after another, listed with a scene note, sent in one message", async () => {
+  const sent = await renderFinishedAds(3);
+
+  const whole = wholeAdBox(2);
+  expect(whole.box.getAttribute("placeholder")).toBe("What should change in the whole ad?");
+  expect(panel().getByText("Tap a scene to change only that scene.")).toBeTruthy();
+  // An empty box can't be added.
+  expect(whole.add.hasAttribute("disabled")).toBe(true);
+  fireEvent.change(whole.box, { target: { value: "   " } });
+  expect(whole.add.hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(whole.box, { key: "Enter" });
+  expect(noteListRows()).toEqual([]);
+  expect(whole.status()).toBeNull();
+
+  fireEvent.change(whole.box, {
+    target: { value: "The music is too sad. Make it feel happier." },
+  });
+  fireEvent.click(whole.add);
+  expect(wholeAdBox().box.value).toBe("");
+  expect(wholeAdBox().status()).toBe("1 note added to your message");
+  expect(panel().getByRole("tab", { name: "Ad 2, has notes" })).toBeTruthy();
+
+  fireEvent.change(wholeAdBox().box, { target: { value: "Show the price at the end." } });
+  fireEvent.keyDown(wholeAdBox().box, { key: "Enter" });
+  expect(wholeAdBox().box.value).toBe("");
+  expect(wholeAdBox().status()).toBe("2 notes added to your message");
+
+  const sceneBox = openScene(2, 3).getByRole("textbox", { name: "Note for scene 3" });
+  fireEvent.change(sceneBox, { target: { value: "The bracelet looks blurry." } });
+  fireEvent.keyDown(sceneBox, { key: "Enter" });
+
+  // A draft on one ad's box stays with that ad.
+  fireEvent.change(wholeAdBox(1).box, { target: { value: "Not sent yet" } });
+  expect(wholeAdBox(2).box.value).toBe("");
+  expect(wholeAdBox(1).box.value).toBe("Not sent yet");
+  expect(wholeAdBox().status()).toBeNull();
+  fireEvent.change(wholeAdBox().box, { target: { value: "" } });
+
+  expect(screen.getByRole("button", { name: "3 notes" })).toBeTruthy();
+  expect(noteListRows().map((row) => row.textContent)).toEqual([
+    "Ad 2 · Whole adThe music is too sad. Make it feel happier.",
+    "Ad 2 · Whole adShow the price at the end.",
+    "Ad 2 · Scene 3The bracelet looks blurry.",
+  ]);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+  expect(sent).toEqual([
+    {
+      text:
+        "Ad 2, whole ad: The music is too sad. Make it feel happier.\n" +
+        "Ad 2, whole ad: Show the price at the end.\n" +
+        "Ad 2, scene 3: The bracelet looks blurry.",
+      ad: 2,
+    },
+  ]);
+  // After the send, the list and every box are empty.
+  expect(noteListRows()).toEqual([]);
+  expect(screen.queryByRole("button", { name: /notes?$/ })).toBeNull();
+  expect(wholeAdBox(2).box.value).toBe("");
+  expect(wholeAdBox().status()).toBeNull();
+  expect(panel().queryByRole("tab", { name: /has notes/ })).toBeNull();
+});
+
+test("a whole-ad row can be changed or removed before the send", async () => {
+  const sent = await renderFinishedAds(3);
+
+  for (const words of ["Faster.", "Happier music.", "Price at the end."]) {
+    fireEvent.change(wholeAdBox(3).box, { target: { value: words } });
+    fireEvent.keyDown(wholeAdBox().box, { key: "Enter" });
+  }
+  const [first, second] = noteListRows();
+  fireEvent.click(within(first).getByRole("button", { name: "Faster." }));
+  const field = screen.getByRole("textbox", { name: "Change this note" });
+  fireEvent.change(field, { target: { value: "Much faster." } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  fireEvent.click(within(second).getByRole("button", { name: /^Remove/ }));
+  expect(wholeAdBox().status()).toBe("2 notes added to your message");
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+  expect(sent).toEqual([
+    { text: "Ad 3, whole ad: Much faster.\nAd 3, whole ad: Price at the end.", ad: 3 },
+  ]);
+});
+
+test("in a chat with one ad, a whole-ad note reads Whole ad", async () => {
+  const sent = await renderFinishedAds(1);
+
+  fireEvent.change(wholeAdBox().box, { target: { value: "Show the price at the end." } });
+  fireEvent.click(wholeAdBox().add);
+  expect(screen.getByRole("button", { name: "1 note" })).toBeTruthy();
+  expect(noteListRows().map((row) => row.textContent)).toEqual([
+    "Whole adShow the price at the end.",
+  ]);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
+  });
+  expect(sent).toEqual([{ text: "Whole ad: Show the price at the end." }]);
+});

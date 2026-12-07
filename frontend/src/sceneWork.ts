@@ -33,10 +33,12 @@ export const MOST_NOTE_PHOTOS = 3;
 
 const SCENE_POLL_MS = 2000;
 
-/** A note the owner added on a scene, with the photos and videos that go with it. */
+/** A note the owner added on a scene, with the photos and videos that go with it, or on the
+ * whole ad (`scene` null), which carries words only. */
 export type SceneNote = ListedNote & { files: File[] };
 
-/** The chat's one list of scene notes, shown and sent by the message box. */
+/** The chat's one list of notes, on scenes and on whole ads, shown and sent by the message
+ * box. */
 export type NoteList = {
   /** In the order the list shows and sends them. */
   notes: SceneNote[];
@@ -53,9 +55,9 @@ export type NoteList = {
   clear: (sent: readonly number[]) => void;
 };
 
-/** What a message carrying `notes` sends besides its words: every note's files in the list's
- * order, each with its scene and, in a chat with several ads, its ad; and the message's own
- * ad when every note is on one ad of such a chat. */
+/** What a message carrying `notes` sends besides its words: every scene note's files in the
+ * list's order, each with its scene and, in a chat with several ads, its ad; and the message's
+ * own ad when every note is on one ad of such a chat. A whole-ad note has no files. */
 export function noteFiles(
   notes: readonly SceneNote[],
   multiAd: boolean,
@@ -68,7 +70,7 @@ export function noteFiles(
   videoAds?: number[];
 } {
   const sent = notesInOrder(notes).flatMap(({ ad, scene, files }) =>
-    files.map((file) => ({ file, ad, scene, video: isVideoFile(file) })),
+    scene === null ? [] : files.map((file) => ({ file, ad, scene, video: isVideoFile(file) })),
   );
   const ads = new Set(notes.map(({ ad }) => ad));
   const photos = sent.filter(({ video }) => !video);
@@ -123,6 +125,16 @@ export type SceneWork = {
   photosOn: (scene: number) => number;
   /** The scenes with a note in the list, in scene order. */
   noted: number[];
+  /** The ad's Whole ad box: what is typed in it, and its notes waiting in the list. */
+  wholeAd: {
+    draft: string;
+    setDraft: (note: string) => void;
+    /** Moves the box's words into the chat's list of notes and empties it. Nothing moves
+     * without words. */
+    add: () => void;
+    /** How many of this ad's whole-ad notes the list holds. */
+    added: number;
+  };
   /** The scene opened in the ads panel (null once the owner closed it again), and the app's
    * ask it answers, so a later ask opens its own scene. Kept here, not in the panel, so a
    * rebuilt ad landing as the newest one keeps the scene open. */
@@ -136,6 +148,8 @@ export type SceneWork = {
 
 type AdEdits = {
   typed: ReadonlyMap<number, TypedNote>;
+  /** What is typed in the ad's Whole ad box. */
+  wholeAd: string;
   attachments: ReadonlyMap<number, File[]>;
   opened: SceneWork["opened"];
   swap: SceneWork["swap"];
@@ -143,6 +157,7 @@ type AdEdits = {
 
 const NO_EDITS: AdEdits = {
   typed: new Map(),
+  wholeAd: "",
   attachments: new Map(),
   opened: null,
   swap: null,
@@ -188,7 +203,7 @@ export function useSceneWork({
   }, [messages]);
   const [saved, setSaved] = useState<SceneVersions[]>([]);
   const [edits, setEdits] = useState<ReadonlyMap<number, AdEdits>>(new Map());
-  // The chat's scene notes, in the order they were added.
+  // The chat's notes, in the order they were added.
   const [listed, setListed] = useState<SceneNote[]>([]);
   // The list as last shown, for a send that finishes after notes were added behind it.
   const listedNow = useRef(listed);
@@ -281,7 +296,7 @@ export function useSceneWork({
   );
   const multiAd = ads.length > 1 || ads.some((ad) => ad !== 1);
 
-  function listNote(ad: number, scene: number, text: string, files: File[]) {
+  function listNote(ad: number, scene: number | null, text: string, files: File[]) {
     if (!text.trim() || !currentFor(ad)) return;
     // Later than every note in the list, so the list's order says when each was added.
     const id = (all: SceneNote[]) => Math.max(0, ...all.map((note) => note.id)) + 1;
@@ -292,11 +307,13 @@ export function useSceneWork({
   const byAd = new Map<number, SceneWork>();
   for (const ad of ads) {
     const group = history.get(ad);
-    const { typed, attachments, opened, swap } = edits.get(ad) ?? NO_EDITS;
+    const { typed, wholeAd, attachments, opened, swap } = edits.get(ad) ?? NO_EDITS;
     const suggestions = group?.suggestions ?? new Map();
     const drafts = sceneNotes(suggestions, typed);
     const onAd = listed.filter((note) => note.ad === ad);
-    const noted = [...new Set(onAd.map(({ scene }) => scene))].sort((a, b) => a - b);
+    const noted = [...new Set(onAd.flatMap(({ scene }) => (scene === null ? [] : [scene])))].sort(
+      (a, b) => a - b,
+    );
     const listedPhotos = (scene: number) =>
       onAd.filter((note) => note.scene === scene).flatMap(({ files }) => files.filter(isPhoto))
         .length;
@@ -383,6 +400,16 @@ export function useSceneWork({
       photosOn: (scene) =>
         listedPhotos(scene) + (attachments.get(scene) ?? []).filter(isPhoto).length,
       noted,
+      wholeAd: {
+        draft: wholeAd,
+        setDraft: (note) => updateAd(ad, () => ({ wholeAd: note })),
+        add() {
+          if (!wholeAd.trim()) return;
+          listNote(ad, null, wholeAd, []);
+          updateAd(ad, () => ({ wholeAd: "" }));
+        },
+        added: onAd.filter(({ scene }) => scene === null).length,
+      },
       open: (scene, request) => updateAd(ad, () => ({ opened: { scene, request } })),
       swap,
       setSwap: (swap) => updateAd(ad, () => ({ swap })),
@@ -416,6 +443,7 @@ export function useSceneWork({
                 ad,
                 {
                   ...had,
+                  wholeAd: "",
                   typed: new Map(
                     [...had.typed].map(([scene, note]) => [scene, { ...note, text: "" }]),
                   ),
