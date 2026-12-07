@@ -18,7 +18,8 @@ def test_fixed_set_estimates_grow_with_each_stage_and_count_every_scenario_video
     full = runner.estimate(store, scenarios, to="full")
     assert Decimal("5") < plans < Decimal("20")
     assert Decimal("20") < pictures < Decimal("40")
-    assert Decimal("120") < full < Decimal("190")
+    # With the Producer on Opus 5.5, the full fixed set is estimated at about $194.
+    assert Decimal("120") < full < Decimal("200")
     assert plans < pictures < full
     assert runner.estimated_video_seconds(store, scenarios, to="full") == 825
     assert runner.estimated_video_seconds(store, scenarios, to="pictures") == 0

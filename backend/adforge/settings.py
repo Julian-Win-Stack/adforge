@@ -226,6 +226,8 @@ def second_azure_account(environ: Mapping[str, str]) -> tuple[str, str, frozense
 
 
 # Tests point the addresses at a local stand-in.
+CLAUDE_API_KEY = os.environ.get("CLAUDE_API_KEY", "")
+CLAUDE_API_BASE_URL = "https://api.anthropic.com"
 OPENAI_API_KEY, OPENAI_BASE_URL = openai_account(os.environ)
 OPENAI_PICTURES_KEY, OPENAI_PICTURES_BASE_URL = openai_pictures_account(os.environ)
 AZURE_PICTURES_KEY, AZURE_PICTURES_BASE_URL = azure_pictures_account(os.environ)

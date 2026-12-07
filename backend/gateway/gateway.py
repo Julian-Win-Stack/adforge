@@ -59,6 +59,7 @@ from .types import (
     ModelProvider,
     ModelReply,
     ModelRequest,
+    ModelRequestFailed,
     MusicHandoff,
     MusicProvider,
     MusicRequestFailed,
@@ -89,6 +90,7 @@ if TYPE_CHECKING:
     from chat.models import Session
     from jobs.models import Job
 
+    from .anthropic_adapter import AnthropicProvider
     from .creatify_adapter import CreatifyProvider
     from .elevenlabs_adapter import ElevenLabsProvider
     from .fal_adapter import FalProvider
@@ -262,8 +264,17 @@ def _music() -> MusicProvider:
     return cast(MusicProvider, _override) if _override is not None else _fal()
 
 
-def _agents() -> AgentProvider:
-    return cast(AgentProvider, _override) if _override is not None else _openai()
+@cache
+def _anthropic() -> AnthropicProvider:
+    from .anthropic_adapter import AnthropicProvider
+
+    return AnthropicProvider()
+
+
+def _agents(model: str) -> AgentProvider:
+    if _override is not None:
+        return cast(AgentProvider, _override)
+    return _anthropic() if model.startswith("claude-") else _openai()
 
 
 def faked() -> bool:
@@ -342,9 +353,9 @@ def take_turn(
     )
     if answered is not None:
         return _turn_from(answered)
-    provider = _agents()
+    provider = _agents(request.model)
 
-    def take(on_openai: bool) -> _Made[Turn]:
+    def take(on_openai: bool = False) -> _Made[Turn]:
         # Any fallback after the provider discarded encrypted items uses the same input.
         attempt = (
             dataclasses.replace(request, handoff=record_handoff) if reasoning_dropped else request
@@ -355,19 +366,48 @@ def take_turn(
             else provider.take_turn(attempt)
         )
         # Kept with what the turn did, so its record and its trace show why it chose.
-        reasoning = {"reasoning": reply.reasoning} if reply.reasoning else {}
+        output: dict[str, Any] = {"reasoning": reply.reasoning} if reply.reasoning else {}
+        if reply.thinking_mismatches is not None:
+            output["thinking_mismatches"] = reply.thinking_mismatches
         turn = (
             _without_unrecordable_step_lines(reply.turn) if purpose == "scene_agent" else reply.turn
         )
         return _Made(
             result=turn,
-            output={**_turn_output(turn), **reasoning},
+            output={**_turn_output(turn), **output},
             bill=_Bill(
-                cost_usd=catalog.cost_usd(request.model, reply.input_tokens, reply.output_tokens),
+                cost_usd=catalog.cost_usd(
+                    request.model,
+                    reply.input_tokens,
+                    reply.output_tokens,
+                    cached_tokens=reply.cached_tokens,
+                    cache_write_tokens=reply.cache_write_tokens,
+                ),
                 input_tokens=reply.input_tokens,
                 output_tokens=reply.output_tokens,
             ),
         )
+
+    told = _Told(instructions, tuple(tools))
+    if provider.name == "anthropic":
+        try:
+            # Anthropic retries transient failures itself, with no route to another provider.
+            return _recorded(
+                None,
+                purpose,
+                request.model,
+                provider.name,
+                record_handoff,
+                take,
+                images,
+                session=session,
+                told=told,
+                remake=False,
+                retry=False,
+            )
+        except (OutsideServiceDown, UnusableReply, ModelRequestFailed) as error:
+            _record_claude_failure(session, error)
+            raise
 
     return _text_recorded(
         None,
@@ -378,8 +418,23 @@ def take_turn(
         take,
         images,
         session=session,
-        told=_Told(instructions, tuple(tools)),
+        told=told,
     )
+
+
+def _record_claude_failure(
+    session: Session, error: OutsideServiceDown | UnusableReply | ModelRequestFailed
+) -> None:
+    from chat.models import Message
+    from jobs import notices
+
+    if isinstance(error, OutsideServiceDown):
+        kind = notices.CLAUDE_SERVICE_DOWN
+    elif isinstance(error, UnusableReply):
+        kind = notices.CLAUDE_REPLY_UNUSABLE
+    else:
+        kind = notices.CLAUDE_REQUEST_FAILED
+    notices.record(session, kind, str(error), Message.Level.PROBLEM)
 
 
 def replay_turn(
@@ -1445,7 +1500,22 @@ def _recorded[Result](
                 # An unusable answer, or a turn the safety filter refused once written, was
                 # still billed, so its cost is recorded like any other.
                 billed = _billed_tokens(error)
-                cost = catalog.cost_usd(model, *billed) if billed else None
+                failed_output = {}
+                cost: Decimal | None
+                if isinstance(error, UnusableReply):
+                    cost = catalog.cost_usd(
+                        model,
+                        error.input_tokens,
+                        error.output_tokens,
+                        cached_tokens=error.cached_tokens,
+                        cache_write_tokens=error.cache_write_tokens,
+                    )
+                    if error.thinking_mismatches is not None:
+                        failed_output = {
+                            "output": {"thinking_mismatches": error.thinking_mismatches}
+                        }
+                else:
+                    cost = catalog.cost_usd(model, *billed) if billed else None
                 if isinstance(error, MusicRequestFailed) and error.billable_units is not None:
                     cost = catalog.music_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
@@ -1455,6 +1525,7 @@ def _recorded[Result](
                     output_tokens=billed[1] if billed else None,
                     cost_usd=cost,
                     duration_ms=_elapsed_ms(started),
+                    **failed_output,
                 )
                 _send_to_trace(traced, failed_call)
                 # A picture refused for money has its own notice, and may move to Azure.
@@ -1490,6 +1561,8 @@ def _recorded[Result](
             make_attempt, (lambda: before_paying(purpose)) if paid_work else lambda: None
         )
     except OutsideServiceDown as error:
+        if not retry:
+            raise
         raise OutsideServiceDown(
             f"The model provider was still down after {attempts} tries: {error}"
         ) from error

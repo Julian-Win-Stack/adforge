@@ -1,7 +1,7 @@
 # How it works, part by part
 
 The [README](../README.md) gives the overview. [CONTEXT.md](../CONTEXT.md) defines the terms.
-One Producer handles every chat. Saved conversations still show their cards, versions and finished ads. The Producer handles new messages in those chats. [Producer](../backend/agents/producer.py) · [Decision](adr/0024-one-agent-makes-the-whole-ad.md)
+One Producer handles every chat on Claude Opus 5.5. Saved conversations still show their cards, versions and finished ads. The Producer handles new messages in those chats. [Producer](../backend/agents/producer.py) · [Decision](adr/0024-one-agent-makes-the-whole-ad.md)
 
 ## One agent, from product link to finished ad
 
