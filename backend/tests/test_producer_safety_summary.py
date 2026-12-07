@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ProducerSummary, SystemNote, ToolCall
+from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
@@ -22,7 +23,6 @@ from jobs import notices
 from .conftest import chat, recorded
 from .test_producer_restarts import (
     WorkerStopped,
-    restart_dead_producers,
     the_producer_died,
     the_worker_stops,
 )
