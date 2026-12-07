@@ -373,6 +373,41 @@ export async function makeInvite(email: string): Promise<string> {
   return (await readJson<{ link: string }>(response)).link;
 }
 
+function shareAddress(sessionId: string, message: number, position: number): string {
+  return `/api/sessions/${sessionId}/messages/${message}/attachments/${position}/share/`;
+}
+
+/** The link anyone can open, with no account, to watch and download a video the Producer
+ * made (spec #1330): the one that already works for it, or a new one. */
+export async function shareVideo(
+  sessionId: string,
+  message: number,
+  position: number,
+): Promise<string> {
+  const response = await apiFetch(shareAddress(sessionId, message, position), { method: "POST" });
+  return (await readJson<{ link: string }>(response)).link;
+}
+
+/** Ends the video's link for good: sharing it again makes a new one. */
+export async function stopSharing(
+  sessionId: string,
+  message: number,
+  position: number,
+): Promise<void> {
+  const response = await apiFetch(shareAddress(sessionId, message, position), {
+    method: "DELETE",
+  });
+  if (!response.ok) await refused(response);
+}
+
+/** Where a shared link's video is, or null when the link was stopped or never was. Asked
+ * with no sign-in: the watch page is for anyone holding the link. */
+export async function openSharedLink(code: string): Promise<string | null> {
+  const response = await fetch(`/api/shared/${encodeURIComponent(code)}/`);
+  if (response.status === 404) return null;
+  return (await readJson<{ video: string }>(response)).video;
+}
+
 async function readJson<T>(response: Response): Promise<T> {
   if (response.ok) return (await response.json()) as T;
   return refused(response);

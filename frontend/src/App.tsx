@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAc
 import { InviteDialog, InvitePage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
+import { WatchPage, watchCode } from "./WatchPage";
 import {
   listFolders,
   listSessions,
@@ -29,10 +30,16 @@ function inviteToken(): string | null {
   }
 }
 
+/** A shared video's page for anyone holding its link (spec #1330), or the app. */
+export function App() {
+  const [watch] = useState(watchCode);
+  return watch === null ? <AccountApp /> : <WatchPage code={watch} />;
+}
+
 /** Asks who is signed in, then shows the sign-in page, an invite page or the app. A 401 from
  * any call brings the sign-in page back over the app, which stays as it was underneath:
  * signing in again as the same person shows it again, typed words and open chat included. */
-export function App() {
+function AccountApp() {
   // undefined while asking the server, null when nobody is signed in.
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   // Whose app is kept: the last person signed in, until they sign out themselves.

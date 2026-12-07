@@ -46,6 +46,12 @@ def read(key: str) -> bytes:
     return data
 
 
+def opened(key: str) -> File[bytes]:
+    """The stored file, open for reading, to be sent as it is read; the caller closes it."""
+    stored: File[bytes] = default_storage.open(key, "rb")
+    return stored
+
+
 def copy_to(key: str, path: Path) -> None:
     with default_storage.open(key, "rb") as stored, path.open("wb") as output:
         shutil.copyfileobj(stored, output)

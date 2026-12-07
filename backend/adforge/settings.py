@@ -73,6 +73,9 @@ LANGUAGE_CODE = "en-us"
 STATIC_URL = "static/"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", BASE_DIR / "media"))
+# Who sends a shared video's file (spec #1330): Django itself here, or, on the cloud machine,
+# Caddy, which Django tells which file (chat/sharing.py, deploy/Caddyfile).
+SHARED_FILES_SENT_BY_CADDY = False
 
 # Accounts by invite (spec #1211): every API call needs a signed-in person, or a script on
 # this machine holding ADFORGE_MACHINE_KEY (accounts/auth.py). The machine-key class comes

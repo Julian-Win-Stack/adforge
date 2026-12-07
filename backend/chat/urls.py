@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api
+from . import api, sharing
 
 urlpatterns = [
     path("folders/", api.folders),
@@ -10,6 +10,10 @@ urlpatterns = [
     path("sessions/<uuid:session_id>/messages/", api.session_messages),
     path("sessions/<uuid:session_id>/messages/<int:seq>/", api.session_message),
     path("sessions/<uuid:session_id>/messages/<int:seq>/send-now/", api.send_message_now),
+    path(
+        "sessions/<uuid:session_id>/messages/<int:seq>/attachments/<int:position>/share/",
+        sharing.share,
+    ),
     path("sessions/<uuid:session_id>/pause/", api.pause_session),
     path("sessions/<uuid:session_id>/copy/", api.copy_session),
     path("sessions/<uuid:session_id>/scenes/", api.scenes),
@@ -18,4 +22,5 @@ urlpatterns = [
     path("sessions/<uuid:session_id>/warnings/", api.session_warnings),
     path("sessions/<uuid:session_id>/plan-cards/<int:card_id>/gift-box/", api.plan_card_gift_box),
     path("sessions/<uuid:session_id>/plan-cards/<int:card_id>/answer/", api.answer_plan_card),
+    path("shared/<str:token>/", sharing.shared),
 ]

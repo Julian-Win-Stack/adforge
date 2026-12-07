@@ -699,6 +699,7 @@ export function Chat({
         {adsOpen && shownAd && (
           <AdsPanel
             id={panelId}
+            sessionId={sessionId}
             ads={panelAds}
             shown={shownAd}
             onChoose={setChosenAd}

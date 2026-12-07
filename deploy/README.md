@@ -58,6 +58,13 @@ sees only their own chats and folders; staff see every chat, and chats from befo
 are staff's alone. Scripts on the machine send `Authorization: Bearer $ADFORGE_MACHINE_KEY`
 and act as the staff account `machine`; with the key unset, no script gets in.
 
+Two paths are open to anyone, on purpose: a shared video's page, `/watch/<code>`, and its
+file, `/shared/<code>/video.mp4`. An owner shares a video from the ads panel, and the link's
+random code opens that one file and nothing else. Django checks the code and names the file
+in an `X-Shared-File` header; Caddy sends the file itself, so phones get the byte ranges they
+need to play it as it loads (`SHARED_FILES_SENT_BY_CADDY` in `cloud_settings.py`). Both
+answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask for it too.
+
 ### Turning it on
 
 1. Set `ADFORGE_MACHINE_KEY` in `deploy/.env` (long random) before deploying.
