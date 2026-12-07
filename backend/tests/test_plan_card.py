@@ -5,7 +5,7 @@ from datetime import timedelta
 from typing import Any, cast
 
 import pytest
-from django.db.models.signals import post_save
+from django.db.models.signals import post_save, pre_save
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -267,6 +267,31 @@ def _the_card(api: APIClient, session_id: str) -> dict[str, Any]:
     [card] = [m["plan_card"] for m in _messages(api, session_id) if m.get("plan_card")]
     shown: dict[str, Any] = card
     return shown
+
+
+def test_a_worker_resumes_an_unfinished_ideas_call_from_before_the_story_box(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    with pytest.raises(WorkerStopped), the_worker_stops(pre_save, PlanCard, when=lambda _: True):
+        _card_shown(producer, product_page_url)
+
+    checkpoint = ToolCall.objects.get(tool="show_plan_card")
+    assert not checkpoint.finished and not PlanCard.objects.filter(tool_call=checkpoint).exists()
+    for idea in checkpoint.arguments["ideas"]:
+        del idea["story"]
+    checkpoint.save(update_fields=["arguments"])
+    the_producer_died(session_id)
+    producer.fake_model.answer_unscripted("produce", lambda _: turn())
+
+    restart_dead_producers()
+
+    checkpoint.refresh_from_db()
+    assert checkpoint.finished and checkpoint.answer == "made"
+    saved = PlanCard.objects.get(tool_call=checkpoint)
+    assert _the_card(api, session_id)["id"] == saved.pk
+    assert all("story" not in idea for idea in saved.card["questions"][0]["choices"])
+    producer.fake_model.respond("produce", turn(says="I'll plan the chosen idea."))
+    assert _answer(api, session_id, saved.pk, use_picks=True).status_code == 201
 
 
 def test_a_worker_resumes_a_card_saved_before_new_private_idea_boxes_were_required(

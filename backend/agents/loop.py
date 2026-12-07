@@ -905,7 +905,7 @@ def settle(
             )
         else:
             try:
-                answer = _run(agent, call, tool)
+                answer = _run(agent, call, tool, restarted=restarted)
             except RequiredStepBlocked as error:
                 blocked = error
                 answer = ToolAnswer.cant(f"{FAILED} {why_it_failed(error.error, 'the tool')}")
@@ -1006,7 +1006,7 @@ _RETIRED_PRODUCER_TOOLS = {"plan_ad", "choose_ad_style", "plan_product_shots", "
 _RETIRED_SCENE_TOOLS = {"start_scene_agent", "pass_note"}
 
 
-def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
+def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None, *, restarted: bool) -> ToolAnswer:
     """What the tool answers: what it made, why it refused or failed, or its one question.
     A tool that fails hands the reason back, so the agent can tell the user or try something
     else. A required step's exhausted safety block ends the run instead. A picture no model
@@ -1024,7 +1024,7 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None) -> ToolAnswer:
                 )
             raise KeyError(call.tool)
         try:
-            given = tool.model_validate(call.arguments)
+            given = tool.model_validate(call.arguments, context={"restarted": restarted})
         except ValidationError as invalid:
             raise Refused(
                 f"it was called with arguments it can't use ({_what_is_wrong(invalid)})."
