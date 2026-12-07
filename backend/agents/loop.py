@@ -63,7 +63,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import ads_in_making, cut, execution_boundary, fold, picture_budget, producer_history
+from . import cut, execution_boundary, fold, picture_budget, producer_history
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -998,13 +998,6 @@ def settle(
                 call.result = answer.text
             call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
-    if agent.name == "producer":
-        # A tool that starts making an ad closes the open Ideas card, which only starts new
-        # ones (agents/ads_in_making.py).
-        with transaction.atomic():
-            ads_in_making.close_open_card(
-                Session.objects.select_for_update().get(pk=call.session_id)
-            )
     if blocked is not None:
         # Checkpoint the failure before ending the run, so a later owner message doesn't
         # replay this tool. The other tools this turn asked for must spend nothing too.
@@ -1324,10 +1317,11 @@ def _only_gained_its_answer(
         isinstance(each, Said) and each.by == "agent" and not each.first_reply for each in gained
     ):
         return True
-    # A turn that ended with a terminal call waits as a reply does.
+    # A turn whose only calls ended it waits as a reply does. A turn that also called other
+    # tools, such as a card shown and its picks taken at once, reads their answers next.
     return all(
         (isinstance(each, Said) and each.by == "agent" and not each.first_reply)
-        or isinstance(each, ToolUse)
+        or (isinstance(each, ToolUse) and each.tool in agent.turn_enders)
         for each in gained
     ) and any(
         isinstance(each, ToolUse)

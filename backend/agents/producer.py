@@ -242,7 +242,9 @@ INSTRUCTIONS = (
     + OWNER_CHANGE_QUESTION
     + "\nEvery product fact comes from the page or the shop owner. Leave out anything "
     "neither gives.\n\n"
-    "Make nothing for the ad before the owner gives the go. After that, decide the rest "
+    "Make nothing for the ad before the owner gives the go. The go can be in any of their "
+    "messages, before or after the Ideas card: 'your picks' or 'just make them' is a go for "
+    "your picks. After that, decide the rest "
     "yourself. Ask again only if the work cannot continue at all. Report remaining problems "
     "with the finished videos.\n\n"
     "Start work that does not depend on other work at the same time. Making tools start in "

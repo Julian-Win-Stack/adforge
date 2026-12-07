@@ -428,7 +428,7 @@ FIRST_REPLY = (
     "1. Which glaze should the ad feature: Sage glaze, Charcoal glaze or both? "
     "My pick: Charcoal glaze.\n"
     "2. Which size: 350 ml or 450 ml? My pick: 350 ml.\n"
-    "Three ideas are on the way, and my picks stand if you don't answer."
+    "Three ideas are next, and nothing is made until you choose."
 )
 
 
