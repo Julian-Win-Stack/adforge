@@ -30,7 +30,6 @@ from .conftest import (
     FakeFirecrawl,
     HeldSteps,
     a_video,
-    facts_ok,
     handoffs,
     paid_for,
 )
@@ -185,7 +184,6 @@ def make_the_ad(
     saved = plan(job)
     moment = saved["plan"]["scenes"][1].pop("piece")
     save_legacy_ad(saved)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     chatting(
         "Plan it",
         turn(calls=[("create_person", {})]),

@@ -16,7 +16,7 @@ from jobs.library import PagePhoto, PictureLabel, add_to_library, library_of
 from jobs.models import Job
 
 from .archived_cards import saved_picture
-from .conftest import LABELLED, HeldSteps, facts_ok, paid_for, photo, results_of
+from .conftest import LABELLED, HeldSteps, paid_for, photo, results_of
 from .test_h3_planning import h3_plan, script_plan
 from .test_make_picture import (  # noqa: F401 (fixtures)
     a_scene,
@@ -40,7 +40,6 @@ def test_a_broll_hair_scene_can_keep_the_presenters_face(
     plan = h3_plan()
     plan["plan"]["scenes"][1].update(shows=BRUSHING, person_shown="has face")
     script_plan(fake_model, product_page_url, plan, checks=True)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(product_page_url)
 

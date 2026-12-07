@@ -28,7 +28,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs.models import Job, Product
 from jobs.notices import warnings_for_ad
-from jobs.page import DECLARED_DATA_HEADING
+from jobs.page import DECLARED_DATA_HEADING, for_model
 from jobs.page_text import MAX_REVIEW_CHARS, MAX_REVIEWS, PRICES_HEADING
 from jobs.work import NO_FIRECRAWL, keep_photo
 
@@ -49,7 +49,6 @@ from .conftest import (
     FakeDns,
     FakeFirecrawl,
     checked_plan,
-    facts_ok,
     handoffs,
     labelled_by_the_call,
     openai_answer,
@@ -149,7 +148,7 @@ def test_the_producer_gets_whole_page_blocks_in_order_with_buyers_words_separate
     assert "Offers (the shop's own words)" not in given
 
 
-def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach_the_check(
+def test_reviews_and_selling_facts_reach_the_producer_in_separate_sections(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
     from .test_write_plan import free_plan_from
@@ -189,7 +188,6 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
     )
     fake_model.respond("check_page", READABLE)
     fake_model.respond("filter_page_text", {"distractions": [8], "buyers_words": [9, 10]})
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
 
     say(f"Make an ad for {link}")
 
@@ -206,9 +204,9 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
     assert f"{question} {answer}" in given
     assert other_product not in given
 
-    (facts,) = handoffs("fact_check")
+    facts = for_model(Job.objects.get().product.page_text)
     for offer in (bundle, guarantee):
-        assert offer in facts["page_text"]
+        assert offer in facts
     for buyers_words in (
         review,
         "L Regular",
@@ -218,8 +216,8 @@ def test_reviews_and_selling_facts_reach_the_producer_and_only_shop_claims_reach
         "Testimonial.",
         "Shopper Q and A.",
     ):
-        assert buyers_words not in facts["page_text"]
-    assert "Care guide." in facts["page_text"]
+        assert buyers_words not in facts
+    assert "Care guide." in facts
     assert paid_for().count("filter_page_text") == 1
 
 

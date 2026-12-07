@@ -88,7 +88,7 @@ def test_a_talking_scene_can_become_a_product_voice_over_without_reusing_its_cli
     )
     assert first.silent is not None and first.silent["start"] == "ai scene"
     assert first.saved_person_in_shot is False
-    assert not first.fact_checked
+    assert first.fact_checked
     assert first.status == Scene.Status.PLANNED
     [earlier] = _cards(api, producer.session_id)[0]["versions"]
     assert earlier["clip"] == clip.pk

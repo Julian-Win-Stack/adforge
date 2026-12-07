@@ -18,7 +18,6 @@ from .conftest import (
     PRODUCT_PAGE,
     REVIEW_FIRST_AD,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     loudness,
     paid_for,
@@ -88,7 +87,6 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
             product_photos=[1],
         ),
     )
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     # A provider can return a clip with a sound track even for a silent request.
     fake_model.clips["video-1"] = clip(tmp_path, "provider", seconds=7).read_bytes()
@@ -191,7 +189,6 @@ def test_a_new_voice_refilms_only_the_spoken_scene_and_an_extra_view_keeps_its_o
             product_photos=[1, 2],
         ),
     )
-    fake_model.respond("fact_check", facts_ok(1, 2))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.respond("transcribe_line", {"text": line})
     producer.told(

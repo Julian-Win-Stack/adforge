@@ -28,7 +28,7 @@ from gateway.types import EDITING_FOR, Picture, PictureQuality, RefusedForMoney,
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
-from .conftest import NO_CHOICES, READABLE, REVIEW_FIRST_AD, facts_ok
+from .conftest import NO_CHOICES, READABLE, REVIEW_FIRST_AD
 from .test_regression_runner import (
     WORDS,
     WORDS_PAGE,
@@ -131,7 +131,6 @@ def script_render(
     retry_clip: bool = False,
 ) -> None:
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     if full:
 

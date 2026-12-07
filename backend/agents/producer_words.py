@@ -34,7 +34,11 @@ logo and CSS brand colours when listed. Put words in CSS content
 only as plain strings or attr(), so the page check can read them. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end, cut:2:start+0.25 or cut:2:end-0.2. The end card is the final
-stretch of the page.
+stretch of the page. It always shows a photo of the product: choose the best-looking library
+picture of this product in the ad's option from those listed under "may be shown". An idea's
+instructions about people, hands or faces apply to the filmed shots. A worn photo can be cropped
+to the product. If no library photo of the product may be shown, create one with make_picture
+using the shop's photos and show that.
 Its times can be named end-card:start and end-card:end. For ads planned at {pace.SHORT_AD_SECONDS}
 seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accepts
 {pace.MIN_END_CARD_SECONDS} to {pace.SHORT_END_CARD_MAX}. For longer ads, it defaults to
@@ -42,9 +46,8 @@ seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accept
 When the owner named the ad's length and the edit is short, let shots play longer with
 set_cut_windows.
 For a text-only cut the owner asked for, the page draws its words and background for its duration.
-Run run_planning_checks with words_page set to true to check the page's facts.
-A library picture listed as failing the on-screen check looks poor on screen: show it only when
-nothing else fits. It can still be a reference for a picture you make.\n
+Outside the end card, show a library picture that failed its on-screen check only when nothing
+else fits. It can still be a reference for a picture you make.\n
 """
 
 

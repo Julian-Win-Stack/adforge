@@ -50,7 +50,6 @@ from .conftest import (
     HeldSteps,
     a_plan_with,
     broll,
-    facts_ok,
     picture,
     plan_for_scenes,
     shots_for,
@@ -214,13 +213,8 @@ def fake_the_rest(fake_model: FakeModel, script: Script) -> None:
         assert said is not None
         return {"text": said[1]}
 
-    def checked_lines(request: Any) -> dict[str, Any]:
-        lines = request.handoff.model_dump().get("lines") or []
-        return facts_ok(*[line["scene"] for line in lines])
-
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("transcribe_line", heard)
-    fake_model.answer_unscripted("fact_check", checked_lines)
     fake_model.answer_unscripted("check_page", lambda _: READABLE)
 
     def check_direct_clip(_: object) -> dict[str, Any]:

@@ -46,7 +46,6 @@ from .conftest import (
     READABLE,
     HeldSteps,
     ScriptedProducer,
-    facts_ok,
     photo,
     results_of,
 )
@@ -380,7 +379,6 @@ def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
     server.expect_request(path).respond_with_data(html, content_type="text/html; charset=utf-8")
     server.expect_request(image_path).respond_with_data(photo(1), content_type="image/png")
     chat.fake.answer_unscripted("produce", lambda _: turn())
-    chat.fake.answer_unscripted("fact_check", lambda _: facts_ok(1, 2))
     chat.fake.respond(
         "check_page",
         {"decision": "readable", "reason": "The page names and describes the product."},
@@ -514,7 +512,6 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
     chat.fake.answer_unscripted("produce", lambda _: turn())
     chat.fake.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     chat.fake.answer_unscripted("transcribe_line", lambda _: {"text": LINE})
-    chat.fake.answer_unscripted("fact_check", lambda _: facts_ok(1, 2))
     if state == "comparison":
         chat.fake.answer_unscripted("check_page", lambda _: READABLE)
         links: list[str] = request.getfixturevalue("product_links")[:2]

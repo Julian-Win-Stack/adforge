@@ -49,7 +49,9 @@ class ToolCall(models.Model):
     call_id = models.CharField(
         max_length=200, help_text="The model's id for the call, which pairs it with its result."
     )
-    arguments = models.JSONField(help_text="The tool's own arguments, without its `why`.")
+    arguments = models.JSONField(
+        help_text="The tool's own arguments, without the agent's `why` or note for later."
+    )
     started_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -67,6 +69,12 @@ class ToolCall(models.Model):
         blank=True,
         help_text="The one sentence the agent wrote with the call saying why it made it (spec "
         "#247 point 7). Blank for an agent whose tools ask for none.",
+    )
+    left_for_later = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="What the Producer wrote in `not_asked`, shown to it again on later turns.",
     )
     result = models.TextField(
         blank=True, help_text="What the tool handed back to the agent. Blank until it finishes."

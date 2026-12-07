@@ -86,9 +86,30 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
         dropped_ads.dropped_line(session),
         gift_season.note_for(today),
         *breakdowns,
+        _notes_for_later(session, read_up_to, multi=multi),
         pictures,
     )
     return "\n\n".join(section for section in sections if section)
+
+
+def _notes_for_later(session: Session, read_up_to: int, *, multi: bool) -> str:
+    """Read the latest 30 meaningful notes even when their finished calls have folded."""
+    calls = (
+        session.tool_calls.filter(
+            Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),
+            agent="producer",
+            finished_at__isnull=False,
+        )
+        .exclude(left_for_later__iregex=r"^[.\s]*(nothing|none|n/a)?[.\s]*$")
+        .select_related("job")
+        .only("tool", "left_for_later", "job__number")
+        .order_by("-id")[:30]
+    )
+    lines = []
+    for call in reversed(calls):
+        ad = f"ad {call.job.number}, " if multi and call.job is not None else ""
+        lines.append(f"- ({ad}{call.tool}) {call.left_for_later}")
+    return "\n".join(["Notes you left for later steps, oldest first:", *lines]) if lines else ""
 
 
 def _ads_waiting_after_filter(session: Session, jobs: list[Job], read_up_to: int) -> set[int]:

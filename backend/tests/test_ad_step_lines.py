@@ -19,7 +19,7 @@ from jobs import assembly, step_lines, work
 from jobs.card_parts import CardParts
 from jobs.models import Job, SceneStep
 
-from .conftest import FACTS_OK, NO_CHOICES, REVIEW_FIRST_AD, HeldSteps, plan_for_scenes, results_of
+from .conftest import NO_CHOICES, REVIEW_FIRST_AD, HeldSteps, plan_for_scenes, results_of
 from .test_producer_assemble import ads_shown, finish
 from .test_producer_broll import BROLL_PLAN
 from .test_scene_step_lines import _line, _step
@@ -65,7 +65,6 @@ def test_the_chat_tracks_the_person_place_music_and_joining_in_order(
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script and place are ready."),
     )
-    fake_model.respond("fact_check", FACTS_OK)
     say("Use a sunny kitchen for scene 1, and check the plan.")
     [place] = results_of("set_place")
     assert place.startswith("Made and showed scene 1"), place

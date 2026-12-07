@@ -12,7 +12,6 @@ from .conftest import (
     NO_CHOICES,
     REVIEW_FIRST_AD,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     loudness,
     paid_for,
@@ -63,7 +62,6 @@ def test_product_still_shot_speaks_off_camera_and_keeps_captions(
         if source == "real_photo"
         else draw()
     )
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     producer.told(
         "Film the mug with the voice over.",
@@ -131,7 +129,12 @@ def test_the_producer_can_edit_a_product_shots_spoken_line(
 ) -> None:
     shot = MIXED_SCENES[1]
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[shot], person=None))
-    Scene.objects.update(fact_checked=True)
+    previous_review = {
+        "fact_checked": True,
+        "fact_check_input": "previous-review",
+        "fact_problems": [{"problem": "An earlier version named the wrong colour."}],
+    }
+    Scene.objects.update(**previous_review)
     if legacy:
         Scene.objects.update(on_screen="", people=None, speaker="", seconds=None)
 
@@ -153,7 +156,7 @@ def test_the_producer_can_edit_a_product_shots_spoken_line(
 
     scene = Scene.objects.get()
     assert scene.line == LINE
-    assert not scene.fact_checked
+    assert all(getattr(scene, field) == value for field, value in previous_review.items())
     assert (scene.on_screen, scene.starts_from, scene.sound) == ("product", "drawn", "voice_over")
     assert scene.kind == Scene.Kind.SILENT
     assert "make_broll_clip" not in paid_for()
@@ -179,7 +182,6 @@ def test_the_producer_can_continue_a_saved_drawn_fallback_for_a_real_photo(
     scene.silent = {**(scene.silent or {}), "start": "ai scene"}
     scene.save(update_fields=["silent"])
 
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     producer.told(
         "Work on the scene.",
@@ -200,7 +202,6 @@ def test_an_unsuccessful_product_voice_over_stays_for_spoken_recovery(
 ) -> None:
     shot = {**MIXED_SCENES[1], "line": LINE}
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[shot], person=None))
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("make_clip", ClipFailed("This shot is unavailable."))
     producer.told(

@@ -14,7 +14,6 @@ from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
 from jobs import assembly, page_text, words_page
-from jobs.checks import FactCheckHandoff
 from jobs.models import Job, ProducedItem
 from jobs.notices import warnings_for_ad
 
@@ -242,7 +241,7 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     )
     answer = results_of("write_words_page")[-1]
     findings = (
-        "end card has no product picture",
+        "The end card always shows a photo of the product",
         "end card has no price",
         "“Shop now” has no entrance animation",
         "“Limited offer” has no entrance animation",
@@ -453,6 +452,7 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     producer.told(
         "Put the new line on the video and show it to me.",
         ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 2.5}),
+        ("run_planning_checks", {"ad": 1, "words_page": True}),
         ("assemble_ad", {"ad": 1}),
         "Here's the new video.",
     )
@@ -474,6 +474,8 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     assert made.seconds == 10.6
     assert made.end_card is not None
     assert made.end_card["end"] - made.end_card["start"] == pytest.approx(2.5)
+    assert "Every spoken line fits its clip." in results_of("run_planning_checks")[-1]
+    assert all(request.purpose != "fact_check" for request in fake_model.asked)
     assert paid_for() == paid
 
 
@@ -806,15 +808,13 @@ def test_real_browser_and_join_change_words_within_and_across_cuts(tmp_path: Pat
 
 
 @pytest.mark.real_words_page
-def test_the_words_page_uses_named_assets_and_reports_its_facts(
+def test_the_words_page_uses_named_assets_and_records_visible_text(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from .test_producer_checks import failing
-
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
     logo = file_store.save("shop-logo.png", MUG_FRONT)
     job.product.shop_logo = logo
@@ -825,7 +825,7 @@ def test_the_words_page_uses_named_assets_and_reports_its_facts(
     def short_draw(
         html: str, *, output: Path, **options: Any
     ) -> words_page.Drawing[words_page.Draft]:
-        # The same page paints throughout. Keep this fact and asset test's local layer short.
+        # The same page paints throughout. Keep this asset test's local layer short.
         return original_draw(html, **(options | {"output": output, "seconds": 0.3}))
 
     monkeypatch.setattr(words_page, "draw_words_draft", short_draw)
@@ -835,7 +835,6 @@ def test_the_words_page_uses_named_assets_and_reports_its_facts(
     <img src="shop-logo.png" width="100">
     <p hidden>$200.00</p>
     """
-    fake_model.respond("fact_check", failing(0, "The page says $900.00."))
     producer.told(
         "Check this new price on the ad.",
         ("write_words_page", {"ad": 1, "html": html}),
@@ -847,11 +846,8 @@ def test_the_words_page_uses_named_assets_and_reports_its_facts(
     assert all(asset in written.result for asset in ("picture-1.png", "shop-logo.png", "#64C480"))
     with PIL.Image.open(BytesIO(file_store.read(written.pictures[0]["key"]))) as frame:
         assert frame.convert("RGB").getpixel((90, 90)) == (100, 196, 128)
-    checked = [ask for ask in fake_model.asked if ask.purpose == "fact_check"][-1]
-    assert isinstance(checked.handoff, FactCheckHandoff)
-    assert checked.handoff.lines[0].overlay == "$900.00"
-    assert not checked.images
-    assert "$24.00" in results_of("run_planning_checks")[-1]
+    assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
+    assert all(request.purpose != "fact_check" for request in fake_model.asked)
     job.refresh_from_db()
     assert job.words_page is not None
     assert job.words_page["html"] == html
@@ -984,82 +980,6 @@ def test_words_page_geometry_instructions_use_the_frame_constants() -> None:
     assert assembly.SAFE_RIGHT == assembly.FRAME_WIDTH // 10
     assert f"right {assembly.SAFE_RIGHT} pixels" in WORDS_PAGE_RULES
     assert "cut:2:end-0.2" in WORDS_PAGE_RULES
-
-
-def test_fact_check_redraws_a_moved_page_before_join_and_reuses_it(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from .test_producer_checks import failing
-
-    job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
-    renders: list[tuple[float, bool]] = []
-
-    def draft(
-        html: str, *, output: Path, sample_frames: bool = True, **options: Any
-    ) -> words_page.Drawing[words_page.Draft]:
-        assert not connection.in_atomic_block
-        second_cut = options["cuts"][1].start
-        renders.append((second_cut, sample_frames))
-        output.write_bytes(b"the current words layer")
-        texts = ("$900.00",) if second_cut < 2.0 else ()
-        frames = {0.0: MUG_FRONT} if sample_frames else {}
-        return words_page.Drawing(words_page.Draft(output, frames, texts))
-
-    def ffmpeg(*arguments: str) -> None:
-        Path(arguments[-1]).write_bytes(b"the finished ad")
-
-    monkeypatch.setattr(words_page, "draw_words_draft", draft)
-    monkeypatch.setattr(assembly, "_ffmpeg", ffmpeg)
-    html = '<div data-end="2.0"><span data-start="cut:2:start">$900.00</span></div>'
-    fake_model.respond("fact_check", failing(0, "The ad shows $900.00."))
-    producer.told(
-        "Move the cut and check the page which plays there now.",
-        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 2.5}),
-        ("run_planning_checks", {"ad": 1, "words_page": True}),
-        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 1.6}]}),
-        ("run_planning_checks", {"ad": 1, "words_page": True}),
-        ("run_planning_checks", {"ad": 1, "words_page": True}),
-        ("assemble_ad", {"ad": 1}),
-        ("run_planning_checks", {"ad": 1, "words_page": True}),
-        "The new timing shows that price.",
-    )
-
-    first, checked, checked_again, joined = results_of("run_planning_checks")[-4:]
-    assert "no readable text" in first
-    assert "$24.00" in checked and checked_again == joined == checked
-    assert len([ask for ask in fake_model.asked if ask.purpose == "fact_check"]) == 1
-    [(old_cut, drafted), (new_cut, redrawn)] = renders
-    assert old_cut > 2.0 > new_cut and drafted and not redrawn
-    job.refresh_from_db()
-    assert job.words_page is not None
-    assert job.words_page["html"] == html and job.words_page["text"] == []
-    assert job.words_page["redrawn"]["text"] == ["$900.00"]
-    assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).exists()
-
-    original = job.scenes.get(number=1).line
-    fake_model.respond(
-        "fact_check", failing(1, "The hook has an unsupported claim.", passing=(2, 3))
-    )
-    producer.told(
-        "Check the spoken script too.",
-        ("run_planning_checks", {"ad": 1}),
-        "The check found a claim the shop page does not back.",
-    )
-    checked_scene = [ask for ask in fake_model.asked if ask.purpose == "fact_check"][-1]
-    assert isinstance(checked_scene.handoff, FactCheckHandoff)
-    assert checked_scene.handoff.lines[0].line == original
-    assert all(
-        line.overlay is None and line.end_card_line is None and line.end_card_price is None
-        for line in checked_scene.handoff.lines
-    )
-    assert "Scene 1: The hook has an unsupported claim." in results_of("run_planning_checks")[-1]
-    assert "Planned length with the end card: 17 seconds." in results_of("run_planning_checks")[-1]
-    assert job.scenes.get(number=1).line == original
-    assert "rewrite_line" not in paid_for()
 
 
 def test_drawing_failures_and_recovered_media_are_reported_to_developers(

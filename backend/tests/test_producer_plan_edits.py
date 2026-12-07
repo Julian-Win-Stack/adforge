@@ -15,7 +15,7 @@ from gateway.models import ModelCall
 from jobs import stale
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from .conftest import NO_CHOICES, REVIEW_FIRST_AD, ScriptedProducer, facts_ok, paid_for, results_of
+from .conftest import NO_CHOICES, REVIEW_FIRST_AD, ScriptedProducer, paid_for, results_of
 from .test_assembly import clip
 from .test_edit_plan_form import filming_receipt
 from .test_mixed_assembly import _finished_clip
@@ -70,7 +70,6 @@ def shown(
     """Give the editing flow three previously kept clips and the ad that used them."""
     settings.QUALITY_CHECKS = False
     write_through_chat(producer, fake_model, product_page_url, plan())
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         "Make the music and check the plan.",
         ("create_person", {"name": "presenter"}),
@@ -121,7 +120,6 @@ def test_only_the_changed_scene_is_remade_and_used_in_the_next_ad(
     ]
     paid_before = len(paid_for())
 
-    fake_model.respond("fact_check", facts_ok(2))
     fake_model.respond("transcribe_line", {"text": changed["line"]})
     fake_model.answer_unscripted("produce", lambda _: turn())
     producer.told(
@@ -227,7 +225,6 @@ def test_an_edit_taken_back_reuses_the_existing_ad(
     )
     paid_before = len(paid_for())
 
-    fake_model.respond("fact_check", facts_ok(2))
     producer.told(
         "No, keep it as it was.",
         ("edit_scene", {"scene": 2, "scene_plan": original}),
@@ -238,7 +235,7 @@ def test_an_edit_taken_back_reuses_the_existing_ad(
     assert "Nothing made for the ad is stale." in answer_of("edit_scene")
     assert not stale.stale_steps(shown.job.scenes.get(number=2))
     assert answer_of("assemble_ad").startswith("The ad was already assembled")
-    assert paid_for()[paid_before:] == ["fact_check"]
+    assert paid_for()[paid_before:] == []
 
 
 def test_a_free_scene_edit_keeps_archived_talking_metadata(

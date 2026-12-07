@@ -37,7 +37,7 @@ from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
 from jobs.work import why_the_checks_havent_passed
 
-from .conftest import READABLE, FakeFirecrawl, facts_ok, photo, shampoo_picked, shots_for
+from .conftest import READABLE, FakeFirecrawl, photo, shampoo_picked, shots_for
 from .test_write_plan import with_plan_detail
 
 pytestmark = [
@@ -181,7 +181,6 @@ def read_and_offer_ideas(scenario: Scenario) -> list[Turn]:
 
 def script_plan(fake_model: FakeModel, scenario: Scenario) -> None:
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     # The requested plan stage stops before the next tool starts paid picture work.
     fake_model.respond(
         "produce",
@@ -399,11 +398,10 @@ def script_out_of_money_while_planning(fake_model: FakeModel, scenario: Scenario
     """The page is read, then a planning call is refused for money. A producer told so
     would take another turn: the scripted one after it, which must never be taken."""
     fake_model.respond("check_page", READABLE)
-    fake_model.respond("fact_check", RefusedForMoney(EXHAUSTED, service="fal"))
     fake_model.respond(
         "produce",
         *read_and_offer_ideas(scenario),
-        turn(calls=[("write_plan", eval_plan())]),
+        RefusedForMoney(EXHAUSTED, service="fal"),
         turn(calls=[("write_plan", eval_plan())]),
     )
 
@@ -483,9 +481,8 @@ def test_running_the_same_name_again_resumes_an_unfinished_scenario_where_it_sto
         fake_model.respond(
             "produce",
             turn(calls=[("show_plan_card", CARD)]),
-            turn(calls=[("write_plan", eval_plan())]),
         )
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
+    fake_model.respond("produce", turn(calls=[("write_plan", eval_plan())]))
 
     assert run(store, [scenario], name="resume", yes=True, pacing=False) == 0
 
@@ -502,7 +499,8 @@ def test_running_the_same_name_again_resumes_an_unfinished_scenario_where_it_sto
         if call["execution"] == second["execution"]
     ]
     assert "check_page" not in purposes
-    assert "fact_check" in purposes
+    assert "produce" in purposes
+    assert "fact_check" not in purposes
 
 
 IDEAS = [
