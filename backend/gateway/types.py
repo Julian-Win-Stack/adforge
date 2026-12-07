@@ -96,12 +96,14 @@ class UnusableReply(Exception):
         output_tokens: int,
         cached_tokens: int = 0,
         cache_write_tokens: int = 0,
+        thinking_mismatches: int | None = None,
     ) -> None:
         super().__init__(message)
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
         self.cached_tokens = cached_tokens
         self.cache_write_tokens = cache_write_tokens
+        self.thinking_mismatches = thinking_mismatches
 
 
 class AnswerBrokeItsRules(UnusableReply):
@@ -337,8 +339,7 @@ class Turn:
 
     says: str
     calls: tuple[ToolRequest, ...]
-    # The turn's reasoning output items whole (type, id, summary, encrypted_content), to be
-    # given back with its calls on later turns.
+    # The turn's provider reasoning blocks, given back with its calls on later turns.
     reasoning_items: tuple[dict[str, Any], ...] = ()
 
 
@@ -362,6 +363,9 @@ class TurnReply:
     input_tokens: int
     output_tokens: int
     reasoning: str = ""
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    thinking_mismatches: int | None = None
 
 
 class AgentProvider(Protocol):

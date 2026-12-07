@@ -816,23 +816,24 @@ def test_the_snapshot_reaches_the_model_last_after_the_conversation(
 
 
 @pytest.mark.parametrize(
-    ("azure", "window"), [(0, 922_000), (300_000, 300_000), (2_000_000, 922_000)]
+    ("azure_limit", "gpt_window"), [(0, 922_000), (300_000, 300_000), (2_000_000, 922_000)]
 )
-def test_the_producers_window_is_its_models_unless_the_azure_deployments_is_lower(
-    settings: Settings, azure: int, window: int
+def test_the_producer_uses_its_opus_window_when_azure_sets_a_gpt_limit(
+    settings: Settings, azure_limit: int, gpt_window: int
 ) -> None:
-    settings.AZURE_OPENAI_MAX_INPUT_TOKENS = azure
+    settings.AZURE_OPENAI_MAX_INPUT_TOKENS = azure_limit
     settings.FOLD_PAST_SHARE_OF_WINDOW = 0.5
 
-    assert fold_point("produce") == window // 2
+    assert fold_point("produce") == 468_000
+    assert catalog.max_input_tokens("gpt-6.2-sol") == gpt_window
 
 
-def test_the_whole_window_is_the_input_the_models_page_gives(settings: Settings) -> None:
+def test_the_whole_opus_window_reserves_space_for_output(settings: Settings) -> None:
     settings.AZURE_OPENAI_MAX_INPUT_TOKENS = 0
     settings.FOLD_PAST_SHARE_OF_WINDOW = 1.0
 
-    # gpt-5.6-sol takes at most 922,000 tokens in (its model page, 2026-10-29).
-    assert fold_point("produce") == 922_000
+    # Opus has a 1,000,000-token context and reserves 64,000 tokens for output.
+    assert fold_point("produce") == 936_000
 
 
 # --- The fold rule (unit, in support) ---------------------------------------------------------

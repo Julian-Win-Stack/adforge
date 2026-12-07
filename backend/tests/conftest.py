@@ -33,6 +33,7 @@ from agents import producer_page, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from chat.models import Session
+from gateway import catalog
 from gateway.fake import FakeModel, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
@@ -539,6 +540,7 @@ def _isolated_outside_world(settings: Settings, tmp_path: Path) -> None:
     settings.ADFORGE_RAW_ARGUMENTS_LOG = ""
     # The other providers hold no real key either, as on CI. A test that calls one sets its
     # key and points its address at a stand-in.
+    settings.CLAUDE_API_KEY = ""
     settings.ELEVENLABS_API_KEY = ""
     settings.FAL_KEY = ""
     settings.CREATIFY_API_ID = ""
@@ -1457,6 +1459,8 @@ def openai_server(
     Call it with the replies the server should send, one per request, in order."""
     settings.OPENAI_API_KEY = "sk-test"
     settings.OPENAI_BASE_URL = httpserver.url_for("/v1")
+    # Exercise the OpenAI wire protocol and its billing with an OpenAI Producer model.
+    monkeypatch.setitem(catalog.MODEL_FOR_PURPOSE, "produce", "gpt-6.2-sol")
 
     def reply_with(*replies: dict[str, Any]) -> None:
         for reply in replies:

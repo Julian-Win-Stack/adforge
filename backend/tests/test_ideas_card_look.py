@@ -39,6 +39,7 @@ def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str
         ],
         "length_reason": "Three actions at real speed.",
         "who_is_on_screen": "A father and his daughter.",
+        "key_moment": "",
         "face_on_screen": "face_shows_feeling",
         "spoken_lines": 0,
         "feeling": feeling,

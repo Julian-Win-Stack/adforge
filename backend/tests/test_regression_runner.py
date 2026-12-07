@@ -516,6 +516,7 @@ IDEAS = [
         "why": "The buyer can see how it fits their routine.",
         "length_reason": "The product demonstration needs room for each step.",
         "who_is_on_screen": "A customer uses the product. No spoken lines.",
+        "key_moment": "",
         "face_on_screen": "face_shows_feeling",
         "spoken_lines": 0,
         "feeling": "The customer feels ready to try a simpler routine.",

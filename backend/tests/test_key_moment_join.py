@@ -124,6 +124,15 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     note = handoffs("produce")[-1]["snapshot"]
     [key_scene] = [line for line in note.splitlines() if line.startswith("2 [key moment]")]
     assert "clip seconds 0.5 to 1" in key_scene
+    offered = {
+        tool.name: tool.arguments.model_json_schema() for tool in fake_model.turns_taken[-1].tools
+    }
+    keep_box = offered["keep_clip"]["properties"]["key_moment_seconds"]
+    window_box = offered["set_cut_windows"]["$defs"]["WindowChoice"]["properties"][
+        "key_moment_seconds"
+    ]
+    assert key_moment.ON_SCREEN_ACTION in keep_box["description"]
+    assert key_moment.ON_SCREEN_ACTION in window_box["description"]
     producer.told(
         "Mark the start of the clip instead.",
         ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [0, 1.2]}]}),

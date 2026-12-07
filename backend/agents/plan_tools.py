@@ -167,6 +167,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         idea: str,
         cast: list[CastMember],
         key_moment: int | None,
+        key_moment_action: str | None,
         key_moment_face: str | None,
         needs_watch: bool,
     ) -> str:
@@ -282,6 +283,11 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 checked.warnings.append(own_length_advice)
             key_moment = self._key_moment(job, kept, checked, key_moment)
             face = self._key_moment_face(job, kept, key_moment, cast, key_moment_face)
+            action = (
+                (key_moment_action or "").strip()
+                or job.key_moment_action
+                or _chosen_key_moment_action(chosen)
+            )
             if needs_watch:
                 checked.warnings.append(page_video_watch.READ_THE_WATCH)
             if not checked.problems:
@@ -298,6 +304,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                     idea=idea,
                     cast=cast,
                     key_moment=key_moment,
+                    key_moment_action=action,
                     key_moment_face=face,
                 )
         report = "the plan has problems:\n- " + "\n- ".join(checked.problems)
@@ -491,6 +498,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         idea: str | None,
         cast: list[CastMember] | None,
         key_moment: int | None,
+        key_moment_action: str,
         key_moment_face: str,
     ) -> str:
         removed = [scene for scene in old.values() if scene not in kept.values()]
@@ -572,8 +580,9 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 key_scene.save(update_fields=["key_moment_seconds"])
             job.idea = idea
             job.key_moment = key_scene
+            job.key_moment_action = key_moment_action
             job.key_moment_face = key_moment_face
-            updated.extend(("idea", "key_moment", "key_moment_face"))
+            updated.extend(("idea", "key_moment", "key_moment_action", "key_moment_face"))
         if cast is not None:
             job.cast = [member.model_dump(exclude_defaults=True) for member in cast]
             updated.append("cast")
@@ -611,6 +620,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 f"\nKey moment: scene {key_moment} ({purpose}). "
                 "Keep it on screen long enough for the feeling to land."
             )
+            if key_moment_action:
+                result += f"\nWhat happens: {' '.join(key_moment_action.split())}"
             result += (
                 (
                     "\n\nOnce the owner has given the go for this plan, run the planning checks. "
@@ -700,13 +711,19 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         "first plan or when replacing the previous key moment. "
         "On a replan, leave it null to keep the same scene using same_as.",
     )
+    key_moment_action: PlanWords | None = Field(
+        default=None,
+        description="What happens on screen in that scene when the feeling lands, and who "
+        "does it. Leave it null to keep the saved words or use the chosen idea's key moment "
+        "when none has been saved.",
+    )
     key_moment_face: CastName | None = Field(
         default=None,
-        description="Whose face the viewer reads at the key moment: a cast member listed in that "
-        "scene's people. Usually given when the chosen idea's face_on_screen box says "
-        "face_shows_feeling; null when it says people_without_face or no_one, or when the owner "
-        "asks to hide faces. On a replan, null keeps the saved name if the same scene still "
-        "lists that person.",
+        description="When a person carries the feeling at the key moment, whose face stays in "
+        "view then. Name a cast member listed in that scene's people. Usually given when the "
+        "chosen idea's face_on_screen box says face_shows_feeling. Leave it null for "
+        "people_without_face or no_one, or when the owner asks to hide faces. On a replan, "
+        "null keeps the saved name if the same scene still lists that person.",
     )
     scenes: list[OneAgentReplannedScene] = Field(
         description="At least one scene, in the order they play."
@@ -827,6 +844,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                     "scenes",
                     "cast",
                     "key_moment",
+                    "key_moment_action",
                     "key_moment_face",
                     *_PLAN_DETAIL_BOXES,
                 }
@@ -841,6 +859,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             idea=self.idea,
             cast=_tidied_cast(self.cast, changed),
             key_moment=self.key_moment,
+            key_moment_action=self.key_moment_action,
             key_moment_face=self.key_moment_face,
             needs_watch=needs_watch,
         )
@@ -862,6 +881,13 @@ def _chosen_idea_words(chosen: dict[str, Any]) -> str:
         return owner
     if isinstance(idea := chosen.get("idea"), dict):
         return ": ".join(str(words) for key in ("title", "built_on") if (words := idea.get(key)))
+    return ""
+
+
+def _chosen_key_moment_action(chosen: dict[str, Any]) -> str:
+    idea = chosen.get("idea")
+    if isinstance(idea, dict) and isinstance(action := idea.get("key_moment"), str):
+        return action.strip()
     return ""
 
 
