@@ -188,7 +188,7 @@ def test_messages_notes_and_step_results_arriving_mid_turn_never_move_what_came_
     first = producer_turns() + 1
     fake_model.respond(
         "produce",
-        # A message while the Producer decides to start two scenes.
+        # A message while the Producer decides to start two scenes: they wait for it.
         meanwhile(
             lambda: send(api, session_id, "Warm light, please."),
             turn(
@@ -198,8 +198,15 @@ def test_messages_notes_and_step_results_arriving_mid_turn_never_move_what_came_
                 ]
             ),
         ),
-        # A scene's picture finishes while it answers the message.
-        meanwhile(steps.run_next, turn(says="Warm light it is.")),
+        turn(
+            says="Warm light it is.",
+            calls=[
+                scene_call(1, "Scene 1 opens the ad, in warm light."),
+                scene_call(2, "Scene 2 shows the mug in use, in warm light."),
+            ],
+        ),
+        # A scene's picture finishes while it says what it started.
+        meanwhile(steps.run_next, turn(says="Both scenes are being drawn.")),
         # The owner pauses while it reads that picture, which cuts that turn.
         meanwhile(lambda: pause(api, session_id), turn(says="Scene 1's picture is ready.")),
     )
@@ -213,9 +220,11 @@ def test_messages_notes_and_step_results_arriving_mid_turn_never_move_what_came_
     for number in range(first + 1, last + 1):
         assert starts_with_the_turn_before(number), number
     shown = as_read(given_to_the_producer(last))
-    calls = [index for index, each in enumerate(shown) if each == ("tool", "draw_scene_picture")]
+    unseen_by = [
+        index for index, each in enumerate(shown) if each == ("tool", "draw_scene_picture")
+    ][:2]
     # Every message, note and step result given after the calls of the turn that never saw it.
-    assert shown.index(("user", "Warm light, please.")) > max(calls)
+    assert shown.index(("user", "Warm light, please.")) > max(unseen_by)
     assert shown[shown.index(("user", "Warm light, please.")) - 1] == ("line", "")
     assert shown.index(("agent", "Warm light it is.")) < shown.index(PAUSED)
 
