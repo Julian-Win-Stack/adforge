@@ -29,7 +29,7 @@
    "id": "a2-232",
    "rule": "Once the conversation passes 50% of the model's window, the oldest 50% of tool calls fold to one line; full answers stay readable via read tools.",
    "where": [
-    "backend/adforge/settings.py:FOLD_PAST_SHARE_OF_WINDOW (line 309)",
+    "https://github.com/Julian-Win-Stack/adforge/blob/ed506b36d59e410f2cae464e22ed80244612ccb1/backend/adforge/settings.py#L309-L310",
     "backend/agents/snapshot.py (line 25)"
    ],
    "enforced": "fixed value in code",

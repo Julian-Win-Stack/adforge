@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
@@ -275,7 +274,7 @@ def test_the_whole_page_library_is_shown_on_numbered_sheets_and_can_be_refreshed
 
 
 def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
-    read: None, producer: ScriptedProducer, settings: Settings
+    read: None, producer: ScriptedProducer
 ) -> None:
     (page_before_fold,) = given_tool("read_page")
     job = Job.objects.get()
@@ -305,8 +304,7 @@ def test_a_long_chat_keeps_later_library_items_within_its_picture_budget(
         ("see", {"what": "library", "scene": None, "number": 97}),
         "Here is the rest, with the last sheet from the first view for context.",
     )
-    settings.FOLD_PAST_SHARE_OF_WINDOW = 0.0001
-    settings.FOLD_SHARE_OF_CALLS = 0.1
+    ToolCall.objects.filter(call_id=page_before_fold["call_id"]).update(pictures_hidden=True)
     producer.told("Do you have the pictures?", "I have the latest views.")
     producer.told("And the new one?", "I can see the newest mug view.")
 

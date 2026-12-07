@@ -263,9 +263,6 @@ class Agent:
     # Whether the shop owner's pause holds it: its tools that aren't free answer paused while
     # it does (`Tool.runs_while_paused`). The producer's are.
     pausable: bool = False
-    # Whether its oldest tool calls fold to one line each once its last turn passes the fold
-    # point (spec #247 point 15, agents/fold.py): the producer's do.
-    folds: bool = False
     # Whether a model whose paid answer breaks a rule of its output, inside one of its tool
     # calls, is told why and asked again (spec #247 point 8): the producer's are.
     asks_again: bool = False
@@ -554,11 +551,6 @@ def _turns(
                     )
                     cut.note_not_run(session, asked)
                     return WorkEnd(read_before)
-                # Save the fold with the turn, while fresh background answers are still unread.
-                if agent.folds:
-                    fold.fold_if_past(
-                        session, agent.name, agent.purpose, background=[*steps, *notes]
-                    )
                 # Only mark the messages, steps and notes given on this turn.
                 _read(session, read_up_to, steps, notes)
                 if fresh_marks:
@@ -1275,8 +1267,10 @@ def _nothing_to_answer_since_its_last_turn(
 
 
 def _the_same(now: Happened, then: Happened) -> bool:
-    """Whether `now` is what `then` was in an earlier turn's conversation. A tool call is the
-    same call, folded since or not: a fold changes how it is given, not what happened."""
+    """Whether `now` and `then` represent the same item from an earlier turn.
+
+    A call keeps its identity when an old checkpoint shows it as a saved fold line.
+    """
     if isinstance(now, ToolUse) and isinstance(then, ToolUse):
         return (now.call_id, now.tool) == (then.call_id, then.tool)
     if isinstance(now, Said) and isinstance(then, Said) and now.marked_message is not None:
@@ -1406,7 +1400,7 @@ def _conversation(
     )
     numbered_ads = has_ad_context and session.jobs.count() > 1
     work = (
-        producer_tips.fold_protection(session)
+        producer_tips.current_step(session)
         if any(
             isinstance(each, ToolCall)
             and each.fold_line
@@ -1415,12 +1409,13 @@ def _conversation(
         )
         else None
     )
-    # The model's reasoning is given back for the turns since the owner last spoke: older
-    # reasoning isn't used by the model.
-    owner_spoke = max(
-        (message.created_at for message in said if message.role == Message.Role.USER),
-        default=None,
-    )
+    # The Producer keeps thinking with each original call across the owner's messages.
+    owner_spoke = None
+    if agent.name != "producer":
+        owner_spoke = max(
+            (message.created_at for message in said if message.role == Message.Role.USER),
+            default=None,
+        )
     conversation: list[Happened] = []
     for each in in_order:
         if (

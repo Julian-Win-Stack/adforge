@@ -109,8 +109,8 @@ def _a_planned_scene(
 
 
 class ReadEarlierCall(Tool):
-    """Read the original answer and pictures from an earlier tool call or background result
-    by its call id. Use this when old text or pictures leave your conversation."""
+    """Read the whole answer and its pictures from an earlier tool call or background result
+    by its call id."""
 
     name = "read_earlier_call"
     # Reads what is kept; spends nothing.
