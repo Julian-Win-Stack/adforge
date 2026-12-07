@@ -80,6 +80,7 @@ from .scene_prompts import (
     CameraTerm,
     ClipMove,
     camera_sentence,
+    is_labeled_video_prompt,
     pinned_camera,
     pinned_product_motion,
     product_clip_direction,
@@ -180,21 +181,33 @@ def _claim_unbilled_film_retry(call: ToolCall) -> bool:
     )
 
 
-def _prepare_unbilled_film_retry(call: ToolCall, row: AgentFixTry, look: str) -> None:
-    """Claim the retry and remove the ad look appended by an earlier worker."""
+def _prepare_unbilled_film_retry(step: SceneStep, row: AgentFixTry) -> None:
+    """Claim the retry before updating a prompt reserved by an earlier worker."""
+    call = step.tool_call
     with transaction.atomic():
         if not _claim_unbilled_film_retry(call):
             raise Refused(
                 "The video request was interrupted before its receipt was saved. "
                 "It may have been billed. Repeat the request only if the owner asks for a new clip."
             )
-        if not look:
-            return
         # The plan cannot change while its film step is running.
-        shot_prompt = row.video_prompt.removesuffix(f"\n\n{look}")
+        look = step.scene.job.look
+        shot_prompt = row.video_prompt.removesuffix(f"\n\n{look}") if look else row.video_prompt
+        assert row.sent is not None and row.step is not None
+        if not is_labeled_video_prompt(shot_prompt):
+            sent = library.SentList.model_validate(row.sent)
+            voice, gender, on_camera = work.scene_speech(step.scene)
+            shot_prompt = _film_prompt(
+                step.scene,
+                FilmScene.model_validate(call.arguments),
+                sent.pieces,
+                (voice if sent.voice_words is None else sent.voice_words, gender, on_camera),
+                line=row.step.line,
+                has_start=sent.starting_picture is not None,
+                has_end=sent.end_picture is not None,
+            )
         if shot_prompt == row.video_prompt:
             return
-        assert row.sent is not None and row.step is not None
         row.video_prompt = shot_prompt
         row.sent = row.sent | {"prompt": shot_prompt}
         row.save(update_fields=["video_prompt", "sent"])
@@ -583,6 +596,51 @@ def _examples(
     return sent, recolours
 
 
+def _film_prompt(
+    scene: Scene,
+    tool: FilmScene,
+    pieces: list[library.SentPiece],
+    speech: tuple[str, str, bool],
+    *,
+    line: str,
+    has_start: bool,
+    has_end: bool,
+) -> str:
+    voice, gender, on_camera = speech
+    member = speaker(scene) if on_camera and scene.people else None
+    speaking_person = f"{member.name} ({member.looks.rstrip('.')})" if member else ""
+    keep: list[str] = []
+    if one_agent_note.shows_product_only(scene) and (
+        tool.product_movement.strip() or tool.move != "action"
+    ):
+        keep.append(product_clip_direction(tool.move, tool.product_movement))
+    session_id = scene.job.session_id
+    if pieces and session_id is not None:
+        video = scene.job.product.videos.get(position=pieces[0].video)
+        if ReferenceAdBreakdown.objects.filter(session_id=session_id, file=video.file).exists():
+            keep.append(
+                "Use Video 1 for movement and camera direction. Use the product and branding "
+                "from the example pictures. Do not copy the video's people, words or brand."
+            )
+    detail = (scene.job.chosen_plan or {}).get(PLAN_DETAIL) or {}
+    return prose_video_prompt(
+        tool.description,
+        tool.sounds,
+        line=line,
+        on_camera=on_camera,
+        voice_words=voice,
+        gender=gender,
+        speaker_description=speaking_person,
+        has_end=has_end,
+        has_start=has_start,
+        pinned=tool.move != "action",
+        camera=tool.camera_words(),
+        actions=tool.actions,
+        keep=" ".join(keep),
+        look=str(detail.get("clip_look") or ""),
+    )
+
+
 def film(step: SceneStep) -> ProducedItem:
     call = step.tool_call
     run = call.scene_run
@@ -592,44 +650,21 @@ def film(step: SceneStep) -> ProducedItem:
     if row is None:
         scene, picture = step.scene, step.picture
         tool = FilmScene.model_validate(call.arguments)
-        voice, gender, on_camera = work.scene_speech(scene)
-        member = speaker(scene) if on_camera and scene.people else None
-        speaking_person = f"{member.name} ({member.looks.rstrip('.')})" if member else ""
+        speech = work.scene_speech(scene)
         frame_picture = step.made_from or picture
         first, last, end = (
             tool.frames(call, frame_picture) if frame_picture is not None else (None, None, None)
         )
         execution_boundary.before_film(call, fixing, picture, end)
         pieces = pieces_for(scene)
-        keep: list[str] = []
-        if one_agent_note.shows_product_only(scene) and (
-            tool.product_movement.strip() or tool.move != "action"
-        ):
-            keep.append(product_clip_direction(tool.move, tool.product_movement))
-        session_id = scene.job.session_id
-        if pieces and session_id is not None:
-            video = scene.job.product.videos.get(position=pieces[0].video)
-            if ReferenceAdBreakdown.objects.filter(session_id=session_id, file=video.file).exists():
-                keep.append(
-                    "Use Video 1 for movement and camera direction. Use the product and branding "
-                    "from the example pictures. Do not copy the video's people, words or brand."
-                )
-        detail = (scene.job.chosen_plan or {}).get(PLAN_DETAIL) or {}
-        prompt = prose_video_prompt(
-            tool.description,
-            tool.sounds,
+        prompt = _film_prompt(
+            scene,
+            tool,
+            pieces,
+            speech,
             line=scene.line,
-            on_camera=on_camera,
-            voice_words=voice,
-            gender=gender,
-            speaker_description=speaking_person,
-            has_end=last is not None,
             has_start=first is not None,
-            pinned=tool.move != "action",
-            camera=tool.camera_words(),
-            actions=tool.actions,
-            keep=" ".join(keep),
-            look=str(detail.get("clip_look") or ""),
+            has_end=last is not None,
         )
         colour = cut_and_send.planned_colour(scene)
         examples = tool.example_items(scene)
@@ -655,7 +690,7 @@ def film(step: SceneStep) -> ProducedItem:
                 end.pk if end and (end.ruling or {}).get("status") == "failed" else None
             ),
             scene_run=run.pk,
-            voice_words=voice,
+            voice_words=speech[0],
             seconds=tool.clip_seconds(scene),
             picture_photos=judge_picture_references(scene, frame_picture, colour)
             if frame_picture is not None
@@ -682,7 +717,7 @@ def film(step: SceneStep) -> ProducedItem:
         assert row.step is not None
         collected = work.collected_clip_file(row.step)
         if not collected or not file_store.exists(collected):
-            _prepare_unbilled_film_retry(call, row, step.scene.job.look)
+            _prepare_unbilled_film_retry(step, row)
     render_try(fixing, row, transcribe=bool(step.line), background_step=step, clip_limit=CLIP_TRIES)
     assert row.clip is not None
     return row.clip

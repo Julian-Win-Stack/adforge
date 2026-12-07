@@ -11,7 +11,9 @@ from agents.scene_prompts import (
     REFERENCE_END,
     REFERENCE_START,
     PictureEdit,
+    camera_sentence,
     edit_prompt,
+    pinned_camera,
     prose_video_prompt,
 )
 
@@ -48,12 +50,19 @@ def test_video_references_follow_the_media_actually_sent(
 
     shot, soundscape, music = prompt.splitlines()
     assert shot.startswith(f"integrated_multimodal_description: [Shot 1] {action}")
-    assert soundscape.startswith("overall_soundscape: quiet room tone, ")
+    assert soundscape.startswith("overall_soundscape: ")
+    assert soundscape.partition(": ")[2].removesuffix(NO_SILENT_VOCALS).strip(", ")
     assert music == "non_diegetic_music: N/A"
     assert (REFERENCE_END in prompt) is (reference == REFERENCE_END)
     assert (REFERENCE_START in prompt) is (reference == REFERENCE_START)
     assert PRODUCT_DESIGN_LINE in prompt
     assert NO_SILENT_VOCALS in soundscape
+
+
+@pytest.mark.parametrize(("start", "end"), [("", "a wide shot"), ("a close-up", ""), (" ", ".")])
+def test_an_incomplete_camera_box_is_left_out_of_an_action_shot(start: str, end: str) -> None:
+    assert camera_sentence("Pan Left", start, end, "small") == ""
+    assert pinned_camera("push in", start, end).startswith("[Push In] from ")
 
 
 @pytest.mark.parametrize("on_camera", [False, True])

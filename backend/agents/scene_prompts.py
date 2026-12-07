@@ -14,6 +14,9 @@ REFERENCE_END = "Image 1 is the first frame and Image 2 is the last frame."
 ONE_SHOT = "One continuous shot, no cuts."
 ON_CAMERA_VOICE = "the speaker's voice close to the phone mic."
 OFF_CAMERA_VOICE = "the presenter's voice off camera."
+_SHOT_PREFIX = "integrated_multimodal_description: [Shot 1]"
+_SOUNDSCAPE_PREFIX = "overall_soundscape: "
+_MUSIC_PART = "non_diegetic_music: N/A"
 
 # A pinned shot moves the camera between the starting picture and its crop.
 PinnedMove = Literal["pull back", "push in"]
@@ -140,19 +143,34 @@ PINNED_CAMERA_PACE = (
 )
 
 
+def _framing(words: str) -> str:
+    return words.strip().rstrip(".").rstrip()
+
+
 def camera_sentence(term: CameraTerm, start: str, end: str, size: CameraSize) -> str:
-    start, end = start.strip().rstrip("."), end.strip().rstrip(".")
-    framing = f" from {start}" if start else ""
-    if end:
-        framing += f" to {end}"
-    return f"[{term}]{framing}, {size} amplitude."
+    start, end = _framing(start), _framing(end)
+    if not start or not end:
+        return ""
+    return f"[{term}] from {start} to {end}, {size} amplitude."
 
 
 def pinned_camera(
     move: PinnedMove, start: str = "", end: str = "", size: CameraSize = "medium"
 ) -> str:
     term, default_start, default_end = _PINNED_FRAMINGS[move]
-    return camera_sentence(term, start.strip() or default_start, end.strip() or default_end, size)
+    return camera_sentence(
+        term, _framing(start) or default_start, _framing(end) or default_end, size
+    )
+
+
+def is_labeled_video_prompt(prompt: str) -> bool:
+    parts = prompt.splitlines()
+    return (
+        len(parts) == 3
+        and parts[0].startswith(f"{_SHOT_PREFIX} ")
+        and parts[1].startswith(_SOUNDSCAPE_PREFIX)
+        and parts[2] == _MUSIC_PART
+    )
 
 
 def prose_video_prompt(
@@ -192,7 +210,6 @@ def prose_video_prompt(
         speech = _off_camera_voice(line, voice_words)
         voice_in_soundscape = OFF_CAMERA_VOICE
     parts = (
-        "[Shot 1]",
         description,
         camera,
         PINNED_CAMERA_PACE if pinned else "",
@@ -209,7 +226,5 @@ def prose_video_prompt(
     if not sound or NOT_NEEDED.match(sound):
         sound = "quiet room tone"
     return (
-        f"integrated_multimodal_description: {shot}\n"
-        f"overall_soundscape: {sound}, {voice_in_soundscape}\n"
-        "non_diegetic_music: N/A"
+        f"{_SHOT_PREFIX} {shot}\n{_SOUNDSCAPE_PREFIX}{sound}, {voice_in_soundscape}\n{_MUSIC_PART}"
     )

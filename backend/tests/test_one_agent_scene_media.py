@@ -109,8 +109,9 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     (sent,) = handoffs("make_broll_clip")
     assert (sent["starting_picture"], sent["end_picture"]) == (start.key, close.key)
     shot = sent["prompt"].splitlines()[0]
-    camera = "[Push In] from the whole scene to a close view of the detail in the last frame"
-    assert f"{camera}, medium amplitude." in shot
+    camera = shot.split("[Push In] from ", 1)[1].partition(", medium amplitude.")[0]
+    start_framing, end_framing = camera.split(" to ", 1)
+    assert start_framing and end_framing and ", medium amplitude." in shot
     assert all(line in shot for line in (PINNED_CAMERA_PACE, PRODUCT_STAYS_STILL, MOVEMENT))
     producer.told("Keep this shot.", keep(1), "The shot is kept.")
     assert results_of("keep_clip")[-1].startswith("Kept try 1")

@@ -443,7 +443,8 @@ def test_a_restarted_film_retries_only_when_a_rejection_was_recorded(
     tried = step.tool_call.scene_run.agent_fix.tries.get(tool_call=step.tool_call)
     assert tried.step is not None and tried.sent is not None
     shot_prompt = tried.video_prompt
-    tried.video_prompt = f"{shot_prompt}\n\n{look}"
+    saved_prompt = shot_prompt if retry_outcome == "another refusal" else ACTION
+    tried.video_prompt = f"{saved_prompt}\n\n{look}"
     tried.sent = tried.sent | {"prompt": tried.video_prompt}
     tried.save(update_fields=["video_prompt", "sent"])
     tried.step.motion_prompt = tried.video_prompt
