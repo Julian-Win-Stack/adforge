@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import pytest
 
-from agents import asked_changes
+from agents import asked_changes, loop
 from chat.models import Session
 from evals.repeated_asks.cases import OwnerMessage
 from gateway.fake import turn
@@ -69,7 +69,11 @@ def test_a_reordered_scene_keeps_its_tries_and_a_scene_number_does_not(
 def test_a_change_is_filed_against_the_owner_message_read_before_the_turn(
     say: Callable[..., None],
     playing: Playing,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The later message lands just after the loop looked for one before the call, so the
+    # call still runs (a message found first stops the batch: test_read_between_calls.py).
+    monkeypatch.setattr(loop, "_owner_wrote_since", lambda *_: False)
     first = OwnerMessage("Move closer to the product.", "passes", "The product is closer.")
     later = "Keep the original music."
 
