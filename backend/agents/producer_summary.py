@@ -13,9 +13,9 @@ from django.utils import timezone
 from chat import messages
 from chat.models import Message, Session
 from gateway.anthropic_adapter import summary_cut
-from gateway.gateway import summarize_producer
+from gateway.gateway import replay_turn, summarize_producer
 from gateway.models import ModelCall
-from gateway.types import Happened, Image, Said, Shown, Summary
+from gateway.types import Happened, Image, Said, Shown, Summary, ToolSpec, Turn
 from jobs import notices
 from jobs.models import SceneStep
 
@@ -23,6 +23,7 @@ from .models import ProducerSummary, SystemNote
 
 logger = logging.getLogger(__name__)
 _AFTER_DELIVERY_KEEP = 3
+_SAFETY_KEEP = 12
 RECOVERY_WITH_PHOTOS = "The photos in use follow."
 RECOVERY_WITHOUT_PHOTOS = "No shop or owner photos need to be shown again."
 
@@ -53,6 +54,76 @@ def _last_turn(session_id: str) -> ModelCall | None:
         .order_by("created_at", "pk")
         .last()
     )
+
+
+def before_turn(
+    session: Session, history: Sequence[Happened], tools: Sequence[ToolSpec], gathered_at: datetime
+) -> list[Happened] | Turn:
+    """Shorten an oversized Producer request once, or recover a turn already paid for."""
+    from . import loop
+
+    rendered = with_summaries(session, history)
+    last = _last_turn(str(session.pk))
+    input_tokens = (last.input_tokens or 0) if last is not None else 0
+    max_pictures = settings.PRODUCER_SUMMARY_SAFETY_PICTURES
+    if sum(len(item.pictures) for item in rendered) <= max_pictures and (
+        last is None
+        or input_tokens < settings.PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS
+        or session.producer_summaries.filter(saved_at__gt=last.created_at).exists()
+    ):
+        # A saved summary already addressed the previous turn's input count.
+        return rendered
+    if last is not None and (paid := replay_turn(last, rendered, tools)) is not None:
+        # A worker may have paid for this same turn before it stopped. Reuse the answer
+        # before changing its conversation and having to pay for it again.
+        return paid
+
+    with transaction.atomic():
+        locked = Session.objects.select_for_update().get(pk=session.pk)
+        if (
+            locked.deleted_at is not None
+            or locked.paused_at is not None
+            or locked.producer_gathered_at != gathered_at
+            or loop.owner_messages_since(locked, gathered_at).exists()
+        ):
+            return rendered
+        attempt, claimed = ProducerSummary.objects.get_or_create(
+            session=session,
+            after_turn=last,
+            reason=ProducerSummary.Reason.SAFETY_LINE,
+            defaults={"input_tokens_before": input_tokens},
+        )
+        if not claimed:
+            return rendered
+        producer_copy, stamp = locked.producer_copy, locked.cut_stamp
+
+    def may_save(locked: Session) -> bool:
+        return (
+            locked.producer_copy == producer_copy
+            and locked.cut_stamp == stamp
+            and locked.producer_gathered_at == gathered_at
+            and not loop.owner_messages_since(locked, gathered_at).exists()
+        )
+
+    if make_summary(attempt, rendered, _SAFETY_KEEP, may_save):
+        rendered = with_summaries(session, history)
+        remaining = sum(len(item.pictures) for item in rendered)
+        if remaining > max_pictures:
+            notices.record(
+                session,
+                notices.CLAUDE_SUMMARY_FAILED,
+                f"The Producer's request still has {remaining} pictures after its safety summary. "
+                f"Its safety line is {max_pictures}.",
+                Message.Level.PROBLEM,
+            )
+    elif attempt.outcome == ProducerSummary.Outcome.NO_CUT:
+        notices.record(
+            session,
+            notices.CLAUDE_SUMMARY_FAILED,
+            "The Producer did not have enough complete messages for a safety summary.",
+            Message.Level.PROBLEM,
+        )
+    return rendered
 
 
 def schedule_after_delivery(session: Session) -> None:

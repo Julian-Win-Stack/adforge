@@ -516,6 +516,7 @@ def _turns(
                         conversation=conversation,
                         tools=tools,
                         done="the work on your ad carried on",
+                        gathered_at=gathered_at,
                         snapshot=snapshot,
                         keep_first_pictures=agent.name == "producer",
                     ),
@@ -635,6 +636,7 @@ def take_a_turn(
     conversation: Sequence[Happened],
     tools: Sequence[ToolSpec],
     done: str,
+    gathered_at: datetime,
     since: datetime | None = None,
     snapshot: str = "",
     keep_first_pictures: bool = False,
@@ -648,7 +650,7 @@ def take_a_turn(
     your ad carried on". If the filter still refuses, agents other than the Producer can
     retry without any pictures. Raises the filter's BlockedBySafetyFilter when every try is
     refused. A `snapshot` is given after the conversation, as take_turn says."""
-    from .producer_summary import with_summaries
+    from .producer_summary import before_turn, with_summaries
 
     refused_pictures = _refused_pictures(session, purpose)
 
@@ -656,7 +658,12 @@ def take_a_turn(
         request = _leaving_out(conversation, omitted, by_key=keep_first_pictures)
         return with_summaries(session, request, omitted=omitted) if keep_first_pictures else request
 
-    first_request = show(refused_pictures)
+    first_request = _leaving_out(conversation, refused_pictures, by_key=keep_first_pictures)
+    if keep_first_pictures:
+        prepared = before_turn(session, first_request, tools, gathered_at)
+        if isinstance(prepared, Turn):
+            return prepared
+        first_request = prepared
     # A picture shown twice is one picture.
     shown = list(
         dict.fromkeys(
