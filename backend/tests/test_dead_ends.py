@@ -345,7 +345,12 @@ def test_a_page_read_again_adds_only_the_photos_the_job_doesnt_have(
     httpserver: HTTPServer,
 ) -> None:
     job = Job.objects.get()
-    kept = list(job.product.photos.order_by("position").values_list("source_url", flat=True))
+    before = list(
+        job.product.photos.order_by("position").values_list(
+            "pk", "position", "source_url", "file", "has_face"
+        )
+    )
+    kept = [url for _pk, _position, url, _file, _has_face in before]
     # The page now also has a copy of its front photo under another name, and a new photo.
     httpserver.expect_request("/cdn/mug-front-copy.png").respond_with_data(
         MUG_FRONT, content_type="image/png"
@@ -358,18 +363,17 @@ def test_a_page_read_again_adds_only_the_photos_the_job_doesnt_have(
         httpserver.url_for("/cdn/mug-back.png"),
     )
 
-    # The picker put the copy in the front photo's copy group.
-    work.save_photos(
-        job,
-        [new, *kept, copy],
-        copies={new: (new,), **{url: (url,) for url in kept}, copy: (kept[0], copy)},
-        faces=frozenset(),
-    )
+    # The identical downloaded bytes prove it is a copy. A new face mark on the copy
+    # cannot change the earlier read's stored photo.
+    assert work.save_photos(job, [new, *kept, copy], faces=frozenset({copy})) == []
 
-    assert list(job.product.photos.order_by("position").values_list("source_url", flat=True)) == [
-        *kept,
-        new,
-    ]
+    after = list(
+        job.product.photos.order_by("position").values_list(
+            "pk", "position", "source_url", "file", "has_face"
+        )
+    )
+    assert after[:-1] == before
+    assert after[-1][2] == new
 
 
 # --- The ad's colour is advice, never a gate ------------------------------------------------
