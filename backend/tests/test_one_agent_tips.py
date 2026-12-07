@@ -85,9 +85,11 @@ def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_action
         "examples that can break include a big hand turn near a tiny product",
     ):
         assert removed not in page.lower()
-    [tip] = [line for line in page.splitlines() if "as a couple" in line]
-    assert "friends or relatives" in tip
-    assert "starting picture" in tip and "film request" in tip
+    people = playbooks.read("people")
+    _, _, two_people = people.partition("\n## Two people in one picture\n")
+    tips = two_people.strip().split("\n\n", maxsplit=1)[0].splitlines()
+    assert len(tips) == 4
+    assert page.count(people) == 1
 
 
 @pytest.mark.parametrize(
