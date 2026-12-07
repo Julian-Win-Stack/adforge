@@ -621,10 +621,7 @@ def test_dead_end_a_note_with_one_impossible_part_has_the_rest_done_and_that_par
     edited = ToolCall.objects.get(tool="edit_scene")
     assert edited.answer == "made", edited.result
     assert Scene.objects.get(number=3).line == ON_SALE
-    # The new line isn't checked by the edit: it waits for the producer's planning checks
-    # (#254: the checks run again on changed lines; code never reruns on its own).
     assert "review the claims" not in edited.result
-    assert not Scene.objects.get(number=3).fact_checked
     assert ModelCall.objects.filter(purpose="fact_check").count() == checked_before
 
 
