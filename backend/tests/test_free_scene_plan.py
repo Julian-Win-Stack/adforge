@@ -500,7 +500,11 @@ def test_a_saved_presenter_from_an_earlier_plan_still_films_and_joins_with_capti
         "Draw the first picture.",
         (
             "draw_scene_picture",
-            {"scene": 1, "description": "Hands hold the product by the window."},
+            {
+                "scene": 1,
+                "real_size": "The whole mug, about a palm high.",
+                "description": "Hands hold the product by the window.",
+            },
         ),
         "I started its picture.",
     )

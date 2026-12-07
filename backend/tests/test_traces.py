@@ -501,6 +501,7 @@ def test_an_ads_trace_name_drops_blanks_and_repeats_and_a_name_with_a_link_is_no
 
 SCENE_REQUEST = {
     "scene": 1,
+    "real_size": "The whole mug, about a palm high.",
     "description": "Hold it by the handle.",
 }
 

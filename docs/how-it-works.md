@@ -55,7 +55,10 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    product gets a whole-person picture at eye level. The tool includes their age, a worn
    shop photo when selected for fit, and product photos for design. The Producer calls
    `draw_scene_picture`
-   with the scene, its own description and any specific references. The tool adds saved
+   with the scene, the product's real size in this picture (its whole size, against what is
+   beside it, and where it sits in the frame), its own description and any specific references.
+   The picture model knows no sizes, so code hands the size words to it beside the description
+   and repeats them when the picture comes back; only a blank size box is refused. The tool adds saved
    product references and every visible cast member's saved picture, then reports the picture
    check. If the Producer leaves out a visible wearer, the draw adds their saved whole-person
    picture and says so in the tool answer. The tool labels those references with their gender

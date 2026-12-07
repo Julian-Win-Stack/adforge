@@ -10,6 +10,7 @@ from adforge import file_store
 from agents import tasks
 from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
+from agents.one_agent_scenes import REAL_SIZE_BOX, REAL_SIZE_LINE
 from agents.scene_agent import draw_starting_picture
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
@@ -36,6 +37,9 @@ pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("
 
 FIRST_DESCRIPTION = "The product stands on a wooden table in soft morning light."
 SECOND_DESCRIPTION = "Frame the product from the side on a dark shelf."
+REAL_SIZE = (
+    "The mug is 9 cm tall, about the height of a palm; the whole mug shows, handle to the right."
+)
 SCENE_LINE = "Look at the details."
 PICTURE_FAILS = {
     **PICTURE_PASSES,
@@ -75,7 +79,12 @@ def saved_plan(session_id: str) -> None:
 
 
 def draw(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
-    return "draw_scene_picture", {"scene": scene, "description": FIRST_DESCRIPTION, **details}
+    return "draw_scene_picture", {
+        "scene": scene,
+        "real_size": REAL_SIZE,
+        "description": FIRST_DESCRIPTION,
+        **details,
+    }
 
 
 def recent_results(fake: FakeModel) -> list[StepFinished]:
@@ -612,3 +621,100 @@ def test_an_excluded_source_photo_blocks_descendant_picture_work(
         assert "owner excluded" in results_of(tool)[-1].casefold()
     assert not steps.held
     assert fake_model.edits_asked == paid_edits
+
+
+def test_the_real_size_reaches_the_picture_model_and_comes_back_with_the_picture(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Draw the first scene.")
+    steps.run_next()
+
+    [drawn] = handoffs("draw_scene_picture")
+    assert FIRST_DESCRIPTION in drawn["prompt"]
+    assert REAL_SIZE_LINE.format(size=REAL_SIZE) in drawn["prompt"]
+    [finished] = recent_results(fake_model)
+    assert REAL_SIZE in finished.text
+    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert REAL_SIZE in (made.sent or {})["form"]["description"]
+
+
+@pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "spaces"])
+def test_a_blank_real_size_is_refused_before_any_work(
+    blank: str, fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw(real_size=blank)]))
+    say("Draw the first scene.")
+
+    [refused] = results_of("draw_scene_picture")
+    assert refused.startswith("Refused:")
+    assert "real_size" in refused and "size" in refused.casefold()
+    assert not steps.held
+    assert not SceneStep.objects.exists()
+    assert not handoffs("draw_scene_picture")
+
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Fill the size and draw it.")
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    steps.run_next()
+    assert len(handoffs("draw_scene_picture")) == 1
+
+
+def test_the_draw_form_asks_for_the_real_size_before_the_description(
+    fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn())
+    say("What picture can we draw?")
+    drawing = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}["draw_scene_picture"]
+    schema = drawing.arguments.model_json_schema()
+    assert "real_size" in schema["required"]
+    fields = list(schema["properties"])
+    assert fields.index("real_size") < fields.index("description")
+    assert schema["properties"]["real_size"]["description"] == REAL_SIZE_BOX
+
+
+def test_a_draw_saved_before_the_real_size_box_still_draws(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Draw the first scene.")
+    saved = ToolCall.objects.get(tool="draw_scene_picture")
+    saved.arguments = {key: value for key, value in saved.arguments.items() if key != "real_size"}
+    saved.save(update_fields=["arguments"])
+
+    steps.run_next()
+
+    [drawn] = handoffs("draw_scene_picture")
+    assert FIRST_DESCRIPTION in drawn["prompt"]
+    assert REAL_SIZE_LINE.format(size="") not in drawn["prompt"]
+    [finished] = recent_results(fake_model)
+    assert finished.pictures
+    assert "real size you gave" not in finished.text
+
+
+def test_a_draw_saved_before_the_box_that_never_started_still_draws_after_a_restart(
+    fake_model: FakeModel, checked: None, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    session = Session.objects.get()
+    ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="draw_scene_picture",
+        call_id="call-saved-before-the-box",
+        arguments={"scene": 1, "description": FIRST_DESCRIPTION},
+        why="Scene 1 opens the ad.",
+    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    say("Carry on.")
+
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    steps.run_next()
+    [drawn] = handoffs("draw_scene_picture")
+    assert FIRST_DESCRIPTION in drawn["prompt"]

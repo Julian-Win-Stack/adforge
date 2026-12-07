@@ -5,7 +5,15 @@ from typing import Any
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import (
+    BaseModel,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    StrictInt,
+    ValidationInfo,
+    model_validator,
+)
 
 from chat import messages
 from chat.models import Attachment
@@ -272,6 +280,27 @@ class CastPick(BaseModel):
     take: str = Field(description="What to take from the cast member's portrait.")
 
 
+REAL_SIZE_BOX = (
+    "The product's real size in this picture. The picture model knows no sizes: it draws only "
+    "what your words and the picked photos show, so a product beside a hand, a body or "
+    "furniture often comes out too small, too big or with part of it missing. Give the "
+    "product's whole real size, every measured part and not only the part this shot is about, "
+    "from the Product card and the option this ad shows; when the page gives no size, estimate "
+    "it from the photos and say it is an estimate. Say that size against what is beside the "
+    "product in this picture, in plain comparison words as well as the number (for example, a "
+    "bag about as wide as the person's shoulders). Say where the whole product is in this "
+    "frame: which parts show, and what hangs, trails, lies behind something or runs out of "
+    "view. When the product is not in this picture, say so here. Code gives these words to the "
+    "picture model with your description."
+)
+REAL_SIZE_BLANK = (
+    "real_size is empty. It holds the product's whole real size in this picture, compared "
+    "with what is beside it, and where the whole product is in the frame (or that the product "
+    "is not in this picture)."
+)
+REAL_SIZE_LINE = "Real size in this picture: {size}"
+
+
 class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
@@ -284,6 +313,7 @@ class DrawScenePicture(AdTool):
 
     name = DRAW_PURPOSE
     scene: int
+    real_size: str = Field(description=REAL_SIZE_BOX)
     description: str = Field(description="The picture in your own words.")
     picks: list[LibraryPick | EarlierPicturePick | CastPick] = Field(
         default_factory=list,
@@ -293,11 +323,28 @@ class DrawScenePicture(AdTool):
         "excluded for this scene can't be used in it.",
     )
 
+    _saved_before_the_box: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _saved_without_real_size(
+        cls, data: Any, handler: ModelWrapValidatorHandler[DrawScenePicture], info: ValidationInfo
+    ) -> DrawScenePicture:
+        """A call saved before the box existed has no real size. Run again after a restart,
+        it still draws, with no size line; a new call is refused a blank box in `run`."""
+        missing = isinstance(data, dict) and "real_size" not in data
+        tool = handler({**data, "real_size": ""} if missing else data)
+        if missing and (info.context or {}).get("restarted"):
+            tool._saved_before_the_box = True
+        return tool
+
     def run(self, call: ToolCall) -> str:
         caution = ""
         with transaction.atomic():
             started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
             if started is None:
+                if not self.real_size.strip() and not self._saved_before_the_box:
+                    raise Refused(REAL_SIZE_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)
@@ -472,6 +519,8 @@ def draw(step: SceneStep) -> ProducedItem:
     prepare_owner_part(step.scene)
     picks, earlier, changes = tool.references(step.scene)
     description = tool.description
+    if tool.real_size.strip():
+        description += "\n" + REAL_SIZE_LINE.format(size=tool.real_size.strip())
     if step.scene.product_setting:
         description += f"\nProduct setting: {step.scene.product_setting}"
     if step.scene.distance:
@@ -501,7 +550,14 @@ def prepare_owner_part(scene: Scene) -> None:
 
 def finished(step: SceneStep, made: ProducedItem | None) -> str:
     assert made is not None
-    return f"Scene {step.scene.number}'s starting picture is ready. {result(made).text}"
+    size = str(step.tool_call.arguments.get("real_size") or "").strip()
+    reminder = (
+        f'The real size you gave for this picture: "{size}". Compare the product\'s size in '
+        "the picture with it before filming. "
+        if size
+        else ""
+    )
+    return f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
 
 
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:

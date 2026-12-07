@@ -192,7 +192,12 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         [
             (
                 "draw_scene_picture",
-                {"ad": job.number, "scene": number, "description": scene["shows"]},
+                {
+                    "ad": job.number,
+                    "scene": number,
+                    "real_size": "The whole mug, about a palm high.",
+                    "description": scene["shows"],
+                },
             )
             for number, scene in enumerate(scenes, 1)
         ],
