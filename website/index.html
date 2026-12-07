@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AdForge · Turn your product page into a video ad</title>
+    <meta
+      name="description"
+      content="Paste your product link. AdForge reads your page, plans the ad with you in a chat, and makes a short vertical video ad for your shop."
+    />
+    <meta property="og:type" content="website" />
+    <meta
+      property="og:title"
+      content="AdForge · Turn your product page into a video ad"
+    />
+    <meta
+      property="og:description"
+      content="Paste your product link. AdForge plans the ad with you in a chat and makes a short vertical video ad for your shop."
+    />
+    <meta name="theme-color" content="#100e0c" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="/fonts/inter.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/bricolage-grotesque.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <style>
+      /* The app's own look (docs/app-style.md): warm dark greys, the Ember light at the top,
+         white main buttons, Ember on the brand and the words that matter. The values are
+         copied from :root in frontend/src/styles.css. Class names never start with an
+         advert word, so ad blockers leave the page whole. */
+      @font-face {
+        font-family: "Inter";
+        src: url("/fonts/inter.woff2") format("woff2");
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+      }
+
+      @font-face {
+        font-family: "Bricolage Grotesque";
+        src: url("/fonts/bricolage-grotesque.woff2") format("woff2");
+        font-style: normal;
+        font-weight: 600 700;
+        font-display: swap;
+      }
+
+      :root {
+        color-scheme: dark;
+        --bg: #100e0c;
+        --surface: #1f1b17;
+        --surface-2: #2a251f;
+        --border: rgba(255, 236, 214, 0.09);
+        --border-strong: rgba(255, 236, 214, 0.18);
+        --text: #f5f1eb;
+        --text-2: #b8aea3;
+        --text-3: #857b70;
+        --accent: #ff7a45;
+        --accent-ink: #1a0d06;
+        --accent-ground: linear-gradient(140deg, #ff9a5c, #ff5f3a);
+        --accent-text: #ffa27a;
+        --accent-tint: rgba(255, 122, 69, 0.1);
+        --accent-tint-edge: rgba(255, 122, 69, 0.34);
+        --box-ground: linear-gradient(180deg, #27221c, #1f1b17);
+        --shadow-box:
+          0 22px 60px rgba(0, 0, 0, 0.55),
+          inset 0 1px 0 rgba(255, 236, 214, 0.07);
+        --shadow-ember-small: 0 4px 14px rgba(255, 110, 60, 0.35);
+        --glow:
+          radial-gradient(
+            760px 400px at 20% -8%,
+            rgba(255, 122, 69, 0.26),
+            transparent 68%
+          ),
+          radial-gradient(
+            640px 360px at 92% -12%,
+            rgba(255, 64, 112, 0.14),
+            transparent 70%
+          );
+        --main-button: #f2f2f3;
+        --main-button-hover: #d6d6d9;
+        --main-button-ink: #111112;
+        --radius-8: 8px;
+        --radius-12: 12px;
+        --radius-18: 18px;
+        --radius-pill: 999px;
+        --font:
+          "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+        --font-display: "Bricolage Grotesque", var(--font);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font);
+        font-size: 16px;
+        line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        position: relative;
+        isolation: isolate;
+        min-height: 100vh;
+      }
+
+      /* The chat's warm light and faint film grain, behind the top of the page. */
+      body::before,
+      body::after {
+        content: "";
+        position: absolute;
+        inset: 0 0 auto;
+        height: 900px;
+        pointer-events: none;
+      }
+
+      body::before {
+        z-index: -2;
+        background: var(--glow);
+      }
+
+      body::after {
+        z-index: -1;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23noise)'/%3E%3C/svg%3E");
+        opacity: 0.07;
+        mix-blend-mode: overlay;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      .wrap {
+        width: min(1120px, 100% - 40px);
+        margin: 0 auto;
+      }
+
+      /* Top bar */
+      .site-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 72px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        text-decoration: none;
+      }
+
+      .brand-mark {
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: var(--radius-8);
+        background: var(--accent-ground);
+        color: var(--accent-ink);
+        box-shadow: var(--shadow-ember-small);
+      }
+
+      .brand-name {
+        font-family: var(--font-display);
+        font-weight: 700;
+        font-size: 20px;
+        letter-spacing: -0.03em;
+      }
+
+      /* Buttons */
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 44px;
+        padding: 0 22px;
+        border-radius: var(--radius-pill);
+        font-weight: 600;
+        font-size: 15px;
+        text-decoration: none;
+        white-space: nowrap;
+        transition:
+          background 120ms,
+          border-color 120ms;
+      }
+
+      .button-main {
+        background: var(--main-button);
+        color: var(--main-button-ink);
+      }
+
+      .button-main:hover {
+        background: var(--main-button-hover);
+      }
+
+      .button-quiet {
+        border: 1px solid var(--border-strong);
+        color: var(--text);
+      }
+
+      .button-quiet:hover {
+        background: var(--surface-2);
+      }
+
+      .button-small {
+        height: 38px;
+        padding: 0 18px;
+        font-size: 14px;
+      }
+
+      .button:focus-visible,
+      .brand:focus-visible,
+      .site-footer a:focus-visible {
+        outline: 2px solid var(--border-strong);
+        outline-offset: 3px;
+      }
+
+      /* First screen */
+      .hero {
+        display: grid;
+        grid-template-columns: 1.05fr 0.95fr;
+        align-items: center;
+        gap: 56px;
+        padding: 64px 0 96px;
+      }
+
+      .eyebrow {
+        display: inline-block;
+        margin: 0 0 20px;
+        padding: 5px 12px;
+        border: 1px solid var(--accent-tint-edge);
+        border-radius: var(--radius-pill);
+        background: var(--accent-tint);
+        color: var(--accent-text);
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      h1,
+      h2,
+      h3 {
+        font-family: var(--font-display);
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+
+      h1 {
+        font-size: 56px;
+        line-height: 1.04;
+      }
+
+      .ember {
+        color: var(--accent);
+      }
+
+      .lead {
+        margin: 22px 0 32px;
+        max-width: 520px;
+        color: var(--text-2);
+        font-size: 18px;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+
+      .note {
+        margin: 16px 0 0;
+        color: var(--text-3);
+        font-size: 14px;
+      }
+
+      /* A still of the app's chat: the link, the ideas, the finished video. */
+      .preview {
+        padding: 20px;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-18);
+        background: var(--box-ground);
+        box-shadow: var(--shadow-box);
+      }
+
+      .preview-row {
+        display: flex;
+        margin-bottom: 14px;
+      }
+
+      .preview-row-owner {
+        justify-content: flex-end;
+      }
+
+      .bubble {
+        max-width: 85%;
+        padding: 10px 14px;
+        border-radius: var(--radius-18);
+        font-size: 14px;
+      }
+
+      .bubble-owner {
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        color: var(--text);
+      }
+
+      .bubble-agent {
+        padding-left: 0;
+        color: var(--text-2);
+      }
+
+      .bubble-agent strong {
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      .ideas {
+        display: grid;
+        gap: 8px;
+        margin: 0 0 16px;
+        padding: 0;
+        list-style: none;
+      }
+
+      .idea {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-12);
+        background: var(--surface);
+        font-size: 14px;
+      }
+
+      .idea-picked {
+        border-color: var(--accent-tint-edge);
+        background: var(--accent-tint);
+      }
+
+      .idea-dot {
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        width: 18px;
+        height: 18px;
+        border: 1px solid var(--border-strong);
+        border-radius: 50%;
+      }
+
+      .idea-picked .idea-dot {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+
+      .idea-time {
+        margin-left: auto;
+        color: var(--text-3);
+        font-size: 13px;
+      }
+
+      .finished {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-12);
+        background: var(--surface);
+      }
+
+      .finished-frame {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 54px;
+        aspect-ratio: 9 / 16;
+        border-radius: var(--radius-8);
+        background:
+          radial-gradient(
+            60px 80px at 30% 20%,
+            rgba(255, 154, 92, 0.55),
+            transparent 70%
+          ),
+          linear-gradient(170deg, #3a2a20, #1a1410);
+      }
+
+      .play {
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: var(--accent-ground);
+        color: var(--accent-ink);
+        box-shadow: var(--shadow-ember-small);
+      }
+
+      .finished-text {
+        display: grid;
+        gap: 2px;
+        font-size: 14px;
+      }
+
+      .finished-text span {
+        color: var(--text-3);
+        font-size: 13px;
+      }
+
+      /* Sections */
+      .section {
+        padding: 88px 0;
+        border-top: 1px solid var(--border);
+      }
+
+      .section-head {
+        max-width: 640px;
+        margin-bottom: 40px;
+      }
+
+      h2 {
+        font-size: 36px;
+        line-height: 1.1;
+      }
+
+      .section-head p {
+        margin: 14px 0 0;
+        color: var(--text-2);
+        font-size: 17px;
+      }
+
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .card {
+        padding: 24px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-18);
+        background: var(--surface);
+      }
+
+      .card h3 {
+        font-size: 20px;
+        margin-bottom: 8px;
+      }
+
+      .card p {
+        margin: 0;
+        color: var(--text-2);
+      }
+
+      .step-number {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        margin-bottom: 18px;
+        border-radius: 50%;
+        background: var(--accent-ground);
+        color: var(--accent-ink);
+        font-family: var(--font-display);
+        font-weight: 700;
+        box-shadow: var(--shadow-ember-small);
+      }
+
+      /* Last call */
+      .closing {
+        padding: 56px 40px;
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-18);
+        background: var(--box-ground);
+        box-shadow: var(--shadow-box);
+        text-align: center;
+      }
+
+      .closing p {
+        margin: 14px auto 28px;
+        max-width: 520px;
+        color: var(--text-2);
+        font-size: 17px;
+      }
+
+      .closing .actions {
+        justify-content: center;
+      }
+
+      .site-footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 40px 0 48px;
+        color: var(--text-3);
+        font-size: 14px;
+      }
+
+      .site-footer nav {
+        display: flex;
+        gap: 20px;
+      }
+
+      .site-footer a {
+        text-decoration: none;
+      }
+
+      .site-footer a:hover {
+        color: var(--text);
+      }
+
+      @media (max-width: 880px) {
+        .hero {
+          grid-template-columns: 1fr;
+          gap: 40px;
+          padding: 32px 0 64px;
+        }
+
+        h1 {
+          font-size: 40px;
+        }
+
+        .cards {
+          grid-template-columns: 1fr;
+        }
+
+        .section {
+          padding: 64px 0;
+        }
+
+        h2 {
+          font-size: 30px;
+        }
+
+        .closing {
+          padding: 40px 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="site-header">
+        <a class="brand" href="/" aria-label="AdForge home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z"
+              />
+            </svg>
+          </span>
+          <span class="brand-name">AdForge</span>
+        </a>
+        <!-- /login sends the visitor to the app on this domain (deploy/Caddyfile). -->
+        <a class="button button-main button-small" href="/login">Log in</a>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div>
+            <p class="eyebrow">For small online shops</p>
+            <h1>
+              Turn your product page into a <span class="ember">video ad</span>.
+            </h1>
+            <p class="lead">
+              Paste your product link. AdForge reads your page, plans the ad
+              with you in a chat, and makes a short vertical video ad for Reels
+              and TikTok.
+            </p>
+            <div class="actions">
+              <a class="button button-main" href="/login">Log in</a>
+              <a class="button button-quiet" href="mailto:hello@adforge.media"
+                >Get early access</a
+              >
+            </div>
+            <p class="note">Invite only for now.</p>
+          </div>
+
+          <div class="preview" aria-hidden="true">
+            <div class="preview-row preview-row-owner">
+              <div class="bubble bubble-owner">
+                yourshop.com/products/silver-bird-necklace
+              </div>
+            </div>
+            <div class="preview-row">
+              <div class="bubble bubble-agent">
+                I read your page and your photos.
+                <strong>Here are three ideas</strong> for your ad:
+              </div>
+            </div>
+            <ul class="ideas">
+              <li class="idea idea-picked">
+                <span class="idea-dot">
+                  <svg
+                    width="10"
+                    height="10"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="4"
+                  >
+                    <path d="M5 12l5 5L20 7" />
+                  </svg>
+                </span>
+                A gift she opens on her birthday
+                <span class="idea-time">15 s</span>
+              </li>
+              <li class="idea">
+                <span class="idea-dot"></span>
+                Three birds, one necklace
+                <span class="idea-time">15 s</span>
+              </li>
+              <li class="idea">
+                <span class="idea-dot"></span>
+                From the box to her neck
+                <span class="idea-time">30 s</span>
+              </li>
+            </ul>
+            <div class="finished">
+              <div class="finished-frame">
+                <span class="play">
+                  <svg
+                    width="10"
+                    height="10"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M7 4l13 8-13 8z" />
+                  </svg>
+                </span>
+              </div>
+              <div class="finished-text">
+                Your ad is ready
+                <span>Vertical video · music and words on screen</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" aria-labelledby="how">
+          <div class="section-head">
+            <h2 id="how">How it works</h2>
+            <p>Three steps, all in one chat. No camera, no editing software.</p>
+          </div>
+          <ol class="cards">
+            <li class="card">
+              <span class="step-number">1</span>
+              <h3>Paste your link</h3>
+              <p>
+                AdForge reads your product page and gathers your photos and
+                details.
+              </p>
+            </li>
+            <li class="card">
+              <span class="step-number">2</span>
+              <h3>Pick an idea</h3>
+              <p>
+                It offers a few ideas for your ad. Choose one, or say what you
+                want in your own words.
+              </p>
+            </li>
+            <li class="card">
+              <span class="step-number">3</span>
+              <h3>Get your video</h3>
+              <p>
+                It makes every scene, adds music and words on screen, and edits
+                the ad for you.
+              </p>
+            </li>
+          </ol>
+        </section>
+
+        <section class="section" aria-labelledby="why">
+          <div class="section-head">
+            <h2 id="why">Made for shops without a video team</h2>
+          </div>
+          <ul class="cards">
+            <li class="card">
+              <h3>Your real product</h3>
+              <p>
+                Every ad is built from your own product page and photos, not a
+                stock template.
+              </p>
+            </li>
+            <li class="card">
+              <h3>Your words count</h3>
+              <p>
+                Prices, details and claims come from your page and what you tell
+                it.
+              </p>
+            </li>
+            <li class="card">
+              <h3>Change it by asking</h3>
+              <p>
+                Want a different idea, music or ending? Say so in the chat and
+                it remakes the ad.
+              </p>
+            </li>
+          </ul>
+        </section>
+
+        <section class="section" aria-labelledby="start">
+          <div class="closing">
+            <h2 id="start">Ready to see your product in a video ad?</h2>
+            <p>
+              AdForge is opening to shops one at a time. Write to us and we'll
+              send you an invite.
+            </p>
+            <div class="actions">
+              <a class="button button-main" href="mailto:hello@adforge.media"
+                >Get early access</a
+              >
+              <a class="button button-quiet" href="/login">Log in</a>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="site-footer">
+        <span>© 2026 AdForge</span>
+        <nav aria-label="Footer">
+          <a href="mailto:hello@adforge.media">hello@adforge.media</a>
+          <a href="/login">Log in</a>
+        </nav>
+      </footer>
+    </div>
+  </body>
+</html>

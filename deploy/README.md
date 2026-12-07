@@ -5,7 +5,8 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
 
 - Caddy is the only thing reachable from outside (ports 80 and 443). It gets the https
   certificate by itself, asks for the password (the lock), passes `/api` to Django, and
-  serves `/media` and the built page.
+  serves `/media` and the built page. At the website's own domain it serves the website
+  (`website/`), whose Log in buttons go to the app at that domain's `app.` name.
 - The API is also open on the machine itself at `http://127.0.0.1:8000`, without the lock,
   for scripts run there. Every call still needs an account (see Accounts): scripts send the
   machine key.
@@ -18,7 +19,7 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
 | `compose.yml` | The services. Run from the repo root: `docker compose -f deploy/compose.yml ...` |
 | `backend.Dockerfile` | `backend/Dockerfile` plus gunicorn and `cloud_settings.py` |
 | `cloud_settings.py` | The usual settings, with Django's errors printed to the logs |
-| `web.Dockerfile`, `Caddyfile` | The built page and Caddy |
+| `web.Dockerfile`, `Caddyfile` | The built page, the website and Caddy |
 | `deploy.sh` | Builds new code, waits until no ad is being made, saves the database, restarts |
 | `backup.sh` | Nightly database backup, run by cron |
 | `cloud-init.yaml` | What a new machine runs on its first start |
@@ -29,9 +30,11 @@ Postgres, Redis, Django (gunicorn), ONE Celery worker, Celery beat, and Caddy in
 
 ```
 SITE_ADDRESS=<the machine's name>.<region>.cloudapp.azure.com
+# With a domain: SITE_ADDRESS="app.<domain>, <the machine's name>.<region>.cloudapp.azure.com"
+# WEBSITE_ADDRESS=<domain>        the website; leave it out of SITE_ADDRESS, or Caddy refuses both
 DJANGO_SECRET_KEY=<long random>
 DJANGO_DEBUG=0
-DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS>,localhost,127.0.0.1,backend
+DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS>,localhost,127.0.0.1,backend   every SITE_ADDRESS name; the first makes manage.py invite links
 ADFORGE_MACHINE_KEY=<long random>   scripts on the machine send it (python3 -c "import secrets; print(secrets.token_urlsafe(48))")
 # WORKER_CONCURRENCY=48          how many tasks the one worker runs at once
 # WORKER_MAX_MEMORY_KB=1500000   a worker process past this is replaced after its task
