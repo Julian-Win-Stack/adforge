@@ -12,7 +12,7 @@ from agents import cut
 from agents.loop import MID_WORK, SYSTEM_NOTE
 from agents.models import ToolCall
 from agents.producer import PRODUCER
-from chat import messages
+from chat import messages, waiting_messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs.models import SceneStep
@@ -220,3 +220,30 @@ def test_a_skipped_call_asked_for_again_after_the_message_runs(
     assert first.result == cut.OWNER_WROTE_NOT_RUN
     assert not again.result.startswith(("Refused", "Not run"))
     assert SceneStep.objects.filter(tool_call=again).exists()
+
+
+def test_an_owner_message_a_check_also_took_still_stops_the_batch(
+    api: APIClient,
+    fake_model: FakeModel,
+    checked: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def written_and_taken() -> None:
+        write(api, session_id, "Make it calmer.")
+        waiting_messages.read_for_check(Session.objects.get(pk=session_id), owner_only=True)
+
+    written_on_read(monkeypatch, 1, written_and_taken)
+    fake_model.respond(
+        "produce",
+        turn(says="Reading, then drawing.", calls=[READ, scene_call(1, WHY)]),
+        turn(says="Calmer it is."),
+    )
+
+    say("Read the ad and make scene 1")
+
+    assert results_of("draw_scene_picture") == [cut.OWNER_WROTE_NOT_RUN]
+    assert not SceneStep.objects.exists()
+    assert what_the_user_said(given_to_the_producer(producer_turns()))[-1] == "Make it calmer."

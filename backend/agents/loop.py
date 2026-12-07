@@ -605,13 +605,10 @@ def _is_cut(call: ToolCall) -> bool:
 
 def _owner_wrote_since(session: Session, read_up_to: int) -> bool:
     """Whether the shop owner sent a message the Producer will be given after the turn that
-    read up to `read_up_to`: a pasted page is code's to read, and a message a check took
-    isn't given to it."""
+    read up to `read_up_to`. A pasted page is code's to read. One a check also took is still
+    given to the Producer, so it counts."""
     return session.messages.filter(
-        role=Message.Role.USER,
-        seq__gt=read_up_to,
-        pasted_page=False,
-        taken_by_code=False,
+        role=Message.Role.USER, seq__gt=read_up_to, pasted_page=False
     ).exists()
 
 
