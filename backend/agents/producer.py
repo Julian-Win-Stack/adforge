@@ -137,7 +137,7 @@ from .one_agent_pictures import (
     UseShopPhoto,
 )
 from .one_agent_scenes import DrawScenePicture, SetOwnerPart
-from .plan_card import OneAgentShowPlanCard, TakeOwnersIdea
+from .plan_card import ChangeIdeas, OneAgentShowPlanCard, TakeOwnersIdea
 from .plan_tools import OneAgentWritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
 from .producer_common import _a_checked_scene as _a_checked_scene
@@ -286,6 +286,7 @@ PRODUCER = Agent(
         BreakDownReferenceAd,
         CantUseOwnerFiles,
         OneAgentShowPlanCard,
+        ChangeIdeas,
         TakeOwnersIdea,
         OneAgentWritePlan,
         CreateCastPerson,

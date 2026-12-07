@@ -6,6 +6,7 @@ import {
   type Message,
   type PlanCard,
   type PlanCardAnswer,
+  type PlanCardChanges,
 } from "./api";
 import { PlanCardView } from "./PlanCard";
 import { wordCount } from "./PagePanel";
@@ -24,6 +25,7 @@ export function ChatMessage({
   cardStates,
   cardAnswers,
   answerCard,
+  changeCard,
   producerReadUpTo,
   pendingPastedPages,
   taken,
@@ -36,6 +38,7 @@ export function ChatMessage({
   cardStates: Map<number, CardState>;
   cardAnswers: Map<number, PlanCard["answer"]>;
   answerCard: (card: number, answer: PlanCardAnswer) => Promise<void>;
+  changeCard: (card: number, changes: PlanCardChanges) => Promise<void>;
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
   taken: readonly number[];
@@ -95,6 +98,7 @@ export function ChatMessage({
                 state={cardStates.get(message.plan_card.id) ?? "open"}
                 answer={cardAnswers.get(message.plan_card.id) ?? message.plan_card.answer}
                 onAnswer={(answer) => answerCard(message.plan_card!.id, answer)}
+                onChangeIdeas={(changes) => changeCard(message.plan_card!.id, changes)}
                 onGiftBox={
                   sessionId === null
                     ? undefined

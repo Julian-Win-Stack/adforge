@@ -1709,8 +1709,57 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
 .plan-card-inner {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-self: start;
   padding-top: 4px;
+}
+
+.plan-card-changed {
+  padding-inline: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  font-weight: 500;
+}
+
+.plan-card-change {
+  display: grid;
+  grid-column: 2 / -1;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.plan-card-change-box {
+  width: 100%;
+  min-height: 56px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-14);
+  resize: none;
+  field-sizing: content;
+}
+
+.plan-card-change-box::placeholder {
+  color: var(--text-3);
+}
+
+.plan-card-change-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.plan-card-change-note {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
 }
 
 .plan-card-shots-toggle {

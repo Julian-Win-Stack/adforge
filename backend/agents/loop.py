@@ -925,7 +925,7 @@ def settle(
     # One that had started before a worker stopped carries on as running work does: the hold
     # a Pause puts on the work only refuses work not started yet.
     began = restarted and call.started_at is not None
-    if restarted and not committed and call.tool == "show_plan_card":
+    if restarted and not committed and call.tool in ("show_plan_card", "change_ideas"):
         from .plan_card import saved_card_answer
 
         committed = saved_card_answer(call)

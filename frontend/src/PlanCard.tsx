@@ -14,6 +14,7 @@ import {
   type CardQuestion,
   type PlanCard,
   type PlanCardAnswer,
+  type PlanCardChanges,
 } from "./api";
 import { CheckIcon, ChevronIcon } from "./icons";
 import { PickedWords } from "./Passages";
@@ -81,6 +82,7 @@ export function PlanCardView({
   state,
   answer,
   onAnswer,
+  onChangeIdeas,
   onGiftBox,
 }: {
   card: PlanCard;
@@ -90,6 +92,8 @@ export function PlanCardView({
   state: CardState;
   answer: PlanCard["answer"];
   onAnswer: (answer: PlanCardAnswer) => Promise<void>;
+  /** Sends notes on named ideas; the Producer rewrites only those. */
+  onChangeIdeas?: (changes: PlanCardChanges) => Promise<void>;
   onGiftBox?: (photo: File | null) => Promise<PlanCard>;
 }) {
   const savedGiftBoxUrl = card.gift_box?.url ?? null;
@@ -140,7 +144,12 @@ export function PlanCardView({
   );
   const [idea, setIdea] = useState("");
   const modern = card.buy !== undefined;
-  const [selectedIdeas, setSelectedIdeas] = useState<number[]>(() => (plans ? [plans.pick] : []));
+  const [selectedIdeas, setSelectedIdeas] = useState<number[]>(() =>
+    Array.isArray(card.ticked) ? card.ticked : plans ? [plans.pick] : [],
+  );
+  // The owner's notes on ideas to change, by the idea's index; a key is an open box.
+  const [notes, setNotes] = useState<Record<number, string>>({});
+  const noted = Object.values(notes).some((note) => note.trim() !== "");
   const [step, setStep] = useState(0);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -210,7 +219,7 @@ export function PlanCardView({
   const last = step >= steps - 1;
   const onIdeas = plans !== undefined && step === 0;
   const question = questions[plans ? step - 1 : step];
-  const ready = !plans || selectedIdeas.length > 0 || idea.trim() !== "";
+  const ready = noted || !plans || selectedIdeas.length > 0 || idea.trim() !== "";
   const shownChoice = (() => {
     if (question === undefined) return undefined;
     const saved = answered ? savedChoice(question) : choices[question.key];
@@ -238,10 +247,32 @@ export function PlanCardView({
     }
   }
 
-  /** What the main button does: the next step, or on the last one, send the card. */
+  /** Sends the notes, not a go: nothing is made, and the card stays as it is until the
+   * Producer replaces it. */
+  async function askChanges() {
+    if (!onChangeIdeas || sending || readOnly) return;
+    setSending(true);
+    setProblem(null);
+    try {
+      await onChangeIdeas({
+        notes: Object.fromEntries(Object.entries(notes).filter(([, note]) => note.trim() !== "")),
+        ideas: selectedIdeas,
+      });
+      setNotes({});
+    } catch (error) {
+      setProblem(error instanceof ApiError ? error.message : "That didn't go through. Try again.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  /** What the main button does: send change notes, the next step, or on the last one, send
+   * the card. */
   function goOn() {
     if (!ready || sending) return;
-    if (!last) {
+    if (noted) {
+      void askChanges();
+    } else if (!last) {
       setStep((was) => was + 1);
     } else if (selectedIdeas.length === 0) {
       void send({ choices, idea: idea.trim() });
@@ -366,6 +397,21 @@ export function PlanCardView({
                   readOnly={readOnly}
                   disabled={sending}
                   onChoose={() => chooseIdea(index)}
+                  note={
+                    !readOnly && onChangeIdeas && choice.shots?.length
+                      ? {
+                          text: notes[index],
+                          disabled: sending,
+                          onChange: (text) =>
+                            setNotes((was) => {
+                              if (text !== null) return { ...was, [index]: text };
+                              const rest = { ...was };
+                              delete rest[index];
+                              return rest;
+                            }),
+                        }
+                      : undefined
+                  }
                   giftBox={
                     choice.gift_box_ask && (!readOnly || giftBoxUrl)
                       ? {
@@ -422,9 +468,13 @@ export function PlanCardView({
               </p>
             )}
             <div className="plan-card-foot">
-              {onIdeas && modern && <span className="plan-card-hint">Pick one or more.</span>}
+              {noted ? (
+                <span className="plan-card-hint">Nothing is made yet.</span>
+              ) : (
+                onIdeas && modern && <span className="plan-card-hint">Pick one or more.</span>
+              )}
               <button type="submit" className="plan-card-go" disabled={sending || !ready}>
-                {last ? make : "Next"}
+                {noted ? "Update the ideas" : last ? make : "Next"}
               </button>
             </div>
           </>
@@ -445,6 +495,7 @@ function IdeaRow({
   readOnly,
   disabled,
   onChoose,
+  note,
   giftBox,
 }: {
   /** The row's place on the card: its question and choice. */
@@ -460,9 +511,12 @@ function IdeaRow({
   readOnly: boolean;
   disabled: boolean;
   onChoose: () => void;
+  /** The idea's change box on an open card: its text, or undefined while closed. */
+  note?: ChangeNote;
   giftBox?: GiftBox;
 }) {
   const shotsListId = useId();
+  const noteId = useId();
   const [shotsOpen, setShotsOpen] = useState(false);
   // An idea with shots tells the whole ad: its name, sentence, facts and what it sells, with
   // the shots behind a button. An older idea keeps its kind, length and first seconds.
@@ -485,6 +539,7 @@ function IdeaRow({
           <PickedWords text={choice.title} place={`${place}:title`} inButton={!readOnly} />
         </span>
         {recommended && <span className="plan-card-pick">Agent's pick</span>}
+        {choice.changed && <span className="plan-card-changed">Changed</span>}
       </span>
       {!wholeAd && (
         <span className="plan-card-kind">
@@ -543,6 +598,18 @@ function IdeaRow({
             >
               {shotsOpen ? "Hide the shots" : `See the ${choice.shots.length} shots`}
             </button>
+            {note && note.text === undefined && (
+              <button
+                type="button"
+                className="plan-card-shots-toggle"
+                aria-expanded={false}
+                aria-controls={noteId}
+                disabled={note.disabled}
+                onClick={() => note.onChange("")}
+              >
+                Change this idea
+              </button>
+            )}
           </span>
           {shotsOpen && (
             <span id={shotsListId} className="plan-card-shots" role="list" aria-label="Shots">
@@ -568,6 +635,38 @@ function IdeaRow({
               place={`${place}:different`}
               inButton={!readOnly}
             />
+          </span>
+        </span>
+      )}
+      {note && note.text !== undefined && (
+        <span
+          id={noteId}
+          className="plan-card-change"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <textarea
+            className="plan-card-change-box"
+            aria-label="What should change in this idea?"
+            placeholder="What should change in this idea?"
+            rows={2}
+            value={note.text}
+            disabled={note.disabled}
+            autoFocus
+            onChange={(event) => note.onChange(event.target.value)}
+          />
+          <span className="plan-card-change-foot">
+            <span className="plan-card-change-note">
+              Only this idea is rewritten. The others stay word for word.
+            </span>
+            <button
+              type="button"
+              className="plan-card-gift-box-link"
+              disabled={note.disabled}
+              onClick={() => note.onChange(null)}
+            >
+              Don't change
+            </button>
           </span>
         </span>
       )}
@@ -621,6 +720,13 @@ function IdeaRow({
     </button>
   );
 }
+
+type ChangeNote = {
+  text: string | undefined;
+  disabled: boolean;
+  /** New text, "" to open the box, or null to close it and drop the note. */
+  onChange: (text: string | null) => void;
+};
 
 type GiftBox = {
   url: string | null;

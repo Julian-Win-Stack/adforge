@@ -4,6 +4,7 @@ The Session owns the card and the owner can answer it once. Stored Plan cards st
 this endpoint and can be shown or answered using their original choices.
 """
 
+import copy
 import math
 from collections.abc import Sequence
 from typing import Any, Literal, Self
@@ -485,24 +486,7 @@ class ShowPlanCard(Tool):
         return questions, option_named
 
     def _tidied_idea(self, number: int, idea: Idea, changed: list[str]) -> Idea:
-        update: dict[str, Any] = {}
-        if not idea.title.strip():
-            update["title"] = f"Idea {number}"
-        blank = [
-            name
-            for name, said in (
-                ("kind", idea.kind),
-                ("title", idea.title),
-                ("built_on", idea.built_on),
-                ("opens", idea.opens),
-                ("why", idea.why),
-            )
-            if not said.strip()
-        ]
-        if blank:
-            update.update({name: "" for name in blank if name != "title"})
-            changed.append(f"idea {number} shows without its blank {', '.join(blank)}")
-        return idea.model_copy(update=update) if update else idea
+        return _tidied_base_idea(number, idea, changed)
 
     def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if not self.ideas:
@@ -568,11 +552,35 @@ class ShowPlanCard(Tool):
         }
 
 
+def _tidied_base_idea(number: int, idea: Idea, changed: list[str]) -> Idea:
+    """The idea with a blank name or line fixed, and what was changed, in plain words."""
+    update: dict[str, Any] = {}
+    if not idea.title.strip():
+        update["title"] = f"Idea {number}"
+    blank = [
+        name
+        for name, said in (
+            ("kind", idea.kind),
+            ("title", idea.title),
+            ("built_on", idea.built_on),
+            ("opens", idea.opens),
+            ("why", idea.why),
+        )
+        if not said.strip()
+    ]
+    if blank:
+        update.update({name: "" for name in blank if name != "title"})
+        changed.append(f"idea {number} shows without its blank {', '.join(blank)}")
+    return idea.model_copy(update=update) if update else idea
+
+
 class OneAgentShowPlanCard(ShowPlanCard):
     """Show the Ideas card after reading the product page. The card carries all your questions.
     End your turn here and wait for the shop owner's go. A new card replaces an open one.
     While an ad is being made, change it through its plan; a card can start new ads once those
-    are finished."""
+    are finished. When the owner asks to change some of the ideas on the open card, by name or
+    with the card's change boxes, use change_ideas instead: the owner has already read the
+    others. Show a whole new card when they ask for new ideas."""
 
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
@@ -589,68 +597,16 @@ class OneAgentShowPlanCard(ShowPlanCard):
     def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
         if problem := super()._problem(job, question_numbers):
             return problem
-        for box in ("story", "special_shot", "reason_seen"):
-            for number, idea in enumerate(self.ideas, start=1):
-                if box == "story" and box not in idea.model_fields_set:
-                    continue  # The saved call predates the story box.
-                if not getattr(idea, box).strip():
-                    return f"idea {number}, {idea.title!r}, has a blank {box} box."
-        for number, idea in enumerate(self.ideas, start=1):
-            for shot_number, shot in enumerate(idea.shots, start=1):
-                for box in ("product_where", "differs_from_before"):
-                    if not getattr(shot, box).strip():
-                        return (
-                            f"idea {number}, {idea.title!r}, shot {shot_number} has a blank "
-                            f"{box} box."
-                        )
-        given = _page_length(job)
-        for number, idea in enumerate(self.ideas, start=1):
-            if problem := _shots_problem(idea, given):
-                return f"idea {number}, {idea.title!r}, {problem}"
-        return None
+        return _ideas_problem(list(enumerate(self.ideas, start=1)), _page_length(job))
 
     def _tidied_idea(self, number: int, idea: Idea, changed: list[str]) -> Idea:
-        tidy = super()._tidied_idea(number, idea, changed)
-        assert isinstance(tidy, OneAgentIdea)
-        shots: list[Shot] = []
-        for shot_number, shot in enumerate(tidy.shots, start=1):
-            if not shot.shows.strip():
-                changed.append(f"idea {number}'s shot {shot_number} had no words and was dropped")
-                continue
-            words = max(shot.spoken_words, 0)
-            if shot.spoken_words < 0:
-                changed.append(
-                    f"idea {number}'s shot {shot_number} had {shot.spoken_words} spoken words, "
-                    "read as 0"
-                )
-            seconds = shot.seconds
-            needed = words / pace.FIXED_WORDS_PER_SECOND + pace.SECONDS_AFTER_THE_LINE
-            if words and seconds + 1e-6 < needed:
-                seconds = round(needed, 1)
-                changed.append(
-                    f"idea {number}'s shot {shot_number} was raised to {seconds:g} seconds for "
-                    f"its {words} spoken words"
-                )
-            shots.append(shot.model_copy(update={"spoken_words": words, "seconds": seconds}))
-        if tidy.spoken_lines < 0:
-            changed.append(f"idea {number} had {tidy.spoken_lines} spoken lines, read as 0")
-        if "who_in_it" in tidy.model_fields_set and not tidy.who_in_it.strip():
-            changed.append(f"idea {number}'s who_in_it was blank, so its facts line has no who")
-        if "sells" in tidy.model_fields_set and not tidy.sells.strip():
-            changed.append(
-                f"idea {number}'s sells was blank, so its Sells line shows built_on as written"
-            )
-        return tidy.model_copy(update={"shots": shots, "spoken_lines": max(tidy.spoken_lines, 0)})
+        return _tidied_one_agent_idea(super()._tidied_idea(number, idea, changed), number, changed)
 
     def _card(self, job: Job, *, changed: list[str]) -> dict[str, Any]:
         card = super()._card(job, changed=changed)
         questions = card["questions"]
         given = _page_length(job)
-        for idea, made in zip(questions[0]["choices"], self.ideas, strict=True):
-            for box in _IDEA_RESTART_FALLBACK_BOXES:
-                if box not in made.model_fields_set:
-                    idea.pop(box, None)
-            idea["seconds"] = given if given is not None else idea_seconds(made)
+        questions[0]["choices"] = [_saved_idea(made, given) for made in self.ideas]
         card[WHOLE_AD] = True
         if given is not None:
             card[LENGTH_TARGET] = given
@@ -673,6 +629,222 @@ class OneAgentShowPlanCard(ShowPlanCard):
                 },
             )
         return card
+
+
+def _saved_idea(made: OneAgentIdea, given: int | None) -> dict[str, Any]:
+    """An idea as the card saves it: its boxes, without the restart fallbacks it never wrote,
+    and its length."""
+    idea = made.model_dump(exclude_defaults=True, exclude={"replaces"})
+    for box in _IDEA_RESTART_FALLBACK_BOXES:
+        if box not in made.model_fields_set:
+            idea.pop(box, None)
+    idea["seconds"] = given if given is not None else idea_seconds(made)
+    return idea
+
+
+def _ideas_problem(ideas: list[tuple[int, OneAgentIdea]], given: int | None) -> str | None:
+    """What stops these ideas, each with its number on the card, from being shown."""
+    for box in ("story", "special_shot", "reason_seen"):
+        for number, idea in ideas:
+            if box == "story" and box not in idea.model_fields_set:
+                continue  # The saved call predates the story box.
+            if not getattr(idea, box).strip():
+                return f"idea {number}, {idea.title!r}, has a blank {box} box."
+    for number, idea in ideas:
+        for shot_number, shot in enumerate(idea.shots, start=1):
+            for box in ("product_where", "differs_from_before"):
+                if not getattr(shot, box).strip():
+                    return (
+                        f"idea {number}, {idea.title!r}, shot {shot_number} has a blank {box} box."
+                    )
+    for number, idea in ideas:
+        if problem := _shots_problem(idea, given):
+            return f"idea {number}, {idea.title!r}, {problem}"
+    return None
+
+
+def _tidied_one_agent_idea(tidy: Idea, number: int, changed: list[str]) -> OneAgentIdea:
+    """The one-agent idea with its harmless slips fixed, after the base idea's own fixes."""
+    assert isinstance(tidy, OneAgentIdea)
+    shots: list[Shot] = []
+    for shot_number, shot in enumerate(tidy.shots, start=1):
+        if not shot.shows.strip():
+            changed.append(f"idea {number}'s shot {shot_number} had no words and was dropped")
+            continue
+        words = max(shot.spoken_words, 0)
+        if shot.spoken_words < 0:
+            changed.append(
+                f"idea {number}'s shot {shot_number} had {shot.spoken_words} spoken words, "
+                "read as 0"
+            )
+        seconds = shot.seconds
+        needed = words / pace.FIXED_WORDS_PER_SECOND + pace.SECONDS_AFTER_THE_LINE
+        if words and seconds + 1e-6 < needed:
+            seconds = round(needed, 1)
+            changed.append(
+                f"idea {number}'s shot {shot_number} was raised to {seconds:g} seconds for "
+                f"its {words} spoken words"
+            )
+        shots.append(shot.model_copy(update={"spoken_words": words, "seconds": seconds}))
+    if tidy.spoken_lines < 0:
+        changed.append(f"idea {number} had {tidy.spoken_lines} spoken lines, read as 0")
+    if "who_in_it" in tidy.model_fields_set and not tidy.who_in_it.strip():
+        changed.append(f"idea {number}'s who_in_it was blank, so its facts line has no who")
+    if "sells" in tidy.model_fields_set and not tidy.sells.strip():
+        changed.append(
+            f"idea {number}'s sells was blank, so its Sells line shows built_on as written"
+        )
+    return tidy.model_copy(update={"shots": shots, "spoken_lines": max(tidy.spoken_lines, 0)})
+
+
+class ChangedIdea(OneAgentIdea):
+    """One idea rewritten in place of an idea on the open card."""
+
+    replaces: int = Field(description="The number of the card's idea this one replaces, from 1.")
+
+
+CHANGED = "changed"
+# What the owner had ticked on a card when they asked for changes, kept for the card that
+# replaces it.
+OWNER_DRAFT = "owner_draft"
+
+
+class ChangeIdeas(Tool):
+    """Rewrite only the ideas the shop owner asked to change on the open Ideas card. The owner
+    has already read the others, so the app copies them to the new card word for word, with
+    the card's questions and your pick. Write each rewritten idea whole, with every box, as on
+    a first card. End your turn here and wait for the owner. Use show_plan_card instead when
+    the owner asks for new ideas or a different direction for the whole card."""
+
+    name = "change_ideas"
+    ends_the_turn = True
+    runs_while_paused = True
+
+    ideas: list[ChangedIdea] = Field(
+        description="Only the ideas the owner asked to change, each naming the idea it replaces."
+    )
+    ideas_pick: int | None = Field(
+        description="When your pick changes, the number of the idea you now recommend, from 1. "
+        "Null to keep your pick."
+    )
+    pick_why: str = Field(
+        description="When your pick changes, why, in one short plain line for the shop owner, "
+        "about 12 words. Empty when the pick stays. Example for an invented scarf: "
+        "'A night walk shows how warm it keeps you.'"
+    )
+
+    def run(self, call: ToolCall) -> str:
+        if answer := saved_card_answer(call):
+            return answer
+        if not self.ideas:
+            raise Refused("it names no idea to change. Rewrite the ideas the owner named.")
+        with transaction.atomic():
+            session = Session.objects.select_for_update().get(pk=call.session_id)
+            call = ToolCall.objects.select_for_update().get(pk=call.pk)
+            if card_answer := saved_card_answer(call):
+                return card_answer
+            card = open_card(session)
+            if card is None or not card.card.get(WHOLE_AD):
+                raise Refused(
+                    "there is no open Ideas card whose ideas can be changed. Show a new card "
+                    "with show_plan_card."
+                )
+            if making := being_made(session):
+                raise Refused(
+                    f"{in_words(making)} being made. Change an ad being made through its plan."
+                )
+            question = card.card["questions"][0]
+            saved = question["choices"]
+            numbers = [idea.replaces for idea in self.ideas]
+            for number in numbers:
+                if not 1 <= number <= len(saved):
+                    raise Refused(
+                        f"the card has no idea {number}; its ideas are numbered 1 to "
+                        f"{len(saved)}. Name the idea each rewrite replaces."
+                    )
+            if len(set(numbers)) != len(numbers):
+                raise Refused("it rewrites the same idea twice. Write one idea for each.")
+            changed: list[str] = []
+            ideas = [
+                (
+                    idea.replaces,
+                    _tidied_one_agent_idea(
+                        _tidied_base_idea(idea.replaces, idea, changed), idea.replaces, changed
+                    ),
+                )
+                for idea in self.ideas
+            ]
+            given = card.card.get(LENGTH_TARGET)
+            if problem := _ideas_problem(ideas, given):
+                raise Refused(f"the ideas can't be shown: {problem} Fix it and call it again.")
+            new = copy.deepcopy(card.card)
+            choices = new["questions"][0]["choices"]
+            for number, idea in ideas:
+                choices[number - 1] = _saved_idea(idea, given)
+            new[CHANGED] = sorted(number - 1 for number, _ in ideas)
+            if self.ideas_pick is not None:
+                if not 1 <= self.ideas_pick <= len(choices):
+                    changed.append(f"the pick was {self.ideas_pick}, so the pick stays")
+                else:
+                    new["questions"][0]["pick"] = self.ideas_pick - 1
+                    new["pick_why"] = self.pick_why
+                    if not self.pick_why.strip():
+                        changed.append("pick_why was blank, so the card shows no such line")
+            card.replaced_at = timezone.now()
+            card.save(update_fields=["replaced_at"])
+            call.result = (
+                f"The Ideas card is shown with {_named(numbers)} rewritten; the other ideas, "
+                "the questions and the rest of the card were copied word for word."
+            )
+            if changed:
+                call.result += f" Code changed: {'; '.join(changed)}."
+            call.job_id = None
+            call.save(update_fields=["job", "result"])
+            shown_card = PlanCard.objects.create(session=session, tool_call=call, card=new)
+            messages.add(session, role=Message.Role.AGENT, plan_card=shown_card.pk)
+            if changed:
+                notices.record(session, notices.PLAN_CARD_ADJUSTED, call.result, Message.Level.INFO)
+        return call.result
+
+
+def _named(numbers: list[int]) -> str:
+    ordered = sorted(numbers)
+    if len(ordered) == 1:
+        return f"idea {ordered[0]}"
+    return "ideas " + ", ".join(str(n) for n in ordered[:-1]) + f" and {ordered[-1]}"
+
+
+def ask_changes(card: PlanCard, notes: dict[int, str], ticked: list[int]) -> Message:
+    """Post the owner's notes on named ideas as their message, which wakes the Producer. The
+    card stays open; nothing is made. What they had ticked is kept for the card that replaces
+    it."""
+    with transaction.atomic():
+        closed = close_open_card(Session.objects.select_for_update().get(pk=card.session_id))
+    if closed is not None and closed.pk == card.pk:
+        raise WhileMaking
+    with transaction.atomic():
+        session = Session.objects.select_for_update().get(pk=card.session_id)
+        card = PlanCard.objects.select_for_update().get(pk=card.pk)
+        if card.replaced_at is not None and card.answered_at is None:
+            raise Replaced
+        if card.answered_at is not None:
+            raise NotOpen
+        if not card.card.get(WHOLE_AD):
+            raise NotAChoice(
+                "This card's ideas can't be changed. Write what to change in the chat."
+            )
+        ideas = card.card["questions"][0]["choices"]
+        kept = {index: note.strip() for index, note in notes.items() if note.strip()}
+        if not kept:
+            raise NotAChoice("Write what should change in an idea.")
+        if any(not 0 <= index < len(ideas) for index in [*kept, *ticked]):
+            raise NotAChoice("That idea isn't on this card.")
+        card.card[OWNER_DRAFT] = {"ideas": sorted(set(ticked))}
+        card.save(update_fields=["card"])
+        said = "Change these ideas:\n" + "\n".join(
+            f"“{ideas[index]['title']}”: {note}" for index, note in sorted(kept.items())
+        )
+        return messages.add(session, role=Message.Role.USER, text=said)
 
 
 def _shots_total(idea: OneAgentIdea) -> float:
@@ -743,8 +915,9 @@ def shown(card: PlanCard) -> dict[str, object]:
                         "different_from_video": "",
                         **{key: value for key, value in idea.items() if key not in _NOT_SHOWN},
                         **(_owner_lines(idea) if whole_ad else {}),
+                        **({"changed": True} if index in card.card.get(CHANGED, ()) else {}),
                     }
-                    for idea in question["choices"]
+                    for index, idea in enumerate(question["choices"])
                 ],
             }
         questions.append(
@@ -765,6 +938,7 @@ def shown(card: PlanCard) -> dict[str, object]:
         view.update(
             buy=card.card["buy"],
             pick_why=card.card["pick_why"],
+            ticked=card.card.get(OWNER_DRAFT, {}).get("ideas"),
             gift_box={"url": file_store.url(box["file"])} if box else None,
         )
     return view

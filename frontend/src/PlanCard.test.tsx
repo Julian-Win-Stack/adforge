@@ -97,6 +97,15 @@ async function session(messages: Message[], failFirstAnswer = false) {
   const numbered = messages.map((message, index) => ({ ...message, seq: index + 1 }));
   const posted: { url: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST" && url.includes("/changes/")) {
+      const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posted.push({ url, body: sent });
+      const asked = said("user", "Change these ideas:", { seq: numbered.length + 1 });
+      return Response.json(
+        { session: { id: "session-1", name: "Mug" }, message: asked },
+        { status: 201 },
+      );
+    }
     if (init?.method === "POST") {
       const sent = JSON.parse(String(init.body)) as {
         choices?: PlanCard["answer"];
@@ -853,6 +862,69 @@ test("an older whole-ad idea without a facts line shows its shots behind the but
   expect(row.queryByText(/Sells:/)).toBeNull();
   expect(row.queryByText(/ · /)).toBeNull();
   expect(row.getByRole("button", { name: "See the 2 shots" })).toBeTruthy();
+});
+
+test("a change note on an idea switches the main button to update the ideas and sends only notes", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: wholeAdCard() })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  const frost = card.getByRole("button", { name: "Third", pressed: false });
+
+  await userEvent.click(within(frost).getByRole("button", { name: "Change this idea" }));
+  const box = within(frost).getByRole("textbox", { name: "What should change in this idea?" });
+  expect(
+    within(frost).getByText("Only this idea is rewritten. The others stay word for word."),
+  ).toBeTruthy();
+  expect(frost.getAttribute("aria-pressed")).toBe("false");
+  await userEvent.type(box, "Make it at night. ");
+  expect(frost.getAttribute("aria-pressed")).toBe("false");
+
+  expect(card.getByText("Nothing is made yet.")).toBeTruthy();
+  await userEvent.click(card.getByRole("button", { name: "Update the ideas" }));
+
+  expect(posted).toEqual([
+    {
+      url: "/api/sessions/session-1/plan-cards/7/changes/",
+      body: { notes: { "2": "Make it at night. " }, ideas: [0] },
+    },
+  ]);
+  expect(within(frost).queryByRole("textbox")).toBeNull();
+  expect(card.getByRole("button", { name: "Make this ad" })).toBeTruthy();
+});
+
+test("a change box opens and closes, and a blank note keeps the card's own button", async () => {
+  await session([LINK, said("agent", "", { plan_card: wholeAdCard() })]);
+  const row = within(screen.getByRole("button", { name: "Third", pressed: false }));
+
+  await userEvent.click(row.getByRole("button", { name: "Change this idea" }));
+  await userEvent.type(row.getByRole("textbox"), "   ");
+  expect(screen.getByRole("button", { name: "Make this ad" })).toBeTruthy();
+  await userEvent.click(row.getByRole("button", { name: "Don't change" }));
+
+  expect(row.queryByRole("textbox")).toBeNull();
+});
+
+test("a rewritten idea is marked Changed and the owner's ticks come back", async () => {
+  const changed = wholeAdCard({ ticked: [2] });
+  const plans = changed.questions[0];
+  if (plans.key === "plan") plans.choices[1] = { ...SCARF, title: "Rewritten", changed: true };
+  await session([LINK, said("agent", "", { plan_card: changed })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  expect(within(card.getByRole("button", { name: "Rewritten" })).getByText("Changed")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Third" }).getAttribute("aria-pressed")).toBe("true");
+  expect(card.getByRole("button", { name: SCARF.title }).getAttribute("aria-pressed")).toBe(
+    "false",
+  );
+});
+
+test("an answered card has no change boxes", async () => {
+  await session([
+    LINK,
+    said("agent", "", { plan_card: wholeAdCard({ state: "answered", answer: { plan: [0] } }) }),
+  ]);
+  await userEvent.click(screen.getByRole("button", { name: /You chose/ }));
+
+  expect(screen.queryByRole("button", { name: "Change this idea" })).toBeNull();
 });
 
 function giftIdeas(url?: string): PlanCard {

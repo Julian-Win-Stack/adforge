@@ -38,6 +38,10 @@ TOOLS = {
         "Answer questions about the ideas and replace the card when the choices or direction "
         "change. Use take_owners_idea for a typed go or an idea the owner writes."
     ),
+    "change_ideas": (
+        "Rewrite only the ideas the owner named, from their words, with the same care as on "
+        "the first card. Keep your pick unless a rewrite makes another idea the better one."
+    ),
     "take_owners_idea": (
         "Record the answers the owner types, with your picks for "
         "anything left open. Let the card assign a new ad number unless the owner gives "
