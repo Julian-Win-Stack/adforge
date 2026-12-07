@@ -329,6 +329,7 @@ PRODUCER = Agent(
     reads_system_notes=True,
     keeps_read_mark=True,
     asks_why=True,
+    asks_for_later_note=True,
     pausable=True,
     folds=True,
     shows_each_picture_once=True,

@@ -163,7 +163,12 @@ def test_an_agents_turn_is_shown_with_its_system_prompt_and_the_tools_it_was_off
     assert list(offered) == [tool.name for tool in PRODUCER.tools]
     read_page = offered["read_page"]
     assert read_page["description"].startswith("Start a job for an ad")
-    assert set(read_page["parameters"]["properties"]) == {"link", "target_seconds", "why"}
+    assert set(read_page["parameters"]["properties"]) == {
+        "link",
+        "target_seconds",
+        "why",
+        "not_asked",
+    }
     assert given["handoff"]["conversation"] == [
         {"kind": "said", "by": "user", "text": f"Make an ad for {page_read}"}
     ]

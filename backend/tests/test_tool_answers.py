@@ -86,6 +86,35 @@ def test_a_scripted_producer_call_gets_a_default_why(
     assert ToolCall.objects.get().why == DEFAULT_WHY
 
 
+@pytest.mark.parametrize("note", ["  Leave room for the owner's flat lay.  ", "  "])
+def test_the_last_producer_box_is_required_but_runs_with_or_without_a_note(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], note: str
+) -> None:
+    arguments = {"link": product_page_url, "target_seconds": None}
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_page", {**arguments, "not_asked": note})]),
+        turn(says="I read your mug's page."),
+    )
+    fake_model.respond("check_page", READABLE)
+
+    say(f"Make an ad for {product_page_url}")
+
+    offered = next(each for each in fake_model.turns_taken if each.purpose == "produce")
+    for tool in offered.tools:
+        schema = tool.arguments.model_json_schema()
+        assert list(schema["properties"])[-2:] == ["why", "not_asked"], tool.name
+        assert "not_asked" in schema["required"], tool.name
+    call = ToolCall.objects.get()
+    assert call.answer == "made"
+    assert call.arguments == arguments
+    assert call.left_for_later == note.strip()
+    replayed = given_to_the_producer(2)[-1]["arguments"]
+    assert replayed == {**arguments, "why": DEFAULT_WHY} | (
+        {"not_asked": note.strip()} if note.strip() else {}
+    )
+
+
 def without_a_why(tool: str, arguments: dict[str, Any]) -> Turn:
     """A turn calling `tool` with no `why`, as a model that skipped it would."""
     return Turn(
@@ -400,6 +429,15 @@ def test_a_tool_of_its_own_why_cant_be_offered_to_an_agent_that_asks_why() -> No
     with pytest.raises(TypeError, match="explain"):
         Explain.spec(asks_why=True)
     assert Explain.spec().arguments is Explain
+
+
+def test_a_tool_with_its_own_note_cannot_be_offered_to_an_agent_that_asks_for_one() -> None:
+    class ExistingNote(Explain):
+        not_asked: str
+
+    agent = replace(PICKER, tools=[ExistingNote], asks_why=False, asks_for_later_note=True)
+    with pytest.raises(TypeError, match="ExistingNote.*not_asked"):
+        agent.tool_specs()
 
 
 def test_a_page_that_cant_be_read_is_a_cant_whatever_its_words(
