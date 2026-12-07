@@ -63,8 +63,8 @@ def test_in_the_christmas_season_the_producer_is_told_every_turn_to_offer_a_gift
             "Leave the gift idea out only when nobody would give this product as a present "
             "or the shop owner asked for other ideas, and say why in one line" in note
         )
-        assert "delivery-before-Christmas" in note
-        assert "page states it" in note
+        expected = gift_season.note_for(datetime.date.fromisoformat(day))
+        assert note == expected.removeprefix(GIFT_SEASON_WORDS)
         for packaging_word in ("box", "wrap", "parcel", "packaging"):
             assert packaging_word not in note.lower()
         for removed in (

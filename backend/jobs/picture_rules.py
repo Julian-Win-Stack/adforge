@@ -15,7 +15,8 @@ SIDE_RULE = (
 )
 PACKAGING_FACT = (
     "The picture model makes up names, logos and printing on packaging, so draw packaging "
-    "without shop names, logos or printing unless a library photo shows the shop's own packaging."
+    "without shop names, logos or printing unless it is drawn from a library photo of the "
+    "shop's own packaging."
 )
 # Ticket #477: what a page's how-to photo (a guide, steps, a recipe card) is followed for, by
 # the planner and the scene agent alike.
