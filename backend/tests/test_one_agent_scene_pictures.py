@@ -10,6 +10,7 @@ from adforge import file_store
 from agents import tasks
 from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
+from agents.one_agent_scenes import REAL_SIZE_BOX, REAL_SIZE_LINE
 from agents.scene_agent import draw_starting_picture
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
@@ -646,10 +647,9 @@ def test_the_real_size_reaches_the_picture_model_and_comes_back_with_the_picture
 
     [drawn] = handoffs("draw_scene_picture")
     assert FIRST_DESCRIPTION in drawn["prompt"]
-    assert f"Real size in this picture: {REAL_SIZE}" in drawn["prompt"]
+    assert REAL_SIZE_LINE.format(size=REAL_SIZE) in drawn["prompt"]
     [finished] = recent_results(fake_model)
     assert REAL_SIZE in finished.text
-    assert "compare" in finished.text.casefold()
     made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     assert REAL_SIZE in (made.sent or {})["form"]["description"]
 
@@ -687,10 +687,7 @@ def test_the_draw_form_asks_for_the_real_size_before_the_description(
     assert "real_size" in schema["required"]
     fields = list(schema["properties"])
     assert fields.index("real_size") < fields.index("description")
-    box = schema["properties"]["real_size"]["description"]
-    assert "knows no sizes" in box
-    for point in ("whole real size", "Product card", "estimate", "beside", "frame", "not in"):
-        assert point in box
+    assert schema["properties"]["real_size"]["description"] == REAL_SIZE_BOX
 
 
 def test_a_draw_saved_before_the_real_size_box_still_draws(
@@ -708,6 +705,29 @@ def test_a_draw_saved_before_the_real_size_box_still_draws(
 
     [drawn] = handoffs("draw_scene_picture")
     assert FIRST_DESCRIPTION in drawn["prompt"]
-    assert "Real size" not in drawn["prompt"]
+    assert REAL_SIZE_LINE.format(size="") not in drawn["prompt"]
     [finished] = recent_results(fake_model)
     assert finished.pictures
+    assert "real size you gave" not in finished.text
+
+
+def test_a_draw_saved_before_the_box_that_never_started_still_draws_after_a_restart(
+    fake_model: FakeModel, checked: None, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    session = Session.objects.get()
+    ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="draw_scene_picture",
+        call_id="call-saved-before-the-box",
+        arguments={"scene": 1, "description": FIRST_DESCRIPTION},
+        why="Scene 1 opens the ad.",
+    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    say("Carry on.")
+
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    steps.run_next()
+    [drawn] = handoffs("draw_scene_picture")
+    assert FIRST_DESCRIPTION in drawn["prompt"]

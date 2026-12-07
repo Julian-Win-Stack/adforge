@@ -5,7 +5,15 @@ from typing import Any
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
-from pydantic import BaseModel, Field, StrictInt, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    StrictInt,
+    ValidationInfo,
+    model_validator,
+)
 
 from chat import messages
 from chat.models import Attachment
@@ -315,21 +323,27 @@ class DrawScenePicture(AdTool):
         "excluded for this scene can't be used in it.",
     )
 
-    @model_validator(mode="before")
+    _saved_before_the_box: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
     @classmethod
-    def _saved_without_real_size(cls, data: Any) -> Any:
-        """A call saved before the box existed has no real size. It still draws, with no
-        size line; `run` refuses a blank box for a new draw."""
-        if isinstance(data, dict) and "real_size" not in data:
-            return {**data, "real_size": ""}
-        return data
+    def _saved_without_real_size(
+        cls, data: Any, handler: ModelWrapValidatorHandler[DrawScenePicture], info: ValidationInfo
+    ) -> DrawScenePicture:
+        """A call saved before the box existed has no real size. Run again after a restart,
+        it still draws, with no size line; a new call is refused a blank box in `run`."""
+        missing = isinstance(data, dict) and "real_size" not in data
+        tool = handler({**data, "real_size": ""} if missing else data)
+        if missing and (info.context or {}).get("restarted"):
+            tool._saved_before_the_box = True
+        return tool
 
     def run(self, call: ToolCall) -> str:
         caution = ""
         with transaction.atomic():
             started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
             if started is None:
-                if not self.real_size.strip():
+                if not self.real_size.strip() and not self._saved_before_the_box:
                     raise Refused(REAL_SIZE_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 require_idle_scene(locked)
@@ -538,8 +552,8 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     assert made is not None
     size = str(step.tool_call.arguments.get("real_size") or "").strip()
     reminder = (
-        f"The real size you gave for this picture: {size} Compare the product's size in the "
-        "picture with it before filming. "
+        f'The real size you gave for this picture: "{size}". Compare the product\'s size in '
+        "the picture with it before filming. "
         if size
         else ""
     )
