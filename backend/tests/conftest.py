@@ -49,7 +49,7 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, beat_tracking, notices, on_screen_check, product_card
+from jobs import assembly, beat_tracking, notices, on_screen_check, product_card, sharpen
 from jobs.library import SentList
 from jobs.models import Job
 from jobs.pace import h3_clip_seconds
@@ -573,6 +573,38 @@ def _ffmpeg_replayed(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
         request.node.get_closest_marker(mark) is None for mark in ("real_ffmpeg", "real_words_page")
     ):
         monkeypatch.setattr(subprocess, "run", ffmpeg_replay.run)
+
+
+class StandInSharpening:
+    """Takes the sharpening model's place: each photo comes back at twice its size, filled with
+    `colour` when one is set so a test can tell which copy a picture was cut from. `enlarged`
+    lists the size of every photo it was given; `fails` makes it raise as the model can."""
+
+    def __init__(self) -> None:
+        self.enlarged: list[tuple[int, int]] = []
+        self.colour: tuple[int, int, int] | None = None
+        self.fails = False
+
+    def __call__(self, photo: PIL.Image.Image) -> PIL.Image.Image:
+        self.enlarged.append(photo.size)
+        if self.fails:
+            raise RuntimeError("not enough memory")
+        size = (photo.width * 2, photo.height * 2)
+        if self.colour is not None:
+            return PIL.Image.new("RGB", size, self.colour)
+        return photo.resize(size, PIL.Image.Resampling.LANCZOS)
+
+
+@pytest.fixture(autouse=True)
+def sharpening(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> StandInSharpening:
+    """The sharpening model never runs in tests, which have no weights file, but in tests marked
+    `real_sharpening`, which run only where the weights are."""
+    stand_in = StandInSharpening()
+    if request.node.get_closest_marker("real_sharpening") is None:
+        monkeypatch.setattr(sharpen, "enlarge", stand_in)
+    return stand_in
 
 
 def signed_in_client(user: User | None = None) -> APIClient:

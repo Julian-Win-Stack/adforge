@@ -1,0 +1,184 @@
+"""Enlarge a small shop photo to twice its size with a sharpening model, so a close frame cut
+from it holds enough pixels to stay sharp in the clip.
+
+The model is Real-ESRGAN's `RealESRGAN_x2plus` (BSD 3-Clause, github.com/xinntao/Real-ESRGAN),
+run on CPU in tiles. Its weights file is downloaded when the backend image is built and checked
+against `WEIGHTS_SHA256`; the network below is the one those weights were trained for. The
+enlarged copy is kept under a name made from the photo file's own bytes, so it is made once
+and a different photo never reuses it."""
+
+import hashlib
+import io
+import threading
+from functools import cache
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import PIL.Image
+from django.conf import settings
+
+from adforge import file_store
+
+from . import real_photo
+
+if TYPE_CHECKING:
+    import torch
+
+WEIGHTS_SHA256 = "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb"
+SCALE = 2
+# The photo is enlarged in square tiles this many pixels wide, each read with this many extra
+# pixels around it so no seam shows where tiles meet; this keeps memory under about 1 GB.
+TILE = 256
+TILE_PAD = 16
+
+_running = threading.Lock()
+
+
+class SharpeningFailed(Exception):
+    """The photo could not be enlarged; the message says why."""
+
+
+def doubled(key: str) -> str:
+    """The stored file of the photo at `key`, upright and enlarged to exactly twice its width
+    and height by the sharpening model. Made on first use; asking again finds the same copy."""
+    try:
+        data = file_store.read(key)
+    except OSError as error:
+        raise SharpeningFailed(f"the photo can't be read ({error})") from error
+    name = f"sharpened-x{SCALE}/{hashlib.sha256(data).hexdigest()}.png"
+
+    def make() -> bytes:
+        try:
+            photo = real_photo.opened(key)
+        except (OSError, PIL.Image.DecompressionBombError) as error:
+            raise SharpeningFailed(f"the photo can't be opened ({error})") from error
+        try:
+            big = enlarge(photo)
+        except SharpeningFailed:
+            raise
+        except Exception as error:  # Any model failure falls back the same way.
+            raise SharpeningFailed(f"the sharpening model failed ({error!r})") from error
+        if big.size != (photo.width * SCALE, photo.height * SCALE):
+            raise SharpeningFailed(f"the sharpening model gave {big.size}, not twice {photo.size}")
+        out = io.BytesIO()
+        big.save(out, format="PNG")
+        return out.getvalue()
+
+    try:
+        return file_store.save_once(name, make, whole=file_store.whole_picture)
+    except OSError as error:
+        raise SharpeningFailed(f"the enlarged copy can't be stored ({error})") from error
+
+
+def enlarge(photo: PIL.Image.Image) -> PIL.Image.Image:
+    """`photo` (RGB) at twice its width and height, by the model. Tests replace this."""
+    import torch
+
+    model = _model()
+    # One enlargement at a time in this process, on a bounded number of threads, so other ads
+    # made on the same machine keep moving.
+    with _running, torch.inference_mode():
+        torch.set_num_threads(settings.SHARPEN_THREADS)
+        rgb = torch.frombuffer(bytearray(photo.convert("RGB").tobytes()), dtype=torch.uint8)
+        picture = rgb.view(photo.height, photo.width, 3).permute(2, 0, 1).float() / 255
+        big = _tiled(model, picture.unsqueeze(0))[0]
+    pixels = (big.clamp(0, 1) * 255).round().to(torch.uint8).permute(1, 2, 0).contiguous()
+    return PIL.Image.frombytes("RGB", (pixels.shape[1], pixels.shape[0]), pixels.numpy().tobytes())
+
+
+def _tiled(model: torch.nn.Module, picture: torch.Tensor) -> torch.Tensor:
+    import torch
+    import torch.nn.functional as F
+
+    _, _, height, width = picture.shape
+    # The network halves the picture first, so it reads an even number of pixels each way.
+    even = F.pad(picture, (0, width % 2, 0, height % 2), mode="replicate")
+    _, _, even_height, even_width = even.shape
+    out = torch.zeros((1, 3, even_height * SCALE, even_width * SCALE))
+    for top in range(0, even_height, TILE):
+        for left in range(0, even_width, TILE):
+            bottom, right = min(top + TILE, even_height), min(left + TILE, even_width)
+            read_top, read_left = max(top - TILE_PAD, 0), max(left - TILE_PAD, 0)
+            read_bottom = min(bottom + TILE_PAD, even_height)
+            read_right = min(right + TILE_PAD, even_width)
+            tile = model(even[:, :, read_top:read_bottom, read_left:read_right])
+            out[:, :, top * SCALE : bottom * SCALE, left * SCALE : right * SCALE] = tile[
+                :,
+                :,
+                (top - read_top) * SCALE : (bottom - read_top) * SCALE,
+                (left - read_left) * SCALE : (right - read_left) * SCALE,
+            ]
+    return out[:, :, : height * SCALE, : width * SCALE]
+
+
+@cache
+def _model() -> torch.nn.Module:
+    import torch
+
+    path = Path(settings.SHARPEN_WEIGHTS)
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise SharpeningFailed(f"the model's weights file is missing ({error})") from error
+    if hashlib.sha256(data).hexdigest() != WEIGHTS_SHA256:
+        raise SharpeningFailed(f"the weights file at {path} is not the one we chose")
+    state = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+    model = _network()
+    model.load_state_dict(state.get("params_ema", state), strict=True)
+    return model.eval()
+
+
+def _network() -> torch.nn.Module:
+    """Real-ESRGAN's RRDBNet at scale 2 (23 blocks, 64 features, 32 growth channels)."""
+    import torch
+    from torch import nn
+    from torch.nn import functional as F
+
+    class DenseBlock(nn.Module):
+        def __init__(self, features: int = 64, grow: int = 32) -> None:
+            super().__init__()
+            self.conv1 = nn.Conv2d(features, grow, 3, 1, 1)
+            self.conv2 = nn.Conv2d(features + grow, grow, 3, 1, 1)
+            self.conv3 = nn.Conv2d(features + 2 * grow, grow, 3, 1, 1)
+            self.conv4 = nn.Conv2d(features + 3 * grow, grow, 3, 1, 1)
+            self.conv5 = nn.Conv2d(features + 4 * grow, features, 3, 1, 1)
+            self.lrelu = nn.LeakyReLU(negative_slope=0.2, inplace=True)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            x1 = self.lrelu(self.conv1(x))
+            x2 = self.lrelu(self.conv2(torch.cat((x, x1), 1)))
+            x3 = self.lrelu(self.conv3(torch.cat((x, x1, x2), 1)))
+            x4 = self.lrelu(self.conv4(torch.cat((x, x1, x2, x3), 1)))
+            x5: torch.Tensor = self.conv5(torch.cat((x, x1, x2, x3, x4), 1))
+            return x5 * 0.2 + x
+
+    class RRDB(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.rdb1, self.rdb2, self.rdb3 = DenseBlock(), DenseBlock(), DenseBlock()
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            out: torch.Tensor = self.rdb3(self.rdb2(self.rdb1(x)))
+            return out * 0.2 + x
+
+    class RRDBNet(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.conv_first = nn.Conv2d(3 * 4, 64, 3, 1, 1)
+            self.body = nn.Sequential(*(RRDB() for _ in range(23)))
+            self.conv_body = nn.Conv2d(64, 64, 3, 1, 1)
+            self.conv_up1 = nn.Conv2d(64, 64, 3, 1, 1)
+            self.conv_up2 = nn.Conv2d(64, 64, 3, 1, 1)
+            self.conv_hr = nn.Conv2d(64, 64, 3, 1, 1)
+            self.conv_last = nn.Conv2d(64, 3, 3, 1, 1)
+            self.lrelu = nn.LeakyReLU(negative_slope=0.2, inplace=True)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            feat = self.conv_first(F.pixel_unshuffle(x, downscale_factor=2))
+            feat = feat + self.conv_body(self.body(feat))
+            feat = self.lrelu(self.conv_up1(F.interpolate(feat, scale_factor=2, mode="nearest")))
+            feat = self.lrelu(self.conv_up2(F.interpolate(feat, scale_factor=2, mode="nearest")))
+            out: torch.Tensor = self.conv_last(self.lrelu(self.conv_hr(feat)))
+            return out
+
+    return RRDBNet()

@@ -92,6 +92,20 @@ def _sharp_closeness(
     return None
 
 
+def photo_width(
+    key: str, centre_x: int, centre_y: int, closeness: float, source: real_photo.DetailSource
+) -> int | None:
+    """How many of `source`'s own pixels across the crop of the picture `key` holds, or None
+    when the crop holds none of them (it lies in a drawn band)."""
+    with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
+        size = opened.size
+    detail = real_photo.detail_crop(crop_box(size, centre_x, centre_y, closeness), source)
+    if detail is None:
+        return None
+    left, _, right, _ = detail.original_box
+    return right - left
+
+
 def crop_with_pixels(
     key: str,
     centre_x: int,

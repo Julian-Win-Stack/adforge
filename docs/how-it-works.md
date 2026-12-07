@@ -69,7 +69,8 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    across the fitted frame to start a scene, unless the owner asks for that photo as the shot.
    Photos below the line can still be drawing references. `edit_scene_picture`,
    `make_end_picture` and `show_close_frame` handle a single change, an exact ending and a
-   previewed crop. References
+   previewed crop. A small shop photo is enlarged twice by a sharpening model (Real-ESRGAN
+   x2plus, BSD 3-Clause) before a close crop is cut from it. References
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned
