@@ -22,7 +22,6 @@ from .conftest import (
     MUG_FRONT,
     MUG_SIDE,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     paid_for,
     photo,
@@ -148,7 +147,6 @@ def test_person_voice_checks_music_and_scene_work_stay_on_the_named_ad(
         seconds=8,
     )
 
-    fake_model.respond("fact_check", facts_ok(1))
     producer.told(
         "Make the person and music and check the lines for ad 2.",
         ("create_person", {"ad": 2}),
@@ -156,7 +154,7 @@ def test_person_voice_checks_music_and_scene_work_stay_on_the_named_ad(
         ("create_music", {"ad": 2, "mood": "Soft acoustic guitar"}),
         "Ad 2 is ready to film.",
     )
-    assert handoffs("fact_check")[-1]["lines"][0]["line"] == line
+    assert line in results_of("run_planning_checks")[-1]
     assert second.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
     assert second.produced.filter(kind=ProducedItem.Kind.MUSIC).exists()
 

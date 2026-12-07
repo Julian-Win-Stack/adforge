@@ -7,7 +7,7 @@ import pytest
 from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
 
-from .conftest import FACTS_OK, NO_CHOICES, READABLE, HeldSteps, handoffs
+from .conftest import NO_CHOICES, READABLE, HeldSteps, handoffs
 from .legacy_ads import open_legacy_ad
 from .test_producer_broll import BROLL_PLAN, picture_of
 
@@ -49,7 +49,6 @@ def test_the_producer_can_read_an_archived_overlay_and_draw_without_its_words(
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script is checked."),
     )
-    fake_model.respond("fact_check", FACTS_OK)
     say("Go on")
     picture_of(fake_model, steps, say, 2)
 

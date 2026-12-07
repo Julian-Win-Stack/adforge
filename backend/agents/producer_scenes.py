@@ -7,10 +7,7 @@ from django.db import IntegrityError, transaction
 from pydantic import Field
 
 from chat.models import Message, Session
-from gateway.types import BlockedBySafetyFilter
 from jobs import (
-    ad_words,
-    assembly,
     notices,
     plan_edits,
     product_card,
@@ -60,7 +57,6 @@ from .producer_common import (
     _listed,
     _no_clip_being_made,
     _photos_in_use,
-    _scenes,
     _the_ad,
     listed_numbers,
     whole_ad_reminder,
@@ -69,43 +65,34 @@ from .scene_agent.reference import refuse_page_video
 
 
 class RunPlanningChecks(AdTool):
-    """Report factual and length findings from the plan without changing it. Fix findings
-    in the plan or tell the owner; scene work can continue when the fact check cannot give
-    an answer."""
+    """Report whether the plan's spoken lines fit their clips and its length fits the owner's
+    target. Fix timing findings in the plan or tell the owner."""
 
     name = "run_planning_checks"
 
     words_page: bool = Field(
-        default=False, description="Check the saved words page and report its facts as written."
+        default=False, description="Kept for older calls. The checks read the plan either way."
     )
 
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
         if job is None or not job.scenes.exists():
             raise Refused("the ad hasn't been planned yet, and the checks are run on its script.")
-        no_page = ""
-        if self.words_page:
-            if (result := _check_words_page(job)) is not None:
-                return result
-            no_page = "This ad has no words page yet, so the script was checked.\n"
         review = run_checks(job, save_review=not self.words_page)
         summary = (
             f"Planned length with the end card: {review.duration:g} seconds."
             if review.duration is not None
             else "The planned length cannot be estimated until every scene has a usable duration."
         )
-        if not review.problems and review.fact_error is None:
-            return no_page + "\n".join(
+        if not review.problems:
+            return "\n".join(
                 [
-                    f"The checks passed. {why_the_checks_passed(job)}"
-                    + ("" if no_page else " The ad is ready to render."),
+                    f"The checks passed. {why_the_checks_passed(job)} The ad is ready to render.",
                     summary,
                     _script(job),
                 ]
             )
         fixes = {
-            "line": "Fix the claim using the page or the owner's own words, or tell the owner "
-            "what the source could not confirm.",
             "line_length": "Adjust the scene or its line so it fits one clip. Split a line "
             "that needs more than one clip, then check the plan again.",
             "ad_length": "Adjust the plan or tell the owner how long it will be before making it.",
@@ -122,9 +109,7 @@ class RunPlanningChecks(AdTool):
         }
         report = []
         for problem in review.problems:
-            finding = f"{problem.detail} {problem.reason}"
-            if problem.about != "line":
-                finding = f"{problem.detail} Why: {problem.reason} {fixes[problem.about]}"
+            finding = f"{problem.detail} Why: {problem.reason} {fixes[problem.about]}"
             post_notice(
                 job,
                 notices.PLANNING_CHECK_HANDED_BACK,
@@ -133,45 +118,9 @@ class RunPlanningChecks(AdTool):
                 scene=problem.scene.number if problem.scene else None,
             )
             report.append(finding)
-        if any(problem.about == "line" for problem in review.problems):
-            report.append(fixes["line"])
         if not any(problem.about == "ad_length" for problem in review.problems):
             report.append(summary)
-        findings = no_page + "\n".join([*report, _script(job)])
-        if review.fact_error is not None:
-            raise loop.PartialFailure(review.fact_error, findings) from review.fact_error
-        return findings
-
-
-def _check_words_page(job: Job) -> str | None:
-    try:
-        saved = ad_words.with_current_drawing(lambda: _current_words_page(job))
-        if saved is None:
-            return None
-        current, words = saved
-        return work.check_words_page(current, words)
-    except assembly.InvalidCutWindow as invalid:
-        raise Refused(str(invalid)) from invalid
-    except ad_words.DrawingFailed as failed:
-        detail = f"The words page could not be drawn for the ad's current timeline. {failed}"
-        post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM)
-        raise loop.Failed(detail) from failed
-    except BlockedBySafetyFilter as blocked:
-        detail = "The safety filter blocked the words page fact check."
-        post_notice(job, notices.WORDS_PAGE_CHECK_FAILED, detail, Message.Level.PROBLEM)
-        raise loop.Failed(detail) from blocked
-
-
-def _current_words_page(job: Job) -> tuple[Job, list[str]] | None:
-    from .producer_versions import assembly_inputs
-
-    with transaction.atomic():
-        job = Job.with_dropped.select_for_update().get(pk=job.pk)
-        if job.words_page is None:
-            return None
-        clips, music = assembly_inputs(job)
-        timeline = work.ad_timeline(clips, music, job=job)
-        return job, ad_words.text_for(job, timeline)
+        return "\n".join([*report, _script(job)])
 
 
 # B-roll pictures belong to the scene agent, including the first make.
@@ -419,8 +368,7 @@ class ReorderScenes(_OwnerChange):
 
 
 def _plan_edited(call: ToolCall, job: Job, edited: plan_edits.Edited) -> str:
-    """What the producer is told of a plan edit: what changed, what it made stale, what is to
-    be checked, and the plan as it stands."""
+    """Tell the Producer what the edit changed or made stale, and show the current plan."""
     said = [
         "Changed the plan: "
         + "; ".join(
@@ -432,8 +380,6 @@ def _plan_edited(call: ToolCall, job: Job, edited: plan_edits.Edited) -> str:
         + "."
     ]
     said += edited.stale or ["Nothing made for the ad is stale."]
-    if edited.to_check:
-        said.append(f"Run the planning checks to review the claims in {_scenes(edited.to_check)}.")
     said.append(
         "Make again what you decide the change needs with the scene tools, then assemble the ad."
     )

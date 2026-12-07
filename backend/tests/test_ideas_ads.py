@@ -14,13 +14,13 @@ from agents.plan_tools import OneAgentWritePlan
 from agents.producer_common import _with_its_page
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from gateway.types import BlockedBySafetyFilter, ModelRequest
+from gateway.types import BlockedBySafetyFilter
 from jobs import library_sheets, notices
 from jobs.cast import members
 from jobs.library import Moment, VideoWatch, keep_watch
 from jobs.models import Job, ProducedItem, ProductVideo, ReferenceAdBreakdown, SceneStep
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, chat, facts_ok, handoffs, results_of
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, chat, handoffs, results_of
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_owner_video_purpose import send_video
@@ -35,7 +35,6 @@ from .test_plan_card import (
     _the_card,
     an_idea,
 )
-from .test_producer_checks import failing
 from .test_reference_ads import answer as reference_labels
 from .test_reference_ads import two_shots  # noqa: F401 (a fixture)
 from .test_scene_pictures import PICTURE_PASSES
@@ -54,7 +53,7 @@ def plan(**changes: Any) -> dict[str, Any]:
 
 @pytest.mark.real_ffmpeg
 @pytest.mark.parametrize("already_made", [False, True], ids=["first ad", "after a finished ad"])
-def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_claim(
+def test_the_reference_breakdown_guides_ideas_and_the_correct_ad_plan(
     fake_model: FakeModel,
     page_read: str,
     api: APIClient,
@@ -151,7 +150,6 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     for tool in ("show_plan_card", "break_down_reference_ad"):
         ToolCall.objects.filter(session_id=session_id, tool=tool).update(fold_line="Folded.")
 
-    problem = "The $1.00 price from the reference ad is unsupported."
     page_video_words = "The mug has a ceramic lid."
     page_video_shows = "The mug sits on a coaster."
     if already_made:
@@ -182,18 +180,6 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
                 ),
             )
 
-    def check(request: ModelRequest[Any]) -> dict[str, Any]:
-        evidence = request.handoff.model_dump()
-        assert evidence.pop("lines")[0]["line"] == claim
-        assert claim not in str(evidence)
-        assert "$1.00" not in str(evidence)
-        assert "$27.00" in str(evidence)
-        if already_made:
-            assert evidence["video_transcripts"] == [page_video_words]
-            assert page_video_shows in evidence["video_moments"]
-        return failing(1, problem)
-
-    fake_model.answer_unscripted("fact_check", check)
     scene = {**MIXED_SCENES[0], "line": claim, "seconds": 5}
     fake_model.respond(
         "produce",
@@ -216,7 +202,7 @@ def test_the_reference_breakdown_guides_ideas_and_planning_without_supporting_a_
     assert difference in str(original["conversation"])
     assert f"Breakdown for owner video 1 (for ad {number + 1})" in reference["snapshot"]
     assert all("Reference ad (" not in h["snapshot"] for h in handoffs("produce")[-2:])
-    assert problem in results_of("run_planning_checks")[0]
+    assert all(request.purpose != "fact_check" for request in fake_model.asked)
 
 
 def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
@@ -258,7 +244,6 @@ def test_three_ideas_keep_filming_when_one_ad_finishes_and_another_fails(
             ]
         )
     calls.extend(draw(ad=ad) for ad in numbers)
-    fake_model.respond("fact_check", *(facts_ok(1) for _ in numbers))
     fake_model.respond("produce", turn(calls=calls), turn(says="I'm filming all three ads."))
 
     answered = _answer(api, session_id, card_id, ideas=[0, 1, 2], choices=OWNERS_15)

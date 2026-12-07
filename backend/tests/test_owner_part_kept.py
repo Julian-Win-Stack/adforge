@@ -16,7 +16,7 @@ from jobs import owner_parts
 from jobs.library import OwnerPart, library_of
 from jobs.models import ReferencePhoto, Scene
 
-from .conftest import NO_CHOICES, PLAN, HeldSteps, broll, facts_ok, handoffs
+from .conftest import NO_CHOICES, PLAN, HeldSteps, broll, handoffs
 from .legacy_ads import save_legacy_ad
 from .part_scene import draw_part_scene, film_part_scene, part_picture_checks  # noqa: F401
 from .test_producer_broll import LINE_2, SHOWS, calling, instructed  # noqa: F401
@@ -81,7 +81,6 @@ def checked(fake_model: FakeModel, page_read: str, say: Say) -> None:
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script is checked."),
     )
-    fake_model.respond("fact_check", facts_ok(1, 2, 3, 4))
     say("Make the person and check the script")
     assert Scene.objects.get(number=3).shows == SHOWS_3
 

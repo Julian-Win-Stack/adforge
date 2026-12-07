@@ -8,7 +8,7 @@ from pytest_django import Settings
 from adforge import file_store
 from agents.models import ToolCall
 from agents.one_agent_scenes import WEARER_TAKE
-from agents.scene_prompts import BROLL_SOUND
+from agents.scene_prompts import OFF_CAMERA_VOICE
 from chat.messages import chat_pictures
 from gateway.fake import FakeModel, turn
 from jobs.library import OwnerPhoto, PictureLabel, add_to_library, library_of
@@ -487,7 +487,7 @@ def test_the_producer_uses_named_portraits_and_speaker(
     assert "soft baritone" in sent[1]["voice_words"]
     assert sent[2]["voice_words"] == ""
     assert NARRATOR["voice"] in sent[3]["voice_words"]
-    assert BROLL_SOUND in sent[3]["prompt"]
+    assert OFF_CAMERA_VOICE in sent[3]["prompt"]
     producer.told("Read the ad.", ("read_ad", {"scene": None}), "Here is the ad.")
     assert "guest" in results_of("read_ad")[-1] and "host" in results_of("read_ad")[-1]
     assert job.session is not None

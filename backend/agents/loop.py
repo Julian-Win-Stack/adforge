@@ -101,14 +101,6 @@ class Failed(Exception):
     did before it failed, as a notice shown to the shop owner, stays."""
 
 
-class PartialFailure(Exception):
-    """A tool has independent findings to return alongside an expected external failure."""
-
-    def __init__(self, error: Exception, findings: str) -> None:
-        self.error = error
-        super().__init__(findings)
-
-
 class RequiredStepBlocked(Exception):
     """Required ad work exhausted its safety-filter handling: end this run, without
     retrying the producer's turn or running any of its remaining tools."""
@@ -226,6 +218,12 @@ WHY = (
     "with the call for the people who review your work; the tool doesn't read it."
 )
 
+NOT_ASKED = (
+    "What does this ad need that this form did not ask? Write as much as you need about an "
+    "unusual case, a worry or something a later step must know. This note is kept and shown "
+    'back to you at later steps. Write "nothing" if there is nothing to add.'
+)
+
 
 @cache
 def _with_why(tool: type[Tool]) -> type[BaseModel]:
@@ -234,6 +232,15 @@ def _with_why(tool: type[Tool]) -> type[BaseModel]:
     if "why" in tool.model_fields:
         raise TypeError(f"the {tool.name} tool has its own `why`, which the agent's would hide")
     return create_model(tool.__name__, __base__=tool, why=(str, Field(description=WHY)))
+
+
+@cache
+def _with_later_note(arguments: type[BaseModel]) -> type[BaseModel]:
+    if "not_asked" in arguments.model_fields:
+        raise TypeError(f"{arguments.__name__} already defines the reserved field `not_asked`")
+    return create_model(
+        arguments.__name__, __base__=arguments, not_asked=(str, Field(description=NOT_ASKED))
+    )
 
 
 @dataclass(frozen=True)
@@ -252,6 +259,7 @@ class Agent:
     # Whether each of its tools takes a required `why`, kept on the call's row (spec #247
     # point 7): the producer's do.
     asks_why: bool = False
+    asks_for_later_note: bool = False
     # Whether the shop owner's pause holds it: its tools that aren't free answer paused while
     # it does (`Tool.runs_while_paused`). The producer's are.
     pausable: bool = False
@@ -287,6 +295,8 @@ class Agent:
 
     def tool_specs(self) -> list[ToolSpec]:
         specs = [tool.spec(asks_why=self.asks_why) for tool in self.tools]
+        if self.asks_for_later_note:
+            specs = [replace(spec, arguments=_with_later_note(spec.arguments)) for spec in specs]
         if self.tool_guidance is None:
             return specs
         return [
@@ -620,11 +630,18 @@ def _decide_which_arrived_mid_work(locked: Session) -> None:
 
 def _why_apart(agent: Agent, arguments: dict[str, Any]) -> dict[str, Any]:
     """A call's row fields from the arguments it was asked with: for an agent that asks why,
-    the `why` apart from the tool's own arguments. A `why` that isn't words is none."""
+    the `why` apart from the tool's own arguments. The Producer's last box is kept apart
+    too. A field that isn't words is empty."""
+    fields: dict[str, Any] = {}
+    if agent.asks_for_later_note:
+        arguments = arguments.copy()
+        note = arguments.pop("not_asked", None)
+        fields["left_for_later"] = note.strip() if isinstance(note, str) else ""
     if not agent.asks_why:
-        return {"arguments": arguments}
+        return {**fields, "arguments": arguments}
     why = arguments.get("why")
     return {
+        **fields,
         "arguments": {key: value for key, value in arguments.items() if key != "why"},
         "why": why.strip() if isinstance(why, str) else "",
     }
@@ -1045,10 +1062,6 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None, *, restarted: bo
     except Failed as failed:
         return ToolAnswer.cant(f"{FAILED} {failed}")
     except Exception as error:
-        findings = ""
-        if isinstance(error, PartialFailure):
-            findings = f"\n{error}"
-            error = error.error
         if (
             isinstance(error, BlockedBySafetyFilter)
             and tool is not None
@@ -1067,7 +1080,7 @@ def _run(agent: Agent, call: ToolCall, tool: type[Tool] | None, *, restarted: bo
             _say_it_broke_a_rule_again(call, error)
         else:
             _say_the_tool_failed(call, error)
-        return ToolAnswer.cant(f"{FAILED} {why_it_failed(error, 'the tool')}{findings}")
+        return ToolAnswer.cant(f"{FAILED} {why_it_failed(error, 'the tool')}")
 
 
 def _stop_only_its_ad(call: ToolCall, tool: type[Tool], error: BlockedBySafetyFilter) -> Job | None:
@@ -1765,11 +1778,15 @@ def _as_given(
         if happened.pictures_hidden:
             hint = picture_budget.saved_pictures_hint(happened.call_id)
             result += f"\nIts pictures are no longer shown. {hint}"
+        # Replay both fields, which were saved apart from the tool's own arguments.
+        if happened.why:
+            arguments = {**arguments, "why": happened.why}
+        if happened.left_for_later:
+            arguments = {**arguments, "not_asked": happened.left_for_later}
         return ToolUse(
             call_id=happened.call_id,
             tool=happened.tool,
-            # As the agent made the call: its why, kept apart on the row, too.
-            arguments={**arguments, "why": happened.why} if happened.why else arguments,
+            arguments=arguments,
             result=result,
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             reasoning=happened.reasoning_items if reasoning else [],

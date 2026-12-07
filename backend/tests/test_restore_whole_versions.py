@@ -20,7 +20,7 @@ from .archived_cards import (  # noqa: F401 (fixtures)
     made_card_ad,
     saved_run,
 )
-from .conftest import HeldSteps, facts_ok, handoffs, paid_for, results_of
+from .conftest import HeldSteps, handoffs, paid_for, results_of
 from .legacy_ads import archived_broll_checked  # noqa: F401 (a fixture)
 from .test_card_versions import cards
 from .test_one_agent_scene_pictures import draw
@@ -58,7 +58,6 @@ def test_swapping_restores_the_clip_and_scene_without_paying_again(
     }
     if change_line:
         fields["line"] = "Hand-thrown and dishwasher safe, a mug for your daily tea at home."
-    fake_model.respond("fact_check", facts_ok(2))
     note = "Show the mug on a shelf."
     if change_line:
         note += f" Say exactly: “{fields['line']}”"

@@ -75,18 +75,6 @@ EDITABLE = (
     "overlay",
     *QUALITY_FIELDS,
 )
-# What the planning checks check: a change to any of them has the scene checked again.
-CHECKED = (
-    "kind",
-    "kind_why",
-    "line",
-    "shows",
-    "broll_kind",
-    "person_shown",
-    "usage",
-    "result",
-    "overlay",
-)
 # The fields an edit saves.
 _SAVED = [
     "kind",
@@ -102,9 +90,6 @@ _SAVED = [
     *QUALITY_FIELDS,
     "second_state",
     "status",
-    "fact_checked",
-    "fact_check_input",
-    "fact_problems",
 ]
 
 
@@ -115,7 +100,6 @@ class Edited:
 
     changed: dict[int, list[str]] = field(default_factory=dict)
     stale: list[str] = field(default_factory=list)
-    to_check: list[int] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     code_changes: list[str] = field(default_factory=list)
 
@@ -218,8 +202,7 @@ def edit_form_scene(
         text_only = scene.kind == Scene.Kind.TEXT
         if was_text != text_only:
             scene.status = Scene.Status.FINISHED if text_only else Scene.Status.PLANNED
-            scene.fact_check_input = ""
-            saved.extend(("status", "fact_check_input"))
+            saved.append("status")
         if new_owner_line:
             remember_line(scene, replace=True, through=through)
         if "line" in filmed:
@@ -229,16 +212,6 @@ def edit_form_scene(
             scene.scene_pictures = []
             scene.piece = None
             saved.extend(("scene_pictures", "piece"))
-        if was_text != text_only or (
-            not text_only
-            and (
-                filmed - {"seconds", "silent"}
-                or ("overlay" in changed and (job.words_page is None or scene.fact_problems))
-            )
-        ):
-            scene.fact_checked = text_only
-            scene.fact_problems = []
-            saved.extend(("fact_checked", "fact_problems"))
         scene.save(update_fields=saved)
         _save_form_choices(job, person, voice)
         if "line" in changed and not new_owner_line and line_change_reason.strip():
@@ -302,7 +275,6 @@ def add_form_scene(
         renumber(job, scenes)
         return Edited(
             changed={at: ["added"]},
-            to_check=[] if added.fact_checked else [at],
             warnings=checked.warnings,
             code_changes=notes,
         )
@@ -530,7 +502,7 @@ def add_scene(job: Job, at: int, fields: dict[str, Any], *, owner_asked: bool = 
         scene.save()
         renumber(job, [*scenes[: at - 1], scene, *scenes[at - 1 :]])
         scene.refresh_from_db()
-        edited = Edited(changed={scene.number: ["added"]}, to_check=[scene.number])
+        edited = Edited(changed={scene.number: ["added"]})
     return edited
 
 
@@ -642,12 +614,7 @@ def _apply(scene: Scene, changes: dict[str, Any]) -> list[str]:
         scene.shows_to_lens = bool(changes["shows_to_lens"])
     if "packaging_photo" in changes:
         scene.packaging_photo = changes["packaging_photo"]
-    changed = [name for name in EDITABLE if getattr(scene, name) != before[name]]
-    if any(name in CHECKED for name in changed):
-        scene.fact_checked = False
-        scene.fact_check_input = ""
-        scene.fact_problems = []
-    return changed
+    return [name for name in EDITABLE if getattr(scene, name) != before[name]]
 
 
 def packaging_missing(scene: Scene, *, number: int | None = None) -> str | None:
@@ -677,8 +644,6 @@ def _told(edited: Edited, scene: Scene) -> None:
     said = stale.after_edit(scene)
     if said:
         edited.stale.append(said)
-    if not scene.fact_checked:
-        edited.to_check.append(scene.number)
 
 
 def _move_chat_scenes(job: Job, numbers: dict[int, int | None]) -> None:

@@ -11,7 +11,7 @@ from jobs.models import ProducedItem, Scene
 from jobs.pace import h3_clip_seconds
 from jobs.plan_edits import scene_plan
 
-from .conftest import HeldSteps, facts_ok, handoffs, results_of
+from .conftest import HeldSteps, handoffs, results_of
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw
 from .test_owner_steering import saved_line
@@ -47,7 +47,7 @@ def note(scene: int, words: str) -> tuple[str, dict[str, Any]]:
     )
 
 
-def test_an_earlier_owner_correction_reaches_the_scene_fact_check_during_a_later_note(
+def test_an_earlier_owner_correction_reaches_the_producer_during_a_later_note(
     fake_model: FakeModel,
     shown: ProducedItem,  # noqa: F811
     say: Callable[..., None],
@@ -57,7 +57,6 @@ def test_an_earlier_owner_correction_reaches_the_scene_fact_check_during_a_later
     say(correction)
     later = "Have scene 2 say the corrected size."
     line = "The mug holds five hundred millilitres of your favourite tea at home."
-    fake_model.respond("fact_check", facts_ok(2))
     owner_says(
         fake_model,
         say,
@@ -68,10 +67,9 @@ def test_an_earlier_owner_correction_reaches_the_scene_fact_check_during_a_later
     )
 
     assert not results_of("edit_scene")[-1].startswith("Refused:")
-    given = handoffs("fact_check")[-1]
-    owner_messages = [entry["text"] for entry in given["conversation"] if entry["by"] == "user"]
-    assert correction in owner_messages and later in owner_messages
-    assert given["lines"][0]["line"] == line
+    assert all(
+        words in str(handoffs("produce")[-1]["conversation"]) for words in (correction, later)
+    )
     assert Scene.objects.get(number=2).line == line
     assert not handoffs("rewrite_line")
 
@@ -127,7 +125,6 @@ def test_an_exact_owner_short_line_passes_planning_change_and_filming_at_the_sho
             {"scene": number, "scene_plan": _plan_for(number, line=line), "owner_asked": True},
         ),
     )
-    fake_model.respond("fact_check", facts_ok(number))
     owner_says(fake_model, say, "Check that line.", ("run_planning_checks", NO_CHOICES))
     assert answer_of("run_planning_checks").startswith("The checks passed."), answer_of(
         "run_planning_checks"
@@ -176,9 +173,6 @@ def test_checking_an_expanded_ad_keeps_the_owners_exact_short_line(
         ),
     )
     assert answer_of("add_scene").startswith("Changed the plan:"), answer_of("add_scene")
-    fake_model.answer_unscripted(
-        "fact_check", lambda request: facts_ok(*(line.scene for line in request.handoff.lines))
-    )
     owner_says(fake_model, say, "Check the expanded ad.", ("run_planning_checks", NO_CHOICES))
     assert answer_of("run_planning_checks").startswith("The checks passed."), answer_of(
         "run_planning_checks"
@@ -206,7 +200,6 @@ def test_a_short_line_the_app_wrote_after_the_first_ad_is_reported_unchanged(
         ),
     )
     assert Scene.objects.get(number=2).line == app_line
-    fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Check it.", ("run_planning_checks", NO_CHOICES))
     assert "Scene 2's line takes about" in results_of("run_planning_checks")[-1]
     assert "4 seconds of speech" in results_of("run_planning_checks")[-1]
@@ -222,7 +215,6 @@ def test_a_producer_clip_limit_rewrite_keeps_the_owner_script_and_explains_the_c
     session_id: str,
 ) -> None:
     from .conftest import NO_CHOICES, chat
-    from .test_producer_checks import failing
     from .test_producer_plan_edits import answer_of
 
     original = " ".join(["Our mug holds your tea"] * 12) + "."
@@ -252,12 +244,9 @@ def test_a_producer_clip_limit_rewrite_keeps_the_owner_script_and_explains_the_c
     assert not answer_of("edit_scene").startswith("Refused:"), answer_of("edit_scene")
     visible = " ".join(text for _, text in chat(api, session_id))
     assert replacement in visible and reason in visible
-    problem = "The generated price contradicts the page."
-    fake_model.respond("fact_check", failing(2, problem))
     owner_says(fake_model, say, "Check it.", ("run_planning_checks", NO_CHOICES))
-    assert problem in results_of("run_planning_checks")[-1]
     assert Scene.objects.get(number=2).line == replacement
-    assert handoffs("fact_check")[-1]["lines"][0]["line"] == replacement
+    assert not handoffs("fact_check")
 
 
 def test_a_checked_new_owner_script_replaces_the_old_script_without_a_rewrite_notice(
@@ -282,7 +271,6 @@ def test_a_checked_new_owner_script_replaces_the_old_script_without_a_rewrite_no
                 {"scene": 2, "scene_plan": _plan_for(2, line=line), "owner_asked": True},
             ),
         )
-    fake_model.respond("fact_check", facts_ok(2))
     owner_says(fake_model, say, "Check my new line.", ("run_planning_checks", NO_CHOICES))
     words = "Film the new words."
     owner_says(fake_model, say, words, note(2, words))

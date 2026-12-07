@@ -16,7 +16,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Turn
 from jobs.models import Job, SceneStep
 
-from .conftest import HeldSteps, chat, recorded, results_of
+from .conftest import HeldSteps, chat, recorded
 from .test_one_agent_scene_pictures import draw
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -29,43 +29,6 @@ KIND_MESSAGE = (
     "The AI service's safety filter wrongly flagged this product, so I can't make this ad. "
     "It isn't your fault. Please try another product."
 )
-
-
-def test_a_blocked_fact_check_is_reported_and_pending_scene_work_can_start(
-    fake_model: FakeModel,
-    planned: None,
-    say: Callable[..., None],
-    api: APIClient,
-    session_id: str,
-    steps: HeldSteps,
-) -> None:
-    def blocked(_: object) -> dict[str, Any]:
-        raise BlockedBySafetyFilter("content_policy_violation")
-
-    fake_model.answer_unscripted("fact_check", blocked)
-    reply = "I’ll carry on with the scene."
-    fake_model.respond(
-        "produce",
-        turn(calls=[("create_person", {})]),
-        turn(calls=[("run_planning_checks", {}), draw(2)]),
-        turn(reply),
-    )
-    say("Check the plan")
-
-    assert chat(api, session_id)[-1] == ("agent", reply)
-    assert results_of("run_planning_checks")[0].startswith("Failed: ")
-    assert results_of("draw_scene_picture")[0].startswith("Started scene 2's starting picture")
-    assert len(steps.held) == 1
-    assert not Job.objects.get(session_id=session_id).scenes.filter(fact_checked=True).exists()
-    warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
-    assert all(warning["kind"] != "ad_blocked_by_filter" for warning in warnings)
-    assert any(
-        warning["kind"] == "tool_failed"
-        and "run_planning_checks" in warning["text"]
-        and "content_policy_violation" in warning["text"]
-        for warning in warnings
-    )
-    assert not any(text == KIND_MESSAGE for _, text in chat(api, session_id))
 
 
 @pytest.mark.parametrize("ads", [1, 2])

@@ -9,7 +9,7 @@ from jobs.models import ProducedItem, Scene
 from jobs.pace import h3_clip_seconds
 
 from .archived_cards import archived_card_ad, edit_scene_fields, file_change  # noqa: F401
-from .conftest import NO_CHOICES, ScriptedProducer, WorkerStopped, facts_ok, handoffs, paid_for
+from .conftest import NO_CHOICES, ScriptedProducer, WorkerStopped, handoffs, paid_for
 from .legacy_ads import archived_broll_checked  # noqa: F401
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw, recent_results
@@ -105,7 +105,6 @@ def test_a_saved_talking_opening_can_be_remade_with_the_owners_product_direction
     opening = adjust_the_action(producer)
     assert opening.line == line
 
-    fake_model.respond("fact_check", facts_ok(1, 3))
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("transcribe_line", {"text": line})
     producer.told(

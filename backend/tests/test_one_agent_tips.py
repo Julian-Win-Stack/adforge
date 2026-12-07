@@ -253,6 +253,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
             free_scene() | {"words_on_screen": "For early mornings."},
             free_scene() | {"words_on_screen": "None."},
             free_scene() | {"words_on_screen": "Make the moment yours."},
+            idea="Show the product without people.",
         ),
     )
     job = Job.objects.get()
@@ -312,6 +313,7 @@ def test_the_last_scene_delivers_edit_tips_and_releases_scene_tips_for_folding(
         'data-end="cut:3:end-0.2"',
         WORDS_ADVICE,
     )
+    assert '<div class="card-photo"' in answer and '<img src="picture-' in answer
     positions = [answer.index(line) for line in expected]
     assert positions == sorted(positions)
     assert len([result for result in results_of(finish(3)[0]) if expected[1] in result]) == 1

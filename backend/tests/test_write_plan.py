@@ -14,25 +14,20 @@ from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
-from jobs.checks import FACT_CHECK_INSTRUCTIONS, PLAN_FORM_FACT_RULES
 from jobs.models import Job, Scene
 from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import (
-    FACTS_OK,
     LABELLED,
     NO_CHOICES,
     READABLE,
     ScriptedProducer,
-    facts_ok,
-    handoffs,
     paid_for,
     results_of,
 )
 from .test_one_agent_scene_pictures import draw
 from .test_picker_labels import labelled_page  # noqa: F401 (a fixture)
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
-from .test_producer_checks import failing
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -238,7 +233,6 @@ def test_a_valid_mixed_plan_over_target_is_saved_with_its_duration_finding(
     assert [scene.line for scene in scenes] == [each["line"] or "" for each in MIXED_SCENES]
     assert [scene.seconds for scene in scenes] == [6, 5, 3.5]
 
-    fake_model.respond("fact_check", FACTS_OK)
     producer.told("Check that plan.", ("run_planning_checks", NO_CHOICES), "I checked the plan.")
     (checked,) = results_of("run_planning_checks")
     assert "6.5 seconds over the 11-second target" in checked
@@ -255,7 +249,6 @@ def test_a_short_spoken_line_does_not_block_music_or_a_silent_shot(
     write_through_chat(producer, fake_model, product_page_url, plan())
     # A stored plan can contain a short line from before the checked plan form.
     Scene.objects.filter(number=1).update(line="For you.", seconds=5)
-    fake_model.respond("fact_check", FACTS_OK)
     request = "Check the ad and start its silent shot."
 
     producer.told(
@@ -281,7 +274,6 @@ def test_a_short_spoken_line_can_be_planned_and_filmed(
     scene = {**MIXED_SCENES[0], "line": short, "seconds": 5}
     write_through_chat(producer, fake_model, product_page_url, plan(scenes=[scene]))
     assert results_of("write_plan")[-1].startswith("Saved 1 scene")
-    fake_model.respond("fact_check", facts_ok(1))
     fake_model.respond("transcribe_line", {"text": short})
     fake_model.answer_unscripted("produce", lambda _: turn())
 
@@ -303,13 +295,10 @@ def test_a_short_spoken_line_can_be_planned_and_filmed(
     assert "lengthen_line" not in paid_for() and "shorten_line" not in paid_for()
 
 
-@pytest.mark.parametrize("was_wrong", [False, True])
-def test_a_changed_silent_shot_on_a_mixed_plan_is_reviewed_again(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, was_wrong: bool
+def test_a_changed_silent_shot_on_a_mixed_plan_keeps_its_edit(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, plan())
-    first = failing(3, "The guarantees need evidence.", passing=(1, 2)) if was_wrong else FACTS_OK
-    fake_model.respond("fact_check", first, facts_ok(3))
     shows = "A hand lifts the mug from the table."
 
     producer.told(
@@ -331,9 +320,8 @@ def test_a_changed_silent_shot_on_a_mixed_plan_is_reviewed_again(
     assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
     assert results_of("create_music")[-1].startswith("Made the music")
     assert "shorten_script" not in paid_for()
-    _, second = handoffs("fact_check")
-    (edited,) = second["lines"]
-    assert (edited["scene"], edited["shows"], edited["overlay"]) == (3, shows, "Hand-thrown")
+    edited = Job.objects.get().scenes.get(number=3)
+    assert (edited.shows, edited.overlay) == (shows, "Hand-thrown")
 
 
 def test_the_producer_gets_all_plan_problems_without_saving_any_of_the_plan(
@@ -443,21 +431,6 @@ def test_a_music_only_product_shot_needs_neither_a_person_nor_a_voice(
     job = Job.objects.get()
     assert job.cast == []
     assert job.scenes.get().kind == Scene.Kind.SILENT
-
-
-def test_spoken_facts_from_the_new_plan_get_the_plan_fact_rules(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    write_through_chat(producer, fake_model, product_page_url, plan(scenes=[MIXED_SCENES[0]]))
-    fake_model.respond("fact_check", facts_ok(1))
-    producer.told("Check the ad", ("run_planning_checks", {}), "I checked the plan.")
-
-    (request,) = [request for request in fake_model.asked if request.purpose == "fact_check"]
-    assert request.instructions.startswith(FACT_CHECK_INSTRUCTIONS)
-    assert request.instructions.endswith(PLAN_FORM_FACT_RULES)
-    handed = request.handoff.model_dump()
-    assert handed["lines"][0]["line"] == MIXED_SCENES[0]["line"]
-    assert "Stoneware Mug" in handed["page_text"]
 
 
 @pytest.mark.parametrize(("pick", "kept", "usable"), [(0, "Jade", [1, 3]), (2, "all", [1, 2, 3])])

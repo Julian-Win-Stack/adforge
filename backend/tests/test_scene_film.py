@@ -38,7 +38,7 @@ def test_the_producer_adds_the_saved_scene_speech_to_its_film_request(
     say: Callable[..., None],
     scene: int,
 ) -> None:
-    from agents.scene_prompts import BROLL_SOUND, LIP_SYNC_LINE
+    from agents.scene_prompts import LIP_SYNC_LINE, OFF_CAMERA_VOICE
     from jobs.models import Scene
 
     from .conftest import handoffs
@@ -62,7 +62,7 @@ def test_the_producer_adds_the_saved_scene_speech_to_its_film_request(
     assert prompt.count("<d>") == 1
     assert f"<d>[English] {saved.line}</d>" in prompt
     assert (LIP_SYNC_LINE in prompt) is (scene == 3)
-    assert (BROLL_SOUND in prompt) is (scene == 2)
+    assert (OFF_CAMERA_VOICE in prompt) is (scene == 2)
 
 
 def test_talking_delivery_is_filmed_as_written_without_a_word_refusal(

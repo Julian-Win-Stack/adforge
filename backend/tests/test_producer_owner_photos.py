@@ -20,7 +20,6 @@ from jobs.models import (
 
 from .conftest import (
     CUT_OUT_OK,
-    FACTS_OK,
     LABELLED,
     NO_CHOICES,
     PLAN,
@@ -133,7 +132,6 @@ def checked(fake_model: FakeModel, page_read: str, say: Say) -> None:
         turn(calls=[("run_planning_checks", NO_CHOICES)]),
         turn(says="The script is checked."),
     )
-    fake_model.respond("fact_check", FACTS_OK)
     say("Make the person and check the script")
     assert Scene.objects.get(number=3).shows == SHOWS_3
 

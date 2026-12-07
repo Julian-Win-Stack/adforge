@@ -9,7 +9,14 @@ from rest_framework.test import APIClient
 from agents import tasks
 from agents.models import ToolCall
 from agents.scene_agent.draw_starting_picture import SHOP_MODEL_PROMPT
-from agents.scene_prompts import BROLL_SOUND, LIP_SYNC_LINE, NO_SILENT_VOCALS
+from agents.scene_prompts import (
+    LIP_SYNC_LINE,
+    NO_SILENT_VOCALS,
+    OFF_CAMERA_VOICE,
+    ONE_SHOT,
+    PRODUCT_DESIGN_LINE,
+    REFERENCE_END,
+)
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
@@ -20,7 +27,6 @@ from jobs.plan_form import EARLIER_PRESENTER
 from .conftest import (
     NO_CHOICES,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     paid_for,
     results_of,
@@ -39,6 +45,7 @@ pytestmark = [
 ]
 
 AD_LOOK = "Soft side light, muted colours and a steady handheld camera."
+CLIP_LOOK = "Handheld phone footage,  soft window light, neutral colours and natural texture."
 SHOP_MODEL = "The shop's model from library photo 1 lifts the mug at the window."
 FACELESS = "A hand lifts the same mug in the window light, with the face out of frame."
 MODEL_PICK = {
@@ -82,7 +89,6 @@ def test_a_music_only_scene_without_a_planned_photo_or_colour_can_be_filmed(
         product_page_url,
         plan(scenes=[scene], person=None, voice=None, product_colour=None),
     )
-    fake_model.respond("fact_check", facts_ok(1))
     producer.told("Check the plan.", ("run_planning_checks", NO_CHOICES), "The plan is checked.")
     assert "checks passed" in results_of("run_planning_checks")[-1]
 
@@ -261,9 +267,8 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
 ) -> None:
     fake_model.answer_unscripted("note_face", lambda _: {"has_face": True})
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
-    arguments = plan(**({"look": look} if look else {}))
+    arguments = plan(**({"look": look, "clip_look": CLIP_LOOK} if look else {}))
     _write(producer, fake_model, product_page_url, arguments)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         "Go ahead and film.",
         ("read_ad", {"scene": None}),
@@ -289,11 +294,19 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         ("make_end_picture", {"scene": 1, "change": "The mug is lifted.", "keep": ["the person"]}),
     )
     end = job.produced.get(kind=ProducedItem.Kind.END_PICTURE)
+    description = "Live-action. A medium close-up of the presenter beside the window."
     _work(
         producer,
         film(
             1,
-            description=actions[0],
+            description=description,
+            camera={
+                "term": "Push In",
+                "start_framing": "medium close-up",
+                "end_framing": "close-up of the mug",
+                "size": "small",
+            },
+            actions=actions[0],
             end_picture=end.pk,
             end_picture_reason="Match the final pose.",
         ),
@@ -309,11 +322,30 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     assert talking.sent and voice_over.sent and silent.sent
     assert talking.sent["end_picture"]["file"] == end.file
     assert LIP_SYNC_LINE in talking.sent["prompt"]
-    assert (
-        BROLL_SOUND in voice_over.sent["prompt"] and LIP_SYNC_LINE not in voice_over.sent["prompt"]
-    )
+    assert OFF_CAMERA_VOICE in voice_over.sent["prompt"]
+    assert LIP_SYNC_LINE not in voice_over.sent["prompt"]
     assert scenes[0].line in talking.sent["prompt"] and scenes[1].line in voice_over.sent["prompt"]
     assert NO_SILENT_VOCALS in silent.sent["prompt"]
+    for clip in (talking, voice_over, silent):
+        assert clip.sent is not None
+        shot, soundscape, music = clip.sent["prompt"].splitlines()
+        assert shot.startswith("integrated_multimodal_description: [Shot 1] ")
+        assert ONE_SHOT in shot
+        assert shot.endswith(CLIP_LOOK) is (look is not None)
+        assert soundscape.startswith("overall_soundscape: ")
+        assert music == "non_diegetic_music: N/A"
+    shot = talking.sent["prompt"].splitlines()[0]
+    ordered = [
+        description,
+        "[Push In] from medium close-up to close-up of the mug, small amplitude.",
+        ONE_SHOT,
+        actions[0],
+        LIP_SYNC_LINE,
+        REFERENCE_END,
+        PRODUCT_DESIGN_LINE,
+    ]
+    positions = [shot.index(part) for part in ordered]
+    assert positions == sorted(positions)
     assert (
         silent.picture is not None
         and silent.sent["starting_picture"]["file"] == silent.picture.file
@@ -345,6 +377,7 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
                             for number, scene in enumerate(MIXED_SCENES, 1)
                         ],
                         "look": changed_look,
+                        "clip_look": "",
                     }
                 ),
             ),
@@ -374,7 +407,9 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
         _work(producer, film(1, description=actions[0]))
         for purpose in ("draw_scene_room", "draw_scene_picture"):
             assert str(handoffs(purpose)[-1]["prompt"]).endswith(changed_look)
-        assert changed_look not in handoffs("make_broll_clip")[-1]["prompt"]
+        refilm_prompt = handoffs("make_broll_clip")[-1]["prompt"]
+        assert changed_look not in refilm_prompt
+        assert refilm_prompt.splitlines()[0].endswith(CLIP_LOOK)
 
 
 @pytest.mark.parametrize("saved_person", [False, True], ids=["people-from-plan", "saved-person"])

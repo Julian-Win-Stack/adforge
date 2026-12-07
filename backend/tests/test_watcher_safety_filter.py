@@ -22,7 +22,6 @@ from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, ModelRequest
 from jobs.library import LookFrame, library_of, watch_of
 from jobs.models import Job
 from jobs.notices import warnings_for_ad
-from jobs.work import _video_transcripts
 
 from .conftest import (
     FakeFirecrawl,
@@ -325,7 +324,7 @@ def test_a_video_refused_for_its_transcript_is_kept_without_its_words(
     # The words from the refused sound never reach the planner.
     assert seen.transcript == video.transcript == ""
     assert seen.transcript_words == []
-    assert _video_transcripts(job) == []
+    assert not job.product.videos.exclude(transcript="").exists()
     assert seen.refused is not None
     assert (seen.refused.reason, seen.refused.dropped, seen.refused.probes) == ("sound", [], 0)
     told = (
