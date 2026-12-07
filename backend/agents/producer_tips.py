@@ -94,13 +94,22 @@ def append_to(call: ToolCall) -> None:
     wanted = _at_this_step(call)
     if not wanted:
         return
-    already = {
-        name
-        for files in call.session.tool_calls.exclude(tip_files=[]).values_list(
-            "tip_files", flat=True
-        )
-        for name in files
-    }
+    given = call.session.tool_calls.exclude(tip_files=[])
+    noted: list[str] = []
+    from django.conf import settings
+
+    if settings.KEEP_EVERYTHING:
+        # Prototype: after a summary, the "already given" list starts fresh at the cut,
+        # with the pages the app's note gave.
+        from gateway import keep_render
+
+        saved = keep_render.state(str(call.session_id))
+        if saved.get("tips_fresh_from"):
+            given = given.filter(created_at__gte=saved["tips_fresh_from"])
+            noted = list(saved.get("tips_given", []))
+    already = {name for files in given.values_list("tip_files", flat=True) for name in files} | set(
+        noted
+    )
     fresh = [name for name in wanted if name not in already]
     if (
         "edit" in wanted

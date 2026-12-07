@@ -331,9 +331,10 @@ PRODUCER = Agent(
     asks_why=True,
     asks_for_later_note=True,
     pausable=True,
-    folds=True,
-    shows_each_picture_once=True,
-    most_pictures=MOST_PICTURES,
+    # Prototype (keep everything): nothing earlier in the conversation is edited.
+    folds=not settings.KEEP_EVERYTHING,
+    shows_each_picture_once=not settings.KEEP_EVERYTHING,
+    most_pictures=None if settings.KEEP_EVERYTHING else MOST_PICTURES,
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,

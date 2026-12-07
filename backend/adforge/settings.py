@@ -364,3 +364,10 @@ FIRECRAWL_REQUESTS_PER_MINUTE = 10
 FIRECRAWL_CONCURRENCY = 2
 ELEVENLABS_TRANSCRIPTION_CONCURRENCY = 8
 SERVICE_LIMIT_NOTICE_SECONDS = 120.0
+
+# Prototype (keep everything for the Claude Producer): nothing earlier in its conversation is
+# ever edited; Claude's on-demand compaction is the only way it shrinks.
+KEEP_EVERYTHING = os.environ.get("KEEP_EVERYTHING", "1") == "1"
+KEEP_EVERYTHING_DIR = Path(os.environ.get("KEEP_EVERYTHING_DIR", MEDIA_ROOT / "keep-everything"))
+COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "800000"))
+COMPACT_IDLE_SECONDS = float(os.environ.get("COMPACT_IDLE_SECONDS", "240"))

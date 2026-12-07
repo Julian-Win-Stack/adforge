@@ -27,9 +27,9 @@ from .page_for_producer import page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
-    "From the app, not the shop owner: the ad as it stands now, given last on every turn. Your "
-    "oldest tool calls may be folded to one line each; read_ad gives any part of the ad in "
-    "full, and read_earlier_call the whole answer of a folded call."
+    "From the app, not the shop owner: the ad as it stands now, given last on every turn. "
+    "read_ad gives any part of the ad in full, and read_earlier_call the whole answer of an "
+    "earlier call."
 )
 
 # Said while the work is on hold since the shop owner's Pause (spec #1183).

@@ -512,6 +512,21 @@ def _turns(
         ads = list(session.jobs.order_by("number")[:2])
         job = ads[0] if len(ads) == 1 else None
         words = presenter_words(job.person_gender if job else "")
+        keep_token = None
+        if settings.KEEP_EVERYTHING and agent.keeps_read_mark:
+            from gateway import keep_render
+
+            from . import keep_everything
+
+            keep_token = keep_render.current_session.set(str(session.pk))
+            keep_everything.before_turn(
+                session,
+                keep_everything.request_for(
+                    conversation,
+                    words.render(agent.instructions),
+                    [words.tool(spec) for spec in agent.tool_specs()],
+                ),
+            )
         with tracing.agent_turn(agent.name):
             try:
                 turn = cut.ask_unless_cut(
@@ -530,11 +545,15 @@ def _turns(
                     ),
                 )
             except cut.TurnCut:
+                if keep_token is not None:
+                    keep_render.current_session.reset(keep_token)
                 _forget_the_read(session, read_before)
                 cut.record_cut(
                     session, says=None, calls=None, why="while its model call was still out"
                 )
                 return WorkEnd(read_before)
+            if keep_token is not None:
+                keep_render.current_session.reset(keep_token)
             # A tool past the limit is refused, and the agent gets one turn to tell the user.
             # Asking for another tool instead, it is stopped.
             stopped = turn.calls and _calls_since_the_user_spoke(session) > _limit()
@@ -1461,7 +1480,9 @@ def _conversation(
                 if work is not None and isinstance(each, ToolCall) and each.fold_line
                 else "",
                 reasoning=isinstance(each, ToolCall)
-                and (owner_spoke is None or each.created_at > owner_spoke),
+                and (
+                    settings.KEEP_EVERYTHING or owner_spoke is None or each.created_at > owner_spoke
+                ),
             )
         )
     return conversation, max((message.seq for message in said), default=0), read + unread, notes

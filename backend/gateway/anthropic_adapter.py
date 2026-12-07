@@ -14,6 +14,7 @@ from openai.lib._pydantic import to_strict_json_schema
 
 from adforge.retry import OutsideServiceDown, retry_after
 
+from . import catalog, keep_render
 from .catalog import CLAUDE_MAX_OUTPUT_TOKENS
 from .types import (
     LoadedImage,
@@ -63,23 +64,41 @@ class AnthropicProvider:
             # It has no opt-out, so clear that layer before the client can send requests.
             client._custom_headers = {}
             self._client = client
-        messages = _conversation(request)
+        keep = keep_render.current_session.get() if settings.KEEP_EVERYTHING else None
+        system: Any = request.instructions
+        meta: keep_render.Rendered | None = None
+        if keep:
+            meta, messages = _keep_conversation(self._client, request, keep)
+            system = keep_render.system_with_mark(request.instructions)
+        else:
+            messages = _conversation(request)
+        started = keep_render.now()
         try:
             try:
-                reply, mismatches = _ask(self._client, request, messages)
+                reply, mismatches = _ask(self._client, request, messages, system)
             except anthropic.BadRequestError as error:
-                without_thinking = _conversation(request, with_thinking=False)
+                without_thinking = (
+                    _keep_conversation(self._client, request, keep, with_thinking=False)[1]
+                    if keep
+                    else _conversation(request, with_thinking=False)
+                )
                 if messages == without_thinking or not _refused_thinking(error):
                     raise
                 detail = "Claude refused replayed thinking; taking the turn again without it."
                 logger.warning("%s", detail)
                 if request.on_reasoning_dropped is not None:
                     request.on_reasoning_dropped(detail)
-                reply, mismatches = _ask(self._client, request, without_thinking)
+                reply, mismatches = _ask(self._client, request, without_thinking, system)
         except _TRANSIENT_API_ERRORS as error:
+            if keep:
+                keep_render.meter(keep, {"error": str(error)[:500], "at": started})
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
+            if keep:
+                keep_render.meter(keep, {"error": str(error)[:500], "at": started})
             raise ModelRequestFailed(str(error)) from error
+        if keep and meta is not None:
+            _record_meter(keep, request, reply, mismatches, meta, messages, system, started)
         logger.info("Claude turn on %s reported %d thinking mismatches", request.model, mismatches)
         return _read_turn(request, reply, mismatches)
 
@@ -88,31 +107,40 @@ def _ask(
     client: anthropic.Anthropic,
     request: TurnRequest,
     messages: list[dict[str, Any]],
+    system: Any = None,
 ) -> tuple[Message, int]:
     # Only a failure while consuming an open stream raises OutsideServiceDown here.
     # The SDK owns opening retries and raises its own exceptions when those run out.
     for delay in _STREAM_RETRY_DELAYS:
         try:
-            return _ask_once(client, request, messages)
+            return _ask_once(client, request, messages, system)
         except OutsideServiceDown as error:
             sleep(min(max(delay, error.retry_after or 0), settings.LONGEST_RETRY_WAIT_SECONDS))
-    return _ask_once(client, request, messages)
+    return _ask_once(client, request, messages, system)
 
 
 def _ask_once(
     client: anthropic.Anthropic,
     request: TurnRequest,
     messages: list[dict[str, Any]],
+    system: Any = None,
 ) -> tuple[Message, int]:
+    betas = _THINKING_BETA
+    if any(
+        block.get("type") == "compaction"
+        for message in messages[:1]
+        for block in message["content"]
+    ):
+        betas += "," + keep_render.COMPACT_BETA
     with client.messages.stream(
         model=request.model,
         max_tokens=CLAUDE_MAX_OUTPUT_TOKENS,
-        system=request.instructions,
+        system=system if system is not None else request.instructions,
         messages=cast(list[MessageParam], messages),
         tools=[_tool(spec) for spec in request.tools],
         thinking={"type": "adaptive"},
         output_config={"effort": "medium"},
-        extra_headers={"anthropic-beta": _THINKING_BETA},
+        extra_headers={"anthropic-beta": betas},
     ) as stream:
         try:
             # The SDK keeps unknown fields on events but doesn't accumulate them from deltas.
@@ -331,3 +359,82 @@ def _conversation(request: TurnRequest, *, with_thinking: bool = True) -> list[d
     if not messages or messages[0]["role"] != "user":
         messages.insert(0, {"role": "user", "content": [{"type": "text", "text": "(start)"}]})
     return messages
+
+
+def _keep_conversation(
+    client: anthropic.Anthropic,
+    request: TurnRequest,
+    session_id: str,
+    *,
+    with_thinking: bool = True,
+) -> tuple[keep_render.Rendered, list[dict[str, Any]]]:
+    """Prototype: the conversation with nothing earlier changed, pictures by file id, the
+    saved summary in place of what it replaced, and the cache marks (see keep_render)."""
+    meta = keep_render.render(request, client, with_thinking=with_thinking)
+    messages = meta.messages
+    saved = keep_render.state(session_id)
+    end = keep_render.shifted(meta.end, meta.swapped)
+    previous = keep_render.shifted(saved.get("prev_end"), meta.swapped)
+    if previous is not None and previous != end:
+        keep_render.mark(messages, previous)
+    keep_render.mark(messages, end)
+    if request.handoff.snapshot:
+        block = {"type": "text", "text": f"[System note] {request.handoff.snapshot}"}
+        if messages and messages[-1]["role"] == "user":
+            messages[-1]["content"].append(block)
+        else:
+            messages.append({"role": "user", "content": [block]})
+    return meta, messages
+
+
+def _record_meter(
+    session_id: str,
+    request: TurnRequest,
+    reply: Message,
+    mismatches: int,
+    meta: keep_render.Rendered,
+    messages: list[dict[str, Any]],
+    system: Any,
+    started: float,
+) -> None:
+    usage = reply.usage
+    fresh = usage.input_tokens or 0
+    read = usage.cache_read_input_tokens or 0
+    written = usage.cache_creation_input_tokens or 0
+    total = fresh + read + written
+    with keep_render.locked_state(session_id) as saved:
+        before = saved.get("last_started")
+        saved["last_started"] = started
+        saved["prev_end"] = list(meta.end) if meta.end else None
+        saved["steps"] = saved.get("steps", 0) + 1
+        step = saved["steps"]
+    body = {"system": system, "messages": messages, "tools": [_tool(t) for t in request.tools]}
+    keep_render.meter(
+        session_id,
+        {
+            "step": step,
+            "at": started,
+            "seconds_since_previous": round(started - before, 1) if before else None,
+            "pictures": meta.pictures_sent,
+            "messages": len(messages),
+            "fresh": fresh,
+            "read": read,
+            "written": written,
+            "input": total,
+            "share_read": round(read / total, 3) if total else 0,
+            "output": usage.output_tokens or 0,
+            "cost": float(
+                catalog.cost_usd(
+                    request.model,
+                    total,
+                    usage.output_tokens or 0,
+                    cached_tokens=read,
+                    cache_write_tokens=written,
+                )
+            ),
+            "thinking_mismatches": mismatches,
+            "request_mb": keep_render.request_megabytes(body),
+            "swapped": meta.swapped,
+            "seconds": round(keep_render.now() - started, 1),
+        },
+    )

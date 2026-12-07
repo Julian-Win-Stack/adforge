@@ -343,7 +343,7 @@ def take_turn(
         instructions=instructions,
         handoff=handoff,
         tools=tuple(tools),
-        images=tuple(_load(image) for image in shown),
+        images=tuple(_load_for_turn(purpose, image) for image in shown),
         on_reasoning_dropped=drop_reasoning,
     )
     images = _shown(shown)
@@ -1768,6 +1768,16 @@ def _picture_extension(data: bytes) -> str:
 def check_readable(image: Image) -> None:
     """Raise UnreadableImage if `image` can't be shown to a model."""
     _load(image)
+
+
+def _load_for_turn(purpose: str, image: Image) -> LoadedImage:
+    """Prototype: a picture Claude already has by file id is not read or shrunk again."""
+    from . import claude_files
+
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    if settings.KEEP_EVERYTHING and model.startswith("claude") and claude_files.known(image.key):
+        return LoadedImage(label=image.label, key=image.key, media_type="", data=b"")
+    return _load(image)
 
 
 def _load(image: Image) -> LoadedImage:

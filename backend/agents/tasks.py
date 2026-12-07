@@ -131,6 +131,12 @@ def run_producer(session_id: str) -> None:
         logger.exception("The producer stopped in session %s", session_id)
         why = f"an unexpected error happened ({type(error).__name__}: {error})"
     else:
+        if settings.KEEP_EVERYTHING:
+            from . import keep_everything
+
+            keep_everything.compact_when_idle.apply_async(
+                args=[session_id], countdown=settings.COMPACT_IDLE_SECONDS
+            )
         return
     finally:
         tracing.flush()
@@ -1388,3 +1394,6 @@ def _owner_unanswered_on_hold(session: Session) -> bool:
 def _when_the_worker_starts(**_: object) -> None:
     carry_on_after_the_worker_starts()
     connection.close()
+
+
+from . import keep_everything  # noqa: E402,F401  (prototype: registers its task)
