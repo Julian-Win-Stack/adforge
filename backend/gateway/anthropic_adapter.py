@@ -419,12 +419,16 @@ def _conversation(
     )
 
 
-def summary_cut(history: Sequence[Happened], keep: int) -> int | None:
+def summary_cut(
+    history: Sequence[Happened], keep: int, *, allow_opening: bool = False
+) -> int | None:
     """Find the first retained item using the same assistant grouping as a live turn."""
     starts: list[int] = []
     placeholder_ids = {picture.key: "" for item in history for picture in item.pictures}
     _messages(history, placeholder_ids, assistant_starts=starts)
-    return starts[-keep] if len(starts) > keep else None
+    if len(starts) > keep or (allow_opening and len(starts) == keep and starts[0] > 0):
+        return starts[-keep]
+    return None
 
 
 def _messages(

@@ -650,7 +650,7 @@ def take_a_turn(
     your ad carried on". If the filter still refuses, agents other than the Producer can
     retry without any pictures. Raises the filter's BlockedBySafetyFilter when every try is
     refused. A `snapshot` is given after the conversation, as take_turn says."""
-    from .producer_summary import before_turn, with_summaries
+    from .producer_summary import before_turn, report_remaining_input, with_summaries
 
     refused_pictures = _refused_pictures(session, purpose)
 
@@ -659,11 +659,14 @@ def take_a_turn(
         return with_summaries(session, request, omitted=omitted) if keep_first_pictures else request
 
     first_request = _leaving_out(conversation, refused_pictures, by_key=keep_first_pictures)
+    recovered: tuple[Turn, list[Image]] | None = None
+    summarized = False
     if keep_first_pictures:
-        prepared = before_turn(session, first_request, tools, gathered_at)
-        if isinstance(prepared, Turn):
-            return prepared
-        first_request = prepared
+        replay = partial(replay_paid_turn, session, conversation=conversation, tools=tools)
+        prepared = before_turn(session, first_request, gathered_at, replay)
+        recovered = prepared.replayed
+        summarized = prepared.summarized
+        first_request = prepared.history
     # A picture shown twice is one picture.
     shown = list(
         dict.fromkeys(
@@ -685,6 +688,8 @@ def take_a_turn(
         }
 
     def ask(kept: list[Image]) -> Turn:
+        if keep_first_pictures and cut.this_turn_was_cut():
+            raise cut.TurnCut
         request = first_request
         if kept != shown:
             omitted = [image for image in shown if image not in kept]
@@ -702,9 +707,12 @@ def take_a_turn(
         )
 
     try:
-        turn, left_out = past_the_safety_filter(
-            ask, shown, may_leave_out=lambda image: image.key not in looked_at()
-        )
+        if recovered is None:
+            turn, left_out = past_the_safety_filter(
+                ask, shown, may_leave_out=lambda image: image.key not in looked_at()
+            )
+        else:
+            turn, left_out = recovered
     except BlockedBySafetyFilter as refused:
         if keep_first_pictures:
             # The Producer's outer retry keeps the conversation it already sent.
@@ -738,22 +746,34 @@ def take_a_turn(
                     notices.LEFT_OUT_BY_THE_FILTER,
                     left_out_by_the_filter([image.label for image in left_out], done),
                 )
+    if summarized:
+        report_remaining_input(session, gathered_at)
     return turn
 
 
 def replay_paid_turn(
     session: Session, record: ModelCall, conversation: Sequence[Happened], tools: Sequence[ToolSpec]
-) -> Turn | None:
-    """Try only the stored answer, including if its safety-filter retry omitted pictures."""
-    conversation = without_refused_pictures(session, record.purpose, conversation)
+) -> tuple[Turn, list[Image]] | None:
+    """Replay a paid reply and recover any omissions its worker did not get to save."""
+    from .producer_summary import with_summaries
+
+    known = _refused_pictures(session, record.purpose)
+    producer = record.purpose == "produce"
+
+    def render(omitted: Sequence[Image]) -> list[Happened]:
+        request = _leaving_out(conversation, omitted, by_key=producer)
+        return with_summaries(session, request, omitted=omitted) if producer else request
+
+    original = render(known)
     shown = {(picture["label"], picture["key"]) for picture in record.images}
     left_out = [
         Image(label=picture.label, key=picture.key)
-        for each in conversation
+        for each in original
         for picture in each.pictures
         if (picture.label, picture.key) not in shown
     ]
-    return replay_turn(record, _leaving_out(conversation, left_out), tools)
+    replayed = replay_turn(record, render([*known, *left_out]) if left_out else original, tools)
+    return (replayed, left_out) if replayed is not None else None
 
 
 # What the notice of a refusal that named no picture adds: the pictures come back next turn.

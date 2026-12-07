@@ -349,6 +349,7 @@ class ProducerSummary(models.Model):
     )
     reason = models.CharField(max_length=20, choices=Reason.choices)
     outcome = models.CharField(max_length=10, choices=Outcome.choices, default=Outcome.PENDING)
+    worker_copy = models.UUIDField(null=True)
     input_tokens_before = models.PositiveIntegerField()
     cut_source = models.JSONField(default=dict, blank=True)
     end_source = models.JSONField(default=dict, blank=True)

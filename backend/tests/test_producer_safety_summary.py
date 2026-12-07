@@ -12,7 +12,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents.models import ProducerSummary, SystemNote, ToolCall
+from agents.models import ProducerSummary, RefusedPicture, SystemNote, ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel, turn
@@ -61,8 +61,8 @@ def test_the_next_turn_compacts_at_800000_input_tokens(
     assert kept_calls == original_calls[-10:]
 
 
-def _saved_tool_turns(session: Session) -> None:
-    for number in range(14):
+def _saved_tool_turns(session: Session, count: int = 14) -> None:
+    for number in range(count):
         ToolCall.objects.create(
             session=session,
             agent="producer",
@@ -108,7 +108,7 @@ def test_the_next_turn_compacts_only_when_the_picture_count_exceeds_500(
         pictures=_pictures(0, 2),
         read_at=timezone.now(),
     )
-    _saved_tool_turns(session)
+    _saved_tool_turns(session, count=12 if previous_tokens is None else 14)
     if previous_tokens is not None:
         fake_model.INPUT_TOKENS = previous_tokens
         fake_model.respond("produce", turn(says="The plans are ready."))
@@ -233,6 +233,50 @@ def test_a_restart_reuses_a_paid_turn_before_considering_a_safety_summary(
     assert chat(api, session_id)[-1] == ("agent", "The ready version is red.")
 
 
+def test_a_restart_recovers_a_paid_picture_refusal_retry_before_compacting(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    anthropic_client: MagicMock,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    _saved_tool_turns(session)
+    [first] = _pictures(0, 1)
+    SystemNote.objects.create(
+        session=session,
+        kind=SystemNote.Kind.NUDGE,
+        text="Two references to the same picture.",
+        pictures=[first, {**first, "label": "Picture from another reference"}],
+    )
+    fake_model.INPUT_TOKENS = 800_000
+    fake_model.respond(
+        "produce",
+        BlockedBySafetyFilter("content_policy_violation"),
+        turn(says="I can use the text reference."),
+    )
+    paid = the_worker_stops(
+        post_save,
+        ModelCall,
+        when=lambda call: call.purpose == "produce" and call.outcome == ModelCall.Outcome.SUCCEEDED,
+    )
+    with paid, pytest.raises(WorkerStopped):
+        say("Use these references.")
+    assert not RefusedPicture.objects.filter(session=session).exists()
+    [refused, retried] = fake_model.turns_taken
+    assert len(refused.images) == 1 and not retried.images
+    the_producer_died(session_id)
+    create = anthropic_client.beta.messages.create
+    create.return_value = _summary_reply(_BLOCK)
+
+    restart_dead_producers()
+
+    assert create.call_count == 0
+    assert len(fake_model.turns_taken) == 2
+    assert RefusedPicture.objects.get(session=session).key == first["key"]
+    assert chat(api, session_id)[-1] == ("agent", "I can use the text reference.")
+
+
 def test_an_oversized_first_request_without_a_cut_records_a_notice_and_continues(
     api: APIClient,
     session_id: str,
@@ -259,3 +303,92 @@ def test_an_oversized_first_request_without_a_cut_records_a_notice_and_continues
     attempt = ProducerSummary.objects.get(session=session)
     assert attempt.after_turn_id is None and attempt.outcome == ProducerSummary.Outcome.NO_CUT
     assert len(recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)) == 1
+
+
+def test_a_pause_during_a_safety_summary_discards_it_without_starting_the_turn(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    anthropic_client: MagicMock,
+    settings: Settings,
+) -> None:
+    settings.CUT_POLL_SECONDS = 60
+    session = Session.objects.get(pk=session_id)
+    _saved_tool_turns(session)
+    fake_model.INPUT_TOKENS = 800_000
+    fake_model.respond("produce", turn(says="The plans are ready."))
+    say("Tell me where we are.")
+    create = anthropic_client.beta.messages.create
+
+    def summarize(**_: object) -> object:
+        response = api.post(f"/api/sessions/{session_id}/pause/", {}, format="json")
+        assert response.status_code == 200, response.json()
+        return _summary_reply(_BLOCK)
+
+    create.side_effect = summarize
+    fake_model.respond("produce", turn(says="I can make that change."))
+    say("Make the headline shorter.")
+
+    create.assert_called_once()
+    attempt = ProducerSummary.objects.get(session=session)
+    assert attempt.outcome == ProducerSummary.Outcome.DISCARDED
+    assert len(fake_model.turns_taken) == 1
+    assert len(recorded(api, session_id, kind=notices.TURN_CUT.name)) == 1
+
+
+def test_a_replacement_worker_marks_an_abandoned_safety_summary_failed(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    anthropic_client: MagicMock,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    _saved_tool_turns(session)
+    fake_model.INPUT_TOKENS = 800_000
+    fake_model.respond("produce", turn(says="The plans are ready."))
+    say("Tell me where we are.")
+    original = fake_model.turns_taken[-1].handoff.conversation
+    create = anthropic_client.beta.messages.create
+    create.side_effect = WorkerStopped
+    with pytest.raises(WorkerStopped):
+        say("Make the headline shorter.")
+    attempt = ProducerSummary.objects.get(session=session)
+    assert attempt.outcome == ProducerSummary.Outcome.PENDING
+    the_producer_died(session_id)
+
+    fake_model.INPUT_TOKENS = 1_000
+    fake_model.respond("produce", turn(says="I can make that change."))
+    restart_dead_producers()
+
+    create.assert_called_once()
+    attempt.refresh_from_db()
+    assert attempt.outcome == ProducerSummary.Outcome.FAILED
+    assert fake_model.turns_taken[-1].handoff.conversation[: len(original)] == original
+    [notice] = recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)
+    assert "previous worker" in notice[1]
+
+
+def test_a_safety_summary_notices_when_the_next_turn_is_still_too_large_in_tokens(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    anthropic_client: MagicMock,
+) -> None:
+    _saved_tool_turns(Session.objects.get(pk=session_id))
+    fake_model.INPUT_TOKENS = 800_000
+    fake_model.respond("produce", turn(says="The plans are ready."))
+    say("Tell me where we are.")
+    create = anthropic_client.beta.messages.create
+    create.return_value = _summary_reply(_BLOCK)
+    fake_model.INPUT_TOKENS = 810_000
+    fake_model.respond("produce", turn(says="I can make that change."))
+
+    say("Make the headline shorter.")
+
+    create.assert_called_once()
+    assert isinstance(fake_model.turns_taken[-1].handoff.conversation[0], Summary)
+    [notice] = recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)
+    assert "still used 810000 input tokens" in notice[1]

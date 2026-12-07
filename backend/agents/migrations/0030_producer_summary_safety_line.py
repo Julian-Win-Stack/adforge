@@ -9,6 +9,11 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.AddField(
+            model_name="producersummary",
+            name="worker_copy",
+            field=models.UUIDField(null=True),
+        ),
         migrations.AlterField(
             model_name="producersummary",
             name="after_turn",

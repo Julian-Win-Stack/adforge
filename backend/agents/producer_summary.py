@@ -3,6 +3,7 @@
 import logging
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from celery import shared_task
@@ -13,9 +14,9 @@ from django.utils import timezone
 from chat import messages
 from chat.models import Message, Session
 from gateway.anthropic_adapter import summary_cut
-from gateway.gateway import replay_turn, summarize_producer
+from gateway.gateway import summarize_producer
 from gateway.models import ModelCall
-from gateway.types import Happened, Image, Said, Shown, Summary, ToolSpec, Turn
+from gateway.types import Happened, Image, Said, Shown, Summary, Turn
 from jobs import notices
 from jobs.models import SceneStep
 
@@ -26,6 +27,14 @@ _AFTER_DELIVERY_KEEP = 3
 _SAFETY_KEEP = 12
 RECOVERY_WITH_PHOTOS = "The photos in use follow."
 RECOVERY_WITHOUT_PHOTOS = "No shop or owner photos need to be shown again."
+
+
+@dataclass(frozen=True)
+class PreparedTurn:
+    history: list[Happened]
+    replayed: tuple[Turn, list[Image]] | None = None
+    summarized: bool = False
+
 
 SUMMARY_INSTRUCTIONS = """\
 Summarize the earlier work between the shop owner, the app and the Producer that makes
@@ -57,8 +66,11 @@ def _last_turn(session_id: str) -> ModelCall | None:
 
 
 def before_turn(
-    session: Session, history: Sequence[Happened], tools: Sequence[ToolSpec], gathered_at: datetime
-) -> list[Happened] | Turn:
+    session: Session,
+    history: Sequence[Happened],
+    gathered_at: datetime,
+    replay: Callable[[ModelCall], tuple[Turn, list[Image]] | None],
+) -> PreparedTurn:
     """Shorten an oversized Producer request once, or recover a turn already paid for."""
     from . import loop
 
@@ -72,11 +84,11 @@ def before_turn(
         or session.producer_summaries.filter(saved_at__gt=last.created_at).exists()
     ):
         # A saved summary already addressed the previous turn's input count.
-        return rendered
-    if last is not None and (paid := replay_turn(last, rendered, tools)) is not None:
+        return PreparedTurn(rendered)
+    if last is not None and (paid := replay(last)) is not None:
         # A worker may have paid for this same turn before it stopped. Reuse the answer
         # before changing its conversation and having to pay for it again.
-        return paid
+        return PreparedTurn(rendered, replayed=paid)
 
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=session.pk)
@@ -86,16 +98,29 @@ def before_turn(
             or locked.producer_gathered_at != gathered_at
             or loop.owner_messages_since(locked, gathered_at).exists()
         ):
-            return rendered
+            return PreparedTurn(rendered)
         attempt, claimed = ProducerSummary.objects.get_or_create(
             session=session,
             after_turn=last,
             reason=ProducerSummary.Reason.SAFETY_LINE,
-            defaults={"input_tokens_before": input_tokens},
+            defaults={"input_tokens_before": input_tokens, "worker_copy": locked.producer_copy},
         )
-        if not claimed:
-            return rendered
         producer_copy, stamp = locked.producer_copy, locked.cut_stamp
+        abandoned = (
+            not claimed
+            and attempt.outcome == ProducerSummary.Outcome.PENDING
+            and attempt.worker_copy != producer_copy
+            and _finish(attempt, ProducerSummary.Outcome.FAILED)
+        )
+    if abandoned:
+        notices.record(
+            session,
+            notices.CLAUDE_SUMMARY_FAILED,
+            f"Producer safety summary {attempt.pk} was left unfinished by the previous worker.",
+            Message.Level.PROBLEM,
+        )
+    if not claimed:
+        return PreparedTurn(rendered)
 
     def may_save(locked: Session) -> bool:
         return (
@@ -105,7 +130,8 @@ def before_turn(
             and not loop.owner_messages_since(locked, gathered_at).exists()
         )
 
-    if make_summary(attempt, rendered, _SAFETY_KEEP, may_save):
+    summarized = make_summary(attempt, rendered, _SAFETY_KEEP, may_save)
+    if summarized:
         rendered = with_summaries(session, history)
         remaining = sum(len(item.pictures) for item in rendered)
         if remaining > max_pictures:
@@ -123,7 +149,21 @@ def before_turn(
             "The Producer did not have enough complete messages for a safety summary.",
             Message.Level.PROBLEM,
         )
-    return rendered
+    return PreparedTurn(rendered, summarized=summarized)
+
+
+def report_remaining_input(session: Session, gathered_at: datetime) -> None:
+    """Record when the turn after a safety summary still used too many input tokens."""
+    call = _last_turn(str(session.pk))
+    line = settings.PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS
+    if call is not None and call.created_at >= gathered_at and (call.input_tokens or 0) >= line:
+        notices.record(
+            session,
+            notices.CLAUDE_SUMMARY_FAILED,
+            f"The Producer still used {call.input_tokens} input tokens after its safety summary. "
+            f"Its safety line is {line}.",
+            Message.Level.PROBLEM,
+        )
 
 
 def schedule_after_delivery(session: Session) -> None:
@@ -212,9 +252,16 @@ def make_summary(
     def record_call(call: ModelCall) -> None:
         attempt.model_call = call
         attempt.save(update_fields=["model_call"])
+        attempt.refresh_from_db(fields=["outcome"])
+        if attempt.outcome != ProducerSummary.Outcome.PENDING:
+            ModelCall.objects.filter(pk=call.pk).update(decision=attempt.outcome)
 
     try:
-        cut = summary_cut(history, kept_assistants)
+        cut = summary_cut(
+            history,
+            kept_assistants,
+            allow_opening=attempt.reason == ProducerSummary.Reason.SAFETY_LINE,
+        )
         if cut is None:
             _finish(attempt, ProducerSummary.Outcome.NO_CUT)
             return False
@@ -238,6 +285,11 @@ def make_summary(
     try:
         with transaction.atomic():
             locked = Session.objects.select_for_update().get(pk=attempt.session_id)
+            pending = ProducerSummary.objects.select_for_update().filter(
+                pk=attempt.pk, outcome=ProducerSummary.Outcome.PENDING
+            )
+            if not pending.exists():
+                return False
             if locked.deleted_at is not None or not may_save(locked):
                 _finish(attempt, ProducerSummary.Outcome.DISCARDED)
                 return False
@@ -247,16 +299,16 @@ def make_summary(
             attempt.cut_source = cut_source
             attempt.end_source = end_source
             attempt.saved_at = saved_at
-            _finish(attempt, ProducerSummary.Outcome.SAVED)
+            return _finish(attempt, ProducerSummary.Outcome.SAVED)
     except Exception as error:
         attempt.refresh_from_db()
         _failed(attempt, error)
         return False
-    return True
 
 
 def _failed(attempt: ProducerSummary, error: Exception) -> None:
-    _finish(attempt, ProducerSummary.Outcome.FAILED)
+    if not _finish(attempt, ProducerSummary.Outcome.FAILED):
+        return
     logger.warning("Producer summary %s failed", attempt.pk, exc_info=error)
     notices.record(
         attempt.session,
@@ -266,21 +318,24 @@ def _failed(attempt: ProducerSummary, error: Exception) -> None:
     )
 
 
-def _finish(attempt: ProducerSummary, outcome: ProducerSummary.Outcome) -> None:
-    attempt.outcome = outcome
-    attempt.save(
-        update_fields=[
-            "outcome",
-            "block",
-            "cut_source",
-            "end_source",
-            "saved_at",
-            "recovery_note",
-            "tip_files",
-        ]
+def _finish(attempt: ProducerSummary, outcome: ProducerSummary.Outcome) -> bool:
+    updated = ProducerSummary.objects.filter(
+        pk=attempt.pk, outcome=ProducerSummary.Outcome.PENDING
+    ).update(
+        outcome=outcome,
+        block=attempt.block,
+        cut_source=attempt.cut_source,
+        end_source=attempt.end_source,
+        saved_at=attempt.saved_at,
+        recovery_note_id=attempt.recovery_note_id,
+        tip_files=attempt.tip_files,
     )
+    if not updated:
+        return False
+    attempt.outcome = outcome
     if attempt.model_call_id is not None:
         ModelCall.objects.filter(pk=attempt.model_call_id).update(decision=outcome)
+    return True
 
 
 def with_summaries(
