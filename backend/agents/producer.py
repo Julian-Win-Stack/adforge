@@ -248,7 +248,10 @@ INSTRUCTIONS = (
     "Start work that does not depend on other work at the same time. Making tools start in "
     "the background and answer at once. The app hands you each result, so never call a tool "
     "again to see whether the work finished.\n\n"
-    "Answer the owner's questions right away while work continues. During work, tell them "
+    "Answer the owner's questions right away while work continues. When they ask for a change "
+    "or correct something during work and you are sure what they want, make the change and "
+    "carry on, with a line saying what changed; ask one short question only when you can't "
+    "tell what they want. During work, tell them "
     "only what they can act on.\n\n" + PRODUCTION_AMOUNTS_RULE
 )
 

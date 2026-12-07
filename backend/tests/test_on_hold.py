@@ -163,7 +163,7 @@ def test_a_making_tool_is_refused_on_hold_and_runs_once_resume_quotes_the_owner(
     assert last_given(turns + 1) == f"{SYSTEM_NOTE} {ON_HOLD_LINE}"
     assert ON_HOLD_STATE in snapshot_given(turns + 1)
     assert ON_HOLD_STATE == "The work is on hold since the shop owner's Pause."
-    assert "picks one of the options you offered, resume." in ON_HOLD_LINE
+    assert "picks one of the options you offered" in ON_HOLD_LINE
     assert "then call again what is still needed" not in ON_HOLD_LINE
     # After resume, no new line: the old one keeps its place, and the state no longer says it.
     given = [str(each.get("text")) for each in given_to_the_producer(turns + 3)]
@@ -326,7 +326,7 @@ def _passes() -> Any:
     return PICTURE_PASSES
 
 
-def test_a_change_alone_is_applied_on_hold_and_the_hold_stays_until_the_owner_says_go(
+def test_a_correction_after_a_pause_is_applied_and_the_work_carries_on_in_the_same_turn(
     api: APIClient,
     fake_model: FakeModel,
     three_scenes_started: None,
@@ -335,27 +335,95 @@ def test_a_change_alone_is_applied_on_hold_and_the_hold_stays_until_the_owner_sa
     say: Callable[..., None],
 ) -> None:
     pause(api, session_id)
+    correction = "wait we are making only 2 scenes, not 3"
     fake_model.respond(
         "produce",
-        # A free change to the plan runs on hold; making does not.
-        turn(calls=[("remove_scene", {"scene": 3, "owner_asked": True, "why": "Owner asked."})]),
-        turn(calls=[scene_call(1, "Scene 1 opens the ad.")]),
-        turn(says="Scene 3 is gone. Shall I carry on with the rest?"),
+        # The owner's message is the instruction: the change, resume quoting it, then the work.
+        turn(
+            calls=[
+                ("remove_scene", {"scene": 3, "owner_asked": True, "why": "Owner asked."}),
+                resume(correction, "Scenes 1 and 2 carry on; scene 3 is dropped."),
+                scene_call(1, "Scene 1 opens the ad."),
+            ]
+        ),
+        turn(says="Dropped scene 3. Making scenes 1 and 2 now."),
     )
-    say("Drop scene 3")
+    say(correction)
 
     [removed] = results_of("remove_scene")
     assert not removed.startswith("Refused")
-    assert results_of("draw_scene_picture")[-1] == f"Refused: {ON_HOLD_REFUSAL}"
-    assert on_hold(session_id)
+    assert results_of("resume")[-1].startswith(RESUMED)
+    assert results_of("draw_scene_picture")[-1].startswith("Started scene 1's starting picture")
+    assert not on_hold(session_id)
+    assert resumed_lines(api, session_id) == [
+        f"{RESUMED_NOTICE} Scenes 1 and 2 carry on; scene 3 is dropped."
+    ]
+    assert chat(api, session_id)[-1] == ("agent", "Dropped scene 3. Making scenes 1 and 2 now.")
 
+
+def test_a_question_after_a_pause_that_changes_nothing_is_answered_and_the_work_carries_on(
+    api: APIClient,
+    fake_model: FakeModel,
+    three_scenes_started: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    pause(api, session_id)
+    question = "how long will the pictures take?"
     fake_model.respond(
         "produce",
-        turn(calls=[resume("yes, carry on"), scene_call(1, "Scene 1 opens the ad.")]),
-        turn(says="Making scene 1's picture."),
+        turn(
+            calls=[
+                resume(question, "All three scenes carry on."),
+                scene_call(1, "Scene 1 opens the ad."),
+            ]
+        ),
+        turn(says="About two minutes for the pictures; they're being made again now."),
     )
-    say("yes, carry on")
+    say(question)
+
+    assert results_of("resume")[-1].startswith(RESUMED)
     assert results_of("draw_scene_picture")[-1].startswith("Started scene 1's starting picture")
+    assert not on_hold(session_id)
+    assert resumed_lines(api, session_id) == [f"{RESUMED_NOTICE} All three scenes carry on."]
+
+
+def test_wait_after_a_pause_is_answered_and_nothing_starts_or_nudges(
+    api: APIClient,
+    fake_model: FakeModel,
+    three_scenes_started: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+    settings: Settings,
+) -> None:
+    settings.PRODUCER_MOST_NUDGES = 2
+    pause(api, session_id)
+    held = SceneStep.objects.count()
+    fake_model.respond(
+        "produce",
+        turn(says="Sure, take your time. The work stays stopped until you tell me to carry on."),
+    )
+
+    say("wait, let me think")
+
+    assert results_of("resume") == []
+    assert on_hold(session_id)
+    assert SceneStep.objects.count() == held
+    assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
+    assert resumed_lines(api, session_id) == []
+
+
+def test_the_on_hold_line_says_the_four_cases_and_never_to_ask_whether_to_carry_on() -> None:
+    line = ON_HOLD_LINE.casefold()
+    assert "whether to carry on" not in line
+    assert "ask them in one short question whether" not in line
+    for said in ("resume", "wait", "stop", "can't tell", "one short question"):
+        assert said in line, said
+    assert "same turn" in line
+    refusal = ON_HOLD_REFUSAL.casefold()
+    assert "call resume first" in refusal and "can't tell" in refusal
 
 
 def test_a_second_pause_keeps_the_hold_from_the_first_and_wants_words_after_the_newest(

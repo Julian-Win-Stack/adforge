@@ -186,7 +186,7 @@ class Tool(BaseModel):
     runs_while_paused: ClassVar[bool] = False
     # Whether it may run while the work is on hold after a Pause (spec #1183) though not while
     # paused: a free change to the plan, so the producer can apply what the owner asked for
-    # and ask whether to carry on. Only resume ends the hold for the tools that make things.
+    # before it resumes. Only resume ends the hold for the tools that make things.
     runs_on_hold: ClassVar[bool] = False
     # Whether an exhausted safety-filter block makes the whole ad impossible (#628).
     # Optional work still hands its failure back for the agent to decide what to do.
@@ -1618,26 +1618,31 @@ PAUSE_NOTE_ENDS = "The work is on hold."
 # What a tool that starts work answers while the work is on hold (spec #1183): from the shop
 # owner's Pause until the producer's resume call succeeds, whatever the owner wrote since.
 ON_HOLD_REFUSAL = (
-    "the work is on hold since the shop owner's Pause. If their message since then means the "
-    "work should carry on, with or without changes, call resume first with their exact words. "
-    "If they want to talk, wait or decide something first, answer them and start nothing. "
-    "Nothing was done."
+    "the work is on hold since the shop owner's Pause. Their message since then is the "
+    "instruction: call resume first with their exact words, then this tool again, unless it "
+    "says to wait, stop, talk or decide first, or you can't tell what they want. Nothing was "
+    "done."
 )
 
 # How the answer of a resume call that ended the hold begins (agents/resume_tool.py).
 RESUMED = "The work carries on."
 
 # The line given after the first owner message the producer reads while the work is on hold,
-# as the last thing it reads that turn (`_note_the_hold`). A shorter line, without its last
-# sentence, left the producer neither carrying on nor asking when the owner only changed what
-# to make.
+# as the last thing it reads that turn (`_note_the_hold`). The owner pressed Pause and then
+# wrote, so their message is the instruction (spec #1374): a change or a question carries the
+# work on in the same turn; asking whether to carry on left chats waiting for an hour.
 ON_HOLD_LINE = (
-    "The work is still on hold since the Pause. The message above decides. If it means carry "
-    "on, with or without changes, or picks one of the options you offered, resume. If they "
-    "want to talk or decide first, answer them and start nothing. If it only changes what to "
-    "make and does not say "
-    "whether to carry on, apply the change and ask them in one short question whether to "
-    "carry on with the rest."
+    "The work is still on hold since the Pause. The shop owner pressed Pause to stop the work "
+    "and has now written, so the message above is their instruction. If it asks for a change, "
+    "corrects something or picks one of the options you offered, and you are sure what they "
+    "want, make the change, call resume, then call the tools still needed in this same turn, "
+    "and tell them in a line or two what changed and what is being made; don't ask them for a "
+    "go first. If it only asks or says something that changes nothing, answer it, call resume "
+    "and carry on in this same turn. If it says to wait, stop or hold on, or that they want "
+    "to talk or decide first, answer and start nothing, and say plainly the work stays "
+    "stopped until they say to carry on; a correction that opens with a word such as "
+    '"wait" is still a correction. Only if you can\'t tell what they want, ask one short '
+    "question and start nothing that depends on the answer."
 )
 
 
