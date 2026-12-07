@@ -173,6 +173,7 @@ class SystemNote(models.Model):
         PLANNER_TIMEOUT = "planner_timeout"
         # The line given after the owner's first message on hold: it decides (spec #1183).
         ON_HOLD = "on_hold"
+        SUMMARY_RECOVERY = "summary_recovery"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"
@@ -351,6 +352,8 @@ class ProducerSummary(models.Model):
     cut_source = models.JSONField(default=dict, blank=True)
     end_source = models.JSONField(default=dict, blank=True)
     block = models.JSONField(null=True)
+    recovery_note = models.OneToOneField(SystemNote, on_delete=models.RESTRICT, null=True)
+    tip_files = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     saved_at = models.DateTimeField(null=True)
 
