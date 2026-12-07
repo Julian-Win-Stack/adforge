@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from agents.models import ToolCall
 from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway import gateway
+from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
 from gateway.types import Said, ToolUse
@@ -49,7 +51,7 @@ def given(httpserver: HTTPServer) -> list[dict[str, Any]]:
     return [request.get_json() for request, _ in httpserver.log]
 
 
-def test_reasoning_returns_with_each_recent_turns_first_call(
+def test_reasoning_returns_with_each_turns_first_call(
     httpserver: HTTPServer,
     openai_server: Callable[..., None],
     say: Callable[..., None],
@@ -73,8 +75,8 @@ def test_reasoning_returns_with_each_recent_turns_first_call(
         (first, []),
         (second, [(reason(1), "call_a")]),
         (third, [(reason(1), "call_a"), (reason(2), "call_c")]),
-        (fresh, []),
-        (fifth, [(reason(4), "call_d")]),
+        (fresh, [(reason(1), "call_a"), (reason(2), "call_c")]),
+        (fifth, [(reason(1), "call_a"), (reason(2), "call_c"), (reason(4), "call_d")]),
     ]:
         items = request["input"]
         assert [
@@ -104,6 +106,43 @@ def test_reasoning_returns_with_each_recent_turns_first_call(
         [reason(4)],
         None,
     ]
+
+
+def test_the_producer_keeps_the_full_conversation_past_half_its_window(
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    page_read: str,
+    say: Callable[..., None],
+    session_id: str,
+) -> None:
+    monkeypatch.setattr(fake_model, "INPUT_TOKENS", 500_000)
+    first_view = turn(calls=[("see", {"what": "library_item", "scene": None, "number": 1})])
+    next_view = turn(calls=[("see", {"what": "library_item", "scene": None, "number": 2})])
+    first_view = replace(first_view, reasoning_items=(reason(1),))
+    next_view = replace(next_view, reasoning_items=(reason(2),))
+    first = len(fake_model.turns_taken)
+    fake_model.respond(
+        "produce",
+        first_view,
+        meanwhile(lambda: say("Use warm light, please."), next_view),
+        turn(says="I'll use warm light."),
+    )
+
+    say("Compare the two product views.")
+
+    turns = [each.handoff.conversation for each in fake_model.turns_taken[first:]]
+    assert len(turns) == 3
+    for previous, current in zip(turns, turns[1:], strict=False):
+        assert current[: len(previous)] == previous
+    thinking = [
+        each.reasoning for each in turns[-1] if isinstance(each, ToolUse) and each.reasoning
+    ]
+    assert thinking == [[reason(1)], [reason(2)]]
+    session = Session.objects.get(pk=session_id)
+    assert session.messages.get(text="Use warm light, please.").arrived_mid_work
+    assert session.model_calls.filter(purpose="produce", input_tokens=500_000).count() == 3
+    assert not session.tool_calls.exclude(fold_line="").exists()
+    assert not session.tool_calls.filter(pictures_hidden=True).exists()
 
 
 def test_reasoning_without_ciphertext_keeps_its_summary_and_is_not_sent_back(

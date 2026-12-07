@@ -2,9 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
-from uuid import UUID
 
 from django.db.models import Q
 
@@ -127,10 +125,6 @@ def has_early_scene_advice(call: ToolCall) -> bool:
     return any(name in EARLY_SCENE_ADVICE for name in call.tip_files)
 
 
-def has_advice_or_example(call: ToolCall) -> bool:
-    return bool(call.tip_files) or EXAMPLE_HEADING in call.result
-
-
 def has_restorable_advice(call: ToolCall) -> bool:
     return not _RESTORABLE.isdisjoint(call.tip_files)
 
@@ -149,32 +143,17 @@ def _saved_advice(call: ToolCall, names: frozenset[playbooks.Playbook]) -> str:
 
 
 @dataclass(frozen=True)
-class FoldProtection:
-    """The work whose advice still needs the full answer in the conversation."""
+class TipStep:
+    """The parts of ad work that determine which advice applies now."""
 
     planning: bool
     making_scenes: bool
     scene_advice: frozenset[playbooks.Playbook]
     ads_to_show: bool
     product_shots: bool
-    shown_ads: dict[UUID, datetime]
-
-    def protects(self, call: ToolCall) -> bool:
-        files = set(call.tip_files)
-        shown = self.shown_ads.get(call.job_id) if call.job_id is not None else None
-        has_pending_example = EXAMPLE_HEADING in call.result and (
-            shown is None or shown < call.created_at
-        )
-        return bool(
-            (self.planning and files.intersection(PAGE))
-            or (self.making_scenes and files.intersection(PLANNED))
-            or files.intersection(self.scene_advice)
-            or ((self.planning or self.making_scenes) and "sound" in files)
-            or (self.ads_to_show and files.intersection(EDITING))
-            or has_pending_example
-        )
 
     def restore(self, call: ToolCall) -> str:
+        """Recover applicable advice from an older call already saved with a fold."""
         names = self.scene_advice
         if self.planning or self.making_scenes:
             names = names.union(EARLY_SCENE_ADVICE, ("sound",))
@@ -183,7 +162,7 @@ class FoldProtection:
         return "" if names.isdisjoint(call.tip_files) else _saved_advice(call, names)
 
 
-def fold_protection(session: Session) -> FoldProtection:
+def current_step(session: Session) -> TipStep:
     from .plan_card import open_card
 
     jobs = session.jobs.all()
@@ -209,19 +188,16 @@ def fold_protection(session: Session) -> FoldProtection:
         ).values_list("file", "job_id")
     )
     shown_ads = {
-        ads[file]: at
-        for file, at in Attachment.objects.filter(
+        ads[file]
+        for file in Attachment.objects.filter(
             message__session=session, message__role=Message.Role.AGENT, file__in=ads
-        )
-        .order_by("message__created_at")
-        .values_list("file", "message__created_at")
+        ).values_list("file", flat=True)
     }
     ads_to_show = any(scene.job_id not in shown_ads for scene in scenes)
-    return FoldProtection(
+    return TipStep(
         planning=planning,
         making_scenes=making,
         scene_advice=scene_advice,
         ads_to_show=ads_to_show,
         product_shots=product_shots,
-        shown_ads=shown_ads,
     )

@@ -331,7 +331,6 @@ PRODUCER = Agent(
     asks_why=True,
     asks_for_later_note=True,
     pausable=True,
-    folds=True,
     shows_each_picture_once=True,
     most_pictures=MOST_PICTURES,
     asks_again=True,

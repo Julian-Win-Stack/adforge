@@ -36,7 +36,7 @@ from .test_page_views_to_pictures import ready  # noqa: F401 (a fixture)
 from .test_pause_stops_running_steps import a_draw_that_recolours_first
 from .test_plan_card import _answer, _card_shown, _the_card
 from .test_producer_broll import calling, checked, instructed  # noqa: F401 (fixtures)
-from .test_producer_fold import snapshot_given
+from .test_producer_snapshot import snapshot_given
 from .test_scene_pictures import PICTURE_PASSES, picture_checked  # noqa: F401
 from .test_write_plan import free_plan_from
 
