@@ -56,11 +56,9 @@ class Image:
 
 
 @dataclass(frozen=True)
-class LoadedImage:
+class LoadedImage(Image):
     """An Image read from the file store, ready to send."""
 
-    label: str
-    key: str
     media_type: str
     data: bytes
 
@@ -309,16 +307,23 @@ class ToolSpec:
 
 @dataclass(frozen=True)
 class TurnRequest:
-    """One turn to take. `images` are the pictures in the conversation, loaded from the file
-    store in the order each message or tool result names them."""
+    """One turn to take. `images` are in the order each message or tool result names them.
+
+    Claude loads the bytes only for pictures that need uploading. Other providers get
+    the loaded images with the request.
+    """
 
     purpose: str
     model: str
     instructions: str
     handoff: TurnHandoff
     tools: tuple[ToolSpec, ...]
-    images: tuple[LoadedImage, ...] = ()
+    images: tuple[Image, ...] = ()
     on_reasoning_dropped: Callable[[str], None] | None = field(
+        default=None, repr=False, compare=False
+    )
+    on_file_rejected: Callable[[], None] | None = field(default=None, repr=False, compare=False)
+    load_image: Callable[[Image], LoadedImage] | None = field(
         default=None, repr=False, compare=False
     )
 

@@ -1,5 +1,5 @@
 """The ad as it stands (spec #247 point 15): a compact snapshot of the ad, given to the producer
-last on every turn, so it knows the ad's state however much of its conversation is folded:
+last on every turn, so it knows the ad's current state:
 the plan, and per scene its versions and what each clip was sent. The producer
 reads any part in full with its read_ad tool (`scene_in_full`).
 
@@ -27,9 +27,9 @@ from .page_for_producer import page_words
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
-    "From the app, not the shop owner: the ad as it stands now, given last on every turn. Your "
-    "oldest tool calls may be folded to one line each; read_ad gives any part of the ad in "
-    "full, and read_earlier_call the whole answer of a folded call."
+    "From the app, not the shop owner: the ad as it stands now, given last on every turn. "
+    "Use read_ad to read any part of the ad in full. Use read_earlier_call for the whole "
+    "answer of an earlier call."
 )
 
 # Said while the work is on hold since the shop owner's Pause (spec #1183).
@@ -93,7 +93,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
 
 
 def _notes_for_later(session: Session, read_up_to: int, *, multi: bool) -> str:
-    """Read the latest 30 meaningful notes even when their finished calls have folded."""
+    """Read the latest 30 meaningful notes from finished calls."""
     calls = (
         session.tool_calls.filter(
             Q(read_up_to__isnull=True) | Q(read_up_to__lte=read_up_to),
@@ -173,7 +173,7 @@ def _reference_ad_breakdowns(
 
 
 def _chat_picture_list(pictures: Mapping[int, Attachment], *, multi: bool) -> str:
-    """Name the chat pictures with the numbers make_picture accepts, even after a fold."""
+    """Name the chat pictures with the numbers make_picture accepts."""
     lines = []
     for number, picture in pictures.items():
         if picture.message.role == Message.Role.USER:

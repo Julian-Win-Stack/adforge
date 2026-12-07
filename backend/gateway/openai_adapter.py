@@ -467,7 +467,8 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
     what the tool handed back, paired by the call's id: its words, then each picture after
     its label. What the system tells it, such as that background work finished, comes from
     the developer, above the user, and so does the snapshot it is given last."""
-    images = iter(request.images)
+    # The gateway loads pictures before handing an OpenAI turn to the adapter.
+    images = iter(cast(tuple[LoadedImage, ...], request.images))
     items: ResponseInputParam = []
     for each in request.handoff.conversation:
         if isinstance(each, Said):

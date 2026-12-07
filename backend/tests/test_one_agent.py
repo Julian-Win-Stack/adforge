@@ -2,7 +2,6 @@ from dataclasses import replace
 from itertools import pairwise
 
 import pytest
-from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
@@ -251,15 +250,13 @@ def test_a_single_result_can_still_be_read_by_page(
         ]
 
 
-def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
+def test_a_legacy_hidden_step_picture_can_be_read_again(
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
     background_steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
-    settings: Settings,
 ) -> None:
-    settings.FOLD_PAST_SHARE_OF_WINDOW = 1
     png = picture(8, 8, (215, 201, 182), "PNG")
     images = {
         number: Image(label=f"Scene {number}", key=file_store.save(f"scene-{number}.png", png))
@@ -283,16 +280,13 @@ def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
     background_steps.run_next()
     (first,) = _background_results(fake_model.turns_taken[-1])
     assert [shown.key for shown in first.pictures] == [images[1].key]
-    settings.FOLD_PAST_SHARE_OF_WINDOW = 0
     background_steps.run_next()
     first, second = _background_results(fake_model.turns_taken[-1])
     assert [shown.key for shown in first.pictures] == [images[1].key]
     assert [shown.key for shown in second.pictures] == [images[2].key]
     assert first.scene_step_id is not None and second.scene_step_id is not None
-    assert SceneStep.objects.get(pk=first.scene_step_id).pictures_hidden
-    assert not SceneStep.objects.get(pk=second.scene_step_id).pictures_hidden
+    SceneStep.objects.filter(pk=first.scene_step_id).update(pictures_hidden=True)
 
-    settings.FOLD_PAST_SHARE_OF_WINDOW = 1
     reference = f"scene_step_{first.scene_step_id}"
     fake_model.respond(
         "produce", turn(calls=[("read_earlier_call", {"call_id": reference})]), turn()

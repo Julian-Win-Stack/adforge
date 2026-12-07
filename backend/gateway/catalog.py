@@ -180,7 +180,6 @@ class ContextWindow:
 
 # The context window of each model an agent takes turns on, beside its prices: from the
 # model's page (gpt-6.2-sol: developers.openai.com/api/docs/models/gpt-6.2-sol, 2026-11-25).
-# The producer's conversation folds past a share of it (settings.FOLD_PAST_SHARE_OF_WINDOW).
 CONTEXT_WINDOW: dict[str, ContextWindow] = {
     "gpt-6.2-sol": ContextWindow(context=1_050_000, max_input=922_000),
     "claude-opus-5-5": ContextWindow(
