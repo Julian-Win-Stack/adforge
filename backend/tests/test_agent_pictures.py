@@ -22,7 +22,7 @@ from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
-from gateway.types import Image, ToolUse
+from gateway.types import Image, LoadedImage, ToolUse
 from tests.conftest import OpenAIText, openai_turn
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -114,7 +114,10 @@ def test_an_agent_is_shown_the_pictures_a_tool_gave_with_their_labels_in_order(
     assert [(image.label, image.key) for image in second.images] == list(
         zip(LABELS, [CURRENT, FIRST], strict=True)
     )
-    assert all(image.media_type == "image/png" and image.data for image in second.images)
+    assert all(
+        isinstance(image, LoadedImage) and image.media_type == "image/png" and image.data
+        for image in second.images
+    )
     [used] = [each for each in second.handoff.conversation if isinstance(each, ToolUse)]
     assert [(shown.label, shown.key) for shown in used.pictures] == list(
         zip(LABELS, [CURRENT, FIRST], strict=True)
@@ -148,9 +151,7 @@ def test_a_restart_shows_the_pictures_again_the_same_way(
 
     stopped, restarted = fake_model.turns_taken[1:]
     assert restarted.handoff == stopped.handoff
-    assert [(image.label, image.key, image.data) for image in restarted.images] == [
-        (image.label, image.key, image.data) for image in stopped.images
-    ]
+    assert restarted.images == stopped.images
     assert [image.label for image in restarted.images] == LABELS
     assert ToolCall.objects.filter(tool="look_at_scene").count() == 1
 
