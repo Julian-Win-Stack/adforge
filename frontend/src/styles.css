@@ -3743,10 +3743,27 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   background: var(--accent);
 }
 
+/* The header row leaves room on the right for the Close button, which sits on top of it. */
+.mark-fix-sidebar header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding-right: 40px;
+}
+
 .mark-fix-sidebar h3 {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   font-size: var(--font-size-15);
   line-height: 1.6;
+}
+
+.mark-fix-header-note {
+  margin: -6px 0 0;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
 }
 
 .mark-fix-close {
@@ -3912,7 +3929,6 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   align-items: center;
 }
 
-.mark-fix-add,
 .mark-fix-leave-actions button {
   padding: 5px 12px;
   border-radius: var(--radius-pill);
@@ -3921,31 +3937,40 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-13);
 }
 
-.mark-fix-add {
-  margin-left: auto;
-}
-
-.mark-fix-add:hover:not(:disabled),
 .mark-fix-leave-actions button:hover {
   background: var(--surface-3);
 }
 
-.mark-fix-send-row {
-  display: grid;
-  gap: 6px;
-  flex: none;
-}
-
-.mark-fix-send-row p,
 .mark-fix-limit {
   margin: 0;
   color: var(--text-2);
   font-size: var(--font-size-13);
 }
 
-.mark-fix-send,
+/* Add fix is the panel's main button: it fills the rest of the note box's tool row. */
+.mark-fix-add {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 16px;
+}
+
+.mark-fix-add kbd {
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-6);
+  font-family: inherit;
+  font-size: var(--font-size-12);
+  font-weight: 500;
+  opacity: 0.55;
+}
+
+.mark-fix-add,
 .mark-fix-leave-actions button:last-child {
-  padding: 10px 16px;
   border-radius: var(--radius-pill);
   background: var(--main-button);
   color: var(--main-button-ink);
@@ -3953,14 +3978,41 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-weight: 600;
 }
 
-.mark-fix-send:hover:not(:disabled),
+.mark-fix-leave-actions button:last-child {
+  padding: 10px 16px;
+}
+
+.mark-fix-add:hover:not(:disabled),
 .mark-fix-leave-actions button:last-child:hover {
   background: var(--main-button-hover);
 }
 
-.mark-fix-send:disabled,
 .mark-fix-add:disabled {
   background: var(--surface-2);
+  color: var(--text-3);
+  cursor: default;
+}
+
+/* Send is a deliberate last step, so it sits small and outlined in the header. */
+.mark-fix-send {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mark-fix-send:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.mark-fix-send:disabled {
+  border-color: var(--border);
   color: var(--text-3);
   cursor: default;
 }
@@ -4028,13 +4080,6 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 
   .mark-fix-list {
     min-height: 62px;
-  }
-
-  .mark-fix-send-row {
-    position: sticky;
-    bottom: 0;
-    padding-bottom: env(safe-area-inset-bottom);
-    background: var(--bg-sidebar);
   }
 }
 

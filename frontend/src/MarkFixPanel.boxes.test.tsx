@@ -63,7 +63,7 @@ describe("marked boxes as part of a fix", () => {
     const { surface, onSend } = openPanel();
     draw(surface);
     enterWords("  Show the label.  ");
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add fix" }));
     fireEvent.click(screen.getByRole("button", { name: "Send 1 fix" }));
 
     expect(onSend).toHaveBeenCalledWith(
@@ -94,13 +94,13 @@ describe("marked boxes as part of a fix", () => {
     expect(screen.getByRole("img", { name: "real-mug.png" })).toBeTruthy();
 
     draw(surface);
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add fix" }));
     expect(surface.querySelector(".mark-fix-box")).toBeNull();
     expect(screen.queryByRole("img", { name: "real-mug.png" })).toBeNull();
     expect(screen.getByText("1 picture")).toBeTruthy();
 
     enterWords("This second fix is plain.");
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add fix" }));
     fireEvent.click(screen.getByRole("button", { name: "Send 2 fixes" }));
     expect(onSend).toHaveBeenCalledWith(
       {
@@ -137,7 +137,7 @@ describe("marked boxes as part of a fix", () => {
     fireEvent.click(undo);
     expect(screen.queryByText("Three boxes is the most for one fix.")).toBeNull();
     enterWords("Fix the label");
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add fix" }));
     fireEvent.click(screen.getByRole("button", { name: "Send 1 fix" }));
 
     const fixes = onSend.mock.calls[0][0];
@@ -147,7 +147,7 @@ describe("marked boxes as part of a fix", () => {
   it("warns about a box alone and clears draft boxes when time moves", () => {
     const { surface } = openPanel();
     draw(surface);
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add fix" }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Close Mark a fix" }));
     expect(screen.getByRole("alertdialog", { name: "Leave without sending?" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Keep marking" }));
@@ -164,7 +164,7 @@ describe("marked boxes as part of a fix", () => {
     const { surface } = openPanel();
     draw(surface);
     enterWords("Fix this corner");
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add fix" }));
     expect(surface.querySelector(".mark-fix-box")).toBeNull();
     const row = screen.getByRole("button", { name: /^Scene 2.*Fix this corner/ });
     expect(row.querySelector(".mark-fix-thumbnail .mark-fix-box")).toBeTruthy();
@@ -182,7 +182,7 @@ describe("marked boxes as part of a fix", () => {
     } as unknown as CanvasRenderingContext2D);
     draw(surface);
     enterWords("Fix this corner");
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add fix" }));
 
     const row = screen.getByRole("button", { name: /^Scene 2.*Fix this corner/ });
     const fitted = row.querySelector<HTMLElement>(".mark-fix-thumbnail-picture");
@@ -196,7 +196,7 @@ describe("marked boxes as part of a fix", () => {
     const { surface, video } = openPanel();
     draw(surface);
     enterWords("Fix this corner");
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add fix" }));
     let seeking = true;
     Object.defineProperty(video, "seeking", { get: () => seeking });
     fireEvent.click(screen.getByRole("button", { name: /^Scene 2.*Fix this corner/ }));

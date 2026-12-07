@@ -48,6 +48,7 @@ export function MarkFixPanel({
   const player = useRef<HTMLVideoElement>(null);
   const lastAt = useRef(source.initialTime ?? 0);
   const picker = useRef<HTMLInputElement>(null);
+  const noteBox = useRef<HTMLTextAreaElement>(null);
   const photoPreviews = useRef(new Set<string>());
   const nextId = useRef(0);
   const sendingNow = useRef(false);
@@ -68,6 +69,9 @@ export function MarkFixPanel({
   const unsent =
     marked.length > 0 || words.trim().length > 0 || boxes.length > 0 || draftPhotos.length > 0;
   const atLimit = marked.length >= MOST_FIXES;
+  const typedNotAdded = words.trim().length > 0;
+  const canAdd = !sending && !seeking && !atLimit && typedNotAdded;
+  const waitingForAdd = marked.length > 0 && typedNotAdded;
   const photosFull = draftPhotos.length >= MOST_NOTE_PHOTOS;
   const scene = source.scene ?? sceneAt(source.sceneTimes, at);
 
@@ -232,10 +236,11 @@ export function MarkFixPanel({
     setWords("");
     clearBoxes();
     setDraftPhotos([]);
+    noteBox.current?.focus();
   }
 
   async function sendFixes() {
-    if (sendingNow.current || marked.length === 0) return;
+    if (sendingNow.current || marked.length === 0 || words.trim()) return;
     sendingNow.current = true;
     setSending(true);
     setFailed(false);
@@ -360,6 +365,18 @@ export function MarkFixPanel({
           <header>
             <h3>{marked.length ? `Fixes · ${marked.length}` : "Fixes"}</h3>
             <button
+              type="button"
+              className="mark-fix-send"
+              onClick={() => void sendFixes()}
+              disabled={sending || marked.length === 0 || typedNotAdded}
+            >
+              {sending
+                ? "Sending…"
+                : marked.length
+                  ? `Send ${marked.length} ${marked.length === 1 ? "fix" : "fixes"}`
+                  : "Send fixes"}
+            </button>
+            <button
               ref={closeButton}
               className="mark-fix-close"
               type="button"
@@ -370,6 +387,12 @@ export function MarkFixPanel({
               <CloseIcon size={13} />
             </button>
           </header>
+          {waitingForAdd && <p className="mark-fix-header-note">Add your note first, then send.</p>}
+          {failed && (
+            <p className="mark-fix-header-note" role="alert">
+              Couldn’t send your fixes. Try again.
+            </p>
+          )}
           {marked.length > 0 ? (
             <ol className="mark-fix-list" aria-label="Marked fixes">
               {marked.map((fix) => {
@@ -432,14 +455,22 @@ export function MarkFixPanel({
                 : `${clock(at)}${scene === null ? "" : ` · Scene ${scene}`}`}
             </span>
             <textarea
+              ref={noteBox}
               aria-label="What should change here?"
               placeholder="What should change here?"
               value={words}
               maxLength={800}
-              disabled={sending}
+              disabled={sending || atLimit}
               onChange={(event) => {
                 player.current?.pause();
                 setWords(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                // Safari sends the Enter that confirms typed characters with keyCode 229.
+                const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+                if (event.key !== "Enter" || event.shiftKey || composing) return;
+                event.preventDefault();
+                if (canAdd) addFix();
               }}
               onPaste={(event) => addPhotos(pastedPhotos(event))}
             />
@@ -509,13 +540,9 @@ export function MarkFixPanel({
               >
                 <ImageIcon size={16} />
               </button>
-              <button
-                type="button"
-                className="mark-fix-add"
-                disabled={sending || seeking || atLimit || !words.trim()}
-                onClick={addFix}
-              >
-                Add
+              <button type="button" className="mark-fix-add" disabled={!canAdd} onClick={addFix}>
+                Add fix
+                <kbd aria-hidden="true">Enter</kbd>
               </button>
             </div>
             {atLimit && <p className="mark-fix-limit">10 fixes is the most for one send.</p>}
@@ -524,21 +551,6 @@ export function MarkFixPanel({
                 Three boxes is the most for one fix.
               </p>
             )}
-          </div>
-          <div className="mark-fix-send-row">
-            {failed && <p role="alert">Couldn’t send your fixes. Try again.</p>}
-            <button
-              type="button"
-              className="mark-fix-send"
-              onClick={() => void sendFixes()}
-              disabled={sending || marked.length === 0}
-            >
-              {sending
-                ? "Sending…"
-                : marked.length
-                  ? `Send ${marked.length} ${marked.length === 1 ? "fix" : "fixes"}`
-                  : "Send fixes"}
-            </button>
           </div>
         </section>
       </div>

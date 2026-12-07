@@ -91,7 +91,7 @@ async function openPanel() {
   Object.defineProperty(video, "duration", { value: 16 });
   fireEvent.loadedMetadata(video);
   const field = panel.getByRole("textbox", { name: "What should change here?" });
-  const add = panel.getByRole<HTMLButtonElement>("button", { name: "Add" });
+  const add = panel.getByRole<HTMLButtonElement>("button", { name: "Add fix" });
   return { panel, video, field, add, requests, createPreview, releasePreview };
 }
 
