@@ -182,6 +182,8 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (Job, "words_page"),
     (LibraryItem, "source"),
     (LibraryItem, "cut_out"),
+    # The Producer's marked preview keeps formatted text, picture labels and file-store keys.
+    (MarkedVideo, "producer_handoff"),
     (MarkedFix, "boxes"),
     (MarkedFix, "close_ups"),
     *(

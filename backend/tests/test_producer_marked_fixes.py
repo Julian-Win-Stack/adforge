@@ -2,7 +2,6 @@
 
 import json
 import subprocess
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -13,8 +12,9 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import loop, producer, tasks
+from agents import loop, tasks
 from agents.models import ToolCall
+from chat import marked_fix_pictures
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.models import ModelCall
@@ -146,6 +146,7 @@ def test_a_fix_shows_lettered_boxes_then_its_owners_photo(
     session_id: str,
     filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
     fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, video = filmed_ad
     path = f"/api/sessions/{session_id}/messages/"
@@ -178,6 +179,14 @@ def test_a_fix_shows_lettered_boxes_then_its_owners_photo(
         "Fix 1: close-up B",
         "Fix 1: owner's photo (owner photo 2)",
     ]
+
+    def unreadable(*_: object) -> None:
+        raise OSError("The preview read failed.")
+
+    monkeypatch.setattr(marked_fix_pictures, "check_readable", unreadable)
+    followed = api.post(path, {"text": "Please also keep the handle in view."}, format="json")
+    assert followed.status_code == 201, followed.json()
+    assert _given(fake_model, sent.json()["message"]) == heard
 
 
 def test_an_unreadable_owner_photo_leaves_the_mark_and_later_turns_available(
@@ -326,25 +335,18 @@ def test_a_waiting_fix_stays_unrendered_until_the_next_turn(
     assert updated["fixes"]["fixes"][0]["picture"] == file_store.url(heard.pictures[0].key)
 
 
-def test_later_marked_pictures_displace_earlier_pictures_and_see_reopens_them(
+def test_later_marked_pictures_keep_earlier_pictures_in_place(
     api: APIClient,
     session_id: str,
     filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
     fake_model: FakeModel,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, video = filmed_ad
-    monkeypatch.setattr(tasks, "PRODUCER", replace(producer.PRODUCER, most_pictures=2))
     path = f"/api/sessions/{session_id}/messages/"
     old = _send(api, path, video, FIX)
-    original = _given(fake_model, old).pictures
+    original = _given(fake_model, old)
     _send(api, path, video, {**FIX, "at": 6.0})
-    hidden = _given(fake_model, old)
-    assert hidden.pictures == []
-    assert hidden.text.endswith(
-        f'Call see with what "marked_fixes" and number {old["seq"]} '
-        "to show the marked pictures again."
-    )
+    assert _given(fake_model, old) == original
 
     fake_model.respond(
         "produce",
@@ -359,7 +361,8 @@ def test_later_marked_pictures_displace_earlier_pictures_and_see_reopens_them(
         for item in fake_model.turns_taken[-1].handoff.conversation
         if isinstance(item, ToolUse) and item.tool == "see"
     )
-    assert answer.pictures == original
+    assert not answer.pictures
+    assert all(f"{pic.label} {loop.SHOWN_EARLIER}" in answer.result for pic in original.pictures)
     assert "1.0 s into scene 2" in answer.result
 
 
@@ -373,14 +376,12 @@ def test_restarting_after_an_older_reply_waits_for_a_new_owner_message(
     _, _, source = filmed_ad
     path = f"/api/sessions/{session_id}/messages/"
 
-    def before_preview_frames(
-        session: Session, conversation: list[Happened]
-    ) -> tuple[list[Happened], set[int]]:
+    def before_preview_frames(session: Session, conversation: list[Happened]) -> list[Happened]:
         # A worker from before pictures were added recorded only the old plain message.
         return [
             each.model_copy(update={"marked_message": None}) if isinstance(each, Said) else each
             for each in conversation
-        ], set()
+        ]
 
     with monkeypatch.context() as earlier_worker:
         earlier_worker.setattr(loop, "_show_marks", before_preview_frames)
@@ -408,10 +409,8 @@ def test_an_interrupted_paid_turn_keeps_the_same_pictures_on_replay(
     session_id: str,
     filmed_ad: tuple[Job, ProducedItem, dict[str, int]],
     fake_model: FakeModel,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job, _, source = filmed_ad
-    monkeypatch.setattr(tasks, "PRODUCER", replace(producer.PRODUCER, most_pictures=2))
     ToolCall.objects.create(
         session_id=session_id,
         job=job,
@@ -433,6 +432,7 @@ def test_an_interrupted_paid_turn_keeps_the_same_pictures_on_replay(
     with stops_after_billing, pytest.raises(WorkerStopped):
         _send(api, path, source, FIX)
     assert [image.label for image in fake_model.turns_taken[-1].images] == [
+        "Earlier look",
         "Fix 1: whole picture",
         "Fix 1: close-up",
     ]

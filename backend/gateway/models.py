@@ -138,3 +138,13 @@ class ServicePace(models.Model):
 
     def __str__(self) -> str:
         return self.service
+
+
+class ClaudeFile(models.Model):
+    """An Anthropic upload of the picture stored under a file-store key."""
+
+    key = models.CharField(max_length=500, primary_key=True)
+    file_id = models.CharField(max_length=255)
+
+    def __str__(self) -> str:
+        return self.key

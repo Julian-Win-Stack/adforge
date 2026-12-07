@@ -4,7 +4,6 @@ faked: a turn that ends with the ad unfinished and nothing waiting is nudged (2a
 the safety filter stopped is taken again (2b). Neither shows in the owner's chat; each is
 recorded and sent to Sentry."""
 
-from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,10 +12,8 @@ from pytest_django import Settings
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
-from agents import tasks
 from agents.loop import SYSTEM_NOTE
 from agents.models import SystemNote, ToolCall
-from agents.producer import PRODUCER
 from agents.tasks import FILTER_KEPT_STOPPING, FILTER_RETRY_NOTE
 from chat.models import Message, Session
 from gateway.fake import turn
@@ -48,14 +45,6 @@ def no_nudges(settings: Settings) -> None:
     """Only the filter's retries: a test of them, asked before the page is read, scripts no
     turn for a nudge."""
     settings.PRODUCER_MOST_NUDGES = 0
-
-
-@pytest.fixture
-def no_photos_shown(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The producer is shown no product photo with the page, so these tests see the filter's
-    retries of its turn: with photos in its conversation, a refused turn is first taken again
-    without them (tests/test_producer_sees_the_page.py)."""
-    monkeypatch.setattr(tasks, "PRODUCER", replace(PRODUCER, most_pictures=0))
 
 
 def _planned(producer: ScriptedProducer, product_page_url: str, *after: Any) -> None:
@@ -252,7 +241,6 @@ def test_no_nudge_while_the_shop_owner_paused(
 
 def test_a_turn_the_filter_stopped_is_taken_again_and_the_ad_carries_on_unseen(
     no_nudges: None,
-    no_photos_shown: None,
     producer: ScriptedProducer,
     page_read: str,
     api: APIClient,
@@ -276,7 +264,6 @@ def test_a_turn_the_filter_stopped_is_taken_again_and_the_ad_carries_on_unseen(
 
 def test_the_second_retry_adds_a_note_to_carry_on(
     no_nudges: None,
-    no_photos_shown: None,
     producer: ScriptedProducer,
     page_read: str,
 ) -> None:
@@ -288,7 +275,6 @@ def test_the_second_retry_adds_a_note_to_carry_on(
 
 def test_after_two_retries_the_owner_is_told_plainly_never_to_start_a_new_session(
     no_nudges: None,
-    no_photos_shown: None,
     producer: ScriptedProducer,
     page_read: str,
     api: APIClient,
@@ -306,7 +292,6 @@ def test_after_two_retries_the_owner_is_told_plainly_never_to_start_a_new_sessio
 
 def test_each_stop_of_the_filter_gets_its_own_retries(
     no_nudges: None,
-    no_photos_shown: None,
     producer: ScriptedProducer,
     page_read: str,
 ) -> None:

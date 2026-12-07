@@ -1,12 +1,12 @@
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
-from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
-from agents.loop import Tool
+from agents.loop import SHOWN_EARLIER, Tool
 from agents.models import ToolCall
 from agents.producer import PRODUCER
 from chat.models import Session
@@ -127,12 +127,14 @@ def test_steps_that_finish_during_a_turn_arrive_together_on_the_next_turn(
     assert not Session.objects.get(pk=session_id).producer_running
 
 
-def test_fresh_results_share_the_picture_budget_and_dropped_pictures_can_be_seen_again(
+@pytest.mark.parametrize("starts_second_ad", [False, True])
+def test_pictures_keep_their_first_place_as_new_results_arrive(
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
     background_steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
+    starts_second_ad: bool,
 ) -> None:
     png = picture(8, 8, (215, 201, 182), "PNG")
     pictures = [
@@ -153,35 +155,36 @@ def test_fresh_results_share_the_picture_budget_and_dropped_pictures_can_be_seen
     fake_model.respond(
         "produce",
         turn(calls=[("start_background_work", {})]),
-        meanwhile(background_steps.run_held, turn()),
         turn(),
     )
     url = f"/api/sessions/{session_id}/messages/"
     response = api.post(url, {"text": "Make two scenes."})
     assert response.status_code == 201
 
-    request = fake_model.turns_taken[-1]
+    def start_second_ad() -> None:
+        Job.start(Session.objects.get(pk=session_id))
+
+    next_turn = meanwhile(start_second_ad, turn()) if starts_second_ad else turn()
+    fake_model.respond("produce", next_turn, turn())
+    background_steps.run_next()
+    background_steps.run_next()
+
+    requests = fake_model.turns_taken
+    for previous, current in pairwise(requests):
+        prefix = previous.handoff.conversation
+        assert current.handoff.conversation[: len(prefix)] == prefix
+
+    request = requests[-1]
     first, second = _background_results(request)
-    assert [shown.key for shown in first.pictures] == [pictures[0].key]
-    assert [shown.key for shown in second.pictures] == [frame.key for frame in pictures[2:]]
-    assert len(request.images) == MOST_PICTURES
-    reference = f"scene_step_{first.scene_step_id}"
-    assert reference in first.text
-
-    fake_model.respond(
-        "produce", turn(calls=[("read_earlier_call", {"call_id": reference})]), turn()
-    )
-    response = api.post(url, {"text": "Look at the first result again."})
-    assert response.status_code == 201
-    [read_again] = [
-        each
-        for each in fake_model.turns_taken[-1].handoff.conversation
-        if isinstance(each, ToolUse) and each.tool == "read_earlier_call"
-    ]
-    assert [shown.key for shown in read_again.pictures] == [frame.key for frame in pictures[:3]]
+    assert [shown.key for shown in first.pictures] == [frame.key for frame in pictures[:3]]
+    assert [shown.key for shown in second.pictures] == [frame.key for frame in pictures[3:]]
+    assert f"{pictures[2].label} {SHOWN_EARLIER}" in second.text
+    assert [image.key for image in request.images] == [frame.key for frame in pictures]
+    assert not first.text.startswith("Ad 1, scene 1:")
+    assert second.text.startswith("Ad 1, scene 2:") is starts_second_ad
 
 
-def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
+def test_a_single_result_can_still_be_read_by_page(
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
@@ -214,7 +217,7 @@ def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
     assert response.status_code == 201
 
     first, second = _background_results(fake_model.turns_taken[-1])
-    assert len(first.pictures) == MOST_PICTURES
+    assert len(first.pictures) == len(pictures)
     assert not second.pictures
     reference = f"scene_step_{first.scene_step_id}"
 
@@ -238,20 +241,22 @@ def test_a_single_result_with_more_pictures_than_the_budget_can_be_read_by_page(
     ]
     assert f"{reference}_from_26" in recovered[0].result
     assert f"{reference}_from_51" in recovered[1].result
-    assert [shown.key for answer in recovered for shown in answer.pictures] == [
-        frame.key for frame in pictures
-    ]
+    assert all(not answer.pictures for answer in recovered)
+    for answer, page in zip(
+        recovered, (pictures[:25], pictures[25:50], pictures[50:]), strict=True
+    ):
+        assert [line for line in answer.result.splitlines() if line.endswith(SHOWN_EARLIER)] == [
+            f"{frame.label} {SHOWN_EARLIER}" for frame in page
+        ]
 
 
-def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
+def test_a_legacy_hidden_step_picture_can_be_read_again(
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
     background_steps: HeldSteps,
     monkeypatch: pytest.MonkeyPatch,
-    settings: Settings,
 ) -> None:
-    settings.FOLD_PAST_SHARE_OF_WINDOW = 1
     png = picture(8, 8, (215, 201, 182), "PNG")
     images = {
         number: Image(label=f"Scene {number}", key=file_store.save(f"scene-{number}.png", png))
@@ -275,16 +280,13 @@ def test_fold_hides_old_step_pictures_and_keeps_the_result_that_just_finished(
     background_steps.run_next()
     (first,) = _background_results(fake_model.turns_taken[-1])
     assert [shown.key for shown in first.pictures] == [images[1].key]
-    settings.FOLD_PAST_SHARE_OF_WINDOW = 0
     background_steps.run_next()
     first, second = _background_results(fake_model.turns_taken[-1])
     assert [shown.key for shown in first.pictures] == [images[1].key]
     assert [shown.key for shown in second.pictures] == [images[2].key]
     assert first.scene_step_id is not None and second.scene_step_id is not None
-    assert SceneStep.objects.get(pk=first.scene_step_id).pictures_hidden
-    assert not SceneStep.objects.get(pk=second.scene_step_id).pictures_hidden
+    SceneStep.objects.filter(pk=first.scene_step_id).update(pictures_hidden=True)
 
-    settings.FOLD_PAST_SHARE_OF_WINDOW = 1
     reference = f"scene_step_{first.scene_step_id}"
     fake_model.respond(
         "produce", turn(calls=[("read_earlier_call", {"call_id": reference})]), turn()

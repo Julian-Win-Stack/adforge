@@ -263,17 +263,9 @@ class Agent:
     # Whether the shop owner's pause holds it: its tools that aren't free answer paused while
     # it does (`Tool.runs_while_paused`). The producer's are.
     pausable: bool = False
-    # Whether its oldest tool calls fold to one line each once its last turn passes the fold
-    # point (spec #247 point 15, agents/fold.py): the producer's do.
-    folds: bool = False
     # Whether a model whose paid answer breaks a rule of its output, inside one of its tool
     # calls, is told why and asked again (spec #247 point 8): the producer's are.
     asks_again: bool = False
-    # Whether a picture given in more than one tool's answer is shown only with the newest:
-    # the producer's are, as the page's photos come with every answer that shows the page.
-    shows_each_picture_once: bool = False
-    # The most images its provider accepts in one turn, when it keeps a picture budget.
-    most_pictures: int | None = None
     # What it is given last on every turn, rebuilt from the database each time: the
     # producer's is the ad as it stands (agents/snapshot.py). None for no snapshot.
     snapshot: Callable[[Session, int], str] | None = None
@@ -459,6 +451,7 @@ def _turns(
                     if agent.pausable:
                         _note_the_hold(locked)
                 conversation, read_up_to, steps, notes = _conversation(agent, session)
+                gathered_at = timezone.now()
                 withdrawn_wake = (
                     locked is not None
                     and not worked
@@ -467,7 +460,7 @@ def _turns(
                 # Message writes take the same lock, so the mark and conversation agree.
                 if locked is not None:
                     locked.producer_read_up_to = max(read_up_to, locked.producer_read_up_to)
-                    locked.producer_gathered_at = timezone.now()
+                    locked.producer_gathered_at = gathered_at
                     locked.save(update_fields=["producer_read_up_to", "producer_gathered_at"])
                 if withdrawn_wake:
                     return WorkEnd(read_up_to, withdrawn_wake=True)
@@ -487,26 +480,16 @@ def _turns(
                 read_up_to,
                 steps,
                 [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS],
+                at=gathered_at,
             )
             if before_reply is not None:
                 before_reply()
             return WorkEnd(read_up_to)
         # The read mark is now durable. Extract frames outside the session lock, so the
         # owner can send another message while the worker reads the marked video.
-        conversation, fresh_marks = _show_marks(session, conversation)
+        conversation = _show_marks(session, conversation)
         # Built with it, so what it says has the conversation's steps.
         snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
-        conversation = without_refused_pictures(session, agent.purpose, conversation)
-        if agent.most_pictures is not None:
-            conversation = picture_budget.fit(
-                conversation,
-                most_pictures=agent.most_pictures,
-                fresh_scene_step_ids={step.pk for step in steps if step.producer_read_at is None},
-                fresh_marked_messages=fresh_marks,
-            )
-        if agent.shows_each_picture_once:
-            # Only pictures that survive the budget can stand in for an earlier answer.
-            conversation = each_picture_once(conversation)
         worked = True
         # The turn is traced with the tools it asked for inside it.
         ads = list(session.jobs.order_by("number")[:2])
@@ -533,6 +516,7 @@ def _turns(
                         tools=tools,
                         done="the work on your ad carried on",
                         snapshot=snapshot,
+                        keep_first_pictures=agent.name == "producer",
                     ),
                 )
             except cut.TurnCut:
@@ -560,21 +544,8 @@ def _turns(
                     )
                     cut.note_not_run(session, asked)
                     return WorkEnd(read_before)
-                # Save the fold with the turn, while fresh background answers are still unread.
-                if agent.folds:
-                    fold.fold_if_past(
-                        session, agent.name, agent.purpose, background=[*steps, *notes]
-                    )
                 # Only mark the messages, steps and notes given on this turn.
-                _read(session, read_up_to, steps, notes)
-                if fresh_marks:
-                    # Fresh marked pictures get the same budget on replay until this
-                    # turn's reply and tool calls are kept with their read mark.
-                    MarkedVideo.objects.filter(
-                        message__session=session,
-                        message__seq__in=fresh_marks,
-                        producer_read_at__isnull=True,
-                    ).update(producer_read_at=timezone.now())
+                _read(session, read_up_to, steps, notes, at=gathered_at)
                 if before_reply is not None and (not turn.calls or stopped):
                     before_reply()
                 says = turn.says
@@ -665,6 +636,7 @@ def take_a_turn(
     done: str,
     since: datetime | None = None,
     snapshot: str = "",
+    keep_first_pictures: bool = False,
 ) -> Turn:
     """An agent's turn (`take_turn`), past the safety filter (requirement 22). A model's
     filter refuses a whole turn over one picture in the conversation, so when it refuses, the
@@ -672,15 +644,21 @@ def take_a_turn(
     one at a time, newest first, then all together. The agent is told in its tool's result
     which picture is left out and why, every later turn leaves it out too, and it is
     recorded, with a warning line: `done` says what went on without it, as "the work on
-    your ad carried on". When that is refused too, or no picture is new, one more turn is
-    taken without every picture. Raises the filter's BlockedBySafetyFilter when every try is
+    your ad carried on". If the filter still refuses, agents other than the Producer can
+    retry without any pictures. Raises the filter's BlockedBySafetyFilter when every try is
     refused. A `snapshot` is given after the conversation, as take_turn says."""
-    conversation = without_refused_pictures(session, purpose, conversation)
+    refused_pictures = _refused_pictures(session, purpose)
+
+    def show(omitted: Sequence[Image]) -> list[Happened]:
+        request = _leaving_out(conversation, omitted, by_key=keep_first_pictures)
+        return first_pictures(request) if keep_first_pictures else request
+
+    first_request = show(refused_pictures)
     # A picture shown twice is one picture.
     shown = list(
         dict.fromkeys(
             Image(label=picture.label, key=picture.key)
-            for each in conversation
+            for each in first_request
             for picture in each.pictures
         )
     )
@@ -697,13 +675,17 @@ def take_a_turn(
         }
 
     def ask(kept: list[Image]) -> Turn:
+        request = first_request
+        if kept != shown:
+            omitted = [image for image in shown if image not in kept]
+            # Format prior refusals and the retry's omissions together, just as they will
+            # be formatted from the database once the new refusals are saved.
+            request = show([*refused_pictures, *omitted])
         return take_turn(
             session=session,
             purpose=purpose,
             instructions=instructions,
-            conversation=_leaving_out(
-                conversation, [image for image in shown if image not in kept]
-            ),
+            conversation=request,
             tools=tools,
             since=since,
             snapshot=snapshot,
@@ -714,6 +696,9 @@ def take_a_turn(
             ask, shown, may_leave_out=lambda image: image.key not in looked_at()
         )
     except BlockedBySafetyFilter as refused:
+        if keep_first_pictures:
+            # The Producer's outer retry keeps the conversation it already sent.
+            raise
         # A refusal shouldn't end the session over pictures the model looked at before
         # either: one more turn, without every picture, unless that was already tried, or
         # it was the turn the model wrote that was refused, not a picture.
@@ -778,49 +763,62 @@ def without_refused_pictures(
 ) -> list[Happened]:
     """The conversation without the pictures the agent's model refused to look at in an
     earlier turn, each tool's result saying which of its pictures is left out."""
-    refused = [
+    return _leaving_out(conversation, _refused_pictures(session, purpose))
+
+
+def _refused_pictures(session: Session, purpose: str) -> list[Image]:
+    return [
         Image(label=label, key=key)
         for label, key in RefusedPicture.objects.filter(
             session=session, purpose=purpose
         ).values_list("label", "key")
     ]
-    return _leaving_out(conversation, refused)
 
 
-# What an answer whose pictures come again later says in their place.
-SHOWN_AGAIN_LATER = "Its pictures are shown again with a later answer."
+SHOWN_EARLIER = "(this picture was already shown earlier in the conversation; not sent again)"
 
 
-def each_picture_once(conversation: Sequence[Happened]) -> list[Happened]:
-    """The conversation with each picture, by its file, shown only with the newest tool answer
-    that gives it: an older answer says its pictures come again later."""
+def first_pictures(conversation: Sequence[Happened]) -> list[Happened]:
+    """Keep a picture in its first place. Any later occurrence keeps its label."""
     seen: set[str] = set()
     kept: list[Happened] = []
-    for each in reversed(conversation):
+    for each in conversation:
         if each.pictures:
-            new = [picture for picture in each.pictures if picture.key not in seen]
-            seen.update(picture.key for picture in each.pictures)
-            if len(new) != len(each.pictures):
-                each = _pictures_left(each, new, SHOWN_AGAIN_LATER)
+            new: list[Shown] = []
+            repeated: list[str] = []
+            for picture in each.pictures:
+                if picture.key in seen:
+                    repeated.append(f"{picture.label} {SHOWN_EARLIER}")
+                else:
+                    new.append(picture)
+                    seen.add(picture.key)
+            if repeated:
+                each = _pictures_left(each, new, "\n".join(repeated))
         kept.append(each)
-    return kept[::-1]
+    return kept
 
 
-def _leaving_out(conversation: Sequence[Happened], left_out: Sequence[Image]) -> list[Happened]:
+def _leaving_out(
+    conversation: Sequence[Happened], left_out: Sequence[Image], *, by_key: bool = False
+) -> list[Happened]:
     """The conversation with the pictures `left_out` taken out of each tool's result, which
     says so in one line. A result with none of them is left as it is."""
-    gone = {(image.label, image.key) for image in left_out}
+    if not left_out:
+        return list(conversation)
+    gone = {image.key for image in left_out}
+    named = {(image.label, image.key) for image in left_out}
     kept: list[Happened] = []
     for each in conversation:
-        if any((picture.label, picture.key) in gone for picture in each.pictures):
-            dropped = [
-                picture.label for picture in each.pictures if (picture.label, picture.key) in gone
-            ]
-            each = _pictures_left(
-                each,
-                [picture for picture in each.pictures if (picture.label, picture.key) not in gone],
-                not_shown(dropped),
-            )
+        pictures: list[Shown] = []
+        dropped: list[str] = []
+        for picture in each.pictures:
+            leaving = picture.key in gone if by_key else (picture.label, picture.key) in named
+            if leaving:
+                dropped.append(picture.label)
+            else:
+                pictures.append(picture)
+        if dropped:
+            each = _pictures_left(each, pictures, not_shown(dropped))
         kept.append(each)
     return kept
 
@@ -1281,8 +1279,10 @@ def _nothing_to_answer_since_its_last_turn(
 
 
 def _the_same(now: Happened, then: Happened) -> bool:
-    """Whether `now` is what `then` was in an earlier turn's conversation. A tool call is the
-    same call, folded since or not: a fold changes how it is given, not what happened."""
+    """Whether `now` and `then` represent the same item from an earlier turn.
+
+    A call keeps its identity when an old checkpoint shows it as a saved fold line.
+    """
     if isinstance(now, ToolUse) and isinstance(then, ToolUse):
         return (now.call_id, now.tool) == (then.call_id, then.tool)
     if isinstance(now, Said) and isinstance(then, Said) and now.marked_message is not None:
@@ -1404,16 +1404,22 @@ def _conversation(
         picture_budget.newest_picture_answers(
             each for each in in_order if isinstance(each, ToolCall)
         )
-        if agent.most_pictures is not None
+        if agent.name == "producer"
         else {}
     )
     still_shown = {call.pk for call in newest.values()}
     has_ad_context = bool(read or unread) or any(
         message.role == Message.Role.USER and message.step_ad is not None for message in said
     )
-    numbered_ads = has_ad_context and session.jobs.count() > 1
+    second_ad_at = (
+        Job.with_dropped.filter(session=session, number=2)
+        .values_list("created_at", flat=True)
+        .first()
+        if has_ad_context
+        else None
+    )
     work = (
-        producer_tips.fold_protection(session)
+        producer_tips.current_step(session)
         if any(
             isinstance(each, ToolCall)
             and each.fold_line
@@ -1422,14 +1428,18 @@ def _conversation(
         )
         else None
     )
-    # The model's reasoning is given back for the turns since the owner last spoke: older
-    # reasoning isn't used by the model.
-    owner_spoke = max(
-        (message.created_at for message in said if message.role == Message.Role.USER),
-        default=None,
-    )
+    # The Producer keeps thinking with each original call across the owner's messages.
+    owner_spoke = None
+    if agent.name != "producer":
+        owner_spoke = max(
+            (message.created_at for message in said if message.role == Message.Role.USER),
+            default=None,
+        )
     conversation: list[Happened] = []
     for each in in_order:
+        given_at, _ = _place(each)
+        # Once shown, a scene result or owner note keeps the ad context it had on that turn.
+        numbered_ads = second_ad_at is not None and (given_at is None or given_at >= second_ad_at)
         if (
             numbered_ads
             and isinstance(each, Message)
@@ -1519,14 +1529,14 @@ def _place(each: _Given) -> tuple[datetime | None, tuple[datetime, int, int]]:
     return each.read_at, (each.created_at, 3, each.pk)
 
 
-def _show_marks(session: Session, conversation: list[Happened]) -> tuple[list[Happened], set[int]]:
+def _show_marks(session: Session, conversation: list[Happened]) -> list[Happened]:
     marks = [
         (index, each, each.marked_message)
         for index, each in enumerate(conversation)
         if isinstance(each, Said) and each.marked_message is not None
     ]
     if not marks:
-        return conversation, set()
+        return conversation
     videos = {
         video.message.seq: video
         for video in MarkedVideo.objects.filter(
@@ -1534,18 +1544,9 @@ def _show_marks(session: Session, conversation: list[Happened]) -> tuple[list[Ha
         ).select_related("message__session", "job")
     }
     for index, each, number in marks:
-        video = videos[number]
-        marked_fix_pictures.prepare(video)
-        description, pictures = marked_fix_pictures.described(video)
-        conversation[index] = each.model_copy(
-            update={
-                "text": description,
-                "pictures": [p for group in pictures.values() for p in group],
-            }
-        )
-    return conversation, {
-        number for number, video in videos.items() if video.producer_read_at is None
-    }
+        description, pictures = marked_fix_pictures.for_producer(videos[number])
+        conversation[index] = each.model_copy(update={"text": description, "pictures": pictures})
+    return conversation
 
 
 # What a tool that spends answers while the shop owner's pause holds (spec #247 point 14),
@@ -1698,18 +1699,23 @@ def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
 
 
 def _read(
-    session: Session, read_up_to: int, steps: list[SceneStep], notes: list[SystemNote]
+    session: Session,
+    read_up_to: int,
+    steps: list[SceneStep],
+    notes: list[SystemNote],
+    *,
+    at: datetime,
 ) -> None:
-    """Mark the messages up to `read_up_to` as given to the producer, these scene steps'
-    results as given to the agent that started them, and these system notes as given to the
-    producer: all at one time, so from now on they keep the order they were given in."""
-    now = timezone.now()
-    _give(session, read_up_to, now)
+    """Keep when these messages, scene results and system notes were gathered for the turn.
+
+    Mark them together so they retain their order and the ad context the turn had.
+    """
+    _give(session, read_up_to, at)
     SceneStep.objects.filter(
         pk__in=[step.pk for step in steps], producer_read_at__isnull=True
-    ).update(producer_read_at=now)
+    ).update(producer_read_at=at)
     SystemNote.objects.filter(pk__in=[note.pk for note in notes], read_at__isnull=True).update(
-        read_at=now
+        read_at=at
     )
 
 

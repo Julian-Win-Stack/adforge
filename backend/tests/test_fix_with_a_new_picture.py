@@ -3,6 +3,7 @@
 import pytest
 
 from agents import tasks
+from agents.loop import SHOWN_EARLIER
 from gateway.fake import FakeModel, turn
 from jobs.models import AgentFixTry, Job, ProducedItem
 from jobs.notices import warnings_for_ad
@@ -31,7 +32,7 @@ def test_filming_again_with_the_same_picture_posts_a_developer_notice(
     producer.woken(turn())
     producer.told("Film it.", film(2), turn())
     producer.woken(turn())
-    failed = recent_results(fake_model)[-1]
+    *earlier, failed = recent_results(fake_model)
     fake_model.respond("collect_clip", WorkerStopped())
     producer.told(
         "Try a camera move with the same picture.",
@@ -52,11 +53,12 @@ def test_filming_again_with_the_same_picture_posts_a_developer_notice(
         picture.file,
         picture.file,
     ]
-    # The failed try's own starting picture comes back with its frames.
-    assert any(
-        f"starting picture {picture.pk}" in frame.label and frame.key == picture.file
-        for frame in failed.pictures
-    )
+    # The failed try's frames name the starting picture already shown during drawing.
+    assert [
+        frame.label for event in earlier for frame in event.pictures if frame.key == picture.file
+    ] == [f"Starting picture {picture.pk}"]
+    assert all(frame.key != picture.file for frame in failed.pictures)
+    assert f"starting picture {picture.pk} {SHOWN_EARLIER}" in failed.text
     [again] = [
         warning
         for warning in warnings_for_ad(Job.objects.get())

@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import tasks
+from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from agents.scene_agent import draw_starting_picture
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
@@ -204,11 +205,11 @@ def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
         fake_model.respond("produce", turn(calls=[draw()]))
         say(f"Draw scene 1, attempt {attempt}.")
         steps.run_next()
-        latest = [
+        *earlier, latest = [
             event
             for event in recent_results(fake_model)
             if event.pictures and event.text.startswith("Scene 1's starting picture")
-        ][-1]
+        ]
         assert f"starting pictures {attempt} of 6" in latest.text
         status = "failed" if attempt == 1 or (attempt == 2 and second_fails) else "passed"
         assert f'"status": "{status}"' in latest.text.split("Compared with")[0]
@@ -223,13 +224,15 @@ def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
             for item in library_of(job)
             if item.number in (first_fit.number, passed.number)
         )
+        [previous] = earlier[-1].pictures
+        assert previous.label.startswith("Starting picture ")
         assert latest.text.endswith(
             "\nThis scene's starting picture has now failed 2 times."
             " Starting pictures of scenes 2 are already those scenes' own; "
             "filmed again here, two scenes would look the same."
             f" {plan_form.CLOSE_VIEW_FACT} {offered_photos} "
             "(use_shop_photo, or the end of a pinned push-in with show_close_frame):\n"
-            f"{photo_lines}"
+            f"{photo_lines}\nPrevious {previous.label.lower()} {SHOWN_EARLIER}"
         )
         shown = latest.pictures[-1]
         cards = api.get(f"/api/sessions/{session_id}/scenes/").json()
@@ -254,8 +257,13 @@ def test_the_second_failure_says_when_every_shop_photo_is_claimed(
         say("Draw scene 1.")
         steps.run_next()
 
-    finished = [event for event in recent_results(fake_model) if event.pictures][-1]
-    assert finished.text.endswith("Every shop photo is already some scene's start.")
+    first, finished = [event for event in recent_results(fake_model) if event.pictures]
+    [previous] = first.pictures
+    assert previous.label.startswith("Starting picture ")
+    assert finished.text.endswith(
+        "Every shop photo is already some scene's start."
+        f"\nPrevious {previous.label.lower()} {SHOWN_EARLIER}"
+    )
     assert "Starting pictures of scenes" not in finished.text
     assert "Shop photos no scene" not in finished.text
 

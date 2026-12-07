@@ -1,10 +1,10 @@
 """Run a Producer turn through the Anthropic Messages API."""
 
-import base64
 import hashlib
 import json
 import logging
-from collections.abc import Iterator, Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from time import sleep
 from typing import Any, cast
 
@@ -23,8 +23,8 @@ from openai.lib._pydantic import to_strict_json_schema
 from adforge.retry import OutsideServiceDown, retry_after
 
 from .catalog import CLAUDE_MAX_OUTPUT_TOKENS
+from .claude_files import file_ids_for
 from .types import (
-    LoadedImage,
     ModelRequestFailed,
     Said,
     Shown,
@@ -72,25 +72,53 @@ class AnthropicProvider:
             # It has no opt-out, so clear that layer before the client can send requests.
             client._custom_headers = {}
             self._client = client
-        messages, cache_end = _conversation(request)
         try:
-            try:
-                reply, mismatches = _ask(self._client, request, messages)
-            except anthropic.BadRequestError as error:
-                without_thinking, cache_end = _conversation(request, with_thinking=False)
-                if messages == without_thinking or not _refused_thinking(error):
-                    raise
-                detail = "Claude refused replayed thinking; taking the turn again without it."
-                logger.warning("%s", detail)
-                if request.on_reasoning_dropped is not None:
-                    request.on_reasoning_dropped(detail)
-                reply, mismatches = _ask(self._client, request, without_thinking)
+            reply, mismatches, cache_end = _take_with_recovery(self._client, request)
         except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
             raise ModelRequestFailed(str(error)) from error
         logger.info("Claude turn on %s reported %d thinking mismatches", request.model, mismatches)
         return _read_turn(request, reply, mismatches, cache_end)
+
+
+def _take_with_recovery(
+    client: anthropic.Anthropic, request: TurnRequest
+) -> tuple[Message, int, str]:
+    file_ids = file_ids_for(client, request)
+    with_thinking = True
+    replaced_file = False
+    messages, cache_end = _conversation(request, file_ids)
+    while True:
+        try:
+            reply, mismatches = _ask(client, request, messages)
+            return reply, mismatches, cache_end
+        except anthropic.APIError as error:
+            missing = (
+                _rejected_file_ids(error, file_ids.values()) if not replaced_file else frozenset()
+            )
+            if missing:
+                if request.on_file_rejected is not None:
+                    request.on_file_rejected()
+                file_ids = file_ids_for(client, request, replacing=missing)
+                replaced_file = True
+                messages, cache_end = _conversation(request, file_ids, with_thinking=with_thinking)
+                continue
+            if not (
+                with_thinking
+                and isinstance(error, anthropic.BadRequestError)
+                and _refused_thinking(error)
+            ):
+                raise
+            without_thinking, cache_end = _conversation(request, file_ids, with_thinking=False)
+            if messages == without_thinking:
+                raise
+            detail = "Claude refused replayed thinking; taking the turn again without it."
+            logger.warning("%s", detail)
+            if request.on_reasoning_dropped is not None:
+                request.on_reasoning_dropped(detail)
+            with_thinking = False
+            messages = without_thinking
 
 
 def _ask(
@@ -199,6 +227,22 @@ def _refused_thinking(error: anthropic.BadRequestError) -> bool:
     )
 
 
+def _rejected_file_ids(error: anthropic.APIError, sent: Iterable[str]) -> frozenset[str]:
+    detail = str(_error_body(error).get("message", error.message))
+    if not any(
+        phrase in detail.lower()
+        for phrase in (
+            "not found",
+            "could not find",
+            "does not exist",
+            "no longer exists",
+            "expired",
+        )
+    ):
+        return frozenset()
+    return frozenset(sent).intersection(re.findall(r"\bfile_[\w-]+", detail))
+
+
 def _read_turn(request: TurnRequest, reply: Message, mismatches: int, cache_end: str) -> TurnReply:
     usage = reply.usage
     read = usage.cache_read_input_tokens or 0
@@ -267,22 +311,16 @@ def _tool(spec: ToolSpec) -> ToolParam:
 
 
 def _with_pictures(
-    text: str, pictures: Sequence[Shown], images: Iterator[LoadedImage]
+    text: str, pictures: Sequence[Shown], file_ids: Mapping[str, str]
 ) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = [{"type": "text", "text": text or "(empty)"}]
     for picture in pictures:
-        image = next(images)
-        assert (image.label, image.key) == (picture.label, picture.key)
         blocks.extend(
             [
-                {"type": "text", "text": image.label},
+                {"type": "text", "text": picture.label},
                 {
                     "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": image.media_type,
-                        "data": base64.b64encode(image.data).decode("ascii"),
-                    },
+                    "source": {"type": "file", "file_id": file_ids[picture.key]},
                 },
             ]
         )
@@ -290,10 +328,9 @@ def _with_pictures(
 
 
 def _conversation(
-    request: TurnRequest, *, with_thinking: bool = True
+    request: TurnRequest, file_ids: Mapping[str, str], *, with_thinking: bool = True
 ) -> tuple[list[dict[str, Any]], str]:
     """Put a turn's calls together and give their results back in a single user message."""
-    images = iter(request.images)
     messages: list[dict[str, Any]] = []
     pending_results: list[dict[str, Any]] = []
     item_ends: list[tuple[str | None, dict[str, Any]]] = []
@@ -312,13 +349,13 @@ def _conversation(
     for each in request.handoff.conversation:
         if isinstance(each, Said):
             flush_results()
-            blocks = _with_pictures(each.text, each.pictures, images)
+            blocks = _with_pictures(each.text, each.pictures, file_ids)
             add("user" if each.by == "user" else "assistant", blocks)
             item_ends.append((each.source_id, blocks[-1]))
             continue
         if isinstance(each, StepFinished):
             flush_results()
-            blocks = _with_pictures(f"[System note] {each.text}", each.pictures, images)
+            blocks = _with_pictures(f"[System note] {each.text}", each.pictures, file_ids)
             add("user", blocks)
             item_ends.append((each.source_id, blocks[-1]))
             continue
@@ -339,7 +376,7 @@ def _conversation(
         result = {
             "type": "tool_result",
             "tool_use_id": each.call_id,
-            "content": _with_pictures(each.result, each.pictures, images),
+            "content": _with_pictures(each.result, each.pictures, file_ids),
         }
         pending_results.append(result)
         item_ends.append((each.source_id, result))

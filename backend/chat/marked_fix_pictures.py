@@ -86,6 +86,26 @@ def _keep(key: str, picture: bytes) -> str:
     return file_store.save_once(key, lambda: picture, whole=file_store.whole_picture)
 
 
+def for_producer(video: MarkedVideo) -> tuple[str, list[Shown]]:
+    """Keep the first rendered marked message, including any unavailable photos."""
+    handoff = video.producer_handoff
+    if handoff is None:
+        prepare(video)
+        text, groups = described(video)
+        handoff = {
+            "text": text,
+            "pictures": [picture.model_dump() for group in groups.values() for picture in group],
+        }
+        stored = MarkedVideo.objects.filter(pk=video.pk, producer_handoff__isnull=True).update(
+            producer_handoff=handoff
+        )
+        if not stored:
+            video.refresh_from_db(fields=["producer_handoff"])
+            handoff = video.producer_handoff
+            assert handoff is not None
+    return handoff["text"], [Shown(**picture) for picture in handoff["pictures"]]
+
+
 def described(video: MarkedVideo) -> tuple[str, dict[int, list[Shown]]]:
     """Read frozen fix details and pictures in the same order as the formatted block."""
     fixes = list(video.fixes.prefetch_related("photos"))

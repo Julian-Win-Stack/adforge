@@ -3,6 +3,7 @@
 import pytest
 from rest_framework.test import APIClient
 
+from agents.loop import SHOWN_EARLIER
 from gateway.fake import FakeModel, turn
 from gateway.types import Shown, UnusableReply
 from jobs.models import Job, ProducedItem
@@ -37,6 +38,11 @@ def repair(edit: bool, picture: Shown) -> tuple[str, dict[str, object]]:
     return draw(2, description=HANDLE)
 
 
+def previous_picture_reference(picture: Shown) -> str:
+    number = picture.label.removeprefix("Starting picture ")
+    return f"Previous starting picture {number} {SHOWN_EARLIER}"
+
+
 @pytest.mark.parametrize("edit", [False, True], ids=["redraw", "edit"])
 def test_new_picture_is_compared_with_the_picture_it_replaces_before_drawing_again(
     producer: ScriptedProducer, fake_model: FakeModel, edit: bool
@@ -49,10 +55,10 @@ def test_new_picture_is_compared_with_the_picture_it_replaces_before_drawing_aga
 
     producer.told("Turn the handle toward the camera.", repair(edit, first))
     producer.steps.run_held()
-    comparison = recent_results(fake_model)[-1]
-    previous, new = comparison.pictures
-    assert previous.key == first.key
-    assert previous.label.startswith("Previous starting picture ")
+    initial, comparison = recent_results(fake_model)[-2:]
+    assert initial.pictures == [first]
+    [new] = comparison.pictures
+    assert previous_picture_reference(first) in comparison.text
     assert new.key != first.key
     assert "Say whether the change" in comparison.text
     if edit:
@@ -60,7 +66,11 @@ def test_new_picture_is_compared_with_the_picture_it_replaces_before_drawing_aga
 
     producer.told("Try a new draw instead.", draw(2, description="Bring the handle forward."))
     producer.steps.run_held()
-    assert recent_results(fake_model)[-1].pictures[0].key == new.key
+    second, third = recent_results(fake_model)[-2:]
+    assert second.pictures == [new]
+    [latest] = third.pictures
+    assert previous_picture_reference(new) in third.text
+    assert latest.key != new.key
     assert len(handoffs("draw_scene_picture")) == 3
     assert not handoffs("make_broll_clip")
 
@@ -92,7 +102,10 @@ def test_the_producer_can_film_an_earlier_picture_and_the_card_shows_it(
 
     producer.told("Try the new angle.", draw(2, description=HANDLE))
     producer.steps.run_held()
-    _, second = recent_results(fake_model)[-1].pictures
+    initial, comparison = recent_results(fake_model)[-2:]
+    assert initial.pictures == [first]
+    [second] = comparison.pictures
+    assert previous_picture_reference(first) in comparison.text
     producer.told(
         "Film with the earlier picture.",
         film(2, picture=int(first.label.removeprefix("Starting picture "))),
@@ -135,8 +148,11 @@ def test_repair_after_filming_compares_against_the_picture_that_was_filmed(
 
     producer.told("Correct the angle that was filmed.", repair(edit, first))
     producer.steps.run_held()
-    previous, new = recent_results(fake_model)[-1].pictures
-    assert previous.key == first.key
+    results = recent_results(fake_model)
+    assert results[0].pictures == [first]
+    comparison = results[-1]
+    [new] = comparison.pictures
+    assert previous_picture_reference(first) in comparison.text
     assert new.key != first.key
     if edit:
         assert handoffs("draw_scene_picture")[-1]["pictures"][0] == first.key
