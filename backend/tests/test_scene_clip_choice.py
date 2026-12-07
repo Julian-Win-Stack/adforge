@@ -206,7 +206,8 @@ def test_action_cut_uses_the_earlier_takes_restored_sound_choice(
     scene = Scene.objects.get(number=2)
     original_line = scene.line
     spoken: dict[str, object] = {"line": original_line, "speaker": scene.speaker}
-    silent: dict[str, object] = {"line": None, "speaker": None}
+    # Keep the same speaker assignment so only the line and sound choice change.
+    silent: dict[str, object] = {"line": None, "speaker": scene.speaker}
 
     def edit_sound(choices: dict[str, object]) -> None:
         scene.refresh_from_db()
