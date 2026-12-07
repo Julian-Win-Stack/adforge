@@ -8,12 +8,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents.producer_versions import (
-    JOIN_KEY_MOMENT,
-    JOIN_STALE_CLIP,
-    VERSION_NAME_AD,
-    VERSION_REASK_APPROVAL,
-)
+from agents.producer_versions import JOIN_KEY_MOMENT, JOIN_STALE_CLIP
 from gateway.fake import FakeModel, turn
 from jobs import assembly, key_moment, notices, work
 from jobs.beats import Beats
@@ -271,10 +266,8 @@ def test_the_chat_rejects_a_short_window_and_fits_to_the_next_beat(
     assert JOIN_KEY_MOMENT in tools["assemble_ad"].description
     version = tools["use_version"]
     assert "If the voice or presenter changed" not in version.description
-    assert version.arguments.model_fields["approval"].description is not None
-    assert VERSION_REASK_APPROVAL in version.arguments.model_fields["approval"].description
-    assert version.arguments.model_fields["confirmation"].description is not None
-    assert VERSION_NAME_AD in version.arguments.model_fields["confirmation"].description
+    assert "approval" not in version.arguments.model_fields
+    assert "confirmation" not in version.arguments.model_fields
 
     producer.told("Check that same version.", ("assemble_ad", {}))
     reused = results_of("assemble_ad")[-1]

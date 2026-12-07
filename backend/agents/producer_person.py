@@ -1,9 +1,9 @@
 """Create and change the presenter and the places where scenes are filmed."""
 
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from django.db import transaction
-from pydantic import AliasChoices, Field, StrictInt
+from pydantic import Field, StrictInt, model_validator
 
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -39,6 +39,7 @@ from jobs.work import (
 from . import (
     voice_changes,
 )
+from .ad_approvals import without_old_approval_boxes
 from .loop import Refused
 from .models import ToolCall
 from .producer_common import (
@@ -111,12 +112,14 @@ class CreatePerson(AdTool):
 class RemakePerson(AdTool):
     """Make the presenter again: their look, voice words, or both. New descriptions replace
     the plan's description. For a drawn portrait the instruction goes on top of its standard
-    prompt. A voice change first asks to refilm the scenes that use the voice. Judge whether the
-    owner's later reply clearly agrees. A no, question or unclear reply is not consent. After
-    agreement, give the approval request number and their exact full reply as confirmation.
-    No advance voice sample is made. To use an owner chat photo as the portrait, give its photo
-    number with look or both. Ask whether to refilm the scenes showing the presenter before
-    calling their scene agents. Look at a newly drawn portrait."""
+    prompt. Call it when the owner asked for this change and you are sure what they want: the
+    change is made on this call, and a new voice means filming again the scenes that use it,
+    which the answer names. Tell the owner in one line what is filmed again. If you can't tell
+    what they want (which person or which ad), ask one short question first. No advance voice
+    sample is made. To use an owner chat photo as the portrait, give its photo
+    number with look or both. A new look is filmed into the scenes showing the presenter
+    when the owner wants those scenes changed too; ask if you can't tell. Look at a newly
+    drawn portrait."""
 
     name = "remake_person"
 
@@ -151,17 +154,12 @@ class RemakePerson(AdTool):
         'with "look" or "both". Null draws from words alone.',
     )
 
-    approval: int | None = Field(
-        default=None,
-        validation_alias=AliasChoices("approval", "cost_quote"),
-        description="The earlier remake_person approval request. Null asks for approval.",
-    )
-    confirmation: str | None = Field(
-        default=None,
-        description="The owner's full later confirmation message, exactly as written; "
-        "never an extracted yes. With several ads or offers open, the owner's reply must say "
-        "which ad it agrees to.",
-    )
+    @model_validator(mode="before")
+    @classmethod
+    def _without_old_approval_boxes(cls, arguments: Any) -> Any:
+        """Calls saved before #1376 carry the old two-step approval boxes: a call recovered
+        after a restart drops them instead of being refused for an unknown argument."""
+        return without_old_approval_boxes(arguments)
 
     def _fit_remake(self, current_gender: str) -> tuple[Self, list[str]]:
         """Use both for a gender change, otherwise leave out boxes for the other kind."""
@@ -230,19 +228,7 @@ class RemakePerson(AdTool):
 
         refilm = voice_changes.affected_scenes(job, look=look, voice=voice) if voice else []
         if refilm:
-            proposal = self.model_dump(
-                exclude={"ad", "approval", "confirmation", "age", "wears_product", "worn_photo"}
-            )
-            quote = voice_changes.consent(
-                job,
-                call,
-                proposal,
-                refilm,
-                request_id=self.approval,
-                confirmation=self.confirmation,
-            )
-            if quote is not None:
-                return "\n".join([quote, *notes])
+            voice_changes.check_lines_fit(refilm)
         if voice and instruction:
             changed["person_voice"] = (
                 f"{changed.get('person_voice', job.person_voice)}. {instruction}"
@@ -462,9 +448,7 @@ class RemakeCastPerson(RemakePerson):
             return "\n".join(
                 [*notes, f'The voice of "{member.name}" is the same as before: nothing changed.']
             )
-        remake = self.remake
         if look and voice and updated.voice == member.voice and updated.gender == member.gender:
-            remake = "look"
             voice = False
             notes.append("The voice and gender are the same as before, so only the look is remade.")
         affected = ad_cast.affected_scenes(job, member.name, look=look, voice=voice)
@@ -476,30 +460,7 @@ class RemakeCastPerson(RemakePerson):
                 refilm.append(scene)
         photo = _presenter_photo(call, self.photo) if self.photo is not None else None
         if refilm:
-            change = "look and voice" if remake == "both" else remake
-            excluded = {"ad", "approval", "confirmation", "person_name"}
-            excluded.update(
-                name
-                for name in ("age", "wears_product", "worn_photo")
-                if getattr(self, name) is None
-            )
-            proposal = self.model_dump(exclude=excluded) | {
-                "remake": remake,
-                "voice": self.voice if voice else None,
-                "name": member.name,
-                "photo_file": photo,
-            }
-            quote = voice_changes.consent(
-                job,
-                call,
-                proposal,
-                refilm,
-                request_id=self.approval,
-                confirmation=self.confirmation,
-                description=f'Changing the {change} of "{member.name}"',
-            )
-            if quote is not None:
-                return "\n".join([quote, *notes])
+            voice_changes.check_lines_fit(refilm)
         file = (
             remade_portrait_file(
                 job,

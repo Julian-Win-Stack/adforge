@@ -7,7 +7,6 @@ from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem
-from jobs.pace import h3_clip_seconds
 
 from .conftest import (
     NO_CHOICES,
@@ -25,7 +24,7 @@ from .test_h3_scene_words import word_records
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import free_plan_from, free_scene_from
+from .test_write_plan import free_plan_from
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -136,7 +135,7 @@ def first_h3_person(producer: ScriptedProducer, fake: FakeModel, link: str) -> N
     )
 
 
-def test_voice_consent_requires_a_real_quote_and_the_owners_exact_reply(
+def test_a_voice_change_is_made_on_one_call_without_asking_again(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -144,145 +143,31 @@ def test_voice_consent_requires_a_real_quote_and_the_owners_exact_reply(
     from agents.models import ToolCall
 
     first_h3_person(producer, fake_model, product_page_url)
-    old_voice = Job.objects.get().person_voice
     request = {"remake": "voice", "voice": "Warm, low and relaxed"}
-    before = paid_for()
-    producer.told(
-        "yes go ahead",
-        ("remake_person", {**request, "approval": 999999, "confirmation": "yes go ahead"}),
-        "I need to ask before refilming.",
-    )
-    assert Job.objects.get().person_voice == old_voice
-    producer.told(
-        "Ask me before refilming",
-        ("remake_person", request),
-        "Please confirm that I can refilm every scene.",
-    )
-    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    for confirmation in (None, "yes"):
-        producer.told(
-            "yes go ahead",
-            ("remake_person", {**request, "approval": quote.pk, "confirmation": confirmation}),
-            "I need the full reply.",
-        )
-        assert Job.objects.get().person_voice == old_voice
-        assert paid_for() == before
-
-
-def test_clips_finishing_do_not_void_a_voice_quote_or_count_as_owner_consent(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-) -> None:
-    from agents.models import ToolCall
-
-    first_h3_person(producer, fake_model, product_page_url)
-    job = Job.objects.get()
-    old_voice = job.person_voice
-    scene_two = free_scene_from(plan_for_scenes(h3_plan())["scenes"][1])
-    producer.told(
-        "Save the current second shot.", ("edit_scene", {"scene": 2, "scene_plan": scene_two})
-    )
-    lines = list(job.scenes.order_by("number").values_list("line", flat=True))
-    script_h3_scenes(fake_model, lines[:2])
-    producer.told("Draw scenes one and two.", [draw(1), draw(2)], turn())
-    producer.steps_run()
-    producer.told(
-        "Make the ad.",
-        [film(n, seconds=h3_clip_seconds(len(lines[n - 1].split()))) for n in (1, 2)],
-        "Filming.",
-    )
-    request = {"remake": "voice", "voice": "Warm, low and relaxed"}
-    producer.told(
-        "Make her voice warmer",
-        ("remake_person", request),
-        "Please confirm that I can refilm every scene.",
-    )
-    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    clips_before = job.produced.filter(kind="clip").count()
-    producer.finished_meanwhile()
-    assert job.produced.filter(kind="clip").count() == clips_before + 1
-    # A worker wake cannot approve even by supplying a plausible confirmation.
-    producer.woken(
-        ("remake_person", {**request, "approval": quote.pk, "confirmation": "yes"}),
-        "Waiting for your agreement.",
-    )
-    assert Job.objects.get().person_voice == old_voice
-    assert "has not confirmed" in ToolCall.objects.filter(tool="remake_person").latest("pk").result
-    producer.told(
-        "Show the mug on a shelf in scene two",
-        (
-            "edit_scene",
-            {
-                "scene": 2,
-                "scene_plan": {**scene_two, "shows": "The mug stands on a shelf."},
-            },
-        ),
-        "I changed the action.",
-    )
-    assert job.scenes.get(number=2).shows == "The mug stands on a shelf."
     before = list(producer.said())
     producer.told(
-        "yes",
-        ("remake_person", {**request, "approval": quote.pk, "confirmation": "yes"}),
-        "I will refilm every scene.",
+        "Make her voice warmer",
+        ("remake_person", request),
+        "Her voice is warmer now; every scene is filmed again with it.",
     )
     assert Job.objects.get().person_voice == "Warm, low and relaxed"
-    assert producer.said()[len(before) :] == ["I will refilm every scene."]
+    assert ToolCall.objects.filter(tool="remake_person").count() == 1
+    assert producer.said()[len(before) :] == [
+        "Her voice is warmer now; every scene is filmed again with it."
+    ]
 
 
-def test_changed_scene_line_gets_one_fresh_voice_quote_before_agreement(
+def test_a_call_with_the_old_approval_boxes_still_runs(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
 ) -> None:
-    from agents.models import ToolCall
-
     first_h3_person(producer, fake_model, product_page_url)
-    old_voice = Job.objects.get().person_voice
     request = {"remake": "voice", "voice": "Warm, low and relaxed"}
     producer.told(
         "Make her voice warmer",
-        ("remake_person", request),
-        "Please confirm that I can refilm every scene.",
-    )
-    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    assert "$" not in producer.said()[-2]
-    producer.told(
-        "Shorten scene two",
-        (
-            "edit_scene",
-            {
-                "scene": 2,
-                "scene_plan": free_scene_from(
-                    {
-                        **plan_for_scenes(h3_plan())["scenes"][1],
-                        "line": "Enjoy warm tea from this handmade mug at home every single day.",
-                        "seconds": 5,
-                    }
-                ),
-            },
-        ),
-        "I changed the line.",
-    )
-    before = len(producer.said())
-    paid = paid_for()
-    producer.told(
-        "yes",
-        ("remake_person", {**request, "approval": quote.pk, "confirmation": "yes"}),
-        "Please agree to the new refilm request.",
-    )
-    assert Job.objects.get().person_voice == old_voice
-    assert paid_for() == paid
-    fresh_messages = producer.said()[before:]
-    assert len(fresh_messages) == 2
-    assert "changed" in fresh_messages[0].lower()
-    assert "$" not in fresh_messages[0]
-    fresh = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    producer.told(
-        "ok do it",
-        ("remake_person", {**request, "approval": fresh.pk, "confirmation": "ok do it"}),
-        "I will refilm every scene.",
+        ("remake_person", {**request, "approval": 999999, "confirmation": "yes go ahead"}),
+        "Her voice is warmer now.",
     )
     assert Job.objects.get().person_voice == "Warm, low and relaxed"
 
@@ -345,22 +230,9 @@ def test_old_clips_still_assemble_and_a_new_clip_uses_h3(
 
     # A later voice change invalidates even the retained historical talking clips,
     # without rewriting their stored sent lists or making old attachments unreadable.
-    from agents.models import ToolCall
-
     request = {"remake": "voice", "voice": "Calm and gentle"}
     producer.told(
-        "Change the voice",
-        ("remake_person", request),
-        "Please confirm that I can refilm every scene.",
-    )
-    quote = ToolCall.objects.filter(tool="remake_person").latest("pk")
-    producer.told(
-        "Yes, change the voice",
-        (
-            "remake_person",
-            {**request, "approval": quote.pk, "confirmation": "Yes, change the voice"},
-        ),
-        "Every scene needs filming again.",
+        "Change the voice", ("remake_person", request), "Every scene needs filming again."
     )
     producer.told("Assemble it now", ("assemble_ad", {}), "I must film the new voice first.")
     assert job.produced.filter(kind="finished_ad").count() == 2

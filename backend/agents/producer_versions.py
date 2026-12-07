@@ -5,7 +5,7 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
-from pydantic import AliasChoices, Field
+from pydantic import Field, model_validator
 
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -54,7 +54,7 @@ from jobs.work import (
 )
 
 from . import one_agent_scenes
-from .ad_approvals import VERSION_RESTORED
+from .ad_approvals import VERSION_RESTORED, without_old_approval_boxes
 from .loop import Failed, Refused
 from .models import PLAN_DETAIL, ToolCall
 from .one_agent_filming import KEPT_PREVIOUS_CLIP
@@ -67,10 +67,6 @@ JOIN_STALE_CLIP = (
 JOIN_KEY_MOMENT = (
     "The key-moment scene must be marked and keep at least 1 second of its mark; "
     "new footage for it needs a new mark."
-)
-VERSION_REASK_APPROVAL = "If the scene or the offer changes after you ask, ask the owner again."
-VERSION_NAME_AD = (
-    "With several ads or offers open, the owner's reply must say which ad it agrees to."
 )
 
 type MusicMixChoice = MusicMix | Literal["reset"] | None
@@ -349,7 +345,11 @@ class UseVersion(AdTool):
     """Use one of a scene's versions again, numbered as the scene's card and read_ad number
     them (v1 is its first). Its clip is brought back as the scene's newest version without
     making or judging it again. Once an ad has been shown it is
-    assembled again with it. Restores the original scene row too."""
+    assembled again with it. Restores the original scene row too. A version made with an
+    earlier voice or presenter is restored on this call and needs filming again, which the
+    answer says: call it when the owner asked for that version and you are sure which one,
+    and tell them in one line what is filmed again. If you can't tell which version or ad
+    they mean, ask one short question first."""
 
     name = "use_version"
     # Spends nothing.
@@ -361,19 +361,17 @@ class UseVersion(AdTool):
         "Use 1 for Clip 1 or v1."
     )
 
-    approval: int | None = Field(
-        default=None,
-        validation_alias=AliasChoices("approval", "cost_quote"),
-        description="The earlier use_version approval request, after the owner agrees to refilm. "
-        + VERSION_REASK_APPROVAL,
-    )
-    confirmation: str | None = Field(
-        default=None,
-        description="The full later owner reply agreeing to refilm this version. "
-        + VERSION_NAME_AD,
-    )
+    @model_validator(mode="before")
+    @classmethod
+    def _without_old_approval_boxes(cls, arguments: Any) -> Any:
+        """Calls saved before #1376 carry the old two-step approval boxes: a call recovered
+        after a restart drops them instead of being refused for an unknown argument."""
+        return without_old_approval_boxes(arguments)
 
     def run(self, call: ToolCall) -> str:
+        # A call run again after a restart hands back what it restored, without restoring twice.
+        if VERSION_RESTORED in call.result:
+            return call.result
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         number = scene.number
         made = versions(scene)
@@ -385,22 +383,21 @@ class UseVersion(AdTool):
                 )
             )
         if not go_back_is_free(scene, self.version):
-            from . import version_refilms
-
-            offered = version_refilms.consent(scene, chosen, call, self.approval, self.confirmation)
-            if offered is not None:
-                return offered
-            try:
-                go_back(scene, self.version)
-            except SceneBusy as busy:
-                raise Refused(str(busy)) from busy
-            return (
-                f"Scene {number}'s v{self.version} {VERSION_RESTORED} "
-                "It hasn't been filmed again yet. File the approved change with "
-                "file_scene_change. Use draw_scene_picture if a current starting picture "
-                "is needed. Use film with the current cast and voice, keep the clip, "
-                "then assemble the ad."
-            )
+            reason = work.version_refilm_reason(scene, chosen.clip)
+            with transaction.atomic():
+                try:
+                    go_back(scene, self.version)
+                except SceneBusy as busy:
+                    raise Refused(str(busy)) from busy
+                call.result = (
+                    f"Scene {number}'s v{self.version} {VERSION_RESTORED} It was {reason}, so "
+                    "it hasn't been filmed again yet. File the owner's change with "
+                    "file_scene_change. Use draw_scene_picture if a current starting picture "
+                    "is needed. Use film with the current cast and voice, keep the clip, "
+                    "then assemble the ad."
+                )
+                call.save(update_fields=["result"])
+            return call.result
         in_use = _current_clip_in_use(scene)
         if (
             in_use is not None

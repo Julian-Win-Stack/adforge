@@ -311,10 +311,8 @@ def test_the_producer_is_told_cast_and_place_requirements_before_calling(
     assert "If they already have a portrait, use remake_person to replace it." in box(
         "create_person", "photo"
     )
-    assert (
-        "With several ads or offers open, the owner's reply must say which ad it agrees to."
-        in box("remake_person", "confirmation")
-    )
+    assert "confirmation" not in remake.arguments.model_json_schema()["properties"]
+    assert "approval" not in remake.arguments.model_json_schema()["properties"]
     create_description = " ".join(create.description.split())
     remake_description = " ".join(remake.description.split())
     place_description = " ".join(place.description.split())
@@ -509,25 +507,11 @@ def test_the_producer_uses_named_portraits_and_speaker(
 
     change = {"name": "narrator", "remake": "voice", "voice": "bright alto"}
     producer.told(
-        "Could you change the narrator's voice?", ("remake_person", change), "Please confirm."
+        "Could you change the narrator's voice?",
+        ("remake_person", change),
+        "I updated the voice; scene 4 is filmed again.",
     )
-    approval = Job.objects.get().tool_calls.filter(tool="remake_person").last()
-    assert approval is not None
-    assert "narrator" in approval.result and "scene 4" in approval.result
-    for reply in ["No", "What is the product price?"]:
-        producer.told(
-            reply,
-            ("remake_person", change | {"approval": approval.pk, "confirmation": reply}),
-            "The voice is still as planned.",
-        )
-        assert "Refused" in results_of("remake_person")[-1]
-        assert Job.objects.get().cast == cast
-    reply = "Yes, please change the narrator's voice and film that scene again."
-    producer.told(
-        reply,
-        ("remake_person", change | {"approval": approval.pk, "confirmation": reply}),
-        "I updated the voice.",
-    )
+    assert Job.objects.get().tool_calls.filter(tool="remake_person").count() == 1
     job.refresh_from_db()
     assert job.cast == changed_cast
     assert "Refilm scene 4" in results_of("remake_person")[-1]
