@@ -56,7 +56,7 @@ from jobs.models import ReferencePhoto as ReferencePhoto
 from jobs.models import Scene as Scene
 from jobs.models import SceneStep as SceneStep
 from jobs.notices import post_notice as post_notice
-from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE
+from jobs.owner_direction import OWNER_CHANGE_QUESTION, OWNER_WORDS_RULE, WHOLE_AD_NOTE
 from jobs.page_source import SavedPageMissing as SavedPageMissing
 from jobs.product_videos import save_videos as save_videos
 from jobs.reference_photos import ReferencePhotoUnusable as ReferencePhotoUnusable
@@ -241,6 +241,8 @@ INSTRUCTIONS = (
     + OWNER_WORDS_RULE
     + "\n"
     + OWNER_CHANGE_QUESTION
+    + "\n"
+    + WHOLE_AD_NOTE
     + "\nEvery product fact comes from the page or the shop owner. Leave out anything "
     "neither gives.\n\n"
     "Make nothing for the ad before the owner gives the go. The go can be in any of their "
