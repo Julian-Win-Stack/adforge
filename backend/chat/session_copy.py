@@ -22,6 +22,7 @@ from agents.models import (
     AskedChangeFiling,
     AskedChangeScene,
     PlannerQuestion,
+    ProducerSummary,
     RefusedPicture,
     SystemNote,
     ToolCall,
@@ -70,6 +71,7 @@ MODELS: tuple[Model, ...] = (
     PlannerQuestion,
     SystemPrompt,
     ModelCall,
+    ProducerSummary,
     Product,
     Job,
     ProductPhoto,
@@ -104,7 +106,16 @@ _RULING: list[tuple[Path, Model]] = [
     (("compared_with",), ProducedItem),
     (("owner_check", "message"), Message),
 ]
+_SUMMARY_SOURCE: list[tuple[Path, Model]] = [
+    (("message",), Message),
+    (("tool",), ToolCall),
+    (("step",), SceneStep),
+    (("note",), SystemNote),
+]
 IDS_IN_JSON: dict[tuple[Model, str], list[tuple[Path, Model]]] = {
+    (ModelCall, "handoff"): [(("conversation", "*", "summary_id"), ProducerSummary)],
+    (ProducerSummary, "cut_source"): _SUMMARY_SOURCE,
+    (ProducerSummary, "end_source"): _SUMMARY_SOURCE,
     (Job, "ad_warnings"): [(("*", "scene_id"), Scene)],
     (Scene, "cut_window"): [(("clip",), ProducedItem)],
     (Scene, "clean_seconds"): [(("clip",), ProducedItem)],
@@ -143,7 +154,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (SystemNote, "pictures"),
     (PageVideoWatch, "players"),
     (ReferenceAdBreakdown, "shots"),
-    (ModelCall, "handoff"),
+    (ProducerSummary, "block"),
     (ModelCall, "images"),
     (ModelCall, "output"),
     (SystemPrompt, "tools"),

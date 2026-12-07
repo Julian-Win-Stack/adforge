@@ -321,3 +321,45 @@ class AskedChangeBrief(models.Model):
 
     def __str__(self) -> str:
         return f"Try history for scene {self.scene.number}, owner message {self.owner_message.seq}"
+
+
+class ProducerSummary(models.Model):
+    """One attempt to replace the old part of a Producer conversation."""
+
+    class Outcome(models.TextChoices):
+        PENDING = "pending"
+        SAVED = "saved"
+        DISCARDED = "discarded"
+        FAILED = "failed"
+        NO_CUT = "no_cut"
+
+    class Reason(models.TextChoices):
+        AFTER_DELIVERY = "after_delivery"
+
+    session = models.ForeignKey(
+        "chat.Session", on_delete=models.CASCADE, related_name="producer_summaries"
+    )
+    after_turn = models.ForeignKey(
+        "gateway.ModelCall", on_delete=models.PROTECT, related_name="summary_attempts"
+    )
+    model_call = models.OneToOneField(
+        "gateway.ModelCall", on_delete=models.PROTECT, null=True, related_name="producer_summary"
+    )
+    reason = models.CharField(max_length=20, choices=Reason.choices)
+    outcome = models.CharField(max_length=10, choices=Outcome.choices, default=Outcome.PENDING)
+    input_tokens_before = models.PositiveIntegerField()
+    cut_source = models.JSONField(default=dict, blank=True)
+    end_source = models.JSONField(default=dict, blank=True)
+    block = models.JSONField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    saved_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["after_turn", "reason"], name="one_producer_summary_attempt_per_trigger"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Producer summary {self.pk}: {self.outcome}"

@@ -84,22 +84,38 @@ def answer(text: str, *blocks: dict[str, Any], **changes: Any) -> Message:
     )
 
 
-@pytest.fixture
-def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[MagicMock]:
-    client = MagicMock()
-    settings.CLAUDE_API_KEY = "test-key"
-    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
-    gateway._anthropic.cache_clear()
-    yield client
-    gateway._anthropic.cache_clear()
-
-
 def test_the_producer_uses_opus_with_room_for_its_output_and_known_prices() -> None:
     model = catalog.MODEL_FOR_PURPOSE["produce"]
     assert model == "claude-opus-5-5"
     assert catalog.CONTEXT_WINDOW[model].context == 1_000_000
     assert catalog.max_input_tokens(model) == 936_000
     assert catalog.cost_usd(model, 1000, 500) == Decimal("0.014")
+
+
+def test_compaction_does_not_send_another_request_on_a_transient_error(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    requests: list[httpx2.Request] = []
+
+    def overloaded(sent: httpx2.Request) -> httpx2.Response:
+        requests.append(sent)
+        return httpx2.Response(529, json={"error": {"type": "overloaded_error", "message": "Busy"}})
+
+    settings.CLAUDE_API_KEY = "test-key"
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Unrelated: value")
+    sdk = anthropic.Anthropic
+    with httpx2.Client(transport=httpx2.MockTransport(overloaded)) as transport:
+        monkeypatch.setattr(
+            anthropic, "Anthropic", lambda **options: sdk(http_client=transport, **options)
+        )
+        with pytest.raises(OutsideServiceDown):
+            AnthropicProvider().summarize(
+                request([Said(by="user", text="Keep working.")]), "Summarize"
+            )
+
+    assert len(requests) == 1
+    assert "x-unrelated" not in requests[0].headers
+    assert json.loads(requests[0].content)["compaction"]["type"] == "summarize"
 
 
 def test_opus_streams_a_turn_with_tools_and_keeps_its_thinking(

@@ -95,7 +95,7 @@ def prepare(source: ReplaySource, destination: Path, *, needs_ad: bool = False) 
     """Trim only the disposable restored database; leave saved baselines untouched."""
     from django.db import transaction
 
-    from agents.models import ToolCall
+    from agents.models import ProducerSummary, ToolCall
     from chat.models import Session
     from gateway.models import ModelCall
     from jobs.models import Job
@@ -120,6 +120,12 @@ def prepare(source: ReplaySource, destination: Path, *, needs_ad: bool = False) 
                 raise MissingPrefix(
                     "baseline has no saved music; run it to full from the start first"
                 )
+        # This replay keeps a different prefix. A saved summary's cut and billed turn
+        # belong to the original history that the restored database is about to trim.
+        ProducerSummary.objects.filter(session_id=source.session_id).delete()
+        ModelCall.objects.filter(
+            session_id=source.session_id, purpose="summarize_producer"
+        ).delete()
         if source.stage == "pictures":
             _keep_plan(job, read_json(source.folder / "checkpoints/plan/prefix-state.json"))
         elif source.stage == "clips":

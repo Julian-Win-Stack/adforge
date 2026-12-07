@@ -357,6 +357,53 @@ def test_later_starting_stages_estimate_less(saved_scenario: tuple[Store, Scenar
             run(store, [scenario], name="invalid", yes=True, to=to, from_stage=stage)
 
 
+def test_replay_reset_removes_the_summary_of_the_old_history(tmp_path: Path) -> None:
+    from agents.models import ProducerSummary
+    from chat.models import Session
+    from evals.regression.replay import ReplaySource, prepare
+    from gateway.models import ModelCall
+    from jobs.models import Job
+
+    session = Session.objects.create(owner=shop_owner())
+    job = Job.start(session)
+
+    def record(purpose: str) -> ModelCall:
+        return ModelCall.objects.create(
+            session=session,
+            purpose=purpose,
+            model="claude-opus-5-5",
+            provider="anthropic",
+            outcome=ModelCall.Outcome.SUCCEEDED,
+            attempt=1,
+            duration_ms=1,
+            handoff={},
+        )
+
+    producer = record("produce")
+    summary = record("summarize_producer")
+    unrelated = record("check_page")
+    ProducerSummary.objects.create(
+        session=session,
+        after_turn=producer,
+        model_call=summary,
+        reason=ProducerSummary.Reason.AFTER_DELIVERY,
+        outcome=ProducerSummary.Outcome.SAVED,
+        input_tokens_before=300_000,
+        block={"type": "compaction", "content": "Earlier baseline work", "signature": "opaque"},
+    )
+    folder = tmp_path / "baseline"
+    folder.mkdir()
+    dump = folder / "db.dump"
+    dump.write_bytes(b"baseline database archive")
+    source = ReplaySource("baseline", "plan", folder, dump, folder / "media", str(session.pk))
+
+    assert prepare(source, tmp_path / "replay") == job
+
+    assert not session.producer_summaries.exists()
+    assert list(session.model_calls.values_list("pk", flat=True)) == [unrelated.pk]
+    assert dump.read_bytes() == b"baseline database archive"
+
+
 def test_prefilm_receipt_follows_example_only_films_restored_takes_and_clip_reuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

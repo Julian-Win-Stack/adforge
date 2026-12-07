@@ -475,7 +475,64 @@ def _record_claude_failure(
     notices.record(session, kind, str(error), Message.Level.PROBLEM)
 
 
+def summarize_producer(
+    session: Session,
+    *,
+    instructions: str,
+    tools: Sequence[ToolSpec],
+    conversation: Sequence[Happened],
+    summary_instructions: str,
+    on_recorded: Callable[[ModelCall], None],
+) -> dict[str, Any]:
+    """Ask Claude to summarize the old part of a Producer conversation and record the bill."""
+    purpose = "summarize_producer"
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    handoff, shown = _turn_input(conversation, tools)
+    request = TurnRequest(
+        purpose, model, instructions, handoff, tuple(tools), tuple(shown), load_image=_load
+    )
+    provider = _anthropic()
+
+    def make() -> _Made[dict[str, Any]]:
+        reply = provider.summarize(request, summary_instructions)
+        total_input = reply.fresh + reply.read + reply.written
+        return _Made(
+            result=reply.block,
+            output={"returned_summary": True},
+            bill=_Bill(
+                cost_usd=catalog.cost_usd(
+                    model,
+                    total_input,
+                    reply.output_tokens,
+                    cached_tokens=reply.read,
+                    cache_write_tokens=reply.written,
+                ),
+                input_tokens=total_input,
+                output_tokens=reply.output_tokens,
+                cached_tokens=reply.read,
+                cache_write_tokens=reply.written,
+            ),
+        )
+
+    return _recorded(
+        None,
+        purpose,
+        model,
+        provider.name,
+        _without_reasoning(handoff),
+        make,
+        _shown(shown),
+        session=session,
+        told=_Told(instructions, tuple(tools)),
+        remake=False,
+        retry=False,
+        save_intent=True,
+        on_recorded=on_recorded,
+    )
+
+
 def _log_producer_cache(session: Session, previous: ModelCall | None, call: ModelCall) -> None:
+    from agents.models import ProducerSummary
     from chat.models import Message
     from jobs import notices
 
@@ -496,6 +553,11 @@ def _log_producer_cache(session: Session, previous: ModelCall | None, call: Mode
         or elapsed is None
         or not 0 <= elapsed < _CLAUDE_CACHE_WARM_SECONDS
         or read is None
+        or ProducerSummary.objects.filter(
+            session=session,
+            saved_at__gt=previous.created_at,
+            saved_at__lte=call.created_at,
+        ).exists()
     ):
         return
     previous_read = previous.cache_read_input_tokens
@@ -1321,7 +1383,7 @@ class _Bill:
 def _producer_usage(
     purpose: str, input_tokens: int | None, read: int, written: int, cache_end: str
 ) -> dict[str, int | str]:
-    if purpose != "produce" or input_tokens is None:
+    if purpose not in {"produce", "summarize_producer"} or input_tokens is None:
         return {}
     return {
         "fresh_input_tokens": input_tokens - read - written,
