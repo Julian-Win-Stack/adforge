@@ -336,18 +336,20 @@ class ProducerSummary(models.Model):
 
     class Reason(models.TextChoices):
         AFTER_DELIVERY = "after_delivery"
+        SAFETY_LINE = "safety_line"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="producer_summaries"
     )
     after_turn = models.ForeignKey(
-        "gateway.ModelCall", on_delete=models.PROTECT, related_name="summary_attempts"
+        "gateway.ModelCall", on_delete=models.PROTECT, null=True, related_name="summary_attempts"
     )
     model_call = models.OneToOneField(
         "gateway.ModelCall", on_delete=models.PROTECT, null=True, related_name="producer_summary"
     )
     reason = models.CharField(max_length=20, choices=Reason.choices)
     outcome = models.CharField(max_length=10, choices=Outcome.choices, default=Outcome.PENDING)
+    worker_copy = models.UUIDField(null=True)
     input_tokens_before = models.PositiveIntegerField()
     cut_source = models.JSONField(default=dict, blank=True)
     end_source = models.JSONField(default=dict, blank=True)
@@ -362,7 +364,12 @@ class ProducerSummary(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["after_turn", "reason"], name="one_producer_summary_attempt_per_trigger"
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["session", "reason"],
+                condition=models.Q(after_turn__isnull=True),
+                name="one_producer_summary_before_first_turn",
+            ),
         ]
 
     def __str__(self) -> str:

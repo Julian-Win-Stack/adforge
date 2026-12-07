@@ -151,6 +151,10 @@ PRODUCER_SUMMARY_IDLE_SECONDS = int(os.environ.get("PRODUCER_SUMMARY_IDLE_SECOND
 PRODUCER_SUMMARY_MIN_INPUT_TOKENS = int(
     os.environ.get("PRODUCER_SUMMARY_MIN_INPUT_TOKENS", "200000")
 )
+PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS = int(
+    os.environ.get("PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS", "800000")
+)
+PRODUCER_SUMMARY_SAFETY_PICTURES = int(os.environ.get("PRODUCER_SUMMARY_SAFETY_PICTURES", "500"))
 # How often a producer waiting on its model call looks whether the shop owner cut the turn
 # (agents/cut.py). Pause stops the wait within this many seconds.
 CUT_POLL_SECONDS = 0.5
