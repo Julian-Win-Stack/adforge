@@ -4223,8 +4223,9 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-12);
 }
 
+/* Kept in the page while empty, so the first count is read out; it takes no room then. */
 .overall-note-added:empty {
-  display: none;
+  margin-top: -6px;
 }
 
 .results-panel-hint {

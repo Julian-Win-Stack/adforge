@@ -217,9 +217,18 @@ export function useSceneWork({
     const unchanged = (ad: number) => revisionOf(knownPlan, ad) === revisionOf(scenePlan, ad);
     setKnownPlan(scenePlan);
     setSaved(saved.filter(({ ad = 1 }) => unchanged(ad)));
-    setEdits(new Map([...edits].filter(([ad]) => unchanged(ad))));
-    // A replanned ad's scene numbers may name other scenes now: its notes go.
-    setListed(listed.filter(({ ad }) => unchanged(ad)));
+    // A replanned ad keeps only its Whole ad box's words, which name no scene.
+    setEdits(
+      new Map(
+        [...edits].map(([ad, had]) => [
+          ad,
+          unchanged(ad) ? had : { ...NO_EDITS, wholeAd: had.wholeAd },
+        ]),
+      ),
+    );
+    // A replanned ad's scene numbers may name other scenes now: its scene notes go, and its
+    // whole-ad notes stay.
+    setListed(listed.filter(({ ad, scene }) => scene === null || unchanged(ad)));
   }
   if (listed.some(({ ad }) => dropped.includes(ad))) {
     // A dropped ad is made no more: notes for its scenes have nothing to go to.

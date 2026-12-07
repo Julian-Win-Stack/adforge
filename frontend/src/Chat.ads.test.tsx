@@ -1234,3 +1234,26 @@ test("in a chat with one ad, a whole-ad note reads Whole ad", async () => {
   });
   expect(sent).toEqual([{ text: "Whole ad: Show the price at the end." }]);
 });
+
+test("replanning an ad drops its scene notes but keeps its whole-ad notes and draft", async () => {
+  vi.stubGlobal("fetch", async () => Response.json([]));
+  const messages = [message(1, { ad: 1 }), message(2, { ad: 2 })];
+  const { result, rerender } = renderHook(
+    (plan: ScenePlanRevision) =>
+      useSceneWork({ sessionId: "session-1", messages, watch: null, scenePlan: plan }),
+    { initialProps: { version: 1, byAd: { 1: 1, 2: 1 } } },
+  );
+  await act(async () => {});
+  act(() => result.current.byAd.get(2)!.wholeAd.setDraft("Happier music."));
+  act(() => result.current.byAd.get(2)!.wholeAd.add());
+  act(() => result.current.byAd.get(2)!.addNote(3, "Blurry bracelet."));
+  act(() => result.current.byAd.get(2)!.wholeAd.setDraft("Price at the end."));
+
+  rerender({ version: 2, byAd: { 1: 1, 2: 2 } });
+
+  expect(result.current.noteList.notes.map(({ ad, scene, text }) => [ad, scene, text])).toEqual([
+    [2, null, "Happier music."],
+  ]);
+  expect(result.current.byAd.get(2)!.wholeAd.draft).toBe("Price at the end.");
+  expect(result.current.byAd.get(2)!.wholeAd.added).toBe(1);
+});

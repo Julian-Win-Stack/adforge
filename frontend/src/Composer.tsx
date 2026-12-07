@@ -390,9 +390,6 @@ export function ChipRow({
   );
 }
 
-/** A scene note's row: where it is, its words, a mark when it carries files, and ✕. A press on
- * the words turns them into a field: Enter or leaving it saves, empty removes the note, and
- * Escape leaves it as it was. */
 /** The message box's chip for the listed notes: "2 scene notes", or "3 notes" once any of
  * them is on a whole ad. */
 function notesLabel(notes: readonly SceneNote[]): string {
@@ -400,6 +397,9 @@ function notesLabel(notes: readonly SceneNote[]): string {
   return `${notes.length} ${kind}${notes.length === 1 ? "note" : "notes"}`;
 }
 
+/** A scene note's row: where it is, its words, a mark when it carries files, and ✕. A press on
+ * the words turns them into a field: Enter or leaving it saves, empty removes the note, and
+ * Escape leaves it as it was. */
 function SceneNoteRow({
   note,
   where,
