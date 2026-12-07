@@ -460,14 +460,15 @@ export function MarkFixPanel({
               placeholder="What should change here?"
               value={words}
               maxLength={800}
-              disabled={sending}
+              disabled={sending || atLimit}
               onChange={(event) => {
                 player.current?.pause();
                 setWords(event.target.value);
               }}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                  return;
+                // Safari sends the Enter that confirms typed characters with keyCode 229.
+                const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+                if (event.key !== "Enter" || event.shiftKey || composing) return;
                 event.preventDefault();
                 if (canAdd) addFix();
               }}

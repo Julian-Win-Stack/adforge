@@ -286,14 +286,21 @@ test("marks the earlier video's own message and position", async () => {
 test("a fix send holds at most ten marks", async () => {
   await renderMarkableAd();
   const { inPanel, player } = openMarkFix();
-  for (let number = 1; number <= 11; number++) {
+  for (let number = 1; number <= 10; number++) {
     addMark(inPanel, player, number, `Change ${number}.`);
   }
   const add = inPanel.getByRole("button", { name: "Add fix" }) as HTMLButtonElement;
   expect(add.disabled).toBe(true);
+  // Nothing can be typed that couldn't be added, so Send is never held back at the limit.
+  expect(noteBox(inPanel).disabled).toBe(true);
+  expect(inPanel.queryByText("Add your note first, then send.")).toBeNull();
+  const send = inPanel.getByRole("button", { name: "Send 10 fixes" }) as HTMLButtonElement;
+  expect(send.disabled).toBe(false);
   expect(inPanel.getByRole("heading", { name: "Fixes · 10" })).toBeTruthy();
   expect(inPanel.getByText("10 fixes is the most for one send.")).toBeTruthy();
   expect(inPanel.getAllByRole("listitem")).toHaveLength(10);
+  fireEvent.click(inPanel.getByRole("button", { name: "Remove fix: Change 10." }));
+  expect(noteBox(inPanel).disabled).toBe(false);
 });
 
 function sentWords(sent: unknown[]) {
@@ -321,6 +328,8 @@ test("Enter adds the typed fix and keeps the note box focused; Shift+Enter and c
   expect(newLine).toBe(true);
   const composing = fireEvent.keyDown(field, { key: "Enter", isComposing: true });
   expect(composing).toBe(true);
+  const safariComposing = fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+  expect(safariComposing).toBe(true);
   expect(inPanel.queryByRole("list", { name: "Marked fixes" })).toBeNull();
 
   const adding = fireEvent.keyDown(field, { key: "Enter" });
