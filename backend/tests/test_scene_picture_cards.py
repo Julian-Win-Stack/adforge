@@ -7,6 +7,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.loop import SHOWN_EARLIER
 from agents.scene_agent.photos import SelectedPhoto
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem, Scene
@@ -46,6 +47,18 @@ def scene_card(api: APIClient, session_id: str) -> dict[str, Any]:
     response = api.get(f"/api/sessions/{session_id}/scenes/")
     assert response.status_code == 200
     return next(each for each in response.json() if each["scene"] == 2)
+
+
+def assert_picture_shown_once_before(
+    conversation: list[dict[str, Any]], answer: dict[str, Any], key: str
+) -> None:
+    [shown_at] = [
+        index
+        for index, item in enumerate(conversation)
+        for picture in item.get("pictures", [])
+        if picture["key"] == key
+    ]
+    assert shown_at < conversation.index(answer)
 
 
 def make_start(fake_model: FakeModel, steps: HeldSteps, say: Callable[..., None]) -> ProducedItem:
@@ -150,12 +163,14 @@ def test_only_the_filmed_picture_is_kept_as_a_version_and_the_look_sees_it(
     finish_scene(fake_model, steps, say, 2)
     [version] = scene_card(api, session_id)["versions"]
     calling(fake_model, say, ("see", {"scene": 2, "what": "version", "number": 1}))
-    [answer] = [
-        each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"
-    ]
-    shown = answer["pictures"][0]
-    assert shown["key"] in version["picture"] == file_store.url(chosen.file)
-    assert "starting picture" in shown["label"].lower()
+    conversation = given_to_the_producer(producer_turns())
+    [answer] = [each for each in conversation if each.get("tool") == "see"]
+    assert version["picture"] == file_store.url(chosen.file)
+    assert_picture_shown_once_before(conversation, answer, chosen.file)
+    assert any(
+        "starting picture" in line.lower() and line.endswith(SHOWN_EARLIER)
+        for line in answer["result"].splitlines()
+    )
 
 
 def change_source(number: int, *, remove: bool) -> None:
@@ -248,14 +263,13 @@ def test_an_abandoned_redraw_keeps_the_existing_clip_and_its_picture_current(
         ("see", {"scene": 2, "what": "end_picture", "number": 1}),
         ("see", {"scene": 2, "what": "end_picture", "number": 99}),
     )
-    start_call, end_call, missing = [
-        each for each in given_to_the_producer(producer_turns()) if each.get("tool") == "see"
-    ]
-    [seen_start] = start_call["pictures"]
+    conversation = given_to_the_producer(producer_turns())
+    start_call, end_call, missing = [each for each in conversation if each.get("tool") == "see"]
     [seen_end] = end_call["pictures"]
-    assert seen_start["label"] == "Scene 2, starting picture 2"
+    assert f"Scene 2, starting picture 2 {SHOWN_EARLIER}" in start_call["result"]
+    assert_picture_shown_once_before(conversation, start_call, new_start.file)
     assert seen_end["label"] == "Scene 2, end picture 1"
-    assert file_store.url(seen_start["key"]) == redraw["url"]
+    assert file_store.url(new_start.file) == redraw["url"]
     assert seen_end["key"] == end.file
     assert "Scene 2 has no end picture 99." in missing["result"]
     assert not missing.get("pictures")
