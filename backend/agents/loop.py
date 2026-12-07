@@ -646,8 +646,8 @@ def take_a_turn(
     one at a time, newest first, then all together. The agent is told in its tool's result
     which picture is left out and why, every later turn leaves it out too, and it is
     recorded, with a warning line: `done` says what went on without it, as "the work on
-    your ad carried on". When that is refused too, or no picture is new, one more turn is
-    taken without every picture. Raises the filter's BlockedBySafetyFilter when every try is
+    your ad carried on". If the filter still refuses, agents other than the Producer can
+    retry without any pictures. Raises the filter's BlockedBySafetyFilter when every try is
     refused. A `snapshot` is given after the conversation, as take_turn says."""
     refused_pictures = _refused_pictures(session, purpose)
 
@@ -698,6 +698,9 @@ def take_a_turn(
             ask, shown, may_leave_out=lambda image: image.key not in looked_at()
         )
     except BlockedBySafetyFilter as refused:
+        if keep_first_pictures:
+            # The Producer's outer retry keeps the conversation it already sent.
+            raise
         # A refusal shouldn't end the session over pictures the model looked at before
         # either: one more turn, without every picture, unless that was already tried, or
         # it was the turn the model wrote that was refused, not a picture.

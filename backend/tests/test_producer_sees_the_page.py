@@ -388,23 +388,27 @@ def test_see_page_before_any_page_is_read_is_refused(producer: ScriptedProducer)
     assert seen.pictures == []
 
 
-def test_a_turn_the_filter_stops_is_taken_again_without_the_photos_for_that_turn_only(
+def test_a_turn_the_filter_stops_is_taken_again_with_the_same_photos(
     read: None, producer: ScriptedProducer, api: APIClient, session_id: str, settings: Any
 ) -> None:
     settings.PRODUCER_MOST_NUDGES = 0
+    settings.PRODUCER_FILTER_RETRY_SECONDS = [0, 0]
 
     producer.told("Carry on", BlockedBySafetyFilter("content_policy_violation"), "Carrying on.")
 
     assert producer.said()[-1] == "Carrying on."
-    # The refusal named no picture, so the turn taken again went without the photos...
+    refused, retried_attempt = [
+        request for request in producer.fake_model.turns_taken if request.purpose == "produce"
+    ][-2:]
+    assert refused.handoff.conversation == retried_attempt.handoff.conversation
+    assert refused.images == retried_attempt.images and retried_attempt.images
+    assert recorded(api, session_id, kind="producer_retried")
+    assert not recorded(api, session_id, kind="left_out_by_the_filter")
+
     (retried,) = given_tool("read_page")
-    assert shown(retried) == []
-    (told,) = developer_told(api, session_id, "given again on the next turn")
-    assert "Library pictures 1 to 2" in told
-    # ...and the next turn is given them again.
-    producer.told("And now?", "I can see the product.")
-    (again,) = given_tool("read_page")
-    assert sheet_labels(again) == ["Library pictures 1 to 2 (each numbered and labelled under it)"]
+    assert sheet_labels(retried) == [
+        "Library pictures 1 to 2 (each numbered and labelled under it)"
+    ]
 
 
 @pytest.fixture
