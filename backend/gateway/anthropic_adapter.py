@@ -252,11 +252,19 @@ def _conversation(
             flush_results()
             messages.append({"role": "assistant", "content": thinking + [use]})
         result: list[dict[str, Any]] = _with_pictures(each.result, each.pictures, images)
-        pending_results.append(
-            {"type": "tool_result", "tool_use_id": each.call_id, "content": result}
-        )
+        block = {"type": "tool_result", "tool_use_id": each.call_id, "content": result}
+        pending_results.append(block)
+        last_block.append(block)
     flush_results()
-    # Everything so far is the same next turn: cache up to here.
+    # Marker 2: the picture frontier, the last block before the first item (after the page
+    # read) that shows pictures, as it stood before this turn's clean-up: a clean-up only
+    # edits items from there on. Marker 3: where the previous request's conversation ended.
+    frontier, previous_end = marks if marks is not None else _marks()
+    places = {frontier - 1 if frontier is not None else None, previous_end}
+    for index in places:
+        if index is not None and 0 <= index < len(last_block) - 1:
+            last_block[index]["cache_control"] = {"type": "ephemeral"}
+    # Marker 4: everything so far is the same next turn: cache up to here.
     if messages:
         messages[-1]["content"][-1]["cache_control"] = {"type": "ephemeral"}
     if request.handoff.snapshot:
