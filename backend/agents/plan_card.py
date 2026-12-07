@@ -1071,17 +1071,22 @@ def answer(
             (_draft_ads(session).first() or Job.start(session)) if modern else session.jobs.first()
         )
         first_pick = chosen(card)
+        # Ticks with words in the own-idea box: the words may change the ticked ideas or add
+        # one, so like words alone they start one ad, which the Producer's take reuses.
+        started = PlanCard(card=card.card, answer={**picked, "plan": None})
         ads, option = (
             _keep_card_choices(
                 session,
-                card,
+                started if ideas and owner_idea else card,
                 job,
-                first_idea=ideas[0] if ideas else None,
+                first_idea=None if owner_idea else ideas[0] if ideas else None,
                 owner_selected=_explicit_option(card, choices),
             )
             if job is not None
             else ([], "")
         )
+        if ideas and owner_idea and started.answer and "ads" in started.answer:
+            picked["ads"] = started.answer["ads"]
         _save_answer(card, picked, option)
         said = "\n".join(
             _said(
@@ -1508,7 +1513,7 @@ def _said(question: dict[str, Any], picked: dict[str, Any], *, seconds: int | No
     if isinstance(index, list):
         ideas = [_idea_label(question["choices"][i], seconds) for i in index]
         words = f"\nMy own idea: {picked['idea']}" if picked.get("idea") else ""
-        if numbers:
+        if numbers and len(numbers) == len(ideas):
             return (
                 "\n".join(
                     f"Ad {number}: {idea}" for number, idea in zip(numbers, ideas, strict=True)
@@ -1552,31 +1557,33 @@ def for_producer(card: PlanCard) -> str:
     kept = chosen(card)
     assert card.answer is not None
     own = card.answer.get("idea") if isinstance(card.answer["plan"], list) else None
-    words = (
-        f" Beside the ticks they wrote in the own-idea box: “{own}”. Their words may choose or "
-        "change the ticked ideas, answer the card's questions, or be a new idea: if they are a "
-        "new idea, start it with take_owners_idea."
-        if own
-        else ""
-    )
+    words = f" Beside the ticks they wrote in the own-idea box: “{own}”." if own else ""
     if option := card.answer.get(NO_PHOTO):
         return (
             f"[The shop owner chose {option}, but none of the product's photos shows it. "
             f"They were told.{words} {_NO_PHOTO_NEXT}]"
         )
-    others = [
-        _said(question, card.answer)
-        for question in card.card["questions"]
-        if question["key"] != "plan" and question["key"] in card.answer
-    ]
-    also = f" Their other answers: {' '.join(others)}" if others else ""
+    if own:
+        plan = next(q for q in card.card["questions"] if q["key"] == "plan")
+        ticked = "; ".join(
+            f"{index + 1} “{plan['choices'][index]['title']}”" for index in card.answer["plan"]
+        )
+        numbers = card.answer.get("ads")
+        target = f" Their answer started ad {numbers[0]}." if numbers else ""
+        return (
+            f"[The shop owner ticked ideas {ticked} and wrote in the own-idea box: “{own}”."
+            f"{_others(card)} Their words may choose or change the ticked ideas, answer the "
+            "card's questions, or be a new idea. Nothing is chosen yet: take what they asked "
+            f"with take_owners_idea.{target}]"
+        )
+    also = _others(card)
     numbers = card.answer.get("ads")
     if isinstance(indices := card.answer["plan"], list) and len(indices) > 1:
         ads = "\n".join(
             f"Ad {number}: {_detail(card, chosen(card, idea_index=index)['idea'])}"
             for number, index in zip(numbers, indices, strict=True)
         )
-        return f"[The shop owner gave their go for these ads.{also}{words}\n{ads}]"
+        return f"[The shop owner gave their go for these ads.{also}\n{ads}]"
     target = f" for ad {numbers[0]}" if numbers else ""
     if (idea := kept["idea"]) is None:
         return (
@@ -1587,13 +1594,23 @@ def for_producer(card: PlanCard) -> str:
         )
     if target:
         return (
-            f"[The shop owner gave their go{target}: {_detail(card, idea)}{also}{words} "
+            f"[The shop owner gave their go{target}: {_detail(card, idea)}{also} "
             "Plan the ad from this idea.]"
         )
     return (
-        f"[The shop owner gave their go for {_detail(card, idea)}{also}{words} "
+        f"[The shop owner gave their go for {_detail(card, idea)}{also} "
         "Plan the ad from this idea.]"
     )
+
+
+def _others(card: PlanCard) -> str:
+    assert card.answer is not None
+    others = [
+        _said(question, card.answer)
+        for question in card.card["questions"]
+        if question["key"] != "plan" and question["key"] in card.answer
+    ]
+    return f" Their other answers: {' '.join(others)}" if others else ""
 
 
 class TypedAnswer(BaseModel):
@@ -1908,7 +1925,8 @@ def _latest_answered_card(session: Session) -> PlanCard | None:
 def _ad_of_own_words(session: Session, first: dict[str, Any]) -> Job | None:
     """The ad an answer given only in the owner's own words started, while no take has given
     it a direction yet: the first ad a take from that card uses, so no ad is started twice."""
-    if first.get("plan", 0) is not None or not isinstance(first.get("idea"), str):
+    plan = first.get("plan", 0)
+    if not (plan is None or isinstance(plan, list)) or not isinstance(first.get("idea"), str):
         return None
     if NO_PHOTO in first:
         return None
