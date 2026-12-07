@@ -30,6 +30,9 @@ SCALE = 2
 # pixels around it so no seam shows where tiles meet; this keeps memory under about 1 GB.
 TILE = 256
 TILE_PAD = 16
+# A photo bigger than this many pixels is not enlarged: on the CPU threads it gets it would take
+# minutes. Shop photos that need it (under 1920 pixels wide) are mostly far smaller.
+MOST_PIXELS = 2_100_000
 
 _running = threading.Lock()
 
@@ -52,6 +55,10 @@ def doubled(key: str) -> str:
             photo = real_photo.opened(key)
         except (OSError, PIL.Image.DecompressionBombError) as error:
             raise SharpeningFailed(f"the photo can't be opened ({error})") from error
+        if photo.width * photo.height > MOST_PIXELS:
+            raise SharpeningFailed(
+                f"the photo is {photo.width} x {photo.height}, too big to sharpen quickly"
+            )
         try:
             big = enlarge(photo)
         except SharpeningFailed:

@@ -6,7 +6,7 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
-from agents.scene_agent.still_shot import crop, crop_with_pixels
+from agents.scene_agent.still_shot import crop, crop_with_pixels, photo_width
 from jobs import real_photo
 
 from .conftest import picture
@@ -88,3 +88,13 @@ def test_a_photo_smaller_than_the_frame_is_counted_in_its_own_pixels(
     cut = crop_with_pixels(fitted, 50, 50, closeness=2, source=source)
 
     assert cut.crop_width == own_width
+
+
+def test_a_crop_wholly_in_a_drawn_band_holds_none_of_the_photos_pixels() -> None:
+    # A wide photo shown 400 rows high in the middle of the frame, from row 760.
+    original = file_store.save("photo.png", picture(1080, 400, (40, 60, 90)))
+    fitted = file_store.save("fitted.png", picture(1080, 1920, (40, 60, 90)))
+    source = real_photo.detail_source(original, "extended", 50, 50)
+
+    assert photo_width(fitted, 50, 0, 2.5, source) is None
+    assert photo_width(fitted, 50, 50, 2.5, source) == 432

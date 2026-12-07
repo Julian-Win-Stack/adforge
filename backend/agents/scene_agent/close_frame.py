@@ -78,7 +78,7 @@ def close_frame_images(
     return images, _pixel_advice(cut, sharpened_from)
 
 
-def _pixel_advice(cut: ClosePixels, sharpened_from: int | None = None) -> str:
+def _pixel_advice(cut: ClosePixels, sharpened_from: int | None) -> str:
     """What the crop's pixels mean for the clip. `sharpened_from` is the shop photo's own
     pixels across the crop when code cut it from the photo's sharpened copy instead."""
     own = cut.crop_width if sharpened_from is None else sharpened_from

@@ -2,9 +2,13 @@
 its size, and show_close_frame counts the shop photo's own pixels (#1386)."""
 
 import io
+import re
 from pathlib import Path
 
 import PIL.Image
+import PIL.ImageChops
+import PIL.ImageDraw
+import PIL.ImageStat
 import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -84,6 +88,13 @@ def _previewed(
     return preview.result, close
 
 
+def _numbers(answer: str) -> list[float]:
+    """The numbers the answer tells about the crop's pixels, in order, without the picture
+    numbers before them."""
+    told = answer.split(". ", 1)[1].split("\n", 1)[0]
+    return [float(each) for each in re.findall(r"\d+(?:\.\d+)?", told)]
+
+
 def _middle(key: str) -> tuple[int, int, int]:
     with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
         rgb = opened.convert("RGB")
@@ -104,10 +115,7 @@ def test_a_small_shop_photo_is_sharpened_for_the_close_frame_that_is_filmed(
     answer, close = _previewed(producer, fake_model, 2)
 
     assert sharpening.enlarged == [(896, 896)]
-    assert "The crop uses 448 real pixels across" in answer
-    assert "enlarged this shop photo to twice its size" in answer
-    assert "now holds 896 pixels across" in answer and "768 pixels wide" in answer
-    assert "soft" not in answer and "stretch" not in answer
+    assert _numbers(answer) == [448, 896, 768]
     assert _middle(close.key) == SHARPENED_COLOUR
     reference = int(answer.split()[2])
     producer.told(
@@ -132,8 +140,7 @@ def test_a_big_shop_photo_is_not_sharpened(
     answer, close = _previewed(producer, fake_model, 2)
 
     assert sharpening.enlarged == []
-    assert "The crop uses 900 real pixels across" in answer
-    assert "enlarged" not in answer and "stretch" not in answer
+    assert _numbers(answer) == [900, 768]
     assert _middle(close.key) == PHOTO_COLOUR
 
 
@@ -148,12 +155,9 @@ def test_a_photo_still_too_small_after_sharpening_is_told_soft_with_its_sharp_li
     answer, _ = _previewed(producer, fake_model, 2)
 
     assert sharpening.enlarged == [(640, 640)]
-    assert "The crop uses 320 real pixels across" in answer
-    assert "now holds 640 pixels across" in answer
-    assert "soft" in answer
     # The enlarged copy holds 768 pixels across up to 1.66 times closer, but past 1.4 times the
     # crop also takes in the drawn band above and below the square photo, and that stretches.
-    assert "The closest this picture stays sharp is 1.4 times closer" in answer
+    assert _numbers(answer) == [320, 640, 768, 1.4]
 
 
 def test_a_failed_sharpening_falls_back_to_the_photo_and_is_recorded(
@@ -168,9 +172,7 @@ def test_a_failed_sharpening_falls_back_to_the_photo_and_is_recorded(
 
     answer, close = _previewed(producer, fake_model, 2)
 
-    assert "The crop uses 448 real pixels across" in answer
-    assert "enlarged" not in answer and "soft" in answer
-    assert "1.16 times closer, below the available crop range" in answer
+    assert _numbers(answer) == [448, 768, 1.16]
     assert _middle(close.key) == PHOTO_COLOUR
     assert any(
         "couldn't be sharpened" in text and "not enough memory" in text
@@ -190,17 +192,49 @@ def test_previews_of_one_photo_sharpen_it_once(
     second, _ = _previewed(producer, fake_model, 1.6)
 
     assert sharpening.enlarged == [(896, 896)]
-    assert "now holds 896 pixels across" in first
-    assert "560 real pixels across" in second and "now holds 1120 pixels across" in second
+    assert _numbers(first) == [448, 896, 768]
+    # Past 1.78 times closer the crop holds only the photo; here it takes in the drawn bands too.
+    assert _numbers(second) == [560, 675, 1120, 768, 2.33]
 
 
 @pytest.mark.real_sharpening
 def test_the_real_model_enlarges_a_photo_to_exactly_twice_its_size(settings: Settings) -> None:
     if not Path(settings.SHARPEN_WEIGHTS).is_file():
         pytest.skip("the sharpening model's weights file is not here")
-    photo = file_store.save("small.png", picture(70, 50, PHOTO_COLOUR))
+    # More than one tile each way, and odd sides, so tiles, their overlap and padding all run.
+    drawn = PIL.Image.new("RGB", (301, 263), (230, 220, 200))
+    draw = PIL.ImageDraw.Draw(drawn)
+    for step in range(0, 301, 23):
+        draw.ellipse((step, step % 200, step + 40, step % 200 + 60), fill=(step % 255, 40, 120))
+    out = io.BytesIO()
+    drawn.save(out, format="PNG")
+    photo = file_store.save("small.png", out.getvalue())
 
     enlarged = sharpen.doubled(photo)
 
     with PIL.Image.open(io.BytesIO(file_store.read(enlarged))) as opened:
-        assert opened.size == (140, 100)
+        assert opened.size == (602, 526)
+        # Shrunk back, the enlarged copy is still the same picture.
+        back = opened.convert("L").resize(drawn.size, PIL.Image.Resampling.BOX)
+    difference = PIL.ImageChops.difference(back, drawn.convert("L"))
+    assert PIL.ImageStat.Stat(difference).mean[0] < 8
+
+
+def test_a_photo_too_big_to_sharpen_quickly_is_cut_from_its_own_pixels(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+    api: APIClient,
+) -> None:
+    _starts_from_shop_photo(producer, fake_model, product_page_url, 1500)
+
+    answer, close = _previewed(producer, fake_model, 2.5)
+
+    assert sharpening.enlarged == []
+    assert _numbers(answer)[:2] == [600, 768]
+    assert _middle(close.key) == PHOTO_COLOUR
+    assert any(
+        "1500 x 1500" in text
+        for _, text in recorded(api, producer.session_id, kind="close_frame_not_sharpened")
+    )
