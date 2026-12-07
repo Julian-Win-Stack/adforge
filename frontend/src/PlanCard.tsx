@@ -152,6 +152,14 @@ export function PlanCardView({
   // Whether the ticks are the owner's own, not the agent's pick ticked for them: typing an
   // idea over the agent's pick alone unticks it once, so an own idea alone stays one ad.
   const [ownTicks, setOwnTicks] = useState(Array.isArray(card.ticked));
+  // Answers typed under questions after the ideas, by question key, in the owner's words.
+  const [typed, setTyped] = useState<Record<string, string>>(() =>
+    modern ? { ...(card.typed ?? {}) } : {},
+  );
+  const typedAnswers = Object.fromEntries(
+    Object.entries(typed).filter(([, words]) => words.trim() !== ""),
+  );
+  const answers = Object.keys(typedAnswers).length ? { answers: typedAnswers } : {};
   // The owner's notes on ideas to change, by the idea's index; a key is an open box.
   const [notes, setNotes] = useState<Record<number, string>>({});
   const noted = Object.values(notes).some((note) => note.trim() !== "");
@@ -185,7 +193,7 @@ export function PlanCardView({
   // A tap on the set length the idea's own length replaces shows as the idea's own length,
   // and is sent as it: no length, so the idea keeps its own.
   const { length: tapped, ...notTapped } = chosen;
-  const choices = !length
+  const allChoices = !length
     ? chosen
     : needed
       ? tapped === lengthView?.stand
@@ -194,26 +202,36 @@ export function PlanCardView({
       : lengthPick !== undefined
         ? { ...chosen, length: tapped ?? lengthPick }
         : chosen;
+  // A typed answer takes the place of its question's tick.
+  const choices = Object.fromEntries(
+    Object.entries(allChoices).filter(([key]) => !(key in typedAnswers)),
+  );
+  const savedTyped = answered && isTyped(answer?.typed) ? answer.typed : {};
   const savedChoice = (question: OtherQuestion) => {
     const index = answer?.[question.key];
-    return typeof index === "number" ? index : undefined;
+    return typeof index === "number" && !savedTyped[question.key] ? index : undefined;
   };
   const ideasSummary = [...savedIdeas.map((index) => plans?.choices[index]?.title), savedIdea]
     .filter(Boolean)
     .join(" · ");
   const answersSummary = questions
     .map((question) => {
+      if (savedTyped[question.key]) return savedTyped[question.key];
       if (question.key === "length" && lengthView) {
         const saved = savedChoice(question);
-        const typed = typeof answer?.target_seconds === "number";
+        const ownLength = typeof answer?.target_seconds === "number";
         if (saved === undefined)
-          return typed || savedIdeas.length === 0 ? undefined : lengthView.labels[0];
+          return ownLength || savedIdeas.length === 0 ? undefined : lengthView.labels[0];
         return lengthView.labels[saved];
       }
       return question.choices[savedChoice(question) ?? -1];
     })
     .filter(Boolean);
-  if (typeof answer?.target_seconds === "number" && typeof answer.length !== "number") {
+  if (
+    typeof answer?.target_seconds === "number" &&
+    typeof answer.length !== "number" &&
+    !savedTyped.length
+  ) {
     answersSummary.unshift(`${answer.target_seconds} seconds`);
   }
 
@@ -224,6 +242,7 @@ export function PlanCardView({
   const ready = noted || !plans || selectedIdeas.length > 0 || idea.trim() !== "";
   const shownChoice = (() => {
     if (question === undefined) return undefined;
+    if (typedAnswers[question.key]) return undefined;
     const saved = answered ? savedChoice(question) : choices[question.key];
     if (question.key !== "length" || !needed) return saved;
     return saved === undefined || saved === lengthView?.stand ? 0 : saved;
@@ -264,6 +283,7 @@ export function PlanCardView({
         notes: Object.fromEntries(Object.entries(notes).filter(([, note]) => note.trim() !== "")),
         ideas: selectedIdeas,
         ...ownIdea,
+        ...answers,
       });
       setNotes({});
     } catch (error) {
@@ -282,9 +302,9 @@ export function PlanCardView({
     } else if (!last) {
       setStep((was) => was + 1);
     } else if (selectedIdeas.length === 0) {
-      void send({ choices, idea: idea.trim() });
+      void send({ choices, idea: idea.trim(), ...(modern ? answers : {}) });
     } else if (modern) {
-      void send({ choices, ideas: selectedIdeas, ...ownIdea });
+      void send({ choices, ideas: selectedIdeas, ...ownIdea, ...answers });
     } else {
       void send({ choices: { ...choices, plan: selectedIdeas[0] } });
     }
@@ -464,7 +484,19 @@ export function PlanCardView({
               shown={question.key === "length" ? lengthView : undefined}
               readOnly={readOnly}
               disabled={sending}
-              onChoose={(index) => setChosen((was) => ({ ...was, [question.key]: index }))}
+              onChoose={(index) => {
+                setChosen((was) => ({ ...was, [question.key]: index }));
+                setTyped((was) => ({ ...was, [question.key]: "" }));
+              }}
+              typed={
+                modern
+                  ? readOnly
+                    ? savedTyped[question.key]
+                    : (typed[question.key] ?? "")
+                  : undefined
+              }
+              onType={(words) => setTyped((was) => ({ ...was, [question.key]: words }))}
+              onEnter={goOn}
             />
           )
         )}
@@ -847,6 +879,9 @@ function Question({
   readOnly,
   disabled,
   onChoose,
+  typed,
+  onType,
+  onEnter,
 }: {
   question: OtherQuestion;
   chosen: number | undefined;
@@ -858,6 +893,10 @@ function Question({
   readOnly: boolean;
   disabled: boolean;
   onChoose: (index: number) => void;
+  /** The owner's own answer under the choices on an Ideas card; undefined shows no box. */
+  typed?: string;
+  onType: (words: string) => void;
+  onEnter: () => void;
 }) {
   const name = useId();
   return (
@@ -945,6 +984,29 @@ function Question({
           );
         })}
       </div>
+      {typed !== undefined &&
+        (readOnly ? (
+          typed && <p className="plan-card-idea plan-card-saved-idea">{typed}</p>
+        ) : (
+          <textarea
+            className="plan-card-idea"
+            aria-label="Or type your answer"
+            placeholder="Or type your answer…"
+            rows={1}
+            value={typed}
+            disabled={disabled}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              onEnter();
+            }}
+            onChange={(event) => onType(event.target.value)}
+          />
+        ))}
     </>
   );
+}
+
+function isTyped(value: unknown): value is Record<string, string> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

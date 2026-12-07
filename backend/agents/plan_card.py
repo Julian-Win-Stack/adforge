@@ -6,7 +6,7 @@ this endpoint and can be shown or answered using their original choices.
 
 import copy
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any, Literal, Self
 
 from django.db import transaction
@@ -836,7 +836,11 @@ def _named(numbers: list[int]) -> str:
 
 
 def ask_changes(
-    card: PlanCard, notes: dict[int, str], ticked: list[int], own_idea: str = ""
+    card: PlanCard,
+    notes: dict[int, str],
+    ticked: list[int],
+    own_idea: str = "",
+    answers: dict[str, str] | None = None,
 ) -> Message:
     """Post the owner's notes on named ideas as their message, which wakes the Producer. The
     card stays open; nothing is made. What they had ticked is kept for the card that replaces
@@ -853,7 +857,15 @@ def ask_changes(
             raise NotAChoice("Write what should change in an idea.")
         if any(not 0 <= index < len(ideas) for index in [*kept, *ticked]):
             raise NotAChoice("That idea isn't on this card.")
-        card.card[OWNER_DRAFT] = {"ideas": sorted(set(ticked)), "idea": own_idea}
+        card.card[OWNER_DRAFT] = {
+            "ideas": sorted(set(ticked)),
+            "idea": own_idea,
+            "answers": {
+                key: words.strip()
+                for key, words in (answers or {}).items()
+                if words.strip() and key in _answerable(card)
+            },
+        }
         card.save(update_fields=["card"])
         said = "Change these ideas:\n" + "\n".join(
             f"“{ideas[index]['title']}”: {note}" for index, note in sorted(kept.items())
@@ -955,6 +967,7 @@ def shown(card: PlanCard) -> dict[str, object]:
             pick_why=card.card["pick_why"],
             ticked=card.card.get(OWNER_DRAFT, {}).get("ideas"),
             own_idea=card.card.get(OWNER_DRAFT, {}).get("idea", ""),
+            typed=card.card.get(OWNER_DRAFT, {}).get("answers", {}),
             gift_box={"url": file_store.url(box["file"])} if box else None,
         )
     return view
@@ -1057,19 +1070,41 @@ def answer(
     idea: str = "",
     *,
     ideas: list[int] | None = None,
+    answers: dict[str, str] | None = None,
 ) -> Message:
-    """Keep the owner's answer and post the chat message that wakes the Producer."""
+    """Keep the owner's answer and post the chat message that wakes the Producer. An answer
+    typed under a question is kept in the owner's words: the Producer reads it before anything
+    is announced, and no listed pick stands in for it."""
     owner_idea = idea.strip() if choices is not None else ""
+    typed = {
+        key: words.strip()
+        for key, words in (answers or {}).items()
+        if choices is not None and words.strip()
+    }
     with transaction.atomic():
         session, card = _locked_open(card)
         modern = "buy" in card.card
         if ideas is not None and not modern:
             raise NotAChoice("This plan card takes one plan.")
-        picked = _picks(card, choices, owner_idea, ideas=ideas)
-        card.answer = picked
+        if typed and not modern:
+            raise NotAChoice("This plan card takes no typed answers.")
+        asked = {question["key"]: question for question in card.card["questions"]}
+        if unknown := set(typed) - _answerable(card):
+            raise NotAChoice(f"The card has no question {', '.join(sorted(unknown))}.")
         job = (
             (_draft_ads(session).first() or Job.start(session)) if modern else session.jobs.first()
         )
+        read = _read_typed(job, asked, typed)
+        choices = None if choices is None else {**choices, **read.choices}
+        for key in typed:
+            if key not in read.choices:
+                (choices or {}).pop(key, None)
+        picked = _picks(card, choices, owner_idea, ideas=ideas, option=read.option, skip=typed)
+        if read.seconds is not None:
+            picked[LENGTH_TARGET] = read.seconds
+        if typed:
+            picked[TYPED] = typed
+        card.answer = picked
         first_pick = chosen(card)
         # Ticks with words in the own-idea box: the words may change the ticked ideas or add
         # one, so like words alone they start one ad, which the Producer's take reuses.
@@ -1080,7 +1115,8 @@ def answer(
                 started if ideas and owner_idea else card,
                 job,
                 first_idea=None if owner_idea else ideas[0] if ideas else None,
-                owner_selected=_explicit_option(card, choices),
+                option=read.option,
+                owner_selected=bool(read.option) or _explicit_option(card, choices),
             )
             if job is not None
             else ([], "")
@@ -1089,7 +1125,9 @@ def answer(
             picked["ads"] = started.answer["ads"]
         _save_answer(card, picked, option)
         said = "\n".join(
-            _said(
+            f"{question['asks']} {typed[question['key']]}"
+            if question["key"] in typed
+            else _said(
                 question,
                 picked,
                 seconds=None
@@ -1097,7 +1135,7 @@ def answer(
                 else first_pick.get(LENGTH_TARGET),
             )
             for question in card.card["questions"]
-            if question["key"] in picked
+            if question["key"] in picked or question["key"] in typed
         )
         if choices is None:
             said = f"{USE_THE_PICKS}\n{said}"
@@ -1106,12 +1144,89 @@ def answer(
         )
         if option and job is not None:
             _tell_no_photo(job, option)
-        elif LENGTH_TARGET in first_pick and not owner_idea:
-            # Words in the own-idea box beside ticks may change the ticked ideas, so the
-            # Producer reads them before any ad is announced.
+        elif LENGTH_TARGET in first_pick and not owner_idea and not typed:
+            # Words in the own-idea box beside ticks may change the ticked ideas, and a typed
+            # answer is the owner's own, so the Producer reads them before any ad is announced.
             for ad in ads:
                 _acknowledge(session, card, ad)
         return message
+
+
+TYPED = "typed"
+TYPED_ANSWERS = "They typed these answers in their own words, which win over the card's choices: "
+TYPED_ANSWERS_NEXT = (
+    "Work each into the ads before you plan; if one can't be done as asked, tell them first."
+)
+NO_LENGTH_READ = "no length read from it: set the one they mean with write_plan's target_seconds"
+NO_OPTION_READ = (
+    "code matched no product option name in it: read their words against the page's "
+    "product options, and if none fits, tell them and ask which to use"
+)
+
+
+def _asks_option(question: dict[str, Any]) -> bool:
+    return question["key"] == "product_option" or "product_options" in question
+
+
+def _answerable(card: PlanCard) -> set[str]:
+    """The keys of the questions an owner can type an answer under: every one after the ideas."""
+    return {question["key"] for question in card.card["questions"]} - {"plan"}
+
+
+class _Read(BaseModel):
+    """What code reads from typed answers the way it reads the same words typed in the chat:
+    a listed choice they name, a length, a product option."""
+
+    choices: dict[str, int] = {}
+    seconds: int | None = None
+    option: str = ""
+
+
+def _read_typed(job: Job | None, asked: dict[str, Any], typed: dict[str, str]) -> _Read:
+    read = _Read()
+    for key, words in typed.items():
+        question = asked[key]
+        if key == LENGTH:
+            seconds = owner_ad_duration(words, answering_card=True)
+            if seconds is not None and seconds in question["seconds"]:
+                read.choices[key] = question["seconds"].index(seconds)
+            elif seconds is not None:
+                read.seconds = seconds
+        elif job is not None and _asks_option(question):
+            read.option = _option(job, words)
+    return read
+
+
+def _typed_note(card: PlanCard) -> str:
+    lines = _typed_lines(card)
+    return f" {TYPED_ANSWERS}{'; '.join(lines)}. {TYPED_ANSWERS_NEXT}" if lines else ""
+
+
+def _typed_lines(card: PlanCard) -> list[str]:
+    """The owner's typed answers for the Producer, each with what code read from it."""
+    assert card.answer is not None
+    typed = card.answer.get(TYPED) or {}
+    lines = []
+    for question in card.card["questions"]:
+        if (words := typed.get(question["key"])) is None:
+            continue
+        line = f"{question['asks']} “{words}”"
+        if question["key"] == LENGTH:
+            index = card.answer.get(LENGTH)
+            seconds = card.answer.get(LENGTH_TARGET)
+            read = (
+                question["choices"][index]
+                if index is not None
+                else f"{seconds} s"
+                if seconds is not None
+                else ""
+            )
+            line += f" (read as {read})" if read else f" ({NO_LENGTH_READ})"
+        elif _asks_option(question):
+            option = chosen(card).get("product_option")
+            line += f" (read as {option})" if option else f" ({NO_OPTION_READ})"
+        lines.append(line)
+    return lines
 
 
 def _draft_ads(session: Session, *, any_direction: bool = False) -> QuerySet[Job]:
@@ -1234,7 +1349,10 @@ def _picks(
     ideas: list[int] | None = None,
     option: str = "",
     typed: bool = False,
+    skip: Collection[str] = (),
 ) -> dict[str, Any]:
+    """The card's answer from the picks. A question in `skip` was answered in the owner's own
+    words and gets no pick unless `choices` or `option` name one."""
     questions = card.card["questions"]
     unknown = set(choices or {}) - {question["key"] for question in questions}
     if unknown:
@@ -1276,6 +1394,18 @@ def _picks(
                 (i for i, name in enumerate(options) if name.casefold() == option.casefold()),
                 index,
             )
+        if (
+            key in skip
+            and key not in (choices or {})
+            and not (
+                option
+                and question.get("product_options")
+                and any(
+                    name.casefold() == option.casefold() for name in question["product_options"]
+                )
+            )
+        ):
+            continue
         if not 0 <= index < len(question["choices"]):
             raise NotAChoice(f"{question['asks']} has no choice {index}.")
         picked[key] = index
@@ -1294,8 +1424,7 @@ def _save_answer(card: PlanCard, picked: dict[str, Any], missing: str) -> None:
 
 def _explicit_option(card: PlanCard, choices: dict[str, int] | None) -> bool:
     return any(
-        question["key"] in (choices or {})
-        and (question["key"] == "product_option" or "product_options" in question)
+        question["key"] in (choices or {}) and _asks_option(question)
         for question in card.card["questions"]
     )
 
@@ -1311,11 +1440,15 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
     owners_length = target is not None
     if LENGTH_TARGET in card.card:
         kept[OWNER_LENGTH] = True
+    typed = card.answer.get(TYPED) or {}
     for question in card.card["questions"]:
         key = question["key"]
+        words = f"{question['asks']} {typed[key]}" if key in typed else None
         if key == LENGTH:
             index = card.answer.get(key)
-            if index is not None:
+            if words:
+                answers.append(words)
+            elif index is not None:
                 answers.append(_said(question, card.answer))
             if index is not None and question["seconds"][index] is not None:
                 target = question["seconds"][index]
@@ -1324,6 +1457,9 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
                 target = kept["idea"]["seconds"]
             if None in question["seconds"]:
                 kept[OWNER_LENGTH] = owners_length
+            continue
+        if key not in card.answer and words:
+            answers.append(words)
             continue
         index = card.answer[key]
         if key == "plan":
@@ -1336,7 +1472,7 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
             if index == question["pick"] and (reference := card.card.get("reference_ad")):
                 kept["reference_ad"] = reference
             continue
-        answers.append(_said(question, card.answer))
+        answers.append(words or _said(question, card.answer))
         kept[key] = question["choices"][index]
         if key == "product_option" and index == question.get("all"):
             kept[key] = product_options.ALL
@@ -1561,7 +1697,7 @@ def for_producer(card: PlanCard) -> str:
     if option := card.answer.get(NO_PHOTO):
         return (
             f"[The shop owner chose {option}, but none of the product's photos shows it. "
-            f"They were told.{words} {_NO_PHOTO_NEXT}]"
+            f"They were told.{words}{_typed_note(card)} {_NO_PHOTO_NEXT}]"
         )
     if own:
         plan = next(q for q in card.card["questions"] if q["key"] == "plan")
@@ -1572,11 +1708,11 @@ def for_producer(card: PlanCard) -> str:
         target = f" Their answer started ad {numbers[0]}." if numbers else ""
         return (
             f"[The shop owner ticked ideas {ticked} and wrote in the own-idea box: “{own}”."
-            f"{_others(card)} Their words may choose or change the ticked ideas, answer the "
-            "card's questions, or be a new idea. Nothing is chosen yet: take what they asked "
-            f"with take_owners_idea.{target}]"
+            f"{_others(card)}{_typed_note(card)} Their words may choose or change the "
+            "ticked ideas, answer the card's questions, or be a new idea. Nothing is chosen "
+            f"yet: take what they asked with take_owners_idea.{target}]"
         )
-    also = _others(card)
+    also = _others(card) + _typed_note(card)
     numbers = card.answer.get("ads")
     if isinstance(indices := card.answer["plan"], list) and len(indices) > 1:
         ads = "\n".join(
@@ -1608,7 +1744,9 @@ def _others(card: PlanCard) -> str:
     others = [
         _said(question, card.answer)
         for question in card.card["questions"]
-        if question["key"] != "plan" and question["key"] in card.answer
+        if question["key"] != "plan"
+        and question["key"] in card.answer
+        and question["key"] not in (card.answer.get(TYPED) or {})
     ]
     return f" Their other answers: {' '.join(others)}" if others else ""
 

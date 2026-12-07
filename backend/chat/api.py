@@ -952,6 +952,13 @@ class PlanCardChangesSerializer(serializers.Serializer[None]):
     idea = serializers.CharField(
         required=False, allow_blank=True, default="", max_length=plan_card.MOST_IDEA_CHARACTERS
     )
+    answers = serializers.DictField(
+        child=serializers.CharField(
+            allow_blank=True, trim_whitespace=False, max_length=plan_card.MOST_IDEA_CHARACTERS
+        ),
+        required=False,
+        default=dict,
+    )
 
 
 @api_view(["POST"])
@@ -979,6 +986,7 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
                 notes,
                 changing.validated_data["ideas"],
                 changing.validated_data["idea"],
+                changing.validated_data["answers"],
             )
         except plan_card.Replaced:
             post_notice(
@@ -1662,6 +1670,14 @@ class PlanCardAnswerSerializer(serializers.Serializer[None]):
         max_length=2 * plan_card.MOST_IDEA_CHARACTERS,
         help_text="What the shop owner typed in the card's box instead of picking a plan.",
     )
+    answers = serializers.DictField(
+        child=serializers.CharField(
+            allow_blank=True, trim_whitespace=False, max_length=plan_card.MOST_IDEA_CHARACTERS
+        ),
+        required=False,
+        default=dict,
+        help_text="What the shop owner typed under a question instead of ticking a choice.",
+    )
 
 
 @api_view(["POST", "DELETE"])
@@ -1733,6 +1749,7 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
                 choices,
                 answering.validated_data["idea"],
                 ideas=answering.validated_data.get("ideas"),
+                answers=answering.validated_data["answers"],
             )
         except plan_card.Replaced:
             post_notice(

@@ -251,10 +251,13 @@ export type PlanCard = {
   ticked?: number[] | null;
   /** The owner's own idea, as they had typed it when they asked for changes before. */
   own_idea?: string;
+  /** Answers the owner had typed under questions, by key, when they asked for changes. */
+  typed?: Record<string, string>;
   longer?: string;
   state: "open" | "answered" | "replaced";
-  /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea". */
-  answer: Record<string, number | number[] | string | null> | null;
+  /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea",
+   * and answers typed under questions, by key, under "typed". */
+  answer: Record<string, number | number[] | string | Record<string, string> | null> | null;
 };
 
 /** How a card stands in the chat: its own state, or closed when the app closed the newest
@@ -263,10 +266,21 @@ export type CardState = PlanCard["state"] | "closed";
 
 /** What the plan card sends: every pick at once, or the choice in each question by key. */
 export type PlanCardAnswer =
-  { use_picks: true } | { choices: Record<string, number>; ideas?: number[]; idea?: string };
+  | { use_picks: true }
+  | {
+      choices: Record<string, number>;
+      ideas?: number[];
+      idea?: string;
+      answers?: Record<string, string>;
+    };
 
 /** The owner's notes on named ideas, by the idea's index, and what they had ticked and typed. */
-export type PlanCardChanges = { notes: Record<string, string>; ideas: number[]; idea?: string };
+export type PlanCardChanges = {
+  notes: Record<string, string>;
+  ideas: number[];
+  idea?: string;
+  answers?: Record<string, string>;
+};
 
 /** One session, as the sidebar lists it. The name is blank until the first message names it. */
 export type Session = {

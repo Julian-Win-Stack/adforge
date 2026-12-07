@@ -542,6 +542,10 @@ test("by keyboard the arrows, rows and main button are reached, and Space ticks 
   expect(yes.getAttribute("aria-checked")).toBe("true");
   await userEvent.tab();
   await userEvent.tab();
+  expect(document.activeElement).toBe(
+    within(card).getByRole("textbox", { name: "Or type your answer" }),
+  );
+  await userEvent.tab();
   expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Make this ad" }));
   await userEvent.keyboard("{Enter}");
 
@@ -1008,6 +1012,104 @@ test("an answered card with ticks and an own idea names both", async () => {
   expect(
     screen.getByRole("button", { name: `You chose ${SCARF.title} · A mug on a train` }),
   ).toBeTruthy();
+});
+
+const HAND = {
+  key: "question_1",
+  asks: "Show a hand?",
+  choices: ["Yes", "No"],
+  pick: 0,
+} satisfies PlanCard["questions"][number];
+
+function askingCard(more: Partial<PlanCard> = {}): PlanCard {
+  return wholeAdCard({
+    questions: [wholeAdCard().questions[0], LENGTH_QUESTION, HAND],
+    ...more,
+  });
+}
+
+test("each question after the ideas has a box; typing clears its tick and a tick clears the text", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: askingCard() })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  expect(card.queryByRole("textbox", { name: "Or type your answer" })).toBeNull();
+
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  const length = card.getByRole("textbox", { name: "Or type your answer" });
+  expect(card.getByRole("radio", { name: "15 seconds" }).getAttribute("aria-checked")).toBe("true");
+  await userEvent.type(length, "Make it 20 seconds");
+  expect(card.getByRole("radio", { name: "15 seconds" }).getAttribute("aria-checked")).toBe(
+    "false",
+  );
+
+  await userEvent.click(card.getByRole("button", { name: "Next question" }));
+  const hand = card.getByRole("textbox", { name: "Or type your answer" });
+  await userEvent.type(hand, "Only a wrist");
+  await userEvent.click(card.getByRole("radio", { name: "No" }));
+  expect((hand as HTMLTextAreaElement).value).toBe("");
+  await userEvent.type(hand, "Only a wrist");
+
+  await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].body).toEqual({
+    choices: {},
+    ideas: [0],
+    answers: { length: "Make it 20 seconds", question_1: "Only a wrist" },
+  });
+});
+
+test("an own idea alone goes with the typed answers", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: askingCard() })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  await userEvent.type(
+    card.getByRole("textbox", { name: "Or describe your own idea" }),
+    "A mug on a train",
+  );
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  await userEvent.type(card.getByRole("textbox", { name: "Or type your answer" }), "20 s");
+  await userEvent.click(card.getByRole("button", { name: "Next question" }));
+  await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
+
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].body).toEqual({
+    choices: { question_1: 0 },
+    idea: "A mug on a train",
+    answers: { length: "20 s" },
+  });
+});
+
+test("an answered card shows a typed answer in the owner's words", async () => {
+  await session([
+    LINK,
+    said("agent", "", {
+      plan_card: askingCard({
+        state: "answered",
+        answer: { plan: [0], length: 0, typed: { question_1: "Only a wrist" } },
+      }),
+    }),
+  ]);
+
+  expect(
+    screen.getByRole("button", { name: `You chose ${SCARF.title} · 15 seconds · Only a wrist` }),
+  ).toBeTruthy();
+});
+
+test("typed answers go with change notes and come back on the new card", async () => {
+  const posted = await session([
+    LINK,
+    said("agent", "", { plan_card: askingCard({ typed: { length: "20 s" } }) }),
+  ]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  const third = card.getByRole("button", { name: "Third", pressed: false });
+  await userEvent.click(within(third).getByRole("button", { name: "Change this idea" }));
+  await userEvent.type(within(third).getByRole("textbox"), "At night");
+  await userEvent.click(card.getByRole("button", { name: "Update the ideas" }));
+
+  expect(posted[0].body).toEqual({
+    notes: { "2": "At night" },
+    ideas: [0],
+    answers: { length: "20 s" },
+  });
 });
 
 function giftIdeas(url?: string): PlanCard {
