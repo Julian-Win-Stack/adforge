@@ -18,11 +18,14 @@ RUN playwright install --with-deps --only-shell chromium \
     && useradd --system --user-group --create-home words-page
 COPY --chmod=755 backend/chromium-sandbox.sh /usr/local/bin/words-page-chromium
 RUN uv pip install gunicorn==23.0.0
-COPY backend/ .
-COPY deploy/cloud_settings.py adforge/cloud_settings.py
 # Compile librosa's beat tracking once here, so worker processes only read its cache:
 # processes compiling it at once can write a broken cache that crashes them (jobs/beat_tracking.py).
+# Only the files it imports come first, so a code change elsewhere doesn't compile it again
+# (about 18 s of every deploy).
+COPY backend/jobs/__init__.py backend/jobs/music_audio.py backend/jobs/beat_tracking.py jobs/
 RUN python -m jobs.beat_tracking
+COPY backend/ .
+COPY deploy/cloud_settings.py adforge/cloud_settings.py
 
 COPY docs/h3-limits.md docs/h3-limits.md
 COPY docs/limitations.md docs/limitations.md

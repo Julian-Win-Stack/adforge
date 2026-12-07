@@ -1,0 +1,15 @@
+# Deploys the followed branch when it moves (deploy/follow.sh, deploy/README.md).
+# Install: deploy/README.md, "Deploying by itself".
+[Unit]
+Description=Deploy the followed branch when it moves
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=adforge
+ExecStart=/usr/local/bin/adforge-follow
+StateDirectory=adforge-follow
+LogsDirectory=adforge-follow
+# deploy.sh builds, then waits up to 30 min for running ads.
+TimeoutStartSec=2h

@@ -1,5 +1,6 @@
 """Run deploy/deploy.sh with a fake docker: it builds, waits, saves, then restarts."""
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -15,11 +16,15 @@ args=" $* "
 if [[ "$args" == *" ps --status running "* ]]; then
   printf 'backend\ndb\n'
 elif [[ "$args" == *" exec -T backend "* ]]; then
+  [[ "${BROKEN:-0}" == 1 ]] && { echo "Error: service backend is not running" >&2; exit 1; }
   count=$(head -n 1 "$BUSY_COUNTS" 2>/dev/null)
   sed -i 1d "$BUSY_COUNTS" 2>/dev/null
   count=${count:-0}
   echo "Imported nothing"
   echo "$count $count producers and 0 steps are working"
+elif [[ "$args" == *" run --rm --no-deps -T backend "* ]]; then
+  [[ "${MIGRATIONS_MISSING:-0}" == 1 ]] && { echo "Migrations for 'chat':"; exit 1; }
+  echo "No changes detected"
 elif [[ "$args" == *" exec -T db pg_dump "* ]]; then
   [[ "${DUMP_FAILS:-0}" == 1 ]] && { echo "pg_dump: connection refused" >&2; exit 1; }
   echo "-- a dump"
@@ -54,6 +59,10 @@ def _deploy(
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
 
+    lock = None
+    if env.pop("HOLD_LOCK", "") == "1":
+        lock = os.open(repo / ".git", os.O_RDONLY)
+        fcntl.flock(lock, fcntl.LOCK_EX)
     result = subprocess.run(
         ["bash", str(repo / "deploy/deploy.sh")],
         env={
@@ -68,6 +77,8 @@ def _deploy(
         text=True,
         timeout=60,
     )
+    if lock is not None:
+        os.close(lock)
     steps = [_step(line) for line in calls.read_text().splitlines()]
     return result, [s for s in steps if s], home / "deploy-backups"
 
@@ -78,6 +89,7 @@ def _step(call: str) -> str:
         return "sleep"
     for words, name in [
         (" build", "build"),
+        (" run --rm --no-deps -T backend ", "migrations"),
         (" exec -T backend ", "check"),
         (" exec -T db pg_dump ", "dump"),
         (" up -d --build", "up --build"),
@@ -96,6 +108,7 @@ def test_it_builds_then_waits_for_running_ads_then_saves_the_database_then_resta
     assert result.returncode == 0, result.stderr
     assert steps == [
         "build",
+        "migrations",
         "check",
         "sleep",
         "check",
@@ -114,8 +127,9 @@ def test_it_gives_up_without_restarting_when_ads_keep_running_past_the_wait(
 ) -> None:
     result, steps, backups = _deploy(tmp_path, busy=[1] * 20, DEPLOY_WAIT_MINUTES="1")
 
-    assert result.returncode == 1
-    assert steps == ["build", "check", "sleep", "check", "sleep", "check"]
+    # Its own code, so deploy/follow.sh can tell "try again" from a failure.
+    assert result.returncode == 75
+    assert steps == ["build", "migrations", "check", "sleep", "check", "sleep", "check"]
     assert "nothing was restarted" in result.stderr
     assert not backups.exists() or not list(backups.iterdir())
 
@@ -124,14 +138,14 @@ def test_force_skips_the_wait_but_still_saves_the_database(tmp_path: Path) -> No
     result, steps, _ = _deploy(tmp_path, busy=[3], FORCE="1")
 
     assert result.returncode == 0, result.stderr
-    assert steps == ["build", "dump", "up"]
+    assert steps == ["build", "migrations", "dump", "up"]
 
 
 def test_a_failed_dump_stops_the_deploy_before_the_restart(tmp_path: Path) -> None:
     result, steps, backups = _deploy(tmp_path, busy=[0], DUMP_FAILS="1")
 
     assert result.returncode != 0
-    assert steps == ["build", "check", "dump"]
+    assert steps == ["build", "migrations", "check", "dump"]
     assert not list(backups.glob("*.sql.gz"))
 
 
@@ -150,3 +164,30 @@ def test_only_the_last_five_dumps_are_kept(tmp_path: Path) -> None:
     assert len(kept) == 5
     assert "before-deploy-20260101-0000.sql.gz" not in kept
     assert "before-deploy-20260103-0000.sql.gz" not in kept
+
+
+def test_missing_or_clashing_database_changes_stop_it_before_the_wait(tmp_path: Path) -> None:
+    """makemigrations --check on the new image: same-numbered migrations from two branches
+    took the cloud machine down once."""
+    result, steps, _ = _deploy(tmp_path, busy=[0], MIGRATIONS_MISSING="1")
+
+    assert result.returncode not in (0, 75)
+    assert steps == ["build", "migrations"]
+    assert "nothing was restarted" in result.stderr
+
+
+def test_a_backend_that_cannot_say_what_runs_is_not_called_busy(tmp_path: Path) -> None:
+    """Waiting on a broken backend would hold back the fix for it: its own exit code."""
+    result, steps, _ = _deploy(tmp_path, busy=[-1] * 20, DEPLOY_WAIT_MINUTES="1", BROKEN="1")
+
+    assert result.returncode == 76
+    assert steps == ["build", "migrations", "check", "sleep", "check", "sleep", "check"]
+    assert "couldn't ask the backend" in result.stderr
+
+
+def test_a_second_deploy_while_one_runs_leaves_at_once(tmp_path: Path) -> None:
+    result, steps, _ = _deploy(tmp_path, busy=[0], HOLD_LOCK="1")
+
+    assert result.returncode == 75
+    assert steps == []
+    assert "another deploy is running" in result.stderr
