@@ -43,7 +43,8 @@ def test_the_plan_supplies_a_missing_key_moment_and_refuses_an_unknown_one(
 def test_the_card_plan_and_note_keep_the_named_moment_in_view(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
-    _card_shown(producer, product_page_url, card={**CARD, "ideas": _directions()})
+    ideas = _directions()
+    _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
     card = _the_card(api, producer.session_id)
     fake_model.respond("produce", turn(says="I will plan that idea."))
     assert (
@@ -75,6 +76,8 @@ def test_the_card_plan_and_note_keep_the_named_moment_in_view(
     assert "on screen long enough" in line
     note = handoffs("produce")[-1]["snapshot"]
     assert _marked_scene(note) == 2
+    [marked] = [line for line in note.splitlines() if line.startswith("2 [key moment")]
+    assert ideas[0]["key_moment"].rstrip(".") in marked
 
 
 def _marked_scene(note: str) -> int:
@@ -88,12 +91,18 @@ def test_replanning_keeps_the_moment_after_renumbering_and_replaces_it_if_remove
 ) -> None:
     opening = free_scene(shows="They set out the things they need.", purpose="Set up the task.")
     payoff = free_scene(shows="They finish the task and lean back.", purpose="Show their relief.")
+    action = "The customer sets the finished object down and releases their grip."
     write_through_chat(
-        producer, fake_model, product_page_url, free_plan(opening, payoff, key_moment=2)
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(opening, payoff, key_moment=2, key_moment_action=action),
     )
+    assert f"What happens: {action}" in results_of("write_plan")[-1]
     original = Job.objects.get()
     payoff_id = original.scenes.get(number=2).pk
     opening_id = original.scenes.get(number=1).pk
+    assert original.key_moment_action == action
 
     producer.told(
         "Open on the payoff this time.",
@@ -109,7 +118,9 @@ def test_replanning_keeps_the_moment_after_renumbering_and_replaces_it_if_remove
     )
     original.refresh_from_db()
     assert original.key_moment_id == payoff_id and original.scenes.get(number=1).pk == payoff_id
-    assert "Key moment: scene 1" in results_of("write_plan")[-1]
+    saved = results_of("write_plan")[-1]
+    assert "Key moment: scene 1" in saved and action in saved
+    assert original.key_moment_action == action
     assert _marked_scene(handoffs("produce")[-1]["snapshot"]) == 1
 
     other = free_plan(dict(opening, same_as=2, purpose=None), key_moment=None)
@@ -126,7 +137,13 @@ def test_replanning_keeps_the_moment_after_renumbering_and_replaces_it_if_remove
 def test_a_copy_follows_its_own_key_moment_and_removing_one_keeps_the_other(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
-    plan = free_plan(free_scene(), free_scene(purpose="Show their relief."), key_moment=2)
+    action = "The pieces click into place as the customer sets down the last one."
+    plan = free_plan(
+        free_scene(),
+        free_scene(purpose="Show their relief."),
+        key_moment=2,
+        key_moment_action=action,
+    )
     write_through_chat(producer, fake_model, product_page_url, plan)
     original = Job.objects.get()
     original_key = original.key_moment_id
@@ -136,6 +153,7 @@ def test_a_copy_follows_its_own_key_moment_and_removing_one_keeps_the_other(
     copied = Job.objects.get(session_id=made.json()["id"])
     copied_key = copied.scenes.get(number=2).pk
     assert copied.key_moment_id == copied_key and copied_key != original_key
+    assert copied.key_moment_action == action
 
     producer.told("Remove the payoff.", ("remove_scene", {"scene": 2}), "I removed that scene.")
     removal = results_of("remove_scene")[-1]
@@ -143,6 +161,7 @@ def test_a_copy_follows_its_own_key_moment_and_removing_one_keeps_the_other(
     original.refresh_from_db()
     copied.refresh_from_db()
     assert original.key_moment_id is None and copied.key_moment_id == copied_key
+    assert original.key_moment_action == "" and copied.key_moment_action == action
     assert "[key moment]" not in handoffs("produce")[-1]["snapshot"]
 
 

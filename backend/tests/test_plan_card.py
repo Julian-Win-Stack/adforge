@@ -76,6 +76,7 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
         "special_shot": f"The close shot shows the mug's finish for {idea['title']}.",
         "length_reason": "That gives the moment time to play at real speed.",
         "who_is_on_screen": "No one.",
+        "key_moment": "",
         "face_on_screen": "no_one",
         "shows_gift_box": False,
         "spoken_lines": 0,
@@ -269,7 +270,7 @@ def _the_card(api: APIClient, session_id: str) -> dict[str, Any]:
     return shown
 
 
-def test_a_worker_resumes_an_unfinished_ideas_call_from_before_the_story_box(
+def test_a_worker_resumes_an_unfinished_ideas_call_from_before_story_and_key_moment(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     with pytest.raises(WorkerStopped), the_worker_stops(pre_save, PlanCard, when=lambda _: True):
@@ -279,6 +280,7 @@ def test_a_worker_resumes_an_unfinished_ideas_call_from_before_the_story_box(
     assert not checkpoint.finished and not PlanCard.objects.filter(tool_call=checkpoint).exists()
     for idea in checkpoint.arguments["ideas"]:
         del idea["story"]
+        del idea["key_moment"]
     checkpoint.save(update_fields=["arguments"])
     the_producer_died(session_id)
     producer.fake_model.answer_unscripted("produce", lambda _: turn())
@@ -289,7 +291,10 @@ def test_a_worker_resumes_an_unfinished_ideas_call_from_before_the_story_box(
     assert checkpoint.finished and checkpoint.answer == "made"
     saved = PlanCard.objects.get(tool_call=checkpoint)
     assert _the_card(api, session_id)["id"] == saved.pk
-    assert all("story" not in idea for idea in saved.card["questions"][0]["choices"])
+    assert all(
+        "story" not in idea and "key_moment" not in idea
+        for idea in saved.card["questions"][0]["choices"]
+    )
     producer.fake_model.respond("produce", turn(says="I'll plan the chosen idea."))
     assert _answer(api, session_id, saved.pk, use_picks=True).status_code == 201
 

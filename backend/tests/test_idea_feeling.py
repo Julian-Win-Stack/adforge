@@ -36,6 +36,7 @@ def _directions() -> list[dict[str, Any]]:
             "why": "It gives the buyer a way to imagine the product in use.",
             "length_reason": "The idea shows one change.",
             "who_is_on_screen": people,
+            "key_moment": f"The product settles into place in {title}.",
             "face_on_screen": "no_one" if people.startswith("No one") else "face_shows_feeling",
             "shows_gift_box": False,
             "spoken_lines": lines,
@@ -79,6 +80,12 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     ideas = _directions()
     _card_shown(producer, product_page_url, card={**CARD, "ideas": ideas})
 
+    offered = next(
+        tool for tool in producer.fake_model.turns_taken[-1].tools if tool.name == "show_plan_card"
+    )
+    idea_schema = offered.arguments.model_json_schema()["$defs"]["OneAgentIdea"]
+    assert "key_moment" in idea_schema["required"]
+
     card = _the_card(api, session_id)
     saved_card = PlanCard.objects.get(session_id=session_id)
     for box in ("special", "buyers", "buy_reasons"):
@@ -94,6 +101,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
                     "story",
                     "who_is_on_screen",
                     "face_on_screen",
+                    "key_moment",
                     "spoken_lines",
                     "shots",
                     "shows_gift_box",
@@ -112,6 +120,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
         saved_card.card.pop(box)
     for old_idea in saved_card.card["questions"][0]["choices"]:
         old_idea.pop("story")
+        old_idea.pop("key_moment")
         old_idea.pop("special_shot")
         old_idea.pop("reason_seen")
         for shot in old_idea["shots"]:
@@ -132,9 +141,12 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     job = Job.objects.get(session_id=session_id)
     assert job.chosen_plan and job.chosen_plan["idea"] == {**ideas[0], "seconds": 15}
     assert job.idea == sentence and job.scenes.count() == 3
+    assert job.key_moment_action == ideas[0]["key_moment"]
     assert sentence in handoffs("produce")[-1]["snapshot"]
     accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
     assert PEOPLE in accepted and FEELING in accepted
+    assert ideas[0]["key_moment"] in accepted
+    assert all(idea["key_moment"] not in accepted for idea in ideas[1:])
     assert ideas[1]["feeling"] not in accepted
     assert CARD["special"] in accepted
     assert f"{ideas[0]['special_shot']} Keep that shot in the plan." in accepted
@@ -161,6 +173,7 @@ def test_a_saved_card_without_the_new_details_still_accepts_a_pick(
                     "spoken_lines",
                     "feeling",
                     "length_reason",
+                    "key_moment",
                     "special_shot",
                     "reason_seen",
                     "shots",

@@ -205,7 +205,7 @@ def test_the_go_tells_the_producer_the_ideas_face_kind(
     _pick_idea(producer, api, product_page_url, PERSON_IDEA, face=face)
 
     accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
-    assert f"Face: {FACE_KINDS[face]}." in accepted
+    assert FACE_KINDS[face] in accepted
     assert "in write_plan" not in accepted
     description = OneAgentIdea.model_json_schema()["properties"]["face_on_screen"]["description"]
     assert "the plan" not in description
@@ -253,7 +253,12 @@ def test_replanning_keeps_a_face_when_the_same_scene_and_person_are_kept(
     job.refresh_from_db()
     assert job.scenes.get(number=1).pk == scene_id == job.key_moment_id
     assert job.key_moment_face == "Eli"
-    assert "1 [key moment, face: Eli]" in handoffs("produce")[-1]["snapshot"]
+    tag = next(
+        line
+        for line in handoffs("produce")[-1]["snapshot"].splitlines()
+        if line.startswith("1 [key moment")
+    )
+    assert _directions()[0]["key_moment"].rstrip(".") in tag and "face in view: Eli" in tag
 
     producer.told(
         "Use the other scene as the key moment.",
@@ -287,7 +292,7 @@ def test_an_explicit_owner_request_can_keep_faces_or_people_out(
     assert Job.objects.get().key_moment_face == ""
 
 
-def test_the_face_direction_reaches_only_the_key_moments_starting_picture(
+def test_the_action_and_face_reach_only_the_key_moments_starting_picture(
     producer: ScriptedProducer,
     api: APIClient,
     product_page_url: str,
@@ -298,9 +303,20 @@ def test_the_face_direction_reaches_only_the_key_moments_starting_picture(
     _pick_idea(producer, api, product_page_url, PERSON_IDEA)
     launch = free_scene(shows="The product waits on the counter.")
     payoff = free_scene(shows="Eli smiles as their hands reach for the product.", people=["Eli"])
+    action = "Eli presses the lid down until it clicks in place."
     producer.told(
         "Plan my choice.",
-        ("write_plan", free_plan(launch, payoff, cast=[ELI], key_moment=2, key_moment_face="Eli")),
+        (
+            "write_plan",
+            free_plan(
+                launch,
+                payoff,
+                cast=[ELI],
+                key_moment=2,
+                key_moment_action=action,
+                key_moment_face="Eli",
+            ),
+        ),
         ("create_person", {"name": "Eli"}),
         "The cast portrait is ready.",
     )
@@ -312,9 +328,10 @@ def test_the_face_direction_reaches_only_the_key_moments_starting_picture(
     producer.steps.run_held()
     first, key = handoffs("draw_scene_picture")
     face_line = KEY_MOMENT_FACE_LINE.format(person="Eli")
-    assert face_line not in first["prompt"]
+    assert action not in first["prompt"] and face_line not in first["prompt"]
     lines = key["prompt"].splitlines()
-    assert lines.index(face_line) > lines.index(payoff["shows"])
+    action_line = next(line for line in lines if action in line)
+    assert lines.index(payoff["shows"]) < lines.index(action_line) < lines.index(face_line)
 
     producer.told("Film the payoff.", film(2, description="Eli smiles and lifts the product."))
     producer.steps.run_held()

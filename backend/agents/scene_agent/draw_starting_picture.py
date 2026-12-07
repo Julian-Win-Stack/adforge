@@ -276,9 +276,15 @@ def draw_starting_picture(
                 if shop_models
                 else ""
             )
+            is_key_moment = scene.pk == scene.job.key_moment_id
+            action = (
+                f"This scene holds the moment the feeling lands: {scene.job.key_moment_action}"
+                if is_key_moment and scene.job.key_moment_action
+                else ""
+            )
             face = (
                 KEY_MOMENT_FACE_LINE.format(person=scene.job.key_moment_face)
-                if scene.pk == scene.job.key_moment_id and scene.job.key_moment_face
+                if is_key_moment and scene.job.key_moment_face
                 else ""
             )
             prompt = (
@@ -286,7 +292,14 @@ def draw_starting_picture(
                 if isinstance(form, PictureEdit)
                 else "\n".join(
                     part
-                    for part in [*jobs, form.description, face, setting, PRODUCT_DESIGN_LINE]
+                    for part in [
+                        *jobs,
+                        form.description,
+                        action,
+                        face,
+                        setting,
+                        PRODUCT_DESIGN_LINE,
+                    ]
                     if part
                 )
             )
