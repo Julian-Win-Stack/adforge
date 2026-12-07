@@ -88,6 +88,9 @@ services:
     restart: unless-stopped
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in deploy/.env}
+      # The website's domain (deploy/Caddyfile). Unset: a local placeholder Caddy serves over
+      # plain http, so no certificate is asked for.
+      WEBSITE_ADDRESS: ${WEBSITE_ADDRESS:-http://website.localhost}
     ports:
       - "80:80"
       - "443:443"

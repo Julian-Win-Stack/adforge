@@ -46,3 +46,14 @@
 
 	encode zstd gzip
 }
+
+# The website at the shops' own domain (WEBSITE_ADDRESS in deploy/.env): one page with its
+# fonts and icon, open to everyone. Its Log in buttons go to /login, which sends the visitor to
+# the app at the same domain's "app." name (app.<WEBSITE_ADDRESS>, one of SITE_ADDRESS's names).
+# With no website set, compose names an http-only local placeholder, so no certificate is asked for.
+{$WEBSITE_ADDRESS} {
+	redir /login https://app.{host}/ 302
+	root * /srv/website
+	file_server
+	encode zstd gzip
+}

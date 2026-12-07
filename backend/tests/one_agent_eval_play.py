@@ -22,7 +22,6 @@ from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import fold
 from agents.models import REPLAN_GO, SystemNote
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -595,11 +594,9 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
         speaking=speaking, line=LONG_LINE if state == "long-line" else LINE, count=count
     )
     if state == "folded":
-        last = chat.session.model_calls.filter(purpose="produce").last()
-        assert last is not None
-        last.input_tokens = fold.fold_point("produce") + 1
-        last.save(update_fields=["input_tokens"])
-        assert fold.fold_if_past(chat.session, "producer", "produce")
+        saved_plan = chat.session.tool_calls.get(tool="write_plan")
+        saved_plan.fold_line = "write_plan: made (Saved the plan)."
+        saved_plan.save(update_fields=["fold_line"])
     if state == "owner-part":
         from jobs.scene_details import OwnerPart
 

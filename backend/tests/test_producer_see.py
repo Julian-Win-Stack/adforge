@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import picture_budget
+from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from chat.models import Session
 from gateway.fake import FakeModel, turn
@@ -379,7 +380,7 @@ def test_a_large_clip_answer_joins_frame_times_without_dropping_references(
     )
 
 
-def test_older_see_answers_drop_their_pictures_while_the_latest_answer_stays_whole(
+def test_earlier_see_answers_keep_their_pictures_and_later_duplicates_keep_their_labels(
     ad: Job, owner_asks: Callable[..., None]
 ) -> None:
     for number in range(1, 35):
@@ -397,11 +398,10 @@ def test_older_see_answers_drop_their_pictures_while_the_latest_answer_stays_who
     )
 
     *earlier, library, newest = _answers()
-    assert sum(len(each.get("pictures", [])) for each in earlier) == 30
-    assert not earlier[0].get("pictures")
-    assert "Call see again with" in earlier[0]["result"]
-    assert '"library_item"' in earlier[0]["result"]
-    assert "shown again with a later answer" not in earlier[0]["result"]
+    assert sum(len(each.get("pictures", [])) for each in earlier) == 34
+    (original,) = earlier[0]["pictures"]
+    assert not earlier[1].get("pictures")
+    assert f"{original['label']} {SHOWN_EARLIER}" in earlier[1]["result"]
     assert len(library["pictures"]) == 9
     assert len(newest["pictures"]) == 3
 

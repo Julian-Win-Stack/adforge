@@ -150,6 +150,14 @@ QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 
 PRODUCER_HEARTBEAT_SECONDS = 30.0
 PRODUCER_DEAD_AFTER_SECONDS = 120.0
+PRODUCER_SUMMARY_IDLE_SECONDS = int(os.environ.get("PRODUCER_SUMMARY_IDLE_SECONDS", "240"))
+PRODUCER_SUMMARY_MIN_INPUT_TOKENS = int(
+    os.environ.get("PRODUCER_SUMMARY_MIN_INPUT_TOKENS", "200000")
+)
+PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS = int(
+    os.environ.get("PRODUCER_SUMMARY_SAFETY_INPUT_TOKENS", "800000")
+)
+PRODUCER_SUMMARY_SAFETY_PICTURES = int(os.environ.get("PRODUCER_SUMMARY_SAFETY_PICTURES", "500"))
 # How often a producer waiting on its model call looks whether the shop owner cut the turn
 # (agents/cut.py). Pause stops the wait within this many seconds.
 CUT_POLL_SECONDS = 0.5
@@ -336,12 +344,6 @@ RETRY_JITTER_SHARE = 0.2
 # The longest a service saying how long to wait (Retry-After) is waited for at a time.
 LONGEST_RETRY_WAIT_SECONDS = 300.0
 
-# The producer's context (spec #247 point 15): its conversation is given in full until its
-# last turn's input tokens, as the model reported them, pass this share of its model's window
-# (gateway.catalog.max_input_tokens); then the oldest FOLD_SHARE_OF_CALLS of the tool calls
-# still given in full fold to one line each (Julian 2026-10-29: "make it half of the window").
-FOLD_PAST_SHARE_OF_WINDOW = 0.5
-FOLD_SHARE_OF_CALLS = 0.5
 # The most input tokens our Azure deployment of the agents' models takes in one call, when it
 # is lower than the model's own window. 0 means the model's own.
 AZURE_OPENAI_MAX_INPUT_TOKENS = int(os.environ.get("AZURE_OPENAI_MAX_INPUT_TOKENS") or 0)

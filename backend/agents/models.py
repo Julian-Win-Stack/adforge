@@ -92,6 +92,17 @@ class ToolCall(models.Model):
         "folded (spec #247 point 15): tool, scene, outcome, cost. Blank while it is given in "
         "full.",
     )
+    legacy_fold_full = models.BooleanField(
+        null=True,
+        help_text="Whether an old folded call first appeared in full after the upgrade. "
+        "Blank until gathered.",
+    )
+    legacy_fold_advice = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Original tip text included when an old folded call is first gathered.",
+    )
     pictures = models.JSONField(
         default=list,
         blank=True,
@@ -173,6 +184,7 @@ class SystemNote(models.Model):
         PLANNER_TIMEOUT = "planner_timeout"
         # The line given after the owner's first message on hold: it decides (spec #1183).
         ON_HOLD = "on_hold"
+        SUMMARY_RECOVERY = "summary_recovery"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"
@@ -321,3 +333,55 @@ class AskedChangeBrief(models.Model):
 
     def __str__(self) -> str:
         return f"Try history for scene {self.scene.number}, owner message {self.owner_message.seq}"
+
+
+class ProducerSummary(models.Model):
+    """One attempt to replace the old part of a Producer conversation."""
+
+    class Outcome(models.TextChoices):
+        PENDING = "pending"
+        SAVED = "saved"
+        DISCARDED = "discarded"
+        FAILED = "failed"
+        NO_CUT = "no_cut"
+
+    class Reason(models.TextChoices):
+        AFTER_DELIVERY = "after_delivery"
+        SAFETY_LINE = "safety_line"
+
+    session = models.ForeignKey(
+        "chat.Session", on_delete=models.CASCADE, related_name="producer_summaries"
+    )
+    after_turn = models.ForeignKey(
+        "gateway.ModelCall", on_delete=models.PROTECT, null=True, related_name="summary_attempts"
+    )
+    model_call = models.OneToOneField(
+        "gateway.ModelCall", on_delete=models.PROTECT, null=True, related_name="producer_summary"
+    )
+    reason = models.CharField(max_length=20, choices=Reason.choices)
+    outcome = models.CharField(max_length=10, choices=Outcome.choices, default=Outcome.PENDING)
+    worker_copy = models.UUIDField(null=True)
+    input_tokens_before = models.PositiveIntegerField()
+    cut_source = models.JSONField(default=dict, blank=True)
+    end_source = models.JSONField(default=dict, blank=True)
+    block = models.JSONField(null=True)
+    recovery_note = models.OneToOneField(SystemNote, on_delete=models.RESTRICT, null=True)
+    # Tip pages in the current recovery note and any older notes kept after the cut.
+    tip_files = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    saved_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["after_turn", "reason"], name="one_producer_summary_attempt_per_trigger"
+            ),
+            models.UniqueConstraint(
+                fields=["session", "reason"],
+                condition=models.Q(after_turn__isnull=True),
+                name="one_producer_summary_before_first_turn",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Producer summary {self.pk}: {self.outcome}"

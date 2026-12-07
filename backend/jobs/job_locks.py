@@ -27,6 +27,8 @@ VIDEO_SAVE_LOCK = 13
 # A reference ad's breakdown is paid for and kept once for its session and file.
 REFERENCE_AD_LOCK = 14
 FIRST_REPLY_LOCK = 15
+# An Anthropic upload, shared by all chats that show the stored picture.
+CLAUDE_FILE_LOCK = 16
 
 
 @contextmanager

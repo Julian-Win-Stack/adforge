@@ -70,6 +70,18 @@ from .test_assembly import generate
 pytestmark = pytest.mark.django_db
 
 
+@pytest.mark.parametrize(
+    ("azure_limit", "gpt_window"), [(0, 922_000), (300_000, 300_000), (2_000_000, 922_000)]
+)
+def test_the_producer_uses_its_opus_window_when_azure_sets_a_gpt_limit(
+    settings: Settings, azure_limit: int, gpt_window: int
+) -> None:
+    settings.AZURE_OPENAI_MAX_INPUT_TOKENS = azure_limit
+
+    assert catalog.max_input_tokens(catalog.PRODUCER_MODEL) == 936_000
+    assert catalog.max_input_tokens("gpt-6.2-sol") == gpt_window
+
+
 def wav(seconds: float) -> bytes:
     """Silence as a whole WAV file: 48 kHz, mono, 16-bit."""
     audio = io.BytesIO()

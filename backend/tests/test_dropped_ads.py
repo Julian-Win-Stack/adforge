@@ -36,7 +36,7 @@ from .test_page_views_to_pictures import ready  # noqa: F401 (a fixture)
 from .test_pause_stops_running_steps import a_draw_that_recolours_first
 from .test_plan_card import _answer, _card_shown, _the_card
 from .test_producer_broll import calling, checked, instructed  # noqa: F401 (fixtures)
-from .test_producer_fold import snapshot_given
+from .test_producer_snapshot import snapshot_given
 from .test_scene_pictures import PICTURE_PASSES, picture_checked  # noqa: F401
 from .test_write_plan import free_plan_from
 
@@ -618,3 +618,22 @@ def test_a_running_step_stops_before_its_next_paid_request_once_its_ad_is_droppe
     assert "dropped" in step.reason
     assert chat(api, session_id) == shown_before
     assert producer_turns() == turns
+
+
+def test_dropping_an_ad_keeps_the_scene_result_already_given_to_the_producer(
+    ad_1_planned: None, producer: ScriptedProducer, session_id: str
+) -> None:
+    more_ads(session_id, 1)
+    producer.told("Draw scene 1 of ad 1.", draw(1, ad=1), "I’m making that picture.")
+    producer.woken("The picture for ad 1 is ready.")
+    before = given_to_the_producer(producer_turns())
+    assert any(item["kind"] == "step_finished" and item.get("pictures") for item in before)
+
+    owner_words = "Drop ad 1."
+    producer.told(
+        owner_words,
+        ("drop_ad", {"ads": [1], "owner_words": owner_words}),
+        "Ad 1 is dropped.",
+    )
+    after = given_to_the_producer(producer_turns())
+    assert after[: len(before)] == before

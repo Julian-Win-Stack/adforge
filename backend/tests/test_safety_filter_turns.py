@@ -292,6 +292,12 @@ def test_the_producer_carries_on_when_a_library_picture_is_blocked(
     assert left_out in red_notices(job.session, sentry_events)
     assert left_out in warned(job)
 
+    fake_model.respond("produce", turn("The other photos are still in view."))
+    say("Which other photos are available?")
+    later = turns_for(fake_model, "produce")[-1]
+    first_accepted = again.handoff.conversation
+    assert later.handoff.conversation[: len(first_accepted)] == first_accepted
+
 
 def test_a_producer_turn_refused_once_written_never_leaves_a_picture_out(
     fake_model: FakeModel,

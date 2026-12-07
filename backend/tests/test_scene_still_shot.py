@@ -8,9 +8,11 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
+from agents.loop import SHOWN_EARLIER
+from agents.models import ToolCall
 from agents.scene_prompts import PINNED_CAMERA_PACE, PULL_BACK, PUSH_IN, StillShot
 from gateway.fake import FakeModel
-from gateway.types import ClipFailed, ToolUse
+from gateway.types import ClipFailed, Shown, ToolUse
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene
 from jobs.notices import warnings_for_ad
@@ -40,13 +42,26 @@ def close_frame(
         say,
         ("show_close_frame", {"scene": scene, "crop_x": x, "crop_y": 60, "closeness": 2}),
     )
-    shown = [
+    conversation = fake_model.turns_taken[-1].handoff.conversation
+    shown = next(
         item
-        for item in fake_model.turns_taken[-1].handoff.conversation
+        for item in reversed(conversation)
         if isinstance(item, ToolUse) and item.tool == "show_close_frame"
-    ][-1]
-    _, crop = shown.pictures
-    return int(shown.result.split()[2]), crop.key
+    )
+    number = int(shown.result.split()[2])
+    whole, crop = [Shown(**picture) for picture in ToolCall.objects.get(pk=number).pictures]
+    earlier_pictures = {
+        picture.key
+        for item in conversation[: conversation.index(shown)]
+        for picture in item.pictures
+    }
+    if whole.key in earlier_pictures:
+        assert shown.pictures == [crop]
+        assert f"{whole.label} {SHOWN_EARLIER}" in shown.result
+    else:
+        assert shown.pictures == [whole, crop]
+    assert crop.key != whole.key
+    return number, crop.key
 
 
 def test_a_close_preview_reports_native_width_and_warns_before_stretching(

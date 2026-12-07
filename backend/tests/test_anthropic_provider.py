@@ -1,9 +1,14 @@
 """The Producer's Claude requests, with no network or paid model calls."""
 
 import json
+import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
+from threading import Barrier
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -11,17 +16,20 @@ import anthropic
 import httpx2
 import pytest
 from anthropic.types import Message, ToolUseBlock
+from django.db import connection
+from django.utils import timezone
 from pydantic import BaseModel
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from agents import loop
 from chat.models import Session
 from gateway import catalog, gateway
 from gateway.anthropic_adapter import AnthropicProvider
 from gateway.gateway import take_turn
-from gateway.models import ModelCall
+from gateway.models import ClaudeFile, ModelCall
 from gateway.types import (
     Happened,
     LoadedImage,
@@ -38,7 +46,8 @@ from gateway.types import (
 )
 from jobs import notices
 
-from .conftest import chat, recorded, shop_owner
+from .conftest import chat, picture, recorded, shop_owner
+from .traced import Traces
 
 
 class Look(BaseModel):
@@ -75,22 +84,38 @@ def answer(text: str, *blocks: dict[str, Any], **changes: Any) -> Message:
     )
 
 
-@pytest.fixture
-def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[MagicMock]:
-    client = MagicMock()
-    settings.CLAUDE_API_KEY = "test-key"
-    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
-    gateway._anthropic.cache_clear()
-    yield client
-    gateway._anthropic.cache_clear()
-
-
 def test_the_producer_uses_opus_with_room_for_its_output_and_known_prices() -> None:
     model = catalog.MODEL_FOR_PURPOSE["produce"]
     assert model == "claude-opus-5-5"
     assert catalog.CONTEXT_WINDOW[model].context == 1_000_000
     assert catalog.max_input_tokens(model) == 936_000
     assert catalog.cost_usd(model, 1000, 500) == Decimal("0.014")
+
+
+def test_compaction_does_not_send_another_request_on_a_transient_error(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    requests: list[httpx2.Request] = []
+
+    def overloaded(sent: httpx2.Request) -> httpx2.Response:
+        requests.append(sent)
+        return httpx2.Response(529, json={"error": {"type": "overloaded_error", "message": "Busy"}})
+
+    settings.CLAUDE_API_KEY = "test-key"
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "X-Unrelated: value")
+    sdk = anthropic.Anthropic
+    with httpx2.Client(transport=httpx2.MockTransport(overloaded)) as transport:
+        monkeypatch.setattr(
+            anthropic, "Anthropic", lambda **options: sdk(http_client=transport, **options)
+        )
+        with pytest.raises(OutsideServiceDown):
+            AnthropicProvider().summarize(
+                request([Said(by="user", text="Keep working.")]), "Summarize"
+            )
+
+    assert len(requests) == 1
+    assert "x-unrelated" not in requests[0].headers
+    assert json.loads(requests[0].content)["compaction"]["type"] == "summarize"
 
 
 def test_opus_streams_a_turn_with_tools_and_keeps_its_thinking(
@@ -118,7 +143,9 @@ def test_opus_streams_a_turn_with_tools_and_keeps_its_thinking(
     sent = anthropic_client.messages.stream.call_args.kwargs
     assert sent["model"] == "claude-opus-5-5"
     assert sent["max_tokens"] == 64000
-    assert sent["system"] == "Make the ad."
+    assert sent["system"] == [
+        {"type": "text", "text": "Make the ad.", "cache_control": {"type": "ephemeral"}}
+    ]
     assert sent["output_config"] == {"effort": "medium"}
     assert sent.get("thinking", {"type": "adaptive"}) == {"type": "adaptive"}
     assert sent["extra_headers"] == {"anthropic-beta": "thinking-binding-controls-2026-08-01"}
@@ -170,13 +197,159 @@ def test_a_producer_turn_records_opus_usage_and_mismatches(
     assert (call.input_tokens, call.output_tokens) == (13000, 500)
     assert call.cost_usd == Decimal("0.026")
     assert call.output is not None and call.output["thinking_mismatches"] == 1
+    assert (
+        call.fresh_input_tokens,
+        call.cache_read_input_tokens,
+        call.cache_write_input_tokens,
+    ) == (
+        1000,
+        10000,
+        2000,
+    )
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("keep_previous", "interrupted"),
+    [
+        (True, None),
+        (False, None),
+        (True, ModelCall.Outcome.STARTED),
+        (True, ModelCall.Outcome.FAILED),
+    ],
+)
+def test_a_later_claude_request_marks_the_same_block_when_it_is_still_present(
+    api: APIClient,
+    session_id: str,
+    anthropic_client: MagicMock,
+    keep_previous: bool,
+    interrupted: ModelCall.Outcome | None,
+) -> None:
+    stream = anthropic_client.messages.stream.return_value.__enter__.return_value
+    stream.get_final_message.return_value = answer("Done.")
+    session = Session.objects.get(pk=session_id)
+    previous = Said(by="user", text="One more thing", source_id="message:1")
+
+    def ask(conversation: list[Happened]) -> dict[str, Any]:
+        take_turn(
+            session=session,
+            purpose="produce",
+            instructions="Make the ad.",
+            conversation=conversation,
+            tools=[],
+            snapshot="Current status",
+        )
+        return cast(dict[str, Any], anthropic_client.messages.stream.call_args.kwargs)
+
+    def marked_text(request: dict[str, Any]) -> list[str]:
+        return [
+            block["text"]
+            for block in request["system"]
+            + [block for message in request["messages"] for block in message["content"]]
+            if block.get("cache_control") == {"type": "ephemeral"}
+        ]
+
+    first = ask([previous])
+    assert marked_text(first) == ["Make the ad.", "One more thing"]
+    if interrupted is not None:
+        ModelCall.objects.create(
+            session=session,
+            purpose="produce",
+            model="claude-opus-5-5",
+            provider="anthropic",
+            outcome=interrupted,
+            handoff={},
+            attempt=1,
+            duration_ms=0,
+        )
+    gateway._anthropic.cache_clear()
+
+    later: list[Happened] = [previous] if keep_previous else []
+    later.append(Said(by="user", text=previous.text, source_id="message:2"))
+    later.extend(Said(by="user", text=f"Detail {number}") for number in range(60))
+    second = ask(later)
+
+    expected = (
+        ["Make the ad.", "One more thing", "Detail 59"]
+        if keep_previous
+        else ["Make the ad.", "Detail 59"]
+    )
+    assert marked_text(second) == expected
+    sent = second["messages"][-1]["content"]
+    assert sent[-1] == {"type": "text", "text": "[System note] Current status"}
+    assert "cache_control" not in sent[1 if keep_previous else 0]
+    if interrupted is not None:
+        assert recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("seconds", "read", "missed"), [(60, 0, True), (360, 0, False), (60, 119_000, False)]
+)
+def test_a_claude_cache_miss_is_recorded_only_for_a_warm_turn(
+    api: APIClient,
+    session_id: str,
+    anthropic_client: MagicMock,
+    seconds: int,
+    read: int,
+    missed: bool,
+) -> None:
+    stream = anthropic_client.messages.stream.return_value.__enter__.return_value
+    stream.get_final_message.side_effect = [
+        answer(
+            "Hello",
+            usage={
+                "input_tokens": 1000,
+                "output_tokens": 10,
+                "cache_read_input_tokens": 100_000,
+                "cache_creation_input_tokens": 20_000,
+            },
+        ),
+        answer(
+            "Done",
+            usage={"input_tokens": 1000, "output_tokens": 10, "cache_read_input_tokens": read},
+        ),
+    ]
+    session = Session.objects.get(pk=session_id)
+
+    def ask(text: str) -> None:
+        take_turn(
+            session=session,
+            purpose="produce",
+            instructions="Make the ad.",
+            conversation=[Said(by="user", text=text)],
+            tools=[],
+        )
+
+    ask("Hello")
+    previous = ModelCall.objects.get()
+    ModelCall.objects.filter(pk=previous.pk).update(
+        created_at=timezone.now() - timedelta(seconds=seconds)
+    )
+    ask("A follow-up")
+    current = ModelCall.objects.last()
+    assert current is not None and current.outcome == ModelCall.Outcome.SUCCEEDED
+
+    warnings = recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name)
+    assert len(warnings) == int(missed)
+    if missed:
+        assert warnings == [
+            (
+                "problem",
+                f"Claude read 0 cached input tokens on call {current.pk}; "
+                f"the previous call {previous.pk} read or wrote 120000.",
+            )
+        ]
+    assert chat(api, session_id) == []
+
+
+@pytest.mark.django_db
 def test_pictures_parallel_results_and_snapshot_go_in_their_protocol_order(
     anthropic_client: MagicMock,
 ) -> None:
     stream = anthropic_client.messages.stream.return_value.__enter__.return_value
     stream.get_final_message.return_value = answer("Seen.")
+    anthropic_client.files.upload.return_value.id = "file_shop"
     photo = Shown(label="Shop photo", key="shop.png")
     history: list[Happened] = [
         Said(by="agent", text="I'll check both."),
@@ -224,8 +397,9 @@ def test_pictures_parallel_results_and_snapshot_go_in_their_protocol_order(
     assert results[0]["content"] == [
         {"type": "text", "text": "One."},
         {"type": "text", "text": "Shop photo"},
-        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "cGlj"}},
+        {"type": "image", "source": {"type": "file", "file_id": "file_shop"}},
     ]
+    anthropic_client.files.upload.assert_called_once_with(file=("picture.png", b"pic", "image/png"))
     assert results[2] == {"type": "text", "text": "[System note] The drawings are ready."}
     assert messages[-1]["content"][0]["cache_control"] == {"type": "ephemeral"}
     assert messages[-1]["content"][-1] == {"type": "text", "text": "[System note] Three drawings."}
@@ -238,6 +412,185 @@ def status_error(
         code, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
     )
     return error_type(detail, response=response, body={"error": {"message": detail}})
+
+
+@pytest.mark.django_db
+def test_a_second_turn_uploads_only_new_pictures_and_still_records_every_picture(
+    anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch, traces: Traces
+) -> None:
+    content = {f"photo-{i}.png": picture(12, 12, (i, 0, 0)) for i in range(3)}
+    read = MagicMock(side_effect=content.__getitem__)
+    monkeypatch.setattr(file_store, "read", read)
+    anthropic_client.files.upload.side_effect = [SimpleNamespace(id=f"file_{i}") for i in range(3)]
+    stream = anthropic_client.messages.stream.return_value.__enter__.return_value
+    stream.get_final_message.return_value = answer("Seen.")
+    session = Session.objects.create(owner=shop_owner())
+    pictures = [Shown(label=f"Photo {i}", key=key) for i, key in enumerate(content)]
+
+    for count in (2, 3, 3):
+        take_turn(
+            session=session,
+            purpose="produce",
+            instructions="Make the ad.",
+            conversation=[Said(by="user", text="Hi", pictures=pictures[:count])],
+            tools=[],
+            snapshot="Working on the first ad.",
+        )
+
+    assert [entry.args[0] for entry in read.call_args_list] == list(content)
+    assert [entry.kwargs["file"] for entry in anthropic_client.files.upload.call_args_list] == [
+        ("picture.png", data, "image/png") for data in content.values()
+    ]
+    requests = [entry.kwargs for entry in anthropic_client.messages.stream.call_args_list]
+    for count, sent in enumerate(requests, start=2):
+        assert "base64" not in json.dumps(sent["messages"])
+        blocks = sent["messages"][0]["content"]
+        assert [block["text"] for block in blocks[1 : 2 * count + 1 : 2]] == [
+            image.label for image in pictures[:count]
+        ]
+        assert [block["source"] for block in blocks[2 : 2 * count + 1 : 2]] == [
+            {"type": "file", "file_id": f"file_{i}"} for i in range(count)
+        ]
+        assert sent["extra_headers"] == {"anthropic-beta": "thinking-binding-controls-2026-08-01"}
+    call = ModelCall.objects.last()
+    assert call is not None
+    assert call.images == [{"label": image.label, "key": image.key} for image in pictures]
+    first, second, replay = traces.all()
+    for trace, count in ((first, 2), (second, 3), (replay, 3)):
+        given = trace.value("input")
+        assert given["handoff"]["conversation"][0]["pictures"] == [
+            photo.model_dump() for photo in pictures[:count]
+        ]
+        assert "shown" not in given
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_workers_share_an_upload_of_the_same_picture(anthropic_client: MagicMock) -> None:
+    photo = Shown(label="Shop photo", key="shop.png")
+    turn_request = replace(
+        request([Said(by="user", text="Hi", pictures=[photo])]),
+        images=(LoadedImage(photo.label, photo.key, "image/png", b"pic"),),
+    )
+    start = Barrier(2, timeout=10)
+
+    def upload(**kwargs: Any) -> SimpleNamespace:
+        # Keep the simulated upload in flight while the other worker begins its turn.
+        time.sleep(0.3)
+        return SimpleNamespace(id="file_shared")
+
+    anthropic_client.files.upload.side_effect = upload
+    stream = anthropic_client.messages.stream.return_value.__enter__.return_value
+    stream.get_final_message.return_value = answer("Seen.")
+
+    def take() -> str:
+        try:
+            start.wait()
+            return AnthropicProvider().take_turn(turn_request).turn.says
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        turns = [workers.submit(take) for _ in range(2)]
+        assert [turn.result(timeout=15) for turn in turns] == ["Seen.", "Seen."]
+
+    anthropic_client.files.upload.assert_called_once()
+    assert list(ClaudeFile.objects.values_list("key", "file_id")) == [(photo.key, "file_shared")]
+    sent = anthropic_client.messages.stream.call_args_list
+    assert len(sent) == 2
+    assert [turn.kwargs["messages"][0]["content"][2]["source"] for turn in sent] == [
+        {"type": "file", "file_id": "file_shared"},
+        {"type": "file", "file_id": "file_shared"},
+    ]
+
+
+@pytest.mark.django_db
+def test_a_missing_file_is_uploaded_again_and_the_turn_is_retried(
+    api: APIClient, session_id: str, anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    photo = Shown(label="Shop photo", key="shop.png")
+    other = Shown(label="Back of the product", key="back.png")
+    ClaudeFile.objects.bulk_create(
+        [
+            ClaudeFile(key=photo.key, file_id="file_missing"),
+            ClaudeFile(key=other.key, file_id="file_back"),
+        ]
+    )
+    read = MagicMock(return_value=picture(12, 12, (0, 255, 0)))
+    monkeypatch.setattr(file_store, "read", read)
+    mock_upload = anthropic_client.files.upload
+    mock_upload.return_value.id = "file_replacement"
+    enter_stream = anthropic_client.messages.stream.return_value.__enter__
+    enter_stream.return_value.get_final_message.return_value = answer("Seen.")
+    enter_stream.side_effect = [
+        status_error(404, anthropic.NotFoundError, "File `file_missing` not found."),
+        enter_stream.return_value,
+    ]
+
+    result = take_turn(
+        session=Session.objects.get(pk=session_id),
+        purpose="produce",
+        instructions="Make the ad.",
+        conversation=[Said(by="user", text="Hi", pictures=[photo, other])],
+        tools=[],
+    )
+
+    assert result.says == "Seen."
+    assert len(recorded(api, session_id, kind=notices.CLAUDE_FILE_REJECTED.name)) == 1
+    assert chat(api, session_id) == []
+    read.assert_called_once_with(photo.key)
+    mock_upload.assert_called_once()
+    assert ClaudeFile.objects.get(pk=photo.key).file_id == "file_replacement"
+    sent = anthropic_client.messages.stream.call_args_list
+    assert len(sent) == 2
+    assert [
+        [
+            block["source"]["file_id"]
+            for block in turn.kwargs["messages"][0]["content"]
+            if block["type"] == "image"
+        ]
+        for turn in sent
+    ] == [["file_missing", "file_back"], ["file_replacement", "file_back"]]
+
+
+@pytest.mark.parametrize(
+    ("upload_error", "raised", "notice"),
+    [
+        (
+            status_error(400, anthropic.BadRequestError, "Upload is invalid."),
+            ModelRequestFailed,
+            notices.CLAUDE_REQUEST_FAILED,
+        ),
+        (
+            status_error(429, anthropic.RateLimitError, "Upload is rate limited."),
+            OutsideServiceDown,
+            notices.CLAUDE_SERVICE_DOWN,
+        ),
+    ],
+)
+@pytest.mark.django_db
+def test_an_upload_failure_records_the_claude_notice_without_requesting_a_turn(
+    api: APIClient,
+    session_id: str,
+    anthropic_client: MagicMock,
+    upload_error: Exception,
+    raised: type[Exception],
+    notice: notices.Kind,
+) -> None:
+    anthropic_client.files.upload.side_effect = upload_error
+    key = file_store.save("photo.png", picture(12, 12, (0, 255, 0)))
+
+    with pytest.raises(raised, match=str(upload_error)):
+        take_turn(
+            session=Session.objects.get(pk=session_id),
+            purpose="produce",
+            instructions="Make the ad.",
+            conversation=[Said(by="user", text="Hi", pictures=[Shown(label="Photo", key=key)])],
+            tools=[],
+        )
+
+    assert len(recorded(api, session_id, kind=notice.name)) == 1
+    assert not ClaudeFile.objects.exists()
+    anthropic_client.messages.stream.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -344,6 +697,11 @@ def test_a_failed_opus_turn_stops_the_producer_and_the_next_message_carries_on(
     assert failed.error.startswith(f"{expected.__name__}: ")
     if expected is UnusableReply:
         assert failed.cost_usd == Decimal("0.026")
+        assert (
+            failed.fresh_input_tokens,
+            failed.cache_read_input_tokens,
+            failed.cache_write_input_tokens,
+        ) == (1000, 10000, 2000)
 
     say("Carry on")
 

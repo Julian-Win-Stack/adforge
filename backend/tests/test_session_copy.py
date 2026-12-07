@@ -11,8 +11,16 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agents.models import ToolCall
-from chat import session_copy
-from chat.models import Folder, Message, PictureProgress, Session, SharedVideo, StepLine
+from chat import messages, session_copy
+from chat.models import (
+    Folder,
+    MarkedVideo,
+    Message,
+    PictureProgress,
+    Session,
+    SharedVideo,
+    StepLine,
+)
 from evals.owner_notes.chat import Chat
 from gateway.fake import FakeModel, turn
 from jobs.models import (
@@ -309,6 +317,35 @@ def test_the_copy_keeps_opaque_provider_reasoning_unchanged(
     assert copied.reasoning_items == reasoning
     call.refresh_from_db()
     assert call.reasoning_items == reasoning
+
+
+def test_a_copy_keeps_the_saved_marked_preview(api: APIClient, session_id: str) -> None:
+    session = Session.objects.get(pk=session_id)
+    message = messages.add(session, role=Message.Role.USER, text="Look at the handle here.")
+    handoff = {
+        "text": "Fix 1: Look at the handle here.",
+        "pictures": [
+            {"label": "Fix 1: whole picture", "key": f"marked-fixes/{session_id}/whole.jpg"}
+        ],
+    }
+    marked = MarkedVideo.objects.create(
+        message=message,
+        video_file="ad.mp4",
+        label="Ad 1",
+        finished_ad=True,
+        ad=1,
+        length=5,
+        newest=True,
+        producer_handoff=handoff,
+    )
+
+    made = api.post(f"/api/sessions/{session_id}/copy/")
+
+    assert made.status_code == 201, made.content
+    copied = MarkedVideo.objects.get(message__session_id=made.json()["id"])
+    assert copied.pk != marked.pk
+    assert copied.message_id != message.pk
+    assert copied.producer_handoff == handoff
 
 
 def test_every_table_that_belongs_to_a_session_is_copied() -> None:

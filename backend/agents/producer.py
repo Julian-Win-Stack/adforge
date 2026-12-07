@@ -42,7 +42,6 @@ from jobs import stale as stale
 from jobs import work as work
 from jobs.assembly import AssemblyFailed as AssemblyFailed
 from jobs.assembly import AssemblyTimedOut as AssemblyTimedOut
-from jobs.clip_judge import MOST_PICTURES
 from jobs.library import ScenePicture as ScenePicture
 from jobs.library import library_of as library_of
 from jobs.library_items import add_kept_photos as add_kept_photos
@@ -331,9 +330,6 @@ PRODUCER = Agent(
     asks_why=True,
     asks_for_later_note=True,
     pausable=True,
-    folds=True,
-    shows_each_picture_once=True,
-    most_pictures=MOST_PICTURES,
     asks_again=True,
     snapshot=snapshot.ad_as_it_stands,
     holds_the_turn=note_photos.hold_the_turn,

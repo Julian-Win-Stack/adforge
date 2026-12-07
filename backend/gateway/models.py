@@ -97,6 +97,14 @@ class ModelCall(models.Model):
     outcome = models.CharField(max_length=10, choices=Outcome.choices)
     error = models.TextField(blank=True)
     input_tokens = models.PositiveIntegerField(null=True, blank=True)
+    fresh_input_tokens = models.PositiveIntegerField(null=True, blank=True)
+    cache_read_input_tokens = models.PositiveIntegerField(null=True, blank=True)
+    cache_write_input_tokens = models.PositiveIntegerField(null=True, blank=True)
+    cache_end = models.CharField(
+        max_length=160,
+        blank=True,
+        help_text="The source and digest of the last conversation block marked for Claude's cache.",
+    )
     output_tokens = models.PositiveIntegerField(null=True, blank=True)
     characters = models.PositiveIntegerField(
         null=True, blank=True, help_text="Characters spoken, for voice models billed by them."
@@ -130,3 +138,13 @@ class ServicePace(models.Model):
 
     def __str__(self) -> str:
         return self.service
+
+
+class ClaudeFile(models.Model):
+    """An Anthropic upload of the picture stored under a file-store key."""
+
+    key = models.CharField(max_length=500, primary_key=True)
+    file_id = models.CharField(max_length=255)
+
+    def __str__(self) -> str:
+        return self.key
