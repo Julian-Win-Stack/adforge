@@ -7,11 +7,12 @@ import pytest
 from adforge import file_store
 from agents import playbooks
 from agents.models import SystemNote, ToolCall
+from chat.models import Attachment, Message
 from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
-from jobs.models import Job
+from jobs.models import Job, ProducedItem
 
-from .conftest import ScriptedProducer, given_to_the_producer, producer_turns
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, given_to_the_producer, producer_turns
 from .test_free_scene_plan import free_plan, free_scene
 from .test_write_plan import write_through_chat
 
@@ -54,8 +55,37 @@ def test_a_legacy_tool_answer_is_restored_from_its_saved_call_id(
     assert recovered.pictures == earlier.pictures
 
 
+def test_a_legacy_picture_answer_keeps_its_first_rendering_in_the_prefix(
+    fake_model: FakeModel, page_read: str, say: Callable[..., None]
+) -> None:
+    fake_model.respond(
+        "produce",
+        turn(calls=[("see", {"what": "library_item", "scene": None, "number": 1})]),
+        turn(says="I can see the first photo."),
+    )
+    say("Show the first photo.")
+    earlier = ToolCall.objects.get(tool="see")
+    earlier.fold_line = "see: made (Showing the first library item)."
+    earlier.save(update_fields=["fold_line"])
+    fake_model.respond(
+        "produce",
+        turn(calls=[("see", {"what": "library_item", "scene": None, "number": 2})]),
+        turn(says="I can see the second photo too."),
+    )
+
+    say("Show the second photo.")
+
+    first, following = [each.handoff.conversation for each in fake_model.turns_taken[-2:]]
+    (old_answer,) = [
+        item for item in first if isinstance(item, ToolUse) and item.call_id == earlier.call_id
+    ]
+    assert earlier.fold_line not in old_answer.result
+    assert old_answer.result.startswith(earlier.result)
+    assert following[: len(first)] == first
+
+
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_folded_plan_still_shows_its_editing_tips_before_delivery(
+def test_a_legacy_folded_plan_keeps_its_restored_editing_tips_after_delivery(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     plan = free_plan(free_scene(text_only=True))
@@ -74,6 +104,24 @@ def test_a_folded_plan_still_shows_its_editing_tips_before_delivery(
     assert given.result.startswith(saved.fold_line)
     assert given.result.endswith(f"{playbooks.read('edit')}\n\n{playbooks.read('sound')}")
     assert playbooks.read("checking") not in given.result
+
+    producer.told(
+        "Show me the finished ad.",
+        ("create_music", {}),
+        ("assemble_ad", {}),
+        REVIEW_FIRST_AD,
+        "Here is the ad.",
+    )
+    delivered = ProducedItem.objects.get(kind=ProducedItem.Kind.FINISHED_AD)
+    assert Attachment.objects.filter(message__role=Message.Role.AGENT, file=delivered.file).exists()
+    producer.told("Thanks.", "You're welcome.")
+
+    (after_delivery,) = [
+        each
+        for each in fake_model.turns_taken[-1].handoff.conversation
+        if isinstance(each, ToolUse) and each.call_id == saved.call_id
+    ]
+    assert after_delivery == given
 
 
 def test_a_legacy_hidden_background_picture_can_be_read_again(

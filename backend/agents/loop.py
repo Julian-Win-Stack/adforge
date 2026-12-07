@@ -451,7 +451,9 @@ def _turns(
                     _decide_which_arrived_mid_work(locked)
                     if agent.pausable:
                         _note_the_hold(locked)
-                conversation, read_up_to, steps, notes = _conversation(agent, session)
+                conversation, read_up_to, steps, notes = _conversation(
+                    agent, session, freeze_legacy_folds=locked is not None
+                )
                 gathered_at = timezone.now()
                 withdrawn_wake = (
                     locked is not None
@@ -1406,7 +1408,7 @@ def _calls_since_the_user_spoke(session: Session, *, up_to: ToolCall | None = No
 
 
 def _conversation(
-    agent: Agent, session: Session
+    agent: Agent, session: Session, *, freeze_legacy_folds: bool = False
 ) -> tuple[list[Happened], int, list[SceneStep], list[SystemNote]]:
     """Everything said in the session, every tool the agent called, every scene step its
     tools started that has finished, and, for an agent that reads them, every system note,
@@ -1415,6 +1417,9 @@ def _conversation(
 
     An owner message that arrived while a turn was in flight comes with a line saying its
     last turn didn't see it (`MID_WORK`), decided once as it is first gathered.
+
+    The Producer's first gathering of legacy folds keeps their current rendering for later
+    turns. Callers enabling this hold the session lock.
 
     A message with no words from the agent's side is left out: the app posts one to show
     the shop owner a file, and the tool or step that made the file already tells the agent
@@ -1449,6 +1454,7 @@ def _conversation(
         if agent.reads_system_notes
         else []
     )
+    calls = list(session.tool_calls.filter(agent=agent.name))
     in_order = _in_the_order_given(
         [
             message
@@ -1457,18 +1463,19 @@ def _conversation(
             and not message.pasted_page
             and (message.text or message.role == Message.Role.USER)
         ],
-        list(session.tool_calls.filter(agent=agent.name)),
+        calls,
         read + unread,
         notes,
     )
+    legacy_folds = [call for call in calls if call.fold_line and call.legacy_fold_full is None]
     newest = (
         picture_budget.newest_picture_answers(
             each for each in in_order if isinstance(each, ToolCall)
         )
-        if agent.name == "producer"
+        if agent.name == "producer" and legacy_folds
         else {}
     )
-    still_shown = {call.pk for call in newest.values()}
+    still_shown = {each.pk for each in newest.values()}
     has_ad_context = bool(read or unread) or any(
         message.role == Message.Role.USER and message.step_ad is not None for message in said
     )
@@ -1481,14 +1488,20 @@ def _conversation(
     )
     work = (
         producer_tips.current_step(session)
-        if any(
-            isinstance(each, ToolCall)
-            and each.fold_line
-            and producer_tips.has_restorable_advice(each)
-            for each in in_order
-        )
+        if any(producer_tips.has_restorable_advice(each) for each in legacy_folds)
         else None
     )
+    for call in legacy_folds:
+        call.legacy_fold_full = call.pk in still_shown and not (
+            work is not None
+            and work.product_shots
+            and call.tool in producer_tips.PAGE_TOOLS
+            and producer_tips.has_early_scene_advice(call)
+        )
+        if not call.legacy_fold_full and work is not None:
+            call.legacy_fold_advice = work.restore(call)
+    if freeze_legacy_folds and agent.name == "producer" and legacy_folds:
+        ToolCall.objects.bulk_update(legacy_folds, ["legacy_fold_full", "legacy_fold_advice"])
     # The Producer keeps thinking with each original call across the owner's messages.
     owner_spoke = None
     if agent.name != "producer":
@@ -1531,19 +1544,7 @@ def _conversation(
         conversation.append(
             _as_given(
                 each,
-                still_shown=isinstance(each, ToolCall)
-                and each.pk in still_shown
-                and not (
-                    work is not None
-                    and work.product_shots
-                    and each.fold_line
-                    and each.tool in producer_tips.PAGE_TOOLS
-                    and producer_tips.has_early_scene_advice(each)
-                ),
                 numbered_ads=numbered_ads,
-                folded_advice=work.restore(each)
-                if work is not None and isinstance(each, ToolCall) and each.fold_line
-                else "",
                 reasoning=isinstance(each, ToolCall)
                 and (owner_spoke is None or each.created_at > owner_spoke),
             )
@@ -1739,17 +1740,20 @@ def unread_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
 
 
 def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
-    """The scene steps `agent` started in the session that have ended, but those the shop
-    owner's pause cancelled before a worker took them (its note tells the agent of those),
-    and those of a dropped ad. A step the pause stopped while it ran has a result saying how
-    far it got. Inline crops come back as the tool's own answer."""
+    """The scene steps the agent started in the session that have ended. A pause note
+    covers work cancelled before a worker took it. Inline crops come back as the tool's
+    own answer. The Producer keeps any result it read before the owner dropped an ad."""
+    unread_at_drop = (
+        Q(producer_read_at__isnull=True) | Q(producer_read_at__gte=F("scene__job__dropped_at"))
+        if agent.name == "producer"
+        else Q()
+    )
     return (
         SceneStep.objects.filter(
             tool_call__session=session, tool_call__agent=agent.name, finished_at__isnull=False
         )
         .exclude(status=SceneStep.Status.CANCELLED, result="")
-        # A dropped ad's results are saved, not handed back (spec #1192).
-        .exclude(scene__job__dropped_at__isnull=False)
+        .exclude(Q(scene__job__dropped_at__isnull=False) & unread_at_drop)
         .exclude(
             kind__in=[SceneStep.Kind.CLIP, SceneStep.Kind.TRANSCRIPT],
             tool_call__scene_steps__kind=SceneStep.Kind.FILM_SCENE,
@@ -1802,9 +1806,7 @@ MID_WORK = (
 def _as_given(
     happened: Message | ToolCall | SceneStep | SystemNote,
     *,
-    still_shown: bool = False,
     numbered_ads: bool = False,
-    folded_advice: str = "",
     reasoning: bool = False,
 ) -> Happened:
     if isinstance(happened, SceneStep):
@@ -1838,11 +1840,11 @@ def _as_given(
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             system_note_id=happened.pk if happened.pictures else None,
         )
-    if isinstance(happened, ToolCall) and happened.fold_line and not still_shown:
+    if isinstance(happened, ToolCall) and happened.fold_line and not happened.legacy_fold_full:
         # As one line: its tool, scene, outcome and the call's why, as it was made.
         result = fold.as_folded(happened)
-        if folded_advice:
-            result += "\n\n" + folded_advice
+        if happened.legacy_fold_advice:
+            result += "\n\n" + happened.legacy_fold_advice
         return ToolUse(
             call_id=happened.call_id,
             source_id=f"tool:{happened.pk}",

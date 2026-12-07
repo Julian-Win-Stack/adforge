@@ -28,6 +28,7 @@ A required box may refuse a blank, but never judges what is written in it. A con
 
 ## Coding standards
 
+- Keep the text, thinking and pictures already sent to the Producer in place until Claude summarizes them. Put new facts at the end or in the status note. See [ADR 0026](docs/adr/0026-keep-the-producer-conversation-append-only.md) and `backend/tests/test_producer_append_only_chat.py`.
 - Prompt rules must be general, never hardcoded to a tested product: `CODING_STANDARDS.md`. Find the root cause first.
 - Follow the shared sizes, colours and control styles in [App style](docs/app-style.md).
 - **Notices.** Record every fallback or failure with a `Kind` in `backend/jobs/notices.py`. Store it on the ad or shared Product. Owner kinds appear in chat, and failure kinds go to Sentry.

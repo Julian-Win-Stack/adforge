@@ -215,7 +215,7 @@ def summarize_when_idle(session_id: str, after_turn: int) -> None:
             reason=ProducerSummary.Reason.AFTER_DELIVERY,
             input_tokens_before=last.input_tokens or 0,
         )
-        history, _, steps, notes = loop._conversation(PRODUCER, session)
+        history, _, steps, notes = loop._conversation(PRODUCER, session, freeze_legacy_folds=True)
         unread = {f"step:{step.pk}" for step in steps if step.producer_read_at is None} | {
             f"note:{note.pk}" for note in notes if note.read_at is None
         }
