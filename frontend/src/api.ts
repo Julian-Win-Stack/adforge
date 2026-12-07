@@ -609,7 +609,7 @@ export async function editWaitingMessage(sessionId: string, seq: number, text: s
 /** Send now: the agent reads this waiting message at once, cutting what it is deciding;
  * work being made keeps running. */
 export async function sendWaitingMessageNow(sessionId: string, seq: number) {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/sessions/${sessionId}/messages/${seq}/send-now/`,
     jsonRequest("POST", {}),
   );
