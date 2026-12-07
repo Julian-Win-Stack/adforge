@@ -97,6 +97,17 @@ function fakeBackend() {
       sessions.unshift(session);
       return session.id;
     },
+    /** A session made at the given time, newest first as the server lists them. */
+    sessionAt(name: string, at: Date, folder: string | null = null) {
+      const session = {
+        id: `session-${sessions.length + 1}`,
+        name,
+        created_at: at.toISOString(),
+        folder,
+      };
+      sessions.push(session);
+      sessions.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    },
     folderOf(id: string) {
       return sessions.find((one) => one.id === id)!.folder;
     },
@@ -161,6 +172,18 @@ function looseSessions() {
     .map((item) => item.querySelector("button")?.textContent);
 }
 
+/** The day headings over the chats in no folder, top to bottom, each with its chats. */
+function dayGroups() {
+  return within(screen.getByRole("region", { name: "Not in a folder" }))
+    .getAllByRole("list")
+    .map((list) => [
+      list.getAttribute("aria-label"),
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.querySelector("button")?.textContent),
+    ]);
+}
+
 /** The folders, top to bottom, as each one's toggle names it. */
 function folderNames() {
   return within(screen.getByRole("list", { name: "Folders" }))
@@ -171,6 +194,38 @@ function folderNames() {
 function setup() {
   return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 }
+
+test("chats outside folders are grouped under one heading per day, newest day first", async () => {
+  // Local times, so the test holds in any time zone: Sunday Dec 6 2026, 10:30 PM.
+  vi.setSystemTime(new Date(2026, 11, 6, 22, 30));
+  const backend = fakeBackend();
+  const lineside = backend.folder("Lineside");
+  backend.sessionAt("Pearl earrings", new Date(2026, 11, 6, 21, 40));
+  backend.sessionAt("Train tee", new Date(2026, 11, 6, 0, 5));
+  backend.sessionAt("Cookie box", new Date(2026, 11, 5, 23, 50));
+  backend.sessionAt("Silver hoops", new Date(2026, 11, 3, 17, 30));
+  backend.sessionAt("Whale ring", new Date(2026, 11, 3, 10, 0));
+  backend.sessionAt("Eddie ad", new Date(2026, 11, 3, 9, 0), lineside);
+  backend.sessionAt("Bucket hat", new Date(2026, 11, 1, 14, 0));
+  backend.sessionAt("Thaw mug", new Date(2025, 10, 20, 12, 0));
+  await renderApp();
+
+  await sidebar().findByRole("button", { name: "Pearl earrings" });
+  expect(dayGroups()).toEqual([
+    ["Today", ["Pearl earrings", "Train tee"]],
+    ["Yesterday", ["Cookie box"]],
+    ["Thu, Dec 3", ["Silver hoops", "Whale ring"]],
+    ["Tue, Dec 1", ["Bucket hat"]],
+    ["Thu, Nov 20, 2025", ["Thaw mug"]],
+  ]);
+  // A chat in a folder stays in its folder, under no day.
+  await setup().click(sidebar().getByRole("button", { name: "Lineside, 1 chat" }));
+  expect(
+    within(screen.getByRole("list", { name: "Lineside" }))
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector("button")?.textContent),
+  ).toEqual(["Eddie ad"]);
+});
 
 test("folders are listed in number order, closed, each saying how many sessions it holds", async () => {
   const backend = fakeBackend();
