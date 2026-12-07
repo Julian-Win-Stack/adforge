@@ -186,13 +186,25 @@ def test_a_producer_turn_records_opus_usage_and_mismatches(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("keep_previous", [True, False])
+@pytest.mark.parametrize(
+    ("keep_previous", "interrupted"),
+    [
+        (True, None),
+        (False, None),
+        (True, ModelCall.Outcome.STARTED),
+        (True, ModelCall.Outcome.FAILED),
+    ],
+)
 def test_a_later_claude_request_marks_the_same_block_when_it_is_still_present(
-    anthropic_client: MagicMock, keep_previous: bool
+    api: APIClient,
+    session_id: str,
+    anthropic_client: MagicMock,
+    keep_previous: bool,
+    interrupted: ModelCall.Outcome | None,
 ) -> None:
     stream = anthropic_client.messages.stream.return_value.__enter__.return_value
     stream.get_final_message.return_value = answer("Done.")
-    session = Session.objects.create(owner=shop_owner())
+    session = Session.objects.get(pk=session_id)
     previous = Said(by="user", text="One more thing", source_id="message:1")
 
     def ask(conversation: list[Happened]) -> dict[str, Any]:
@@ -216,6 +228,17 @@ def test_a_later_claude_request_marks_the_same_block_when_it_is_still_present(
 
     first = ask([previous])
     assert marked_text(first) == ["Make the ad.", "One more thing"]
+    if interrupted is not None:
+        ModelCall.objects.create(
+            session=session,
+            purpose="produce",
+            model="claude-opus-5-5",
+            provider="anthropic",
+            outcome=interrupted,
+            handoff={},
+            attempt=1,
+            duration_ms=0,
+        )
     gateway._anthropic.cache_clear()
 
     later: list[Happened] = [previous] if keep_previous else []
@@ -232,6 +255,8 @@ def test_a_later_claude_request_marks_the_same_block_when_it_is_still_present(
     sent = second["messages"][-1]["content"]
     assert sent[-1] == {"type": "text", "text": "[System note] Current status"}
     assert "cache_control" not in sent[1 if keep_previous else 0]
+    if interrupted is not None:
+        assert recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name) == []
 
 
 @pytest.mark.django_db

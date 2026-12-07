@@ -359,9 +359,16 @@ def take_turn(
     measure_cache = purpose == "produce" and provider.name == "anthropic"
     previous = None
     if measure_cache:
-        previous = ModelCall.objects.filter(session=session, purpose=purpose).last()
+        turns = ModelCall.objects.filter(session=session, purpose=purpose)
+        previous = turns.last()
         if previous is not None:
-            request = dataclasses.replace(request, previous_cache_end=previous.cache_end)
+            # A worker can stop before the provider returns a usable cache boundary.
+            cache_end = (
+                previous.cache_end
+                or turns.exclude(cache_end="").values_list("cache_end", flat=True).last()
+            )
+            if cache_end:
+                request = dataclasses.replace(request, previous_cache_end=cache_end)
 
     def measure(call: ModelCall) -> None:
         _log_producer_cache(session, previous, call)
@@ -476,9 +483,11 @@ def _log_producer_cache(session: Session, previous: ModelCall | None, call: Mode
         or read is None
     ):
         return
-    previous_cached = (previous.cache_read_input_tokens or 0) + (
-        previous.cache_write_input_tokens or 0
-    )
+    previous_read = previous.cache_read_input_tokens
+    previous_written = previous.cache_write_input_tokens
+    if previous_read is None or previous_written is None:
+        return
+    previous_cached = previous_read + previous_written
     if read < _CLAUDE_CACHE_MIN_READ_SHARE * previous_cached:
         notices.record(
             session,
