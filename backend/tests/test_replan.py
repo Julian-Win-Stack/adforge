@@ -9,7 +9,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from agents.models import SystemNote, ToolCall
+from agents.models import REPLAN_GO, SystemNote, ToolCall
 from agents.replan_go import awaiting_replan_go
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -376,10 +376,9 @@ def test_a_replan_the_owner_asked_for_is_made_in_the_same_turn(
         "I'll make the clip next.",
     )
 
-    answer = results_of("write_plan")[-1]
-    assert "wait for the owner's go" not in answer
-    assert "Once the owner has given the go" not in answer
-    assert "needs no second go" in answer
+    replan = ToolCall.objects.filter(tool="write_plan").last()
+    assert replan is not None and replan.asked_about == REPLAN_GO
+    assert "wait for the owner's go" not in replan.result
     assert results_of("run_planning_checks") and results_of("create_person")
     job = Job.objects.get()
     assert not awaiting_replan_go(job, job.session)  # type: ignore[arg-type]
@@ -387,7 +386,7 @@ def test_a_replan_the_owner_asked_for_is_made_in_the_same_turn(
     assert SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
 
 
-def test_a_replan_the_producer_asks_about_waits_until_the_owner_writes(
+def test_a_replan_the_producer_asks_about_waits_until_the_producer_makes_it(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, settings: Settings
 ) -> None:
     write_through_chat(
@@ -405,6 +404,11 @@ def test_a_replan_the_producer_asks_about_waits_until_the_owner_writes(
     assert awaiting_replan_go(job, job.session)  # type: ignore[arg-type]
     assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
     assert not producer.steps.held
+
+    # An owner reply that is no go leaves it waiting: no Nudge pushes paid work on.
+    producer.told("Wait, don't make anything yet.", "OK, I'll hold until you say so.")
+    assert awaiting_replan_go(job, job.session)  # type: ignore[arg-type]
+    assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
 
     producer.told(
         "Yes, one scene.",

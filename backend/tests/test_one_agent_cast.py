@@ -274,6 +274,19 @@ def test_a_both_remake_with_the_same_cast_voice_leaves_a_voice_only_clip_current
     assert job.cast == [person | {"looks": look}]
     assert job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).count() == 2
 
+    # A look and voice change the owner asks for is made on one call and refilms the scene.
+    both = {"name": "host", "remake": "both", "looks": person["looks"], "voice": "a bright alto"}
+    producer.told(
+        "Now change her look back and give her a brighter voice.", ("remake_person", both), turn()
+    )
+    assert job.tool_calls.filter(tool="remake_person").count() == 2
+    assert not results_of("remake_person")[-1].startswith("Refused:")
+    narrated.refresh_from_db()
+    job.refresh_from_db()
+    assert narrated.status == Scene.Status.PLANNED
+    assert job.cast == [person | {"voice": "a bright alto"}]
+    assert job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).count() == 3
+
 
 def test_a_widened_cast_remake_still_needs_a_portrait(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str

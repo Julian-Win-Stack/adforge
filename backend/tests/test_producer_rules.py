@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
 from agents import loop
-from agents.models import ToolCall
+from agents.models import REPLAN_GO, ToolCall
 from agents.producer import PRODUCER
 from chat import messages
 from chat.models import Message, Session
@@ -975,7 +975,7 @@ def test_repeating_a_plan_keeps_the_named_scenes_and_waits_without_paying(
     assert again.startswith("Saved 3 scenes")
     for number in range(1, 4):
         assert f"Scene {number} kept earlier scene {number} and its versions." in again
-    assert "needs no second go" in again
+    assert ToolCall.objects.filter(tool="write_plan").last().asked_about == REPLAN_GO  # type: ignore[union-attr]
     assert paid_for(including_card=False) == [
         "check_page",
         "filter_page_text",

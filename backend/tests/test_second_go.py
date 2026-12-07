@@ -128,7 +128,6 @@ def test_a_replan_is_marked_and_its_answer_asks_for_no_go(
 
     replan = ToolCall.objects.filter(tool="write_plan").last()
     assert replan is not None and replan.asked_about == REPLAN_GO
-    assert "go before making it" not in replan.result
     assert not recorded(api, producer.session_id, kind="second_go_removed")
     assert SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
 

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -54,7 +54,7 @@ from jobs.work import (
 )
 
 from . import one_agent_scenes
-from .ad_approvals import VERSION_RESTORED, without_old_approval_boxes
+from .ad_approvals import VERSION_RESTORED, ReadsOldApprovalCalls
 from .loop import Failed, Refused
 from .models import PLAN_DETAIL, ToolCall
 from .one_agent_filming import KEPT_PREVIOUS_CLIP
@@ -341,7 +341,7 @@ def _join_questions() -> str:
     )
 
 
-class UseVersion(AdTool):
+class UseVersion(AdTool, ReadsOldApprovalCalls):
     """Use one of a scene's versions again, numbered as the scene's card and read_ad number
     them (v1 is its first). Its clip is brought back as the scene's newest version without
     making or judging it again. Once an ad has been shown it is
@@ -360,13 +360,6 @@ class UseVersion(AdTool):
         description="The clip number from the scene card or the version number from read_ad. "
         "Use 1 for Clip 1 or v1."
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _without_old_approval_boxes(cls, arguments: Any) -> Any:
-        """Calls saved before #1376 carry the old two-step approval boxes: a call recovered
-        after a restart drops them instead of being refused for an unknown argument."""
-        return without_old_approval_boxes(arguments)
 
     def run(self, call: ToolCall) -> str:
         # A call run again after a restart hands back what it restored, without restoring twice.

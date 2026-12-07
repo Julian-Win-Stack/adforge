@@ -5,6 +5,8 @@ twice."""
 import json
 from typing import Any
 
+from pydantic import BaseModel, model_validator
+
 VOICE_CHANGED = "voice-change-applied:v1 "
 VERSION_RESTORED = "is restored for filming again."
 
@@ -17,8 +19,15 @@ def voice_change_checkpoint(*, voice_changed: bool) -> str:
 OLD_APPROVAL_BOXES = ("approval", "confirmation", "cost_quote")
 
 
-def without_old_approval_boxes(arguments: Any) -> Any:
-    """A call's arguments without the approval boxes that calls saved before #1376 carry."""
-    if isinstance(arguments, dict) and any(box in arguments for box in OLD_APPROVAL_BOXES):
-        return {name: value for name, value in arguments.items() if name not in OLD_APPROVAL_BOXES}
-    return arguments
+class ReadsOldApprovalCalls(BaseModel):
+    """A tool whose calls saved before #1376 carry the old two-step approval boxes: a call
+    recovered after a restart drops them instead of being refused for an unknown argument."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_old_approval_boxes(cls, arguments: Any) -> Any:
+        if isinstance(arguments, dict) and any(box in arguments for box in OLD_APPROVAL_BOXES):
+            return {
+                name: value for name, value in arguments.items() if name not in OLD_APPROVAL_BOXES
+            }
+        return arguments

@@ -4,9 +4,11 @@ import json
 from collections.abc import Callable
 
 import pytest
+from django.db.models.signals import post_save
 from rest_framework.test import APIClient
 
 from agents.models import ToolCall
+from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene
@@ -27,6 +29,7 @@ from .test_one_agent_scene_pictures import draw
 from .test_pick_from_tries import current_clip, use_on_card
 from .test_producer_picture_then_clip import ads
 from .test_producer_plan_edits import owner_says
+from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker_stops
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -138,6 +141,44 @@ def test_an_old_voice_version_the_owner_asks_for_is_restored_on_one_call(
     assert Scene.objects.get(number=2).status == Scene.Status.PLANNED
     assert not Message.objects.filter(role="agent", text__contains="Would you like").exists()
     assert paid_for() == paid
+
+
+def test_a_restore_run_again_after_a_restart_restores_nothing_twice(
+    shown: object,  # noqa: F811
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    session_id: str,
+) -> None:
+    owner_says(
+        fake_model,
+        say,
+        "Change her voice.",
+        ("remake_person", {"remake": "voice", "voice": "A soft, measured woman's voice."}),
+    )
+    with (
+        the_worker_stops(
+            post_save,
+            ToolCall,
+            when=lambda call: "is restored for filming again" in call.result,
+            after_commit=True,
+        ),
+        pytest.raises(WorkerStopped),
+    ):
+        owner_says(
+            fake_model, say, "Put the old one back", ("use_version", {"scene": 2, "version": 1})
+        )
+    restored = ToolCall.objects.get(tool="use_version")
+    answer = restored.result
+    assert not restored.finished
+    clips = list(ProducedItem.objects.filter(kind="clip").values_list("pk", flat=True))
+
+    the_producer_died(session_id)
+    restart_dead_producers()
+
+    restored.refresh_from_db()
+    assert restored.finished
+    assert restored.result == answer
+    assert list(ProducedItem.objects.filter(kind="clip").values_list("pk", flat=True)) == clips
 
 
 def test_a_saved_two_step_refilm_reads_to_the_producer_as_before(

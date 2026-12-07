@@ -1,9 +1,9 @@
 """Create and change the presenter and the places where scenes are filmed."""
 
-from typing import Any, Literal, Self
+from typing import Literal, Self
 
 from django.db import transaction
-from pydantic import Field, StrictInt, model_validator
+from pydantic import Field, StrictInt
 
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -39,7 +39,7 @@ from jobs.work import (
 from . import (
     voice_changes,
 )
-from .ad_approvals import without_old_approval_boxes
+from .ad_approvals import ReadsOldApprovalCalls
 from .loop import Refused
 from .models import ToolCall
 from .producer_common import (
@@ -109,7 +109,7 @@ class CreatePerson(AdTool):
         )
 
 
-class RemakePerson(AdTool):
+class RemakePerson(AdTool, ReadsOldApprovalCalls):
     """Make the presenter again: their look, voice words, or both. New descriptions replace
     the plan's description. For a drawn portrait the instruction goes on top of its standard
     prompt. Call it when the owner asked for this change and you are sure what they want: the
@@ -153,13 +153,6 @@ class RemakePerson(AdTool):
         description="The owner chat photo number to use as the portrait, "
         'with "look" or "both". Null draws from words alone.',
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _without_old_approval_boxes(cls, arguments: Any) -> Any:
-        """Calls saved before #1376 carry the old two-step approval boxes: a call recovered
-        after a restart drops them instead of being refused for an unknown argument."""
-        return without_old_approval_boxes(arguments)
 
     def _fit_remake(self, current_gender: str) -> tuple[Self, list[str]]:
         """Use both for a gender change, otherwise leave out boxes for the other kind."""
@@ -365,8 +358,11 @@ class CreateCastPerson(CreatePerson):
 
 class RemakeCastPerson(RemakePerson):
     __doc__ = (
-        "Change one named cast member's look, voice or both. Wait until the person's scenes are "
-        "no longer being made. "
+        "Change one named cast member's look, voice or both. Call it when the owner asked for "
+        "this change and you are sure which person they mean: the change is made on this call "
+        "and the answer names the scenes to film again; tell the owner that in one line. If "
+        "you can't tell which person or ad they mean, ask one short question first. Wait until "
+        "the person's scenes are no longer being made. "
         f"A line over {LONGEST_BROLL_LINE_SECONDS} seconds can't be refilmed with a new voice; "
         "shorten it first."
     )
