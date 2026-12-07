@@ -136,7 +136,8 @@ def test_the_reference_breakdown_guides_ideas_and_the_correct_ad_plan(
         **idea,
         "shots": SHOWN_SHOTS,
         "length_reason": "That gives the moment time to play at real speed.",
-        "feeling": "It feels easy to choose what fits.",
+        "facts": ["Product only", "No talking", "2 shots"],
+        "sells": _card_idea(idea)["sells"],
     }
     snapshot = handoffs("produce")[-1]["snapshot"]
     _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)

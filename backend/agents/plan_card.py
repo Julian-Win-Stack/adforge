@@ -85,7 +85,8 @@ class Idea(BaseModel):
 
 class Shot(BaseModel):
     shows: str = Field(
-        description="One short line for the shop owner, about 12 words: who does what. Name an "
+        description="One short line for the shop owner, about 12 words: who does what. The "
+        "owner has never made an ad and reads it to picture the shot. Name an "
         "object only when it is the product or the action needs it (a mirror). Leave "
         "out clothes, colours, light and camera words: they belong in the plan, written after "
         "the go. Example for an invented scarf: 'He wraps it around his daughter's neck and "
@@ -143,7 +144,7 @@ def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     return "no_one" if who.strip().casefold().startswith("no one") else "face_shows_feeling"
 
 
-_IDEA_RESTART_FALLBACK_BOXES = ("story", "key_moment")
+_IDEA_RESTART_FALLBACK_BOXES = ("story", "key_moment", "who_in_it", "sells")
 
 
 class _ReasonFirst(BaseModel):
@@ -182,9 +183,16 @@ class _ReasonFirst(BaseModel):
 
 class OneAgentIdea(Idea, _ReasonFirst):
     seconds: SkipJsonSchema[int | None] = None  # type: ignore[assignment]
+    title: str = Field(
+        description="The idea's name, about 5 plain words saying who does what. The shop owner "
+        "reads it as the idea's headline on the card, and it names the ad afterwards, so write "
+        "what a person watching would see, not a slogan. Example for an invented scarf: "
+        "'A father gives it to his daughter'."
+    )
     opens: str = Field(
         description="The whole ad in one sentence for the shop owner, about 15 words: who does "
-        "what with the product, and how it ends. Leave out the end card. Example for an "
+        "what with the product, and how it ends. The owner has never made an ad and reads it "
+        "under the idea's name to picture the ad. Leave out the end card. Example for an "
         "invented scarf: 'A father wraps the scarf around his daughter at the station, and she "
         "pulls it close on the train.'"
     )
@@ -217,6 +225,18 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "'no_one': only the product appears."
     )
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
+    # Owner-only boxes, after every box the Producer thinks with: later steps never read them.
+    who_in_it: str = Field(
+        description="For the shop owner only: who is in the ad, in 2 to 4 plain words. The owner "
+        "reads it at the start of the card's facts line, before whether a face shows and how "
+        "many shots there are. 'Product only' when no one appears. Example for an invented "
+        "scarf: 'Father and daughter'."
+    )
+    sells: str = Field(
+        description="For the shop owner only: the reason to buy this idea is built on, in a few "
+        "plain words. The owner reads it after 'Sells:' on the card, so write what a shopper "
+        "gets, without ad words. Example for an invented scarf: 'a gift that keeps her warm'."
+    )
 
     @model_validator(mode="wrap")
     @classmethod
@@ -556,7 +576,10 @@ class OneAgentShowPlanCard(ShowPlanCard):
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
         description="Why this idea shows what is special about this item best. The shop owner's "
-        "ask wins.",
+        "ask wins. The owner reads it as one line under your pick, so write one short line, "
+        "about 12 words, with only the reason, in plain words. Name another idea by its name, "
+        "never by a number: the card shows no numbers. Example for an invented scarf: "
+        "'A gift from a parent is why most people buy it.'",
     )
     questions: list[Question] = Field(
         description="Your questions, each with your pick. The card asks about length itself."
@@ -610,6 +633,13 @@ class OneAgentShowPlanCard(ShowPlanCard):
             shots.append(shot.model_copy(update={"spoken_words": words, "seconds": seconds}))
         if tidy.spoken_lines < 0:
             changed.append(f"idea {number} had {tidy.spoken_lines} spoken lines, read as 0")
+        blank = [
+            box
+            for box in ("who_in_it", "sells")
+            if box in tidy.model_fields_set and not getattr(tidy, box).strip()
+        ]
+        if blank:
+            changed.append(f"idea {number} shows without its blank {', '.join(blank)}")
         return tidy.model_copy(update={"shots": shots, "spoken_lines": max(tidy.spoken_lines, 0)})
 
     def _card(self, job: Job, *, changed: list[str]) -> dict[str, Any]:
@@ -711,12 +741,8 @@ def shown(card: PlanCard) -> dict[str, object]:
                 "choices": [
                     {
                         "different_from_video": "",
-                        **{
-                            key: value
-                            for key, value in idea.items()
-                            if key not in _NOT_SHOWN and (whole_ad or key != "feeling")
-                        },
-                        **(_shots_shown(idea) if whole_ad else {}),
+                        **{key: value for key, value in idea.items() if key not in _NOT_SHOWN},
+                        **(_owner_lines(idea) if whole_ad else {}),
                     }
                     for idea in question["choices"]
                 ],
@@ -746,6 +772,8 @@ def shown(card: PlanCard) -> dict[str, object]:
 
 _NOT_SHOWN = {
     "story",
+    "feeling",
+    "who_in_it",
     "who_is_on_screen",
     "face_on_screen",
     "key_moment",
@@ -757,11 +785,46 @@ _NOT_SHOWN = {
 }
 
 
-def _shots_shown(idea: dict[str, Any]) -> dict[str, object]:
-    """What the owner reads of each shot: its line, without its timing or word count."""
-    if not idea.get("shots"):
-        return {}
-    return {"shots": [{"shows": shot["shows"]} for shot in idea["shots"]]}
+def _owner_lines(idea: dict[str, Any]) -> dict[str, object]:
+    """What the owner reads of a whole-ad idea beside its name and sentence: the facts line's
+    parts, what it sells, and each shot's line without its timing or word count. A part the
+    idea has no box for is left out, so older cards show with what they have."""
+    lines: dict[str, object] = {"facts": _facts(idea)}
+    sells = idea.get("sells", "").strip() or idea.get("built_on", "").strip()
+    if sells:
+        lines["sells"] = sells
+    if idea.get("shots"):
+        lines["shots"] = [{"shows": shot["shows"]} for shot in idea["shots"]]
+    return lines
+
+
+_FACE_WORDS = {"face_shows_feeling": "face shown", "people_without_face": "no face"}
+
+
+def _facts(idea: dict[str, Any]) -> list[str]:
+    """The facts line: who is in it and whether a face shows, talking, and how many shots."""
+    facts: list[str] = []
+    face = idea.get("face_on_screen")
+    who = idea.get("who_in_it", "").strip()
+    if face == "no_one":
+        facts.append("Product only")
+    elif face in _FACE_WORDS:
+        words = _FACE_WORDS[face]
+        facts.append(f"{who}, {words}" if who else words.capitalize())
+    elif who:
+        facts.append(who)
+    lines = idea.get("spoken_lines")
+    if isinstance(lines, int):
+        facts.append(
+            "No talking"
+            if lines <= 0
+            else "1 spoken line"
+            if lines == 1
+            else f"{lines} spoken lines"
+        )
+    if shots := idea.get("shots"):
+        facts.append("1 shot" if len(shots) == 1 else f"{len(shots)} shots")
+    return facts
 
 
 def open_card(session: Session) -> PlanCard | None:

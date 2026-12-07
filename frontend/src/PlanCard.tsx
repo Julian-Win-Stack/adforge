@@ -429,6 +429,15 @@ function IdeaRow({
   onChoose: () => void;
   giftBox?: GiftBox;
 }) {
+  const shots = useId();
+  const [shotsOpen, setShotsOpen] = useState(false);
+  // An idea with shots tells the whole ad: its name, sentence, facts and what it sells, with
+  // the shots behind a button. An older idea keeps its kind, length and first seconds.
+  const wholeAd = Boolean(choice.shots?.length);
+  const facts = [
+    ...(choice.facts ?? []),
+    ...(wholeAd && showLength && choice.facts?.length ? [`about ${choice.seconds} s`] : []),
+  ].join(" · ");
   const content = (
     <>
       <span className="plan-card-tick" data-shape={several ? "square" : "round"} aria-hidden="true">
@@ -444,21 +453,23 @@ function IdeaRow({
         </span>
         {recommended && <span className="plan-card-pick">Agent's pick</span>}
       </span>
-      <span className="plan-card-kind">
-        {"kind" in choice
-          ? choice.kind.trim() && (
-              <span data-passage-text={choice.kind} data-passage-place={`${place}:kind`}>
-                <PickedWords text={choice.kind} place={`${place}:kind`} inButton={!readOnly} />
-              </span>
-            )
-          : choice.style}
-        {showLength && (
-          <>
-            {("kind" in choice ? choice.kind.trim() : choice.style) && " · "}
-            {choice.seconds} s
-          </>
-        )}
-      </span>
+      {!wholeAd && (
+        <span className="plan-card-kind">
+          {"kind" in choice
+            ? choice.kind.trim() && (
+                <span data-passage-text={choice.kind} data-passage-place={`${place}:kind`}>
+                  <PickedWords text={choice.kind} place={`${place}:kind`} inButton={!readOnly} />
+                </span>
+              )
+            : choice.style}
+          {showLength && (
+            <>
+              {("kind" in choice ? choice.kind.trim() : choice.style) && " · "}
+              {choice.seconds} s
+            </>
+          )}
+        </span>
+      )}
       {choice.opens.trim() && (
         <span
           className="plan-card-opens"
@@ -468,26 +479,49 @@ function IdeaRow({
           <PickedWords text={choice.opens} place={`${place}:opens`} inButton={!readOnly} />
         </span>
       )}
-      {choice.feeling?.trim() && (
-        <span className="plan-card-feeling">
-          <span className="plan-card-feeling-label">Feeling:</span> {choice.feeling}
-        </span>
-      )}
-      {choice.shots && choice.shots.length > 0 && (
-        // Spans, not a list element: the row can be a button, which holds only inline content.
-        <span className="plan-card-shots" role="list" aria-label="Shots">
-          {choice.shots.map((shot, index) => (
-            <span key={index} className="plan-card-shot" role="listitem">
-              <span className="plan-card-shot-number">{index + 1}.</span>
-              <span>{shot.shows}</span>
-            </span>
-          ))}
+      {facts && <span className="plan-card-facts">{facts}</span>}
+      {wholeAd && choice.sells?.trim() && (
+        <span className="plan-card-sells">
+          <span className="plan-card-sells-label">Sells:</span> {choice.sells}
         </span>
       )}
       {why && (
-        <span className="plan-card-why" data-passage-text={why} data-passage-place={`${place}:why`}>
-          <PickedWords text={why} place={`${place}:why`} inButton={!readOnly} />
+        <span className="plan-card-why">
+          {wholeAd && <span className="plan-card-why-label">My pick:</span>}
+          {wholeAd && " "}
+          <span data-passage-text={why} data-passage-place={`${place}:why`}>
+            <PickedWords text={why} place={`${place}:why`} inButton={!readOnly} />
+          </span>
         </span>
+      )}
+      {wholeAd && choice.shots && (
+        <>
+          <span
+            className="plan-card-inner"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="plan-card-shots-toggle"
+              aria-expanded={shotsOpen}
+              aria-controls={shots}
+              onClick={() => setShotsOpen((was) => !was)}
+            >
+              {shotsOpen ? "Hide the shots" : `See the ${choice.shots.length} shots`}
+            </button>
+          </span>
+          {shotsOpen && (
+            <span id={shots} className="plan-card-shots" role="list" aria-label="Shots">
+              {choice.shots.map((shot, index) => (
+                <span key={index} className="plan-card-shot" role="listitem">
+                  <span className="plan-card-shot-number">{index + 1}.</span>
+                  <span>{shot.shows}</span>
+                </span>
+              ))}
+            </span>
+          )}
+        </>
       )}
       {"kind" in choice && choice.different_from_video?.trim() && (
         <span className="plan-card-difference">
@@ -507,8 +541,9 @@ function IdeaRow({
       {giftBox && <GiftBoxAsk {...giftBox} />}
     </>
   );
-  if (giftBox && !readOnly) {
-    // The file controls are buttons themselves, so the selectable row cannot be a button element.
+  if ((giftBox || wholeAd) && !readOnly) {
+    // The file controls and the shots button are buttons themselves, so the selectable row
+    // cannot be a button element.
     return (
       <div
         role="button"

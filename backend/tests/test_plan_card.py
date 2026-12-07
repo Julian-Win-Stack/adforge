@@ -80,6 +80,8 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
         "face_on_screen": "no_one",
         "spoken_lines": 0,
         "feeling": "It feels easy to choose what fits.",
+        "who_in_it": "Product only",
+        "sells": f"what makes {idea['title']} different",
     }
 
 
@@ -233,7 +235,8 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
                 **idea,
                 "shots": SHOWN_SHOTS,
                 "length_reason": "That gives the moment time to play at real speed.",
-                "feeling": "It feels easy to choose what fits.",
+                "facts": ["Product only", "No talking", "2 shots"],
+                "sells": f"what makes {idea['title']} different",
                 "different_from_video": "",
             }
             for idea in ideas

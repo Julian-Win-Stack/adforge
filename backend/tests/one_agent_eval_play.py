@@ -151,6 +151,8 @@ NO_FACE_IDEA = {
     "key_moment": "",
     "face_on_screen": "people_without_face",
     "spoken_lines": 0,
+    "who_in_it": "A person",
+    "sells": "what it does",
     "feeling": "The mug looks calm and made to be held every morning.",
 }
 MAX_MODEL_TURNS = 6
