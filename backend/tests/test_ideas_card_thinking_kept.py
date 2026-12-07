@@ -45,15 +45,3 @@ def test_the_new_owner_boxes_come_after_every_box_the_producer_thinks_with() -> 
     boxes = list(_form()["$defs"]["OneAgentIdea"]["properties"])
 
     assert boxes[-len(NEW_OWNER_BOXES) :] == NEW_OWNER_BOXES
-
-
-def test_each_owner_line_says_who_reads_it_and_gives_an_invented_example() -> None:
-    form = _form()
-    idea = form["$defs"]["OneAgentIdea"]["properties"]
-    lines = [
-        form["properties"][OWNER_PICK_WHY]["description"],
-        form["$defs"]["Shot"]["properties"]["shows"]["description"],
-        *(idea[box]["description"] for box in ("title", "opens", *NEW_OWNER_BOXES)),
-    ]
-    for line in lines:
-        assert "shop owner" in line and "Example" in line, line

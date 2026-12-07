@@ -429,7 +429,7 @@ function IdeaRow({
   onChoose: () => void;
   giftBox?: GiftBox;
 }) {
-  const shots = useId();
+  const shotsListId = useId();
   const [shotsOpen, setShotsOpen] = useState(false);
   // An idea with shots tells the whole ad: its name, sentence, facts and what it sells, with
   // the shots behind a button. An older idea keeps its kind, length and first seconds.
@@ -505,14 +505,14 @@ function IdeaRow({
               type="button"
               className="plan-card-shots-toggle"
               aria-expanded={shotsOpen}
-              aria-controls={shots}
+              aria-controls={shotsListId}
               onClick={() => setShotsOpen((was) => !was)}
             >
               {shotsOpen ? "Hide the shots" : `See the ${choice.shots.length} shots`}
             </button>
           </span>
           {shotsOpen && (
-            <span id={shots} className="plan-card-shots" role="list" aria-label="Shots">
+            <span id={shotsListId} className="plan-card-shots" role="list" aria-label="Shots">
               {choice.shots.map((shot, index) => (
                 <span key={index} className="plan-card-shot" role="listitem">
                   <span className="plan-card-shot-number">{index + 1}.</span>

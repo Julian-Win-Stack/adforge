@@ -227,10 +227,11 @@ class OneAgentIdea(Idea, _ReasonFirst):
     spoken_lines: int = Field(description="How many spoken lines this idea has.")
     # Owner-only boxes, after every box the Producer thinks with: later steps never read them.
     who_in_it: str = Field(
-        description="For the shop owner only: who is in the ad, in 2 to 4 plain words. The owner "
-        "reads it at the start of the card's facts line, before whether a face shows and how "
-        "many shots there are. 'Product only' when no one appears. Example for an invented "
-        "scarf: 'Father and daughter'."
+        description="For the shop owner only: who the viewer sees across the whole ad and "
+        "whether a face shows, in a few plain words. The owner reads it at the start of the "
+        "card's facts line, before the talking and the number of shots, and it is shown as you "
+        "write it. 'Product only' when no one appears in any shot. Example for an invented "
+        "scarf: 'Father and daughter, faces shown'."
     )
     sells: str = Field(
         description="For the shop owner only: the reason to buy this idea is built on, in a few "
@@ -633,13 +634,12 @@ class OneAgentShowPlanCard(ShowPlanCard):
             shots.append(shot.model_copy(update={"spoken_words": words, "seconds": seconds}))
         if tidy.spoken_lines < 0:
             changed.append(f"idea {number} had {tidy.spoken_lines} spoken lines, read as 0")
-        blank = [
-            box
-            for box in ("who_in_it", "sells")
-            if box in tidy.model_fields_set and not getattr(tidy, box).strip()
-        ]
-        if blank:
-            changed.append(f"idea {number} shows without its blank {', '.join(blank)}")
+        if "who_in_it" in tidy.model_fields_set and not tidy.who_in_it.strip():
+            changed.append(f"idea {number}'s who_in_it was blank, so its facts line has no who")
+        if "sells" in tidy.model_fields_set and not tidy.sells.strip():
+            changed.append(
+                f"idea {number}'s sells was blank, so its Sells line shows built_on as written"
+            )
         return tidy.model_copy(update={"shots": shots, "spoken_lines": max(tidy.spoken_lines, 0)})
 
     def _card(self, job: Job, *, changed: list[str]) -> dict[str, Any]:
@@ -798,20 +798,12 @@ def _owner_lines(idea: dict[str, Any]) -> dict[str, object]:
     return lines
 
 
-_FACE_WORDS = {"face_shows_feeling": "face shown", "people_without_face": "no face"}
-
-
 def _facts(idea: dict[str, Any]) -> list[str]:
-    """The facts line: who is in it and whether a face shows, talking, and how many shots."""
+    """The facts line: who is in the whole ad as the Producer wrote it for the owner, talking,
+    and how many shots. The face box is about the main moment only, so it never words the who
+    part."""
     facts: list[str] = []
-    face = idea.get("face_on_screen")
-    who = idea.get("who_in_it", "").strip()
-    if face == "no_one":
-        facts.append("Product only")
-    elif face in _FACE_WORDS:
-        words = _FACE_WORDS[face]
-        facts.append(f"{who}, {words}" if who else words.capitalize())
-    elif who:
+    if who := idea.get("who_in_it", "").strip():
         facts.append(who)
     lines = idea.get("spoken_lines")
     if isinstance(lines, int):

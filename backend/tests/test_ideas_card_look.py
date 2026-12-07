@@ -22,7 +22,7 @@ pytestmark = [
 
 def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str, Any]:
     return {
-        "who_in_it": "Father and daughter",
+        "who_in_it": "Father and daughter, faces shown",
         "sells": "a gift that keeps her warm",
         "kind": "Gift moment",
         "title": title,
@@ -96,7 +96,7 @@ def test_the_card_shows_each_idea_as_a_name_a_sentence_a_facts_line_and_a_sells_
     for shown, idea in zip(ideas["choices"], IDEAS, strict=True):
         assert shown["title"] == idea["title"]
         assert shown["opens"] == idea["opens"]
-        assert shown["facts"] == ["Father and daughter, face shown", "No talking", "3 shots"]
+        assert shown["facts"] == ["Father and daughter, faces shown", "No talking", "3 shots"]
         assert shown["sells"] == "a gift that keeps her warm"
         assert shown["shots"] == [{"shows": shot["shows"]} for shot in idea["shots"]]
         assert "feeling" not in shown
@@ -111,16 +111,18 @@ def test_the_card_shows_each_idea_as_a_name_a_sentence_a_facts_line_and_a_sells_
 @pytest.mark.parametrize(
     ("boxes", "facts"),
     [
+        ({"who_in_it": "Product only"}, ["Product only", "No talking", "3 shots"]),
         (
-            {"face_on_screen": "no_one", "who_in_it": "Product only"},
-            ["Product only", "No talking", "3 shots"],
-        ),
-        (
-            {"face_on_screen": "people_without_face", "who_in_it": "A hand and wrist"},
+            {"who_in_it": "A hand and wrist, no face"},
             ["A hand and wrist, no face", "No talking", "3 shots"],
         ),
-        ({"spoken_lines": 1}, ["Father and daughter, face shown", "1 spoken line", "3 shots"]),
-        ({"spoken_lines": 2}, ["Father and daughter, face shown", "2 spoken lines", "3 shots"]),
+        ({"spoken_lines": 1}, ["Father and daughter, faces shown", "1 spoken line", "3 shots"]),
+        ({"spoken_lines": 2}, ["Father and daughter, faces shown", "2 spoken lines", "3 shots"]),
+        # The face box is about the main moment only: people elsewhere still show.
+        (
+            {"face_on_screen": "no_one", "who_in_it": "Mother and daughter, faces shown"},
+            ["Mother and daughter, faces shown", "No talking", "3 shots"],
+        ),
     ],
 )
 def test_the_facts_line_is_built_from_the_ideas_boxes(
@@ -132,8 +134,6 @@ def test_the_facts_line_is_built_from_the_ideas_boxes(
     facts: list[str],
 ) -> None:
     ideas = [{**idea, **boxes} for idea in IDEAS]
-    if boxes.get("face_on_screen") == "no_one":
-        ideas = [{**idea, "spoken_lines": 0} for idea in ideas]
     _card_shown(producer, product_page_url, card={**LOOK_CARD, "ideas": ideas})
 
     [ideas_shown, *_] = _the_card(api, session_id)["questions"]
@@ -148,11 +148,12 @@ def test_a_blank_who_or_sells_line_shows_without_it_and_the_producer_is_told(
 
     [ideas_shown, *_] = _the_card(api, session_id)["questions"]
     first = ideas_shown["choices"][0]
-    assert first["facts"] == ["Face shown", "No talking", "3 shots"]
+    assert first["facts"] == ["No talking", "3 shots"]
     assert first["sells"] == IDEAS[0]["built_on"]
     answer = ToolCall.objects.get(tool="show_plan_card").result
     assert "The Ideas card is shown." in answer
-    assert "idea 1 shows without its blank who_in_it, sells" in answer
+    assert "idea 1's who_in_it was blank, so its facts line has no who" in answer
+    assert "idea 1's sells was blank, so its Sells line shows built_on as written" in answer
 
 
 def test_the_who_and_sells_lines_never_reach_the_later_steps(
@@ -183,7 +184,7 @@ def test_an_older_whole_ad_card_without_the_new_lines_still_shows(
     saved.save(update_fields=["card"])
 
     [ideas, *_] = _the_card(api, session_id)["questions"]
-    assert ideas["choices"][0]["facts"] == ["Face shown", "No talking", "3 shots"]
+    assert ideas["choices"][0]["facts"] == ["No talking", "3 shots"]
     assert ideas["choices"][0]["sells"] == IDEAS[0]["built_on"]
     assert ideas["choices"][0]["title"] == IDEAS[0]["title"]
 

@@ -690,7 +690,7 @@ test("a tapped 15 seconds shows as the idea's own length when the idea needs 15"
 const SCARF: CardPlan = {
   ...idea("A father gives it to his daughter", "Gift moment", 15),
   opens: "A father wraps the scarf around his daughter, and she pulls it close on the train.",
-  facts: ["Father and daughter, face shown", "No talking", "2 shots"],
+  facts: ["Father and daughter, faces shown", "No talking", "2 shots"],
   sells: "a gift that keeps her warm",
   shots: [
     { shows: "Dad lifts the scarf out of a gift box on the bench." },
@@ -721,7 +721,7 @@ test("each idea shows its name, the whole ad, a facts line and what it sells; no
 
   expect(row.getByText(SCARF.opens)).toBeTruthy();
   expect(
-    row.getByText("Father and daughter, face shown · No talking · 2 shots · about 15 s"),
+    row.getByText("Father and daughter, faces shown · No talking · 2 shots · about 15 s"),
   ).toBeTruthy();
   expect(
     row.getByText((_, node) => node?.textContent === "Sells: a gift that keeps her warm"),
@@ -752,7 +752,7 @@ test("the facts line leaves out the length when the card asks it", async () => {
   ]);
   const row = within(screen.getByRole("button", { name: SCARF.title }));
 
-  expect(row.getByText("Father and daughter, face shown · No talking · 2 shots")).toBeTruthy();
+  expect(row.getByText("Father and daughter, faces shown · No talking · 2 shots")).toBeTruthy();
 });
 
 test("the shots open and close behind their own button, which never ticks the idea", async () => {

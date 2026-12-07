@@ -112,7 +112,7 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
                 }
             },
             "facts": [
-                "Product only" if idea["face_on_screen"] == "no_one" else "A person, face shown",
+                idea["who_in_it"],
                 "No talking"
                 if not idea["spoken_lines"]
                 else f"{idea['spoken_lines']} spoken line"
