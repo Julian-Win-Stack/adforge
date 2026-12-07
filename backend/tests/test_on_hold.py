@@ -21,7 +21,7 @@ from agents.loop import (
     SYSTEM_NOTE,
 )
 from agents.models import SystemNote, ToolCall
-from agents.resume_tool import NOT_THEIR_WORDS
+from agents.resume_tool import NOT_ON_HOLD, NOT_THEIR_WORDS, RESUMED_NOTICE, Resume
 from agents.snapshot import ON_HOLD_STATE
 from agents.tasks import FINISHED_ON_HOLD
 from chat.models import Session
@@ -66,9 +66,56 @@ def snapshot_given(number: int) -> str:
     return str(calls[number - 1].handoff["snapshot"])
 
 
+def resumed_lines(api: APIClient, session_id: str) -> list[str]:
+    """The chat's lines saying the work carried on after a Pause."""
+    return [
+        text
+        for role, text in chat(api, session_id)
+        if role == "notice" and text.startswith(RESUMED_NOTICE)
+    ]
+
+
 def pictures_shown(api: APIClient, session_id: str) -> int:
     messages = api.get(f"/api/sessions/{session_id}/messages/").json()
     return sum(len(message["attachments"]) for message in messages if message["role"] == "agent")
+
+
+def scene_1_finishes_while_paused_and_written(
+    api: APIClient,
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    words: str,
+) -> dict[str, Any]:
+    """The worker draws scene 1. While its paid drawing is out, the owner presses Pause and then
+    writes `words`: the pause is over, the work is on hold, and the drawing is kept. What the
+    owner saw the moment they wrote is handed back."""
+    seen: dict[str, Any] = {}
+
+    def paused_and_written_during(name: str) -> None:
+        asked_for = getattr(fake_model, name)
+
+        def during(**asked: Any) -> Any:
+            made = asked_for(**asked)
+            if not seen:
+                pause(api, session_id)
+                say(words)
+                seen.update(
+                    turns=producer_turns(),
+                    chat=chat(api, session_id),
+                    pictures=pictures_shown(api, session_id),
+                )
+            return made
+
+        monkeypatch.setattr(fake_model, name, during)
+
+    paused_and_written_during("draw")
+    paused_and_written_during("edit")
+    steps.run_next()
+    assert seen
+    return seen
 
 
 def test_a_making_tool_is_refused_on_hold_and_runs_once_resume_quotes_the_owner(
@@ -154,6 +201,8 @@ def test_resume_answers_when_not_on_hold_and_requires_the_owners_words_after_a_p
 
     assert results_of("resume")[1:] == [f"Refused: {NOT_THEIR_WORDS} Nothing was done."] * 2
     assert on_hold(session_id)
+    # Neither the call off hold nor the refused ones put a Resumed line in the chat.
+    assert resumed_lines(api, session_id) == []
 
 
 def test_a_step_that_finishes_on_hold_is_saved_silently_and_given_with_the_owners_next_word(
@@ -167,31 +216,9 @@ def test_a_step_that_finishes_on_hold_is_saved_silently_and_given_with_the_owner
 ) -> None:
     fake_model.answer_unscripted("check_scene_picture", lambda _: _passes())
     fake_model.respond("produce", turn(says="Sure, what would you like to change?"))
-    seen: dict[str, Any] = {}
-
-    # The worker draws scene 1. While its paid drawing is out, the owner presses Pause and
-    # then writes: the pause is over, the work is on hold, and the drawing is kept.
-    def paused_and_written_during(name: str) -> None:
-        asked_for = getattr(fake_model, name)
-
-        def during(**asked: Any) -> Any:
-            made = asked_for(**asked)
-            if not seen:
-                pause(api, session_id)
-                say("Let's discuss the plan first")
-                seen.update(
-                    turns=producer_turns(),
-                    chat=chat(api, session_id),
-                    pictures=pictures_shown(api, session_id),
-                )
-            return made
-
-        monkeypatch.setattr(fake_model, name, during)
-
-    paused_and_written_during("draw")
-    paused_and_written_during("edit")
-    steps.run_next()
-    assert seen
+    seen = scene_1_finishes_while_paused_and_written(
+        api, fake_model, steps, session_id, say, monkeypatch, "Let's discuss the plan first"
+    )
 
     assert not Session.objects.get(pk=session_id).paused_at
     assert on_hold(session_id)
@@ -437,3 +464,69 @@ def test_send_now_on_a_message_waiting_through_the_pause_can_carry_the_work_on(
     assert results_of("resume")[-1].startswith(RESUMED)
     assert results_of("draw_scene_picture")[-1].startswith("Started scene 2's starting picture")
     assert not on_hold(session_id)
+
+
+def test_resume_puts_its_line_in_the_chat_before_the_results_that_finished_on_hold(
+    api: APIClient,
+    fake_model: FakeModel,
+    three_scenes_started: None,
+    steps: HeldSteps,
+    session_id: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_model.answer_unscripted("check_scene_picture", lambda _: _passes())
+    fake_model.respond("produce", turn(says="Shall I go ahead?"))
+    scene_1_finishes_while_paused_and_written(
+        api, fake_model, steps, session_id, say, monkeypatch, "wait, I changed scene 2"
+    )
+    assert resumed_lines(api, session_id) == []
+    turns = producer_turns()
+
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                resume("do what i said", "All three scenes carry on,\n  scene 2 as changed."),
+                scene_call(2, "Scene 2 shows the changed moment."),
+            ]
+        ),
+        turn(says="Making scene 2's picture."),
+    )
+    say("do what i said")
+
+    line = "Resumed. All three scenes carry on, scene 2 as changed."
+    assert resumed_lines(api, session_id) == [line]
+    # Right after the owner's go, before the picture that finished on hold and the new work.
+    messages = api.get(f"/api/sessions/{session_id}/messages/").json()
+    said = [(each["role"], each["text"]) for each in messages]
+    go = said.index(("user", "do what i said"))
+    assert said[go + 1] == ("notice", line)
+    assert messages[go + 1]["level"] == "info"
+    assert messages[go + 1].get("ad") is None
+    assert any(each["attachments"] for each in messages[go + 2 :])
+    # The producer never reads the line: its conversation is unchanged by it.
+    given = given_to_the_producer(turns + 2)
+    assert not any("Resumed." in str(each.get("text")) for each in given)
+
+
+def test_resume_run_again_after_a_restart_leaves_one_line_and_a_blank_summary_says_resumed(
+    api: APIClient,
+    fake_model: FakeModel,
+    three_scenes_started: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    pause(api, session_id)
+    fake_model.respond(
+        "produce",
+        turn(calls=[resume("go on", "  ")]),
+        turn(says="Carrying on."),
+    )
+    say("go on")
+    assert resumed_lines(api, session_id) == ["Resumed."]
+
+    # The worker stopped and the same call runs again: the work is no longer on hold.
+    call = ToolCall.objects.get(tool="resume")
+    assert Resume.model_validate(call.arguments).run(call) == NOT_ON_HOLD
+    assert resumed_lines(api, session_id) == ["Resumed."]

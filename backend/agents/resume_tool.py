@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 from django.db import transaction
 from pydantic import Field
 
-from chat.models import Session
+from chat import messages
+from chat.models import Message, Session
 
 from . import producer_history
 from .loop import (
@@ -36,6 +37,10 @@ KEPT_ON_HOLD = (
     "since it started (or that can't be told); saved, and reusable if it still suits:"
 )
 
+# How the chat's line opens when resume ends the hold (spec #1353), the pair of the Pause's
+# "Paused." line; the producer's one-line `carries_on` follows it.
+RESUMED_NOTICE = "Resumed."
+
 NOT_ON_HOLD = "The work is not on hold, so there was nothing to resume."
 NOT_THEIR_WORDS = (
     "those words are not in a message the shop owner sent after the Pause. Copy their exact "
@@ -55,7 +60,10 @@ class Resume(Tool):
         description="The shop owner's exact words, copied from a message they sent after the "
         "Pause, that mean the work carries on. One word such as go is enough."
     )
-    carries_on: str = Field(description="One line: what carries on and what is dropped.")
+    carries_on: str = Field(
+        description="One line: what carries on and what is dropped. It is shown in the chat "
+        "to the shop owner after 'Resumed.', so write it for them in plain words."
+    )
 
     def run(self, call: ToolCall) -> str:
         from .tasks import lock_for_resume, show_held_results
@@ -81,6 +89,12 @@ class Resume(Tool):
                 raise Refused(NOT_THEIR_WORDS) from error
             session.on_hold_since = None
             session.save(update_fields=["on_hold_since"])
+            messages.add(
+                session,
+                role=Message.Role.NOTICE,
+                level=Message.Level.INFO,
+                text=" ".join([RESUMED_NOTICE, *self.carries_on.split()]),
+            )
             # In the same transaction, so a failure leaves the work on hold, nothing shown.
             held = show_held_results(session)
         return " ".join([RESUMED, *_stopped(session, since), *_finished(held)])
