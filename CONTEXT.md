@@ -458,7 +458,10 @@ A scene step whose inputs changed since it ran. Code marks it and says so; the p
 _Avoid_: Dirty, outdated, invalid
 
 **Producer conversation**:
-The owner and Producer messages, tool calls with their thinking, and tool and background answers sent to Claude. The app keeps the earlier calls and their answers in full as the conversation grows. A chat saved with a folded call or hidden pictures still uses those saved rows and can reopen the full answer. See [spec #1321](https://github.com/Julian-Win-Stack/adforge/issues/1321).
+The owner and Producer messages, tool calls with their thinking, and tool and background answers sent to Claude. Each turn adds to the previous conversation until Claude summarizes its older part. The note that reports the current state of the ad follows the conversation on each turn. A chat with historical folds or hidden pictures can still reopen the complete saved answers.
+
+**Summary**:
+A signed block Claude writes on request to replace the older part of the Producer conversation. Recent turns follow it in full. The app then shows the photos in use and the tip pages still needed. [ADR 0026](docs/adr/0026-keep-the-producer-conversation-append-only.md)
 
 **Exclude list**:
 Library items the owner does not want used for one scene; the exclusion also covers versions of those items.
