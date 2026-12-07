@@ -92,6 +92,24 @@ def test_a_stranger_opens_a_shared_ad_and_gets_its_exact_file() -> None:
     assert downloaded(f"/shared/{token_of(earlier)}/video.mp4") == EARLIER
 
 
+def test_links_use_the_public_app_address_whichever_address_the_owner_is_on(
+    settings: Settings,
+) -> None:
+    settings.PUBLIC_APP_URL = "https://app.example.test/"
+    settings.ALLOWED_HOSTS = ["testserver", "app.example.test", "old-name.example.test"]
+    owner = signed_in_client()
+    chat = new_chat(owner)
+    seq = delivered(chat, (Attachment.Kind.VIDEO, AD))
+
+    # The owner is still on the old address.
+    link = owner.post(share_address(chat, seq), HTTP_HOST="old-name.example.test").json()["link"]
+
+    assert link == f"https://app.example.test/watch/{token_of(link)}"
+    # A link handed out on the old address keeps working there.
+    old = APIClient().get(f"/shared/{token_of(link)}/video.mp4", HTTP_HOST="old-name.example.test")
+    assert old.status_code == 200
+
+
 def test_behind_caddy_django_names_the_file_for_caddy_to_send(settings: Settings) -> None:
     settings.SHARED_FILES_SENT_BY_CADDY = True
     owner = signed_in_client()
