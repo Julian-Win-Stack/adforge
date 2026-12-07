@@ -21,6 +21,7 @@ def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str
     return {
         "kind": "Gift moment",
         "title": title,
+        "story": " ".join(shots),
         "built_on": "It keeps someone warm on a cold trip.",
         "opens": sentence,
         "why": "A gift buyer can see the moment.",
