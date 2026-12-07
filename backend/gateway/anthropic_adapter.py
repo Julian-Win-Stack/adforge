@@ -3,14 +3,16 @@
 import base64
 import logging
 from collections.abc import Iterator, Sequence
+from time import sleep
 from typing import Any, cast
 
 import anthropic
+import httpx2
 from anthropic.types import Message, MessageParam, ToolParam
 from django.conf import settings
 from openai.lib._pydantic import to_strict_json_schema
 
-from adforge.retry import OutsideServiceDown
+from adforge.retry import OutsideServiceDown, retry_after
 
 from .catalog import CLAUDE_MAX_OUTPUT_TOKENS
 from .types import (
@@ -33,6 +35,12 @@ logger = logging.getLogger(__name__)
 _TURN_MARK = {"type": "claude_turn"}
 _THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking"})
 _THINKING_BETA = "thinking-binding-controls-2026-08-01"
+_STREAM_RETRY_DELAYS = (1, 2)
+_TRANSIENT_API_ERRORS = (
+    anthropic.APIConnectionError,
+    anthropic.RateLimitError,
+    anthropic.InternalServerError,
+)
 
 
 class AnthropicProvider:
@@ -45,12 +53,16 @@ class AnthropicProvider:
         if self._client is None:
             if not settings.CLAUDE_API_KEY:
                 raise ModelRequestFailed("Set CLAUDE_API_KEY to enable Claude Producer turns.")
-            self._client = anthropic.Anthropic(
+            client = anthropic.Anthropic(
                 api_key=settings.CLAUDE_API_KEY,
                 base_url=settings.CLAUDE_API_BASE_URL,
                 max_retries=2,
                 timeout=900,
             )
+            # The SDK merges ANTHROPIC_CUSTOM_HEADERS even with explicit credentials.
+            # It has no opt-out, so clear that layer before the client can send requests.
+            client._custom_headers = {}
+            self._client = client
         messages = _conversation(request)
         try:
             try:
@@ -64,23 +76,30 @@ class AnthropicProvider:
                 if request.on_reasoning_dropped is not None:
                     request.on_reasoning_dropped(detail)
                 reply, mismatches = _ask(self._client, request, without_thinking)
-        except (
-            anthropic.APIConnectionError,
-            anthropic.RateLimitError,
-            anthropic.InternalServerError,
-        ) as error:
+        except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
-            # A server error after an SSE stream starts can carry an HTTP 200 status.
-            body = _error_body(error)
-            if body.get("type") in ("overloaded_error", "api_error", "rate_limit_error"):
-                raise OutsideServiceDown(str(error)) from error
             raise ModelRequestFailed(str(error)) from error
         logger.info("Claude turn on %s reported %d thinking mismatches", request.model, mismatches)
         return _read_turn(request, reply, mismatches)
 
 
 def _ask(
+    client: anthropic.Anthropic,
+    request: TurnRequest,
+    messages: list[dict[str, Any]],
+) -> tuple[Message, int]:
+    # Only a failure while consuming an open stream raises OutsideServiceDown here.
+    # The SDK owns opening retries and raises its own exceptions when those run out.
+    for delay in _STREAM_RETRY_DELAYS:
+        try:
+            return _ask_once(client, request, messages)
+        except OutsideServiceDown as error:
+            sleep(min(max(delay, error.retry_after or 0), settings.LONGEST_RETRY_WAIT_SECONDS))
+    return _ask_once(client, request, messages)
+
+
+def _ask_once(
     client: anthropic.Anthropic,
     request: TurnRequest,
     messages: list[dict[str, Any]],
@@ -95,18 +114,31 @@ def _ask(
         output_config={"effort": "medium"},
         extra_headers={"anthropic-beta": _THINKING_BETA},
     ) as stream:
-        # The SDK keeps unknown fields on events but does not accumulate them from deltas.
-        transformations = None
-        for event in stream:
-            if event.type == "message_delta":
-                extra = event.model_extra or {}
-                delta_extra = event.delta.model_extra or {}
-                transformations = extra.get(
-                    "input_transformations",
-                    delta_extra.get("input_transformations", transformations),
-                )
         try:
+            # The SDK keeps unknown fields on events but doesn't accumulate them from deltas.
+            transformations = None
+            for event in stream:
+                if event.type == "message_delta":
+                    extra = event.model_extra or {}
+                    delta_extra = event.delta.model_extra or {}
+                    transformations = extra.get(
+                        "input_transformations",
+                        delta_extra.get("input_transformations", transformations),
+                    )
             reply = stream.get_final_message()
+        except (httpx2.TransportError, *_TRANSIENT_API_ERRORS) as error:
+            raise OutsideServiceDown(str(error), retry_after(stream.response.headers)) from error
+        except anthropic.APIError as error:
+            # The HTTP status may be 200 when the API reports an error as a stream event.
+            if _error_body(error).get("type") in (
+                "overloaded_error",
+                "api_error",
+                "rate_limit_error",
+            ):
+                raise OutsideServiceDown(
+                    str(error), retry_after(stream.response.headers)
+                ) from error
+            raise
         except AssertionError as error:
             # The SDK has no message to return when the stream ends before message_start.
             raise UnusableReply(

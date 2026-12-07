@@ -12,8 +12,9 @@ Every Producer turn uses Claude Opus 5.5 through the Anthropic API. The first re
 reading, photo selection and labelling, picture and clip checks, media generation and music
 keep their existing models.
 
-The Anthropic client retries connection, rate-limit and server errors. If those retries
-run out, or Claude refuses or returns an unusable answer, the Producer stops and gives the
+The Anthropic client retries connection, rate-limit and server errors when opening a request.
+An interrupted or overloaded stream gets up to two new attempts. If those retries run out,
+or Claude refuses or returns an unusable answer, the Producer stops and gives the
 owner the existing message. The owner's next message resumes the session. The developer
 record distinguishes outages, unusable answers and other rejected requests. There is no
 fallback model.

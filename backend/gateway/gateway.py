@@ -1501,6 +1501,7 @@ def _recorded[Result](
                 # still billed, so its cost is recorded like any other.
                 billed = _billed_tokens(error)
                 failed_output = {}
+                cost: Decimal | None
                 if isinstance(error, UnusableReply):
                     cost = catalog.cost_usd(
                         model,
