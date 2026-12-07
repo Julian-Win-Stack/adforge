@@ -18,7 +18,7 @@ from jobs.models import Job, ProducedItem
 from jobs.pace import END_CARD_SECONDS
 from jobs.plan_form import EARLIER_PRESENTER
 
-from .conftest import FACTS_OK, NO_CHOICES, HeldSteps, checked_plan
+from .conftest import NO_CHOICES, HeldSteps, checked_plan
 from .test_producer_assemble import assemble, finish
 from .test_write_plan import free_plan_from
 
@@ -36,7 +36,6 @@ def checked_demo(fake_model: FakeModel, page_read: str, say: Callable[..., None]
         speaker="Narrator",
         shows="The presenter turns the mug in their hands to show its shape and handle.",
     )
-    fake_model.respond("fact_check", FACTS_OK)
     fake_model.respond(
         "produce",
         turn(calls=[("write_plan", plan)]),

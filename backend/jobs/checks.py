@@ -1,6 +1,4 @@
-"""The planning checks, run on the script before anything is rendered: the fact check,
-the spoken clip estimate, and the owner's target length. What each model is handed,
-what it must hand back, and the rules it follows."""
+"""Speech timing, line shortening, and the standalone fact-check eval's answers."""
 
 from dataclasses import dataclass
 from typing import Literal, Self
@@ -108,14 +106,6 @@ Never ask the shop owner to settle the check.
 Give one sentence saying why, written for the shop owner."""
     + "\n"
     + OWNER_FACTS_RULE
-)
-
-PLAN_FORM_FACT_RULES = (
-    "A stated offer or reason to act now needs a source. Flag a spoken price when the "
-    "product page gives no price or the owner asked to leave it out. If the page gives "
-    "conflicting versions of a fact, report the claim unless the owner has resolved the "
-    "conflict in their own words. When the product describes a fictional story or world, "
-    "flag a line presenting it as real."
 )
 
 SHORTEN_LINE_INSTRUCTIONS = """\

@@ -38,7 +38,6 @@ from jobs.library import LookFrame, PagePhoto, library_of, watch_of
 from jobs.models import Job, PageVideoWatch, Product
 from jobs.notices import warnings_for_ad
 from jobs.threads import closing_its_connection
-from jobs.work import _video_transcripts
 
 from .conftest import (
     MUG_FRONT,
@@ -733,7 +732,9 @@ def test_two_videos_in_different_players_are_watched_at_once_into_moments_and_th
     assert [pulled] == product_videos.frames_of(demo, [0.5])
     assert product_videos.frames_of(demo, [0.5]) != product_videos.frames_of(demo, [0.0])
     # The Producer reads the transcript with the page and can find the look frames in the library.
-    transcripts = _video_transcripts(job)
+    transcripts = list(
+        job.product.videos.exclude(transcript="").values_list("transcript", flat=True)
+    )
     assert transcripts == ["Twist the lid."]
     (page_shown,) = given_tool("read_page")
     assert "Twist the lid." in page_shown["result"]
@@ -1010,7 +1011,7 @@ def test_a_video_that_doesnt_show_this_product_is_thrown_out_with_a_grey_notice(
     # No look frame entered the library.
     assert not [item for item in library_of(job) if isinstance(item.source, LookFrame)]
     assert not job.product.photos.exclude(from_video=None).exists()
-    assert _video_transcripts(job) == []
+    assert not job.product.videos.exclude(transcript="").exists()
     assert video_warnings(api, session_id) == [
         ("info", "Your page's video 1 doesn't show this product, so it is left out of the ad.")
     ]

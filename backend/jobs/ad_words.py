@@ -297,15 +297,6 @@ def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
     return path
 
 
-def text_for(job: Job, timeline: AdTimeline) -> list[str]:
-    page = job.words_page
-    assert page is not None
-    saved = _rendered_for(page, timeline)
-    if saved is None:
-        raise _RedrawNeeded(job, timeline)
-    return saved["text"]
-
-
 def _redraw(needed: _RedrawNeeded) -> None:
     job, timeline = needed.job, needed.timeline
     page = job.words_page
@@ -487,7 +478,11 @@ def findings_for(job: Job, review: words_page.ReviewRecord | None) -> list[str]:
         return []
     findings = []
     if not review["product_picture"]:
-        findings.append("The end card has no product picture from the library.")
+        findings.append(
+            "The end card has no product picture. The end card always shows a photo of the "
+            "product, even when the filmed shots show no people. A worn photo can be cropped "
+            "to the product."
+        )
     known, without_currency = _product_prices(job)
     if known and not _shows_price(review["card_text"], known, without_currency):
         findings.append("The end card has no price matching the product information.")

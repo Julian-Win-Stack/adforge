@@ -17,7 +17,6 @@ from .conftest import (
     NO_CHOICES,
     READABLE,
     HeldSteps,
-    facts_ok,
     handoffs,
     paid_for,
     recorded,
@@ -86,7 +85,6 @@ def video_scene_ready(
     )
     say(page_with_a_video)
     save_legacy_ad(a_plan(item_of(Job.objects.get(), "I104"), 1))
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     calling(fake_model, say, ("create_person", {}), ("run_planning_checks", NO_CHOICES))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     fake_model.answer_unscripted("produce", lambda _: turn())

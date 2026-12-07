@@ -10,7 +10,7 @@ from gateway.fake import FakeModel
 from jobs import library, plan_edits, work
 from jobs.models import ProducedItem, Scene
 
-from .conftest import NO_CHOICES, HeldSteps, facts_ok, handoffs, paid_for, results_of
+from .conftest import NO_CHOICES, HeldSteps, handoffs, paid_for, results_of
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_producer_broll import (
@@ -84,7 +84,6 @@ def new_line(fake_model: FakeModel, steps: HeldSteps, say: Say, number: int, lin
         ),
     )
     assert Scene.objects.get(number=number).line == line, results_of("edit_scene")[-1]
-    fake_model.respond("fact_check", facts_ok(number))
     owner_says(fake_model, say, "Go on", ("run_planning_checks", NO_CHOICES))
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     calling(fake_model, say, draw(number))

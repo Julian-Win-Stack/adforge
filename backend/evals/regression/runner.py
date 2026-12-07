@@ -182,16 +182,11 @@ class PlansBoundary:
             self.checkpoint("page", str(call.session_id))
         if job is None or not job.scenes.exists():
             return
-        if (
-            call.tool == "run_planning_checks"
-            and not job.scenes.filter(fact_checked=False).exists()
-            and why_the_checks_havent_passed(job) is None
-        ):
+        if call.tool == "run_planning_checks" and why_the_checks_havent_passed(job) is None:
             raise PlanReached()
         if self.checking or call.tool not in self.PLAN_EDITS:
             return
-        # The stored form already checked layout, timing and resources. Settle the
-        # ordinary fact checks before ending this stage or doing paid rendering.
+        # Run the timing checks before ending the planning stage or doing paid rendering.
         self.checking = True
         try:
             checked = ToolCall.objects.create(

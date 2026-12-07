@@ -14,7 +14,6 @@ def _planning_cost(*, page: bool = True) -> Decimal:
         # Reading the page, discussing and offering Ideas, writing the form and
         # checking it all use Producer turns. The form's own checks are local.
         "produce": (8, 15_000, 2_000),
-        "fact_check": (1, 18_000, 2_000),
         "pick_photos": (1, 15_000, 2_000),
         "pick_side_photos": (1, 15_000, 2_000),
         "label_photo": (10, 5_000, 500),

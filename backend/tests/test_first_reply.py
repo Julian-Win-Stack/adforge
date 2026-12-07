@@ -37,7 +37,6 @@ from .conftest import (
     READABLE,
     SHAMPOO_PICKED,
     FakeFirecrawl,
-    facts_ok,
     given_to_the_producer,
     handoffs,
     photo,
@@ -704,7 +703,6 @@ def test_the_regression_runner_waits_for_the_ideas_card_before_choosing(
     store, scenario = saved_scenario
     fake_model.respond("check_page", READABLE)
     fake_model.respond(PURPOSE, {"text": "This is a shampoo. Three ideas are on the way."})
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     fake_model.respond(
         "produce",
         turn(calls=[("show_plan_card", REGRESSION_CARD)]),

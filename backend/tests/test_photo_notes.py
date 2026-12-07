@@ -13,7 +13,6 @@ from jobs.library_sheets import tile_text
 from jobs.models import Job
 
 from .conftest import (
-    FACTS_OK,
     MUG_SIDE,
     NO_CHOICES,
     PRODUCT_PAGE,
@@ -72,7 +71,6 @@ def test_a_small_photo_is_described_and_still_used_as_a_reference(
     job.product.library.filter(number=front.number).update(pixel_note="160 x 200 px, soft")
     plan = free_plan_from(plan_for_scenes(BROLL_PLAN))
     producer.told("Plan it.", ("write_plan", plan), "Planned.")
-    fake_model.respond("fact_check", FACTS_OK)
     producer.told("Go ahead.", ("create_person", {}), ("run_planning_checks", NO_CHOICES), "Ready.")
     producer.told(
         "Look at its front.", ("see", {"what": "library_item", "scene": None, "number": 1}), "Seen."

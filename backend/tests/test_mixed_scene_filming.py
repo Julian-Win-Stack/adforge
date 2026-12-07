@@ -27,7 +27,6 @@ from jobs.plan_form import EARLIER_PRESENTER
 from .conftest import (
     NO_CHOICES,
     ScriptedProducer,
-    facts_ok,
     handoffs,
     paid_for,
     results_of,
@@ -90,7 +89,6 @@ def test_a_music_only_scene_without_a_planned_photo_or_colour_can_be_filmed(
         product_page_url,
         plan(scenes=[scene], person=None, voice=None, product_colour=None),
     )
-    fake_model.respond("fact_check", facts_ok(1))
     producer.told("Check the plan.", ("run_planning_checks", NO_CHOICES), "The plan is checked.")
     assert "checks passed" in results_of("run_planning_checks")[-1]
 
@@ -271,7 +269,6 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     arguments = plan(**({"look": look, "clip_look": CLIP_LOOK} if look else {}))
     _write(producer, fake_model, product_page_url, arguments)
-    fake_model.respond("fact_check", facts_ok(1, 2, 3))
     producer.told(
         "Go ahead and film.",
         ("read_ad", {"scene": None}),
