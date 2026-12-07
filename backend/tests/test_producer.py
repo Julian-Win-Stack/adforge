@@ -339,19 +339,14 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         "buy_reasons",
         "ideas",
     ]
-    assert "own_gift_box_photo" in card_form["required"]
-    assert card_form["properties"]["own_gift_box_photo"]["anyOf"] == [
-        {"type": "integer"},
-        {"type": "null"},
-    ]
+    assert "own_gift_box_photo" not in card_form["properties"]
     card_types = card_form["$defs"]
     assert "seconds" not in card_types["OneAgentIdea"]["properties"]
     idea_boxes = card_types["OneAgentIdea"]["required"]
     assert idea_boxes[:5] == ["story", "built_on", "feeling", "reason_seen", "special_shot"]
     assert idea_boxes.index("kind") < idea_boxes.index("title") < idea_boxes.index("opens")
     assert idea_boxes.index("opens") < idea_boxes.index("shots")
-    assert "shows_gift_box" in idea_boxes
-    assert card_types["OneAgentIdea"]["properties"]["shows_gift_box"]["type"] == "boolean"
+    assert "shows_gift_box" not in card_types["OneAgentIdea"]["properties"]
     assert card_types["Shot"]["required"] == [
         "shows",
         "product_where",

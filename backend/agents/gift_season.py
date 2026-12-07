@@ -34,9 +34,6 @@ def note_for(day: datetime.date) -> str:
         "happens in it is yours to choose. The gift idea is one option among the three; "
         "recommend the idea that shows what is special about this item best. Leave the gift "
         "idea out only when nobody would give this product as a present or the shop owner "
-        "asked for other ideas, and say why in one line. Mention the shop's "
-        f"own gift box, wrap or note, or a delivery-before-{season.name} date, only when the "
-        "page states it, and show the shop's own packaging only from a photo of it. A gift in "
-        "the story is wrapped by the giver, a plain parcel or gift box in seasonal wrap with no "
-        "shop name, logo or printing, and can always be shown."
+        "asked for other ideas, and say why in one line. Mention a "
+        f"delivery-before-{season.name} date only when the page states it."
     )

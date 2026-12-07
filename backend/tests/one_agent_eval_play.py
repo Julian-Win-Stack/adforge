@@ -150,7 +150,6 @@ NO_FACE_IDEA = {
         "A person appears only from the shoulders down, holding the mug to show its size."
     ),
     "face_on_screen": "people_without_face",
-    "shows_gift_box": False,
     "spoken_lines": 0,
     "feeling": "The mug looks calm and made to be held every morning.",
 }
@@ -558,7 +557,6 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
                 else "No one. Only a hand enters the product shot."
             ),
             "face_on_screen": "face_shows_feeling" if talking_idea else "no_one",
-            "shows_gift_box": False,
             "spoken_lines": 2 if talking_idea else 0,
             "feeling": "Seeing the mug in both hands makes its size feel familiar.",
         },
@@ -570,7 +568,6 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
                 **idea,
                 "who_is_on_screen": "No one. Only a hand enters the product shot.",
                 "face_on_screen": "no_one",
-                "shows_gift_box": False,
                 "spoken_lines": 0,
             }
             for idea in ideas

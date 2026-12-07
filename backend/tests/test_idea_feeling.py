@@ -37,7 +37,6 @@ def _directions() -> list[dict[str, Any]]:
             "length_reason": "The idea shows one change.",
             "who_is_on_screen": people,
             "face_on_screen": "no_one" if people.startswith("No one") else "face_shows_feeling",
-            "shows_gift_box": False,
             "spoken_lines": lines,
             "feeling": feeling,
         }
@@ -96,7 +95,6 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
                     "face_on_screen",
                     "spoken_lines",
                     "shots",
-                    "shows_gift_box",
                     "special_shot",
                     "reason_seen",
                 }
