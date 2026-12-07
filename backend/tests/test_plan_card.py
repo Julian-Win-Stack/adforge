@@ -80,6 +80,8 @@ def _card_idea(idea: dict[str, Any]) -> dict[str, Any]:
         "face_on_screen": "no_one",
         "spoken_lines": 0,
         "feeling": "It feels easy to choose what fits.",
+        "who_in_it": "Product only",
+        "sells": f"what makes {idea['title']} different",
     }
 
 
@@ -233,7 +235,8 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
                 **idea,
                 "shots": SHOWN_SHOTS,
                 "length_reason": "That gives the moment time to play at real speed.",
-                "feeling": "It feels easy to choose what fits.",
+                "facts": ["Product only", "No talking", "2 shots"],
+                "sells": f"what makes {idea['title']} different",
                 "different_from_video": "",
             }
             for idea in ideas
@@ -280,6 +283,8 @@ def test_a_worker_resumes_an_unfinished_ideas_call_from_before_story_and_key_mom
     for idea in checkpoint.arguments["ideas"]:
         del idea["story"]
         del idea["key_moment"]
+        del idea["who_in_it"]
+        del idea["sells"]
     checkpoint.save(update_fields=["arguments"])
     the_producer_died(session_id)
     producer.fake_model.answer_unscripted("produce", lambda _: turn())
@@ -291,9 +296,13 @@ def test_a_worker_resumes_an_unfinished_ideas_call_from_before_story_and_key_mom
     saved = PlanCard.objects.get(tool_call=checkpoint)
     assert _the_card(api, session_id)["id"] == saved.pk
     assert all(
-        "story" not in idea and "key_moment" not in idea
+        not {"story", "key_moment", "who_in_it", "sells"} & idea.keys()
         for idea in saved.card["questions"][0]["choices"]
     )
+    [shown_ideas, *_] = _the_card(api, session_id)["questions"]
+    for shown, idea in zip(shown_ideas["choices"], IDEAS, strict=True):
+        assert shown["facts"] == ["No talking", "2 shots"]
+        assert shown["sells"] == idea["built_on"]
     producer.fake_model.respond("produce", turn(says="I'll plan the chosen idea."))
     assert _answer(api, session_id, saved.pk, use_picks=True).status_code == 201
 

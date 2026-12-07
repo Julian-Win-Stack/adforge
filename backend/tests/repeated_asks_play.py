@@ -267,6 +267,8 @@ def make_the_ad(
                 "key_moment": "",
                 "face_on_screen": "face_shows_feeling",
                 "spoken_lines": sum(bool(scene["line"]) for scene in plan["scenes"]),
+                "who_in_it": "A person",
+                "sells": "what it does",
                 "feeling": "It feels easier to get a familiar task done.",
             }
             for kind, title, opening in (

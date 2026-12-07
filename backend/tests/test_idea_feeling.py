@@ -39,6 +39,8 @@ def _directions() -> list[dict[str, Any]]:
             "key_moment": f"The product settles into place in {title}.",
             "face_on_screen": "no_one" if people.startswith("No one") else "face_shows_feeling",
             "spoken_lines": lines,
+            "who_in_it": "A person",
+            "sells": "what it does",
             "feeling": feeling,
         }
         for kind, title, reason, opens, people, lines, feeling in (
@@ -105,8 +107,18 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
                     "shots",
                     "special_shot",
                     "reason_seen",
+                    "feeling",
+                    "who_in_it",
                 }
             },
+            "facts": [
+                idea["who_in_it"],
+                "No talking"
+                if not idea["spoken_lines"]
+                else f"{idea['spoken_lines']} spoken line"
+                + ("s" if idea["spoken_lines"] > 1 else ""),
+                "2 shots",
+            ],
             "shots": [{"shows": shot["shows"]} for shot in idea["shots"]],
             "different_from_video": "",
             "seconds": 15,

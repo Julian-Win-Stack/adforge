@@ -1673,9 +1673,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 .plan-card-opens,
-.plan-card-feeling,
+.plan-card-facts,
+.plan-card-sells,
 .plan-card-shots,
 .plan-card-why,
+.plan-card-inner,
 .plan-card-difference {
   grid-column: 2 / -1;
 }
@@ -1685,19 +1687,42 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-14);
 }
 
-.plan-card-row:has(.plan-card-shots) .plan-card-opens {
+.plan-card-row:has(.plan-card-shots-toggle) .plan-card-opens {
   padding-top: 2px;
   color: var(--text);
 }
 
-.plan-card-feeling,
+.plan-card-facts {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.plan-card-sells,
 .plan-card-shots {
   color: var(--text-2);
   font-size: var(--font-size-13);
 }
 
-.plan-card-feeling-label {
+.plan-card-sells-label {
   font-weight: 500;
+}
+
+.plan-card-inner {
+  display: flex;
+  justify-self: start;
+  padding-top: 4px;
+}
+
+.plan-card-shots-toggle {
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.plan-card-shots-toggle:hover {
+  color: var(--text);
 }
 
 .plan-card-shots {
@@ -1719,6 +1744,11 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 .plan-card-difference {
   color: var(--text-3);
   font-size: var(--font-size-13);
+}
+
+.plan-card-why-label {
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 .plan-card-difference strong {

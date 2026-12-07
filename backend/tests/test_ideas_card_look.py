@@ -1,10 +1,13 @@
-"""The Ideas card shows each whole ad in short lines the owner can scan (#1257)."""
+"""The Ideas card shows each whole ad in short lines the owner can scan (#1257, #1347)."""
 
+import copy
 from typing import Any
 
 import pytest
 from rest_framework.test import APIClient
 
+from agents import plan_card
+from agents.models import ToolCall
 from gateway.fake import turn
 from jobs.models import PlanCard
 
@@ -19,6 +22,8 @@ pytestmark = [
 
 def _idea(title: str, sentence: str, feeling: str, shots: list[str]) -> dict[str, Any]:
     return {
+        "who_in_it": "Father and daughter, faces shown",
+        "sells": "a gift that keeps her warm",
         "kind": "Gift moment",
         "title": title,
         "story": " ".join(shots),
@@ -81,17 +86,107 @@ IDEAS = [
 LOOK_CARD: dict[str, Any] = {**CARD, "ideas": IDEAS}
 
 
-def test_the_card_shows_each_ideas_sentence_feeling_and_shots_without_their_timing(
+def test_the_card_shows_each_idea_as_a_name_a_sentence_a_facts_line_and_a_sells_line(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url, card=LOOK_CARD)
 
-    [ideas, *_] = _the_card(api, session_id)["questions"]
+    card = _the_card(api, session_id)
+    [ideas, *_] = card["questions"]
     for shown, idea in zip(ideas["choices"], IDEAS, strict=True):
+        assert shown["title"] == idea["title"]
         assert shown["opens"] == idea["opens"]
-        assert shown["feeling"] == idea["feeling"]
+        assert shown["facts"] == ["Father and daughter, faces shown", "No talking", "3 shots"]
+        assert shown["sells"] == "a gift that keeps her warm"
         assert shown["shots"] == [{"shows": shot["shows"]} for shot in idea["shots"]]
-        assert "who_is_on_screen" not in shown and "spoken_lines" not in shown
+        assert "feeling" not in shown
+        for hidden in ("who_is_on_screen", "spoken_lines", "face_on_screen", "who_in_it"):
+            assert hidden not in shown
+    assert card["pick_why"] == LOOK_CARD["pick_why"]
+    stored = PlanCard.objects.get(session_id=session_id).card["questions"][0]["choices"]
+    assert [idea["feeling"] for idea in stored] == [idea["feeling"] for idea in IDEAS]
+    assert [idea["kind"] for idea in stored] == [idea["kind"] for idea in IDEAS]
+
+
+@pytest.mark.parametrize(
+    ("boxes", "facts"),
+    [
+        ({"who_in_it": "Product only"}, ["Product only", "No talking", "3 shots"]),
+        (
+            {"who_in_it": "A hand and wrist, no face"},
+            ["A hand and wrist, no face", "No talking", "3 shots"],
+        ),
+        ({"spoken_lines": 1}, ["Father and daughter, faces shown", "1 spoken line", "3 shots"]),
+        ({"spoken_lines": 2}, ["Father and daughter, faces shown", "2 spoken lines", "3 shots"]),
+        # The face box is about the main moment only: people elsewhere still show.
+        (
+            {"face_on_screen": "no_one", "who_in_it": "Mother and daughter, faces shown"},
+            ["Mother and daughter, faces shown", "No talking", "3 shots"],
+        ),
+    ],
+)
+def test_the_facts_line_is_built_from_the_ideas_boxes(
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    boxes: dict[str, Any],
+    facts: list[str],
+) -> None:
+    ideas = [{**idea, **boxes} for idea in IDEAS]
+    _card_shown(producer, product_page_url, card={**LOOK_CARD, "ideas": ideas})
+
+    [ideas_shown, *_] = _the_card(api, session_id)["questions"]
+    assert ideas_shown["choices"][0]["facts"] == facts
+
+
+def test_a_blank_who_or_sells_line_shows_without_it_and_the_producer_is_told(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    ideas = [{**IDEAS[0], "who_in_it": " ", "sells": ""}, *IDEAS[1:]]
+    _card_shown(producer, product_page_url, card={**LOOK_CARD, "ideas": ideas})
+
+    [ideas_shown, *_] = _the_card(api, session_id)["questions"]
+    first = ideas_shown["choices"][0]
+    assert first["facts"] == ["No talking", "3 shots"]
+    assert first["sells"] == IDEAS[0]["built_on"]
+    answer = ToolCall.objects.get(tool="show_plan_card").result
+    assert "The Ideas card is shown." in answer
+    assert "idea 1's who_in_it was blank, so its facts line has no who" in answer
+    assert "idea 1's sells was blank, so its Sells line shows built_on as written" in answer
+
+
+def test_the_who_and_sells_lines_never_reach_the_later_steps(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    card_id = _the_card(api, session_id)["id"]
+    producer.fake_model.respond("produce", turn(says="On it."))
+
+    assert _answer(api, session_id, card_id, ideas=[0]).status_code == 201
+
+    told = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
+    assert "Father and daughter" not in told and "a gift that keeps her warm" not in told
+    card = PlanCard.objects.get(pk=card_id)
+    before = PlanCard(card=copy.deepcopy(card.card), answer=card.answer)
+    for idea in before.card["questions"][0]["choices"]:
+        del idea["who_in_it"], idea["sells"]
+    assert plan_card.for_producer(card) == plan_card.for_producer(before)
+
+
+def test_an_older_whole_ad_card_without_the_new_lines_still_shows(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=LOOK_CARD)
+    saved = PlanCard.objects.get(session_id=session_id)
+    for idea in saved.card["questions"][0]["choices"]:
+        del idea["who_in_it"], idea["sells"]
+    saved.save(update_fields=["card"])
+
+    [ideas, *_] = _the_card(api, session_id)["questions"]
+    assert ideas["choices"][0]["facts"] == ["No talking", "3 shots"]
+    assert ideas["choices"][0]["sells"] == IDEAS[0]["built_on"]
+    assert ideas["choices"][0]["title"] == IDEAS[0]["title"]
 
 
 def test_after_the_go_each_ad_is_confirmed_with_its_own_sentence_and_the_producer_reads_its_shots(
