@@ -929,6 +929,9 @@ class PlanCardChangesSerializer(serializers.Serializer[None]):
     ideas = serializers.ListField(
         child=serializers.IntegerField(min_value=0), required=False, default=list, max_length=3
     )
+    idea = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=plan_card.MOST_IDEA_CHARACTERS
+    )
 
 
 @api_view(["POST"])
@@ -951,7 +954,12 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
         try:
-            message = plan_card.ask_changes(card, notes, changing.validated_data["ideas"])
+            message = plan_card.ask_changes(
+                card,
+                notes,
+                changing.validated_data["ideas"],
+                changing.validated_data["idea"],
+            )
         except plan_card.Replaced:
             post_notice(
                 notices.product_for(found),
