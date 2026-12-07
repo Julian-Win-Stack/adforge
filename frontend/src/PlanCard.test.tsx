@@ -234,8 +234,8 @@ const NEEDED_LENGTH = {
 
 const NEEDED_IDEAS = [
   { ...idea("The first harvest", "Product demo", 22), length_reason: "Four steps at real speed." },
-  { ...idea("A slow weekend", "Gift", 18), length_reason: "One reaction and the after." },
-  { ...idea("A packed lunch", "Daily routine", 15), length_reason: "Three quick beats." },
+  { ...idea("A slow weekend", "Gift", 23), length_reason: "One reaction and the after." },
+  { ...idea("A packed lunch", "Daily routine", 14), length_reason: "Three quick beats." },
 ];
 
 function neededCard(extra: Partial<PlanCard> = {}): PlanCard {
@@ -250,34 +250,43 @@ function neededCard(extra: Partial<PlanCard> = {}): PlanCard {
 }
 
 test(
-  "the length step offers the length the selected idea needs, then 15 and 30 seconds",
+  "the length step offers about 15 and about 30 seconds, the idea's own length picked",
   { timeout: 15_000 },
   async () => {
     const posted = await session([LINK, said("agent", "", { plan_card: neededCard() })]);
     const card = within(screen.getByRole("form", { name: "Ideas card" }));
-    const needs = (seconds: number) =>
-      card.getByRole("radio", { name: `About ${seconds} seconds` });
+    const short = () => card.getByRole("radio", { name: "About 15 seconds" });
+    const long = () => card.getByRole("radio", { name: "About 30 seconds" });
+    const offered = () =>
+      card.getAllByRole("radio").map((radio) => radio.getAttribute("aria-label"));
     expect(card.queryByText(/· \d+ s/)).toBeNull();
     await userEvent.click(next());
-    expect(within(needs(22)).getByText("Agent's pick")).toBeTruthy();
-    expect(within(needs(22)).getByText("Four steps at real speed.")).toBeTruthy();
-    expect(needs(22).getAttribute("aria-checked")).toBe("true");
-    expect(card.getByRole("radio", { name: "15 seconds" })).toBeTruthy();
-    expect(card.getByRole("radio", { name: "30 seconds" })).toBeTruthy();
+    expect(offered()).toEqual(["About 15 seconds", "About 30 seconds"]);
+    expect(within(short()).getByText("Agent's pick")).toBeTruthy();
+    expect(within(short()).getByText("Four steps at real speed.")).toBeTruthy();
+    expect(within(short()).getByText(/the price shows sooner/)).toBeTruthy();
+    expect(within(long()).getByText(/more chances of a flaw/)).toBeTruthy();
+    expect(short().getAttribute("aria-checked")).toBe("true");
 
+    // An idea of 23 seconds or more is about 30 seconds.
     await userEvent.click(back());
     await userEvent.click(card.getByRole("button", { name: "The first harvest" }));
     await userEvent.click(card.getByRole("button", { name: "A slow weekend" }));
     await userEvent.click(next());
-    expect(within(needs(18)).getByText("One reaction and the after.")).toBeTruthy();
+    expect(offered()).toEqual(["About 15 seconds", "About 30 seconds"]);
+    expect(within(long()).getByText("Agent's pick")).toBeTruthy();
+    expect(within(long()).getByText("One reaction and the after.")).toBeTruthy();
+    expect(within(long()).getByText(/more chances of a flaw/)).toBeTruthy();
+    expect(within(short()).getByText(/the price shows sooner/)).toBeTruthy();
+    expect(long().getAttribute("aria-checked")).toBe("true");
 
-    // An idea of 15 seconds hides the 15-second choice, so no length shows twice.
+    // An idea under 15 seconds is about 15 seconds, so 15 is never offered beside it.
     await userEvent.click(back());
     await userEvent.click(card.getByRole("button", { name: "A slow weekend" }));
     await userEvent.click(card.getByRole("button", { name: "A packed lunch" }));
     await userEvent.click(next());
-    expect(needs(15)).toBeTruthy();
-    expect(card.queryByRole("radio", { name: "15 seconds" })).toBeNull();
+    expect(offered()).toEqual(["About 15 seconds", "About 30 seconds"]);
+    expect(within(short()).getByText("Three quick beats.")).toBeTruthy();
 
     await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
     await waitFor(() => expect(posted[0]?.body).toEqual({ choices: {}, ideas: [2] }));
@@ -288,25 +297,28 @@ test("a tapped length stays while the ideas change and is sent by its index", as
   const posted = await session([LINK, said("agent", "", { plan_card: neededCard() })]);
   const card = within(screen.getByRole("form", { name: "Ideas card" }));
   await userEvent.click(next());
-  await userEvent.click(card.getByRole("radio", { name: "30 seconds" }));
+  await userEvent.click(card.getByRole("radio", { name: "About 30 seconds" }));
   await userEvent.click(back());
   await userEvent.click(card.getByRole("button", { name: "The first harvest" }));
-  await userEvent.click(card.getByRole("button", { name: "A slow weekend" }));
+  await userEvent.click(card.getByRole("button", { name: "A packed lunch" }));
   await userEvent.click(next());
-  expect(card.getByRole("radio", { name: "30 seconds" }).getAttribute("aria-checked")).toBe("true");
-  expect(card.getByRole("radio", { name: "About 18 seconds" }).getAttribute("aria-checked")).toBe(
+  expect(card.getByRole("radio", { name: "About 30 seconds" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  expect(card.getByRole("radio", { name: "About 15 seconds" }).getAttribute("aria-checked")).toBe(
     "false",
   );
 
   await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
-  await waitFor(() => expect(posted[0]?.body).toEqual({ choices: { length: 2 }, ideas: [1] }));
+  await waitFor(() => expect(posted[0]?.body).toEqual({ choices: { length: 2 }, ideas: [2] }));
 });
 
 test.each([
-  [{ plan: [1] }, "About 18 seconds"],
-  [{ plan: [0], length: 0 }, "About 22 seconds"],
-  [{ plan: [0], length: 1 }, "15 seconds"],
-  [{ plan: [0], length: 2 }, "30 seconds"],
+  [{ plan: [1] }, "About 30 seconds"],
+  [{ plan: [2] }, "About 15 seconds"],
+  [{ plan: [0], length: 0 }, "About 15 seconds"],
+  [{ plan: [0], length: 1 }, "About 15 seconds"],
+  [{ plan: [0], length: 2 }, "About 30 seconds"],
   [{ plan: [0], target_seconds: 20 }, "20 seconds"],
 ])("an answered card says the length it was sent with: %o", async (answer, words) => {
   await session([
@@ -669,23 +681,54 @@ test("a rejected answer keeps the card open and can be sent again", async () => 
   expect(posted[1].body).toEqual(posted[0].body);
 });
 
-test("a tapped 15 seconds shows as the idea's own length when the idea needs 15", async () => {
+test("a tapped About 30 on an idea that is about 30 makes the idea at its own length", async () => {
   const posted = await session([LINK, said("agent", "", { plan_card: neededCard() })]);
   const card = within(screen.getByRole("form", { name: "Ideas card" }));
   await userEvent.click(next());
-  await userEvent.click(card.getByRole("radio", { name: "15 seconds" }));
+  await userEvent.click(card.getByRole("radio", { name: "About 30 seconds" }));
   await userEvent.click(back());
   await userEvent.click(card.getByRole("button", { name: "The first harvest" }));
-  await userEvent.click(card.getByRole("button", { name: "A packed lunch" }));
+  await userEvent.click(card.getByRole("button", { name: "A slow weekend" }));
   await userEvent.click(next());
-  expect(card.queryByRole("radio", { name: "15 seconds" })).toBeNull();
-  expect(card.getByRole("radio", { name: "About 15 seconds" }).getAttribute("aria-checked")).toBe(
+  expect(card.getAllByRole("radio")).toHaveLength(2);
+  expect(card.getByRole("radio", { name: "About 30 seconds" }).getAttribute("aria-checked")).toBe(
     "true",
   );
 
   await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
-  await waitFor(() => expect(posted[0]?.body).toEqual({ choices: { length: 1 }, ideas: [2] }));
+  await waitFor(() => expect(posted[0]?.body).toEqual({ choices: {}, ideas: [1] }));
 });
+
+test.each([
+  [8, ["About 8 seconds", "About 15 seconds", "About 30 seconds"]],
+  [12, ["About 15 seconds", "About 30 seconds"]],
+  [33, ["About 15 seconds", "About 30 seconds"]],
+  [45, ["About 15 seconds", "About 30 seconds", "About 45 seconds"]],
+])(
+  "an idea of %i seconds is offered as about 15 or 30 only within 3 seconds of them",
+  async (seconds, offered) => {
+    const planCard = neededCard();
+    const own = { ...idea("A long walk", "Gift", seconds), length_reason: "Its own steps." };
+    planCard.questions = [
+      { key: "plan", asks: "Which idea?", choices: [own], pick: 0 },
+      NEEDED_LENGTH,
+    ];
+    await session([LINK, said("agent", "", { plan_card: planCard })]);
+    const card = within(screen.getByRole("form", { name: "Ideas card" }));
+    await userEvent.click(next());
+
+    const radios = card.getAllByRole("radio");
+    expect(radios.map((radio) => radio.getAttribute("aria-label"))).toEqual(offered);
+    const pick = card.getByRole("radio", { description: /Agent's pick/ });
+    expect(pick.getAttribute("aria-label")).toBe(
+      offered.includes(`About ${seconds} seconds`)
+        ? `About ${seconds} seconds`
+        : seconds < 23
+          ? "About 15 seconds"
+          : "About 30 seconds",
+    );
+  },
+);
 
 const SCARF: CardPlan = {
   ...idea("A father gives it to his daughter", "Gift moment", 15),
