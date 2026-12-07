@@ -26,6 +26,13 @@ SEND_NOW_CUT = (
     "read it first."
 )
 SEND_NOW_NOT_RUN = f"{SEND_NOW_CUT} Nothing was done."
+# What a call hands back when the shop owner wrote while the Producer was running the calls of
+# its turn (spec #1357): the calls not started yet wait, so their message is read first.
+OWNER_WROTE_NOT_RUN = (
+    "Not run. The shop owner wrote while you were working, so you read their message before "
+    "this call started. Nothing was done. Ask for it again if it is still wanted after what "
+    "they said."
+)
 
 
 def cut_by_send_now(session_id: UUID | str) -> bool:

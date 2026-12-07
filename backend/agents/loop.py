@@ -586,10 +586,33 @@ def _turns(
                 return WorkEnd(read_up_to)
             for number, call in enumerate(calls):
                 # A pause pressed meanwhile cuts the turn between its calls: the one running
-                # finishes, and settle answers the rest as not run.
+                # finishes, and settle answers the rest as not run. A message the owner wrote
+                # meanwhile stops the turn there too, for the next model call to read it.
+                if agent.pausable and not _is_cut(call) and _owner_wrote_since(session, read_up_to):
+                    for unrun in calls[number:]:
+                        _answer_unrun(unrun, cut.OWNER_WROTE_NOT_RUN)
+                    break
                 if not settle(agent, call, new=True):
                     _not_run(session, calls[number:])
                     break
+
+
+def _is_cut(call: ToolCall) -> bool:
+    """Whether `call`'s turn was cut by Pause or Send now: settle answers it as such."""
+    with transaction.atomic():
+        return cut.call_is_cut(call)
+
+
+def _owner_wrote_since(session: Session, read_up_to: int) -> bool:
+    """Whether the shop owner sent a message the Producer will be given after the turn that
+    read up to `read_up_to`: a pasted page is code's to read, and a message a check took
+    isn't given to it."""
+    return session.messages.filter(
+        role=Message.Role.USER,
+        seq__gt=read_up_to,
+        pasted_page=False,
+        taken_by_code=False,
+    ).exists()
 
 
 def _decide_which_arrived_mid_work(locked: Session) -> None:

@@ -83,7 +83,7 @@ What code tells the producer when the owner repeats an asked change. It includes
 The three choices the producer offers when a scene of a change spanning several scenes closes.
 
 **Interrupt**:
-A message that arrives while the producer is working. The producer decides what it means for work already in flight. It is given on the Producer's next model call, after the reply and tool call answers of the turn that never saw it, with one line from the app saying it arrived mid-work. It keeps that place and that line on every later turn.
+A message that arrives while the producer is working. The producer decides what it means for work already in flight. It is given on the Producer's next model call, which comes once the tool call running finishes (the turn's calls not started yet are not run), after the reply and tool call answers of the turn that never saw it, with one line from the app saying it arrived mid-work. It keeps that place and that line on every later turn.
 _Avoid_: Cancel, abort
 
 **Waiting message**:
