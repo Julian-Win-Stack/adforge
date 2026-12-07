@@ -28,6 +28,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "check_scene_picture": SCENE_PICTURE_VISION_MODEL,
     "describe_product_logo": SCENE_PICTURE_VISION_MODEL,
     "produce": PRODUCER_MODEL,
+    "summarize_producer": PRODUCER_MODEL,
     "file_regression_complaint": "gpt-6-luna",
     "check_page": "gpt-5-mini",
     "write_product_card": "gpt-5-mini",

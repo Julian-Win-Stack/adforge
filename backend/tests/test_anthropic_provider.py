@@ -84,16 +84,6 @@ def answer(text: str, *blocks: dict[str, Any], **changes: Any) -> Message:
     )
 
 
-@pytest.fixture
-def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[MagicMock]:
-    client = MagicMock()
-    settings.CLAUDE_API_KEY = "test-key"
-    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
-    gateway._anthropic.cache_clear()
-    yield client
-    gateway._anthropic.cache_clear()
-
-
 def test_the_producer_uses_opus_with_room_for_its_output_and_known_prices() -> None:
     model = catalog.MODEL_FOR_PURPOSE["produce"]
     assert model == "claude-opus-5-5"

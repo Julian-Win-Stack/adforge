@@ -5,17 +5,26 @@ import json
 import logging
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from time import sleep
 from typing import Any, cast
 
 import anthropic
 import httpx2
 from anthropic.types import (
+    AnthropicBetaParam,
     CacheControlEphemeralParam,
     Message,
     MessageParam,
     TextBlockParam,
     ToolParam,
+)
+from anthropic.types.beta import (
+    BetaCompactionConfigParam,
+    BetaMessageParam,
+    BetaOutputConfigParam,
+    BetaThinkingConfigAdaptiveParam,
+    BetaToolParam,
 )
 from django.conf import settings
 from openai.lib._pydantic import to_strict_json_schema
@@ -25,10 +34,12 @@ from adforge.retry import OutsideServiceDown, retry_after
 from .catalog import CLAUDE_MAX_OUTPUT_TOKENS
 from .claude_files import file_ids_for
 from .types import (
+    Happened,
     ModelRequestFailed,
     Said,
     Shown,
     StepFinished,
+    Summary,
     ToolRequest,
     ToolSpec,
     Turn,
@@ -43,6 +54,8 @@ logger = logging.getLogger(__name__)
 _TURN_MARK = {"type": "claude_turn"}
 _THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking"})
 _THINKING_BETA = "thinking-binding-controls-2026-08-01"
+_COMPACTION_BETA = "compact-2026-09-04"
+_SUMMARY_MAX_OUTPUT_TOKENS = 32_000
 _CACHE_CONTROL: CacheControlEphemeralParam = {"type": "ephemeral"}
 _STREAM_RETRY_DELAYS = (1, 2)
 _TRANSIENT_API_ERRORS = (
@@ -52,13 +65,22 @@ _TRANSIENT_API_ERRORS = (
 )
 
 
+@dataclass(frozen=True)
+class SummaryReply:
+    block: dict[str, Any]
+    fresh: int
+    read: int
+    written: int
+    output_tokens: int
+
+
 class AnthropicProvider:
     name = "anthropic"
 
     def __init__(self) -> None:
         self._client: anthropic.Anthropic | None = None
 
-    def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
+    def _sdk(self) -> anthropic.Anthropic:
         if self._client is None:
             if not settings.CLAUDE_API_KEY:
                 raise ModelRequestFailed("Set CLAUDE_API_KEY to enable Claude Producer turns.")
@@ -72,14 +94,63 @@ class AnthropicProvider:
             # It has no opt-out, so clear that layer before the client can send requests.
             client._custom_headers = {}
             self._client = client
+        return self._client
+
+    def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         try:
-            reply, mismatches, cache_end = _take_with_recovery(self._client, request)
+            reply, mismatches, cache_end = _take_with_recovery(self._sdk(), request)
         except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
             raise ModelRequestFailed(str(error)) from error
         logger.info("Claude turn on %s reported %d thinking mismatches", request.model, mismatches)
         return _read_turn(request, reply, mismatches, cache_end)
+
+    def summarize(self, request: TurnRequest, instructions: str) -> SummaryReply:
+        client = self._sdk()
+        thinking: BetaThinkingConfigAdaptiveParam = {"type": "adaptive"}
+        output_config: BetaOutputConfigParam = {"effort": "medium"}
+        compaction: BetaCompactionConfigParam = {"type": "summarize", "instructions": instructions}
+        betas: list[AnthropicBetaParam] = [_THINKING_BETA, _COMPACTION_BETA]
+        try:
+            messages, _ = _conversation(request, file_ids_for(client, request))
+            reply = client.beta.messages.create(
+                model=request.model,
+                max_tokens=_SUMMARY_MAX_OUTPUT_TOKENS,
+                system=_marked_instructions(request.instructions),
+                messages=cast(list[BetaMessageParam], messages),
+                tools=cast(list[BetaToolParam], [_tool(spec) for spec in request.tools]),
+                thinking=thinking,
+                output_config=output_config,
+                betas=betas,
+                compaction=compaction,
+            )
+        except _TRANSIENT_API_ERRORS as error:
+            raise OutsideServiceDown(str(error)) from error
+        except anthropic.APIError as error:
+            raise ModelRequestFailed(str(error)) from error
+
+        usage = tuple(reply.usage.iterations) if reply.usage.iterations else (reply.usage,)
+        fresh = sum(each.input_tokens or 0 for each in usage)
+        read = sum(each.cache_read_input_tokens or 0 for each in usage)
+        written = sum(each.cache_creation_input_tokens or 0 for each in usage)
+        output = sum(each.output_tokens or 0 for each in usage)
+        block = reply.content[0] if reply.content else None
+        if (
+            reply.stop_reason != "compaction"
+            or block is None
+            or block.type != "compaction"
+            or not block.content
+            or not block.signature
+        ):
+            raise UnusableReply(
+                f"Claude stopped with {reply.stop_reason!r} without a signed summary.",
+                input_tokens=fresh + read + written,
+                output_tokens=output,
+                cached_tokens=read,
+                cache_write_tokens=written,
+            )
+        return SummaryReply(block.to_dict(), fresh, read, written, output)
 
 
 def _take_with_recovery(
@@ -149,7 +220,7 @@ def _ask_once(
         tools=[_tool(spec) for spec in request.tools],
         thinking={"type": "adaptive"},
         output_config={"effort": "medium"},
-        extra_headers={"anthropic-beta": _THINKING_BETA},
+        extra_headers={"anthropic-beta": _turn_betas(request)},
     ) as stream:
         try:
             # The SDK keeps unknown fields on events but doesn't accumulate them from deltas.
@@ -186,6 +257,12 @@ def _ask_once(
     if transformations is None:
         transformations = (reply.model_extra or {}).get("input_transformations")
     return reply, _count_mismatches(transformations)
+
+
+def _turn_betas(request: TurnRequest) -> str:
+    if request.handoff.conversation and isinstance(request.handoff.conversation[0], Summary):
+        return f"{_THINKING_BETA},{_COMPACTION_BETA}"
+    return _THINKING_BETA
 
 
 def _marked_instructions(instructions: str) -> str | list[TextBlockParam]:
@@ -330,15 +407,50 @@ def _with_pictures(
 def _conversation(
     request: TurnRequest, file_ids: Mapping[str, str], *, with_thinking: bool = True
 ) -> tuple[list[dict[str, Any]], str]:
+    return _messages(
+        request.handoff.conversation,
+        file_ids,
+        previous_cache_end=request.previous_cache_end,
+        snapshot=request.handoff.snapshot,
+        with_thinking=with_thinking,
+    )
+
+
+def summary_cut(history: Sequence[Happened], keep: int) -> int | None:
+    """Find the first retained item using the same assistant grouping as a live turn."""
+    starts: list[int] = []
+    placeholder_ids = {picture.key: "" for item in history for picture in item.pictures}
+    _messages(history, placeholder_ids, assistant_starts=starts)
+    return starts[-keep] if len(starts) > keep else None
+
+
+def _messages(
+    history: Sequence[Happened],
+    file_ids: Mapping[str, str],
+    *,
+    previous_cache_end: str = "",
+    snapshot: str = "",
+    with_thinking: bool = True,
+    assistant_starts: list[int] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
     """Put a turn's calls together and give their results back in a single user message."""
     messages: list[dict[str, Any]] = []
     pending_results: list[dict[str, Any]] = []
     item_ends: list[tuple[str | None, dict[str, Any]]] = []
 
+    def merges(role: str) -> bool:
+        return bool(
+            messages
+            and messages[-1]["role"] == role
+            and messages[-1]["content"][0]["type"] != "compaction"
+        )
+
     def add(role: str, blocks: list[dict[str, Any]]) -> None:
-        if messages and messages[-1]["role"] == role:
+        if merges(role):
             messages[-1]["content"].extend(blocks)
         else:
+            if assistant_starts is not None and role == "assistant":
+                assistant_starts.append(_index)
             messages.append({"role": role, "content": blocks})
 
     def flush_results() -> None:
@@ -346,7 +458,11 @@ def _conversation(
             add("user", pending_results.copy())
             pending_results.clear()
 
-    for each in request.handoff.conversation:
+    for _index, each in enumerate(history):
+        if isinstance(each, Summary):
+            assert not messages and not pending_results
+            messages.append({"role": "assistant", "content": [each.block.copy()]})
+            continue
         if isinstance(each, Said):
             flush_results()
             blocks = _with_pictures(each.text, each.pictures, file_ids)
@@ -368,7 +484,7 @@ def _conversation(
         use = {"type": "tool_use", "id": each.call_id, "name": each.tool, "input": each.arguments}
         if each.reasoning:
             flush_results()
-        if messages and messages[-1]["role"] == "assistant":
+        if merges("assistant"):
             # When the Producer spoke on this turn, its words are already here.
             messages[-1]["content"] = thinking + messages[-1]["content"] + [use]
         else:
@@ -382,10 +498,11 @@ def _conversation(
         item_ends.append((each.source_id, result))
 
     flush_results()
-    cache_end = _mark_conversation(item_ends, request.previous_cache_end)
-    if request.handoff.snapshot:
-        add("user", [{"type": "text", "text": f"[System note] {request.handoff.snapshot}"}])
-    if not messages or messages[0]["role"] != "user":
+    cache_end = _mark_conversation(item_ends, previous_cache_end)
+    if snapshot:
+        add("user", [{"type": "text", "text": f"[System note] {snapshot}"}])
+    has_summary = bool(history and isinstance(history[0], Summary))
+    if not messages or (not has_summary and messages[0]["role"] != "user"):
         messages.insert(0, {"role": "user", "content": [{"type": "text", "text": "(start)"}]})
     return messages, cache_end
 

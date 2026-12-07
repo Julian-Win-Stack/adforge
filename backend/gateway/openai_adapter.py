@@ -40,6 +40,7 @@ from .types import (
     Said,
     Shown,
     StepFinished,
+    Summary,
     ToolRequest,
     ToolSpec,
     ToolUse,
@@ -471,6 +472,8 @@ def _conversation(request: TurnRequest) -> ResponseInputParam:
     images = iter(cast(tuple[LoadedImage, ...], request.images))
     items: ResponseInputParam = []
     for each in request.handoff.conversation:
+        if isinstance(each, Summary):
+            raise ModelRequestFailed("A Claude summary can only be replayed through Anthropic.")
         if isinstance(each, Said):
             items.append(
                 {

@@ -53,6 +53,7 @@ from . import (
     pause,
     plan_card,
     producer_page,
+    producer_summary,
     step_signals,
 )
 from .loop import (
@@ -131,6 +132,7 @@ def run_producer(session_id: str) -> None:
         logger.exception("The producer stopped in session %s", session_id)
         why = f"an unexpected error happened ({type(error).__name__}: {error})"
     else:
+        producer_summary.schedule_after_delivery(session)
         return
     finally:
         tracing.flush()

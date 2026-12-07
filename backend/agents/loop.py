@@ -51,6 +51,7 @@ from gateway.types import (
     Said,
     Shown,
     StepFinished,
+    Summary,
     ToolSpec,
     ToolUse,
     Turn,
@@ -647,11 +648,13 @@ def take_a_turn(
     your ad carried on". If the filter still refuses, agents other than the Producer can
     retry without any pictures. Raises the filter's BlockedBySafetyFilter when every try is
     refused. A `snapshot` is given after the conversation, as take_turn says."""
+    from .producer_summary import with_summaries
+
     refused_pictures = _refused_pictures(session, purpose)
 
     def show(omitted: Sequence[Image]) -> list[Happened]:
         request = _leaving_out(conversation, omitted, by_key=keep_first_pictures)
-        return first_pictures(request) if keep_first_pictures else request
+        return with_summaries(session, request) if keep_first_pictures else request
 
     first_request = show(refused_pictures)
     # A picture shown twice is one picture.
@@ -763,7 +766,9 @@ def without_refused_pictures(
 ) -> list[Happened]:
     """The conversation without the pictures the agent's model refused to look at in an
     earlier turn, each tool's result saying which of its pictures is left out."""
-    return _leaving_out(conversation, _refused_pictures(session, purpose))
+    return _leaving_out(
+        conversation, _refused_pictures(session, purpose), by_key=purpose == "produce"
+    )
 
 
 def _refused_pictures(session: Session, purpose: str) -> list[Image]:
@@ -778,9 +783,12 @@ def _refused_pictures(session: Session, purpose: str) -> list[Image]:
 SHOWN_EARLIER = "(this picture was already shown earlier in the conversation; not sent again)"
 
 
-def first_pictures(conversation: Sequence[Happened]) -> list[Happened]:
+def first_pictures(
+    conversation: Sequence[Happened], *, seen: set[str] | None = None
+) -> list[Happened]:
     """Keep a picture in its first place. Any later occurrence keeps its label."""
-    seen: set[str] = set()
+    if seen is None:
+        seen = set()
     kept: list[Happened] = []
     for each in conversation:
         if each.pictures:
@@ -828,6 +836,7 @@ def _pictures_left(each: Happened, pictures: list[Shown], explanation: str) -> H
         return each.model_copy(
             update={"pictures": pictures, "result": f"{each.result}\n{explanation}"}
         )
+    assert not isinstance(each, Summary)
     return each.model_copy(update={"pictures": pictures, "text": f"{each.text}\n{explanation}"})
 
 
@@ -1232,9 +1241,10 @@ def _only_withdrawn(
     ):
         return False
     given = last_turn_given(session, agent.purpose)
+    conversation = _shown_with_last_summary(session, given, conversation)
     return (
         not conversation
-        or _nothing_to_answer_since_its_last_turn(agent, session, conversation)
+        or _only_gained_its_answer(agent, given, conversation)
         or given is not None
         and len(conversation) == len(given)
         and all(_the_same(now, before) for now, before in zip(conversation, given, strict=True))
@@ -1248,6 +1258,24 @@ def _nothing_to_answer_since_its_last_turn(
     replied, and nothing has come since for it to answer. An agent started again after its
     worker stopped past its reply has nothing to do."""
     given = last_turn_given(session, agent.purpose)
+    conversation = _shown_with_last_summary(session, given, conversation)
+    return _only_gained_its_answer(agent, given, conversation)
+
+
+def _shown_with_last_summary(
+    session: Session, given: list[Happened] | None, conversation: list[Happened]
+) -> list[Happened]:
+    """Compare paid history with the cut in use when that earlier turn was taken."""
+    if given and isinstance(given[0], Summary):
+        from .producer_summary import with_summaries
+
+        return with_summaries(session, conversation, through=given[0].summary_id)
+    return conversation
+
+
+def _only_gained_its_answer(
+    agent: Agent, given: list[Happened] | None, conversation: list[Happened]
+) -> bool:
     if given is None:
         return False
     # Passive evidence can join a later turn, but it never starts a turn of its own.

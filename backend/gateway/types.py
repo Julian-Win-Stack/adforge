@@ -281,8 +281,17 @@ class StepFinished(ConversationItem):
         return dumped
 
 
+class Summary(ConversationItem):
+    """Claude's signed replacement for the older part of the Producer conversation."""
+
+    kind: Literal["summary"] = "summary"
+    summary_id: int
+    block: dict[str, Any]
+    pictures: ClassVar[tuple[Shown, ...]] = ()
+
+
 # One thing in an agent's conversation.
-type Happened = Said | ToolUse | StepFinished
+type Happened = Said | ToolUse | StepFinished | Summary
 
 
 class TurnHandoff(Handoff):

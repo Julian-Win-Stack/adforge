@@ -5,7 +5,7 @@ from collections.abc import Callable
 import pytest
 
 from gateway.fake import FakeModel, turn
-from gateway.types import ToolUse
+from gateway.types import Summary, ToolUse
 
 from .conftest import NO_CHOICES, READABLE, HeldSteps, handoffs
 from .legacy_ads import open_legacy_ad
@@ -56,6 +56,7 @@ def test_the_producer_can_read_an_archived_overlay_and_draw_without_its_words(
     producer_words = "\n".join(
         each.result if isinstance(each, ToolUse) else each.text
         for each in producer.handoff.conversation
+        if not isinstance(each, Summary)
     )
     if overlay:
         assert f'scene 2 "{overlay}"' in producer_words
