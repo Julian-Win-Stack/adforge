@@ -11,7 +11,6 @@ from gateway.catalog import (
 # Julian, Nov 25 2026: every gpt-6.1-sol job moves to gpt-6.2-sol, with no comparison test
 # (Oct 29 2026 19:12 every gpt-5.6-sol job had moved to gpt-6.1-sol the same way).
 MOVED_TO_6_2_SOL = (
-    "produce",
     "eval_judge_P1",
     "eval_judge_P4",
     "eval_judge_A11",
@@ -50,6 +49,11 @@ MOVED_TO_6_2_SOL = (
 @pytest.mark.parametrize("purpose", MOVED_TO_6_2_SOL)
 def test_each_job_that_was_on_gpt_6_1_sol_runs_on_gpt_6_2_sol(purpose: str) -> None:
     assert MODEL_FOR_PURPOSE[purpose] == "gpt-6.2-sol"
+
+
+def test_the_producer_runs_on_claude_opus_5_5() -> None:
+    # Julian, Dec 6 2026, #1295: choose Opus for the Producer after comparing its ads.
+    assert MODEL_FOR_PURPOSE["produce"] == "claude-opus-5-5"
 
 
 def test_no_job_runs_on_gpt_5_6_sol() -> None:

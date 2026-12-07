@@ -54,7 +54,7 @@ A required box may refuse a blank, but never judges what is written in it. A con
 - Azure (production and paid test runs): setup in `deploy/README.md`; getting on the VM, deploying and running ads there in `docs/azure.md`; run scripts in `scripts/ad-runs/`; API rate limits in `docs/rate-limits.md`.
 - **Never start a second Celery worker or restart the worker while ads are being made**: worker startup reconciles running steps and resumes checkpointed work (`carry_on_after_the_worker_starts` in `backend/agents/tasks.py`). `deploy.sh` checks first.
 - **Paid runs (evals and test ads):** copy saved runs as whole folders; watch the run's `STOP:` lines and tell Julian at once.
-- Paid services: OpenAI (pictures), Creatify/Boreal-H3 (scene clips), Firecrawl, ElevenLabs, fal. Text and vision models run on Azure OpenAI when its keys are set; Azure is paid by Julian, so keep usage reasonable and never call it free.
+- Paid services: the Producer runs on Claude Opus 5.5 through the Anthropic API, paid by Julian without credits. The other OpenAI text and vision jobs use Azure OpenAI when its keys are set. Julian pays for Azure too. Keep usage reasonable. Other paid services include OpenAI pictures, Creatify/Boreal-H3 scene clips, Firecrawl, ElevenLabs and fal.
 
 ## Gotchas
 
