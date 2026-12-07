@@ -238,11 +238,13 @@ test("opening a chat with a finished ad shows the panel: the video, Download and
   expect(parts.map((part) => part.textContent)).toEqual(["1", "2", "3"]);
   // Each as wide as its scene is long.
   expect(parts.map((part) => part.style.flexGrow)).toEqual(["4.5", "3.5", "7.25"]);
+  expect(within(panel()).getByText("Tap a scene to change only that scene.")).toBeTruthy();
+  // The Whole ad box shows; a scene's note box waits until a scene is opened.
   expect(
-    within(panel()).getByText("Tap a scene to jump to it and write what to change."),
-  ).toBeTruthy();
-  // No note box until a scene is opened.
-  expect(within(panel()).queryByRole("textbox")).toBeNull();
+    within(panel())
+      .getAllByRole("textbox")
+      .map((box) => box.getAttribute("placeholder")),
+  ).toEqual(["What should change in the whole ad?"]);
   // One ad: no tabs. The top bar's pill counts the finished ads.
   expect(within(panel()).queryByRole("tab")).toBeNull();
   expect(pill().textContent).toBe("Your ads · 1");

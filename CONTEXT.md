@@ -425,7 +425,7 @@ _Avoid_: References, inputs, pictures sent
 ### Fixing a scene
 
 **Note**:
-The shop owner's own words about a scene they were shown, such as "the tea should actually pour". The Producer files the requested result and works from the owner's words.
+The shop owner's own words about a scene they were shown, such as "the tea should actually pour", or about the whole ad, such as "the music is too sad". The Producer files the requested result and works from the owner's words.
 _Avoid_: Feedback, comment, complaint
 
 **Fix**:

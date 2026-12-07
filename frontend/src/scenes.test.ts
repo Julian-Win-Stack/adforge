@@ -4,11 +4,14 @@ import type { Attachment, CardVersion, Message, SceneStep } from "./api";
 import {
   noVersionPassed,
   notesMessage,
+  noteWhere,
+  notesInOrder,
   sceneCards,
   sceneNotes,
   suggestedNotes,
   versionOnShow,
 } from "./scenes";
+import { noteFiles } from "./sceneWork";
 import { EMPTY_SENT_LIST, sentListFixture } from "./sentListFixture";
 
 let seq = 0;
@@ -208,6 +211,49 @@ test("the notes message puts the typed words after a blank line", () => {
     "Scene 2: Slower\n\nAnd keep the music.",
   );
   expect(notesMessage([note(1, 1, 2, "Slower")], "   ", false)).toBe("Scene 2: Slower");
+});
+
+test("whole-ad notes come first in their ad, in the order added, and read as whole-ad lines", () => {
+  const whole = (id: number, ad: number, text: string) => ({ id, ad, scene: null, text });
+  const notes = [
+    note(1, 2, 3, "The bracelet looks blurry."),
+    whole(2, 2, "The music is too sad.\nMake it feel happier."),
+    note(3, 1, 1, "Warmer"),
+    whole(4, 2, "Show the price at the end."),
+  ];
+  expect(notesInOrder(notes).map(({ id }) => id)).toEqual([3, 2, 4, 1]);
+  expect(notesMessage(notes, "", true)).toBe(
+    "Ad 1, scene 1: Warmer\n" +
+      "Ad 2, whole ad: The music is too sad.\nMake it feel happier.\n" +
+      "Ad 2, whole ad: Show the price at the end.\n" +
+      "Ad 2, scene 3: The bracelet looks blurry.",
+  );
+  expect(notesMessage([whole(1, 1, " Faster "), note(2, 1, 2, "Slower")], "", false)).toBe(
+    "Whole ad: Faster\nScene 2: Slower",
+  );
+  expect(noteWhere(whole(1, 2, "x"), true)).toBe("Ad 2 · Whole ad");
+  expect(noteWhere(whole(1, 1, "x"), false)).toBe("Whole ad");
+  expect(noteWhere(note(1, 2, 3, "x"), true)).toBe("Ad 2 · Scene 3");
+});
+
+test("a whole-ad note carries no files, and a message whose notes are all on one ad names it", () => {
+  const photo = new File(["x"], "mug.png", { type: "image/png" });
+  expect(
+    noteFiles(
+      [
+        { id: 1, ad: 2, scene: null, text: "Faster", files: [] },
+        { id: 2, ad: 2, scene: 3, text: "Like this", files: [photo] },
+      ],
+      true,
+    ),
+  ).toEqual({
+    files: [photo],
+    ad: 2,
+    photoScenes: [3],
+    photoAds: [2],
+    videoScenes: [],
+    videoAds: [],
+  });
 });
 
 function suggesting(scene: number, text: string): Message {

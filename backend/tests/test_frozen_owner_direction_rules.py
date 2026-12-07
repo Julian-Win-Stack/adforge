@@ -5,7 +5,7 @@ import pytest
 from agents.producer import PRODUCER
 from agents.producer_versions import CreateMusic
 from jobs.checks import FACT_CHECK_INSTRUCTIONS
-from jobs.owner_direction import OWNER_CHANGE_QUESTION
+from jobs.owner_direction import OWNER_CHANGE_QUESTION, WHOLE_AD_NOTE
 from jobs.plan_form import PlanForm
 
 APP_LIMITS = {
@@ -66,3 +66,7 @@ def test_the_producer_alone_can_clarify_a_blocking_change_request() -> None:
         "starting that change." in OWNER_CHANGE_QUESTION
     )
     assert OWNER_CHANGE_QUESTION in PRODUCER.instructions
+
+
+def test_the_producer_is_told_what_a_whole_ad_note_means() -> None:
+    assert WHOLE_AD_NOTE in PRODUCER.instructions
