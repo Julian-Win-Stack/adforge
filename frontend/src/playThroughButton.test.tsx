@@ -8,9 +8,10 @@ import { SceneClipPlayer } from "./SceneClipPlayer";
 import { useSceneWork } from "./sceneWork";
 import { WatchPage } from "./WatchPage";
 
-// Spec #1413: a pressed video waits, showing "Preparing your video…", until it can play to
-// its end without stopping to load, then plays by itself. Each test states a line speed and a
-// press, and checks when the video starts.
+// Spec #1413: a video shows its picture and one round play button at once. Its ring fills as it
+// loads; a press waits, in the button's waiting state, until the video can play to its end
+// without stopping to load, then it plays by itself. Each test states a line speed and a press,
+// and checks what the viewer sees and when the video starts.
 
 afterEach(() => {
   cleanup();
@@ -18,7 +19,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const PREPARING = "Preparing your video…";
+/** The round button's state: "rest", "waiting", or null when it is gone. */
+function button(): string | null {
+  return screen.queryByRole("button", { name: "Play video" })?.getAttribute("data-state") ?? null;
+}
+
+/** How full the ring around the button is, 0 to 1. */
+function ring(): number {
+  return Number(document.querySelector(".video-play-fill")!.getAttribute("data-progress"));
+}
+
+/** The words under the button, or null when there are none. */
+function words(): string | null {
+  return document.querySelector(".video-play-words")?.textContent ?? null;
+}
 
 /** Gives a jsdom video the parts a browser has: a length, loaded stretches, play and pause. */
 function fakeVideo(video: HTMLVideoElement, duration = 15) {
@@ -61,10 +75,13 @@ function fakeVideo(video: HTMLVideoElement, duration = 15) {
     video.dispatchEvent(new Event("pause"));
   };
   const self = {
-    /** Seconds of the video loaded from its start. */
+    /** Seconds of the video loaded from its start. The first ones paint its first picture. */
     load(seconds: number) {
+      const first = loaded === 0 && seconds > 0;
       loaded = Math.min(duration, seconds);
+      if (first) ready = Math.max(ready, HTMLMediaElement.HAVE_CURRENT_DATA);
       act(() => {
+        if (first) video.dispatchEvent(new Event("loadeddata"));
         video.dispatchEvent(new Event("progress"));
       });
     },
@@ -82,10 +99,15 @@ function fakeVideo(video: HTMLVideoElement, duration = 15) {
         vi.advanceTimersByTime(ms);
       });
     },
+    /** A start from anywhere: the controls once shown, the keyboard, a scene press. */
     press() {
       act(() => {
         void video.play();
       });
+    },
+    /** A press of the round play button. */
+    tap() {
+      fireEvent.click(screen.getByRole("button", { name: "Play video" }));
     },
     /** The video ran out of loaded picture at `at` while playing. */
     runDry(at: number) {
@@ -113,18 +135,127 @@ function fakeVideo(video: HTMLVideoElement, duration = 15) {
 
 async function sharedVideo() {
   vi.stubGlobal("fetch", async () => Response.json({ video: "/shared/c/video.mp4" }));
-  render(<WatchPage code="c" />);
-  const video = (await screen.findByLabelText("Shared video")) as HTMLVideoElement;
+  // Fake timers from the start: the video is watched from the moment it shows.
   vi.useFakeTimers();
+  render(<WatchPage code="c" />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const video = screen.getByLabelText("Shared video") as HTMLVideoElement;
   return fakeVideo(video);
 }
+
+test("before a press the picture shows one play button, with no controls and no words", async () => {
+  const video = await sharedVideo();
+  const element = screen.getByLabelText("Shared video") as HTMLVideoElement;
+  expect(button()).toBeNull();
+  video.load(0.5);
+  expect(button()).toBe("rest");
+  expect(element.controls).toBe(false);
+  expect(words()).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(document.body.textContent).not.toContain("Preparing your video");
+});
+
+test("a player whose browser paints nothing still shows its button after a second", () => {
+  vi.useFakeTimers();
+  render(
+    <SceneClipPlayer
+      url="/media/s1.mp4"
+      poster={null}
+      captions={[]}
+      scene={1}
+      label="Scene 1 clip"
+      autoPlay={false}
+      video={createRef<HTMLVideoElement>()}
+    />,
+  );
+  expect(button()).toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(1_000);
+  });
+  expect(button()).toBe("rest");
+});
+
+test("the ring fills as the video loads before any press, and fades once it is safe", async () => {
+  const video = await sharedVideo();
+  // Half a second of video each second: 9 seconds must be loaded to be safe.
+  video.arrive(0.5, 1_500);
+  const early = ring();
+  video.arrive(0.5, 1_500);
+  expect(ring()).toBeGreaterThan(early);
+  expect(ring()).toBeLessThan(1);
+  expect(document.querySelector(".video-play-ring")!.getAttribute("data-done")).toBeNull();
+  video.load(15);
+  expect(ring()).toBe(1);
+  expect(document.querySelector(".video-play-ring")!.getAttribute("data-done")).toBe("true");
+  expect(video.playing()).toBe(false);
+});
+
+test("an early tap waits with no words, says Starting… after 2 seconds, then plays", async () => {
+  const video = await sharedVideo();
+  const element = screen.getByLabelText("Shared video") as HTMLVideoElement;
+  video.load(0.5);
+  video.tap();
+  expect(video.playing()).toBe(false);
+  expect(button()).toBe("waiting");
+  expect(words()).toBeNull();
+  video.wait(1_750);
+  expect(words()).toBeNull();
+  video.wait(500);
+  expect(words()).toBe("Starting…");
+  expect(screen.getByRole("status").textContent).toBe("Starting…");
+
+  video.arrive(7, 1_250);
+  expect(video.playing()).toBe(true);
+  expect(button()).toBeNull();
+  expect(words()).toBeNull();
+  expect(element.controls).toBe(true);
+  expect(document.body.textContent).not.toContain("Preparing your video");
+});
+
+test("a tap when safe plays at once and turns the controls on", async () => {
+  const video = await sharedVideo();
+  const element = screen.getByLabelText("Shared video") as HTMLVideoElement;
+  video.load(15);
+  video.tap();
+  expect(video.playing()).toBe(true);
+  expect(button()).toBeNull();
+  expect(element.controls).toBe(true);
+});
+
+test("a second tap while waiting drops the start", async () => {
+  const video = await sharedVideo();
+  video.load(0.5);
+  video.tap();
+  expect(button()).toBe("waiting");
+  video.tap();
+  expect(button()).toBe("rest");
+  video.arrive(7, 2_000);
+  expect(video.playing()).toBe(false);
+});
+
+test("a video that runs dry in the middle says Loading… after 2 seconds", async () => {
+  const video = await sharedVideo();
+  video.arrive(2, 2_500);
+  video.press();
+  video.wait(2_000);
+  video.runDry(5);
+  video.wait(400);
+  expect(button()).toBe("waiting");
+  expect(words()).toBeNull();
+  // Slow arrival, so the stall rule does not start it first.
+  video.arrive(0.2, 2_000);
+  expect(words()).toBe("Loading…");
+  video.arrive(4, 1_000);
+  expect(video.playing()).toBe(true);
+  expect(button()).toBeNull();
+});
 
 test("a press on a fast line that has loaded enough plays at once", async () => {
   const video = await sharedVideo();
   video.arrive(4, 1000);
   video.press();
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("a video already loaded plays at once on any line", async () => {
@@ -132,19 +263,19 @@ test("a video already loaded plays at once on any line", async () => {
   video.load(15);
   video.press();
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("a press too early prepares the video, then plays it by itself", async () => {
   const video = await sharedVideo();
   video.press();
   expect(video.playing()).toBe(false);
-  expect(screen.getByRole("status").textContent).toBe(PREPARING);
+  expect(button()).toBe("waiting");
 
   // A 50 Mbps line: about 7 seconds of video arrive each second.
   video.arrive(7, 1_250);
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("a slow line waits until the rest will arrive before it is played", async () => {
@@ -154,12 +285,11 @@ test("a slow line waits until the rest will arrive before it is played", async (
   video.press();
   video.arrive(0.5, 14_000);
   expect(video.playing()).toBe(false);
-  const bar = document.querySelector<HTMLElement>(".video-preparing-bar > span")!;
-  expect(Number.parseFloat(bar.style.width)).toBeGreaterThan(80);
+  expect(ring()).toBeGreaterThan(0.8);
   // Measured from a stepped line, the speed reads a little low, so it waits a little more.
   video.arrive(0.5, 4_000);
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("a video that loads nothing more for 4 seconds plays anyway", async () => {
@@ -170,7 +300,7 @@ test("a video that loads nothing more for 4 seconds plays anyway", async () => {
   expect(video.playing()).toBe(false);
   video.wait(500);
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("a video that runs dry in the middle is prepared again and carries on", async () => {
@@ -186,11 +316,11 @@ test("a video that runs dry in the middle is prepared again and carries on", asy
   expect(video.playing()).toBe(true);
   video.wait(200);
   expect(video.playing()).toBe(false);
-  expect(screen.getByText(PREPARING)).toBeTruthy();
+  expect(button()).toBe("waiting");
 
   video.arrive(4, 1_000);
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("leaving the video while it prepares drops the start", async () => {
@@ -212,7 +342,7 @@ test("a chat clip starts loading with the press and prepares like the rest", () 
   video.press();
   expect(element.getAttribute("preload")).toBe("auto");
   expect(video.playing()).toBe(false);
-  expect(screen.getByText(PREPARING)).toBeTruthy();
+  expect(button()).toBe("waiting");
   video.arrive(7, 1_250);
   expect(video.playing()).toBe(true);
 });
@@ -254,15 +384,16 @@ test("the ads panel prepares its ad, and Mark a fix drops the pending start", as
   vi.stubGlobal("IntersectionObserver", undefined);
   vi.stubGlobal("fetch", async () => Response.json([]));
   const finished: Attachment = { position: 1, kind: "video", url: "/media/ad1.mp4", scene: null };
-  render(<Panel videos={[{ attachment: finished, message: 9 }]} />);
-  const element = (await screen.findByLabelText("Your ad's video")) as HTMLVideoElement;
   vi.useFakeTimers();
+  render(<Panel videos={[{ attachment: finished, message: 9 }]} />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const element = screen.getByLabelText("Your ad's video") as HTMLVideoElement;
   const video = fakeVideo(element);
   video.press();
-  expect(screen.getByText(PREPARING)).toBeTruthy();
+  expect(button()).toBe("waiting");
 
   fireEvent.click(screen.getByRole("button", { name: "Mark a fix" }));
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBe("rest");
   video.arrive(7, 2_000);
   expect(video.playing()).toBe(false);
 });
@@ -271,7 +402,7 @@ test("a pause from outside the controls while preparing drops the start", async 
   const video = await sharedVideo();
   video.press();
   video.pauseFromOutside();
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBe("rest");
   video.arrive(7, 2_000);
   expect(video.playing()).toBe(false);
 });
@@ -282,7 +413,7 @@ test("a press again once the video is safe plays at once", async () => {
   video.load(15);
   video.press();
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("a short wait the browser gets over by itself is left alone", async () => {
@@ -294,7 +425,7 @@ test("a short wait the browser gets over by itself is left alone", async () => {
   video.recover();
   video.wait(500);
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("a scene preview prepares like the rest", () => {
@@ -313,10 +444,10 @@ test("a scene preview prepares like the rest", () => {
   vi.useFakeTimers();
   const video = fakeVideo(ref.current!);
   video.press();
-  expect(screen.getByText(PREPARING)).toBeTruthy();
+  expect(button()).toBe("waiting");
   video.arrive(7, 1_250);
   expect(video.playing()).toBe(true);
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBeNull();
 });
 
 test("Mark a fix on a chat clip drops its pending start", () => {
@@ -337,9 +468,9 @@ test("Mark a fix on a chat clip drops its pending start", () => {
   vi.useFakeTimers();
   const video = fakeVideo(element);
   video.press();
-  expect(screen.getByText(PREPARING)).toBeTruthy();
+  expect(button()).toBe("waiting");
   fireEvent.click(screen.getByRole("button", { name: /^Mark a fix/ }));
-  expect(screen.queryByText(PREPARING)).toBeNull();
+  expect(button()).toBe("rest");
   video.arrive(7, 2_000);
   expect(video.playing()).toBe(false);
 });

@@ -14,7 +14,7 @@ import { SceneCardView } from "./ScenePanel";
 import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { ShareBox, ShareButton, useShare } from "./ShareVideo";
-import { PreparingVideo } from "./PreparingVideo";
+import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { cancelPreparing, usePlayThrough } from "./usePlayThrough";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
@@ -233,7 +233,8 @@ function AdView({
   const newest = videos.at(-1) ?? null;
   const older = videos.slice(0, -1);
   const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
-  const preparing = usePlayThrough(video, showing?.attachment.url ?? "");
+  const look = usePlayThrough(video, showing?.attachment.url ?? "");
+  const picture = pictureLook(look);
   const isNewest = showing === newest;
   const newestShare = useShare({
     sessionId: sessionId ?? "",
@@ -283,13 +284,14 @@ function AdView({
           <FullscreenFrame
             video={video}
             name={`Watch ${label}'s video full screen`}
-            className="results-panel-video-frame"
+            className="results-panel-video-frame play-through-frame"
           >
             <video
               ref={video}
               key={showing.attachment.url}
-              className="results-panel-video"
-              controls
+              className={`results-panel-video ${picture.className}`}
+              style={picture.style}
+              controls={look.started}
               playsInline
               preload="auto"
               src={showing.attachment.url}
@@ -300,7 +302,7 @@ function AdView({
               onEnded={() => setPlaying(false)}
               onTimeUpdate={(event) => setNow(event.currentTarget.currentTime)}
             />
-            {preparing.preparing && <PreparingVideo progress={preparing.progress} />}
+            <PlayThroughButton look={look} />
           </FullscreenFrame>
           {!isNewest && (
             <p className="results-panel-earlier-on" role="status">

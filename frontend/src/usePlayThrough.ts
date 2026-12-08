@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { playThrough } from "./playThrough";
 
-/** How often a preparing video checks how much has loaded. */
+/** How often a loading video checks how much has loaded. */
 const TICK_MS = 250;
 /** The loading speed is measured over about this much real time. */
 const SPEED_WINDOW_MS = 2000;
@@ -9,8 +9,11 @@ const SPEED_WINDOW_MS = 2000;
 const SPEED_MIN_MS = 1000;
 /** A video that has not loaded anything more for this long plays anyway. */
 const STALL_MS = 4000;
-/** A video that runs dry while playing for longer than this is prepared again. */
+/** A video that runs dry while playing for longer than this waits again. */
 const DRY_MS = 300;
+/** A player whose browser paints no first picture shows its play button after this anyway
+ * (iPhone Safari loads nothing before a press). */
+const PICTURE_LATE_MS = 1000;
 
 /** Seconds of the video loaded in all. Its growth is the loading speed, wherever the viewer
  * has seeked to. */
@@ -32,38 +35,71 @@ function loadedTo(video: HTMLVideoElement): number {
   return 0;
 }
 
-export type Preparing = {
-  /** True while the video waits to be safe to play through; show `PreparingVideo`. */
-  preparing: boolean;
-  /** How much of what is needed has loaded, 0 to 1. */
+/** What a player shows while its video loads (spec #1413). */
+export type PlayThroughState = {
+  /** The video has played at least once; from then on the browser's own controls show. */
+  started: boolean;
+  /** A press waits for the video to be safe to play through, and it plays by itself then. */
+  pending: boolean;
+  /** Playing now will not run dry before the end. */
+  safe: boolean;
+  /** How much of what is needed to be safe has loaded, 0 to 1. */
   progress: number;
+  /** Milliseconds the pending start has waited. */
+  waited: number;
+  /** How much of what was missing at the press has loaded since, 0 to 1. */
+  lift: number;
+  /** The player has a picture to show: its poster or the video's first frame. */
+  pictured: boolean;
 };
 
-/** The way to drop each preparing video's pending start. */
-const pending = new WeakMap<HTMLVideoElement, () => void>();
+export type PlayThrough = PlayThroughState & {
+  /** The round button's press: play (or wait to), or drop a pending start. */
+  press: () => void;
+};
+
+const AT_REST: PlayThroughState = {
+  started: false,
+  pending: false,
+  safe: false,
+  progress: 0,
+  waited: 0,
+  lift: 0,
+  pictured: false,
+};
+
+/** The way to drop each waiting video's pending start. */
+const pendings = new WeakMap<HTMLVideoElement, () => void>();
 
 /** Drops a video's pending start, for a control that takes the viewer away from it (Mark a
- * fix). A preparing video is already paused, so its `pause()` alone changes nothing. */
+ * fix). A waiting video is already paused, so its `pause()` alone changes nothing. */
 export function cancelPreparing(video: HTMLVideoElement | null) {
-  if (video) pending.get(video)?.();
+  if (video) pendings.get(video)?.();
 }
 
 /**
- * Holds a pressed play until the video can play to its end without stopping to load, and does
- * the same if it runs dry in the middle (spec #1413). Every way to start the video counts: its
- * controls, the keyboard, a `play()` call or `autoPlay`. `source` is the video's address, so a
- * new video is watched afresh.
+ * Watches a video from the moment it shows, and holds a press until the video can play to its
+ * end without stopping to load; does the same if it runs dry in the middle (spec #1413). Every
+ * way to start the video counts: the round button, its controls once shown, the keyboard, a
+ * `play()` call or `autoPlay`. `source` is the video's address, so a new video is watched
+ * afresh.
  */
 export function usePlayThrough(
   video: RefObject<HTMLVideoElement | null>,
   source: string,
-): Preparing {
-  const [state, setState] = useState({ preparing: false, progress: 0 });
+): PlayThrough {
+  const [state, setState] = useState<PlayThroughState>(AT_REST);
 
   useEffect(() => {
     const player = video.current;
     if (!player) return;
-    let preparing = false;
+    let shown: PlayThroughState = AT_REST;
+    let started = false;
+    let pending = false;
+    let pendingSince = 0;
+    let progressAtPress = 0;
+    let ringHigh = 0;
+    let pictured = Boolean(player.getAttribute("poster"));
     // Set while this hook pauses the video, so the pause it causes is not the viewer's.
     let ownPause = false;
     // Set after a stall: the browser plays as it would without this hook until the next pause.
@@ -104,38 +140,82 @@ export function usePlayThrough(
       });
     }
 
-    function stop() {
-      preparing = false;
-      clearInterval(tick);
-      tick = undefined;
-      setState({ preparing: false, progress: 0 });
-    }
-
-    function resume() {
-      stop();
-      // Chrome and iOS Safari count the viewer's earlier press, so this starts with sound.
-      void player!.play()?.catch(() => undefined);
-    }
-
-    function prepare(progress: number) {
-      preparing = true;
-      lastGrowth = Date.now();
-      mostLoaded = totalLoaded(player!);
-      setState({ preparing: true, progress });
-      if (!player!.paused) {
-        ownPause = true;
-        player!.pause();
+    function show(verdict: { safe: boolean; progress: number }) {
+      // The ring never runs backwards on screen while the speed estimate settles; it starts
+      // afresh only when a played video waits again.
+      ringHigh = Math.max(ringHigh, verdict.progress);
+      const lift =
+        pending && progressAtPress < 1
+          ? Math.min(1, Math.max(0, (verdict.progress - progressAtPress) / (1 - progressAtPress)))
+          : 0;
+      const next: PlayThroughState = {
+        started,
+        pending,
+        safe: verdict.safe,
+        progress: verdict.safe ? 1 : ringHigh,
+        waited: pending ? Date.now() - pendingSince : 0,
+        lift,
+        pictured,
+      };
+      if (
+        Object.entries(next).some(([key, value]) => shown[key as keyof PlayThroughState] !== value)
+      ) {
+        shown = next;
+        setState(next);
       }
-      clearInterval(tick);
-      tick = setInterval(() => {
-        const verdict = check();
+    }
+
+    /** Before the first start the ring fills as the video loads by itself; while a start is
+     * pending the video is checked until it is safe. */
+    function needsTick(verdict: { safe: boolean }) {
+      return pending || (!started && !verdict.safe && player!.preload === "auto");
+    }
+
+    function refresh() {
+      const verdict = check();
+      if (pending) {
         if (verdict.safe) return resume();
         if (Date.now() - lastGrowth >= STALL_MS) {
           letBrowser = true;
           return resume();
         }
-        setState({ preparing: true, progress: verdict.progress });
-      }, TICK_MS);
+      }
+      show(verdict);
+      if (needsTick(verdict)) {
+        tick ??= setInterval(refresh, TICK_MS);
+      } else {
+        clearInterval(tick);
+        tick = undefined;
+      }
+    }
+
+    function stop() {
+      pending = false;
+      refresh();
+    }
+
+    function resume() {
+      pending = false;
+      started = true;
+      refresh();
+      // Chrome and iOS Safari count the viewer's earlier press, so this starts with sound.
+      void player!.play()?.catch(() => undefined);
+    }
+
+    function wait(progress: number) {
+      pending = true;
+      if (started) ringHigh = 0;
+      // A pressed video shows that it is coming, picture or not.
+      pictured = true;
+      pendingSince = Date.now();
+      progressAtPress = progress;
+      lastGrowth = pendingSince;
+      mostLoaded = totalLoaded(player!);
+      if (!player!.paused) {
+        ownPause = true;
+        player!.pause();
+      }
+      refresh();
     }
 
     function onPlay() {
@@ -143,8 +223,10 @@ export function usePlayThrough(
       if (player!.preload !== "auto") player!.preload = "auto";
       if (letBrowser) return;
       const verdict = check();
-      if (!verdict.safe) prepare(verdict.progress);
-      else if (preparing) stop();
+      if (!verdict.safe) return wait(verdict.progress);
+      pending = false;
+      started = true;
+      refresh();
     }
 
     function onPause() {
@@ -154,16 +236,16 @@ export function usePlayThrough(
         return;
       }
       letBrowser = false;
-      if (preparing) stop();
+      if (pending) stop();
     }
 
     function onWaiting() {
-      if (preparing || letBrowser || player!.paused) return;
+      if (pending || letBrowser || player!.paused) return;
       clearTimeout(dry);
       dry = setTimeout(() => {
         if (player!.paused || player!.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
         const verdict = check();
-        if (!verdict.safe) prepare(verdict.progress);
+        if (!verdict.safe) wait(verdict.progress);
       }, DRY_MS);
     }
 
@@ -175,28 +257,47 @@ export function usePlayThrough(
       letBrowser = false;
     }
 
-    pending.set(player, () => {
-      if (preparing) stop();
+    function onPicture() {
+      if (pictured) return;
+      pictured = true;
+      refresh();
+    }
+
+    pendings.set(player, () => {
+      if (pending) stop();
     });
-    sample();
+    if (player.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) pictured = true;
+    const late = setTimeout(onPicture, PICTURE_LATE_MS);
     const listeners: [string, () => void][] = [
       ["play", onPlay],
       ["pause", onPause],
       ["waiting", onWaiting],
       ["playing", onPlaying],
-      ["progress", sample],
+      ["progress", refresh],
+      ["durationchange", refresh],
+      ["loadeddata", onPicture],
       ["ended", onEnded],
     ];
     for (const [name, listener] of listeners) player.addEventListener(name, listener);
+    refresh();
     return () => {
       for (const [name, listener] of listeners) player.removeEventListener(name, listener);
       clearInterval(tick);
       clearTimeout(dry);
-      pending.delete(player);
+      clearTimeout(late);
+      pendings.delete(player);
       samples = [];
-      if (preparing) setState({ preparing: false, progress: 0 });
+      setState(AT_REST);
     };
   }, [video, source]);
 
-  return state;
+  return {
+    ...state,
+    press: () => {
+      const player = video.current;
+      if (!player) return;
+      if (state.pending) cancelPreparing(player);
+      else void player.play()?.catch(() => undefined);
+    },
+  };
 }

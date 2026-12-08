@@ -490,7 +490,8 @@ test("shows a picture, plays a sound and plays a video the agent made", async ()
     "Your ad's video",
   );
   expect(video.tagName).toBe("VIDEO");
-  expect(video.hasAttribute("controls")).toBe(true);
+  // Before its first start the round button plays it; the browser's controls come after.
+  expect(video.hasAttribute("controls")).toBe(false);
   expect(video.getAttribute("src")).toBe("/media/jobs/1/ad.mp4");
   expect(
     within(screen.getByRole("list", { name: "Conversation" })).getByRole("button", {
