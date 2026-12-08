@@ -6,6 +6,7 @@ import {
   getMessagesSince,
   revisionOf,
   sameScenePlan,
+  savePlanCardDraft,
   sendMessage,
   pauseSession,
   startSession,
@@ -14,6 +15,7 @@ import {
   type CardState,
   type PlanCardAnswer,
   type PlanCardChanges,
+  type PlanCardDraft,
   type SendAs,
   type Sent,
   type StepLine,
@@ -96,6 +98,9 @@ export function Chat({
   // that set out before the owner's latest message can't bring it back.
   const [serverWaiting, setServerWaiting] = useState(false);
   const sends = useRef(0);
+  // What the owner has done on each open Ideas card, as the card last told it: kept on the
+  // server before their chat message goes, so a card that replaces it keeps their answers.
+  const cardDrafts = useRef(new Map<number, PlanCardDraft>());
   // The newest message this page sent, for the gap before the first poll says what was read.
   const [sentSeq, setSentSeq] = useState(0);
   const [sceneCardVersion, setSceneCardVersion] = useState(0);
@@ -362,6 +367,23 @@ export function Chat({
     }
     // A brand new session has no polling yet: opening it loads what was just said.
     onSent(sent);
+  }
+
+  /** Sends the owner's words from the chat box. With an Ideas card open, the card's answers
+   * so far are kept first; the message goes even when they can't be. */
+  async function sendFromBox(text: string, photos: File[], as: SendAs = {}) {
+    const card = openCard?.plan_card;
+    const draft = card && cardDrafts.current.get(card.id);
+    if (sessionId !== null && card && draft) {
+      // The waiting line goes at once, not after the save.
+      ownerSent();
+      try {
+        await savePlanCardDraft(sessionId, card.id, draft);
+      } catch {
+        // The answers stay on the page; the owner's message matters more.
+      }
+    }
+    await send(text, photos, as);
   }
 
   /** Answers a plan card, and shows the owner's message saying what was chosen at once. */
@@ -639,6 +661,7 @@ export function Chat({
         cardAnswers={cardAnswers}
         answerCard={answerCard}
         changeCard={changeCard}
+        keepCardDraft={(card, draft) => cardDrafts.current.set(card, draft)}
         producerReadUpTo={producerReadUpTo}
         cardOnHold={cardOnHold && message.seq === openCard?.seq}
         pendingPastedPages={pendingPastedPages}
@@ -799,7 +822,7 @@ export function Chat({
               thread={thread}
               text={draft}
               onChange={setDraft}
-              onSend={send}
+              onSend={sendFromBox}
               notes={work.noteList}
               onPause={
                 pausable

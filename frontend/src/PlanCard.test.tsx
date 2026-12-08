@@ -1498,3 +1498,22 @@ test.each([true, false])(
     expect(Boolean(screen.queryByRole("img", { name: "Your gift box" }))).toBe(hasPhoto);
   },
 );
+
+test("a whole new card that kept answers asks only the rest and shows every idea in full", async () => {
+  await session([
+    LINK,
+    said("agent", "", {
+      plan_card: askingCard({
+        answers_kept: true,
+        chosen: { question_1: 1 },
+        answered: ["question_1"],
+      }),
+    }),
+  ]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  expect(card.getByText("Question 1 of 2")).toBeTruthy();
+  expect(card.getByText("Your answers are kept: No")).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Show" })).toBeNull();
+  expect(card.getAllByText(SCARF.opens)).toHaveLength(2);
+});
