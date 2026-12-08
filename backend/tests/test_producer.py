@@ -18,6 +18,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents import playbooks
 from agents.models import ToolCall
+from agents.page_for_producer import PAGE_HEADING
 from agents.producer import PASTE_IN_THE_PANEL, PRODUCTION_AMOUNTS_RULE
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
@@ -256,7 +257,12 @@ def test_a_page_the_ad_cant_be_made_from_is_reported_to_the_producer_with_the_re
 
     say(f"Make an ad for {page_url}")
 
-    assert told.format(url=page_url) in given_to_the_producer(2)[-1]["result"]
+    given = given_to_the_producer(2)
+    [read] = [item for item in given if item.get("tool") == "read_page"]
+    assert told.format(url=page_url) in read["result"]
+    # A page read without a photo still gives its words once, in a note after it (#1390).
+    page_notes = [item for item in given if PAGE_HEADING in item.get("text", "")]
+    assert len(page_notes) == (serve_page is _serve_page_without_photos)
 
 
 def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_it_calls(
