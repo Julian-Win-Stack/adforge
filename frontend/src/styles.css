@@ -5878,6 +5878,18 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-13);
 }
 
+/* On an Ideas card that came back after a change: the answers given before, in one line. */
+.plan-card-kept {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+/* A folded idea's "Show" sits on its name's line. */
+.plan-card-fold {
+  margin-left: auto;
+}
+
 /* A video loading enough to play through without stopping (spec #1413). Its controls stay
    usable underneath. */
 .watch-player {

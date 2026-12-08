@@ -256,6 +256,13 @@ export type PlanCard = {
   own_idea?: string;
   /** Answers the owner had typed under questions, by key, when they asked for changes. */
   typed?: Record<string, string>;
+  /** The choice the owner had chosen under each later question when they asked for changes,
+   * by key; the length step only when they tapped it. */
+  chosen?: Record<string, number>;
+  /** The keys of the questions the owner had answered when they asked for changes. */
+  answered?: string[];
+  /** Whether `ticked` are the owner's own ticks; null on a draft from before it was kept. */
+  own_ticks?: boolean | null;
   longer?: string;
   state: "open" | "answered" | "replaced";
   /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea",
@@ -283,6 +290,12 @@ export type PlanCardChanges = {
   ideas: number[];
   idea?: string;
   answers?: Record<string, string>;
+  /** The choice shown as chosen under each later question; the length only when tapped. */
+  choices: Record<string, number>;
+  /** The keys of the questions the owner has answered: tapped, typed or passed with Next. */
+  answered: string[];
+  /** Whether the ticks are the owner's own, not the agent's untouched pick. */
+  own_ticks: boolean;
 };
 
 /** One session, as the sidebar lists it. The name is blank until the first message names it. */

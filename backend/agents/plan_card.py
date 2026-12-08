@@ -718,6 +718,12 @@ CHANGED = "changed"
 # What the owner had ticked on a card when they asked for changes, kept for the card that
 # replaces it.
 OWNER_DRAFT = "owner_draft"
+# In the owner's draft: tapped choices by question key, the keys of the questions answered,
+# and whether the ticks are the owner's own rather than the agent's untouched pick.
+CHOSEN = "chosen"
+ANSWERED = "answered"
+OWN_TICKS = "own_ticks"
+KEPT_ON_CARD = "The owner's ticks and answers so far are kept on the card, so don't ask them again."
 
 
 class ChangeIdeas(Tool):
@@ -799,6 +805,17 @@ class ChangeIdeas(Tool):
             for number, idea in ideas:
                 choices[number - 1] = _saved_idea(idea, given)
             new[CHANGED] = sorted(number - 1 for number, _ in ideas)
+            draft = new.get(OWNER_DRAFT, {})
+            kept_ticks = draft.get("ideas", []) if draft.get(OWN_TICKS, True) else []
+            # The agent's untouched pick is not kept: only the rewritten ideas show in full,
+            # so a folded tick the owner never made would make an idea they did not choose.
+            # The new ticks count as the owner's: they saw each rewritten idea ticked in full
+            # and left it, so a later round keeps it.
+            new[OWNER_DRAFT] = {
+                **draft,
+                "ideas": sorted({*kept_ticks, *new[CHANGED]}),
+                OWN_TICKS: True,
+            }
             plans = new["questions"][0]
             if self.ideas_pick is not None and not 1 <= self.ideas_pick <= len(choices):
                 changed.append(f"the pick was {self.ideas_pick}, so the pick stays")
@@ -818,7 +835,7 @@ class ChangeIdeas(Tool):
             card.save(update_fields=["replaced_at"])
             call.result = (
                 f"The Ideas card is shown with {_named(numbers)} rewritten; the other ideas, "
-                "the questions and the rest of the card were copied word for word."
+                f"the questions and the rest of the card were copied word for word. {KEPT_ON_CARD}"
             )
             if changed:
                 call.result += f" Code changed: {'; '.join(changed)}."
@@ -844,10 +861,15 @@ def ask_changes(
     ticked: list[int],
     own_idea: str = "",
     answers: dict[str, str] | None = None,
+    *,
+    choices: dict[str, int] | None = None,
+    answered: list[str] | None = None,
+    own_ticks: bool | None = None,
 ) -> Message:
     """Post the owner's notes on named ideas as their message, which wakes the Producer. The
-    card stays open; nothing is made. What they had ticked is kept for the card that replaces
-    it."""
+    card stays open; nothing is made. What they had done on the card (ticks, typed answers,
+    tapped choices, the questions answered) is kept for the card that replaces it. A choice
+    or answered key the card's later questions haven't got is dropped."""
     with transaction.atomic():
         session, card = _locked_open(card)
         if not card.card.get(WHOLE_AD):
@@ -860,15 +882,30 @@ def ask_changes(
             raise NotAChoice("Write what should change in an idea.")
         if any(not 0 <= index < len(ideas) for index in [*kept, *ticked]):
             raise NotAChoice("That idea isn't on this card.")
-        card.card[OWNER_DRAFT] = {
+        answerable = _answerable(card)
+        before = card.card.get(OWNER_DRAFT, {})
+        draft: dict[str, Any] = {
             "ideas": sorted(set(ticked)),
             "idea": own_idea,
             "answers": {
                 key: words.strip()
                 for key, words in (answers or {}).items()
-                if words.strip() and key in _answerable(card)
+                if words.strip() and key in answerable
             },
+            # The page sends its whole state, but a card that came back after a change hides
+            # what was answered before: the earlier round's answers are kept either way, so
+            # a saved answer never leaves a later draft.
+            CHOSEN: {
+                **_kept_choices(card, before.get(CHOSEN, {})),
+                **_kept_choices(card, choices or {}),
+            },
+            ANSWERED: sorted(
+                {key for key in [*before.get(ANSWERED, []), *(answered or [])] if key in answerable}
+            ),
         }
+        if own_ticks is not None:
+            draft[OWN_TICKS] = own_ticks
+        card.card[OWNER_DRAFT] = draft
         card.save(update_fields=["card"])
         said = "Change these ideas:\n" + "\n".join(
             f"“{ideas[index]['title']}”: {note}" for index, note in sorted(kept.items())
@@ -965,12 +1002,16 @@ def shown(card: PlanCard) -> dict[str, object]:
         view["longer"] = "Want 30 seconds? Say so in the chat."
     else:
         box = card.card.get(GIFT_BOX)
+        draft = card.card.get(OWNER_DRAFT, {})
         view.update(
             buy=card.card["buy"],
             pick_why=card.card["pick_why"],
-            ticked=card.card.get(OWNER_DRAFT, {}).get("ideas"),
-            own_idea=card.card.get(OWNER_DRAFT, {}).get("idea", ""),
-            typed=card.card.get(OWNER_DRAFT, {}).get("answers", {}),
+            ticked=draft.get("ideas"),
+            own_idea=draft.get("idea", ""),
+            typed=draft.get("answers", {}),
+            chosen=draft.get(CHOSEN, {}),
+            answered=draft.get(ANSWERED, []),
+            own_ticks=draft.get(OWN_TICKS),
             gift_box={"url": file_store.url(box["file"])} if box else None,
         )
     return view
@@ -1169,6 +1210,17 @@ NO_OPTION_READ = (
 
 def _asks_option(question: dict[str, Any]) -> bool:
     return question["key"] == "product_option" or "product_options" in question
+
+
+def _kept_choices(card: PlanCard, choices: dict[str, int]) -> dict[str, int]:
+    """The tapped choices that name one of the card's later questions and one of its
+    choices."""
+    sizes = {q["key"]: len(q["choices"]) for q in card.card["questions"] if q["key"] != "plan"}
+    return {
+        key: index
+        for key, index in choices.items()
+        if key in sizes and isinstance(index, int) and 0 <= index < sizes[key]
+    }
 
 
 def _answerable(card: PlanCard) -> set[str]:
