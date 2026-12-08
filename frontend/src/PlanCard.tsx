@@ -142,12 +142,32 @@ export function PlanCardView({
     (question): question is OtherQuestion => question.key !== "plan",
   );
   const length = questions.find((question) => question.key === "length");
-  const [chosen, setChosen] = useState<Record<string, number>>(() =>
-    Object.fromEntries(
+  const modern = card.buy !== undefined;
+  // What the owner had chosen and answered on the card before this one, when they asked for
+  // changes: the choices come back selected, and the answered questions are not asked again.
+  const [chosen, setChosen] = useState<Record<string, number>>(() => ({
+    ...Object.fromEntries(
       questions.filter(({ key }) => key !== "length").map(({ key, pick }) => [key, pick]),
     ),
-  );
-  const modern = card.buy !== undefined;
+    ...(modern
+      ? Object.fromEntries(
+          Object.entries(card.chosen ?? {}).filter(([key, index]) =>
+            questions.some((question) => question.key === key && index < question.choices.length),
+          ),
+        )
+      : {}),
+  }));
+  const kept = modern
+    ? questions.filter((question) => card.answered?.includes(question.key)).map(({ key }) => key)
+    : [];
+  // "Change answers" makes the kept questions steps again.
+  const [keptHidden, setKeptHidden] = useState(kept.length > 0);
+  // The questions the owner answers on this card: tapped, typed under, or passed forwards.
+  const [answeredHere, setAnsweredHere] = useState<string[]>([]);
+  const markAnswered = (key: string) =>
+    setAnsweredHere((was) => (was.includes(key) ? was : [...was, key]));
+  // On a card that came back after a change, the ideas not rewritten fold to one line each.
+  const [openIdeas, setOpenIdeas] = useState<number[]>([]);
   // On an Ideas card the owner's own idea is one more ad beside the ticked ones; on an older
   // Plan card it takes the place of a pick.
   const [idea, setIdea] = useState(() => (modern ? (card.own_idea ?? "") : ""));
@@ -156,7 +176,9 @@ export function PlanCardView({
   );
   // Whether the ticks are the owner's own, not the agent's pick ticked for them: typing an
   // idea over the agent's pick alone unticks it once, so an own idea alone stays one ad.
-  const [ownTicks, setOwnTicks] = useState(Array.isArray(card.ticked));
+  const [ownTicks, setOwnTicks] = useState(
+    typeof card.own_ticks === "boolean" ? card.own_ticks : Array.isArray(card.ticked),
+  );
   // Answers typed under questions after the ideas, by question key, in the owner's words.
   const [typed, setTyped] = useState<Record<string, string>>(() =>
     modern ? { ...(card.typed ?? {}) } : {},
@@ -250,18 +272,36 @@ export function PlanCardView({
     answersSummary.unshift(`${answer.target_seconds} seconds`);
   }
 
-  const steps = (plans ? 1 : 0) + questions.length;
+  // Only the questions answered on the card before are left out; one answered here stays.
+  const asked = keptHidden
+    ? questions.filter((question) => !kept.includes(question.key))
+    : questions;
+  const steps = (plans ? 1 : 0) + asked.length;
   const last = step >= steps - 1;
   const onIdeas = plans !== undefined && step === 0;
-  const question = questions[plans ? step - 1 : step];
+  const question = asked[plans ? step - 1 : step];
   const ready = noted || !plans || selectedIdeas.length > 0 || idea.trim() !== "";
-  const shownChoice = (() => {
-    if (question === undefined) return undefined;
+  const choiceShown = (question: OtherQuestion) => {
     if (typedAnswers[question.key]) return undefined;
     const saved = answered ? savedChoice(question) : choices[question.key];
     if (question.key !== "length" || !needed) return saved;
     return saved === undefined || saved === lengthView?.stand ? 0 : saved;
-  })();
+  };
+  const shownChoice = question === undefined ? undefined : choiceShown(question);
+  // Each kept answer as the answered card words it: the typed words, else the choice.
+  const keptSummary = questions
+    .filter((question) => kept.includes(question.key))
+    .map((question) => {
+      if (typedAnswers[question.key]) return typedAnswers[question.key];
+      const index = choiceShown(question);
+      if (index === undefined) return undefined;
+      return question.key === "length" && lengthView
+        ? lengthView.labels[index]
+        : question.choices[index];
+    })
+    .filter(Boolean)
+    .join(" · ");
+  const folding = !readOnly && plans?.choices.some((choice) => choice.changed);
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
   // On an Ideas card the box's words go with the ticks; the agent reads whether they change
   // the ticked ideas or are a new one.
@@ -299,6 +339,11 @@ export function PlanCardView({
         ideas: selectedIdeas,
         ...ownIdea,
         ...answers,
+        choices: chosen,
+        answered: questions
+          .map(({ key }) => key)
+          .filter((key) => kept.includes(key) || answeredHere.includes(key)),
+        own_ticks: ownTicks,
       });
       setNotes({});
     } catch (error) {
@@ -315,7 +360,7 @@ export function PlanCardView({
     if (noted) {
       void askChanges();
     } else if (!last) {
-      setStep((was) => was + 1);
+      forward();
     } else if (selectedIdeas.length === 0) {
       void send({ choices, idea: idea.trim(), ...(modern ? answers : {}) });
     } else if (modern) {
@@ -323,6 +368,12 @@ export function PlanCardView({
     } else {
       void send({ choices: { ...choices, plan: selectedIdeas[0] } });
     }
+  }
+
+  /** The next step; the question left is answered as it stands. */
+  function forward() {
+    if (question) markAnswered(question.key);
+    setStep((was) => Math.min(steps - 1, was + 1));
   }
 
   function submit(event: FormEvent) {
@@ -414,7 +465,7 @@ export function PlanCardView({
                 className="plan-card-step plan-card-step-next"
                 aria-label="Next question"
                 disabled={last}
-                onClick={() => setStep((was) => Math.min(steps - 1, was + 1))}
+                onClick={forward}
               >
                 <ChevronIcon size={14} />
               </button>
@@ -450,6 +501,19 @@ export function PlanCardView({
                   readOnly={readOnly}
                   disabled={sending}
                   onChoose={() => chooseIdea(index)}
+                  fold={
+                    folding && !choice.changed
+                      ? {
+                          folded: !openIdeas.includes(index),
+                          onToggle: () =>
+                            setOpenIdeas((was) =>
+                              was.includes(index)
+                                ? was.filter((i) => i !== index)
+                                : [...was, index],
+                            ),
+                        }
+                      : undefined
+                  }
                   note={
                     !readOnly && onChangeIdeas && choice.shots?.length
                       ? {
@@ -499,6 +563,19 @@ export function PlanCardView({
               />
             )}
             {card.longer && <p className="plan-card-longer">{card.longer}</p>}
+            {!readOnly && keptHidden && kept.length > 0 && (
+              <p className="plan-card-kept">
+                <span>Your answers are kept{keptSummary ? `: ${keptSummary}` : "."}</span>{" "}
+                <button
+                  type="button"
+                  className="plan-card-change-close"
+                  disabled={sending}
+                  onClick={() => setKeptHidden(false)}
+                >
+                  Change answers
+                </button>
+              </p>
+            )}
           </>
         ) : (
           question && (
@@ -513,6 +590,7 @@ export function PlanCardView({
               onChoose={(index) => {
                 setChosen((was) => ({ ...was, [question.key]: index }));
                 setTyped((was) => ({ ...was, [question.key]: "" }));
+                markAnswered(question.key);
               }}
               typed={
                 modern
@@ -521,7 +599,10 @@ export function PlanCardView({
                     : (typed[question.key] ?? "")
                   : undefined
               }
-              onType={(words) => setTyped((was) => ({ ...was, [question.key]: words }))}
+              onType={(words) => {
+                setTyped((was) => ({ ...was, [question.key]: words }));
+                if (words.trim()) markAnswered(question.key);
+              }}
               onEnter={goOn}
             />
           )
@@ -561,6 +642,7 @@ function IdeaRow({
   readOnly,
   disabled,
   onChoose,
+  fold,
   note,
   giftBox,
 }: {
@@ -577,6 +659,9 @@ function IdeaRow({
   readOnly: boolean;
   disabled: boolean;
   onChoose: () => void;
+  /** On a card that came back after a change, an idea not rewritten: folded to its tick and
+   * name, with a button that opens it in full. */
+  fold?: { folded: boolean; onToggle: () => void };
   /** The idea's change box on an open card: its text, or undefined while closed. */
   note?: ChangeNote;
   giftBox?: GiftBox;
@@ -591,7 +676,34 @@ function IdeaRow({
     ...(choice.facts ?? []),
     ...(wholeAd && showLength && choice.facts?.length ? [`about ${choice.seconds} s`] : []),
   ].join(" · ");
-  const content = (
+  const toggle = fold && (
+    <span
+      className={fold.folded ? "plan-card-fold" : "plan-card-inner"}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <button
+        type="button"
+        className="plan-card-shots-toggle"
+        aria-expanded={!fold.folded}
+        onClick={fold.onToggle}
+      >
+        {fold.folded ? "Show" : "Hide"}
+      </button>
+    </span>
+  );
+  const content = fold?.folded ? (
+    <>
+      <span className="plan-card-tick" data-shape={several ? "square" : "round"} aria-hidden="true">
+        {picked && <CheckIcon size={11} />}
+      </span>
+      <span className="plan-card-row-head">
+        <span className="plan-card-title">{choice.title}</span>
+        {recommended && <span className="plan-card-pick">Agent's pick</span>}
+        {toggle}
+      </span>
+    </>
+  ) : (
     <>
       <span className="plan-card-tick" data-shape={several ? "square" : "round"} aria-hidden="true">
         {picked && <CheckIcon size={11} />}
@@ -737,9 +849,10 @@ function IdeaRow({
         </span>
       )}
       {giftBox && <GiftBoxAsk {...giftBox} />}
+      {toggle}
     </>
   );
-  if ((giftBox || wholeAd) && !readOnly) {
+  if ((giftBox || wholeAd || fold) && !readOnly) {
     // The file controls and the shots button are buttons themselves, so the selectable row
     // cannot be a button element.
     return (
