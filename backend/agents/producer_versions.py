@@ -185,6 +185,7 @@ class AssembleAd(AdTool):
         levels = _music_levels(ad)
         beat_report = _beat_report(ad)
         adjustments = "".join(f"\n{line}" for line in timeline.adjustments)
+        closing = "".join(f"\n{line}" for line in timeline.closing)
         if again:
             parts = (
                 "clips, music and words page"
@@ -195,7 +196,7 @@ class AssembleAd(AdTool):
             return (
                 f"The ad was already assembled from these {parts} "
                 f"(version {ad.version}, {ad.seconds:g} seconds) and {delivery}, "
-                f"so nothing was made again. {levels}{beat_report}" + adjustments + review
+                f"so nothing was made again. {levels}{beat_report}" + adjustments + review + closing
             )
         first, *rest = ad.cuts
         first_kind = " (no clip)" if first["clip"] is None else ""
@@ -233,6 +234,7 @@ class AssembleAd(AdTool):
             + (" Tell the shop owner." if shown else "")
             + adjustments
             + review
+            + closing
         )
 
 
@@ -533,6 +535,7 @@ def assembled_again(session: Session, job: Job | None) -> str:
         f"and shown to the shop owner. {_music_levels(ad)}"
         + "".join(f" {line}" for line in timeline.adjustments)
         + " Tell them in one line what changed."
+        + "".join(f" {line}" for line in timeline.closing)
     )
 
 
@@ -600,6 +603,7 @@ def _assemble_current(
             # Only compared here. The card's photo is described when the ad is joined.
             card_key = "words_page" if layer is not None else "card"
             card = layer if layer is not None else end_card_parts(job, say=False).record()
+            ad_words.measure_saved(job, timeline)
             current = latest(job, ProducedItem.Kind.FINISHED_AD)
             for ad in (
                 job.produced.filter(
