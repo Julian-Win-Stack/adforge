@@ -1747,16 +1747,20 @@ def _read(
     Mark them together so they retain their order and the ad context the turn had.
     """
     _give(session, read_up_to, at)
-    # Each result keeps the scene number it was given with (_as_given), whatever a later
-    # plan edit renumbers.
-    SceneStep.objects.filter(
-        pk__in=[step.pk for step in steps], producer_read_at__isnull=True
-    ).update(
-        producer_read_at=at,
-        given_as_scene=Subquery(Scene.objects.filter(pk=OuterRef("scene_id")).values("number")),
-    )
+    mark_given(SceneStep.objects.filter(pk__in=[step.pk for step in steps]), at)
     SystemNote.objects.filter(pk__in=[note.pk for note in notes], read_at__isnull=True).update(
         read_at=at
+    )
+
+
+def mark_given(steps: QuerySet[SceneStep], at: datetime) -> None:
+    """Mark the `steps` not given to the producer yet as given `at`. Each keeps the scene
+    number it was given with (_as_given), whatever a later plan edit renumbers."""
+    steps.filter(producer_read_at__isnull=True).update(
+        producer_read_at=at,
+        given_as_scene=Subquery(
+            Scene.with_removed.filter(pk=OuterRef("scene_id")).values("number")
+        ),
     )
 
 
