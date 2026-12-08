@@ -1,6 +1,9 @@
 """What the Producer is given of the page and its library once it is read (#822)."""
 
-from gateway.types import Image
+from collections.abc import Sequence
+
+from chat.models import Session
+from gateway.types import Happened, Image, ToolUse
 from jobs import library_sheets, page, selling_facts
 from jobs.library import LookFrame, library_of
 from jobs.library_items import library_line
@@ -9,6 +12,7 @@ from jobs.watcher import MUSIC_ONLY
 
 from . import picture_budget
 from .loop import ToolResult
+from .models import SystemNote
 
 # How the page begins in a tool's answer, after what the tool itself says.
 PAGE_HEADING = "What the page says (its words, prices, sale and product options):"
@@ -20,17 +24,64 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
     return ToolResult(f"{told}\n\n{words}", pictures)
 
 
+def holds_the_page(conversation: Sequence[Happened]) -> bool:
+    """Whether any item of `conversation` gives the page's words."""
+    return any(
+        PAGE_HEADING in (item.result if isinstance(item, ToolUse) else getattr(item, "text", ""))
+        for item in conversation
+    )
+
+
+def give_page_once(session: Session, conversation: Sequence[Happened]) -> bool:
+    """Add a note with the page's words when the Producer's conversation, as it will be shown,
+    has none and no pasted-page note asks for see_page: the status note leaves them out
+    (#1390). Covers a chat summarized before the page went into the summary recovery note,
+    and a read whose answer had no page (no product photo yet). Says whether a note was
+    added."""
+    from .producer_summary import with_summaries
+
+    product = Product.objects.filter(session=session).first()
+    if product is None or not product.page_text:
+        return False
+    shown = with_summaries(session, conversation)
+    if holds_the_page(shown):
+        return False
+    # A pasted page's note already tells the Producer to call see_page for it.
+    pasted = {
+        f"note:{pk}"
+        for pk in session.system_notes.filter(kind=SystemNote.Kind.PAGE_PASTED).values_list(
+            "pk", flat=True
+        )
+    }
+    if any(item.source_id in pasted for item in shown):
+        return False
+    SystemNote.objects.create(
+        session=session, kind=SystemNote.Kind.PAGE_WORDS, text="\n".join(page_words(product))
+    )
+    return True
+
+
 def page_words(product: Product) -> list[str]:
     """The shared product facts and reviews, without fetching any library pictures."""
+    parts = [PAGE_HEADING, page.for_model(product.page_text) or "(no text)", *page_facts(product)]
+    if product.page_reviews:
+        parts += [
+            "Reviews (buyers' words, separate from the shop's claims):",
+            *product.page_reviews,
+        ]
+    return parts
+
+
+def page_facts(product: Product) -> list[str]:
+    """The page's short facts, which can change after the page was read without a tool call:
+    stock, rating, and the branding read in the background."""
     facts = product.selling_facts
     missing = (
         "Still reading the page's branding."
         if product.page_branding_queued_at is not None
         else selling_facts.NOT_ON_PAGE
     )
-    parts = [
-        PAGE_HEADING,
-        page.for_model(product.page_text) or "(no text)",
+    return [
         "Stock:",
         *(facts.get("stock") or [selling_facts.NOT_ON_PAGE]),
         "Rating:",
@@ -40,12 +91,6 @@ def page_words(product: Product) -> list[str]:
         "Brand colours:",
         ", ".join(product.brand_colours) or missing,
     ]
-    if product.page_reviews:
-        parts += [
-            "Reviews (buyers' words, separate from the shop's claims):",
-            *product.page_reviews,
-        ]
-    return parts
 
 
 def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:

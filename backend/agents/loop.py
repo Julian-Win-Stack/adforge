@@ -453,6 +453,14 @@ def _turns(
                 conversation, read_up_to, steps, notes = _conversation(
                     agent, session, freeze_legacy_folds=locked is not None
                 )
+                if (
+                    locked is not None
+                    and agent.name == "producer"
+                    and _give_page_once(locked, conversation)
+                ):
+                    conversation, read_up_to, steps, notes = _conversation(
+                        agent, session, freeze_legacy_folds=True
+                    )
                 gathered_at = timezone.now()
                 withdrawn_wake = (
                     locked is not None
@@ -476,12 +484,12 @@ def _turns(
         # Match the saved words before preparing media. A turn from before marked
         # pictures were added may already have answered this same owner message.
         if _nothing_to_answer_since_its_last_turn(agent, session, conversation):
-            # A passive page video note still belongs in its next Producer turn.
+            # A passive page note still belongs in its next Producer turn.
             _read(
                 session,
                 read_up_to,
                 steps,
-                [note for note in notes if note.kind != SystemNote.Kind.PAGE_VIDEOS],
+                [note for note in notes if note.kind not in _PASSIVE_NOTES],
                 at=gathered_at,
             )
             if before_reply is not None:
@@ -1658,6 +1666,16 @@ def owner_messages_since(session: Session, at: datetime) -> QuerySet[Message]:
     )
 
 
+def _give_page_once(locked: Session, conversation: list[Happened]) -> bool:
+    from .page_for_producer import give_page_once
+
+    return give_page_once(locked, conversation)
+
+
+# Notes of evidence that join the Producer's next turn but never start one.
+_PASSIVE_NOTES = (SystemNote.Kind.PAGE_VIDEOS, SystemNote.Kind.PAGE_WORDS)
+
+
 def _note_the_hold(locked: Session) -> None:
     """While the work is on hold, give the on-hold line after the owner messages the producer
     is about to read for the first time, as the last thing it reads: a note not given yet,
@@ -1814,8 +1832,7 @@ def _as_given(
         return StepFinished(
             text=text,
             source_id=f"note:{happened.pk}",
-            passive=happened.kind
-            in (SystemNote.Kind.PAGE_VIDEOS, SystemNote.Kind.SUMMARY_RECOVERY),
+            passive=happened.kind in (*_PASSIVE_NOTES, SystemNote.Kind.SUMMARY_RECOVERY),
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             system_note_id=happened.pk if happened.pictures else None,
         )
