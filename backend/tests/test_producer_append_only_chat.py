@@ -19,15 +19,26 @@ from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import Said, StepFinished, Summary, Turn
 from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer
+from .conftest import (
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    given_to_the_producer,
+    producer_turns,
+    results_of,
+    scripted_turns,
+)
+from .test_dropped_ads import ad_1_planned, more_ads  # noqa: F401 (a fixture)
+from .test_dropped_ads import draw as draw_for
 from .test_ideas_ads import OWNERS_15, plan
+from .test_note_photos import NOTES, filed, labelled, sending_notes  # noqa: F401 (a fixture)
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_plan_card import _answer, _card_shown, _the_card
 from .test_producer_see import _library_picture, _see
 from .test_producer_summary import _BLOCK, _check, _summary_reply
 from .test_scene_pictures import PICTURE_PASSES
-from .test_write_plan import MIXED_SCENES
+from .test_steering_rows import Watched, watched  # noqa: F401 (a fixture)
+from .test_write_plan import MIXED_SCENES, free_scene_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -202,3 +213,68 @@ def test_three_ads_keep_the_whole_conversation(
         for ad in (1, 2, 3)
     ]
     assert counts == [1, 2, 1]
+
+
+PLAN_EDITS: dict[str, tuple[str, dict[str, Any]]] = {
+    "remove": ("remove_scene", {"ad": 1, "scene": 1}),
+    "add in the middle": (
+        "add_scene",
+        {"ad": 1, "at": 1, "scene_plan": free_scene_from(MIXED_SCENES[2])},
+    ),
+    "reorder": ("reorder_scenes", {"ad": 1, "order": [3, 1, 2]}),
+}
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+@pytest.mark.parametrize("edit", PLAN_EDITS)
+def test_a_plan_edit_keeps_the_scene_results_already_given(
+    ad_1_planned: None,  # noqa: F811 (the fixture)
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    session_id: str,
+    edit: str,
+) -> None:
+    """Scenes renumbered after their results were given keep their old notes word for word:
+    the Producer reads the new numbers from the edit's answer and the status note."""
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    more_ads(session_id, 1)
+    producer.told(
+        "Draw scenes 2 and 3 of ad 1.",
+        draw_for(2, ad=1),
+        draw_for(3, ad=1),
+        "I'm making those pictures.",
+    )
+    producer.woken("The first picture is ready.")
+    producer.woken("Both pictures are ready.")
+    before = given_to_the_producer(producer_turns())
+    finished = [item["text"] for item in before if item["kind"] == "step_finished"]
+    assert any(text.startswith("Ad 1, scene 2: ") for text in finished), finished
+    assert any(text.startswith("Ad 1, scene 3: ") for text in finished), finished
+
+    tool, arguments = PLAN_EDITS[edit]
+    producer.told("Change the plan of ad 1.", (tool, arguments), "Done.")
+    assert results_of(tool)[-1].startswith("Changed the plan"), results_of(tool)[-1]
+    after = given_to_the_producer(producer_turns())
+    assert after[: len(before)] == before
+
+
+def test_a_second_ad_keeps_the_label_of_a_photo_already_given(
+    fake_model: FakeModel,
+    producer: ScriptedProducer,
+    watched: Watched,  # noqa: F811 (the fixture)
+    labelled: None,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,
+) -> None:
+    """A photo sent with a scene's note in a one-ad chat keeps its label after a second ad
+    starts: only files given after that name their ad."""
+    fake_model.respond("produce", *scripted_turns(*filed(1), reply="Scene 2 uses your photo."))
+    sending_notes(api, session_id, NOTES, [2])
+    before = given_to_the_producer(producer_turns())
+    label = "[Attached 1 picture: owner photo 1, sent with the Scene 2 note]"
+    assert any(item.get("text", "").endswith(label) for item in before), before
+
+    more_ads(session_id, 1)
+    producer.told("How is it going?", "Ad 2 is waiting for its plan.")
+    after = given_to_the_producer(producer_turns())
+    assert after[: len(before)] == before

@@ -1480,6 +1480,13 @@ class SceneStep(models.Model):
         help_text="When the producer was first given the result. Until then the producer "
         "doesn't stop, so no result is lost.",
     )
+    given_as_scene = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="The scene's number when the producer was first given the result, so the "
+        "result keeps that number in its conversation after a plan edit renumbers the scenes. "
+        "Blank until given, and for results given before it was kept.",
+    )
     pictures_hidden = models.BooleanField(default=False, db_default=False)
     plan_at_start = models.CharField(
         max_length=64,

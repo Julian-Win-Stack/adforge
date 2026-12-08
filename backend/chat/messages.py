@@ -211,13 +211,14 @@ def _attachment_ad(attached: AttachedFile, ad: int | None) -> int | None:
     return ad
 
 
-def as_read(message: Message, *, numbered: bool = False) -> str:
+def as_read(message: Message, *, numbered: bool = False, numbered_ads: bool | None = None) -> str:
     """The message as an agent reads it: its words, then a note of the files it carries,
     since a model given the conversation can't see them. A message may carry only files.
     `numbered` numbers the shop owner's photos and videos through the chat, as "owner photo 3",
     so the producer can name each file and the scene of its note, as
-    "owner video 3, sent with the Scene 2 note". The Producer also reads each passage with
-    its source and comment."""
+    "owner video 3, sent with the Scene 2 note", naming the note's ad too ("Ad 2, Scene 2")
+    when `numbered_ads`, or, left out, when the chat has more than one ad now. The Producer
+    also reads each passage with its source and comment."""
     words = (
         _passage_reply_as_read(message)
         if numbered and message.role == Message.Role.USER
@@ -232,7 +233,7 @@ def as_read(message: Message, *, numbered: bool = False) -> str:
     numbers_said = ""
     if numbered and message.role == Message.Role.USER:
         named = [
-            _with_their_notes(message, kind, name)
+            _with_their_notes(message, kind, name, numbered_ads=numbered_ads)
             if _sent_with_notes(message)
             else _numbered(name, _owner_files_before(message, kind) + 1, counts[kind])
             for kind, name in ((Attachment.Kind.PICTURE, "photo"), (Attachment.Kind.VIDEO, "video"))
@@ -335,11 +336,15 @@ def _sent_with_notes(message: Message) -> bool:
     return any(attachment.note_scene is not None for attachment in message.attachments.all())
 
 
-def _with_their_notes(message: Message, kind: str, name: str) -> str:
+def _with_their_notes(
+    message: Message, kind: str, name: str, *, numbered_ads: bool | None = None
+) -> str:
     """Each owner file of `kind`, numbered through the session, with its note's scene."""
     first = _owner_files_before(message, kind) + 1
     files = [each for each in message.attachments.all() if each.kind == kind]
-    multi = any(file.note_scene is not None for file in files) and message.session.jobs.count() > 1
+    if numbered_ads is None:
+        numbered_ads = message.session.jobs.count() > 1
+    multi = any(file.note_scene is not None for file in files) and numbered_ads
     labels = []
     for number, file in enumerate(files, start=first):
         label = f"owner {name} {number}"
