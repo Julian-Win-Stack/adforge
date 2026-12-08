@@ -375,6 +375,8 @@ export function Chat({
     const card = openCard?.plan_card;
     const draft = card && cardDrafts.current.get(card.id);
     if (sessionId !== null && card && draft) {
+      // The waiting line goes at once, not after the save.
+      ownerSent();
       try {
         await savePlanCardDraft(sessionId, card.id, draft);
       } catch {

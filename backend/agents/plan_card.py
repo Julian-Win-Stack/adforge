@@ -1002,6 +1002,13 @@ def _carried_draft(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any] |
         draft.get("answers", {}),
         set(draft.get(ANSWERED, [])),
     )
+    # Only what the owner answered carries: an untouched choice is the old card's pick, and
+    # the new card's own pick stands over it.
+    same = {
+        new_key: old_key
+        for new_key, old_key in same.items()
+        if old_key in answered or old_key in typed
+    }
     carried: dict[str, Any] = {
         "answers": {
             new_key: typed[old_key] for new_key, old_key in same.items() if old_key in typed
@@ -1009,7 +1016,7 @@ def _carried_draft(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any] |
         CHOSEN: {
             new_key: choices[old_key] for new_key, old_key in same.items() if old_key in choices
         },
-        ANSWERED: sorted(new_key for new_key, old_key in same.items() if old_key in answered),
+        ANSWERED: sorted(same),
     }
     if not any(carried.values()):
         return None

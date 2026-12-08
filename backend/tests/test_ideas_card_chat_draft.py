@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from gateway.fake import turn
-from jobs.models import PlanCard
+from jobs.models import Job, PlanCard
 
 from .conftest import ScriptedProducer, chat
 from .test_ideas_card_change import FROST_AT_NIGHT, _cards, _rewrites
@@ -187,3 +187,76 @@ def test_a_first_card_has_no_kept_answers(
     [shown] = _cards(api, session_id)
     assert shown["answers_kept"] is False
     assert "owner_draft" not in PlanCard.objects.get().card
+
+
+def test_an_untouched_question_keeps_the_new_cards_own_pick(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    card = _shown_with_two_questions(producer, product_page_url)
+    # The page sends every choice it shows, the agent's untouched picks too.
+    untouched = {"ideas": [0], "choices": {"question_1": 1}, "answered": [], "own_ticks": False}
+    assert _save_draft(api, session_id, card.pk, **untouched).status_code == 204
+
+    producer.told("Give me three new ideas.", _new_card({**VOICE_OVER, "pick": 1}))
+
+    shown = _cards(api, session_id)[-1]
+    voice_over = next(q for q in shown["questions"] if q["asks"] == "Use voice-over?")
+    assert voice_over["pick"] == 0
+    assert shown["chosen"] == {}
+    assert shown["answered"] == []
+    assert shown["answers_kept"] is False
+
+
+def test_a_draft_naming_an_idea_the_card_has_not_got_is_refused(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    card = _shown_with_two_questions(producer, product_page_url)
+    stored = PlanCard.objects.get(pk=card.pk).card
+
+    saved = _save_draft(api, session_id, card.pk, ideas=[9])
+
+    assert saved.status_code == 400
+    assert PlanCard.objects.get(pk=card.pk).card == stored
+
+
+def test_later_questions_left_untapped_are_answered_in_the_chat(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    card = _shown_with_two_questions(producer, product_page_url)
+    # The owner taps nothing: the page saves the card as shown, then sends their words.
+    untouched = {"ideas": [0], "choices": {"question_1": 1}, "answered": [], "own_ticks": False}
+    assert _save_draft(api, session_id, card.pk, **untouched).status_code == 204
+
+    producer.told(
+        "Make the first idea, 30 seconds, with a voice-over.",
+        (
+            "take_owners_idea",
+            {
+                "idea": None,
+                "idea_number": 1,
+                "option_named": "",
+                "question_answers": [{"question": 1, "choice": 3}, {"question": 2, "choice": 1}],
+            },
+        ),
+        "Planning it now.",
+    )
+
+    [ad] = Job.objects.filter(session_id=session_id)
+    assert ad.chosen_plan is not None
+    assert ad.target_seconds == 30
+    assert ad.chosen_plan["question_1"] == "Yes"
+
+
+def test_an_empty_draft_is_kept_and_its_questions_are_asked_as_normal(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    card = _shown_with_two_questions(producer, product_page_url)
+
+    saved = _save_draft(api, session_id, card.pk, ideas=[], choices={}, answered=[])
+
+    assert saved.status_code == 204, saved.content
+    producer.told("Make the second idea at night.", _rewrites((2, FROST_AT_NIGHT)))
+    shown = _cards(api, session_id)[-1]
+    assert shown["ticked"] == [1]
+    assert shown["chosen"] == {}
+    assert shown["answered"] == []

@@ -1581,3 +1581,26 @@ test("with no Ideas card open, a chat message saves no card answers", async () =
   await screen.findByText("Make it at night");
   expect(state.requests).toEqual(["POST /api/sessions/session-1/messages/"]);
 });
+
+test("with nothing ticked or tapped on the card, a chat message still goes", async () => {
+  const { state } = await boxSession({
+    messages: [said("user", "Make an ad for my mug."), OPEN_IDEAS],
+  });
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  // The agent's pick unticked: no idea ticked at all.
+  await userEvent.click(card.getByRole("button", { name: /A quiet morning/ }));
+  await userEvent.click(card.getByRole("button", { name: "Next question" }));
+  expect(card.getByText("Show a hand?")).toBeTruthy();
+
+  await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "The first one, no hand");
+  await userEvent.click(boxButton());
+
+  await screen.findByText("The first one, no hand");
+  expect(state.requests).toEqual([
+    "PUT /api/sessions/session-1/plan-cards/2/draft/",
+    "POST /api/sessions/session-1/messages/",
+  ]);
+  expect(state.drafts).toEqual([
+    { ideas: [], choices: { question_1: 0 }, answered: [], own_ticks: true },
+  ]);
+});
