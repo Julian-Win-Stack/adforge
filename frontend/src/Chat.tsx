@@ -96,6 +96,8 @@ export function Chat({
   // that set out before the owner's latest message can't bring it back.
   const [serverWaiting, setServerWaiting] = useState(false);
   const sends = useRef(0);
+  // The newest message this page sent, for the gap before the first poll says what was read.
+  const [sentSeq, setSentSeq] = useState(0);
   const [sceneCardVersion, setSceneCardVersion] = useState(0);
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
@@ -354,6 +356,7 @@ export function Chat({
     const sent = await sendMessage(id, text, photos, as);
     setPaused(sent.session.paused ?? false);
     if (sessionId !== null) {
+      setSentSeq(sent.message.seq);
       show([sent.message], false);
       pollNow.current();
     }
@@ -366,6 +369,7 @@ export function Chat({
     ownerSent();
     const sent = await answerPlanCard(sessionId as string, card, answer);
     setPaused(sent.session.paused ?? false);
+    setSentSeq(sent.message.seq);
     show([sent.message], false);
     pollNow.current();
   }
@@ -375,6 +379,7 @@ export function Chat({
     ownerSent();
     const sent = await changePlanCard(sessionId as string, card, changes);
     setPaused(sent.session.paused ?? false);
+    setSentSeq(sent.message.seq);
     show([sent.message], false);
     pollNow.current();
   }
@@ -408,19 +413,45 @@ export function Chat({
   // last words are still the newest; a scene still being made means the run goes on.
   const makingScene = cards.some((card) => card.making !== null);
   const unansweredPlan = [...cardStates.values()].includes("open");
+  const openCard = [...messages]
+    .reverse()
+    .find((message) => message.plan_card && cardStates.get(message.plan_card.id) === "open");
+  // The open card is on hold while the agent works on something the owner sent after it: the
+  // card folds and the working row shows. A message this page sent that the agent hasn't read
+  // yet holds it too (the gap before a poll sees the turn), but an older unread message with
+  // nothing running doesn't: a turn that never came would leave the card folded for good.
+  const ownerLatest = [...messages]
+    .reverse()
+    .find((message) => message.role === "user" && !message.pasted_page);
+  const cardOnHold =
+    openCard !== undefined &&
+    !paused &&
+    ownerLatest !== undefined &&
+    ownerLatest.seq > openCard.seq &&
+    (producerWorking ||
+      (sentSeq >= ownerLatest.seq &&
+        (producerReadUpTo === null || producerReadUpTo < ownerLatest.seq)));
   // The server's word covers the rest (spec #1377): work on hold, an ad left unfinished.
   // Never with the working row: a step still showing outweighs it.
   const waitingOnOwner =
-    (work.waitingOnNotes && !makingScene) ||
-    unansweredPlan ||
-    (serverWaiting && !paused && !makingScene && stepLine === null);
+    !cardOnHold &&
+    ((work.waitingOnNotes && !makingScene) ||
+      unansweredPlan ||
+      (serverWaiting && !paused && !makingScene && stepLine === null));
+  // The open card scrolled out of sight: the waiting line offers a way back to it.
+  const lastShown = [...messages].reverse().find(shown);
+  const cardOutOfSight =
+    waitingOnOwner &&
+    openCard !== undefined &&
+    lastShown !== undefined &&
+    lastShown.seq !== openCard.seq;
   const tellWaiting = useEffectEvent((id: string, waiting: boolean) =>
     onWaitingChanged?.(id, waiting),
   );
   useEffect(() => {
     if (sessionId !== null) tellWaiting(sessionId, waitingOnOwner);
   }, [sessionId, waitingOnOwner]);
-  const producerHasTheFloor = producerWorking && !paused && !waitingOnOwner;
+  const producerHasTheFloor = (producerWorking || cardOnHold) && !paused && !waitingOnOwner;
   const pageAsk = pagePanel(messages);
   // Something to pause: the producer working, or a scene's picture or clip being made.
   const pausable = sessionId !== null && !paused && (producerHasTheFloor || makingScene);
@@ -609,6 +640,7 @@ export function Chat({
         answerCard={answerCard}
         changeCard={changeCard}
         producerReadUpTo={producerReadUpTo}
+        cardOnHold={cardOnHold && message.seq === openCard?.seq}
         pendingPastedPages={pendingPastedPages}
         taken={taken}
         onEdited={(edited) => {
@@ -718,6 +750,19 @@ export function Chat({
               {waitingOnOwner && (
                 <div className="working-waiting" aria-live="polite">
                   Waiting for your answer
+                  {cardOutOfSight && (
+                    <button
+                      type="button"
+                      className="working-waiting-link"
+                      onClick={() =>
+                        thread.current
+                          ?.querySelector(`[data-plan-card="${openCard.plan_card!.id}"]`)
+                          ?.scrollIntoView({ behavior: "smooth", block: "start" })
+                      }
+                    >
+                      See the ideas
+                    </button>
+                  )}
                 </div>
               )}
               {agentWorking && <Working cards={cards} since={turnStarted} stepLine={stepLine} />}
