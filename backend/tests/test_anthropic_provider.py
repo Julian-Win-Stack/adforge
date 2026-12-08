@@ -1,6 +1,7 @@
 """The Producer's Claude requests, with no network or paid model calls."""
 
 import json
+import re
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -28,10 +29,11 @@ from agents import loop
 from chat.models import Session
 from gateway import catalog, gateway
 from gateway.anthropic_adapter import AnthropicProvider
-from gateway.gateway import take_turn
+from gateway.gateway import _load, take_turn
 from gateway.models import ClaudeFile, ModelCall
 from gateway.types import (
     Happened,
+    Image,
     LoadedImage,
     ModelRequestFailed,
     Said,
@@ -537,8 +539,9 @@ def test_a_missing_file_is_uploaded_again_and_the_turn_is_retried(
     assert result.says == "Seen."
     assert len(recorded(api, session_id, kind=notices.CLAUDE_FILE_REJECTED.name)) == 1
     assert chat(api, session_id) == []
-    read.assert_called_once_with(photo.key)
-    mock_upload.assert_called_once()
+    # Claude names one missing file per error, so every id the turn sent is replaced.
+    assert sorted(call.args[0] for call in read.call_args_list) == [other.key, photo.key]
+    assert mock_upload.call_count == 2
     assert ClaudeFile.objects.get(pk=photo.key).file_id == "file_replacement"
     sent = anthropic_client.messages.stream.call_args_list
     assert len(sent) == 2
@@ -549,7 +552,7 @@ def test_a_missing_file_is_uploaded_again_and_the_turn_is_retried(
             if block["type"] == "image"
         ]
         for turn in sent
-    ] == [["file_missing", "file_back"], ["file_replacement", "file_back"]]
+    ] == [["file_missing", "file_back"], ["file_replacement", "file_replacement"]]
 
 
 @pytest.mark.parametrize(
@@ -915,3 +918,111 @@ def test_a_failure_opening_a_stream_is_retried_only_by_the_sdk(
         AnthropicProvider().take_turn(request([]))
 
     assert len(sent) == 3
+
+
+STALE = ("file_old_0", "file_old_1", "file_old_2")
+
+
+def _stale_pictures(monkeypatch: pytest.MonkeyPatch) -> tuple[list[Shown], MagicMock]:
+    """Three pictures whose saved ids belong to an account the key no longer reaches."""
+    shown = [Shown(label=f"Photo {i}", key=f"photo-{i}.png") for i in range(3)]
+    ClaudeFile.objects.bulk_create(
+        [ClaudeFile(key=each.key, file_id=old) for each, old in zip(shown, STALE, strict=True)]
+    )
+    content = {each.key: picture(12, 12, (i, 0, 0)) for i, each in enumerate(shown)}
+    monkeypatch.setattr(file_store, "read", MagicMock(side_effect=content.__getitem__))
+    return shown, MagicMock(side_effect=[SimpleNamespace(id=f"file_new_{i}") for i in range(3)])
+
+
+def _rejects_stale_files(answer_with: Callable[[], object]) -> Callable[..., object]:
+    """Answer like Claude after a key switch: a 404 naming the first stale file sent."""
+
+    def request(**kwargs: Any) -> object:
+        sent = re.findall(r"\bfile_[\w-]+", json.dumps(kwargs["messages"]))
+        stale = [file_id for file_id in sent if file_id in STALE]
+        if stale:
+            raise status_error(404, anthropic.NotFoundError, f"File `{stale[0]}` not found.")
+        return answer_with()
+
+    return request
+
+
+@pytest.mark.django_db
+def test_every_stale_picture_is_uploaded_again_after_a_key_switch(
+    api: APIClient, session_id: str, anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown, upload = _stale_pictures(monkeypatch)
+    anthropic_client.files.upload = upload
+    final = MagicMock()
+    final.get_final_message.return_value = answer("Seen.")
+    stream = anthropic_client.messages.stream
+    stream.side_effect = _rejects_stale_files(lambda: MagicMock(__enter__=lambda _: final))
+
+    result = take_turn(
+        session=Session.objects.get(pk=session_id),
+        purpose="produce",
+        instructions="Make the ad.",
+        conversation=[Said(by="user", text="Hi", pictures=shown)],
+        tools=[],
+    )
+
+    assert result.says == "Seen."
+    assert stream.call_count == 2
+    assert upload.call_count == 3
+    assert sorted(ClaudeFile.objects.values_list("file_id", flat=True)) == [
+        "file_new_0",
+        "file_new_1",
+        "file_new_2",
+    ]
+    assert len(recorded(api, session_id, kind=notices.CLAUDE_FILE_REJECTED.name)) == 1
+
+
+@pytest.mark.django_db
+def test_a_turn_still_rejected_after_one_replacement_round_stops(
+    anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown, upload = _stale_pictures(monkeypatch)
+    anthropic_client.files.upload = upload
+    stream = anthropic_client.messages.stream
+    stream.side_effect = [
+        status_error(404, anthropic.NotFoundError, "File `file_old_0` not found."),
+        status_error(404, anthropic.NotFoundError, "File `file_new_0` not found."),
+    ]
+    turn = replace(
+        request([Said(by="user", text="Hi", pictures=shown)]),
+        images=tuple(Image(each.label, each.key) for each in shown),
+        load_image=_load,
+    )
+
+    with pytest.raises(ModelRequestFailed, match="file_new_0"):
+        AnthropicProvider().take_turn(turn)
+
+    assert stream.call_count == 2
+    assert upload.call_count == 3
+
+
+@pytest.mark.django_db
+def test_a_summary_uploads_stale_pictures_again_and_retries_once(
+    anthropic_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Imported here: test_producer_summary imports this module.
+    from .test_producer_summary import _BLOCK, _summary_reply
+
+    shown, upload = _stale_pictures(monkeypatch)
+    anthropic_client.files.upload = upload
+    create = anthropic_client.beta.messages.create
+    create.side_effect = _rejects_stale_files(lambda: _summary_reply(_BLOCK))
+    turn = replace(
+        request([Said(by="user", text="Hi", pictures=shown)]),
+        images=tuple(Image(each.label, each.key) for each in shown),
+        load_image=_load,
+        on_file_rejected=MagicMock(),
+    )
+
+    reply = AnthropicProvider().summarize(turn, "Summarize")
+
+    assert reply.block["content"] == _BLOCK["content"]
+    assert create.call_count == 2
+    assert upload.call_count == 3
+    assert turn.on_file_rejected is not None
+    cast(MagicMock, turn.on_file_rejected).assert_called_once_with()

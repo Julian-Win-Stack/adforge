@@ -21,6 +21,7 @@ from anthropic.types import (
 )
 from anthropic.types.beta import (
     BetaCompactionConfigParam,
+    BetaMessage,
     BetaMessageParam,
     BetaOutputConfigParam,
     BetaThinkingConfigAdaptiveParam,
@@ -115,9 +116,10 @@ class AnthropicProvider:
         output_config: BetaOutputConfigParam = {"effort": "medium"}
         compaction: BetaCompactionConfigParam = {"type": "summarize", "instructions": instructions}
         betas: list[AnthropicBetaParam] = [_THINKING_BETA, _COMPACTION_BETA]
-        try:
-            messages, _ = _conversation(request, file_ids_for(client, request))
-            reply = client.beta.messages.create(
+
+        def ask(file_ids: dict[str, str]) -> BetaMessage:
+            messages, _ = _conversation(request, file_ids)
+            return client.beta.messages.create(
                 model=request.model,
                 max_tokens=_SUMMARY_MAX_OUTPUT_TOKENS,
                 system=_marked_instructions(request.instructions),
@@ -128,6 +130,15 @@ class AnthropicProvider:
                 betas=betas,
                 compaction=compaction,
             )
+
+        try:
+            file_ids = file_ids_for(client, request)
+            try:
+                reply = ask(file_ids)
+            except anthropic.APIError as error:
+                if not _rejected_file_ids(error, file_ids.values()):
+                    raise
+                reply = ask(_replace_every_file(client, request, file_ids))
         except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
@@ -168,13 +179,8 @@ def _take_with_recovery(
             reply, mismatches = _ask(client, request, messages)
             return reply, mismatches, cache_end
         except anthropic.APIError as error:
-            missing = (
-                _rejected_file_ids(error, file_ids.values()) if not replaced_file else frozenset()
-            )
-            if missing:
-                if request.on_file_rejected is not None:
-                    request.on_file_rejected()
-                file_ids = file_ids_for(client, request, replacing=missing)
+            if not replaced_file and _rejected_file_ids(error, file_ids.values()):
+                file_ids = _replace_every_file(client, request, file_ids)
                 replaced_file = True
                 messages, cache_end = _conversation(request, file_ids, with_thinking=with_thinking)
                 continue
@@ -305,6 +311,16 @@ def _refused_thinking(error: anthropic.BadRequestError) -> bool:
             "thinking or redacted_thinking blocks",
         )
     )
+
+
+def _replace_every_file(
+    client: anthropic.Anthropic, request: TurnRequest, file_ids: dict[str, str]
+) -> dict[str, str]:
+    # Claude names one missing file per error, and after a key switch every saved id
+    # belongs to the old account, so one round replaces all of them.
+    if request.on_file_rejected is not None:
+        request.on_file_rejected()
+    return file_ids_for(client, request, replacing=frozenset(file_ids.values()))
 
 
 def _rejected_file_ids(error: anthropic.APIError, sent: Iterable[str]) -> frozenset[str]:
