@@ -197,13 +197,16 @@ def test_when_the_references_dont_show_the_product_only_pass_through_runs_and_th
         "Please watch scene 2's clip: I couldn't check whether it's right, as your photos "
         f"never show {NEVER_SHOWN}."
     )
-    assert notices(api, session_id).count(("info", line)) == 1
-    [notice] = [
-        one
-        for one in api.get(f"/api/sessions/{session_id}/messages/").json()
-        if one["text"] == line
+    # Kept for us, never shown in the owner's chat (Julian, Dec 8); the scene card still
+    # offers the owner's check.
+    assert recorded(api, session_id, kind="clip_left_to_owner").count(("info", line)) == 1
+    assert line not in [text for _, text in notices(api, session_id)]
+    messages = api.get(f"/api/sessions/{session_id}/messages/").json()
+    assert not [one for one in messages if one["watch"]]
+    [card] = [
+        row for row in api.get(f"/api/sessions/{session_id}/scenes/").json() if row["scene"] == 2
     ]
-    assert notice["watch"] == {"scene": 2, "clip": clip.pk, "owner_check": None}
+    assert card["versions"][-1]["verdict"] == "unsure"
     assert "couldn't tell whether this clip is right" in work.what_the_judge_did(step, clip)
 
 
@@ -239,13 +242,8 @@ def test_when_one_detail_isnt_shown_both_checks_run_leaving_it_out_and_the_owner
         "Please watch scene 2's clip: I checked it, but your photos never show "
         f"{DETAIL}, so I couldn't check that part."
     )
-    assert notices(api, session_id).count(("info", line)) == 1
-    [notice] = [
-        one
-        for one in api.get(f"/api/sessions/{session_id}/messages/").json()
-        if one["text"] == line
-    ]
-    assert notice["watch"] == {"scene": 2, "clip": clip.pk, "owner_check": None}
+    assert recorded(api, session_id, kind="clip_left_to_owner").count(("info", line)) == 1
+    assert line not in [text for _, text in notices(api, session_id)]
 
 
 def test_a_detail_not_shown_with_an_unsure_product_check_tells_the_owner_once(
@@ -265,7 +263,7 @@ def test_a_detail_not_shown_with_an_unsure_product_check_tells_the_owner_once(
     clip = clip_of(fake_model, steps, say, 2)
 
     assert ruling(clip)["verdict"] == "unsure"
-    told = [text for _, text in notices(api, session_id) if text.startswith("Please watch")]
+    told = [text for _, text in recorded(api, session_id) if text.startswith("Please watch")]
     # Only the unsure check's line: never one saying the clip was checked.
     assert told == [
         "Please watch scene 2's clip: I couldn't check whether it's right, as your photos "
@@ -293,7 +291,7 @@ def test_a_detail_not_shown_on_a_failed_clip_adds_no_owner_notice(
     assert judged["verdict"] == "fail"
     assert judged["detail_not_shown"] == DETAIL
     assert not AgentFix.objects.exists()
-    assert not [text for _, text in notices(api, session_id) if DETAIL in text]
+    assert not [text for _, text in recorded(api, session_id) if DETAIL in text]
 
 
 def test_a_product_check_unsure_keeps_the_clip_for_the_owner(
@@ -320,7 +318,7 @@ def test_a_product_check_unsure_keeps_the_clip_for_the_owner(
     assert (
         "Please watch scene 2's clip: I couldn't check whether it's right, as your photos "
         "never show its base."
-    ) in [text for _, text in notices(api, session_id)]
+    ) in [text for _, text in recorded(api, session_id)]
 
 
 def test_a_product_check_fail_is_a_failed_clip_with_its_fault(
@@ -370,7 +368,7 @@ def test_a_refused_second_of_a_clip_the_judge_fails_isnt_said_to_be_kept(
     [refused] = [text for _, text in recorded(api, session_id) if "safety filter" in text]
     assert "scene 2's clip at 3 s" in refused
     assert "kept" not in refused
-    assert not [text for _, text in notices(api, session_id) if "Please watch" in text]
+    assert not [text for _, text in recorded(api, session_id) if "Please watch" in text]
 
 
 def test_product_unsure_asks_the_owner_to_watch(
@@ -388,7 +386,7 @@ def test_product_unsure_asks_the_owner_to_watch(
     clip = clip_of(fake_model, steps, say, 2)
 
     assert ruling(clip)["verdict"] == "unsure"
-    assert any("Please watch" in text for _, text in notices(api, session_id))
+    assert any("Please watch" in text for _, text in recorded(api, session_id))
 
 
 def test_refused_clip_frames_are_found_with_a_few_asks_and_the_clip_kept_for_the_owner(
@@ -421,7 +419,7 @@ def test_refused_clip_frames_are_found_with_a_few_asks_and_the_clip_kept_for_the
     [said] = [text for _, text in recorded(api, session_id) if "safety filter" in text]
     assert "scene 2's clip at 1 s, 3 s" in said
     assert "kept for the shop owner to decide" in said
-    assert any("Please watch" in text for _, text in notices(api, session_id))
+    assert any("Please watch" in text for _, text in recorded(api, session_id))
 
 
 def test_a_clip_the_filter_refuses_every_frame_of_is_unsure_not_unchecked(
@@ -463,7 +461,7 @@ def test_a_cannot_tell_that_doesnt_say_what_is_never_shown_is_asked_again_once(
 
     assert ModelCall.objects.filter(purpose="check_clip_references").count() == 2
     assert ruling(clip)["cannot_tell"] == NEVER_SHOWN
-    assert any(NEVER_SHOWN in text for _, text in notices(api, session_id))
+    assert any(NEVER_SHOWN in text for _, text in recorded(api, session_id))
 
 
 def test_a_cannot_tell_broken_twice_stays_unsure_with_a_developer_notice(
@@ -503,7 +501,7 @@ def test_an_unsure_or_a_fail_that_names_nothing_still_says_something(
     clip_of(fake_model, steps, say, 2)
 
     assert "Please watch scene 2's clip: I couldn't check whether it's right." in [
-        text for _, text in notices(api, session_id)
+        text for _, text in recorded(api, session_id)
     ]
     # A PRODUCT fail naming no fault is said by what the clip shows, else a fixed sentence.
     failing = {**CLIP_PRODUCT_OK, "verdict": "fail", "fault": None}

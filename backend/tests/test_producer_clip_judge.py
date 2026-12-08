@@ -188,16 +188,15 @@ def test_a_first_clip_the_judge_couldnt_check_is_kept_and_the_producer_told_so(
         sum("please check it yourself" in text.lower() for _, text in recorded(api, session_id))
         == 2
     )
-    # An unavailable product check gives each distinct clip just one linked line.
-    watch_lines = [
-        message["watch"]
+    # An unavailable product check keeps one line for each distinct clip, none in the chat.
+    left = recorded(api, session_id, kind="clip_left_to_owner")
+    assert len(left) == 2
+    assert not [
+        message
         for message in api.get(f"/api/sessions/{session_id}/messages/").json()
-        if message["watch"]
+        if message["watch"] or "Please watch" in message["text"]
     ]
-    assert watch_lines == [
-        {"scene": 2, "clip": clip.pk, "owner_check": None},
-        {"scene": 2, "clip": next_clip.pk, "owner_check": None},
-    ]
+    assert next_clip.pk != clip.pk
 
 
 def test_a_clip_judged_again_after_the_worker_stopped_pays_for_no_answer_twice(
