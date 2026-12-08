@@ -84,6 +84,7 @@ export function PlanCardView({
   onAnswer,
   onChangeIdeas,
   onGiftBox,
+  onHold = false,
 }: {
   card: PlanCard;
   /** The enclosing chat message's latest revision from the poll. */
@@ -95,6 +96,9 @@ export function PlanCardView({
   /** Sends notes on named ideas; the Producer rewrites only those. */
   onChangeIdeas?: (changes: PlanCardChanges) => Promise<void>;
   onGiftBox?: (photo: File | null) => Promise<PlanCard>;
+  /** The agent is working on something the owner sent after this open card: it folds to one
+   * line, and comes back as the owner left it. */
+  onHold?: boolean;
 }) {
   const savedGiftBoxUrl = card.gift_box?.url ?? null;
   const [giftBox, setGiftBox] = useState({
@@ -168,6 +172,7 @@ export function PlanCardView({
   const [problem, setProblem] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const readOnly = state !== "open";
+  const folded = onHold && !readOnly;
   const answered = state === "answered";
   const savedPlan = answer?.plan;
   const savedIdeas = Array.isArray(savedPlan)
@@ -322,8 +327,13 @@ export function PlanCardView({
   }
 
   return (
-    <div className="plan-card">
+    <div className="plan-card" data-plan-card={card.id}>
       {card.opening && <AgentProse text={card.opening} />}
+      {folded && (
+        <p className="plan-card-replaced plan-card-on-hold" aria-live="polite">
+          The agent is working on your message. Your ideas come back when it's done.
+        </p>
+      )}
       {readOnly && (
         <button
           type="button"
@@ -359,7 +369,7 @@ export function PlanCardView({
       <form
         id={label}
         className="plan-card-form"
-        hidden={readOnly && !expanded}
+        hidden={folded || (readOnly && !expanded)}
         aria-label={modern ? "Ideas card" : "Plan card"}
         onSubmit={submit}
       >

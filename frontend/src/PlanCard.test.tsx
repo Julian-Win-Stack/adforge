@@ -891,8 +891,12 @@ test("a change note on an idea switches the main button to update the ideas and 
       body: { notes: { "2": "Make it at night. " }, ideas: [0] },
     },
   ]);
-  expect(within(frost).queryByRole("textbox")).toBeNull();
-  expect(card.getByRole("button", { name: "Make this ad" })).toBeTruthy();
+  // The card folds while the agent rewrites; under the fold the note is sent and cleared.
+  expect(
+    screen.getByText("The agent is working on your message. Your ideas come back when it's done."),
+  ).toBeTruthy();
+  expect(within(frost).queryByRole("textbox", { hidden: true })).toBeNull();
+  expect(card.getByRole("button", { name: "Make this ad", hidden: true })).toBeTruthy();
 });
 
 test("a change box opens and closes, and a blank note keeps the card's own button", async () => {
