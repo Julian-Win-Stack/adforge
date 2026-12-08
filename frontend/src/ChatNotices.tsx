@@ -3,8 +3,8 @@ import type { Attachment, Message, MessageTries, OwnerCheck, TryClip } from "./a
 import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { attachmentAd, messageAd } from "./scenes";
 import { FullscreenFrame } from "./FullscreenFrame";
-
 import { usePreloadWhenNear } from "./nearScreen";
+
 /** A notice's own row: its text, which may open the clip it is about, and what it carries. */
 export function NoticeRow({
   message,

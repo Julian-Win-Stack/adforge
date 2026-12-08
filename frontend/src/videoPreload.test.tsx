@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AdsPanel, type PanelAd } from "./AdsPanel";
@@ -21,10 +22,17 @@ afterEach(() => {
 
 /** A stand-in IntersectionObserver that reports what `show` says is on screen. */
 function stubObserver() {
-  const watchers: { callback: IntersectionObserverCallback; elements: Element[] }[] = [];
+  const watchers: {
+    callback: IntersectionObserverCallback;
+    options?: IntersectionObserverInit;
+    elements: Element[];
+  }[] = [];
   class Watcher {
     elements: Element[] = [];
-    constructor(public callback: IntersectionObserverCallback) {
+    constructor(
+      public callback: IntersectionObserverCallback,
+      public options?: IntersectionObserverInit,
+    ) {
       watchers.push(this);
     }
     observe(element: Element) {
@@ -40,6 +48,7 @@ function stubObserver() {
   }
   vi.stubGlobal("IntersectionObserver", Watcher);
   return {
+    roots: () => watchers.map((watcher) => watcher.options?.root),
     show(element: Element, onScreen: boolean) {
       act(() => {
         for (const watcher of watchers.filter((one) => one.elements.includes(element)))
@@ -133,6 +142,48 @@ test.each(FIRST_FRAME_VIDEOS)(
     expect(show().getAttribute("preload")).toBe("metadata");
   },
 );
+
+test("a finished ad's card whose picture goes away loads its first frame once near", () => {
+  const observer = stubObserver();
+  const card = (picture: string | null) => (
+    <AdReady
+      attachment={{ ...clip, scene: null, url: "/media/ad1.mp4" }}
+      label="Ad 1"
+      title={null}
+      picture={picture}
+      earlier={false}
+      onOpen={() => {}}
+    />
+  );
+  const { container, rerender } = render(card("/media/ad1.png"));
+  rerender(card(null));
+  const video = container.querySelector("video")!;
+  expect(video.getAttribute("preload")).toBe("none");
+  observer.show(video, true);
+  expect(video.getAttribute("preload")).toBe("metadata");
+});
+
+test("a clip keeps watching the screen when React mounts it twice", () => {
+  const observer = stubObserver();
+  render(
+    <StrictMode>
+      <AttachmentView attachment={clip} role="agent" label="Scene 3 clip" cover={undefined} />
+    </StrictMode>,
+  );
+  const video = screen.getByLabelText("Video the agent made");
+  observer.show(video, true);
+  expect(video.getAttribute("preload")).toBe("metadata");
+});
+
+test("a clip in a scrolling box looks ahead inside that box", () => {
+  const observer = stubObserver();
+  render(
+    <div style={{ overflowY: "auto" }} data-testid="thread">
+      <AttachmentView attachment={clip} role="agent" label="Scene 3 clip" cover={undefined} />
+    </div>,
+  );
+  expect(observer.roots()).toEqual([screen.getByTestId("thread")]);
+});
 
 const SCENES: Message[] = [1, 2].map((seq) => ({
   seq,
