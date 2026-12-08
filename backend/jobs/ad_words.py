@@ -277,6 +277,37 @@ def with_current_drawing[Result](operation: Callable[[], Result]) -> Result:
         ) from needed
 
 
+MEASURED_AT_JOIN = "Measured on the saved words page at this join:"
+
+
+def _measured(
+    job: Job, timeline: AdTimeline, saved: RenderedPage
+) -> words_page.ReviewRecord | None:
+    """The saved drawing's review, inspected first if it predates a check, and its layout
+    findings told once for a page written before they were measured."""
+    review = saved.get("review")
+    if "review" not in saved or (
+        review is not None and ("card_findings" not in review or "layout_findings" not in review)
+    ):
+        raise _RedrawNeeded(job, timeline, inspect_only=True)
+    page = job.words_page
+    assert page is not None
+    if page.get("layout_told") is False:
+        if review is not None and (layout := review.get("layout_findings")):
+            timeline.closing.append(f"{MEASURED_AT_JOIN} {' '.join(layout)}")
+        told = page.copy()
+        told["layout_told"] = True
+        _save_render(job, page, told)
+    return review
+
+
+def measure_saved(job: Job, timeline: AdTimeline) -> None:
+    """Before a join reuses an earlier render, measure a saved page drawn for this timeline."""
+    page = job.words_page
+    if page is not None and (saved := _rendered_for(page, timeline)) is not None:
+        _measured(job, timeline, saved)
+
+
 def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
     page = job.words_page
     assert page is not None
@@ -287,19 +318,7 @@ def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
         file_store.copy_to(saved["layer"], path)
     except OSError as error:
         raise _RedrawNeeded(job, timeline, unreadable=True) from error
-    review = saved.get("review")
-    if "review" not in saved or (
-        review is not None and ("card_findings" not in review or "layout_findings" not in review)
-    ):
-        raise _RedrawNeeded(job, timeline, inspect_only=True)
-    if page.get("layout_told") is False:
-        if review is not None and (layout := review.get("layout_findings")):
-            timeline.adjustments.append(
-                "Measured on the saved words page at this join: " + " ".join(layout)
-            )
-        told = page.copy()
-        told["layout_told"] = True
-        _save_render(job, page, told)
+    review = _measured(job, timeline, saved)
     if findings := findings_for(job, review):
         notices.post_notice(
             job,
@@ -385,7 +404,9 @@ def _inspect_saved(job: Job, page: Page, timeline: AdTimeline) -> None:
 def _note_first_layout(page: Page, updated: Page) -> None:
     """A page whose words-step answer had no layout findings gets them at its next join."""
     written = page.get("review")
-    if "layout_told" not in page and written is not None and "layout_findings" not in written:
+    if "layout_told" not in page and (
+        "review" not in page or (written is not None and "layout_findings" not in written)
+    ):
         updated["layout_told"] = False
 
 

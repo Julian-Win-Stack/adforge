@@ -3,9 +3,9 @@
 from collections.abc import Sequence
 from typing import TypedDict
 
-from .assembly import FRAME_HEIGHT, FRAME_WIDTH, SAFE_BOTTOM
+from .assembly import CARD_MIDDLE, FRAME_HEIGHT, FRAME_WIDTH, SAFE_BOTTOM
 
-MIDDLE_ACROSS = FRAME_WIDTH // 2
+MIDDLE_ACROSS = CARD_MIDDLE
 MIDDLE_DOWN = FRAME_HEIGHT // 2
 # A centered line further than this from the middle across reads as off-center.
 ACROSS_TOLERANCE = 10
@@ -28,6 +28,8 @@ class CenteredLine(TypedDict):
     bottom: float
     boxLeft: float
     boxRight: float
+    # The same number for every line of one block on one page.
+    block: int
 
 
 type Box = tuple[float, float, float, float]

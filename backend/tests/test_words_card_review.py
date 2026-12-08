@@ -14,6 +14,7 @@ from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
 from jobs import ad_words, assembly, page_text
+from jobs.ad_words import MEASURED_AT_JOIN
 from jobs.models import Job, ProducedItem, Product
 from jobs.words_page import Cut, inspect_words_page
 
@@ -284,12 +285,21 @@ box-shadow:0 10px 25px #0006;}}
 .row {{position:absolute;margin:0;{row}}}
 .over {{position:absolute;top:400px;margin:0;font:700 60px Inter;color:#fff;{over}}}
 </style>
-<p class="over" data-start="cut:1:start" data-end="cut:1:end">Made to carry every day</p>
+<p class="over" data-start="cut:1:start" data-end="cut:1:end">{over_words}</p>
 <div id="card" data-start="end-card:start" data-end="end-card:end">
 <img src="picture-1.png">
 <p class="row" style="top:{first}px">Aster Carry <b>Case</b></p>
 <p class="row" style="top:{second}px">$32.00</p>
 </div>"""
+
+
+WORD_BY_WORD = (
+    " ".join(
+        f'<span style="animation:show .05s {0.06 * number:.2f}s both">{word}</span>'
+        for number, word in enumerate("Made to carry every day".split())
+    )
+    + "<style>@keyframes show {from {opacity:0} to {opacity:1}}</style>"
+)
 
 
 def _layout_review(
@@ -299,8 +309,11 @@ def _layout_review(
     photo_top: int = 680,
     first: int = 1140,
     second: int = 1215,
+    over_words: str = "Made to carry every day",
 ) -> list[str]:
-    html = LAYOUT.format(row=row, over=over, photo_top=photo_top, first=first, second=second)
+    html = LAYOUT.format(
+        row=row, over=over, photo_top=photo_top, first=first, second=second, over_words=over_words
+    )
     cuts = assembly.planned_cuts([(1, None, 0.4, "")], last_words=[None])
     drawn = inspect_words_page(
         html, seconds=0.76, cuts=cuts, files={"picture-1.png": product_picture("#151923")}
@@ -337,8 +350,9 @@ def test_a_card_sitting_high_is_measured_top_to_bottom() -> None:
         {},
         {"row": "left:60px;right:168px;text-align:left;", "over": "left:80px;right:188px;"},
         {"photo_top": 200, "first": 1650, "second": 1730},
+        {"over_words": WORD_BY_WORD},
     ],
-    ids=["centered", "left-aligned", "too tall to center"],
+    ids=["centered", "left-aligned", "too tall to center", "centered word by word"],
 )
 def test_centered_cards_deliberate_layouts_and_tall_cards_have_no_layout_finding(
     layout: dict[str, Any],
@@ -374,19 +388,30 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     assert "The end card's lines" in findings and "Scene 1's line “Made to carry”" in findings
     assert findings.count("centered at 486 across") == 2
     assert findings.count("54 left of the frame's middle (540)") == 2
-    told = "Measured on the saved words page at this join"
-    assert told not in results_of("assemble_ad")[-1]
+    assert MEASURED_AT_JOIN not in results_of("assemble_ad")[-1]
 
-    # A page saved before the measurement existed is measured at its next join, and told once.
-    job.refresh_from_db()
-    assert job.words_page is not None and job.words_page["review"] is not None
-    old_review = dict(job.words_page["review"])
-    old_review.pop("layout_findings")
-    job.words_page["review"] = cast(Any, old_review)
-    job.save(update_fields=["words_page"])
-    for _ in range(2):
-        job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).delete()
-        producer.told("Join the ad again.", ("assemble_ad", {}))
+    def written_before_the_measurement(**changes: Any) -> None:
+        job.refresh_from_db()
+        assert job.words_page is not None and job.words_page["review"] is not None
+        old_review = dict(job.words_page["review"])
+        old_review.pop("layout_findings")
+        job.words_page.pop("layout_told", None)
+        job.words_page.update(cast(Any, {"review": old_review, **changes}))
+        job.save(update_fields=["words_page"])
+
+    # An old page is measured at its next join, even one that reuses the earlier render,
+    # and the answer ends by saying so once.
+    written_before_the_measurement()
+    producer.told("Join the ad again.", ("assemble_ad", {}), ("assemble_ad", {}))
     first, second = results_of("assemble_ad")[-2:]
-    assert told in first and "centered at 486 across" in first, first
-    assert told not in second
+    assert "nothing was made again" in first
+    assert first.splitlines()[-1].startswith(MEASURED_AT_JOIN), first
+    assert "centered at 486 across" in first.splitlines()[-1]
+    assert MEASURED_AT_JOIN not in second
+
+    # An old page drawn again for a moved timeline is measured on the new drawing.
+    written_before_the_measurement(timings=[[1, 0.0, 0.5]])
+    job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).delete()
+    producer.told("Join the ad again.", ("assemble_ad", {}))
+    redrawn = results_of("assemble_ad")[-1]
+    assert redrawn.splitlines()[-1].startswith(MEASURED_AT_JOIN), redrawn

@@ -425,7 +425,9 @@ async ({onCard, reportWords}) => {
     }
     // Inline pieces on one text line of a block are one line.
     const centered = [];
+    const blocks = window.wordsBlocks ??= {next: 0, ids: new WeakMap()};
     for (const [block, parts] of lineParts) {
+        if (!blocks.ids.has(block)) blocks.ids.set(block, blocks.next++);
         const box = block.getBoundingClientRect();
         const lines = [];
         for (const [text, rect] of parts) {
@@ -445,7 +447,8 @@ async ({onCard, reportWords}) => {
         }
         for (const line of lines) {
             centered.push({text: line.texts.join(" "), left: line.left, right: line.right,
-                top: line.top, bottom: line.bottom, boxLeft: box.left, boxRight: box.right});
+                top: line.top, bottom: line.bottom, boxLeft: box.left, boxRight: box.right,
+                block: blocks.ids.get(block)});
         }
     }
     for (const element of elements) {
@@ -913,7 +916,10 @@ class _Inspection:
     card_lines: list[words_layout.CenteredLine] = field(default_factory=list)
     card_extent: tuple[float, float] | None = None
     card_boxes: list[words_layout.Box] = field(default_factory=list)
-    scene_lines: dict[tuple[int, str], words_layout.CenteredLine] = field(default_factory=dict)
+    # Each centered block over the shots: the scene it first landed in and its fullest lines.
+    scene_lines: dict[int, tuple[int, list[words_layout.CenteredLine]]] = field(
+        default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         self.card = words_card.CardReview(self.card_start)
@@ -949,19 +955,31 @@ class _Inspection:
             self.card_boxes = content["pictures"]
             return
         scene = next((scene for scene, start, end in self.cut_times if start <= second < end), None)
-        if scene is not None:
-            for line in content["centered"]:
-                self.scene_lines.setdefault((scene, line["text"]), line)
+        if scene is None:
+            return
+        by_block: dict[int, list[words_layout.CenteredLine]] = {}
+        for line in content["centered"]:
+            by_block.setdefault(line["block"], []).append(line)
+        for block, lines in by_block.items():
+            # Words that land one by one are measured once the block shows the most of them.
+            first, kept = self.scene_lines.get(block, (scene, []))
+            if sum(len(line["text"]) for line in lines) > sum(len(line["text"]) for line in kept):
+                self.scene_lines[block] = (first, lines)
 
     def layout_findings(self) -> tuple[str, ...]:
         found = words_layout.across_findings("The end card", self.card_lines)
         if card := words_layout.down_finding(self.card_extent, self.card_boxes):
             found.append(card)
-        for scene in sorted({scene for scene, _ in self.scene_lines}):
+        for scene in sorted({scene for scene, _ in self.scene_lines.values()}):
             found.extend(
                 words_layout.across_findings(
                     f"Scene {scene}",
-                    [line for (number, _), line in self.scene_lines.items() if number == scene],
+                    [
+                        line
+                        for number, lines in self.scene_lines.values()
+                        if number == scene
+                        for line in lines
+                    ],
                 )
             )
         return tuple(found)
