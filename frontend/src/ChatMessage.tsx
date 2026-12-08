@@ -7,6 +7,7 @@ import {
   type PlanCard,
   type PlanCardAnswer,
   type PlanCardChanges,
+  type PlanCardDraft,
 } from "./api";
 import { PlanCardView } from "./PlanCard";
 import { wordCount } from "./PagePanel";
@@ -26,6 +27,7 @@ export function ChatMessage({
   cardAnswers,
   answerCard,
   changeCard,
+  keepCardDraft,
   producerReadUpTo,
   cardOnHold = false,
   pendingPastedPages,
@@ -40,6 +42,8 @@ export function ChatMessage({
   cardAnswers: Map<number, PlanCard["answer"]>;
   answerCard: (card: number, answer: PlanCardAnswer) => Promise<void>;
   changeCard: (card: number, changes: PlanCardChanges) => Promise<void>;
+  /** Keeps what the owner has done on an open Ideas card, to save before a chat message. */
+  keepCardDraft?: (card: number, draft: PlanCardDraft) => void;
   producerReadUpTo: number | null;
   /** Whether this message's open Ideas card waits while the agent works on a later message. */
   cardOnHold?: boolean;
@@ -103,6 +107,7 @@ export function ChatMessage({
                 answer={cardAnswers.get(message.plan_card.id) ?? message.plan_card.answer}
                 onAnswer={(answer) => answerCard(message.plan_card!.id, answer)}
                 onChangeIdeas={(changes) => changeCard(message.plan_card!.id, changes)}
+                onDraft={(draft) => keepCardDraft?.(message.plan_card!.id, draft)}
                 onGiftBox={
                   sessionId === null
                     ? undefined

@@ -1316,18 +1316,32 @@ async function boxSession({
   stepLine = null,
   paused = false,
   failWith = null,
+  draftFails = false,
 }: {
   messages: Omit<Message, "seq">[];
   stepLine?: string | null;
   paused?: boolean;
   failWith?: string | null;
+  draftFails?: boolean;
 }) {
   const held = messages.map((message, index) => ({ ...message, seq: index + 1 }));
-  const state = { paused, readUpTo: held.length, requests: [] as string[] };
+  const state = {
+    paused,
+    readUpTo: held.length,
+    requests: [] as string[],
+    drafts: [] as unknown[],
+  };
   let hold: Promise<void> | null = null;
   let release = () => {};
   vi.stubGlobal("fetch", async (raw: string, init?: RequestInit) => {
     const url = new URL(raw, "http://x");
+    if (init?.method === "PUT") {
+      state.requests.push(`PUT ${url.pathname}`);
+      state.drafts.push(JSON.parse(String(init.body)));
+      return draftFails
+        ? Response.json({ detail: "boom" }, { status: 500 })
+        : new Response(null, { status: 204 });
+    }
     if (init?.method === "POST") {
       state.requests.push(`POST ${url.pathname}`);
       if (hold) await hold;
@@ -1486,4 +1500,84 @@ test("a pause that fails says why in the box", async () => {
   await userEvent.click(boxButton());
 
   expect((await screen.findByRole("alert")).textContent).toBe("Nothing is running to pause.");
+});
+
+/** An open Ideas card with one question after the ideas. */
+const OPEN_IDEAS = said("agent", "", {
+  plan_card: {
+    id: 2,
+    opening: "Here are three ideas.",
+    buy: "A gift.",
+    pick_why: "Gifts sell it.",
+    state: "open",
+    answer: null,
+    questions: [
+      {
+        key: "plan",
+        asks: "Which idea?",
+        pick: 0,
+        choices: ["A quiet morning", "First frost", "A gift"].map((title) => ({
+          title,
+          kind: "Daily routine",
+          why: "",
+          opens: `${title} opens it.`,
+          built_on: "One small moment.",
+          seconds: 15,
+        })),
+      },
+      { key: "question_1", asks: "Show a hand?", choices: ["Yes", "No"], pick: 0 },
+    ],
+  },
+});
+
+test("a chat message sent with an Ideas card open keeps the card's answers first", async () => {
+  const { state } = await boxSession({
+    messages: [said("user", "Make an ad for my mug."), OPEN_IDEAS],
+  });
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  await userEvent.click(card.getByRole("button", { name: /First frost/ }));
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  await userEvent.click(card.getByRole("radio", { name: "No" }));
+
+  await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Make it at night");
+  await userEvent.click(boxButton());
+
+  await screen.findByText("Make it at night");
+  expect(state.requests).toEqual([
+    "PUT /api/sessions/session-1/plan-cards/2/draft/",
+    "POST /api/sessions/session-1/messages/",
+  ]);
+  expect(state.drafts).toEqual([
+    { ideas: [0, 1], choices: { question_1: 1 }, answered: ["question_1"], own_ticks: true },
+  ]);
+});
+
+test("a failed save of the card's answers still sends the message", async () => {
+  const { state } = await boxSession({
+    messages: [said("user", "Make an ad for my mug."), OPEN_IDEAS],
+    draftFails: true,
+  });
+
+  await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Make it at night");
+  await userEvent.click(boxButton());
+
+  await screen.findByText("Make it at night");
+  expect(state.requests).toEqual([
+    "PUT /api/sessions/session-1/plan-cards/2/draft/",
+    "POST /api/sessions/session-1/messages/",
+  ]);
+});
+
+test("with no Ideas card open, a chat message saves no card answers", async () => {
+  const answered = structuredClone(OPEN_IDEAS);
+  answered.plan_card!.state = "answered";
+  const { state } = await boxSession({
+    messages: [said("user", "Make an ad for my mug."), answered],
+  });
+
+  await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Make it at night");
+  await userEvent.click(boxButton());
+
+  await screen.findByText("Make it at night");
+  expect(state.requests).toEqual(["POST /api/sessions/session-1/messages/"]);
 });

@@ -1,4 +1,6 @@
 import {
+  useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -16,6 +18,7 @@ import {
   type PlanCard,
   type PlanCardAnswer,
   type PlanCardChanges,
+  type PlanCardDraft,
 } from "./api";
 import { CheckIcon, ChevronIcon } from "./icons";
 import { PickedWords } from "./Passages";
@@ -86,6 +89,7 @@ export function PlanCardView({
   onChangeIdeas,
   onGiftBox,
   onHold = false,
+  onDraft,
 }: {
   card: PlanCard;
   /** The enclosing chat message's latest revision from the poll. */
@@ -100,6 +104,9 @@ export function PlanCardView({
   /** The agent is working on something the owner sent after this open card: it folds to one
    * line, and comes back as the owner left it. */
   onHold?: boolean;
+  /** Told what the owner has done on an open Ideas card whenever it changes; nothing is sent.
+   * The chat keeps the newest to save before the owner's own message goes. */
+  onDraft?: (draft: PlanCardDraft) => void;
 }) {
   const savedGiftBoxUrl = card.gift_box?.url ?? null;
   const [giftBox, setGiftBox] = useState({
@@ -157,10 +164,12 @@ export function PlanCardView({
         )
       : {}),
   }));
-  // Only an open card that came back after a change leaves out what was answered before;
-  // a card opened to read, or one without a rewritten idea, asks every question as before.
-  const cameBack =
+  // Only an open card that came back after a change, or a whole new card that kept answers
+  // to the same questions, leaves out what was answered before; a card opened to read, or a
+  // card the owner's own draft was saved on, asks every question as before.
+  const rewritten =
     modern && state === "open" && (plans?.choices.some((choice) => choice.changed) ?? false);
+  const cameBack = rewritten || (modern && state === "open" && card.answers_kept === true);
   const kept = cameBack
     ? questions.filter((question) => card.answered?.includes(question.key)).map(({ key }) => key)
     : [];
@@ -305,11 +314,29 @@ export function PlanCardView({
     })
     .filter(Boolean)
     .join(" · ");
-  const folding = cameBack;
+  // Only a card with a rewritten idea folds the others; a whole new card shows all in full.
+  const folding = rewritten;
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
   // On an Ideas card the box's words go with the ticks; the agent reads whether they change
   // the ticked ideas or are a new one.
   const ownIdea = modern && idea.trim() ? { idea: idea.trim() } : {};
+
+  // Everything the owner has done on the card so far, as "Update the ideas" sends it.
+  const draft: PlanCardDraft = {
+    ideas: selectedIdeas,
+    ...ownIdea,
+    ...answers,
+    choices: chosen,
+    answered: questions
+      .map(({ key }) => key)
+      .filter((key) => kept.includes(key) || answeredHere.includes(key) || key in typedAnswers),
+    own_ticks: ownTicks,
+  };
+  const draftKey = JSON.stringify(draft);
+  const tellDraft = useEffectEvent((latest: PlanCardDraft) => onDraft?.(latest));
+  useEffect(() => {
+    if (modern && !readOnly) tellDraft(JSON.parse(draftKey) as PlanCardDraft);
+  }, [draftKey, modern, readOnly]);
 
   function chooseIdea(index: number) {
     if (!modern) setIdea("");
@@ -340,14 +367,7 @@ export function PlanCardView({
     try {
       await onChangeIdeas({
         notes: Object.fromEntries(Object.entries(notes).filter(([, note]) => note.trim() !== "")),
-        ideas: selectedIdeas,
-        ...ownIdea,
-        ...answers,
-        choices: chosen,
-        answered: questions
-          .map(({ key }) => key)
-          .filter((key) => kept.includes(key) || answeredHere.includes(key) || key in typedAnswers),
-        own_ticks: ownTicks,
+        ...draft,
       });
       setNotes({});
     } catch (error) {

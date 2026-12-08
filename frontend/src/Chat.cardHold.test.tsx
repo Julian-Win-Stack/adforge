@@ -79,6 +79,8 @@ function server(start: Message[]) {
   };
   vi.stubGlobal("fetch", async (raw: string, init?: RequestInit) => {
     const url = new URL(raw, "http://x");
+    // The card's answers, kept before a chat message: nothing comes back.
+    if (init?.method === "PUT") return new Response(null, { status: 204 });
     if (init?.method === "POST") {
       state.posted.push(url.pathname);
       const text = url.pathname.endsWith("/changes/")

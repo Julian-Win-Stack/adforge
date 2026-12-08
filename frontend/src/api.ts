@@ -263,6 +263,9 @@ export type PlanCard = {
   answered?: string[];
   /** Whether `ticked` are the owner's own ticks; null on a draft from before it was kept. */
   own_ticks?: boolean | null;
+  /** A whole new card that kept the answers to questions asked word for word as on the card
+   * it replaced: those are listed as kept, not asked again. */
+  answers_kept?: boolean;
   longer?: string;
   state: "open" | "answered" | "replaced";
   /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea",
@@ -285,8 +288,9 @@ export type PlanCardAnswer =
     };
 
 /** The owner's notes on named ideas, by the idea's index, and what they had ticked and typed. */
-export type PlanCardChanges = {
-  notes: Record<string, string>;
+/** What the owner has done on an open Ideas card so far: kept on the server before their
+ * chat message, and sent with change notes. */
+export type PlanCardDraft = {
   ideas: number[];
   idea?: string;
   answers?: Record<string, string>;
@@ -297,6 +301,8 @@ export type PlanCardChanges = {
   /** Whether the ticks are the owner's own, not the agent's untouched pick. */
   own_ticks: boolean;
 };
+
+export type PlanCardChanges = PlanCardDraft & { notes: Record<string, string> };
 
 /** One session, as the sidebar lists it. The name is blank until the first message names it. */
 export type Session = {
@@ -478,7 +484,7 @@ async function refused(response: Response): Promise<never> {
   throw new ApiError(reasons.join(" ") || serverSaid);
 }
 
-function jsonRequest(method: "POST" | "PATCH", body: unknown): RequestInit {
+function jsonRequest(method: "POST" | "PUT" | "PATCH", body: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
@@ -808,6 +814,20 @@ export async function changePlanCard(
       jsonRequest("POST", changes),
     ),
   );
+}
+
+/** Keeps what the owner has done on an open Ideas card before their chat message goes, so a
+ * card that replaces it keeps their answers. Posts nothing and wakes nobody. */
+export async function savePlanCardDraft(
+  sessionId: string,
+  card: number,
+  draft: PlanCardDraft,
+): Promise<void> {
+  const response = await apiFetch(
+    `/api/sessions/${sessionId}/plan-cards/${card}/draft/`,
+    jsonRequest("PUT", draft),
+  );
+  if (!response.ok) await refused(response);
 }
 
 /** Add the owner's gift-box photo to an Ideas card, or clear the card's photo. */

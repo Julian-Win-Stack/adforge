@@ -393,6 +393,10 @@ class ShowPlanCard(Tool):
                     raise Refused(f"there is no breakdown for owner video {self.reference_video}.")
                 # A tool call ID also identifies this use in a copy of the session.
                 card_data["reference_ad"] = reference.call_id
+            replaced = open_card(session)
+            if replaced is not None and (carried := _carried_draft(replaced.card, card_data)):
+                card_data[OWNER_DRAFT] = carried
+                card_data[ANSWERS_KEPT] = True
             session.plan_cards.filter(answered_at=None, replaced_at=None).update(
                 replaced_at=timezone.now()
             )
@@ -723,6 +727,9 @@ OWNER_DRAFT = "owner_draft"
 CHOSEN = "chosen"
 ANSWERED = "answered"
 OWN_TICKS = "own_ticks"
+# Set on a whole new card that took answers from the card it replaced: the page lists them as
+# kept and asks only the rest.
+ANSWERS_KEPT = "answers_kept"
 KEPT_ON_CARD = "The owner's ticks and answers so far are kept on the card, so don't ask them again."
 
 
@@ -880,37 +887,133 @@ def ask_changes(
         kept = {index: note.strip() for index, note in notes.items() if note.strip()}
         if not kept:
             raise NotAChoice("Write what should change in an idea.")
-        if any(not 0 <= index < len(ideas) for index in [*kept, *ticked]):
+        if any(not 0 <= index < len(ideas) for index in kept):
             raise NotAChoice("That idea isn't on this card.")
-        answerable = _answerable(card)
-        before = card.card.get(OWNER_DRAFT, {})
-        draft: dict[str, Any] = {
-            "ideas": sorted(set(ticked)),
-            "idea": own_idea,
-            "answers": {
-                key: words.strip()
-                for key, words in (answers or {}).items()
-                if words.strip() and key in answerable
-            },
-            # The page sends its whole state, but a card that came back after a change hides
-            # what was answered before: the earlier round's answers are kept either way, so
-            # a saved answer never leaves a later draft.
-            CHOSEN: {
-                **_kept_choices(card, before.get(CHOSEN, {})),
-                **_kept_choices(card, choices or {}),
-            },
-            ANSWERED: sorted(
-                {key for key in [*before.get(ANSWERED, []), *(answered or [])] if key in answerable}
-            ),
-        }
-        if own_ticks is not None:
-            draft[OWN_TICKS] = own_ticks
-        card.card[OWNER_DRAFT] = draft
-        card.save(update_fields=["card"])
+        _keep_draft(
+            card,
+            ticked,
+            own_idea,
+            answers,
+            choices=choices,
+            answered=answered,
+            own_ticks=own_ticks,
+        )
         said = "Change these ideas:\n" + "\n".join(
             f"“{ideas[index]['title']}”: {note}" for index, note in sorted(kept.items())
         )
         return messages.add(session, role=Message.Role.USER, text=said)
+
+
+def keep_draft(
+    card: PlanCard,
+    ticked: list[int],
+    own_idea: str = "",
+    answers: dict[str, str] | None = None,
+    *,
+    choices: dict[str, int] | None = None,
+    answered: list[str] | None = None,
+    own_ticks: bool | None = None,
+) -> None:
+    """Keep what the owner has done on an open card so far, as "Update the ideas" keeps it,
+    before they write in the chat. Nothing is posted and nobody is woken."""
+    with transaction.atomic():
+        _, card = _locked_open(card)
+        _keep_draft(
+            card,
+            ticked,
+            own_idea,
+            answers,
+            choices=choices,
+            answered=answered,
+            own_ticks=own_ticks,
+        )
+
+
+def _keep_draft(
+    card: PlanCard,
+    ticked: list[int],
+    own_idea: str,
+    answers: dict[str, str] | None,
+    *,
+    choices: dict[str, int] | None,
+    answered: list[str] | None,
+    own_ticks: bool | None,
+) -> None:
+    """Save the owner's draft on a card locked by the caller. A choice or answered key the
+    card's later questions haven't got is dropped."""
+    ideas = card.card["questions"][0]["choices"]
+    if any(not 0 <= index < len(ideas) for index in ticked):
+        raise NotAChoice("That idea isn't on this card.")
+    answerable = _answerable(card)
+    before = card.card.get(OWNER_DRAFT, {})
+    draft: dict[str, Any] = {
+        "ideas": sorted(set(ticked)),
+        "idea": own_idea,
+        "answers": {
+            key: words.strip()
+            for key, words in (answers or {}).items()
+            if words.strip() and key in answerable
+        },
+        # The page sends its whole state, but a card that came back after a change hides
+        # what was answered before: the earlier round's answers are kept either way, so
+        # a saved answer never leaves a later draft.
+        CHOSEN: {
+            **_kept_choices(card, before.get(CHOSEN, {})),
+            **_kept_choices(card, choices or {}),
+        },
+        ANSWERED: sorted(
+            {key for key in [*before.get(ANSWERED, []), *(answered or [])] if key in answerable}
+        ),
+    }
+    if own_ticks is not None:
+        draft[OWN_TICKS] = own_ticks
+    card.card[OWNER_DRAFT] = draft
+    card.save(update_fields=["card"])
+
+
+def _same_questions(old: dict[str, Any], new: dict[str, Any]) -> dict[str, str]:
+    """The new card's later questions asked word for word as on the old card, each new key
+    with the old key it matches. The length step matches when both offer the same lengths."""
+
+    def asked(question: dict[str, Any]) -> tuple[object, ...]:
+        return (question["asks"], tuple(question["choices"]), tuple(question.get("seconds", ())))
+
+    old_keys: dict[tuple[object, ...], str] = {}
+    for question in old["questions"]:
+        if question["key"] != "plan":
+            old_keys.setdefault(asked(question), question["key"])
+    return {
+        question["key"]: old_keys[asked(question)]
+        for question in new["questions"]
+        if question["key"] != "plan" and asked(question) in old_keys
+    }
+
+
+def _carried_draft(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any] | None:
+    """The answers of the old card's draft that the new card asks again, under the new
+    card's keys, or None when none carries. Ticks and own-idea words stay behind: the ideas
+    are new."""
+    draft = old.get(OWNER_DRAFT)
+    if not draft:
+        return None
+    same = _same_questions(old, new)
+    choices, typed, answered = (
+        draft.get(CHOSEN, {}),
+        draft.get("answers", {}),
+        set(draft.get(ANSWERED, [])),
+    )
+    carried: dict[str, Any] = {
+        "answers": {
+            new_key: typed[old_key] for new_key, old_key in same.items() if old_key in typed
+        },
+        CHOSEN: {
+            new_key: choices[old_key] for new_key, old_key in same.items() if old_key in choices
+        },
+        ANSWERED: sorted(new_key for new_key, old_key in same.items() if old_key in answered),
+    }
+    if not any(carried.values()):
+        return None
+    return carried
 
 
 def _shots_total(idea: OneAgentIdea) -> float:
@@ -1012,6 +1115,7 @@ def shown(card: PlanCard) -> dict[str, object]:
             chosen=draft.get(CHOSEN, {}),
             answered=draft.get(ANSWERED, []),
             own_ticks=draft.get(OWN_TICKS),
+            answers_kept=bool(card.card.get(ANSWERS_KEPT)),
             gift_box={"url": file_store.url(box["file"])} if box else None,
         )
     return view
