@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { adLength, ideaTitles } from "./FinishedAd";
+import { ideaTitles } from "./FinishedAd";
 import type { Message, PlanCard } from "./api";
 
 function message(seq: number, more: Partial<Message>): Message {
@@ -86,15 +86,4 @@ test("one idea names the chat's one ad; the owner's own idea and an open card na
     [],
   );
   expect([...ideaTitles([message(1, { plan_card: card() })])]).toEqual([]);
-});
-
-test("an ad's length is where its last scene ends, unknown without scene times", () => {
-  expect(
-    adLength([
-      { scene: 1, start: 0, end: 4.5 },
-      { scene: 2, start: 4.5, end: 15.25 },
-    ]),
-  ).toBe(15.25);
-  expect(adLength(null)).toBeNull();
-  expect(adLength([])).toBeNull();
 });

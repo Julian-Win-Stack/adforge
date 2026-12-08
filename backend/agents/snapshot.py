@@ -23,7 +23,7 @@ from jobs.scene_paths import describe_planned_scene, is_silent
 
 from . import dropped_ads, gift_season, one_agent_note
 from .loop import on_hold
-from .page_for_producer import page_words
+from .page_for_producer import page_facts
 
 # How the snapshot begins, so the producer reads it as the app's and knows what it is.
 AD_AS_IT_STANDS = (
@@ -50,8 +50,10 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
     product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
     shared = []
     if product is not None:
-        if product.page_text and len(jobs) != 1:
-            shared.extend(page_words(product))
+        # The page's words are in the conversation once, from the tool that read them or the
+        # summary recovery note (#1390); only its short facts that can change come here.
+        if product.page_text:
+            shared.append("\n".join(page_facts(product)))
         if card := product_card.for_producer(product):
             shared.append(card)
         if options := product_options.in_the_photos(product):
