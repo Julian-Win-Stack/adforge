@@ -48,6 +48,16 @@ export ADFORGE_MACHINE_KEY=$(grep '^ADFORGE_MACHINE_KEY=' /srv/adforge/deploy/.e
 - Keep `QUALITY_CHECKS` on. Watch RAM; one worker runs up to `WORKER_CONCURRENCY` tasks (default 48; set per machine in `deploy/.env`, sized to RAM as `deploy/README.md` says). Each scene step holds one task slot for its whole run; a 3-ad chat peaks at 16-24 at once, so slots decide how many chats run without queueing.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker`.
 
+## Videos that won't play on iPhones
+
+Ads made before #1406 say they need H.264 level 6.2, which iPhones refuse (a crossed-out play button; laptops play them). Relabel them once, in place and without encoding again, so links already sent play:
+
+```bash
+docker compose -f deploy/compose.yml exec -T backend python manage.py label_videos_for_phones
+```
+
+It prints each file it relabelled and a count; a video a phone already plays is left as it is, so running it again changes nothing.
+
 ## Moving chats between deployments
 
 Two commands move chats (sessions) with every row and file they hold from one deployment to another, as from the prototype box to the live app. Only on the owner's word. The rows keep their session ids; a chat already on the receiving side is skipped, so a retry adds nothing.
