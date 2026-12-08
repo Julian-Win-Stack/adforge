@@ -13,6 +13,8 @@ import { attachmentAd } from "./scenes";
 import { SoundIcon } from "./icons";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { usePreloadWhenNear } from "./nearScreen";
+import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
+import { usePlayThrough } from "./usePlayThrough";
 
 /** What a picture or clip is shown as: its scene and what it is ("Scene 3 picture", "Scene 3
  * clip"), never its version label, which can hold the instruction it was made from; or, for the old and new version a failed fix check shows side by side, which is which. The
@@ -90,6 +92,8 @@ export function AttachmentView({
   // A clip with its starting picture shows that and loads only when played; one without
   // loads its first frame once it comes near the screen (spec #1404).
   const nearPreload = usePreloadWhenNear(player);
+  const look = usePlayThrough(player, attachment.url);
+  const picture = pictureLook(look);
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
   const labelled = (media: ReactNode) =>
     label === null ? (
@@ -123,17 +127,23 @@ export function AttachmentView({
   }
   if (finished !== null) return <AdReady attachment={attachment} {...finished} />;
   const clip = labelled(
-    <FullscreenFrame video={player} name={`Watch ${label ?? "this video"} full screen`}>
+    <FullscreenFrame
+      video={player}
+      name={`Watch ${label ?? "this video"} full screen`}
+      className="play-through-frame"
+    >
       <video
         ref={player}
-        className="video"
-        controls
+        className={`video ${picture.className}`}
+        style={picture.style}
+        controls={look.controls}
         playsInline
         preload={cover ? "none" : nearPreload}
         poster={cover}
         src={attachment.url}
         aria-label="Video the agent made"
       />
+      <PlayThroughButton look={look} />
     </FullscreenFrame>,
   );
   return markFix ? (

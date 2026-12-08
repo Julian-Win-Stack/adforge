@@ -32,6 +32,8 @@ const circles = new Set([
   ".spinner", // shared busy ring
   ".results-panel-tab-noted", // an ad with notes
   ".mark-fix-play", // the video play button
+  ".video-play", // the round play button over a loading video
+  ".video-play-disc", // its middle
   ".mark-fix-dot", // a marked moment on the timeline
   ".scene-status-ring", // clip progress
   ".scene-thumb-badge", // mark over a shot thumbnail
@@ -49,6 +51,7 @@ const brandMarks = new Set([
   ".picture-progress-fill::before",
   ".spinner", // every spinner
   ".scene-status-ring", // a clip's progress
+  ".video-play-ring", // a loading video's ring around its play button
   ".menu-check", // a picked menu item
   ".send",
   '.send[data-look="send"]:not(:disabled)',
@@ -97,6 +100,7 @@ const raisedOverlays = new Set([
   ".passage-pill", // the Reply pill floats over the chat
   ".passage-pop", // the reply popup floats over the chat
   ".invite-dialog", // staff's invite dialog floats over the app
+  ".video-play-disc", // the play button floats over the video
 ]);
 
 const raisedBoxes = new Set([

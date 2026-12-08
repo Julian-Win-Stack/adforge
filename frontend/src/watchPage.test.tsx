@@ -37,7 +37,8 @@ test("a shared link plays the video and offers Download, with no sign-in", async
   const video = (await screen.findByLabelText("Shared video")) as HTMLVideoElement;
   expect(video.tagName).toBe("VIDEO");
   expect(video.getAttribute("src")).toBe("/shared/code-1/video.mp4");
-  expect(video.controls).toBe(true);
+  // Before its first start the round button plays it; the browser's controls come after.
+  expect(video.controls).toBe(false);
   expect(video.hasAttribute("playsinline")).toBe(true);
   const download = screen.getByRole("link", { name: "Download" });
   expect(download.getAttribute("href")).toBe("/shared/code-1/video.mp4");
