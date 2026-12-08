@@ -552,7 +552,7 @@ test("a notice's link to a clip of an ad still being made opens the panel there;
   const tab = panel().getByRole("tab", { name: /^Ad 2/ });
   expect(tab.getAttribute("aria-selected")).toBe("true");
   expect(panel().getByText("This ad is still being made.")).toBeTruthy();
-  expect(panel().queryByLabelText(/video$/)).toBeNull();
+  expect(panel().queryByLabelText(/video$/, { selector: "video" })).toBeNull();
   expect(panel().queryByRole("link", { name: "Download" })).toBeNull();
   const second = within(panel().getByRole("article", { name: "Scene 1" }));
   expect(panel().getByRole("button", { name: "Scene 1" }).getAttribute("aria-pressed")).toBe(

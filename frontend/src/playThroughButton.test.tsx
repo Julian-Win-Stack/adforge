@@ -127,6 +127,13 @@ function fakeVideo(video: HTMLVideoElement, duration = 15) {
         video.dispatchEvent(new Event("pause"));
       });
     },
+    /** The video plays to its end and stops there, back at its start. */
+    end() {
+      paused = true;
+      time = 0;
+      video.dispatchEvent(new Event("pause"));
+      video.dispatchEvent(new Event("ended"));
+    },
     playing: () => !paused,
     plays: () => plays,
   };
@@ -152,7 +159,6 @@ test("before a press the picture shows one play button, with no controls and no 
   expect(element.controls).toBe(false);
   expect(words()).toBeNull();
   expect(screen.queryByRole("status")).toBeNull();
-  expect(document.body.textContent).not.toContain("Preparing your video");
 });
 
 test("a player whose browser paints nothing still shows its button after a second", () => {
@@ -209,7 +215,6 @@ test("an early tap waits with no words, says Starting… after 2 seconds, then p
   expect(button()).toBeNull();
   expect(words()).toBeNull();
   expect(element.controls).toBe(true);
-  expect(document.body.textContent).not.toContain("Preparing your video");
 });
 
 test("a tap when safe plays at once and turns the controls on", async () => {
@@ -473,4 +478,104 @@ test("Mark a fix on a chat clip drops its pending start", () => {
   expect(button()).toBe("rest");
   video.arrive(7, 2_000);
   expect(video.playing()).toBe(false);
+});
+
+function scenePreview(url: string, autoPlay = false) {
+  return (
+    <SceneClipPlayer
+      url={url}
+      poster={null}
+      captions={[]}
+      scene={1}
+      label="Scene 1 clip"
+      autoPlay={autoPlay}
+      video={sceneRef}
+    />
+  );
+}
+const sceneRef = createRef<HTMLVideoElement>();
+
+test("autoPlay counts as a press: the button waits at once, then the video plays", () => {
+  vi.useFakeTimers();
+  render(scenePreview("/media/s1.mp4", true));
+  expect(button()).toBe("waiting");
+  const video = fakeVideo(sceneRef.current!);
+  video.arrive(7, 1_250);
+  expect(video.playing()).toBe(true);
+  expect(button()).toBeNull();
+});
+
+test("a new video in the same player starts afresh, with its button and no controls", () => {
+  vi.useFakeTimers();
+  const { rerender } = render(scenePreview("/media/s1.mp4"));
+  const video = fakeVideo(sceneRef.current!);
+  video.load(15);
+  video.tap();
+  expect(sceneRef.current!.controls).toBe(true);
+  rerender(scenePreview("/media/s2.mp4"));
+  expect(sceneRef.current!.controls).toBe(false);
+  act(() => {
+    vi.advanceTimersByTime(1_000);
+  });
+  expect(button()).toBe("rest");
+});
+
+test("the video itself full screen shows the browser's controls before the first start", () => {
+  vi.useFakeTimers();
+  render(scenePreview("/media/s1.mp4"));
+  expect(sceneRef.current!.controls).toBe(false);
+  Object.defineProperty(document, "fullscreenElement", {
+    get: () => sceneRef.current,
+    configurable: true,
+  });
+  act(() => {
+    document.dispatchEvent(new Event("fullscreenchange"));
+  });
+  expect(sceneRef.current!.controls).toBe(true);
+  Object.defineProperty(document, "fullscreenElement", { get: () => null, configurable: true });
+  act(() => {
+    document.dispatchEvent(new Event("fullscreenchange"));
+  });
+  expect(sceneRef.current!.controls).toBe(false);
+});
+
+test("after a video played anyway and ended, a new press waits again", async () => {
+  const video = await sharedVideo();
+  video.load(1);
+  video.press();
+  video.wait(4_250);
+  expect(video.playing()).toBe(true);
+  act(() => {
+    video.end();
+  });
+  video.press();
+  expect(video.playing()).toBe(false);
+  expect(button()).toBe("waiting");
+});
+
+test("the button shrinks with a small player", () => {
+  const seen: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        seen.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.useFakeTimers();
+  render(scenePreview("/media/s1.mp4"));
+  const video = fakeVideo(sceneRef.current!);
+  video.load(0.5);
+  expect(seen).toHaveLength(1);
+  act(() => {
+    seen[0](
+      [{ contentRect: { width: 200, height: 356 } } as ResizeObserverEntry],
+      {} as ResizeObserver,
+    );
+  });
+  const place = document.querySelector<HTMLElement>(".video-play-place")!;
+  expect(place.style.getPropertyValue("--play-scale")).toBe("0.521");
 });

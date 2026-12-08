@@ -51,9 +51,14 @@ export type PlayThroughState = {
   lift: number;
   /** The player has a picture to show: its poster or the video's first frame. */
   pictured: boolean;
+  /** The video itself is full screen, where the round button is not drawn. */
+  fullscreen: boolean;
 };
 
-export type PlayThrough = PlayThroughState & {
+export type PlayThroughLook = PlayThroughState & {
+  /** Whether the browser's own controls show: from the first start, and whenever the video
+   * itself is full screen (the round button can't be pressed there). */
+  controls: boolean;
   /** The round button's press: play (or wait to), or drop a pending start. */
   press: () => void;
 };
@@ -66,6 +71,7 @@ const AT_REST: PlayThroughState = {
   waited: 0,
   lift: 0,
   pictured: false,
+  fullscreen: false,
 };
 
 /** The way to drop each waiting video's pending start. */
@@ -87,7 +93,7 @@ export function cancelPreparing(video: HTMLVideoElement | null) {
 export function usePlayThrough(
   video: RefObject<HTMLVideoElement | null>,
   source: string,
-): PlayThrough {
+): PlayThroughLook {
   const [state, setState] = useState<PlayThroughState>(AT_REST);
 
   useEffect(() => {
@@ -156,6 +162,7 @@ export function usePlayThrough(
         waited: pending ? Date.now() - pendingSince : 0,
         lift,
         pictured,
+        fullscreen: document.fullscreenElement === player,
       };
       if (
         Object.entries(next).some(([key, value]) => shown[key as keyof PlayThroughState] !== value)
@@ -203,14 +210,17 @@ export function usePlayThrough(
     }
 
     function wait(progress: number) {
+      // A start that is already waiting keeps its time and its starting point.
+      if (!pending) {
+        if (started) ringHigh = 0;
+        pendingSince = Date.now();
+        progressAtPress = progress;
+        lastGrowth = pendingSince;
+        mostLoaded = totalLoaded(player!);
+      }
       pending = true;
-      if (started) ringHigh = 0;
       // A pressed video shows that it is coming, picture or not.
       pictured = true;
-      pendingSince = Date.now();
-      progressAtPress = progress;
-      lastGrowth = pendingSince;
-      mostLoaded = totalLoaded(player!);
       if (!player!.paused) {
         ownPause = true;
         player!.pause();
@@ -220,7 +230,7 @@ export function usePlayThrough(
 
     function onPlay() {
       // A video that loads only when played (a chat clip) starts loading with the press.
-      if (player!.preload !== "auto") player!.preload = "auto";
+      if (player!.getAttribute("preload") !== "auto") player!.setAttribute("preload", "auto");
       if (letBrowser) return;
       const verdict = check();
       if (!verdict.safe) return wait(verdict.progress);
@@ -267,6 +277,7 @@ export function usePlayThrough(
       if (pending) stop();
     });
     if (player.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) pictured = true;
+    document.addEventListener("fullscreenchange", refresh);
     const late = setTimeout(onPicture, PICTURE_LATE_MS);
     const listeners: [string, () => void][] = [
       ["play", onPlay],
@@ -279,9 +290,16 @@ export function usePlayThrough(
       ["ended", onEnded],
     ];
     for (const [name, listener] of listeners) player.addEventListener(name, listener);
+    // `autoPlay` counts as a press: the button shows waiting at once, before the browser starts.
+    if (player.autoplay && !player.paused) onPlay();
+    else if (player.autoplay) {
+      const verdict = check();
+      if (!verdict.safe) wait(verdict.progress);
+    }
     refresh();
     return () => {
       for (const [name, listener] of listeners) player.removeEventListener(name, listener);
+      document.removeEventListener("fullscreenchange", refresh);
       clearInterval(tick);
       clearTimeout(dry);
       clearTimeout(late);
@@ -293,6 +311,7 @@ export function usePlayThrough(
 
   return {
     ...state,
+    controls: state.started || state.fullscreen,
     press: () => {
       const player = video.current;
       if (!player) return;

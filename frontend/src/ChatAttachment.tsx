@@ -136,7 +136,7 @@ export function AttachmentView({
         ref={player}
         className={`video ${picture.className}`}
         style={picture.style}
-        controls={look.started}
+        controls={look.controls}
         playsInline
         preload={cover ? "none" : nearPreload}
         poster={cover}

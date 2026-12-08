@@ -40,7 +40,7 @@ export function SceneClipPlayer({
         poster={poster ?? undefined}
         className={picture.className}
         style={picture.style}
-        controls={look.started}
+        controls={look.controls}
         controlsList="nofullscreen"
         playsInline
         autoPlay={autoPlay}

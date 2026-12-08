@@ -70,6 +70,7 @@
     transparent 65%
   );
   --box-ground: linear-gradient(180deg, #27221c, #1f1b17);
+  --video-control-ground: rgba(16, 14, 12, 0.58);
   --shadow-box: 0 22px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 236, 214, 0.07);
   --shadow-ember: 0 6px 18px rgba(255, 110, 60, 0.4);
   --shadow-ember-small: 0 4px 14px rgba(255, 110, 60, 0.35);
@@ -5943,7 +5944,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 .video-play:focus-visible {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--border-strong);
   outline-offset: 4px;
 }
 
@@ -5987,7 +5988,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: rgba(16, 14, 12, 0.58);
+  background: var(--video-control-ground);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   box-shadow:
@@ -6015,7 +6016,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   transform: translateX(-50%);
   padding: 5px 13px;
   border-radius: var(--radius-pill);
-  background: rgba(16, 14, 12, 0.58);
+  background: var(--video-control-ground);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   white-space: nowrap;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import type { PlayThrough } from "./usePlayThrough";
+import type { PlayThroughLook } from "./usePlayThrough";
 
 /** The button's size on a big player; it scales down with a smaller one. */
 const FULL = 96;
@@ -10,7 +10,7 @@ const WORDS_AFTER_MS = 2000;
 
 /** How the video's own picture looks while it waits to start (spec #1413): dimmed a little
  * under the button, then brightening and slowly pushing in once pressed. */
-export function pictureLook(look: PlayThrough): { className: string; style: CSSProperties } {
+export function pictureLook(look: PlayThroughLook): { className: string; style: CSSProperties } {
   const classes = ["play-through-picture"];
   if (!look.pictured) classes.push("play-through-blank");
   if (look.started) return { className: classes.join(" "), style: {} };
@@ -32,7 +32,7 @@ export function pictureLook(look: PlayThrough): { className: string; style: CSSP
 
 /** The round play button over a video that has not started, or that waits to carry on. Its
  * ring fills as the video gets closer to playing through without stopping (spec #1413). */
-export function PlayThroughButton({ look }: { look: PlayThrough }) {
+export function PlayThroughButton({ look }: { look: PlayThroughLook }) {
   const place = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(FULL);
 
@@ -45,7 +45,8 @@ export function PlayThroughButton({ look }: { look: PlayThrough }) {
     });
     watcher.observe(element);
     return () => watcher.disconnect();
-  }, []);
+    // The place appears with the picture.
+  }, [look.pictured]);
 
   if (!look.pictured) return null;
   const showing = !look.started || look.pending;

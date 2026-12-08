@@ -77,7 +77,7 @@ function SharedVideo({ url }: { url: string }) {
         className={`watch-video ${picture.className}`}
         style={picture.style}
         src={url}
-        controls={look.started}
+        controls={look.controls}
         playsInline
         preload="auto"
         aria-label="Shared video"

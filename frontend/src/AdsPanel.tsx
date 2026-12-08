@@ -291,7 +291,7 @@ function AdView({
               key={showing.attachment.url}
               className={`results-panel-video ${picture.className}`}
               style={picture.style}
-              controls={look.started}
+              controls={look.controls}
               playsInline
               preload="auto"
               src={showing.attachment.url}
