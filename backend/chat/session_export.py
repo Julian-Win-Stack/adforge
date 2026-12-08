@@ -63,7 +63,7 @@ def export(
         "format": FORMAT,
         "commit": _commit(),
         "made_at": datetime.datetime.now(datetime.UTC).isoformat(),
-        "migrations": _migrations(),
+        "migrations": applied_migrations(),
         "tables": labels,
         "sessions": [],
         "refused": [],
@@ -83,13 +83,18 @@ def export(
 
 def _chosen(email: str | None, session_ids: list[str] | None) -> list[Session]:
     if bool(email) == bool(session_ids):
-        raise ValueError("Name an account's email or session ids, not both.")
+        raise ValueError("Name an account's email, or session ids: one of the two.")
     if email:
         return list(
             Session.objects.filter(owner__email__iexact=email, deleted_at__isnull=True).order_by(
                 "created_at"
             )
         )
+    for one in session_ids or []:
+        try:
+            uuid.UUID(one)
+        except ValueError:
+            raise ValueError(f"{one} isn't a session id.") from None
     found = {str(one.pk): one for one in Session.objects.filter(pk__in=session_ids or [])}
     missing = [one for one in session_ids or [] if one not in found]
     if missing:
@@ -197,7 +202,7 @@ def _plain(value: Any) -> Any:
     raise TypeError(f"Can't export {type(value).__name__}")
 
 
-def _migrations() -> dict[str, list[str]]:
+def applied_migrations() -> dict[str, list[str]]:
     """The applied migrations of every app whose tables are exported, by app."""
     apps = sorted({model._meta.app_label for model in session_copy.MODELS})
     applied: dict[str, list[str]] = {app: [] for app in apps}

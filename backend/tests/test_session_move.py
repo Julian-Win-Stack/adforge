@@ -3,6 +3,7 @@ to a folder, every row and every file they name; `import_sessions` reads that fo
 another deployment's database and file store, where they open like any other chat."""
 
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -12,12 +13,14 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.db import connection, transaction
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
 from chat import session_copy, session_import
 from chat.models import Folder, PictureProgress, Session, SharedVideo, StepLine
-from jobs.models import ProducedItem, SceneStep
+from jobs.models import Job, ProducedItem, Product, SceneStep
+from jobs.notices import warnings_for_ad
 
 from .archived_cards import checked_cards, made_card_ad  # noqa: F401 (fixtures)
 from .conftest import shop_owner
@@ -92,6 +95,35 @@ def bytes_behind(links: set[str]) -> dict[str, bytes]:
     return {link: (root / link.removeprefix("/media/")).read_bytes() for link in links}
 
 
+MOVED = re.compile(r"moved/[0-9a-f-]{36}/")
+
+
+def as_before_the_move(value: Any) -> Any:
+    """`value` with each file link as it was before the import saved it under moved/<id>/."""
+    if isinstance(value, dict):
+        return {key: as_before_the_move(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [as_before_the_move(item) for item in value]
+    if isinstance(value, str):
+        return MOVED.sub("", value)
+    return value
+
+
+def as_another_deployments(folder: Path, session_id: str, other_id: str) -> None:
+    """Make the export in `folder` another deployment's chat: the same row ids and file keys
+    as `session_id`'s here, other bytes, under a session id of its own."""
+    for path in folder.rglob("*"):
+        if path.is_file() and path.suffix in (".json", ".jsonl"):
+            path.write_text(path.read_text().replace(session_id, other_id))
+    (folder / "sessions" / session_id).rename(folder / "sessions" / other_id)
+    for path in (folder / "files").rglob("*"):
+        if path.is_file():
+            path.write_bytes(b"theirs: " + path.read_bytes())
+
+
+OTHER_ID = "0d6a1e55-0000-4000-8000-000000000001"
+
+
 def test_a_moved_chat_opens_as_it_was_with_every_file(
     made_card_ad: ProducedItem,  # noqa: F811
     api: APIClient,
@@ -101,6 +133,8 @@ def test_a_moved_chat_opens_as_it_was_with_every_file(
     Session.objects.filter(pk=session.pk).update(
         folder=Folder.objects.create(name="Round 15", owner=shop_owner())
     )
+    # Page work queued in the chat it came from is never started again here.
+    Product.objects.filter(session=session).update(page_branding_queued_at=timezone.now())
     before = what_the_owner_sees(api, str(session.pk))
     links = file_links(before)
     assert any(link.endswith(".mp4") for link in links)
@@ -123,8 +157,12 @@ def test_a_moved_chat_opens_as_it_was_with_every_file(
     assert moved.folder is not None and moved.folder.name == "Round 15"
     assert moved.folder.owner == shop_owner()
     assert not moved.producer_running
-    assert what_the_owner_sees(api, str(moved.pk)) == before
-    assert bytes_behind(links) == files_before
+    after = what_the_owner_sees(api, str(moved.pk))
+    assert as_before_the_move(after) == before
+    assert {
+        as_before_the_move(link): data for link, data in bytes_behind(file_links(after)).items()
+    } == files_before
+    assert Product.objects.get(session=moved).page_branding_queued_at is None
     assert {
         model._meta.label: len(pks) for model, pks in session_copy.rows_of(moved).items()
     } == rows_before
@@ -144,16 +182,7 @@ def test_an_import_beside_rows_and_files_with_the_same_ids_and_keys_leaves_both_
     here = Session.objects.get()
     folder = tmp_path / "moved"
     export(folder, "--session", str(here.pk))
-    # The other deployment's chat: the same row ids and file keys as the one here, other
-    # bytes, under a session id of its own.
-    other_id = "0d6a1e55-0000-4000-8000-000000000001"
-    for path in folder.rglob("*"):
-        if path.is_file() and path.suffix in (".json", ".jsonl"):
-            path.write_text(path.read_text().replace(str(here.pk), other_id))
-    (folder / "sessions" / str(here.pk)).rename(folder / "sessions" / other_id)
-    for path in (folder / "files").rglob("*"):
-        if path.is_file():
-            path.write_bytes(b"theirs: " + path.read_bytes())
+    as_another_deployments(folder, str(here.pk), OTHER_ID)
     seen_here = what_the_owner_sees(api, str(here.pk))
     files_here = bytes_behind(file_links(seen_here))
 
@@ -161,12 +190,12 @@ def test_an_import_beside_rows_and_files_with_the_same_ids_and_keys_leaves_both_
 
     assert what_the_owner_sees(api, str(here.pk)) == seen_here
     assert bytes_behind(file_links(seen_here)) == files_here
-    theirs = what_the_owner_sees(api, other_id)
+    theirs = what_the_owner_sees(api, OTHER_ID)
     their_links = file_links(theirs)
     assert their_links and not their_links & file_links(seen_here)
     assert all(data.startswith(b"theirs: ") for data in bytes_behind(their_links).values())
     mine = session_copy.rows_of(here)
-    for model, pks in session_copy.rows_of(Session.objects.get(pk=other_id)).items():
+    for model, pks in session_copy.rows_of(Session.objects.get(pk=OTHER_ID)).items():
         assert not pks & mine.get(model, set()), model
 
 
@@ -321,3 +350,84 @@ def test_the_export_runs_piped_into_the_shell_on_code_without_the_command(
     assert manifest["files"]
     for key in manifest["files"]:
         assert (folder / "files" / key).read_bytes() == file_store.read(key)
+
+
+def test_a_file_the_export_lacks_never_names_a_file_of_another_chat_here(
+    made_card_ad: ProducedItem,  # noqa: F811
+    api: APIClient,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    here = Session.objects.get()
+    folder = tmp_path / "moved"
+    export(folder, "--session", str(here.pk))
+    as_another_deployments(folder, str(here.pk), OTHER_ID)
+    ad = ProducedItem.objects.get(kind=ProducedItem.Kind.FINISHED_AD)
+    (folder / "files" / ad.file).unlink()
+
+    imported(folder, "--dry-run")
+    assert f"no file in the export, named as a missing file here: {ad.file}" in (
+        capsys.readouterr().out
+    )
+    imported(folder)
+
+    theirs = ProducedItem.objects.get(kind=ProducedItem.Kind.FINISHED_AD, job__session_id=OTHER_ID)
+    assert theirs.file == f"moved/{OTHER_ID}/missing/{ad.file}"
+    assert not file_store.exists(theirs.file)
+    assert file_store.exists(ad.file)
+
+
+def test_a_file_key_leaving_the_export_is_refused_before_writing(
+    made_card_ad: ProducedItem,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    session = Session.objects.get()
+    folder = tmp_path / "moved"
+    export(folder, "--email", shop_owner().email)
+    remove_for_good(session)
+    manifest = json.loads((folder / "manifest.json").read_text())
+    manifest["sessions"][0]["files"].append("../../outside.txt")
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+    rows, files = every_row(), stored_files()
+
+    with pytest.raises(CommandError, match="leaves the export"):
+        imported(folder)
+
+    assert every_row() == rows
+    assert stored_files() == files
+
+
+def test_an_owner_named_with_no_account_here_is_refused(
+    made_card_ad: ProducedItem,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    session = Session.objects.get()
+    folder = tmp_path / "moved"
+    export(folder, "--email", shop_owner().email)
+    remove_for_good(session)
+
+    with pytest.raises(CommandError, match="nobody@here.test"):
+        imported(folder, "--owner", "nobody@here.test")
+
+    assert not Session.objects.exists()
+
+
+def test_a_row_id_naming_no_row_of_the_moved_chat_is_cleared_with_a_notice(
+    made_card_ad: ProducedItem,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    """Here such an id could name another chat's row."""
+    session = Session.objects.get()
+    Job.objects.filter(session=session).update(
+        ad_warnings=[{"kind": "an_old_warning", "scene_id": 987654}]
+    )
+    folder = tmp_path / "moved"
+    export(folder, "--email", shop_owner().email)
+    remove_for_good(session)
+
+    imported(folder)
+
+    job = Job.objects.get()
+    assert job.ad_warnings[0]["scene_id"] is None
+    cleared = [w for w in warnings_for_ad(job) if w["kind"] == "import_cleared_old_ids"]
+    assert cleared and "987654" in cleared[0]["text"]

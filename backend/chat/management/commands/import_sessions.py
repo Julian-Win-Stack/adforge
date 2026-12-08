@@ -30,5 +30,8 @@ class Command(BaseCommand):
         if options["dry_run"]:
             self.stdout.write("Dry run: Nothing was written.")
             return
-        made = session_import.run(planned)
+        try:
+            made = session_import.run(planned)
+        except session_import.Refused as refused:
+            raise CommandError(f"{refused} Nothing was written.") from refused
         self.stdout.write(f"Imported {len(made)} session(s).")

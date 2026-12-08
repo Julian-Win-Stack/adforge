@@ -4,8 +4,12 @@ Each session is read in as session_copy makes a copy: every integer id gets a ne
 every link between its rows, by a field or by a row id kept inside JSON, is pointed at the new
 rows. Sessions (and other rows with a UUID id) keep their id when it is free here, so saved
 links keep working; a session whose id is already here was imported before and is skipped.
-Files are saved through the file store, which never overwrites: a key already taken here gets
-a new one, and every field and JSON value that named the old key names the new one.
+Each session's files are saved through the file store under moved/<session id>/<key>, so no key
+can meet one this deployment's code will make later (as a key naming a step's row id), and
+the store, which never overwrites, gives a new one if even that is taken. Every field and JSON
+value that named the old key names the new one; a key the export lacks a file for is renamed
+the same way, so it never names a file of another chat here. A row id inside JSON naming no
+row of the session can name another chat's row here, so it is cleared and a notice kept.
 
 Nothing is written unless every check passes: the export's tables have the same shape as
 here (the same applied migrations), and every owner has an account here. The rows go in one
@@ -21,23 +25,27 @@ from typing import Any
 
 from django.contrib.auth.models import User
 from django.db import models, transaction
-from django.db.migrations.recorder import MigrationRecorder
 
 from adforge import file_store
+from jobs import notices
 
 from . import session_export
-from .models import Folder, Session
+from .models import Folder, Message, Session
 from .session_copy import (
     CHUNK,
     IDS_IN_JSON,
     MODELS,
     Model,
+    _copy_of,
+    _id,
     _in_order,
     _late,
     _linked,
     _links,
-    _remapped,
-    _target,
+    _replaced,
+)
+from .session_copy import (
+    Path as JsonPath,
 )
 
 
@@ -55,6 +63,11 @@ class Plan:
         self.sessions: list[dict[str, Any]] = []
         self.skipped: list[dict[str, Any]] = []
         missing: set[str] = set()
+        for one in manifest["sessions"]:
+            try:
+                uuid.UUID(one["id"])
+            except ValueError, TypeError:
+                raise Refused(f"{one['id']!r} isn't a session id.") from None
         here = {
             str(pk)
             for pk in Session.objects.filter(
@@ -62,6 +75,8 @@ class Plan:
             ).values_list("pk", flat=True)
         }
         for one in manifest["sessions"]:
+            for key in [*one["files"], *one["missing_files"]]:
+                _inside(folder / "files", key)
             if one["id"] in here:
                 self.skipped.append(one)
                 continue
@@ -81,9 +96,12 @@ class Plan:
                 "or give the sessions to an account with --owner."
             )
 
-    @property
-    def files(self) -> list[str]:
-        return sorted({key for one in self.sessions for key in one["files"]})
+    def absent(self, entry: dict[str, Any]) -> list[str]:
+        """The keys `entry`'s rows name that the export holds no file for."""
+        return sorted(
+            {*entry["missing_files"]}
+            | {key for key in entry["files"] if not (self.folder / "files" / key).is_file()}
+        )
 
     def summary(self) -> str:
         """What the import brings in, by table, in lines for the operator."""
@@ -91,7 +109,13 @@ class Plan:
         for one in self.sessions:
             for label, count in one["rows"].items():
                 rows[label] += count
-        size = sum((self.folder / "files" / key).stat().st_size for key in self.files)
+        files = {
+            key
+            for one in self.sessions
+            for key in one["files"]
+            if (self.folder / "files" / key).is_file()
+        }
+        size = sum((self.folder / "files" / key).stat().st_size for key in files)
         lines = [f"{len(self.sessions)} session(s) to import, {len(self.skipped)} already here."]
         for one in self.sessions:
             owner = self.owners[one["id"]]
@@ -100,12 +124,12 @@ class Plan:
                 f"{owner.email if owner is not None else 'no account'}"
                 + (f", folder {one['folder']}" if one["folder"] else "")
             )
-            for key in one["missing_files"]:
-                lines.append(f"  missing in the export: {key}")
+            for key in self.absent(one):
+                lines.append(f"  no file in the export, named as a missing file here: {key}")
         for one in self.skipped:
             lines.append(f"Skipped {one['name'] or 'Untitled'} ({one['id']}): already here.")
         lines += [f"  {label}: {count}" for label, count in rows.items() if count]
-        lines.append(f"{len(self.files)} file(s), {size} bytes.")
+        lines.append(f"{len(files)} file(s), {size} bytes.")
         return "\n".join(lines)
 
 
@@ -119,7 +143,7 @@ def plan(folder: Path, *, owner_email: str | None = None) -> Plan:
             f"The export's format is {manifest.get('format')}, not {session_export.FORMAT}."
         )
     tables = [model._meta.label for model in MODELS]
-    if manifest["tables"] != tables:
+    if manifest.get("tables") != tables:
         raise Refused(
             "The export's tables differ from this deployment's: "
             f"{sorted(set(manifest['tables']) ^ set(tables))}."
@@ -139,17 +163,12 @@ def plan(folder: Path, *, owner_email: str | None = None) -> Plan:
 
 
 def _migration_differences(theirs: dict[str, list[str]]) -> list[str]:
-    exported = sorted({model._meta.app_label for model in MODELS})
-    ours: dict[str, set[str]] = {app: set() for app in exported}
-    for app, name in MigrationRecorder.Migration.objects.filter(app__in=exported).values_list(
-        "app", "name"
-    ):
-        ours[app].add(name)
+    ours = session_export.applied_migrations()
     lines = []
-    for app in exported:
+    for app in sorted(ours):
         given = set(theirs.get(app, []))
-        lines += [f"{app}: only in the export: {name}" for name in sorted(given - ours[app])]
-        lines += [f"{app}: only here: {name}" for name in sorted(ours[app] - given)]
+        lines += [f"{app}: only in the export: {name}" for name in sorted(given - set(ours[app]))]
+        lines += [f"{app}: only here: {name}" for name in sorted(set(ours[app]) - given)]
     return lines
 
 
@@ -157,17 +176,18 @@ def run(planned: Plan) -> list[Session]:
     """Import what `planned` holds; give the sessions made. All or nothing."""
     saved: list[str] = []
     try:
-        keys: dict[str, str] = {}
-        for key in planned.files:
-            source = _inside(planned.folder / "files", key)
-            if not source.is_file():
-                continue
-            made = file_store.save_file(key, source)
-            saved.append(made)
-            if made != key:
-                keys[key] = made
+        changers: dict[str, Callable[[Any], Any]] = {}
+        for one in planned.sessions:
+            moved = f"moved/{one['id']}"
+            keys: dict[str, str] = {key: f"{moved}/missing/{key}" for key in planned.absent(one)}
+            for key in one["files"]:
+                if key not in keys:
+                    source = _inside(planned.folder / "files", key)
+                    keys[key] = file_store.save_file(f"{moved}/{key}", source)
+                    saved.append(keys[key])
+            changers[one["id"]] = _key_changer(keys)
         with transaction.atomic():
-            return [_imported(planned, one, _key_changer(keys)) for one in planned.sessions]
+            return [_imported(planned, one, changers[one["id"]]) for one in planned.sessions]
     except BaseException:
         for key in saved:
             file_store.delete(key)
@@ -225,8 +245,17 @@ def _imported(planned: Plan, entry: dict[str, Any], change_keys: Callable[[Any],
             for row, made_row in zip(chunk, copies, strict=True):
                 new[model][row.pk] = made_row.pk
             _times_kept(model, chunk, copies)
-    _relink(new, left)
-    return Session.objects.get(pk=new[Session][uuid.UUID(entry["id"])])
+    cleared = _relink(new, left)
+    session = Session.objects.get(pk=new[Session][uuid.UUID(entry["id"])])
+    if cleared:
+        notices.record(
+            session,
+            notices.IMPORT_CLEARED_OLD_IDS,
+            "The import cleared row ids that named no row of the session it moved, as they "
+            f"could name another chat's rows here: {', '.join(sorted(set(cleared)))}.",
+            Message.Level.INFO,
+        )
+    return session
 
 
 def _read(
@@ -259,24 +288,17 @@ def _read(
 def _made(
     row: models.Model, new: dict[Model, dict[Any, Any]]
 ) -> tuple[models.Model, dict[str, Any]]:
-    """`row`'s new row, unsaved: a new id, each link to a row already imported pointed at it;
-    and each link to a row not imported yet, left blank, with the old id it names, for
-    _relink."""
+    """`row`'s new row, unsaved, made as session_copy makes a copy's; and each link to a row
+    not imported yet, left blank, with the old id it names, for _relink."""
+    made = _copy_of(row, new)
     model = type(row)
-    made = model()
-    waiting: dict[str, Any] = {}
-    for field in model._meta.concrete_fields:
-        value = getattr(row, field.attname)
-        if field.primary_key:
-            value = uuid.uuid4() if isinstance(field, models.UUIDField) else None
-        elif field in _links(model):
-            if _late(model, field) and value not in new[_target(field)]:
-                if value is not None:
-                    waiting[field.attname] = value
-                value = None
-            else:
-                value = _linked(field, value, new)
-        setattr(made, field.attname, value)
+    waiting = {
+        field.attname: getattr(row, field.attname)
+        for field in _links(model)
+        if _late(model, field)
+        and getattr(made, field.attname) is None
+        and getattr(row, field.attname) is not None
+    }
     return made, waiting
 
 
@@ -324,8 +346,9 @@ def _settled(session: models.Model, owner: User | None, folder: str | None) -> N
 def _relink(
     new: dict[Model, dict[Any, Any]], left: dict[Model, dict[Any, dict[str, Any]]]
 ) -> list[str]:
-    """Point the links left blank, and the row ids inside JSON, at the imported rows. Gives
-    each row id inside JSON that names no row of the session, kept as it was."""
+    """Point the links left blank, and the row ids inside JSON, at the imported rows. Clears
+    each row id inside JSON that names no row of the session, as here it could name another
+    chat's row, and gives them as "table.field: id"."""
     outside: list[str] = []
     for model in MODELS:
         late = [field for field in _links(model) if _late(model, field)]
@@ -344,10 +367,33 @@ def _relink(
                     if field.attname in waiting:
                         setattr(row, field.attname, _linked(field, waiting[field.attname], new))
                 for name in json_fields:
-                    value = _remapped(getattr(row, name), IDS_IN_JSON[(model, name)], new, outside)
+                    value = _cleared_or_moved(
+                        getattr(row, name), IDS_IN_JSON[(model, name)], new, outside
+                    )
                     setattr(row, name, value)
                 changed.append(row)
             model._base_manager.bulk_update(
                 changed, [field.attname for field in late] + json_fields
             )
     return outside
+
+
+def _cleared_or_moved(
+    value: Any,
+    paths: list[tuple[JsonPath, Model]],
+    new: dict[Model, dict[Any, Any]],
+    outside: list[str],
+) -> Any:
+    """`value` with each row id at `paths` pointed at the imported row, kept in the same form,
+    or cleared when it names no row of the session, noted in `outside`."""
+    for path, target in paths:
+
+        def changed(old: Any, target: Model = target, path: JsonPath = path) -> Any:
+            found = new[target].get(_id(old))
+            if found is None:
+                outside.append(f"{target._meta.label} {'.'.join(path)}: {old}")
+                return None
+            return str(found) if isinstance(old, str) else found
+
+        value = _replaced(value, path, changed)
+    return value

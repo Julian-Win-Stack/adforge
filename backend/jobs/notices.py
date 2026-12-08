@@ -100,6 +100,8 @@ COPY_REFUSED = _developer("copy_refused", failure=False, product_wide=True)
 DELETE_REFUSED = _developer("delete_refused", failure=False, product_wide=True)
 # A copy kept row ids inside JSON that named no row of the original, as rows deleted since.
 COPY_KEPT_OLD_IDS = _developer("copy_kept_old_ids", product_wide=True)
+# A moved chat's row ids inside JSON that named no row of it, cleared on import (#1394).
+IMPORT_CLEARED_OLD_IDS = _developer("import_cleared_old_ids", product_wide=True)
 NO_COLOUR_REFERENCE = _developer("no_colour_reference")
 CUT_OUT_FAILED = _developer("cut_out_failed")
 CUT_OUT_TRIED_AGAIN = _developer("cut_out_tried_again")

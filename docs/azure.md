@@ -92,7 +92,7 @@ What the import refuses, writing nothing:
 - **Tables of another shape**: the two deployments' applied migrations differ for the exported apps. Deploy the same `main` on both sides (merge `main` into a prototype branch first), export again.
 - **No account with the owner's email**: invite it first, or give every chat to one account with `--owner <email>`.
 
-Each chat goes to its owner's account with the same email and into that owner's folder of the same name (made when missing). A file key already taken on the receiving side gets a new key, and every row naming it is changed to match.
+Each chat goes to its owner's account with the same email and into that owner's folder of the same name (made when missing). Its files are saved under `moved/<session id>/` on the receiving side, and every row naming them is changed to match; a file the export lacks is named under `moved/<session id>/missing/`, so it never opens another chat's file.
 
 ## Running tests on Azure
 
