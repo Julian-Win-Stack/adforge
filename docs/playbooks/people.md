@@ -39,7 +39,7 @@ This playbook gives advice. A line that code checks says so.
 - Start the person who carries the ad from a candid phone picture in the scene, with real-looking skin.
 - For worn products or several looks, make one picture with the looks side by side, with the same person and room. Film each shot from its panel.
 - Alternate product shots with people-only shots, where people move more naturally.
-- Cut people-only shots on the action. Give them two to three seconds and a specific, lively prompt.
+- Cut people-only shots on the action. Give them a specific, lively prompt.
 - People filmed between two fixed frames go stiff. Give them a strong action.
 - Match the energy the owner asked for.
 
