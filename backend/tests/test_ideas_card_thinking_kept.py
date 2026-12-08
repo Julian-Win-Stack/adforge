@@ -8,6 +8,8 @@ from typing import Any
 from agents.producer import PRODUCER
 from gateway.gateway import _arguments_schema
 
+# The show_plan_card form as the Producer was offered it before #1347, with the shot-length
+# wording of #1393.
 # The show_plan_card form as the Producer was offered it before #1347.
 BEFORE = Path(__file__).parent / "fixtures" / "show_plan_card_form_before_1347.json"
 # Lines written only for the shop owner, whose wording #1347 may change.
