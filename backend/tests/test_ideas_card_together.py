@@ -79,7 +79,7 @@ def test_update_the_ideas_keeps_the_ticks_and_the_own_idea_text(
 
     assert sent.status_code == 201, sent.json()
     [*_, shown] = [m["plan_card"] for m in _messages(api, session_id) if m.get("plan_card")]
-    assert shown["ticked"] == [0, 2]
+    assert shown["ticked"] == [0, 1, 2]  # the rewritten idea comes back ticked (#1410)
     assert shown["own_idea"] == OWN
     assert not Job.objects.filter(chosen_plan__isnull=False).exists()
     assert ("user", "Change these ideas:\n“First frost”: At night.") in chat(api, session_id)

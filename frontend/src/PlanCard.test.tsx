@@ -888,7 +888,13 @@ test("a change note on an idea switches the main button to update the ideas and 
   expect(posted).toEqual([
     {
       url: "/api/sessions/session-1/plan-cards/7/changes/",
-      body: { notes: { "2": "Make it at night. " }, ideas: [0] },
+      body: {
+        notes: { "2": "Make it at night. " },
+        ideas: [0],
+        choices: {},
+        answered: [],
+        own_ticks: false,
+      },
     },
   ]);
   // The card folds while the agent rewrites; under the fold the note is sent and cleared.
@@ -983,6 +989,9 @@ test("change notes carry the own idea, and the new card brings it back", async (
     notes: { "2": "At night" },
     ideas: [],
     idea: "A mug on a train",
+    choices: {},
+    answered: [],
+    own_ticks: true,
   });
 });
 
@@ -1113,6 +1122,201 @@ test("typed answers go with change notes and come back on the new card", async (
     notes: { "2": "At night" },
     ideas: [0],
     answers: { length: "20 s" },
+    choices: { question_1: 0 },
+    // A typed answer, also one restored from an older draft, counts as answered.
+    answered: ["length"],
+    own_ticks: false,
+  });
+});
+
+test("Update the ideas sends the tapped choices, the questions answered and whose ticks they are", async () => {
+  const posted = await session([LINK, said("agent", "", { plan_card: askingCard() })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  // Passed with Next without a tap: still answered.
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  await userEvent.click(card.getByRole("radio", { name: "No" }));
+  await userEvent.click(card.getByRole("button", { name: "Previous question" }));
+  await userEvent.click(card.getByRole("button", { name: "Previous question" }));
+  const third = card.getByRole("button", { name: "Third", pressed: false });
+  await userEvent.click(within(third).getByRole("button", { name: "Change this idea" }));
+  await userEvent.type(within(third).getByRole("textbox"), "At night");
+  await userEvent.click(card.getByRole("button", { name: "Update the ideas" }));
+
+  expect(posted[0].body).toEqual({
+    notes: { "2": "At night" },
+    ideas: [0],
+    choices: { question_1: 1 },
+    answered: ["length", "question_1"],
+    own_ticks: false,
+  });
+});
+
+/** The card that comes back after the owner asked to change idea 2. */
+function cameBack(more: Partial<PlanCard> = {}): PlanCard {
+  const card = askingCard({ ticked: [1], own_ticks: true, ...more });
+  const plans = card.questions[0];
+  if (plans.key === "plan") {
+    plans.choices[1] = {
+      ...SCARF,
+      title: "Rewritten",
+      opens: "A walk at night.",
+      changed: true,
+    };
+  }
+  return card;
+}
+
+test("the card that comes back shows the changed idea in full and the others on one line", async () => {
+  await session([LINK, said("agent", "", { plan_card: cameBack() })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  const rewritten = within(card.getByRole("button", { name: "Rewritten" }));
+  expect(rewritten.getByText("A walk at night.")).toBeTruthy();
+  expect(rewritten.getByRole("button", { name: "Change this idea" })).toBeTruthy();
+  const scarf = card.getByRole("button", { name: SCARF.title });
+  expect(within(scarf).getByText("Agent's pick")).toBeTruthy();
+  expect(within(scarf).queryByText(SCARF.opens)).toBeNull();
+  expect(within(scarf).queryByRole("button", { name: "Change this idea" })).toBeNull();
+  expect(scarf.getAttribute("aria-pressed")).toBe("false");
+
+  await userEvent.click(scarf);
+  expect(scarf.getAttribute("aria-pressed")).toBe("true");
+  await userEvent.click(within(scarf).getByRole("button", { name: "Show" }));
+  expect(within(scarf).getByText(SCARF.opens)).toBeTruthy();
+  expect(within(scarf).getByRole("button", { name: "Change this idea" })).toBeTruthy();
+  expect(scarf.getAttribute("aria-pressed")).toBe("true");
+  await userEvent.click(within(scarf).getByRole("button", { name: "Hide" }));
+  expect(within(scarf).queryByText(SCARF.opens)).toBeNull();
+});
+
+test("with every question answered before, the card has one step and sends the kept answers", async () => {
+  const posted = await session([
+    LINK,
+    said("agent", "", {
+      plan_card: cameBack({
+        chosen: { length: 1, question_1: 1 },
+        answered: ["length", "question_1"],
+        typed: {},
+      }),
+    }),
+  ]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  expect(card.queryByText(/Question 1 of/)).toBeNull();
+  expect(card.getByText("Your answers are kept: 30 seconds · No")).toBeTruthy();
+  await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
+
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].body).toEqual({ choices: { length: 1, question_1: 1 }, ideas: [1] });
+});
+
+test("a kept typed answer is listed in the owner's words and sent as typed", async () => {
+  const posted = await session([
+    LINK,
+    said("agent", "", {
+      plan_card: cameBack({
+        chosen: {},
+        answered: ["length", "question_1"],
+        typed: { question_1: "Only a wrist" },
+      }),
+    }),
+  ]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  expect(card.getByText("Your answers are kept: 15 seconds · Only a wrist")).toBeTruthy();
+  await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
+
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].body).toEqual({
+    choices: { length: 0 },
+    ideas: [1],
+    answers: { question_1: "Only a wrist" },
+  });
+});
+
+test("with one of two questions answered before, the card asks only the other", async () => {
+  await session([
+    LINK,
+    said("agent", "", {
+      plan_card: cameBack({ chosen: { question_1: 1 }, answered: ["question_1"] }),
+    }),
+  ]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  expect(card.getByText("Question 1 of 2")).toBeTruthy();
+  expect(card.getByText("Your answers are kept: No")).toBeTruthy();
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  expect(card.getByText("How long should the ad be?")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Make this ad" })).toBeTruthy();
+});
+
+test("a card without a rewritten idea, or one opened to read, asks every question", async () => {
+  const draft = { chosen: { question_1: 1 }, answered: ["length", "question_1"] };
+  const onAnswer = async () => {};
+  render(<PlanCardView card={askingCard(draft)} state="open" answer={null} onAnswer={onAnswer} />);
+  expect(screen.getByText("Question 1 of 3")).toBeTruthy();
+  expect(screen.queryByText(/Your answers are kept/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show" })).toBeNull();
+  cleanup();
+
+  render(
+    <PlanCardView
+      card={cameBack({ ...draft, state: "replaced" })}
+      state="replaced"
+      answer={null}
+      onAnswer={onAnswer}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Replaced by a newer card" }));
+  expect(screen.getByText("Question 1 of 3")).toBeTruthy();
+  // Every idea in full: the pick and the third idea share the scarf's opening.
+  expect(screen.getAllByText(SCARF.opens)).toHaveLength(2);
+});
+
+test("Change answers brings the kept questions back as steps with the owner's choices", async () => {
+  await session([
+    LINK,
+    said("agent", "", {
+      plan_card: cameBack({ chosen: { question_1: 1 }, answered: ["question_1"] }),
+    }),
+  ]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  await userEvent.click(card.getByRole("button", { name: "Change answers" }));
+  expect(card.queryByText(/Your answers are kept/)).toBeNull();
+  expect(card.getByText("Question 1 of 3")).toBeTruthy();
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  expect(card.getByRole("radio", { name: "No" }).getAttribute("aria-checked")).toBe("true");
+});
+
+test("a question answered on the card that came back stays a step and joins the next draft", async () => {
+  const posted = await session([
+    LINK,
+    said("agent", "", {
+      plan_card: cameBack({ chosen: { question_1: 1 }, answered: ["question_1"] }),
+    }),
+  ]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+  await userEvent.click(card.getByRole("radio", { name: "30 seconds" }));
+  expect(card.getByText("Question 2 of 2")).toBeTruthy();
+  await userEvent.click(card.getByRole("button", { name: "Previous question" }));
+  const third = card.getByRole("button", { name: "Third", pressed: false });
+  await userEvent.click(within(third).getByRole("button", { name: "Show" }));
+  await userEvent.click(within(third).getByRole("button", { name: "Change this idea" }));
+  await userEvent.type(within(third).getByRole("textbox"), "Shorter");
+  await userEvent.click(card.getByRole("button", { name: "Update the ideas" }));
+
+  expect(posted[0].body).toEqual({
+    notes: { "2": "Shorter" },
+    ideas: [1],
+    choices: { question_1: 1, length: 1 },
+    answered: ["length", "question_1"],
+    own_ticks: true,
   });
 });
 
