@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agents import page_for_producer
+from agents.models import ProducerSummary, SystemNote
 from agents.page_for_producer import PAGE_HEADING
 from agents.snapshot import ad_as_it_stands
 from chat.models import Session
@@ -18,8 +19,8 @@ from gateway.fake import FakeModel, turn
 from gateway.types import Happened, Said, StepFinished, Summary, ToolUse
 from jobs.models import Job, Product
 
-from .conftest import ScriptedProducer
-from .test_plan_card import _answer, _card_shown, _the_card
+from .conftest import READABLE, ScriptedProducer
+from .test_plan_card import CARD, _answer, _the_card
 from .test_producer_see import _library_picture
 from .test_producer_summary import _BLOCK, _READ, _check, _summary_reply, _work
 
@@ -42,6 +43,16 @@ def _page_copies(conversation: Sequence[Happened]) -> int:
     return sum(text.count(PAGE_HEADING) for text in _texts(conversation))
 
 
+def _card_shown(producer: ScriptedProducer, fake_model: FakeModel, link: str) -> None:
+    """The owner's link is read by code, as in a real chat, and the Producer shows ideas."""
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("write_first_reply", {"text": "I'm preparing ideas for your mug."})
+    producer.told(
+        f"Make an ad for {link}",
+        turn(calls=[("show_plan_card", {**CARD, "why": "The page is read."})]),
+    )
+
+
 def _page_facts_shown(snapshot: str) -> None:
     for heading in ("Stock:", "Rating:", "Shop logo:", "Brand colours:"):
         assert heading in snapshot
@@ -54,7 +65,7 @@ def test_two_ads_carry_the_page_once_and_only_its_short_facts_in_the_status_note
     api: APIClient,
     session_id: str,
 ) -> None:
-    _card_shown(producer, product_page_url)
+    _card_shown(producer, fake_model, product_page_url)
     product = Product.objects.get(session_id=session_id)
     product.page_reviews = [REVIEW]
     product.save(update_fields=["page_reviews"])
@@ -82,7 +93,7 @@ def test_the_status_note_is_much_shorter_for_a_long_page(
     api: APIClient,
     session_id: str,
 ) -> None:
-    _card_shown(producer, product_page_url)
+    _card_shown(producer, fake_model, product_page_url)
     card_id = _the_card(api, session_id)["id"]
     fake_model.respond("produce", turn(says="I'll make both."))
     assert _answer(api, session_id, card_id, ideas=[0, 1], choices={"length": 1}).status_code == 201
@@ -94,7 +105,13 @@ def test_the_status_note_is_much_shorter_for_a_long_page(
 
     session = Session.objects.get(pk=session_id)
     after = ad_as_it_stands(session, read_up_to=10_000)
-    before = len(after) + len("\n\n".join(page_for_producer.page_words(product)))
+    # The note before #1390 had each line of page_words as its own section, in place of the
+    # one section of short facts.
+    before = (
+        len(after)
+        - len("\n".join(page_for_producer.page_facts(product)))
+        + len("\n\n".join(page_for_producer.page_words(product)))
+    )
 
     print(f"status note for a {len(product.page_text)}-character page: {before} -> {len(after)}")
     assert len(after) <= 0.4 * before
@@ -106,7 +123,7 @@ def test_the_first_read_gives_the_page_in_the_tool_answer_not_the_status_note(
     product_page_url: str,
     session_id: str,
 ) -> None:
-    _card_shown(producer, product_page_url)
+    _card_shown(producer, fake_model, product_page_url)
 
     last = [request for request in fake_model.turns_taken if request.purpose == "produce"][-1]
     product = Product.objects.get(session_id=session_id)
@@ -127,7 +144,7 @@ def test_branding_that_arrives_after_the_read_shows_in_the_next_status_note(
     product_page_url: str,
     session_id: str,
 ) -> None:
-    _card_shown(producer, product_page_url)
+    _card_shown(producer, fake_model, product_page_url)
     product = Product.objects.get(session_id=session_id)
     product.page_branding_queued_at = timezone.now()
     product.save(update_fields=["page_branding_queued_at"])
@@ -178,11 +195,9 @@ def test_after_a_summary_the_page_is_in_the_conversation_once(
     job.scenes.create(number=1, line="Here is the product.")
     see_page: tuple[str, dict[str, Any]] = ("see_page", {"from_library_number": 1})
     fake_model.INPUT_TOKENS = 300_000
-    steps = [_READ, _READ, see_page, _READ] if page_kept else [see_page, _READ, _READ, _READ]
-    _work(fake_model, *steps)
+    # No tool read the page here, so the first turn is given it in a note.
+    _work(fake_model, *([_READ, _READ, see_page, _READ] if page_kept else [_READ] * 4))
     say("Make it warmer.")
-    before = fake_model.turns_taken[-1].handoff.conversation
-    assert _page_copies(before) == 1
     anthropic_client.files.upload.return_value.id = "file_sheet"
     anthropic_client.beta.messages.create.return_value = _summary_reply(_BLOCK)
     advance(240)
@@ -199,3 +214,47 @@ def test_after_a_summary_the_page_is_in_the_conversation_once(
     if not page_kept:
         assert product.page_text in note.text and REVIEW in note.text
     assert PAGE_HEADING not in fake_model.turns_taken[-1].handoff.snapshot
+
+
+def test_a_chat_summarized_without_the_page_gets_it_back_once_in_a_note(
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    advance: Callable[[int], None],
+    anthropic_client: MagicMock,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    job = Job.start(session)
+    product = job.product
+    product.page_html_key = "read-page.html"
+    product.page_text = "A hand-thrown stoneware mug that keeps coffee warm."
+    product.save(update_fields=["page_html_key", "page_text"])
+    product.photos.create(position=1, file=_library_picture(job, 1))
+    job.scenes.create(number=1, line="Here is the product.")
+    fake_model.INPUT_TOKENS = 300_000
+    _work(fake_model, _READ, _READ, _READ, _READ)
+    say("Make it warmer.")
+    anthropic_client.files.upload.return_value.id = "file_sheet"
+    anthropic_client.beta.messages.create.return_value = _summary_reply(_BLOCK)
+    advance(240)
+    _check(session)
+    # A summary saved before #1390 gave the page back in no note.
+    note = ProducerSummary.objects.get(session=session).recovery_note
+    assert note is not None
+    note.text = note.text.split(f"\n\n{PAGE_HEADING}")[0]
+    note.save(update_fields=["text"])
+
+    fake_model.respond("produce", turn(says="I'll make it warmer."))
+    say("Carry on.")
+    fake_model.respond("produce", turn(says="Done."))
+    say("Thanks.")
+
+    first, second = [request.handoff.conversation for request in fake_model.turns_taken[-2:]]
+    assert _page_copies(first) == _page_copies(second) == 1
+    assert second[: len(first)] == first
+    # One note on the first turn, now summarized, and one after the summary.
+    assert SystemNote.objects.filter(session=session, kind=SystemNote.Kind.PAGE_WORDS).count() == 2
+    [given] = [
+        item for item in first if isinstance(item, StepFinished) and PAGE_HEADING in item.text
+    ]
+    assert product.page_text in given.text

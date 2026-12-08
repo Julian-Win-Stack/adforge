@@ -186,6 +186,8 @@ class SystemNote(models.Model):
         # The line given after the owner's first message on hold: it decides (spec #1183).
         ON_HOLD = "on_hold"
         SUMMARY_RECOVERY = "summary_recovery"
+        # The page's words, when the conversation as shown has none (#1390).
+        PAGE_WORDS = "page_words"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"

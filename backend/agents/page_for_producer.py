@@ -1,6 +1,9 @@
 """What the Producer is given of the page and its library once it is read (#822)."""
 
-from gateway.types import Image
+from collections.abc import Sequence
+
+from chat.models import Session
+from gateway.types import Happened, Image, ToolUse
 from jobs import library_sheets, page, selling_facts
 from jobs.library import LookFrame, library_of
 from jobs.library_items import library_line
@@ -9,6 +12,7 @@ from jobs.watcher import MUSIC_ONLY
 
 from . import picture_budget
 from .loop import ToolResult
+from .models import SystemNote
 
 # How the page begins in a tool's answer, after what the tool itself says.
 PAGE_HEADING = "What the page says (its words, prices, sale and product options):"
@@ -18,6 +22,32 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
     """A tool's answer `told`, followed by the page, video notes and numbered library sheets."""
     words, pictures = page_view(job, from_library_number=from_library_number)
     return ToolResult(f"{told}\n\n{words}", pictures)
+
+
+def holds_the_page(conversation: Sequence[Happened]) -> bool:
+    """Whether any item of `conversation` gives the page's words."""
+    return any(
+        PAGE_HEADING in (item.result if isinstance(item, ToolUse) else getattr(item, "text", ""))
+        for item in conversation
+    )
+
+
+def give_page_once(session: Session, conversation: Sequence[Happened]) -> bool:
+    """Add a note with the page's words when the Producer's conversation, as it will be shown,
+    has none: the status note leaves them out (#1390). Covers a chat summarized before the
+    page went into the summary recovery note, and a read whose answer had no page (no product
+    photo yet). Says whether a note was added."""
+    from .producer_summary import with_summaries
+
+    product = Product.objects.filter(session=session).first()
+    if product is None or not product.page_text:
+        return False
+    if holds_the_page(with_summaries(session, conversation)):
+        return False
+    SystemNote.objects.create(
+        session=session, kind=SystemNote.Kind.PAGE_WORDS, text="\n".join(page_words(product))
+    )
+    return True
 
 
 def page_words(product: Product) -> list[str]:

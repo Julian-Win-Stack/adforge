@@ -16,7 +16,7 @@ from chat.models import Message, Session
 from gateway.anthropic_adapter import summary_cut
 from gateway.gateway import summarize_producer
 from gateway.models import ModelCall
-from gateway.types import Happened, Image, Said, Shown, Summary, ToolUse, Turn
+from gateway.types import Happened, Image, Said, Shown, Summary, Turn
 from jobs import notices
 from jobs.models import Product, SceneStep
 
@@ -428,15 +428,11 @@ def _add_recovery_note(
 def _page_words_after_summary(session: Session, kept: Sequence[Happened]) -> str:
     """The page's words when no turn kept word for word holds them: the status note leaves
     them out, so the Producer has them once in its conversation (#1390)."""
-    from .page_for_producer import PAGE_HEADING, page_words
+    from .page_for_producer import holds_the_page, page_words
 
     product = Product.objects.filter(session=session).first()
-    if product is None or not product.page_text:
+    if product is None or not product.page_text or holds_the_page(kept):
         return ""
-    for item in kept:
-        text = item.result if isinstance(item, ToolUse) else getattr(item, "text", "")
-        if PAGE_HEADING in text:
-            return ""
     return "\n".join(page_words(product))
 
 
