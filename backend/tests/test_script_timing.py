@@ -29,7 +29,8 @@ def test_a_script_fits_a_15_second_target_when_its_whole_clips_run_up_to_3_secon
     # end card follows them: those are what plays, so they are what must fit, as for an ad with
     # no length named.
     fit = target_length_fit(lines, 15)
-    assert (fit.seconds, fit.fits) == (pytest.approx(seconds), fits)
+    assert fit.seconds == pytest.approx(seconds)
+    assert fit.fits is fits
 
 
 @pytest.mark.parametrize(
