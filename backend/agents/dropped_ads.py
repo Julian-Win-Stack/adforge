@@ -14,7 +14,7 @@ from chat.models import Message, Session
 from jobs.models import Job, SceneStep
 
 from . import owner_quotes
-from .loop import Refused, Tool
+from .loop import Refused, Tool, mark_given
 from .models import ToolCall
 
 
@@ -203,9 +203,10 @@ class BringBackAd(Tool):
                 call, self.owner_words, said_after=job.dropped_at, what="bring the ad back"
             )
             # What finished while it was dropped stays unsaid: the every-turn state shows it.
-            SceneStep.objects.filter(
-                scene__job=job, finished_at__gte=job.dropped_at, producer_read_at__isnull=True
-            ).update(producer_read_at=timezone.now())
+            mark_given(
+                SceneStep.objects.filter(scene__job=job, finished_at__gte=job.dropped_at),
+                timezone.now(),
+            )
             Job.with_dropped.filter(pk=job.pk).update(dropped_at=None, dropped_words="")
             messages.add(
                 session,

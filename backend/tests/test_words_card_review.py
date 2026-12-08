@@ -4,7 +4,7 @@ import subprocess
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from django.conf import settings
@@ -14,6 +14,7 @@ from adforge import file_store
 from agents.models import ToolCall
 from gateway.fake import FakeModel
 from jobs import ad_words, assembly, page_text
+from jobs.ad_words import MEASURED_AT_JOIN
 from jobs.models import Job, ProducedItem, Product
 from jobs.words_page import Cut, inspect_words_page
 
@@ -178,12 +179,10 @@ def _case_logo() -> bytes:
         return data.getvalue()
 
 
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("producer_starts_page_read")
-@pytest.mark.real_words_page
-def test_the_editing_answer_supplies_a_drawable_card_and_words_previews(
+def _case_ad(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
-) -> None:
+) -> tuple[Job, str]:
+    """A one-scene ad ready for its words page, and the working end card handed over for it."""
     write_through_chat(producer, fake_model, product_page_url, free_plan(free_scene(seconds=0.84)))
     job = Job.objects.get()
     product = job.product
@@ -229,7 +228,16 @@ def test_the_editing_answer_supplies_a_drawable_card_and_words_previews(
         and "picture-1.png" not in example
     )
     assert job.words_page is None
+    return job, example
 
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("producer_starts_page_read")
+@pytest.mark.real_words_page
+def test_the_editing_answer_supplies_a_drawable_card_and_words_previews(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+) -> None:
+    job, example = _case_ad(producer, fake_model, product_page_url, tmp_path)
     html = (
         example
         + """
@@ -268,3 +276,142 @@ def test_the_editing_answer_supplies_a_drawable_card_and_words_previews(
                 tuple[int, int, int, int], preview.convert("RGBA").getpixel((55, 500))
             )
         assert b > 200 and max(r, g) < 30 and a == 255
+
+
+LAYOUT = """<style>
+#card {{position:absolute;inset:0;background:#f4f1ea;color:#29252a;font:700 66px Inter;}}
+img {{position:absolute;left:320px;top:{photo_top}px;width:440px;height:440px;
+box-shadow:0 10px 25px #0006;}}
+.row {{position:absolute;margin:0;{row}}}
+.over {{position:absolute;top:400px;margin:0;font:700 60px Inter;color:#fff;{over}}}
+</style>
+<p class="over" data-start="cut:1:start" data-end="cut:1:end">{over_words}</p>
+<div id="card" data-start="end-card:start" data-end="end-card:end">
+<img src="picture-1.png">
+<p class="row" style="top:{first}px">Aster Carry <b>Case</b></p>
+<p class="row" style="top:{second}px">$32.00</p>
+</div>"""
+
+
+WORD_BY_WORD = (
+    " ".join(
+        f'<span style="animation:show .05s {0.06 * number:.2f}s both">{word}</span>'
+        for number, word in enumerate("Made to carry every day".split())
+    )
+    + "<style>@keyframes show {from {opacity:0} to {opacity:1}}</style>"
+)
+
+
+def _layout_review(
+    *,
+    row: str = "left:0;right:0;text-align:center;",
+    over: str = "left:0;right:0;text-align:center;",
+    photo_top: int = 680,
+    first: int = 1140,
+    second: int = 1215,
+    over_words: str = "Made to carry every day",
+) -> list[str]:
+    html = LAYOUT.format(
+        row=row, over=over, photo_top=photo_top, first=first, second=second, over_words=over_words
+    )
+    cuts = assembly.planned_cuts([(1, None, 0.4, "")], last_words=[None])
+    drawn = inspect_words_page(
+        html, seconds=0.76, cuts=cuts, files={"picture-1.png": product_picture("#151923")}
+    )
+    assert drawn.value is not None, drawn.problems
+    return list(drawn.value.record()["layout_findings"])
+
+
+@pytest.mark.real_words_page
+def test_centered_words_off_the_frames_middle_are_measured_with_their_numbers() -> None:
+    findings = _layout_review(
+        row="left:60px;right:168px;text-align:center;",
+        over="left:80px;right:188px;text-align:center;",
+    )
+    card, scene = findings
+    assert "end card" in card and "“Aster Carry Case” and “$32.00”" in card
+    assert "centered at 486 across" in card and "from 60 to 912" in card
+    assert "54 left of the frame's middle (540)" in card
+    assert scene.startswith("Scene 1") and "“Made to carry every day”" in scene
+    assert "centered at 486 across" in scene and "from 80 to 892" in scene
+
+
+@pytest.mark.real_words_page
+def test_a_card_sitting_high_is_measured_top_to_bottom() -> None:
+    (finding,) = _layout_review(photo_top=320, first=1260, second=1345)
+    assert "from 320 to" in finding and "above the frame's middle (960)" in finding
+    assert "across" not in finding
+
+
+@pytest.mark.real_words_page
+@pytest.mark.parametrize(
+    "layout",
+    [
+        {},
+        {"row": "left:60px;right:168px;text-align:left;", "over": "left:80px;right:188px;"},
+        {"photo_top": 200, "first": 1650, "second": 1730},
+        {"over_words": WORD_BY_WORD},
+    ],
+    ids=["centered", "left-aligned", "too tall to center", "centered word by word"],
+)
+def test_centered_cards_deliberate_layouts_and_tall_cards_have_no_layout_finding(
+    layout: dict[str, Any],
+) -> None:
+    assert _layout_review(**layout) == []
+
+
+OFF_MIDDLE = """
+<style>
+@keyframes show {from { opacity:0 } to { opacity:1 }}
+#example-card .card-stack {left:60px; right:168px}
+.scene-text {position:absolute;left:80px;right:188px;top:400px;text-align:center;margin:0;
+color:#fff;font:700 60px Inter;animation:show .12s both}
+</style>
+<p class="scene-text" data-start="cut:1:start" data-end="cut:1:end">Made to carry</p>
+"""
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("producer_starts_page_read")
+@pytest.mark.real_words_page
+def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_join(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
+) -> None:
+    job, example = _case_ad(producer, fake_model, product_page_url, tmp_path)
+    producer.told(
+        "Save those words and the card.",
+        ("write_words_page", {"html": example + OFF_MIDDLE}),
+        ("assemble_ad", {}),
+    )
+    written = results_of("write_words_page")[-1]
+    _, _, findings = written.partition("Findings to fix before joining:")
+    assert "The end card's lines" in findings and "Scene 1's line “Made to carry”" in findings
+    assert findings.count("centered at 486 across") == 2
+    assert findings.count("54 left of the frame's middle (540)") == 2
+    assert MEASURED_AT_JOIN not in results_of("assemble_ad")[-1]
+
+    def written_before_the_measurement(**changes: Any) -> None:
+        job.refresh_from_db()
+        assert job.words_page is not None and job.words_page["review"] is not None
+        old_review = dict(job.words_page["review"])
+        old_review.pop("layout_findings")
+        job.words_page.pop("layout_told", None)
+        job.words_page.update(cast(Any, {"review": old_review, **changes}))
+        job.save(update_fields=["words_page"])
+
+    # An old page is measured at its next join, even one that reuses the earlier render,
+    # and the answer ends by saying so once.
+    written_before_the_measurement()
+    producer.told("Join the ad again.", ("assemble_ad", {}), ("assemble_ad", {}))
+    first, second = results_of("assemble_ad")[-2:]
+    assert "nothing was made again" in first
+    assert first.splitlines()[-1].startswith(MEASURED_AT_JOIN), first
+    assert "centered at 486 across" in first.splitlines()[-1]
+    assert MEASURED_AT_JOIN not in second
+
+    # An old page drawn again for a moved timeline is measured on the new drawing.
+    written_before_the_measurement(timings=[[1, 0.0, 0.5]])
+    job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).delete()
+    producer.told("Join the ad again.", ("assemble_ad", {}))
+    redrawn = results_of("assemble_ad")[-1]
+    assert redrawn.splitlines()[-1].startswith(MEASURED_AT_JOIN), redrawn

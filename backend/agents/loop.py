@@ -17,7 +17,7 @@ from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
 from django.db import transaction
-from django.db.models import F, Q, QuerySet
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
@@ -58,7 +58,7 @@ from gateway.types import (
     rules_broken,
 )
 from jobs import notices, page, product_card
-from jobs.models import Job, Product, SceneStep
+from jobs.models import Job, Product, Scene, SceneStep
 from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
@@ -1449,13 +1449,12 @@ def _conversation(
     has_ad_context = bool(read or unread) or any(
         message.role == Message.Role.USER and message.step_ad is not None for message in said
     )
-    second_ad_at = (
+    second_ad_made = (
         Job.with_dropped.filter(session=session, number=2)
         .values_list("created_at", flat=True)
         .first()
-        if has_ad_context
-        else None
     )
+    second_ad_at = second_ad_made if has_ad_context else None
     work = (
         producer_tips.current_step(session)
         if any(producer_tips.has_restorable_advice(each) for each in legacy_folds)
@@ -1484,6 +1483,10 @@ def _conversation(
         given_at, _ = _place(each)
         # Once shown, a scene result or owner note keeps the ad context it had on that turn.
         numbered_ads = second_ad_at is not None and (given_at is None or given_at >= second_ad_at)
+        # A note's file label names its ad once the chat had a second ad when it was given.
+        files_by_ad = second_ad_made is not None and (
+            given_at is None or given_at >= second_ad_made
+        )
         if (
             numbered_ads
             and isinstance(each, Message)
@@ -1515,6 +1518,7 @@ def _conversation(
             _as_given(
                 each,
                 numbered_ads=numbered_ads,
+                files_by_ad=files_by_ad,
                 reasoning=isinstance(each, ToolCall)
                 and (owner_spoke is None or each.created_at > owner_spoke),
             )
@@ -1761,11 +1765,20 @@ def _read(
     Mark them together so they retain their order and the ad context the turn had.
     """
     _give(session, read_up_to, at)
-    SceneStep.objects.filter(
-        pk__in=[step.pk for step in steps], producer_read_at__isnull=True
-    ).update(producer_read_at=at)
+    mark_given(SceneStep.objects.filter(pk__in=[step.pk for step in steps]), at)
     SystemNote.objects.filter(pk__in=[note.pk for note in notes], read_at__isnull=True).update(
         read_at=at
+    )
+
+
+def mark_given(steps: QuerySet[SceneStep], at: datetime) -> None:
+    """Mark the `steps` not given to the producer yet as given `at`. Each keeps the scene
+    number it was given with (_as_given), whatever a later plan edit renumbers."""
+    steps.filter(producer_read_at__isnull=True).update(
+        producer_read_at=at,
+        given_as_scene=Subquery(
+            Scene.with_removed.filter(pk=OuterRef("scene_id")).values("number")
+        ),
     )
 
 
@@ -1792,14 +1805,13 @@ def _as_given(
     happened: Message | ToolCall | SceneStep | SystemNote,
     *,
     numbered_ads: bool = False,
+    files_by_ad: bool = False,
     reasoning: bool = False,
 ) -> Happened:
     if isinstance(happened, SceneStep):
-        prefix = (
-            f"Ad {happened.scene.job.number}, scene {happened.scene.number}: "
-            if numbered_ads
-            else ""
-        )
+        # The scene's number when the result was given, not after a later renumbering.
+        scene = happened.given_as_scene or happened.scene.number
+        prefix = f"Ad {happened.scene.job.number}, scene {scene}: " if numbered_ads else ""
         text = prefix + producer_history.step_answer(happened.result)
         if happened.pictures_hidden:
             hint = picture_budget.step_recovery_hint(happened.pk)
@@ -1862,7 +1874,7 @@ def _as_given(
             pictures=[] if happened.pictures_hidden else [Shown(**p) for p in happened.pictures],
             reasoning=happened.reasoning_items if reasoning else [],
         )
-    text = messages.as_read(happened, numbered=True)
+    text = messages.as_read(happened, numbered=True, numbered_ads=files_by_ad)
     if happened.role == Message.Role.AGENT:
         text = producer_history.agent_reply(text)
     if happened.role == Message.Role.USER and happened.answers_plan_card is not None:

@@ -4531,6 +4531,8 @@ class AdTimeline:
     repeat_music: bool = False
     beat_cuts: tuple[int, ...] = ()
     end_card_seconds: float = END_CARD_SECONDS
+    # Said after everything else in the join's answer.
+    closing: list[str] = field(default_factory=list)
 
     def ending_record(self) -> dict[str, Any] | None:
         """New joins play the song's opening without a recorded splice."""

@@ -197,7 +197,8 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     <p class="entry" data-start="cut:2:start" data-end="cut:2:end">Find your new favourite</p>
     <p class="entry" data-start="cut:3:start" data-end="cut:3:end">Made for the everyday</p>
     <div data-start="end-card:start"
-         style="position:absolute;inset:0;background:#42455a;color:white">
+         style="position:absolute;inset:0;background:#42455a;color:white;display:flex;
+                flex-direction:column;justify-content:center;align-items:center">
       <div style="background:url(picture-2.png) center/contain no-repeat;width:100px;
                   height:100px;box-shadow:0 7px 12px #0008"></div>
       <p class="entry" style="animation-delay:.08s">Shop now</p>
