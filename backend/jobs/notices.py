@@ -51,6 +51,10 @@ def _developer(name: str, *, failure: bool = True, product_wide: bool = False) -
 
 
 WITHDRAWN_FILE_NOT_REMOVED = _developer("withdrawn_file_not_removed")
+# The clip judge kept a clip it couldn't fully check, for the owner to judge on its scene
+# card. Never posted in the chat (Julian, Dec 8); its reasons are on the clip's ruling.
+CLIP_LEFT_TO_OWNER = _developer("clip_left_to_owner")
+LEFT_TO_OWNER = "left_to_owner"
 
 
 # What the shop owner is shown: what they must act on, and replies to what they just did.
@@ -561,16 +565,18 @@ def post_out_of_money(source: Job | Product, service: str) -> None:
 
 
 def ask_to_watch(clip: ProducedItem, text: str) -> None:
-    """Ask once per clip and reason, linking the small chat line to that exact clip."""
+    """Keep, once per clip and reason, that the clip judge left `clip` for the shop owner to
+    judge, saying why in `text`. It is recorded, never posted in the chat (Julian, Dec 8:
+    "don't show these messages in the chats anymore"); the scene card still offers the
+    owner's check (owner_checks.asked_to_watch). The reason is kept on the clip's ruling in
+    place, so a ruling its judge returns keeps it too."""
     scene = clip.scene
     assert scene is not None, "a watch notice names a scene's clip"
-    if clip.watch_notices.filter(text=text).exists():
+    if clip.ruling is None:
+        clip.ruling = {}
+    left: list[str] = clip.ruling.setdefault(LEFT_TO_OWNER, [])
+    if text in left or clip.watch_notices.filter(text=text).exists():
         return
-    post_notice(
-        scene.job,
-        CHECK_IT_YOURSELF,
-        text,
-        Message.Level.INFO,
-        scene=scene.number,
-        watch_clip=clip,
-    )
+    left.append(text)
+    clip.save(update_fields=["ruling"])
+    post_notice(scene.job, CLIP_LEFT_TO_OWNER, text, Message.Level.INFO, scene=scene.number)

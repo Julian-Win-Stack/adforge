@@ -496,9 +496,11 @@ def session(request: Request, session_id: str) -> Response:
     if request.method == "DELETE":
         return _delete_session(request, session_id)
     found = _session_for_view(request, session_id)
-    history = found.messages.select_related(
-        "owner_question__scene", "watch_clip__scene"
-    ).prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
+    history = (
+        found.messages.exclude(_ASK_TO_WATCH)
+        .select_related("owner_question__scene", "watch_clip__scene")
+        .prefetch_related("attachments__clip__job", "passages", "marked_video__fixes")
+    )
     return Response(
         {
             **SessionSerializer(found, context={"request": request}).data,
@@ -847,6 +849,11 @@ def _check_file_ads(ads: list[int], scenes: list[int], name: str) -> None:
         )
 
 
+# An old chat line asking the owner to watch a clip: no longer shown (Julian, Dec 8); the
+# clip's scene card still offers the owner's check.
+_ASK_TO_WATCH = Q(watch_clip__isnull=False)
+
+
 class PollSerializer(serializers.Serializer[None]):
     after = serializers.IntegerField(min_value=0, default=0)
     changed_after = serializers.IntegerField(min_value=0, required=False)
@@ -886,6 +893,7 @@ def session_messages(request: Request, session_id: str) -> Response:
     newer = (
         found.messages.filter(newer_than)
         .exclude(role=Message.Role.WITHDRAWN)
+        .exclude(_ASK_TO_WATCH)
         .select_related(
             "owner_question__scene",
             "watch_clip__scene",
@@ -1569,7 +1577,7 @@ def _card_version(version: card_versions.CardVersion) -> dict[str, object]:
             if (
                 version.verdict == "not_checked"
                 and version.status != "checking"
-                and version.clip.watch_notices.exists()
+                and owner_checks.asked_to_watch(version.clip)
             )
             else version.verdict
         ),

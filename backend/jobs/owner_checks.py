@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from . import card_versions
+from . import card_versions, notices
 from .models import Job, ProducedItem, Scene
 
 
@@ -17,9 +17,14 @@ def can_check(clip: ProducedItem) -> bool:
     assert clip.scene is not None
     version = next((one for one in card_versions.shown(clip.scene) if one.clip.pk == clip.pk), None)
     return version is not None and (
-        version.verdict == "unsure"
-        or (version.verdict == "not_checked" and clip.watch_notices.exists())
+        version.verdict == "unsure" or (version.verdict == "not_checked" and asked_to_watch(clip))
     )
+
+
+def asked_to_watch(clip: ProducedItem) -> bool:
+    """Whether the clip judge left `clip` for the owner to judge (notices.ask_to_watch). Old
+    clips were asked about in a chat line linked to the clip instead."""
+    return bool((clip.ruling or {}).get(notices.LEFT_TO_OWNER)) or clip.watch_notices.exists()
 
 
 def record(clip: ProducedItem, chosen: str, words: str, *, message_id: int | None) -> None:

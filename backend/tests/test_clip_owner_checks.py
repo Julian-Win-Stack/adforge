@@ -6,6 +6,8 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
+from chat import messages
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem
 
@@ -59,10 +61,6 @@ def test_looks_right_marks_the_clip_and_chat_without_starting_anything(
     )
     assert response.status_code == 200, response.json()
     assert response.json()["versions"][-1]["owner_check"] == "right"
-    [notice] = [
-        row for row in api.get(f"/api/sessions/{session_id}/messages/").json() if row.get("watch")
-    ]
-    assert notice["watch"]["owner_check"] == "right"
     assert paid_for() == before
     assert not steps.held
     again = api.post(
@@ -123,3 +121,30 @@ def test_looks_wrong_starts_a_scene_note_with_the_judges_reason_and_owner_words(
     assert "spoken words could not be checked" not in given.lower()
     assert "The handle should be on the other side." in given
     assert response.json()["versions"][-1]["owner_check"] == "wrong"
+
+
+def test_an_old_chats_ask_to_watch_a_clip_is_no_longer_shown(
+    unsure_clip: dict[str, Any], api: APIClient, session_id: str
+) -> None:
+    """Asks to watch a clip posted before Julian's Dec 8 call stay stored but leave the chat;
+    the scene card still offers the owner's check."""
+    clip = ProducedItem.objects.get(pk=unsure_clip["clip"])
+    assert clip.scene is not None
+    old = "Please watch scene 2's clip: I couldn't check whether it's right."
+    messages.add(
+        Session.objects.get(pk=session_id),
+        role=Message.Role.NOTICE,
+        level=Message.Level.INFO,
+        text=old,
+        watch_clip=clip,
+    )
+
+    history = api.get(f"/api/sessions/{session_id}/").json()["messages"]
+    polled = api.get(f"/api/sessions/{session_id}/messages/").json()
+    for shown in (history, polled):
+        assert not [row for row in shown if row["watch"] or row["text"] == old]
+    card = next(
+        row for row in api.get(f"/api/sessions/{session_id}/scenes/").json() if row["scene"] == 2
+    )
+    assert card["versions"][-1]["verdict"] == "unsure"
+    assert clip.watch_notices.count() == 1

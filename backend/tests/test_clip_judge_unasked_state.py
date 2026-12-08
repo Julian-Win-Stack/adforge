@@ -110,7 +110,8 @@ def test_only_product_can_fail_an_unrequested_state_and_requested_states_stay_op
         assert "Clean from 0 to 4.5 s." in kept
     if expected == "unsure":
         assert "You may keep this clip." in filmed
-        assert any("Please watch scene 2's clip" in text for _, text in chat(api, session_id))
+        assert any("Please watch scene 2's clip" in text for _, text in recorded(api, session_id))
+        assert not any("Please watch" in text for _, text in chat(api, session_id))
     if asked_for is None:
         assert ModelCall.objects.filter(purpose="check_clip_references").count() == 2
         assert any("references show enough" in text for _, text in recorded(api, session_id))
