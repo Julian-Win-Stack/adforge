@@ -52,7 +52,7 @@ from gateway.types import (
 from jobs import assembly, beat_tracking, notices, on_screen_check, product_card, sharpen
 from jobs.library import SentList
 from jobs.models import Job
-from jobs.pace import h3_clip_seconds
+from jobs.pace import END_CARD_SECONDS, h3_clip_seconds
 from jobs.page import DECLARED_DATA_HEADING
 
 from . import ffmpeg_replay, shards
@@ -1352,7 +1352,7 @@ def page_read(
 
 def shots_for(seconds: int) -> list[dict[str, Any]]:
     """Two silent shots that, with the end card's default, make an idea of `seconds`."""
-    end_card = 2.4 if seconds <= 20 else 3
+    end_card = END_CARD_SECONDS
     half = (seconds - end_card) / 2
     return [
         {

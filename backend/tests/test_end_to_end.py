@@ -60,7 +60,8 @@ TURNED = "the mug turned slowly in a hand"
 
 EDITED_LINE = "This hand-thrown mug holds your favourite hot drink at home every day."
 
-# The original script exceeds the owner's 15-second target.
+# The original script exceeds the owner's 16-second target; three 5-second clips and the
+# end card fit it.
 PLANNED = h3_plan()
 PLANNED["plan"]["scenes"][1]["shows"] = POUR
 
@@ -85,13 +86,13 @@ def ad_made_through_the_chat(
     fake_model.respond("check_page", READABLE)
     producer.told(
         product_page_url,
-        ("read_page", {"link": product_page_url, "target_seconds": 15}),
+        ("read_page", {"link": product_page_url, "target_seconds": 16}),
         ("write_plan", free_plan_from(plan)),
         ("run_planning_checks", NO_CHOICES),
         "The ad's length needs an edit.",
     )
-    assert "over the 15-second target" in results_of("write_plan")[-1]
-    assert "over the 15-second target" in results_of("run_planning_checks")[-1]
+    assert "over the 16-second target" in results_of("write_plan")[-1]
+    assert "over the 16-second target" in results_of("run_planning_checks")[-1]
     producer.told(
         "Please make that change and shorten the script.",
         [
@@ -351,8 +352,8 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
             }
         ).record(),
     }
-    # Drawn in that order, the photo above the words, for 3 seconds.
-    assert END_CARD_SECONDS == 3
+    # Drawn in that order, the photo above the words, for END_CARD_SECONDS.
+    assert END_CARD_SECONDS == 3.4
     layout = assembly.end_card_layout(CardParts.model_validate(ad.end_card["card"]))
     assert [words.text for words in layout.words] == [
         "Stoneware Mug",

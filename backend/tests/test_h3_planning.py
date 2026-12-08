@@ -183,9 +183,9 @@ def test_a_43_second_ad_keeps_its_plan_with_an_optional_target(
     result = results_of("run_planning_checks")[-1]
     if target is None:
         assert result.startswith("The checks passed.")
-        assert "Planned length with the end card: 43 seconds" in result
+        assert "Planned length with the end card: 43.4 seconds" in result
     else:
-        assert "43 seconds, 7 seconds short of the 50-second target" in result
+        assert "43.4 seconds, 6.6 seconds short of the 50-second target" in result
     assert list(Job.objects.get().scenes.values_list("line", flat=True)) == [
         scene["line"] for scene in plan["plan"]["scenes"]
     ]

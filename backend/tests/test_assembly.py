@@ -807,7 +807,7 @@ def test_the_ad_ends_on_the_end_card_inside_the_safe_area(tmp_path: Path, with_p
     )
 
     assert stream_seconds(ad, "v") == pytest.approx(3 + END_CARD_SECONDS, abs=0.05)
-    assert END_CARD_SECONDS == 3
+    assert END_CARD_SECONDS == 3.4
     shown = frame_at(ad, 3 + END_CARD_SECONDS / 2)
     width, height = shown.size
     white = (255, 255, 255)

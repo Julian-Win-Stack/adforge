@@ -574,7 +574,7 @@ def test_a_run_answers_the_plan_card_itself_and_reaches_the_plan(
     assert job.chosen_plan is not None
     assert job.chosen_plan["idea"]["seconds"] == seconds
     # With no length from the owner, the saved plan keeps its own length.
-    assert job.target_seconds == 19
+    assert job.target_seconds == 20
     assert job.scenes.count() == 3
     said = capsys.readouterr().out
     assert "ideas card: 1. Softer hair, 2. One wash, 3. No sulphates" in said

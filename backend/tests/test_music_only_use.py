@@ -141,7 +141,7 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [(0.0, 6.5)]
     assert ad.captions == []
-    assert ad.seconds == 9.5
+    assert ad.seconds == 9.9
     movie = read(ad.file)
     during_scene = (1.0, 6.0)
     during_end_card = (7.0, 8.5)

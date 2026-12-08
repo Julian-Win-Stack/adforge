@@ -228,14 +228,14 @@ def test_a_valid_mixed_plan_over_target_is_saved_with_its_duration_finding(
     write_through_chat(producer, fake_model, product_page_url, plan(), target_seconds=11)
     (saved,) = results_of("write_plan")
     assert saved.startswith("Saved 3 scenes")
-    assert "17.5 seconds" in saved and "6.5 seconds over the 11-second target" in saved
+    assert "17.9 seconds" in saved and "6.9 seconds over the 11-second target" in saved
     scenes = list(Job.objects.get().scenes.order_by("number"))
     assert [scene.line for scene in scenes] == [each["line"] or "" for each in MIXED_SCENES]
     assert [scene.seconds for scene in scenes] == [6, 5, 3.5]
 
     producer.told("Check that plan.", ("run_planning_checks", NO_CHOICES), "I checked the plan.")
     (checked,) = results_of("run_planning_checks")
-    assert "6.5 seconds over the 11-second target" in checked
+    assert "6.9 seconds over the 11-second target" in checked
     assert "on screen: product" in checked and "sound: voice over" in checked
     assert "sound: music" in checked
     assert not {"shorten_script", "shorten_line", "lengthen_line"} & {

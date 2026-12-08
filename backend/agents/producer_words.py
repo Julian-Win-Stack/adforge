@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from io import BytesIO
-from math import fsum
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -45,10 +44,8 @@ picture of this product in the ad's option from those listed under "may be shown
 instructions about people, hands or faces apply to the filmed shots. A worn photo can be cropped
 to the product. If no library photo of the product may be shown, create one with make_picture
 using the shop's photos and show that.
-Its times can be named end-card:start and end-card:end. For ads planned at {pace.SHORT_AD_SECONDS}
-seconds or less, it defaults to {pace.SHORT_END_CARD_SECONDS} seconds and accepts
-{pace.MIN_END_CARD_SECONDS} to {pace.SHORT_END_CARD_MAX}. For longer ads, it defaults to
-{pace.END_CARD_SECONDS} seconds and accepts {pace.MIN_END_CARD_SECONDS} to {pace.LONG_END_CARD_MAX}.
+Its times can be named end-card:start and end-card:end. It defaults to {pace.END_CARD_SECONDS}
+seconds and accepts {pace.MIN_END_CARD_SECONDS} to {pace.MAX_END_CARD_SECONDS}.
 When the owner named the ad's length and the edit is short, let shots play longer with
 set_cut_windows.
 For a text-only cut the owner asked for, the page draws its words and background for its duration.
@@ -78,9 +75,12 @@ class WriteWordsPage(AdTool):
         clips, music = assembly_inputs(job)
         try:
             timeline = work.ad_timeline(clips, music, job=job)
-            limits = _card_limits(job, clips, timeline)
-            default, maximum = limits
-            asked = self.end_card_seconds if self.end_card_seconds is not None else default
+            maximum = pace.MAX_END_CARD_SECONDS
+            asked = (
+                self.end_card_seconds
+                if self.end_card_seconds is not None
+                else pace.END_CARD_SECONDS
+            )
             seconds = min(maximum, max(pace.MIN_END_CARD_SECONDS, asked))
             code_changed = (
                 [
@@ -133,7 +133,6 @@ class WriteWordsPage(AdTool):
                         or _source_windows(timeline) != _source_windows(newest)
                         or ad_words.layer_of(current.words_page)
                         != ad_words.layer_of(job.words_page)
-                        or _card_limits(current, newest_clips, newest) != limits
                     ):
                         raise Refused(
                             "the ad changed while the words page was drawing. Read its current "
@@ -270,15 +269,3 @@ def _direct_words_advice(
             Message.Level.INFO,
         )
     return [line for line in (idea_and_look, assets.describe(product_colours=colours)) if line]
-
-
-def _card_limits(
-    job: Job, scenes: list[work.SceneCut], timeline: work.AdTimeline
-) -> tuple[float, float]:
-    planned = [part.scene.seconds for part in scenes]
-    seconds = (
-        fsum(length for length in planned if length is not None)
-        if None not in planned
-        else timeline.end_card_start
-    )
-    return pace.end_card_limits(job.target_seconds, seconds)
