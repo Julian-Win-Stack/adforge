@@ -417,8 +417,9 @@ export function Chat({
     .reverse()
     .find((message) => message.plan_card && cardStates.get(message.plan_card.id) === "open");
   // The open card is on hold while the agent works on something the owner sent after it: the
-  // card folds and the working row shows. A message the page sent and no poll has yet said
-  // the agent read counts as not read (the poll's read mark is older than it).
+  // card folds and the working row shows. A message this page sent that the agent hasn't read
+  // yet holds it too (the gap before a poll sees the turn), but an older unread message with
+  // nothing running doesn't: a turn that never came would leave the card folded for good.
   const ownerLatest = [...messages]
     .reverse()
     .find((message) => message.role === "user" && !message.pasted_page);
@@ -428,9 +429,8 @@ export function Chat({
     ownerLatest !== undefined &&
     ownerLatest.seq > openCard.seq &&
     (producerWorking ||
-      (producerReadUpTo === null
-        ? sentSeq >= ownerLatest.seq
-        : producerReadUpTo < ownerLatest.seq));
+      (sentSeq >= ownerLatest.seq &&
+        (producerReadUpTo === null || producerReadUpTo < ownerLatest.seq)));
   // The server's word covers the rest (spec #1377): work on hold, an ad left unfinished.
   // Never with the working row: a step still showing outweighs it.
   const waitingOnOwner =

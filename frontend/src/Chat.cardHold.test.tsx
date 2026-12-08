@@ -67,6 +67,10 @@ function server(start: Message[]) {
     working: false,
     waiting: false,
     posted: [] as string[],
+    /** Polls answered so far. */
+    gets: 0,
+    /** While set, polls wait for it: the gap before the next poll lands. */
+    gate: null as Promise<void> | null,
     add(message: Message) {
       const added = { ...message, seq: state.messages.length + 1 };
       state.messages = [...state.messages, added];
@@ -86,6 +90,8 @@ function server(start: Message[]) {
         { status: 201 },
       );
     }
+    if (state.gate) await state.gate;
+    state.gets += 1;
     const after = Number(url.searchParams.get("after") ?? 0);
     return Response.json(
       state.messages.filter((message) => message.seq > after),
@@ -118,6 +124,12 @@ async function open(onWaitingChanged?: (id: string, waiting: boolean) => void) {
 const turn = () => screen.queryByRole("group", { name: "The agent's turn" });
 const ideasForm = () => screen.queryByRole("form", { name: "Ideas card" });
 
+/** Waits until `count` more polls have landed. */
+async function polls(chat: { gets: number }, count: number) {
+  const from = chat.gets;
+  await waitFor(() => expect(chat.gets).toBeGreaterThanOrEqual(from + count), { timeout: 5000 });
+}
+
 async function sendInChat(text: string) {
   await userEvent.type(screen.getByRole("textbox", { name: "Message" }), text);
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -136,10 +148,14 @@ test("an owner message after an open card folds it and shows the agent working",
   expect(screen.queryByRole("button", { name: "See the ideas" })).toBeNull();
 
   chat.waiting = false;
+  let release = () => {};
+  chat.gate = new Promise((resolve) => (release = resolve));
+  const polled = chat.gets;
   await sendInChat("Is it warm enough for winter?");
 
-  // As soon as the message is sent, before a poll says the agent runs.
+  // As soon as the message is sent, while no poll has landed since.
   expect(await screen.findByText(FOLDED)).toBeTruthy();
+  expect(chat.gets).toBe(polled);
   expect(ideasForm()).toBeNull();
   expect(screen.queryByText("Waiting for your answer")).toBeNull();
   expect(within(turn()!).getByText("The agent is working")).toBeTruthy();
@@ -149,15 +165,31 @@ test("an owner message after an open card folds it and shows the agent working",
   // The poll says the agent took it and runs.
   chat.working = true;
   chat.readUpTo = 3;
-  await waitFor(() => expect(chat.posted).toHaveLength(1));
-  await new Promise((resolve) => setTimeout(resolve, 1500));
+  chat.gate = null;
+  release();
+  await polls(chat, 2);
   expect(screen.getByText(FOLDED)).toBeTruthy();
   expect(turn()).toBeTruthy();
   expect(screen.queryByText("Waiting for your answer")).toBeNull();
   expect(told.at(-1)).toBe(false);
 });
 
-test("an unread owner message after the card holds it while the agent has not started", async () => {
+test("a message just sent holds the card while the poll says the agent has not started", async () => {
+  const chat = server([
+    said("user", "Make an ad for my scarf."),
+    said("agent", "", { plan_card: card(5) }),
+  ]);
+  await open();
+  await sendInChat("Is it warm enough for winter?");
+  await polls(chat, 2);
+
+  expect(chat.readUpTo).toBe(2);
+  expect(screen.getByText(FOLDED)).toBeTruthy();
+  expect(turn()).toBeTruthy();
+  expect(screen.queryByText("Waiting for your answer")).toBeNull();
+});
+
+test("an older unread message with nothing running leaves the card usable", async () => {
   const chat = server([
     said("user", "Make an ad for my scarf."),
     said("agent", "", { plan_card: card(5) }),
@@ -166,9 +198,12 @@ test("an unread owner message after the card holds it while the agent has not st
   chat.readUpTo = 2;
   await open();
 
-  expect(screen.getByText(FOLDED)).toBeTruthy();
+  expect(screen.queryByText(FOLDED)).toBeNull();
+  expect(ideasForm()).toBeTruthy();
+
+  chat.working = true;
+  expect(await screen.findByText(FOLDED, {}, { timeout: 3500 })).toBeTruthy();
   expect(turn()).toBeTruthy();
-  expect(screen.queryByText("Waiting for your answer")).toBeNull();
 });
 
 test("Update the ideas folds the card and shows the agent working at once", async () => {
@@ -185,7 +220,8 @@ test("Update the ideas folds the card and shows the agent working at once", asyn
   await waitFor(() =>
     expect(chat.posted).toEqual(["/api/sessions/session-1/plan-cards/5/changes/"]),
   );
-  expect(await screen.findByText(FOLDED)).toBeTruthy();
+  const folded = await screen.findByText(FOLDED);
+  expect(document.activeElement).toBe(folded);
   expect(ideasForm()).toBeNull();
   expect(turn()).toBeTruthy();
   expect(screen.queryByText("Waiting for your answer")).toBeNull();

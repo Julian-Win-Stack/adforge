@@ -1,5 +1,6 @@
 import {
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -173,6 +174,15 @@ export function PlanCardView({
   const [expanded, setExpanded] = useState(false);
   const readOnly = state !== "open";
   const folded = onHold && !readOnly;
+  // Folding hides the button the owner just pressed: keep their focus on the card, not lost.
+  const form = useRef<HTMLFormElement>(null);
+  const foldedLine = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (folded && (focused === document.body || form.current?.contains(focused))) {
+      foldedLine.current?.focus();
+    }
+  }, [folded]);
   const answered = state === "answered";
   const savedPlan = answer?.plan;
   const savedIdeas = Array.isArray(savedPlan)
@@ -330,7 +340,12 @@ export function PlanCardView({
     <div className="plan-card" data-plan-card={card.id}>
       {card.opening && <AgentProse text={card.opening} />}
       {folded && (
-        <p className="plan-card-replaced plan-card-on-hold" aria-live="polite">
+        <p
+          ref={foldedLine}
+          className="plan-card-replaced plan-card-on-hold"
+          aria-live="polite"
+          tabIndex={-1}
+        >
           The agent is working on your message. Your ideas come back when it's done.
         </p>
       )}
@@ -369,6 +384,7 @@ export function PlanCardView({
       <form
         id={label}
         className="plan-card-form"
+        ref={form}
         hidden={folded || (readOnly && !expanded)}
         aria-label={modern ? "Ideas card" : "Plan card"}
         onSubmit={submit}
