@@ -14,6 +14,8 @@ import { SceneCardView } from "./ScenePanel";
 import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { ShareBox, ShareButton, useShare } from "./ShareVideo";
+import { PreparingVideo } from "./PreparingVideo";
+import { usePlayThrough } from "./usePlayThrough";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
  * first (none while it is still being made). `cut` says whether the newest video's scene times
@@ -231,6 +233,7 @@ function AdView({
   const newest = videos.at(-1) ?? null;
   const older = videos.slice(0, -1);
   const showing = chosenVideo !== null && chosenVideo < older.length ? older[chosenVideo] : newest;
+  const prepare = usePlayThrough(video, showing?.attachment.url ?? "");
   const isNewest = showing === newest;
   const newestShare = useShare({
     sessionId: sessionId ?? "",
@@ -297,6 +300,7 @@ function AdView({
               onEnded={() => setPlaying(false)}
               onTimeUpdate={(event) => setNow(event.currentTarget.currentTime)}
             />
+            {prepare.preparing && <PreparingVideo progress={prepare.progress} />}
           </FullscreenFrame>
           {!isNewest && (
             <p className="results-panel-earlier-on" role="status">
@@ -316,6 +320,7 @@ function AdView({
               className="results-panel-mark-fix"
               onClick={(event) => {
                 const player = video.current;
+                prepare.cancel();
                 player?.pause();
                 onMarkFix(
                   {

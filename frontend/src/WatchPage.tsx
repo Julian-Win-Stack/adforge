@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openSharedLink } from "./api";
+import { PreparingVideo } from "./PreparingVideo";
+import { usePlayThrough } from "./usePlayThrough";
 
 /** The code in a shared video's address, `/watch/<code>`, or null on any other page. */
 export function watchCode(): string | null {
@@ -52,19 +54,33 @@ export function WatchPage({ code }: { code: string }) {
         </p>
       ) : (
         <>
-          <video
-            className="watch-video"
-            src={video}
-            controls
-            playsInline
-            preload="auto"
-            aria-label="Shared video"
-          />
+          <SharedVideo url={video} />
           <a className="watch-download" href={video} download="video.mp4">
             Download
           </a>
         </>
       )}
     </main>
+  );
+}
+
+/** The shared video: it loads at once and, once pressed, plays only when it can play through
+ * without stopping (spec #1413). */
+function SharedVideo({ url }: { url: string }) {
+  const player = useRef<HTMLVideoElement>(null);
+  const { preparing, progress } = usePlayThrough(player, url);
+  return (
+    <div className="watch-player">
+      <video
+        ref={player}
+        className="watch-video"
+        src={url}
+        controls
+        playsInline
+        preload="auto"
+        aria-label="Shared video"
+      />
+      {preparing && <PreparingVideo progress={progress} />}
+    </div>
   );
 }

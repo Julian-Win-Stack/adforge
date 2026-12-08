@@ -1,6 +1,8 @@
 import { useMemo, type RefObject } from "react";
 import type { Caption } from "./api";
 import { FullscreenFrame } from "./FullscreenFrame";
+import { PreparingVideo } from "./PreparingVideo";
+import { usePlayThrough } from "./usePlayThrough";
 
 /** The browser owns caption timing, seeking and native fullscreen playback (including iOS). */
 export function SceneClipPlayer({
@@ -21,6 +23,7 @@ export function SceneClipPlayer({
   video: RefObject<HTMLVideoElement | null>;
 }) {
   const track = useMemo(() => captionTrack(captions), [captions]);
+  const { preparing, progress } = usePlayThrough(video, url);
 
   return (
     // The whole frame goes full screen so the browser keeps drawing the caption track.
@@ -54,6 +57,7 @@ export function SceneClipPlayer({
           />
         )}
       </video>
+      {preparing && <PreparingVideo progress={progress} />}
     </FullscreenFrame>
   );
 }
