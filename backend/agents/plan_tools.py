@@ -594,14 +594,14 @@ class _SavedPlan(_PlanTarget, PlanForm):
         result = f"Saved {count} {scenes} with a total scene length of {total:g} seconds."
         if self._story:
             result += f"\nThe story you wrote for this plan: {self._story}"
-        # The card's go covers the Producer's own rewrites before the owner writes again.
-        needs_go = bool(old) and owner_wrote_since_first_plan(job, call.session)
+        # A rewrite after the owner wrote is marked as a replan; it is made without a new go
+        # when it is the change the owner asked for.
+        owner_asked = bool(old) and owner_wrote_since_first_plan(job, call.session)
         if self._changed:
             result += "\nCode changed: " + " ".join(self._changed)
         if old:
             result += "\n" + _replan_result(kept, new_numbers, removed)
-        if needs_go:
-            result += "\nShow the new plan and wait for the owner's go before making it."
+        if owner_asked:
             call.asked_about = REPLAN_GO
         if self._own_length is not None:
             result += f"\nThe ad runs {target} seconds, including the end card."
@@ -624,8 +624,12 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 result += f"\nWhat happens: {' '.join(key_moment_action.split())}"
             result += (
                 (
-                    "\n\nOnce the owner has given the go for this plan, run the planning checks. "
-                    if needs_go
+                    "\n\nIf this rewrite is the change the owner asked for, it needs no second "
+                    "go: tell them the new plan in a few lines (what changed, the length) and, in "
+                    "this same turn, run the planning checks, make only what is still needed, "
+                    "then join. If you rewrote it for a reason the owner didn't ask for and "
+                    "can't tell whether they want it, ask them one short question first. "
+                    if owner_asked
                     else "\n\nThe owner already gave the go on the Ideas card, so this plan "
                     "needs no second go. Tell the owner the plan in a few lines and, in this "
                     "same turn, run the planning checks. "

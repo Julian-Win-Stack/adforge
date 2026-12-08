@@ -44,21 +44,24 @@ RESUMED_NOTICE = "Resumed."
 NOT_ON_HOLD = "The work is not on hold, so there was nothing to resume."
 NOT_THEIR_WORDS = (
     "those words are not in a message the shop owner sent after the Pause. Copy their exact "
-    "words that mean the work carries on; if no message of theirs says so, answer them and "
-    "start nothing."
+    "words from the message you are acting on; if their message says to wait, stop, talk or "
+    "decide first, answer them and start nothing."
 )
 
 
 class Resume(Tool):
-    """Carry the work on after the shop owner's Pause. Call it only when a message the owner
-    sent after the Pause means the work should carry on, with or without changes. Then call
-    again the tools still needed: until it succeeds, every tool that starts work is refused."""
+    """Carry the work on after the shop owner's Pause. Call it when a message the owner sent
+    after the Pause asks for a change you are sure of, corrects something, or asks or says
+    something that changes nothing; not when it says to wait, stop, talk or decide first, or
+    you can't tell what they want. Then call again the tools still needed: until it succeeds,
+    every tool that starts work is refused."""
 
     name = "resume"
     runs_while_paused = True
     owner_words: str = Field(
-        description="The shop owner's exact words, copied from a message they sent after the "
-        "Pause, that mean the work carries on. One word such as go is enough."
+        description="The shop owner's exact words, copied from the message they sent after the "
+        "Pause that you are acting on. A question that changes nothing counts. A few words are "
+        "enough."
     )
     carries_on: str = Field(
         description="One line: what carries on and what is dropped. It is shown in the chat "

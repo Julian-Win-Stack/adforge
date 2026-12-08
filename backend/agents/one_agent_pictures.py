@@ -280,7 +280,7 @@ def edit_picture(step: SceneStep) -> ProducedItem:
     recover_picture(step, "draw_scene_picture")
     tool = EditScenePicture.model_validate(step.tool_call.arguments)
     picks, _, _ = one_agent_scenes.DrawScenePicture(
-        scene=tool.scene, description=tool.change
+        scene=tool.scene, real_size="", description=tool.change
     ).references(step.scene)
     return draw_starting_picture(
         step.tool_call, tool.edit(), picks, editing=step.picture, step=step
@@ -351,9 +351,10 @@ class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             picture = one_agent_scenes.starting_picture(scene, self.picture)
-            shown, pixels = close_frame_images(scene, picture, x, y, closeness)
             call.job = scene.job
             call.save(update_fields=["job"])
+        # Out of the ad's lock: sharpening a small shop photo can take a minute.
+        shown, pixels = close_frame_images(scene, picture, x, y, closeness)
         return ToolResult(
             f"Close frame {call.pk} previews the crop of picture {picture.pk}. {pixels}"
             + (f" {changed}" if changed else ""),

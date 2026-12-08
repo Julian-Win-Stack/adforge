@@ -313,7 +313,17 @@ class Chat:
         scenes = {scene.number: scene for scene in self.job.scenes.all()}
         self.producer.told(
             "Prepare the starting pictures.",
-            [("draw_scene_picture", {"scene": n, "description": scenes[n].shows}) for n in numbers],
+            [
+                (
+                    "draw_scene_picture",
+                    {
+                        "scene": n,
+                        "real_size": "The whole mug, about a palm high.",
+                        "description": scenes[n].shows,
+                    },
+                )
+                for n in numbers
+            ],
         )
         assert len(self.steps.held) == len(numbers)
         self.steps.run_held()
@@ -428,7 +438,7 @@ FIRST_REPLY = (
     "1. Which glaze should the ad feature: Sage glaze, Charcoal glaze or both? "
     "My pick: Charcoal glaze.\n"
     "2. Which size: 350 ml or 450 ml? My pick: 350 ml.\n"
-    "Three ideas are on the way, and my picks stand if you don't answer."
+    "Three ideas are next, and nothing is made until you choose."
 )
 
 
@@ -883,7 +893,15 @@ def prepare_several_ads(chat: Chat, state: str) -> None:
         scene = chat.session.jobs.get(number=ad).scenes.get(number=1)
         chat.producer.told(
             f"Prepare ad {ad}'s first picture.",
-            ("draw_scene_picture", {"ad": ad, "scene": 1, "description": scene.shows}),
+            (
+                "draw_scene_picture",
+                {
+                    "ad": ad,
+                    "scene": 1,
+                    "real_size": "The whole mug, about a palm high.",
+                    "description": scene.shows,
+                },
+            ),
         )
         chat.steps.run_held()
     for ad in drawn:

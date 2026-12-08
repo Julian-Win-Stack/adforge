@@ -1,5 +1,6 @@
 """Preview the exact free crop a pinned product shot will use."""
 
+from dataclasses import dataclass
 from typing import ClassVar
 
 from pydantic import Field
@@ -10,12 +11,18 @@ from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.models import ModelCall
 from gateway.types import Image
-from jobs import notices, real_photo
+from jobs import notices, real_photo, sharpen
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
 from . import lifecycle
 from .photos import SelectedPhoto, evidence_photos
-from .still_shot import MAX_CLOSENESS, MIN_CLOSENESS, ClosePixels, crop_with_pixels
+from .still_shot import (
+    MAX_CLOSENESS,
+    MIN_CLOSENESS,
+    ClosePixels,
+    crop_with_pixels,
+    photo_width,
+)
 
 
 class ShowCloseFrame(Tool):
@@ -52,7 +59,15 @@ class ShowCloseFrame(Tool):
 def close_frame_images(
     scene: Scene, picture: ProducedItem, x: int, y: int, closeness: float
 ) -> tuple[list[Image], str]:
-    source = _detail_source(scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture))
+    photo = _shop_photo(scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture))
+    source = None if photo is None else photo.source
+    sharpened_from = None
+    if photo is not None:
+        own = photo_width(picture.file, x, y, closeness, photo.source)
+        if own is not None and own < PORTRAIT_CLIP_WIDTH:
+            sharper = _sharpened(scene, photo)
+            if sharper is not None:
+                source, sharpened_from = sharper, own
     cut = crop_with_pixels(
         picture.file, x, y, closeness=closeness, source=source, minimum_width=PORTRAIT_CLIP_WIDTH
     )
@@ -60,14 +75,23 @@ def close_frame_images(
         Image(label=f"Whole starting picture {picture.pk}", key=picture.file),
         Image(label=_label(picture, x, y, closeness), key=cut.file),
     ]
-    return images, _pixel_advice(cut)
+    return images, _pixel_advice(cut, sharpened_from)
 
 
-def _pixel_advice(cut: ClosePixels) -> str:
-    across = f"The crop uses {cut.crop_width} real pixels across"
+def _pixel_advice(cut: ClosePixels, sharpened_from: int | None) -> str:
+    """What the crop's pixels mean for the clip. `sharpened_from` is the shop photo's own
+    pixels across the crop when code cut it from the photo's sharpened copy instead."""
+    own = cut.crop_width if sharpened_from is None else sharpened_from
+    across = f"The crop uses {own} real pixels across"
     if cut.fitted_crop_width is not None:
         across += f" the shop photo and {cut.fitted_crop_width} across the fitted background"
-    advice = f"{across}. The clip is {PORTRAIT_CLIP_WIDTH} pixels wide."
+    advice = f"{across}."
+    if sharpened_from is not None:
+        advice += (
+            " Code enlarged this shop photo to twice its size with a sharpening model for this "
+            f"close frame, so the crop now holds {cut.crop_width} pixels across."
+        )
+    advice += f" The clip is {PORTRAIT_CLIP_WIDTH} pixels wide."
     main_stretches = cut.crop_width < PORTRAIT_CLIP_WIDTH
     background_stretches = (
         cut.fitted_crop_width is not None and cut.fitted_crop_width < PORTRAIT_CLIP_WIDTH
@@ -142,37 +166,71 @@ def shown_close_frame(
     )
 
 
-def _detail_source(
+@dataclass(frozen=True)
+class _ShopPhoto:
+    """The shop photo a starting picture was fitted from, and how it was placed."""
+
+    number: object
+    key: str
+    how: real_photo.FitMethod
+    focus_x: int
+    focus_y: int
+    feather: int | None
+    source: real_photo.DetailSource
+
+
+def _shop_photo(
     scene: Scene, form: dict[str, object], photos: list[SelectedPhoto]
-) -> real_photo.DetailSource | None:
+) -> _ShopPhoto | None:
     number = form.get("real_photo")
     if number is None:
         return None
     how, focus_x, focus_y = form.get("how"), form.get("focus_x"), form.get("focus_y")
     feather = form.get("feather_rows")
-    source = next((photo for photo in photos if photo.library_number == number), None)
+    feather = feather if isinstance(feather, int) else None
+    photo = next((photo for photo in photos if photo.library_number == number), None)
     reason = "the original photo or its framing is missing"
     if (
-        source is not None
+        photo is not None
         and (how == "cropped" or how == "extended")
         and isinstance(focus_x, int)
         and isinstance(focus_y, int)
     ):
         try:
-            return real_photo.detail_source(
-                source.file,
-                how,
-                focus_x,
-                focus_y,
-                feather=feather if isinstance(feather, int) else None,
-            )
+            source = real_photo.detail_source(photo.file, how, focus_x, focus_y, feather=feather)
         except real_photo.OriginalNotReadable as error:
             reason = str(error)
+        else:
+            return _ShopPhoto(number, photo.file, how, focus_x, focus_y, feather, source)
     notices.post_notice(
         scene.job,
         notices.REAL_PHOTO_DETAIL_FELL_BACK,
         f"Scene {scene.number}: cropped the fitted frame for the close view because "
         f"library item {number}'s full-size pixels couldn't be used ({reason}).",
+        Message.Level.PROBLEM,
+        scene=scene.number,
+    )
+    return None
+
+
+def _sharpened(scene: Scene, photo: _ShopPhoto) -> real_photo.DetailSource | None:
+    """The shop photo's copy enlarged twice by the sharpening model, placed as the photo was;
+    None, with a notice, when it can't be made."""
+    try:
+        return real_photo.detail_source(
+            sharpen.doubled(photo.key),
+            photo.how,
+            photo.focus_x,
+            photo.focus_y,
+            feather=photo.feather,
+        )
+    except (sharpen.SharpeningFailed, real_photo.OriginalNotReadable) as error:
+        reason = str(error)
+    notices.post_notice(
+        scene.job,
+        notices.CLOSE_FRAME_NOT_SHARPENED,
+        f"Scene {scene.number}: cut the close frame from library item {photo.number}'s own "
+        f"pixels because the photo couldn't be sharpened ({reason}).",
         Message.Level.PROBLEM,
         scene=scene.number,
     )

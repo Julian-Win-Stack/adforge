@@ -42,7 +42,14 @@ from jobs.models import (
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
-from . import marked_fixes, messages, picture_progress, session_copy, waiting_messages
+from . import (
+    marked_fixes,
+    messages,
+    owner_waiting,
+    picture_progress,
+    session_copy,
+    waiting_messages,
+)
 from . import sent as sent_lists
 from .models import (
     Attachment,
@@ -76,6 +83,8 @@ PAUSED_HEADER = "X-Session-Paused"
 DROPPED_ADS_HEADER = "X-Dropped-Ads"
 READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
 PRODUCER_WORKING_HEADER = "X-Producer-Working"
+# Whether the chat waits on the shop owner (spec #1377): "true" or "false".
+WAITING_ON_OWNER_HEADER = "X-Waiting-On-Owner"
 SCENE_CARD_VERSION_HEADER = "X-Scene-Card-Version"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 STEP_LINE_HEADER = "X-Step-Line"
@@ -269,7 +278,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
         if instance.step_ad is not None:
             data["ad"] = instance.step_ad
         if instance.answers_plan_card is not None:
-            data["plan_card_answer"] = instance.answers_plan_card.answer
+            data["plan_card_answer"] = plan_card.answer_shown(instance.answers_plan_card)
         if instance.change:
             data["change"] = instance.change
         return data
@@ -356,14 +365,23 @@ class SessionSerializer(serializers.ModelSerializer[Session]):
     paused = serializers.SerializerMethodField()
     # Whose it is, for staff looking at someone else's: null for one's own or ownerless.
     owner_email = serializers.SerializerMethodField()
+    # Whether the chat waits on the shop owner (spec #1377). The list works it out for every
+    # chat at once and passes the ids as "waiting"; one session alone is asked directly.
+    waiting = serializers.SerializerMethodField()
 
     class Meta:
         model = Session
-        fields = ["id", "name", "created_at", "paused", "folder", "owner_email"]
+        fields = ["id", "name", "created_at", "paused", "folder", "owner_email", "waiting"]
         read_only_fields = ["id", "created_at", "folder"]
 
     def get_paused(self, session: Session) -> bool:
         return session.paused_at is not None
+
+    def get_waiting(self, session: Session) -> bool:
+        listed: set[uuid.UUID] | None = self.context.get("waiting")
+        if listed is not None:
+            return session.pk in listed
+        return owner_waiting.is_waiting(session)
 
     def get_owner_email(self, session: Session) -> str | None:
         request = self.context.get("request")
@@ -382,8 +400,9 @@ def sessions(request: Request) -> Response:
             SessionSerializer(session, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
-    visible = sessions_visible_to(signed_in(request)).select_related("owner")
-    return Response(SessionSerializer(visible, many=True, context={"request": request}).data)
+    visible = list(sessions_visible_to(signed_in(request)).select_related("owner"))
+    context = {"request": request, "waiting": owner_waiting.listed_waiting(visible)}
+    return Response(SessionSerializer(visible, many=True, context=context).data)
 
 
 def _session_for_view(request: Request, session_id: str, *, lock: bool = False) -> Session:
@@ -879,6 +898,7 @@ def session_messages(request: Request, session_id: str) -> Response:
         TAKEN_MESSAGES_HEADER: ",".join(str(seq) for seq in taken.values_list("seq", flat=True)),
     }
     poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
+    poll_headers[WAITING_ON_OWNER_HEADER] = "true" if owner_waiting.is_waiting(found) else "false"
     latest_card_change = (
         found.tool_calls.filter(
             agent="producer",
@@ -929,6 +949,16 @@ class PlanCardChangesSerializer(serializers.Serializer[None]):
     ideas = serializers.ListField(
         child=serializers.IntegerField(min_value=0), required=False, default=list, max_length=3
     )
+    idea = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=plan_card.MOST_IDEA_CHARACTERS
+    )
+    answers = serializers.DictField(
+        child=serializers.CharField(
+            allow_blank=True, trim_whitespace=False, max_length=plan_card.MOST_IDEA_CHARACTERS
+        ),
+        required=False,
+        default=dict,
+    )
 
 
 @api_view(["POST"])
@@ -951,7 +981,13 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
         try:
-            message = plan_card.ask_changes(card, notes, changing.validated_data["ideas"])
+            message = plan_card.ask_changes(
+                card,
+                notes,
+                changing.validated_data["ideas"],
+                changing.validated_data["idea"],
+                changing.validated_data["answers"],
+            )
         except plan_card.Replaced:
             post_notice(
                 notices.product_for(found),
@@ -962,8 +998,6 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )
-        except plan_card.WhileMaking:
-            return Response({"detail": plan_card.WHILE_MAKING}, status=status.HTTP_409_CONFLICT)
         except plan_card.NotOpen:
             return Response(
                 {"detail": "This card was already answered."}, status=status.HTTP_409_CONFLICT
@@ -1636,17 +1670,24 @@ class PlanCardAnswerSerializer(serializers.Serializer[None]):
         max_length=2 * plan_card.MOST_IDEA_CHARACTERS,
         help_text="What the shop owner typed in the card's box instead of picking a plan.",
     )
+    answers = serializers.DictField(
+        child=serializers.CharField(
+            allow_blank=True, trim_whitespace=False, max_length=plan_card.MOST_IDEA_CHARACTERS
+        ),
+        required=False,
+        default=dict,
+        help_text="What the shop owner typed under a question instead of ticking a choice.",
+    )
 
 
 @api_view(["POST", "DELETE"])
 def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Response:
     """Link an owner's library photo to an open Ideas card, or clear its link."""
-    from agents.ads_in_making import being_made
     from jobs.library_items import add_owner_photo
 
     found = _session_for_view(request, session_id)
     card = get_object_or_404(PlanCard, pk=card_id, session=found)
-    if card.answered_at or card.replaced_at or being_made(found):
+    if card.answered_at or card.replaced_at:
         return Response({"detail": "This card is closed."}, status=status.HTTP_409_CONFLICT)
     job = found.jobs.order_by("number").first()
     if job is None:
@@ -1676,7 +1717,7 @@ def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Respo
     with transaction.atomic():
         found = _session_for_view(request, session_id, lock=True)
         card = get_object_or_404(PlanCard.objects.select_for_update(), pk=card_id, session=found)
-        if card.answered_at or card.replaced_at or being_made(found):
+        if card.answered_at or card.replaced_at:
             return Response({"detail": "This card is closed."}, status=status.HTTP_409_CONFLICT)
         if box is None:
             card.card.pop(plan_card.GIFT_BOX, None)
@@ -1708,6 +1749,7 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
                 choices,
                 answering.validated_data["idea"],
                 ideas=answering.validated_data.get("ideas"),
+                answers=answering.validated_data["answers"],
             )
         except plan_card.Replaced:
             post_notice(
@@ -1719,8 +1761,6 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
             return Response(
                 {"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT
             )
-        except plan_card.WhileMaking:
-            return Response({"detail": plan_card.WHILE_MAKING}, status=status.HTTP_409_CONFLICT)
         except plan_card.NotOpen:
             return Response(
                 {"detail": "This card was already answered."},

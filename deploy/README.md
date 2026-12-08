@@ -83,6 +83,9 @@ answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask f
 
 - Start or update: `deploy/deploy.sh [branch-or-commit]`. With no argument it builds what
   is checked out, local changes included.
+- The backend image downloads the sharpening model's weights (`RealESRGAN_x2plus.pth`, 67 MB)
+  from Real-ESRGAN's GitHub release and fails the build if its SHA-256 differs; it also holds
+  CPU PyTorch (about 0.8 GB). `SHARPEN_THREADS` (default 2) bounds the CPU threads it uses.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
 - What `deploy.sh` does, in order: leave at once (exit 75) if another deploy is running;
   fetch and check out the branch; build the new images while the old ones keep running; stop

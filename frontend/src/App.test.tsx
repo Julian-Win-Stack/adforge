@@ -33,11 +33,12 @@ function fakeBackend() {
   let listingFails = false;
   let refusal: { status: number; body: Record<string, unknown> } | null = null;
 
-  const summary = ({ id, name, created_at, folder }: StoredSession): Session => ({
+  const summary = ({ id, name, created_at, folder, waiting }: StoredSession): Session => ({
     id,
     name,
     created_at,
     folder,
+    waiting: waiting ?? false,
   });
 
   function find(id: string) {
@@ -118,6 +119,7 @@ function fakeBackend() {
         // The owner's message ends the pause, as chat/api.py does.
         session.paused = false;
         session.producerWorking = true;
+        session.waiting = false;
         let text: string;
         const photos: string[] = [];
         const videos: string[] = [];
@@ -159,6 +161,7 @@ function fakeBackend() {
           headers: {
             "X-Session-Paused": String(session.paused ?? false),
             "X-Producer-Working": String(session.producerWorking),
+            "X-Waiting-On-Owner": String(session.waiting ?? false),
           },
         },
       );
@@ -273,6 +276,10 @@ function fakeBackend() {
     },
     setWorking(sessionId: string, working: boolean) {
       find(sessionId).producerWorking = working;
+    },
+    /** Whether the server works out that the chat waits on the owner (spec #1377). */
+    setWaiting(sessionId: string, waiting: boolean) {
+      find(sessionId).waiting = waiting;
     },
     folder(name: string) {
       const folder = { id: `folder-${folders.length + 1}`, name, created_at: NOW };
@@ -637,6 +644,58 @@ test("lists sessions newest first and reopens one with its whole history", async
 
   await findSaid("Make me an ad for my teapot");
   expect(sessionNames()).toEqual(["Make me an ad for my teapot", "Kettle ad", "Mug ad"]);
+});
+
+test("says a chat waits on the owner on its page, its row and the tab, until they send", async () => {
+  const backend = fakeBackend();
+  const mug = backend.existing("Mug ad", [
+    ["user", "Make the mug blue"],
+    ["agent", "Done. Should I carry on with these three ads?"],
+  ]);
+  backend.existing("Kettle ad", [["user", "Make me an ad for my kettle"]]);
+  backend.setWaiting(mug, true);
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await renderApp();
+
+  // The list marks the waiting chat with a word, before it is opened.
+  const row = await screen.findByRole("button", { name: "Mug ad Waiting" });
+  expect(within(row).getByText("Waiting").className).toBe("session-waiting");
+  expect(screen.getByRole("button", { name: "Kettle ad" })).toBeTruthy();
+  expect(document.title).toBe("AdForge");
+
+  await user.click(row);
+  await findSaid("Done. Should I carry on with these three ads?");
+  await screen.findByText("Waiting for your answer");
+  expect(document.title).toBe("Waiting for you · AdForge");
+
+  // Sending ends the wait at once, before the next poll.
+  const release = backend.holdPolls();
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  backend.setWaiting(mug, true);
+  await user.type(screen.getByLabelText("Message"), "Yes, carry on");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await findSaid("Yes, carry on");
+  expect(screen.queryByText("Waiting for your answer")).toBeNull();
+  expect(document.title).toBe("AdForge");
+  expect(screen.getByRole("button", { name: "Mug ad" })).toBeTruthy();
+  // The poll held while the message was sent doesn't bring the line back.
+  release();
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.queryByText("Waiting for your answer")).toBeNull();
+
+  // The open chat's row and the tab follow the poll.
+  backend.setWaiting(mug, true);
+  backend.setWorking(mug, false);
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  await screen.findByText("Waiting for your answer");
+  expect(screen.getByRole("button", { name: "Mug ad Waiting" })).toBeTruthy();
+  expect(document.title).toBe("Waiting for you · AdForge");
+
+  // Another chat that doesn't wait: the tab goes back.
+  await user.click(screen.getByRole("button", { name: "Kettle ad" }));
+  await findSaid("Make me an ad for my kettle");
+  expect(screen.queryByText("Waiting for your answer")).toBeNull();
+  expect(document.title).toBe("AdForge");
 });
 
 test("takes a message while the agent is still working", async () => {

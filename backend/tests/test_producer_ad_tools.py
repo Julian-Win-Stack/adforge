@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents.models import AskedChangeFiling, ToolCall
+from agents.models import AskedChangeFiling
 from agents.tasks import restart_dead_producers
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
@@ -160,13 +160,8 @@ def test_person_voice_checks_music_and_scene_work_stay_on_the_named_ad(
 
     voice = "A gentle, low voice."
     change = {"ad": 2, "remake": "voice", "voice": voice}
-    producer.told("Change only ad 2's voice.", ("remake_person", change), "I can do that.")
-    asked = ToolCall.objects.get(tool="remake_person")
-    reply = "Yes, remake the voice for ad 2."
     producer.told(
-        reply,
-        ("remake_person", {**change, "approval": asked.pk, "confirmation": reply}),
-        "The voice for ad 2 is updated.",
+        "Change only ad 2's voice.", ("remake_person", change), "The voice for ad 2 is updated."
     )
     second.refresh_from_db()
     assert second.person_voice == voice
@@ -317,7 +312,7 @@ def test_interrupted_single_ad_tool_keeps_its_destination_after_a_second_ad_star
 
 
 @pytest.mark.usefixtures("checked")
-def test_a_reply_approves_one_voice_offer_and_leaves_ambiguous_offers_waiting(
+def test_a_voice_change_for_each_ad_is_made_on_one_call_each(
     producer: ScriptedProducer, tmp_path: Path
 ) -> None:
     session = Session.objects.get(pk=producer.session_id)
@@ -351,42 +346,17 @@ def test_a_reply_approves_one_voice_offer_and_leaves_ambiguous_offers_waiting(
             for ad, text in enumerate((one, two), 1)
         ]
 
-    def confirmed(reply: str) -> list[tuple[str, dict[str, object]]]:
-        return [
-            ("remake_person", {**call.arguments, "approval": call.pk, "confirmation": reply})
-            for call in session.tool_calls.filter(
-                tool="remake_person", result__startswith="voice-change-quote:"
-            )
-        ]
-
     original = voice(first)
-    pending = requests("A soft voice.", "A clear voice with a low pitch.")
-    producer.told("Could both ads use a different voice?", *pending, "I posted one request per ad.")
-    questions = session.messages.filter(role=Message.Role.AGENT).values_list("text", flat=True)
-    confirmations = confirmed("Yes, go ahead.")
-    producer.told("Yes, go ahead.", *confirmations, "Please tell me which ad.")
-    assert voice(first) == voice(second) == original
-    assert any("ad 1" in text.lower() and "voice" in text for text in questions)
-    assert any("ad 2" in text.lower() and "voice" in text for text in questions)
-
-    reply = "Yes, go ahead with ad 2."
-    one, two = confirmed(reply)
     producer.told(
-        reply,
-        ("remake_person", {**one[1], "ad": 2}),
-        one,
-        two,
-        "I changed the voice of ad 2.",
+        "Could both ads use a different voice?",
+        *requests("A soft voice.", "A clear voice with a low pitch."),
+        "Both ads have their new voices; their spoken scenes are filmed again.",
     )
-    wrong_ad = results_of("remake_person")[-3]
-    assert "approval request does not exist in this ad" in wrong_ad
-    assert voice(first) == original
+    assert voice(first) == "A soft voice." != original
     assert voice(second) == "A clear voice with a low pitch."
-
-    reply = "Yes, go ahead with the remaining request."
-    one, _ = confirmed(reply)
-    producer.told(reply, one, "I also changed the voice of ad 1.")
-    assert voice(first) == "A soft voice."
+    assert not session.messages.filter(
+        role=Message.Role.AGENT, text__contains="Would you like me to go ahead?"
+    ).exists()
 
 
 @pytest.mark.usefixtures("checked")

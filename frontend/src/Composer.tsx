@@ -191,7 +191,7 @@ export function Composer({
                 {
                   key: "scene notes",
                   icon: <ChatIcon />,
-                  label: `${sceneNotes.length} scene ${sceneNotes.length === 1 ? "note" : "notes"}`,
+                  label: notesLabel(sceneNotes),
                   open: notes.open,
                   onToggle: () => notes.setOpen(!notes.open),
                   rows: sceneNotes.map((note) => (
@@ -388,6 +388,13 @@ export function ChipRow({
       {note && <span className="passage-row-note">{note}</span>}
     </div>
   );
+}
+
+/** The message box's chip for the listed notes: "2 scene notes", or "3 notes" once any of
+ * them is on a whole ad. */
+function notesLabel(notes: readonly SceneNote[]): string {
+  const kind = notes.some(({ scene }) => scene === null) ? "" : "scene ";
+  return `${notes.length} ${kind}${notes.length === 1 ? "note" : "notes"}`;
 }
 
 /** A scene note's row: where it is, its words, a mark when it carries files, and ✕. A press on

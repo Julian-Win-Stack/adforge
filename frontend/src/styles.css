@@ -381,6 +381,8 @@ button:disabled {
 }
 
 .session-open {
+  display: flex;
+  align-items: center;
   flex: 1;
   min-width: 0;
   min-height: 32px;
@@ -397,6 +399,22 @@ button:disabled {
   transition: color 120ms;
 }
 
+.session-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The chat waits on the owner's answer (spec #1377): a word, not a dot, as the open chat
+   already has the Ember dot. */
+.session-waiting {
+  flex: none;
+  margin-inline-start: 8px;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
 .session-item:hover .session-open,
 .session-item.active .session-open {
   color: var(--text);
@@ -409,6 +427,7 @@ button:disabled {
   height: 6px;
   margin-inline-end: 8px;
   border-radius: 50%;
+  flex: none;
   background: var(--accent);
   vertical-align: 2px;
 }
@@ -4201,6 +4220,31 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   color: var(--text-2);
   font-size: var(--font-size-13);
   text-align: center;
+}
+
+/* The Whole ad box under the video: a note about all of the ad, like a scene's note box. */
+.overall-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.overall-note-label {
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+}
+
+/* How many of the ad's whole-ad notes wait in the message box; hidden at none. */
+.overall-note-added {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-12);
+}
+
+/* Kept in the page while empty, so the first count is read out; it takes no room then. */
+.overall-note-added:empty {
+  margin-top: -6px;
 }
 
 .results-panel-hint {

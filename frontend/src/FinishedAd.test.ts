@@ -58,6 +58,26 @@ test("each ad gets the title of the idea it was made from", () => {
   ]);
 });
 
+test("ads the agent started from the card later, or from a changed idea, take the card's titles", () => {
+  const titles = ideaTitles([
+    message(1, { plan_card: card() }),
+    message(2, {
+      role: "user",
+      answers_plan_card: 7,
+      plan_card_answer: {
+        plan: null,
+        idea: "do all 3, but change #2",
+        ad_titles: { "1": "The Empty Tomb", "2": "A Changed Walk", "3": "A Gift" },
+      } as unknown as PlanCard["answer"],
+    }),
+  ]);
+  expect([...titles]).toEqual([
+    [1, "The Empty Tomb"],
+    [2, "A Changed Walk"],
+    [3, "A Gift"],
+  ]);
+});
+
 test("one idea names the chat's one ad; the owner's own idea and an open card name none", () => {
   expect([...ideaTitles([message(1, { plan_card: card({ plan: 1 }) })])]).toEqual([
     [0, "Solid Silver"],

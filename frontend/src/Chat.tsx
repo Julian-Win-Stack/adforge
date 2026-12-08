@@ -54,6 +54,7 @@ export function Chat({
   onSent,
   onTitleChanged,
   onMultipleAds,
+  onWaitingChanged,
   copiedFrom = null,
 }: {
   sessionId: string | null;
@@ -64,6 +65,8 @@ export function Chat({
   onSent: (sent: Sent) => void;
   onTitleChanged?: (sessionId: string, name: string) => void;
   onMultipleAds?: (sessionId: string | null) => void;
+  /** Whether the open chat shows "Waiting for your answer", so its row and the tab agree. */
+  onWaitingChanged?: (sessionId: string, waiting: boolean) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
 }) {
@@ -89,6 +92,10 @@ export function Chat({
   // The ads the owner said not to make: they have no tab in the Your ads panel.
   const [dropped, setDropped] = useState<readonly number[]>([]);
   const [producerWorking, setProducerWorking] = useState(false);
+  // Whether the server says the chat waits on the owner. Sending clears it at once; a poll
+  // that set out before the owner's latest message can't bring it back.
+  const [serverWaiting, setServerWaiting] = useState(false);
+  const sends = useRef(0);
   const [sceneCardVersion, setSceneCardVersion] = useState(0);
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
@@ -195,6 +202,7 @@ export function Chat({
         const id = sessionId as string;
         const seen = lastSeq.current;
         const trackedPictures = pictureKeys.current;
+        const sendsBefore = sends.current;
         let polled = await getMessagesSince(id, seen, lastChange.current, trackedPictures);
         if (stopped) return;
         const beforePlan = planSeen.current;
@@ -238,6 +246,7 @@ export function Chat({
         setPaused(polled.paused);
         setDropped((before) => (sameNumbers(before, polled.dropped) ? before : polled.dropped));
         setProducerWorking(polled.producerWorking);
+        setServerWaiting(polled.waitingOnOwner && sends.current === sendsBefore);
         setSceneCardVersion(polled.sceneCardVersion);
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
@@ -331,10 +340,17 @@ export function Chat({
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
 
+  /** The owner answered: the chat no longer waits on them. */
+  function ownerSent() {
+    sends.current += 1;
+    setServerWaiting(false);
+  }
+
   /** Says something. The first message of a new session is what creates the session. A
    * button's message says what it is (`as`). */
   async function send(text: string, photos: File[], as: SendAs = {}) {
     const id = sessionId ?? (started.current ??= (await startSession()).id);
+    ownerSent();
     const sent = await sendMessage(id, text, photos, as);
     setPaused(sent.session.paused ?? false);
     if (sessionId !== null) {
@@ -347,6 +363,7 @@ export function Chat({
 
   /** Answers a plan card, and shows the owner's message saying what was chosen at once. */
   async function answerCard(card: number, answer: PlanCardAnswer) {
+    ownerSent();
     const sent = await answerPlanCard(sessionId as string, card, answer);
     setPaused(sent.session.paused ?? false);
     show([sent.message], false);
@@ -355,6 +372,7 @@ export function Chat({
 
   /** Sends the owner's notes on named ideas, and shows their message at once. */
   async function changeCard(card: number, changes: PlanCardChanges) {
+    ownerSent();
     const sent = await changePlanCard(sessionId as string, card, changes);
     setPaused(sent.session.paused ?? false);
     show([sent.message], false);
@@ -390,7 +408,18 @@ export function Chat({
   // last words are still the newest; a scene still being made means the run goes on.
   const makingScene = cards.some((card) => card.making !== null);
   const unansweredPlan = [...cardStates.values()].includes("open");
-  const waitingOnOwner = (work.waitingOnNotes && !makingScene) || unansweredPlan;
+  // The server's word covers the rest (spec #1377): work on hold, an ad left unfinished.
+  // Never with the working row: a step still showing outweighs it.
+  const waitingOnOwner =
+    (work.waitingOnNotes && !makingScene) ||
+    unansweredPlan ||
+    (serverWaiting && !paused && !makingScene && stepLine === null);
+  const tellWaiting = useEffectEvent((id: string, waiting: boolean) =>
+    onWaitingChanged?.(id, waiting),
+  );
+  useEffect(() => {
+    if (sessionId !== null) tellWaiting(sessionId, waitingOnOwner);
+  }, [sessionId, waitingOnOwner]);
   const producerHasTheFloor = producerWorking && !paused && !waitingOnOwner;
   const pageAsk = pagePanel(messages);
   // Something to pause: the producer working, or a scene's picture or clip being made.
@@ -781,8 +810,8 @@ export function Chat({
 
 /** How each plan card stands, by its id, from the whole chat rather than from when its
  * message was read: answered once the owner's answer to it is in the chat, replaced once a
- * newer card is, closed when the app closed the newest one because ads are being made
- * (backend agents/ads_in_making.py:close_open_card), open otherwise. */
+ * newer card is, closed when an older chat's app closed it while ads were being made (the
+ * app no longer closes cards), open otherwise. */
 export function planCardStates(messages: Message[]): Map<number, CardState> {
   const answered = new Set(messages.map((message) => message.answers_plan_card).filter(Boolean));
   const cards = messages.flatMap((message) => (message.plan_card ? [message.plan_card] : []));

@@ -37,6 +37,12 @@ OWNER_CHANGE_QUESTION = (
     "question with 2 or 3 concrete options. Wait for the answer before starting that change."
 )
 
+WHOLE_AD_NOTE = (
+    'A line of the owner\'s that starts "Whole ad:" or "Ad N, whole ad:" is about all of '
+    "that ad, not one scene. Check every part it touches (the music, the pace, the words on "
+    "screen, the story and each scene) before you choose what to change."
+)
+
 _SAVED_SPEECH: ContextVar[tuple[UUID, frozenset[tuple[int, str]]] | None] = ContextVar(
     "saved_speech", default=None
 )

@@ -1,4 +1,11 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import type { Attachment, SceneTime } from "./api";
 import { clock } from "./FinishedAd";
 import { CloseIcon } from "./icons";
@@ -132,7 +139,7 @@ export function AdsPanel({
               onKeyDown={(event) => onTabKey(event, index)}
             >
               {one.label}
-              {one.work.noted.length > 0 && (
+              {(one.work.noted.length > 0 || one.work.wholeAd.added > 0) && (
                 <i className="results-panel-tab-noted" aria-label=", has notes" />
               )}
             </button>
@@ -356,6 +363,7 @@ function AdView({
       ) : (
         <p className="results-panel-making">This ad is still being made.</p>
       )}
+      <WholeAdBox work={work} />
       {parts.length > 0 && (
         <div className="scene-bar" role="group" aria-label={`${label}'s scenes`}>
           {parts.map(({ number, scene, time }) => {
@@ -396,9 +404,69 @@ function AdView({
         </div>
       ) : (
         parts.length > 0 && (
-          <p className="results-panel-hint">Tap a scene to jump to it and write what to change.</p>
+          <p className="results-panel-hint">Tap a scene to change only that scene.</p>
         )
       )}
+    </div>
+  );
+}
+
+/** The ad's Whole ad box: a note about all of the ad, not one scene. Add, or Enter, moves it
+ * to the message box and empties the box for the next one; the line under it counts this ad's
+ * whole-ad notes waiting there. Words only: photos still go in the chat box. */
+function WholeAdBox({ work }: { work: SceneWork }) {
+  const { draft, setDraft, add, added } = work.wholeAd;
+  const box = useRef<HTMLTextAreaElement>(null);
+  const labelId = useId();
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null) return;
+    // Measured at its smallest, so deleting lines shrinks it again.
+    element.style.setProperty("--note-height", "0px");
+    const borders = element.offsetHeight - element.clientHeight;
+    element.style.setProperty("--note-height", `${element.scrollHeight + borders}px`);
+  }, [draft]);
+  const canAdd = draft.trim().length > 0;
+  function addNote() {
+    if (!canAdd) return;
+    add();
+    // Straight on to the next note.
+    box.current?.focus();
+  }
+  return (
+    <div className="overall-note" role="group" aria-labelledby={labelId}>
+      <span className="overall-note-label" id={labelId}>
+        Whole ad
+      </span>
+      <div className="scene-note-box">
+        <textarea
+          ref={box}
+          className="scene-note"
+          aria-labelledby={labelId}
+          placeholder="What should change in the whole ad?"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              addNote();
+            }
+          }}
+          rows={2}
+        />
+        <button
+          type="button"
+          className="scene-note-add"
+          aria-label="Add a note on the whole ad"
+          disabled={!canAdd}
+          onClick={addNote}
+        >
+          Add
+        </button>
+      </div>
+      <p className="overall-note-added" role="status">
+        {added > 0 && `${added} ${added === 1 ? "note" : "notes"} added to your message`}
+      </p>
     </div>
   );
 }

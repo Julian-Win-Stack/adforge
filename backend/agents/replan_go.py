@@ -1,13 +1,17 @@
-"""When a saved plan waits for the shop owner's go. The Ideas card's go covers an ad's first
-plan, and the Producer's own rewrites of it before the owner writes again (#1181). Only a
-rewrite after the owner has written about the planned ad waits for a new go."""
+"""When a saved replan waits on the shop owner. The Ideas card's go covers an ad's first plan
+and the Producer's own rewrites of it before the owner writes again (#1181). A rewrite after
+the owner has written is marked as a replan (`REPLAN_GO`) and needs no second go when it is the
+change the owner asked for (#1375): the Producer carries on making it in the same turn. Until
+the Producer starts making it, the replan is left with the owner, as when the Producer asked a
+question about it: no Nudge pushes it on, even after an owner reply such as "wait", since only
+the Producer can tell whether that reply was a go."""
 
 from chat.models import Message, Session
 from jobs.models import Job
 
 from .models import REPLAN_GO
 
-# What starts making a replanned ad, once the owner has replied to it.
+# What starts making a replanned ad.
 MAKING_A_REPLAN = (
     "run_planning_checks",
     "create_person",
@@ -29,16 +33,11 @@ def owner_wrote_since_first_plan(job: Job, session: Session) -> bool:
 
 
 def awaiting_replan_go(job: Job, session: Session) -> bool:
-    """Leave a saved replan with the owner until the Producer starts making it after a reply."""
+    """Whether the ad's newest replan is left with the owner: nothing of it has been made since
+    it was saved."""
     replan = job.tool_calls.filter(asked_about=REPLAN_GO, answer="made").last()
     if replan is None:
         return False
-    reply = session.messages.filter(
-        role=Message.Role.USER, created_at__gt=replan.created_at
-    ).first()
-    return (
-        reply is None
-        or not job.tool_calls.filter(
-            answer="made", created_at__gt=reply.created_at, tool__in=MAKING_A_REPLAN
-        ).exists()
-    )
+    return not job.tool_calls.filter(
+        answer="made", created_at__gt=replan.created_at, tool__in=MAKING_A_REPLAN
+    ).exists()

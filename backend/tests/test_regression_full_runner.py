@@ -52,7 +52,14 @@ PICTURE_PASSES = {
 def draws(*scenes: int) -> Turn:
     return turn(
         calls=[
-            ("draw_scene_picture", {"scene": number, "description": "The mug in window light."})
+            (
+                "draw_scene_picture",
+                {
+                    "scene": number,
+                    "real_size": "The whole mug, about a palm high.",
+                    "description": "The mug in window light.",
+                },
+            )
             for number in scenes
         ]
     )

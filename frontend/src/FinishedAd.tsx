@@ -126,6 +126,10 @@ export function ideaTitles(messages: Message[]): Map<number, string> {
       const title = titleOf(picked[0]);
       if (title) titles.set(0, title);
     }
+    // Ads the agent started from the card after the answer, or from a changed idea, are
+    // named by the card itself.
+    const named = (answer as { ad_titles?: Record<string, string> }).ad_titles;
+    for (const [ad, title] of Object.entries(named ?? {})) titles.set(Number(ad), title);
   }
   return titles;
 }

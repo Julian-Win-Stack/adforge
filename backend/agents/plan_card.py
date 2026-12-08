@@ -6,7 +6,7 @@ this endpoint and can be shown or answered using their original choices.
 
 import copy
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any, Literal, Self
 
 from django.db import transaction
@@ -28,13 +28,14 @@ from chat.models import Message, Session
 from jobs import notices, pace, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 
-from .ads_in_making import NO_PHOTO, being_made, close_open_card, in_words
 from .loop import Refused, Tool
 from .models import ToolCall
 from .owner_duration import owner_ad_duration
 from .producer_common import AdTool, _keep_job, _the_ad
 
 USE_THE_PICKS = "Use the agent's picks."
+# A draft whose chosen option has no photo is still waiting on the owner's choice.
+NO_PHOTO = "option_without_photos"
 ANSWER_THE_NEWEST = "That card was replaced. Please answer the newest one."
 MOST_IDEA_CHARACTERS = 2000
 _MAX_AD_RECORD_SECONDS = 32767
@@ -44,6 +45,15 @@ LENGTH_TARGET = "target_seconds"
 # sentence, and its feeling and shot lines are shown to the owner. Ideas on cards saved before
 # carry shots and a feeling too, but their `opens` is the first seconds and neither is shown.
 WHOLE_AD = "whole_ad"
+# A card answered before the Producer took from it keeps the owner's own answer here, so the
+# message that carried it reads the same on every later turn (ADR 0026).
+FIRST_ANSWER = "first_answer"
+# Chosen ideas the owner's words changed when the Producer took them, by their index on the
+# card.
+CHANGED_IDEAS = "changed_ideas"
+# The title each ad started from a card was made from, by ad number, over every take: the
+# owner's answer alone can't name ads a later take started or changed.
+AD_TITLES = "ad_titles"
 GIFT_BOX = "gift_box"
 _CARD_SHOWN = "The Ideas card is shown."
 _NO_PHOTO_NEXT = (
@@ -303,9 +313,11 @@ IDEAS_GUIDANCE = (
 
 class ShowPlanCard(Tool):
     """Show the Ideas card after reading the product page. The card carries all your questions.
-    End your turn here and wait for the shop owner's go. A new card replaces an open one.
-    While an ad is being made, change it through its plan; a card can start new ads once those
-    are finished."""
+    By default, end your turn here and wait for the shop owner's reply. When the owner already
+    said to go ahead, such as "your picks" or "just make them", call take_owners_idea in the
+    same response as this card to start its picks: a response whose only call is this card
+    ends your turn. A new card replaces an open one. A card's go starts new ads and never
+    changes an ad being made, which changes through its plan."""
 
     name = "show_plan_card"
     ends_the_turn = True
@@ -366,13 +378,6 @@ class ShowPlanCard(Tool):
                 raise Refused(
                     "the owner answered while you were working. Read their reply before "
                     "showing the card."
-                )
-            if making := being_made(session):
-                raise Refused(
-                    f"{in_words(making)} being made. The Ideas card only starts new ads, "
-                    "so the shop owner would read it as changing what is being made. Change "
-                    "an ad being made through its plan, and talk new ideas through in chat; "
-                    "a card can start another ad once they are finished."
                 )
             card_changes: list[str] = []
             card_data = card_tool._card(job, changed=card_changes)
@@ -580,11 +585,14 @@ def _tidied_base_idea(number: int, idea: Idea, changed: list[str]) -> Idea:
 
 class OneAgentShowPlanCard(ShowPlanCard):
     """Show the Ideas card after reading the product page. The card carries all your questions.
-    End your turn here and wait for the shop owner's go. A new card replaces an open one.
-    While an ad is being made, change it through its plan; a card can start new ads once those
-    are finished. When the owner asks to change some of the ideas on the open card, by name or
-    with the card's change boxes, use change_ideas instead: the owner has already read the
-    others. Show a whole new card when they ask for new ideas."""
+    By default, end your turn here and wait for the shop owner's reply. When the owner already
+    said to go ahead, such as "your picks" or "just make them", call take_owners_idea in the
+    same response as this card to start its picks: a response whose only call is this card
+    ends your turn. A new card replaces an open one. A card's go starts new ads and never
+    changes an ad being made, which changes through its plan. When the
+    owner asks to change some of the ideas on the open card, by name or with the card's change
+    boxes, use change_ideas instead: the owner has already read the others. Show a whole new
+    card when they ask for new ideas."""
 
     ideas: Sequence[OneAgentIdea] = Field(description=IDEAS_GUIDANCE)
     pick_why: str = Field(
@@ -755,10 +763,6 @@ class ChangeIdeas(Tool):
                     "there is no open Ideas card whose ideas can be changed. Show a new card "
                     "with show_plan_card."
                 )
-            if making := being_made(session):
-                raise Refused(
-                    f"{in_words(making)} being made. Change an ad being made through its plan."
-                )
             question = card.card["questions"][0]
             saved = question["choices"]
             numbers = [idea.replaces for idea in self.ideas]
@@ -835,11 +839,16 @@ def _named(numbers: list[int]) -> str:
     return "ideas " + ", ".join(str(n) for n in ordered[:-1]) + f" and {ordered[-1]}"
 
 
-def ask_changes(card: PlanCard, notes: dict[int, str], ticked: list[int]) -> Message:
+def ask_changes(
+    card: PlanCard,
+    notes: dict[int, str],
+    ticked: list[int],
+    own_idea: str = "",
+    answers: dict[str, str] | None = None,
+) -> Message:
     """Post the owner's notes on named ideas as their message, which wakes the Producer. The
     card stays open; nothing is made. What they had ticked is kept for the card that replaces
     it."""
-    _refuse_while_making(card)
     with transaction.atomic():
         session, card = _locked_open(card)
         if not card.card.get(WHOLE_AD):
@@ -852,7 +861,15 @@ def ask_changes(card: PlanCard, notes: dict[int, str], ticked: list[int]) -> Mes
             raise NotAChoice("Write what should change in an idea.")
         if any(not 0 <= index < len(ideas) for index in [*kept, *ticked]):
             raise NotAChoice("That idea isn't on this card.")
-        card.card[OWNER_DRAFT] = {"ideas": sorted(set(ticked))}
+        card.card[OWNER_DRAFT] = {
+            "ideas": sorted(set(ticked)),
+            "idea": own_idea,
+            "answers": {
+                key: words.strip()
+                for key, words in (answers or {}).items()
+                if words.strip() and key in _answerable(card)
+            },
+        }
         card.save(update_fields=["card"])
         said = "Change these ideas:\n" + "\n".join(
             f"“{ideas[index]['title']}”: {note}" for index, note in sorted(kept.items())
@@ -942,7 +959,8 @@ def shown(card: PlanCard) -> dict[str, object]:
         "opening": card.card["opening"],
         "questions": questions,
         "state": state,
-        "answer": card.answer,
+        # The owner's own answer, even after the Producer took more from the card.
+        "answer": answer_shown(card),
     }
     if legacy:
         view["longer"] = "Want 30 seconds? Say so in the chat."
@@ -952,6 +970,8 @@ def shown(card: PlanCard) -> dict[str, object]:
             buy=card.card["buy"],
             pick_why=card.card["pick_why"],
             ticked=card.card.get(OWNER_DRAFT, {}).get("ideas"),
+            own_idea=card.card.get(OWNER_DRAFT, {}).get("idea", ""),
+            typed=card.card.get(OWNER_DRAFT, {}).get("answers", {}),
             gift_box={"url": file_store.url(box["file"])} if box else None,
         )
     return view
@@ -1032,26 +1052,8 @@ class Replaced(NotOpen):
     """A newer card replaced this one."""
 
 
-class WhileMaking(NotOpen):
-    """An ad is being made, and the card would start more ads the owner reads as changes."""
-
-
-WHILE_MAKING = (
-    "Your ads are being made, so this card can't start more. Write in the chat to change them."
-)
-
-
 class NotAChoice(ValueError):
     """An answer that names a question or choice the card hasn't got."""
-
-
-def _refuse_while_making(card: PlanCard) -> None:
-    """Close the card if ads are being made, and refuse it then. Closed in its own
-    transaction, so the refusal doesn't undo the closing."""
-    with transaction.atomic():
-        closed = close_open_card(Session.objects.select_for_update().get(pk=card.session_id))
-    if closed is not None and closed.pk == card.pk:
-        raise WhileMaking
 
 
 def _locked_open(card: PlanCard) -> tuple[Session, PlanCard]:
@@ -1072,35 +1074,64 @@ def answer(
     idea: str = "",
     *,
     ideas: list[int] | None = None,
+    answers: dict[str, str] | None = None,
 ) -> Message:
-    """Keep the owner's answer and post the chat message that wakes the Producer."""
+    """Keep the owner's answer and post the chat message that wakes the Producer. An answer
+    typed under a question is kept in the owner's words: the Producer reads it before anything
+    is announced, and no listed pick stands in for it."""
     owner_idea = idea.strip() if choices is not None else ""
-    _refuse_while_making(card)
+    typed = {
+        key: words.strip()
+        for key, words in (answers or {}).items()
+        if choices is not None and words.strip()
+    }
     with transaction.atomic():
         session, card = _locked_open(card)
         modern = "buy" in card.card
         if ideas is not None and not modern:
             raise NotAChoice("This plan card takes one plan.")
-        picked = _picks(card, choices, owner_idea, ideas=ideas)
-        card.answer = picked
+        if typed and not modern:
+            raise NotAChoice("This plan card takes no typed answers.")
+        asked = {question["key"]: question for question in card.card["questions"]}
+        if unknown := set(typed) - _answerable(card):
+            raise NotAChoice(f"The card has no question {', '.join(sorted(unknown))}.")
         job = (
             (_draft_ads(session).first() or Job.start(session)) if modern else session.jobs.first()
         )
+        read = _read_typed(job, asked, typed)
+        choices = None if choices is None else {**choices, **read.choices}
+        for key in typed:
+            if key not in read.choices:
+                (choices or {}).pop(key, None)
+        picked = _picks(card, choices, owner_idea, ideas=ideas, option=read.option, skip=typed)
+        if read.seconds is not None:
+            picked[LENGTH_TARGET] = read.seconds
+        if typed:
+            picked[TYPED] = typed
+        card.answer = picked
         first_pick = chosen(card)
+        # Ticks with words in the own-idea box: the words may change the ticked ideas or add
+        # one, so like words alone they start one ad, which the Producer's take reuses.
+        started = PlanCard(card=card.card, answer={**picked, "plan": None})
         ads, option = (
             _keep_card_choices(
                 session,
-                card,
+                started if ideas and owner_idea else card,
                 job,
-                first_idea=ideas[0] if ideas else None,
-                owner_selected=_explicit_option(card, choices),
+                first_idea=None if owner_idea else ideas[0] if ideas else None,
+                option=read.option,
+                owner_selected=bool(read.option) or _explicit_option(card, choices),
             )
             if job is not None
             else ([], "")
         )
+        if ideas and owner_idea and started.answer and "ads" in started.answer:
+            picked["ads"] = started.answer["ads"]
         _save_answer(card, picked, option)
         said = "\n".join(
-            _said(
+            f"{question['asks']} {typed[question['key']]}"
+            if question["key"] in typed
+            else _said(
                 question,
                 picked,
                 seconds=None
@@ -1108,7 +1139,7 @@ def answer(
                 else first_pick.get(LENGTH_TARGET),
             )
             for question in card.card["questions"]
-            if question["key"] in picked
+            if question["key"] in picked or question["key"] in typed
         )
         if choices is None:
             said = f"{USE_THE_PICKS}\n{said}"
@@ -1117,16 +1148,96 @@ def answer(
         )
         if option and job is not None:
             _tell_no_photo(job, option)
-        elif LENGTH_TARGET in first_pick and not owner_idea:
+        elif LENGTH_TARGET in first_pick and not owner_idea and not typed:
+            # Words in the own-idea box beside ticks may change the ticked ideas, and a typed
+            # answer is the owner's own, so the Producer reads them before any ad is announced.
             for ad in ads:
                 _acknowledge(session, card, ad)
         return message
 
 
-def _draft_ads(session: Session) -> QuerySet[Job]:
-    """Find page-read drafts that have never had an accepted idea or made anything."""
+TYPED = "typed"
+TYPED_ANSWERS = "They typed these answers in their own words, which win over the card's choices: "
+TYPED_ANSWERS_NEXT = (
+    "Work each into the ads before you plan; if one can't be done as asked, tell them first."
+)
+NO_LENGTH_READ = "no length read from it: set the one they mean with write_plan's target_seconds"
+NO_OPTION_READ = (
+    "code matched no product option name in it: read their words against the page's "
+    "product options, and if none fits, tell them and ask which to use"
+)
+
+
+def _asks_option(question: dict[str, Any]) -> bool:
+    return question["key"] == "product_option" or "product_options" in question
+
+
+def _answerable(card: PlanCard) -> set[str]:
+    """The keys of the questions an owner can type an answer under: every one after the ideas."""
+    return {question["key"] for question in card.card["questions"]} - {"plan"}
+
+
+class _Read(BaseModel):
+    """What code reads from typed answers the way it reads the same words typed in the chat:
+    a listed choice they name, a length, a product option."""
+
+    choices: dict[str, int] = {}
+    seconds: int | None = None
+    option: str = ""
+
+
+def _read_typed(job: Job | None, asked: dict[str, Any], typed: dict[str, str]) -> _Read:
+    read = _Read()
+    for key, words in typed.items():
+        question = asked[key]
+        if key == LENGTH:
+            seconds = owner_ad_duration(words, answering_card=True)
+            if seconds is not None and seconds in question["seconds"]:
+                read.choices[key] = question["seconds"].index(seconds)
+            elif seconds is not None:
+                read.seconds = seconds
+        elif job is not None and _asks_option(question):
+            read.option = _option(job, words)
+    return read
+
+
+def _typed_note(card: PlanCard) -> str:
+    lines = _typed_lines(card)
+    return f" {TYPED_ANSWERS}{'; '.join(lines)}. {TYPED_ANSWERS_NEXT}" if lines else ""
+
+
+def _typed_lines(card: PlanCard) -> list[str]:
+    """The owner's typed answers for the Producer, each with what code read from it."""
+    assert card.answer is not None
+    typed = card.answer.get(TYPED) or {}
+    lines = []
+    for question in card.card["questions"]:
+        if (words := typed.get(question["key"])) is None:
+            continue
+        line = f"{question['asks']} “{words}”"
+        if question["key"] == LENGTH:
+            index = card.answer.get(LENGTH)
+            seconds = card.answer.get(LENGTH_TARGET)
+            read = (
+                question["choices"][index]
+                if index is not None
+                else f"{seconds} s"
+                if seconds is not None
+                else ""
+            )
+            line += f" (read as {read})" if read else f" ({NO_LENGTH_READ})"
+        elif _asks_option(question):
+            option = chosen(card).get("product_option")
+            line += f" (read as {option})" if option else f" ({NO_OPTION_READ})"
+        lines.append(line)
+    return lines
+
+
+def _draft_ads(session: Session, *, any_direction: bool = False) -> QuerySet[Job]:
+    """Find page-read drafts that have made nothing and never had an accepted idea, or, with
+    `any_direction`, whatever direction they keep."""
     return session.jobs.filter(
-        Q(chosen_plan__isnull=True) | Q(chosen_plan__has_key=NO_PHOTO),
+        Q() if any_direction else Q(chosen_plan__isnull=True) | Q(chosen_plan__has_key=NO_PHOTO),
         ~Exists(Scene.with_removed.filter(job_id=OuterRef("pk"))),
         ~Exists(ProducedItem.objects.filter(job_id=OuterRef("pk"))),
         status=Job.Status.PAGE_READ,
@@ -1172,11 +1283,13 @@ def _finish(
     option: str = "",
     seconds: int | None = None,
     ideas: list[int] | None = None,
+    kept: dict[str, Any] | None = None,
 ) -> tuple[list[Job], str]:
-    """Keep picks and direction under the session lock."""
+    """Keep picks and direction under the session lock, with `kept` saved on the answer."""
     picked = _picks(card, choices, idea, option=option, ideas=ideas, typed=True)
     if seconds is not None:
         picked[LENGTH_TARGET] = seconds
+    picked.update(kept or {})
     card.answer = picked
     ads, missing = _keep_card_choices(
         session,
@@ -1240,13 +1353,16 @@ def _picks(
     ideas: list[int] | None = None,
     option: str = "",
     typed: bool = False,
+    skip: Collection[str] = (),
 ) -> dict[str, Any]:
+    """The card's answer from the picks. A question in `skip` was answered in the owner's own
+    words and gets no pick unless `choices` or `option` name one."""
     questions = card.card["questions"]
     unknown = set(choices or {}) - {question["key"] for question in questions}
     if unknown:
         raise NotAChoice(f"The card has no question {', '.join(sorted(unknown))}.")
     if ideas is not None:
-        if choices is None or idea or "plan" in choices:
+        if choices is None or (idea and typed) or "plan" in choices:
             raise NotAChoice(
                 "Send the ideas as one list, or send your own idea or the agent's picks."
             )
@@ -1259,7 +1375,7 @@ def _picks(
     picked: dict[str, Any] = {}
     for question in questions:
         key = question["key"]
-        if key == "plan" and idea:
+        if key == "plan" and idea and ideas is None:
             picked[key] = None
             continue
         if key == "plan" and ideas is not None:
@@ -1282,6 +1398,18 @@ def _picks(
                 (i for i, name in enumerate(options) if name.casefold() == option.casefold()),
                 index,
             )
+        if (
+            key in skip
+            and key not in (choices or {})
+            and not (
+                option
+                and question.get("product_options")
+                and any(
+                    name.casefold() == option.casefold() for name in question["product_options"]
+                )
+            )
+        ):
+            continue
         if not 0 <= index < len(question["choices"]):
             raise NotAChoice(f"{question['asks']} has no choice {index}.")
         picked[key] = index
@@ -1300,8 +1428,7 @@ def _save_answer(card: PlanCard, picked: dict[str, Any], missing: str) -> None:
 
 def _explicit_option(card: PlanCard, choices: dict[str, int] | None) -> bool:
     return any(
-        question["key"] in (choices or {})
-        and (question["key"] == "product_option" or "product_options" in question)
+        question["key"] in (choices or {}) and _asks_option(question)
         for question in card.card["questions"]
     )
 
@@ -1317,11 +1444,15 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
     owners_length = target is not None
     if LENGTH_TARGET in card.card:
         kept[OWNER_LENGTH] = True
+    typed = card.answer.get(TYPED) or {}
     for question in card.card["questions"]:
         key = question["key"]
+        words = f"{question['asks']} {typed[key]}" if key in typed else None
         if key == LENGTH:
             index = card.answer.get(key)
-            if index is not None:
+            if words:
+                answers.append(words)
+            elif index is not None:
                 answers.append(_said(question, card.answer))
             if index is not None and question["seconds"][index] is not None:
                 target = question["seconds"][index]
@@ -1331,21 +1462,27 @@ def chosen(card: PlanCard, *, idea_index: int | None = None) -> dict[str, Any]:
             if None in question["seconds"]:
                 kept[OWNER_LENGTH] = owners_length
             continue
+        if key not in card.answer and words:
+            answers.append(words)
+            continue
         index = card.answer[key]
         if key == "plan":
             if isinstance(index, list):
                 index = index[0] if idea_index is None else idea_index
-            kept["idea"] = None if index is None else question["choices"][index]
+            changes = card.answer.get(CHANGED_IDEAS, {})
+            kept["idea"] = (
+                None if index is None else changes.get(str(index), question["choices"][index])
+            )
             if index == question["pick"] and (reference := card.card.get("reference_ad")):
                 kept["reference_ad"] = reference
             continue
-        answers.append(_said(question, card.answer))
+        answers.append(words or _said(question, card.answer))
         kept[key] = question["choices"][index]
         if key == "product_option" and index == question.get("all"):
             kept[key] = product_options.ALL
         if "product_options" in question:
             kept["product_option"] = question["product_options"][index]
-    if card.answer.get("idea"):
+    if card.answer.get("idea") and kept.get("idea") is None:
         kept["owner_idea"] = card.answer["idea"]
     if answers:
         kept["answers"] = answers
@@ -1515,11 +1652,15 @@ def _said(question: dict[str, Any], picked: dict[str, Any], *, seconds: int | No
         return f"{label} My own idea: {picked['idea']}"
     if isinstance(index, list):
         ideas = [_idea_label(question["choices"][i], seconds) for i in index]
-        if numbers:
-            return "\n".join(
-                f"Ad {number}: {idea}" for number, idea in zip(numbers, ideas, strict=True)
+        words = f"\nMy own idea: {picked['idea']}" if picked.get("idea") else ""
+        if numbers and len(numbers) == len(ideas):
+            return (
+                "\n".join(
+                    f"Ad {number}: {idea}" for number, idea in zip(numbers, ideas, strict=True)
+                )
+                + words
             )
-        return "Picked ideas: " + ", ".join(ideas)
+        return "Picked ideas: " + ", ".join(ideas) + words
     choice = question["choices"][index]
     if question["key"] == "plan":
         label = f"Ad {numbers[0]}:" if numbers else question["asks"]
@@ -1531,21 +1672,51 @@ def _idea_label(idea: dict[str, Any], seconds: int | None = None) -> str:
     return f"“{idea['title']}” ({_idea_kind(idea)}, {seconds or idea['seconds']} s)"
 
 
+def owner_answer(card: PlanCard) -> dict[str, Any] | None:
+    """The owner's own answer to the card, even after the Producer took more from it."""
+    if card.answer is None:
+        return None
+    first: dict[str, Any] = card.answer.get(FIRST_ANSWER, card.answer)
+    return first
+
+
+def answer_shown(card: PlanCard) -> dict[str, Any] | None:
+    """The owner's own answer, with the title of each ad started from the card."""
+    answer = owner_answer(card)
+    if answer is None or card.answer is None or AD_TITLES not in card.answer:
+        return answer
+    return {**answer, AD_TITLES: card.answer[AD_TITLES]}
+
+
 def for_producer(card: PlanCard) -> str:
     """The selected ideas and answers read beside the owner's chat message."""
+    if card.answer is not None and FIRST_ANSWER in card.answer:
+        card = PlanCard(
+            pk=card.pk, session_id=card.session_id, card=card.card, answer=owner_answer(card)
+        )
     kept = chosen(card)
     assert card.answer is not None
+    own = card.answer.get("idea") if isinstance(card.answer["plan"], list) else None
+    words = f" Beside the ticks they wrote in the own-idea box: “{own}”." if own else ""
     if option := card.answer.get(NO_PHOTO):
         return (
             f"[The shop owner chose {option}, but none of the product's photos shows it. "
-            f"They were told. {_NO_PHOTO_NEXT}]"
+            f"They were told.{words}{_typed_note(card)} {_NO_PHOTO_NEXT}]"
         )
-    others = [
-        _said(question, card.answer)
-        for question in card.card["questions"]
-        if question["key"] != "plan" and question["key"] in card.answer
-    ]
-    also = f" Their other answers: {' '.join(others)}" if others else ""
+    if own:
+        plan = next(q for q in card.card["questions"] if q["key"] == "plan")
+        ticked = "; ".join(
+            f"{index + 1} “{plan['choices'][index]['title']}”" for index in card.answer["plan"]
+        )
+        numbers = card.answer.get("ads")
+        target = f" Their answer started ad {numbers[0]}." if numbers else ""
+        return (
+            f"[The shop owner ticked ideas {ticked} and wrote in the own-idea box: “{own}”."
+            f"{_others(card)}{_typed_note(card)} Their words may choose or change the "
+            "ticked ideas, answer the card's questions, or be a new idea. Nothing is chosen "
+            f"yet: take what they asked with take_owners_idea.{target}]"
+        )
+    also = _others(card) + _typed_note(card)
     numbers = card.answer.get("ads")
     if isinstance(indices := card.answer["plan"], list) and len(indices) > 1:
         ads = "\n".join(
@@ -1556,8 +1727,10 @@ def for_producer(card: PlanCard) -> str:
     target = f" for ad {numbers[0]}" if numbers else ""
     if (idea := kept["idea"]) is None:
         return (
-            f"[The shop owner gave their go{target} with their own idea: "
-            f"“{kept['owner_idea']}”.{also} Keep their words with take_owners_idea and carry on.]"
+            f"[The shop owner gave their go{target} with their own words: "
+            f"“{kept['owner_idea']}”.{also} Their words may be a new idea of their own, or "
+            "choose ideas from the card, change some of them, or answer its questions. "
+            "take_owners_idea takes any of these from this answer.]"
         )
     if target:
         return (
@@ -1570,39 +1743,110 @@ def for_producer(card: PlanCard) -> str:
     )
 
 
+def _others(card: PlanCard) -> str:
+    assert card.answer is not None
+    others = [
+        _said(question, card.answer)
+        for question in card.card["questions"]
+        if question["key"] != "plan"
+        and question["key"] in card.answer
+        and question["key"] not in (card.answer.get(TYPED) or {})
+    ]
+    return f" Their other answers: {' '.join(others)}" if others else ""
+
+
 class TypedAnswer(BaseModel):
     question: int = Field(description="The number of a question besides which idea, from 1.")
     choice: int = Field(description="The number of the owner's choice for that question, from 1.")
 
 
+class _ChangeNotKept(Exception):
+    """A changed idea can't be kept: told after the take's transaction, so the notice stays."""
+
+
 class TakeOwnersIdea(AdTool):
-    """Keep what the owner approved in the chat. Use the card's pick for a plain go, or record
-    the owner's own idea in their words. Acknowledge the choice and close an open Ideas card.
-    Let the open card pick its draft if the owner hasn't named one. If the owner already used
-    the card to send their own idea, use the ad number from that answer."""
+    """Start ads from what the owner approved in their words, typed in the chat, in the card's
+    own-idea box, or before the card. Their words may choose ideas from the card, change some
+    of them, answer its questions, or be a new idea of their own; this takes any of these from
+    the latest Ideas card, open or answered, or their own idea with no card. On an open card a
+    plain go uses its pick. Answers the owner gave on the card stand. Each call starts one ad
+    per chosen idea, and the ad an answer in their own words started is used first. Let the
+    card pick its draft if the owner hasn't named one."""
 
     name = "take_owners_idea"
 
-    idea: Idea | None = Field(description="Their own idea worked into ad direction, else null.")
+    idea: Idea | None = Field(
+        description="Their own new idea worked into ad direction, else null. Words that only "
+        "choose or change the card's ideas are not a new idea."
+    )
     idea_number: int | None = Field(
         description="Their chosen idea number, from 1, or null for the pick."
     )
     idea_numbers: list[int] | None = Field(
         default=None,
-        description="When the owner approved several ideas, their numbers from 1. "
-        "Leave idea and idea_number null. Otherwise leave this null.",
+        description="When the owner chose several ideas, or chose ideas and changed some, "
+        "their numbers from 1, one ad each. Leave idea and idea_number null. Otherwise leave "
+        "this null.",
+    )
+    changed_ideas: list[ChangedIdea] = Field(
+        default_factory=list,
+        description="Ideas from idea_numbers that the owner's words change, each rewritten "
+        "whole the way you write the card's ideas and naming the idea it replaces. What their "
+        "words touch changes; the rest stays as the card shows it. That ad is made from the "
+        "changed idea and the others as the card shows them. Leave empty when nothing changes.",
     )
     option_named: str = Field(
         description="Exact product option the owner named, or empty to keep the card's answer."
     )
     question_answers: list[TypedAnswer] = Field(
         default_factory=list,
-        description="Answers the owner typed to other questions on an open card. Leave out "
+        description="Answers the owner's words give to the card's other questions. Leave out "
         "any question whose pick should stand. One answer per question. Answers already "
         "submitted on the card stand.",
     )
 
     def run(self, call: ToolCall) -> str:
+        tool, fixed = self._with_changes_fixed()
+        try:
+            return tool._take(call, fixed)
+        except _ChangeNotKept as problem:
+            notices.record(
+                call.session,
+                notices.PLAN_CARD_INVALID,
+                f"The Producer's changed idea couldn't be kept: {problem}",
+                Message.Level.PROBLEM,
+            )
+            raise Refused(f"the changed {problem} Fix it and call it again.") from problem
+
+    def _with_changes_fixed(self) -> tuple[Self, list[str]]:
+        """The call with harmless slips in its changed ideas fixed, and what was fixed: a
+        changed idea is one of the chosen ideas, and only its last change is kept."""
+        if not self.changed_ideas or self.idea is not None:
+            return self, []
+        fixed: list[str] = []
+        changes: dict[int, ChangedIdea] = {}
+        for change in self.changed_ideas:
+            if change.replaces in changes:
+                fixed.append(
+                    f"idea {change.replaces} was changed twice, so the last change is kept"
+                )
+            changes[change.replaces] = change
+        numbers = list(self.idea_numbers or [])
+        if self.idea_numbers is None and self.idea_number is not None:
+            numbers = [self.idea_number]
+            fixed.append(f"idea {self.idea_number} was given as idea_number with its change")
+        for number in changes:
+            if number not in numbers:
+                numbers.append(number)
+                fixed.append(f"changed idea {number} was not in idea_numbers, so it was added")
+        update = {
+            "changed_ideas": list(changes.values()),
+            "idea_numbers": numbers,
+            "idea_number": None,
+        }
+        return self.model_copy(update=update), fixed
+
+    def _take(self, call: ToolCall, fixed: list[str]) -> str:
         with transaction.atomic():
             session = Session.objects.select_for_update().get(pk=call.session_id)
             call = ToolCall.objects.select_for_update().get(pk=call.pk)
@@ -1612,7 +1856,14 @@ class TakeOwnersIdea(AdTool):
                 raise Refused(
                     "the owner already answered while you were working. Read their reply."
                 )
-            card = open_card(session)
+            card = open_card(session) or _latest_answered_card(session)
+            # The owner's own answer to a card answered before this take: it stands, and the
+            # message that carried it keeps reading the same (ADR 0026).
+            first = None
+            reused = None
+            if card is not None and card.answered_at is not None:
+                first = dict(owner_answer(card) or {})
+                reused = _ad_of_own_words(session, first)
             idea_numbers: list[int] = []
             repeats: list[int] = []
             for number in self.idea_numbers or []:
@@ -1622,11 +1873,21 @@ class TakeOwnersIdea(AdTool):
                     repeats.append(number)
             if self.idea_numbers is not None:
                 if card is None or "buy" not in card.card:
-                    raise Refused("there is no open Ideas card for making several ads.")
+                    raise Refused("there is no Ideas card to choose ideas from.")
                 if self.idea is not None or self.idea_number is not None:
                     raise Refused("give the list of chosen ideas on its own.")
-            changed: list[str] = []
-            if card is not None and "buy" in card.card:
+            elif self.changed_ideas:
+                raise Refused("give either their own new idea or changes to the card's ideas.")
+            changed = list(fixed)
+            job: Job | None
+            if reused is not None:
+                if self.ad is not None and self.ad != reused.number:
+                    changed.append(
+                        f"the owner's card answer started ad {reused.number}, so it is used, "
+                        f"not ad {self.ad}"
+                    )
+                job = _keep_job(call, reused)
+            elif card is not None and "buy" in card.card:
                 job, draft_note = _typed_draft(session, call, self.ad)
                 if draft_note:
                     changed.append(draft_note)
@@ -1635,8 +1896,8 @@ class TakeOwnersIdea(AdTool):
             if job is None or not page_read(job):
                 raise Refused("there is no product page to make an ad from yet.")
             selected = job.chosen_plan or {}
-            if card is None and (self.idea is None or not _owner_idea(selected)):
-                raise Refused("there is no open card or shop owner's idea to take.")
+            if card is None and self.idea is None:
+                raise Refused("there is no Ideas card or idea of the owner's to take.")
             named = (
                 self.option_named
                 if card is not None or not product_options.owner_choice(job)
@@ -1647,27 +1908,39 @@ class TakeOwnersIdea(AdTool):
                 raise Refused(f"{named!r} is not one of the page's product options.")
             ads = [job]
             if card is not None:
-                shown_seq = (
-                    session.messages.filter(plan_card=card).values_list("seq", flat=True).first()
-                )
+                # The owner's latest words the Producer read, before or after the card.
                 last = session.messages.filter(
                     role=Message.Role.USER, pasted_page=False, seq__lte=call.read_up_to or 0
                 ).last()
-                if (
-                    shown_seq is None
-                    or last is None
-                    or last.seq <= shown_seq
-                    or not last.text.strip()
-                ):
-                    raise Refused("no reply to this Ideas card was in the chat you read.")
-                words = last.text if self.idea is not None else ""
+                said = last.text if last is not None else ""
+                # Whether the take reads the owner's card answer itself, whose taps then stand.
+                # Words typed after it win over those taps.
+                reads_answer = (
+                    first is not None and last is not None and last.answers_plan_card_id == card.pk
+                )
+                if reads_answer:
+                    # Their words, without the card's lines for the answers they tapped.
+                    said = (first or {}).get("idea") or ""
+                words = said if self.idea is not None else ""
                 length = next((q for q in card.card["questions"] if q["key"] == LENGTH), None)
                 seconds = (
-                    owner_ad_duration(last.text, answering_card=True)
-                    if length is not None or LENGTH_TARGET in card.card
+                    owner_ad_duration(said, answering_card=True)
+                    if (length is not None or LENGTH_TARGET in card.card)
+                    and not (reads_answer and (first or {}).get(LENGTH) is not None)
                     else None
                 )
                 choices, has_option_answer = self._choices(card, length=length, seconds=seconds)
+                kept: dict[str, Any] = {}
+                if titles := (card.answer or {}).get(AD_TITLES):
+                    kept[AD_TITLES] = titles
+                if first is not None:
+                    choices, tapped_option = _with_tapped_answers(
+                        card, first, choices, changed, stand=reads_answer
+                    )
+                    has_option_answer |= tapped_option
+                    kept[FIRST_ANSWER] = first
+                if self.changed_ideas:
+                    kept[CHANGED_IDEAS] = self._changed_ideas(card, changed)
                 if seconds is not None and length is not None and seconds in length["seconds"]:
                     seconds = None
                 if has_option_answer:
@@ -1683,6 +1956,7 @@ class TakeOwnersIdea(AdTool):
                         option=option,
                         seconds=seconds,
                         ideas=([number - 1 for number in idea_numbers] if idea_numbers else None),
+                        kept=kept,
                     )
                 except NotAChoice as wrong:
                     raise Refused(str(wrong)) from wrong
@@ -1702,6 +1976,20 @@ class TakeOwnersIdea(AdTool):
                     f"No product photo shows {missing}. The shop owner was told. {_NO_PHOTO_NEXT}"
                 )
             else:
+                # Only needed when the owner's own answer can't name the ads on its own.
+                if card is not None and any(
+                    key in (card.answer or {}) for key in (FIRST_ANSWER, CHANGED_IDEAS, AD_TITLES)
+                ):
+                    assert card.answer is not None
+                    card.answer[AD_TITLES] = {
+                        **card.answer.get(AD_TITLES, {}),
+                        **{
+                            str(ad.number): ad.chosen_plan["idea"]["title"]
+                            for ad in ads
+                            if ad.chosen_plan and ad.chosen_plan.get("idea")
+                        },
+                    }
+                    card.save(update_fields=["answer"])
                 result = _taken(
                     session,
                     card,
@@ -1721,6 +2009,22 @@ class TakeOwnersIdea(AdTool):
             call.result = result
             call.save(update_fields=["result"])
         return result
+
+    def _changed_ideas(self, card: PlanCard, notes: list[str]) -> dict[str, dict[str, Any]]:
+        """Each changed idea, tidied and checked as an idea on the card, by its card index.
+        `_with_changes_fixed` already made each one a chosen idea, changed once."""
+        if not card.card.get(WHOLE_AD):
+            raise Refused("this card's ideas can't be changed here. Show a new card instead.")
+        given = card.card.get(LENGTH_TARGET)
+        kept: dict[str, dict[str, Any]] = {}
+        for change in self.changed_ideas:
+            idea = _tidied_one_agent_idea(
+                _tidied_base_idea(change.replaces, change, notes), change.replaces, notes
+            )
+            if problem := _ideas_problem([(change.replaces, idea)], given):
+                raise _ChangeNotKept(problem)
+            kept[str(change.replaces - 1)] = _saved_idea(idea, given)
+        return kept
 
     def _choices(
         self, card: PlanCard, *, length: dict[str, Any] | None, seconds: int | None
@@ -1749,6 +2053,63 @@ class TakeOwnersIdea(AdTool):
         elif choices:
             choices["plan"] = next(q["pick"] for q in card.card["questions"] if q["key"] == "plan")
         return choices or None, has_option
+
+
+def _latest_answered_card(session: Session) -> PlanCard | None:
+    """The chat's latest Ideas card when it was answered: the Producer can still start ads
+    from its ideas."""
+    card = session.plan_cards.last()
+    if card is None or "buy" not in card.card or card.answered_at is None or card.replaced_at:
+        return None
+    return card
+
+
+def _ad_of_own_words(session: Session, first: dict[str, Any]) -> Job | None:
+    """The ad an answer given only in the owner's own words started, while no take has given
+    it a direction yet: the first ad a take from that card uses, so no ad is started twice."""
+    plan = first.get("plan", 0)
+    if not (plan is None or isinstance(plan, list)) or not isinstance(first.get("idea"), str):
+        return None
+    if NO_PHOTO in first:
+        return None
+    numbers = first.get("ads")
+    ads = session.jobs.order_by("number")
+    job = ads.filter(number=numbers[0]).first() if numbers else ads.first()
+    if job is None or not _draft_ads(session, any_direction=True).filter(pk=job.pk).exists():
+        return None
+    selected = job.chosen_plan or {}
+    # Once a take gave the ad a direction, it is that take's ad, and a later take starts its own.
+    if selected.get("idea") is not None:
+        return None
+    return job if _owner_idea(selected) == first["idea"] else None
+
+
+def _with_tapped_answers(
+    card: PlanCard,
+    first: dict[str, Any],
+    choices: dict[str, int] | None,
+    changed: list[str],
+    *,
+    stand: bool,
+) -> tuple[dict[str, int], bool]:
+    """The owner's card answers for the questions the Producer's answers leave. With `stand`
+    (the words came with those answers), the answers the owner changed on the card also stand
+    over the Producer's; the card sends its pick for every question left as it was, so the
+    Producer's answer wins over a sent pick. Whether an option question was given."""
+    merged = dict(choices or {})
+    has_option = False
+    others = [question for question in card.card["questions"] if question["key"] != "plan"]
+    for number, question in enumerate(others, start=1):
+        key = question["key"]
+        if first.get(key) is None or (
+            key in merged and (not stand or first[key] == question.get("pick"))
+        ):
+            continue
+        if key in merged and merged[key] != first[key]:
+            changed.append(f"question {number} was already answered on the card, so that stands")
+        merged[key] = first[key]
+        has_option |= "product_options" in question or key == "product_option"
+    return merged, has_option
 
 
 def _taken(session: Session, card: PlanCard | None, ads: list[Job], *, acknowledge: bool) -> str:

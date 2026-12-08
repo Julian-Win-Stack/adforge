@@ -151,6 +151,11 @@ ONE_AD_AT_A_TIME = os.environ.get("ONE_AD_AT_A_TIME", "1").strip() != "0"
 # switches off (Julian 15 Oct 14:53: "hardcode the check in the app to always turn it on").
 QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 
+# The sharpening model that enlarges a small shop photo before a close frame is cut from it
+# (jobs/sharpen.py). The backend image downloads its weights here; the threads it may use.
+SHARPEN_WEIGHTS = os.environ.get("SHARPEN_WEIGHTS", "/opt/models/RealESRGAN_x2plus.pth")
+SHARPEN_THREADS = int(os.environ.get("SHARPEN_THREADS", "2"))
+
 PRODUCER_HEARTBEAT_SECONDS = 30.0
 PRODUCER_DEAD_AFTER_SECONDS = 120.0
 PRODUCER_SUMMARY_IDLE_SECONDS = int(os.environ.get("PRODUCER_SUMMARY_IDLE_SECONDS", "240"))
@@ -350,10 +355,6 @@ LONGEST_RETRY_WAIT_SECONDS = 300.0
 # The most input tokens our Azure deployment of the agents' models takes in one call, when it
 # is lower than the model's own window. 0 means the model's own.
 AZURE_OPENAI_MAX_INPUT_TOKENS = int(os.environ.get("AZURE_OPENAI_MAX_INPUT_TOKENS") or 0)
-
-# How many tools the agents together may call for one message from the user, so an agent
-# that loops can't run up a bill. The one past it is refused, and the user is told.
-MAX_TOOL_CALLS_PER_MESSAGE = 100
 
 # The producer carries on by itself (spec #272): a turn the safety filter stopped is taken again
 # once after each of these waits, and one that stops with the ad unfinished and nothing

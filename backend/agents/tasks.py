@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from adforge import monitoring, tracing
 from adforge.retry import OutsideServiceDown
-from chat import messages, picture_progress
+from chat import messages, owner_waiting, picture_progress
 from chat.models import Message, Session
 from gateway.gateway import asking_again, charged_to, checked_before_paid_work
 from gateway.models import ModelCall
@@ -31,7 +31,6 @@ from jobs.models import (
     Job,
     PageVideoWatch,
     ProducedItem,
-    Product,
     Scene,
     SceneAgentRun,
     SceneStep,
@@ -51,7 +50,6 @@ from . import (
     page_panel,
     page_video_watch,
     pause,
-    plan_card,
     producer_page,
     producer_summary,
     step_signals,
@@ -528,18 +526,9 @@ def _joined_since(job: Job, since: datetime) -> bool:
 
 def _chat_is_waiting(session: Session, since: datetime) -> bool:
     """The shared conditions that can hold work in every ad."""
-    if loop.paused(session) or loop.on_hold(session) or loop.held_by_the_step_limit(session):
+    if loop.paused(session) or loop.on_hold(session):
         return True
-    if messages.page_panel_wanted(session) or plan_card.open_card(session) is not None:
-        return True
-    product = Product.objects.filter(session=session).first()
-    return bool(
-        product
-        and (
-            notices.asked_since(product.warnings, since)
-            or (product.page_text and not product.photos.filter(from_video=None).exists())
-        )
-    )
+    return owner_waiting.asks_the_owner(session, since)
 
 
 @contextmanager

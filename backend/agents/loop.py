@@ -16,7 +16,6 @@ from functools import cache, partial
 from typing import Any, ClassVar, Literal, cast
 from urllib.parse import urlsplit
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q, QuerySet
 from django.db.models.functions import Coalesce, Greatest
@@ -64,7 +63,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import ads_in_making, cut, execution_boundary, fold, picture_budget, producer_history
+from . import cut, execution_boundary, fold, picture_budget, producer_history
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -187,7 +186,7 @@ class Tool(BaseModel):
     runs_while_paused: ClassVar[bool] = False
     # Whether it may run while the work is on hold after a Pause (spec #1183) though not while
     # paused: a free change to the plan, so the producer can apply what the owner asked for
-    # and ask whether to carry on. Only resume ends the hold for the tools that make things.
+    # before it resumes. Only resume ends the hold for the tools that make things.
     runs_on_hold: ClassVar[bool] = False
     # Whether an exhausted safety-filter block makes the whole ad impossible (#628).
     # Optional work still hands its failure back for the agent to decide what to do.
@@ -529,9 +528,6 @@ def _turns(
                     session, says=None, calls=None, why="while its model call was still out"
                 )
                 return WorkEnd(read_before)
-            # A tool past the limit is refused, and the agent gets one turn to tell the user.
-            # Asking for another tool instead, it is stopped.
-            stopped = turn.calls and _calls_since_the_user_spoke(session) > _limit()
             # What the agent said and the tools it asked for are written down together, before
             # any tool runs, so a restart finds both or neither.
             with transaction.atomic():
@@ -550,7 +546,7 @@ def _turns(
                     return WorkEnd(read_before)
                 # Only mark the messages, steps and notes given on this turn.
                 _read(session, read_up_to, steps, notes, at=gathered_at)
-                if before_reply is not None and (not turn.calls or stopped):
+                if before_reply is not None and not turn.calls:
                     before_reply()
                 says = turn.says
                 if says and agent.edits_the_reply is not None:
@@ -559,13 +555,6 @@ def _turns(
                     reply = messages.add(session, role=Message.Role.AGENT, text=says)
                     # Its own reply is given as it is written, before anything said since.
                     Message.objects.filter(pk=reply.pk).update(producer_given_at=F("created_at"))
-                if stopped:
-                    say_it_stopped(
-                        session,
-                        STOPPED,
-                        f"The {agent.name} hit its limit of {_limit()} tool calls for one message.",
-                    )
-                    return WorkEnd(read_up_to)
                 calls = [
                     ToolCall.objects.create(
                         session=session,
@@ -923,10 +912,10 @@ def settle(
     new: bool = False,
     restarted: bool = False,
 ) -> bool:
-    """Run the tool a checkpoint asked for, unless it is past the limit, and keep what it
-    handed back, as a ToolAnswer: whatever the tool does, refuses or raises, the agent is
-    answered and the run goes on. A call not `counted` against the limit is code's work, as
-    the fixing agent's is, not an answer to the shop owner's message. A `new` call, just
+    """Run the tool a checkpoint asked for and keep what it handed back, as a ToolAnswer:
+    whatever the tool does, refuses or raises, the agent is answered and the run goes on. A
+    call not `counted` is code's work, as the fixing agent's is, not an answer to the shop
+    owner's message, so a Pause's hold doesn't refuse it. A `new` call, just
     asked for, or one `restarted` after a worker stopped, runs as asked. When either runs
     without the required `why`, its answer reminds the agent and a warning is recorded.
     A `new` call from a turn the shop owner cut is left unrun for the caller to answer.
@@ -962,20 +951,12 @@ def settle(
         if not committed and call.started_at is None:
             call.started_at = timezone.now()
         call.save(update_fields=["trace_id", "observation_id", "started_at"])
-        number = _calls_since_the_user_spoke(call.session, up_to=call)
         if committed:
             answer = ToolAnswer.handed_back(
                 ToolResult(committed, [Image(**picture) for picture in call.pictures])
             )
         elif boundary_refusal is not None:
             answer = ToolAnswer.cant(f"{REFUSED} {boundary_refusal} Nothing was done.")
-        elif counted and number > _limit():
-            answer = ToolAnswer.cant(
-                f"{REFUSED} this would be tool call {number} since the shop owner's last "
-                f"message, and the limit is {_limit()}. Nothing was done. Tell the shop owner "
-                "plainly that you hit the limit of work for one message, what is done so far, "
-                "and that sending a message lets you carry on."
-            )
         elif _held_by_the_pause(agent, call, tool, exempt=not counted or began):
             answer = ToolAnswer.cant(
                 f"{REFUSED} {PAUSED} Nothing was done."
@@ -1017,13 +998,6 @@ def settle(
                 call.result = answer.text
             call.save(update_fields=fields)
         tracing.handed_back(traced, call.result, **_level(call.result))
-    if agent.name == "producer":
-        # A tool that starts making an ad closes the open Ideas card, which only starts new
-        # ones (agents/ads_in_making.py).
-        with transaction.atomic():
-            ads_in_making.close_open_card(
-                Session.objects.select_for_update().get(pk=call.session_id)
-            )
     if blocked is not None:
         # Checkpoint the failure before ending the run, so a later owner message doesn't
         # replay this tool. The other tools this turn asked for must spend nothing too.
@@ -1343,10 +1317,11 @@ def _only_gained_its_answer(
         isinstance(each, Said) and each.by == "agent" and not each.first_reply for each in gained
     ):
         return True
-    # A turn that ended with a terminal call waits as a reply does.
+    # A turn whose only calls ended it waits as a reply does. A turn that also called other
+    # tools, such as a card shown and its picks taken at once, reads their answers next.
     return all(
         (isinstance(each, Said) and each.by == "agent" and not each.first_reply)
-        or isinstance(each, ToolUse)
+        or (isinstance(each, ToolUse) and each.tool in agent.turn_enders)
         for each in gained
     ) and any(
         isinstance(each, ToolUse)
@@ -1376,12 +1351,6 @@ def _the_same(now: Happened, then: Happened) -> bool:
     return now.model_dump() == then.model_dump()
 
 
-def _limit() -> int:
-    """How many tools every agent together may call for one message from the user."""
-    limit: int = settings.MAX_TOOL_CALLS_PER_MESSAGE
-    return limit
-
-
 # What the shop owner is told when the producer stopped and a message restarts it (spec #272):
 # plain words, never "start a new session"; why goes to the developer record.
 STOPPED = "I had to stop for a moment. Send me any message and I'll pick it up."
@@ -1398,33 +1367,6 @@ def say_it_stopped(
     and record `why` for the developer."""
     notices.record(session, notices.PRODUCER_GAVE_UP, why, Message.Level.PROBLEM)
     post_notice(notices.product_for(session), kind, told, Message.Level.PROBLEM)
-
-
-def held_by_the_step_limit(session: Session) -> bool:
-    """Whether the agents called more tools since the user's last message than they may: the
-    run is held until the user writes again."""
-    return _calls_since_the_user_spoke(session) > _limit()
-
-
-def _calls_since_the_user_spoke(session: Session, *, up_to: ToolCall | None = None) -> int:
-    """How many tools every agent has called since the user's last message: all of them, or
-    those up to and including `up_to`. The fixing agent's calls are code's work on a scene,
-    not an answer to the message, so they never count. The Producer's own making calls count
-    even when the work is recorded against a scene run."""
-    calls = (
-        session.tool_calls.filter(Q(agent_fix__isnull=True) | Q(agent="producer"))
-        .exclude(call_id__startswith=AUTOMATIC_PAGE_CALL)
-        .exclude(agent="app")
-    )
-    if up_to is not None:
-        calls = calls.filter(id__lte=up_to.pk)
-    spoke = session.messages.filter(role=Message.Role.USER)
-    if up_to is not None:
-        spoke = spoke.filter(created_at__lt=up_to.created_at)
-    last = spoke.order_by("created_at").last()
-    if last is not None:
-        calls = calls.filter(created_at__gt=last.created_at)
-    return calls.count()
 
 
 def _conversation(
@@ -1670,26 +1612,31 @@ PAUSE_NOTE_ENDS = "The work is on hold."
 # What a tool that starts work answers while the work is on hold (spec #1183): from the shop
 # owner's Pause until the producer's resume call succeeds, whatever the owner wrote since.
 ON_HOLD_REFUSAL = (
-    "the work is on hold since the shop owner's Pause. If their message since then means the "
-    "work should carry on, with or without changes, call resume first with their exact words. "
-    "If they want to talk, wait or decide something first, answer them and start nothing. "
-    "Nothing was done."
+    "the work is on hold since the shop owner's Pause. Their message since then is the "
+    "instruction: call resume first with their exact words, then this tool again, unless it "
+    "says to wait, stop, talk or decide first, or you can't tell what they want. Nothing was "
+    "done."
 )
 
 # How the answer of a resume call that ended the hold begins (agents/resume_tool.py).
 RESUMED = "The work carries on."
 
 # The line given after the first owner message the producer reads while the work is on hold,
-# as the last thing it reads that turn (`_note_the_hold`). A shorter line, without its last
-# sentence, left the producer neither carrying on nor asking when the owner only changed what
-# to make.
+# as the last thing it reads that turn (`_note_the_hold`). The owner pressed Pause and then
+# wrote, so their message is the instruction (spec #1374): a change or a question carries the
+# work on in the same turn; asking whether to carry on left chats waiting for an hour.
 ON_HOLD_LINE = (
-    "The work is still on hold since the Pause. The message above decides. If it means carry "
-    "on, with or without changes, or picks one of the options you offered, resume. If they "
-    "want to talk or decide first, answer them and start nothing. If it only changes what to "
-    "make and does not say "
-    "whether to carry on, apply the change and ask them in one short question whether to "
-    "carry on with the rest."
+    "The work is still on hold since the Pause. The shop owner pressed Pause to stop the work "
+    "and has now written, so the message above is their instruction. If it asks for a change, "
+    "corrects something or picks one of the options you offered, and you are sure what they "
+    "want, make the change, call resume, then call the tools still needed in this same turn, "
+    "and tell them in a line or two what changed and what is being made; don't ask them for a "
+    "go first. If it only asks or says something that changes nothing, answer it, call resume "
+    "and carry on in this same turn. If it says to wait, stop or hold on, or that they want "
+    "to talk or decide first, answer and start nothing, and say plainly the work stays "
+    "stopped until they say to carry on; a correction that opens with a word such as "
+    '"wait" is still a correction. Only if you can\'t tell what they want, ask one short '
+    "question and start nothing that depends on the answer."
 )
 
 
