@@ -258,12 +258,12 @@ def test_words_page_reports_a_script_font_and_failed_picture_in_the_same_answer(
         in answer
     )
     assert (
-        "The end card is 2.5 seconds, the nearest allowed length to 6 (2 to 2.5 for this ad)."
+        "The end card is 4 seconds, the nearest allowed length to 6 (2.5 to 4 for this ad)."
         in answer
     )
     job.refresh_from_db()
     assert job.words_page is not None
-    assert job.words_page["end_card_seconds"] == 2.5
+    assert job.words_page["end_card_seconds"] == 4
     assert "Shop now" in job.words_page["text"]
     assert not recorded(api, producer.session_id, kind=ON_SCREEN_REFUSED.name)
 

@@ -352,7 +352,7 @@ def test_one_link_with_no_instructions_makes_the_whole_ad_with_no_question_and_n
         ).record(),
     }
     # Drawn in that order, the photo above the words, for 3 seconds.
-    assert END_CARD_SECONDS == 3
+    assert END_CARD_SECONDS == 3.4
     layout = assembly.end_card_layout(CardParts.model_validate(ad.end_card["card"]))
     assert [words.text for words in layout.words] == [
         "Stoneware Mug",

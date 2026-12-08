@@ -92,9 +92,9 @@ def _ready_ad(
 @pytest.mark.parametrize(
     ("planned", "default", "valid", "invalid"),
     [
-        (None, 2.4, (2, 2.5), (1.9, 2.6)),
-        (20, 2.4, (2, 2.5), (1.9, 2.6)),
-        (21, 3, (2, 4), (1.9, 4.1)),
+        (None, 3.4, (2.5, 3, 4), (2.4, 4.1)),
+        (15, 3.4, (2.5, 3, 4), (2, 6)),
+        (30, 3.4, (2.5, 3, 4), (2, 6)),
     ],
 )
 def test_the_producer_can_choose_end_card_lengths_for_the_planned_ad(
@@ -132,17 +132,19 @@ def test_the_producer_can_choose_end_card_lengths_for_the_planned_ad(
         "The end card is saved.",
     )
 
-    assert lengths == pytest.approx([default, *valid, *valid])
+    fitted = (valid[0], valid[-1])
+    assert lengths == pytest.approx([default, *valid, *fitted])
     answers = results_of("write_words_page")
     assert all(answer.startswith("Stored") for answer in answers)
-    assert all("nearest allowed length" not in answer for answer in answers[:3])
-    for answer, fitted, asked in zip(answers[3:], valid, invalid, strict=True):
-        assert f"The end card is {fitted:g} seconds, the nearest allowed length to {asked:g}" in (
-            answer
-        )
+    assert all("nearest allowed length" not in answer for answer in answers[: 1 + len(valid)])
+    for answer, near, asked in zip(answers[1 + len(valid) :], fitted, invalid, strict=True):
+        assert (
+            f"The end card is {near:g} seconds, the nearest allowed length to {asked:g} "
+            "(2.5 to 4 for this ad)."
+        ) in answer
     job.refresh_from_db()
     assert job.words_page is not None
-    assert job.words_page["end_card_seconds"] == valid[-1]
+    assert job.words_page["end_card_seconds"] == fitted[-1]
 
 
 @pytest.mark.parametrize(
@@ -431,6 +433,8 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     job = _ready_ad(producer, fake_model, product_page_url, tmp_path)
+    job.target_seconds = 15
+    job.save(update_fields=["target_seconds"])
     drawn: list[tuple[str, Any]] = []
     commands: list[tuple[str, ...]] = []
     captions: list[str] = []
@@ -452,7 +456,7 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     html = "<strong>A new line</strong>"
     producer.told(
         "Put the new line on the video and show it to me.",
-        ("write_words_page", {"ad": 1, "html": html, "end_card_seconds": 2.5}),
+        ("write_words_page", {"ad": 1, "html": html}),
         ("run_planning_checks", {"ad": 1, "words_page": True}),
         ("assemble_ad", {"ad": 1}),
         "Here's the new video.",
@@ -461,10 +465,10 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     answer = results_of("write_words_page")[-1]
     assert answer.startswith("Stored the words page")
     assert "End card starts at 8.1" in answer
-    assert "The ad is 10.6 seconds long" in answer
+    assert "The ad is 11.5 seconds long" in answer
     assert ToolCall.objects.get(tool="write_words_page").pictures
     [(given, options)] = drawn
-    assert given == html and options["seconds"] == 10.6
+    assert given == html and options["seconds"] == 11.5
     [args] = commands
     assert any("overlay=" in arg and "subtitles=" in arg for arg in args)
     assert not any(arg.endswith("end-card.png") for arg in args)
@@ -472,9 +476,9 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     assert "Old end card" not in captions[0]
     assert "Dialogue:" in captions[0]
     made = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert made.seconds == 10.6
+    assert made.seconds == 11.5
     assert made.end_card is not None
-    assert made.end_card["end"] - made.end_card["start"] == pytest.approx(2.5)
+    assert made.end_card["end"] - made.end_card["start"] == pytest.approx(3.4)
     assert "Every spoken line fits its clip." in results_of("run_planning_checks")[-1]
     assert all(request.purpose != "fact_check" for request in fake_model.asked)
     assert paid_for() == paid
@@ -912,7 +916,7 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert first.words_page is not None and second.words_page is not None
     assert first.words_page["html"] == "<p>Ad one</p>"
     assert second.words_page["html"] == "<p>Ad two</p>"
-    assert first.words_page["end_card_seconds"] == 2.4
+    assert first.words_page["end_card_seconds"] == 3.4
     assert second.words_page["end_card_seconds"] == 4
     assert second.words_page["layer"] != first.words_page["layer"]
     snapshot = handoffs("produce")[-1]["snapshot"]

@@ -890,7 +890,7 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
         return "needs at least one shot with what it shows: the card's length comes from them."
     total = _shots_total(idea)
     if given is not None:
-        end_card, _ = pace.end_card_limits(given, total)
+        end_card = pace.END_CARD_SECONDS
         if abs(total + end_card - given) > pace.LENGTH_ALLOWANCE_SECONDS:
             return (
                 f"has shots and end card adding up to {total + end_card:g} seconds, and the owner "

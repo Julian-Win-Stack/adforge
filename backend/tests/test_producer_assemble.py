@@ -702,7 +702,7 @@ def test_the_ad_ends_on_its_end_card_held_for_its_seconds_after_the_last_scene(
             }
         ).record(),
     }
-    assert END_CARD_SECONDS == 3
+    assert END_CARD_SECONDS == 3.4
     shown = read(ad.file)
     # Held from the last scene's end to the ad's end.
     assert shows_the_end_card(shown, 15.1) and shows_the_end_card(shown, 17.9)

@@ -16,7 +16,7 @@ from .pace import (
 from .pace import LENGTH_ALLOWANCE_SECONDS as LENGTH_ALLOWANCE_SECONDS
 
 
-def h3_script_seconds(lines: list[str]) -> int:
+def h3_script_seconds(lines: list[str]) -> float:
     """The ad's length as whole clips, including the action after each line, and the end
     card after them (spec #401: its time counts toward the target)."""
     return sum(h3_clip_seconds(count_words(line)) for line in lines) + END_CARD_SECONDS
@@ -26,7 +26,7 @@ def h3_script_seconds(lines: list[str]) -> int:
 class LengthFit:
     """A script's whole-clip duration and whether it fits the owner's target."""
 
-    seconds: int
+    seconds: float
     fits: bool
 
 

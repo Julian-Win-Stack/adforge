@@ -21,14 +21,13 @@ SECONDS_PAST_THE_ACTION = 0.5
 SHORTEST_CLIP_SECONDS = 3
 SHORTEST_SPOKEN_CLIP_SECONDS = 5
 LONGEST_CLIP_SECONDS = 15
-# Legacy end card and the plan's allowance above its requested length.
-END_CARD_SECONDS = 3
+# One end-card length for every ad, copied from Creatify's 15-second ads (cards of 2.9 to
+# 3.8 s, 3.4 on average): the default, and the range the Producer may choose from.
+END_CARD_SECONDS = 3.4
+MIN_END_CARD_SECONDS = 2.5
+MAX_END_CARD_SECONDS = 4
+# The plan's allowance above its requested length.
 LENGTH_ALLOWANCE_SECONDS = 3
-SHORT_AD_SECONDS = 20
-SHORT_END_CARD_SECONDS = 2.4
-MIN_END_CARD_SECONDS = 2
-SHORT_END_CARD_MAX = 2.5
-LONG_END_CARD_MAX = 4
 
 
 # An ad the owner gave no length is as long as its shots need, within these bounds.
@@ -44,8 +43,7 @@ OWNER_LENGTH = "length_by_owner"
 
 def own_ad_seconds(cuts: float) -> int:
     """An ad's own length in whole seconds: its cuts and the end card's default."""
-    end_card, _ = end_card_limits(None, cuts)
-    return math.floor(cuts + end_card + 0.5)
+    return math.floor(cuts + END_CARD_SECONDS + 0.5)
 
 
 def length_problem(seconds: float, said: str) -> str | None:
@@ -61,14 +59,6 @@ def length_problem(seconds: float, said: str) -> str | None:
             "Drop a shot that repeats another, or join two."
         )
     return None
-
-
-def end_card_limits(target: int | None, planned_cuts: float) -> tuple[float, float]:
-    """Default and maximum words-page end-card length for the planned ad."""
-    planned_ad = target if target is not None else planned_cuts + SHORT_END_CARD_SECONDS
-    if planned_ad <= SHORT_AD_SECONDS:
-        return SHORT_END_CARD_SECONDS, SHORT_END_CARD_MAX
-    return END_CARD_SECONDS, LONG_END_CARD_MAX
 
 
 def h3_clip_seconds(word_count: int) -> int:

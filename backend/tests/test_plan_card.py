@@ -2434,8 +2434,8 @@ def test_a_card_saved_with_the_15_or_30_step_shows_and_answers_as_before(
 def test_a_plan_with_a_scene_of_unknown_length_has_no_own_length() -> None:
     from agents.plan_tools import _plan_seconds
 
-    timed = _SceneSeconds(5), _SceneSeconds(6.5)
-    assert _plan_seconds(cast(Any, timed)) == 14  # 11.5 + 2.4 end card, rounded
+    timed = _SceneSeconds(5), _SceneSeconds(6.6)
+    assert _plan_seconds(cast(Any, timed)) == 15  # 11.6 + 3.4 end card
     assert _plan_seconds(cast(Any, (*timed, _SceneSeconds(None)))) is None
     assert _plan_seconds(()) is None
 
