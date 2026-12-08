@@ -61,7 +61,7 @@ from tinycss2 import (  # type: ignore[import-untyped]
 from jobs.assembly import FONT_FILES, FONTS, FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH, frames_before
 from jobs.assembly import Cut as AssemblyCut
 
-from . import page_browser, words_card
+from . import page_browser, words_card, words_layout
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +265,7 @@ async ({onCard, reportWords}) => {
                 hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10FFFF)) : escaped)
         ).join(""));
     };
-    const text = [], withoutEntrance = [], landed = [], photos = [];
+    const text = [], withoutEntrance = [], landed = [], photos = [], pictures = [];
     const readableNodes = reportWords ? new Map() : null;
     const readableAdditions = reportWords ? new Map() : null;
     const nearOpaque = (element, pseudo = "") => {
@@ -381,6 +381,35 @@ async ({onCard, reportWords}) => {
     };
     const range = document.createRange();
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    // Where painted words sit: every line, and the lines of blocks that center their text.
+    const lineParts = new Map();
+    let extent = null;
+    const blockOf = element => {
+        let block = element;
+        while (block.parentElement && block !== document.body) {
+            const display = getComputedStyle(block).display;
+            if (display !== "contents" && !display.startsWith("inline")) break;
+            block = block.parentElement;
+        }
+        return block;
+    };
+    const placeWords = (text, element, rects) => {
+        const style = getComputedStyle(element);
+        if (!nearOpaque(element) || style.color === "rgba(0, 0, 0, 0)" ||
+            !window.wordsLanded(element, "")) return;
+        const shown = rects.filter(rect => rect.width && rect.height &&
+            onScreen(rect, element, element));
+        if (!shown.length) return;
+        for (const rect of shown) {
+            const top = Math.max(rect.top, 0), bottom = Math.min(rect.bottom, innerHeight);
+            extent = extent ? [Math.min(extent[0], top), Math.max(extent[1], bottom)]
+                : [top, bottom];
+        }
+        if (!["center", "-webkit-center"].includes(style.textAlign)) return;
+        const block = blockOf(element);
+        if (!lineParts.has(block)) lineParts.set(block, []);
+        lineParts.get(block).push(...shown.map(rect => [text, rect]));
+    };
     while (walk.nextNode()) {
         const node = walk.currentNode;
         const text = clean(node.textContent || "");
@@ -391,12 +420,43 @@ async ({onCard, reportWords}) => {
             rect => onScreen(rect, node.parentElement, node.parentElement)
         )) {
             noteText(text, node.parentElement, node, "", rects);
+            placeWords(text, node.parentElement, rects);
+        }
+    }
+    // Inline pieces on one text line of a block are one line.
+    const centered = [];
+    for (const [block, parts] of lineParts) {
+        const box = block.getBoundingClientRect();
+        const lines = [];
+        for (const [text, rect] of parts) {
+            const middle = (rect.top + rect.bottom) / 2;
+            const line = lines.find(line =>
+                Math.abs((line.top + line.bottom) / 2 - middle) < rect.height / 2);
+            if (line) {
+                line.left = Math.min(line.left, rect.left);
+                line.right = Math.max(line.right, rect.right);
+                line.top = Math.min(line.top, rect.top);
+                line.bottom = Math.max(line.bottom, rect.bottom);
+                if (!line.texts.includes(text)) line.texts.push(text);
+            } else {
+                lines.push({texts: [text], left: rect.left, right: rect.right, top: rect.top,
+                    bottom: rect.bottom});
+            }
+        }
+        for (const line of lines) {
+            centered.push({text: line.texts.join(" "), left: line.left, right: line.right,
+                top: line.top, bottom: line.bottom, boxLeft: box.left, boxRight: box.right});
         }
     }
     for (const element of elements) {
         if (!visible(element) ||
             !onScreen(element.getBoundingClientRect(), element, element.parentElement)) continue;
         const parent = getComputedStyle(element);
+        if (onCard && nearOpaque(element) && (element instanceof HTMLImageElement ||
+            element instanceof SVGImageElement || parent.backgroundImage.includes("url("))) {
+            const rect = element.getBoundingClientRect();
+            pictures.push([rect.left, rect.top, rect.right, rect.bottom]);
+        }
         if (onCard) {
             noteStylePictures(parent);
             if (element instanceof HTMLImageElement && element.complete && element.naturalWidth) {
@@ -485,7 +545,7 @@ async ({onCard, reportWords}) => {
         else element.setAttribute("style", style);
     }
     return {text, withoutEntrance, productPictures: [...productPictures], landed, photos,
-        hasGraphic, hasPaintedText, wordsByItem};
+        hasGraphic, hasPaintedText, wordsByItem, centered, extent, pictures};
 }
 """
 
@@ -795,6 +855,7 @@ class Review:
     text_without_entrance: tuple[str, ...]
     product_photo_names: tuple[str, ...] = ()
     card_findings: tuple[str, ...] = ()
+    layout_findings: tuple[str, ...] = ()
 
     def record(self) -> ReviewRecord:
         return {
@@ -803,6 +864,7 @@ class Review:
             "scenes_without_text": self.scenes_without_text,
             "text_without_entrance": self.text_without_entrance,
             "card_findings": self.card_findings,
+            "layout_findings": self.layout_findings,
         }
 
 
@@ -812,6 +874,7 @@ class ReviewRecord(TypedDict):
     scenes_without_text: Sequence[int]
     text_without_entrance: Sequence[str]
     card_findings: NotRequired[Sequence[str]]
+    layout_findings: NotRequired[Sequence[str]]
 
 
 class _Content(TypedDict):
@@ -823,6 +886,9 @@ class _Content(TypedDict):
     hasGraphic: bool
     hasPaintedText: bool
     wordsByItem: list[tuple[int | None, str]]
+    centered: list[words_layout.CenteredLine]
+    extent: tuple[float, float] | None
+    pictures: list[words_layout.Box]
 
 
 @dataclass
@@ -843,6 +909,11 @@ class _Inspection:
     held: bytes | None = None
     scene_frames: list[tuple[int, float, bytes]] = field(default_factory=list)
     scene_words: set[tuple[int, str]] = field(default_factory=set)
+    # Where words and pictures sit on the held card, and each scene line where it landed.
+    card_lines: list[words_layout.CenteredLine] = field(default_factory=list)
+    card_extent: tuple[float, float] | None = None
+    card_boxes: list[words_layout.Box] = field(default_factory=list)
+    scene_lines: dict[tuple[int, str], words_layout.CenteredLine] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.card = words_card.CardReview(self.card_start)
@@ -850,6 +921,7 @@ class _Inspection:
     def note(self, second: float, content: _Content) -> None:
         self.without_entrance.update(dict.fromkeys(content["withoutEntrance"]))
         texts = content["text"]
+        self._place(second, content)
         if second >= self.card_start:
             self.card.note(
                 second,
@@ -868,6 +940,31 @@ class _Inspection:
             for scene, (start, end) in list(self.silent_cuts.items()):
                 if start <= second < end:
                     del self.silent_cuts[scene]
+
+    def _place(self, second: float, content: _Content) -> None:
+        if second >= self.card_start:
+            # The last call is the held frame.
+            self.card_lines = content["centered"]
+            self.card_extent = content["extent"]
+            self.card_boxes = content["pictures"]
+            return
+        scene = next((scene for scene, start, end in self.cut_times if start <= second < end), None)
+        if scene is not None:
+            for line in content["centered"]:
+                self.scene_lines.setdefault((scene, line["text"]), line)
+
+    def layout_findings(self) -> tuple[str, ...]:
+        found = words_layout.across_findings("The end card", self.card_lines)
+        if card := words_layout.down_finding(self.card_extent, self.card_boxes):
+            found.append(card)
+        for scene in sorted({scene for scene, _ in self.scene_lines}):
+            found.extend(
+                words_layout.across_findings(
+                    f"Scene {scene}",
+                    [line for (number, _), line in self.scene_lines.items() if number == scene],
+                )
+            )
+        return tuple(found)
 
     def sample(
         self, number: int, second: float, content: _Content
@@ -932,6 +1029,7 @@ class _Inspection:
             tuple(self.without_entrance),
             tuple(self.product_pictures),
             self.card.findings(),
+            self.layout_findings(),
         )
 
     def rendered_text(self, intervals: tuple[tuple[float, float], ...]) -> RenderedText:

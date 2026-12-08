@@ -50,6 +50,9 @@ class Page(RenderedPage):
     brand_colours: list[str]
     redrawn: NotRequired[RenderedPage]
     recovered_scenes: NotRequired[dict[str, str]]
+    # False once a page written before layout findings existed is first measured at a join,
+    # until that join's answer tells the Producer; True from then on.
+    layout_told: NotRequired[bool]
 
 
 class DrawingFailed(Exception):
@@ -285,8 +288,18 @@ def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
     except OSError as error:
         raise _RedrawNeeded(job, timeline, unreadable=True) from error
     review = saved.get("review")
-    if "review" not in saved or (review is not None and "card_findings" not in review):
+    if "review" not in saved or (
+        review is not None and ("card_findings" not in review or "layout_findings" not in review)
+    ):
         raise _RedrawNeeded(job, timeline, inspect_only=True)
+    if page.get("layout_told") is False:
+        if review is not None and (layout := review.get("layout_findings")):
+            timeline.adjustments.append(
+                "Measured on the saved words page at this join: " + " ".join(layout)
+            )
+        told = page.copy()
+        told["layout_told"] = True
+        _save_render(job, page, told)
     if findings := findings_for(job, review):
         notices.post_notice(
             job,
@@ -336,6 +349,7 @@ def _redraw(needed: _RedrawNeeded) -> None:
     }
     updated = page.copy()
     updated["redrawn"] = redrawn
+    _note_first_layout(page, updated)
     _save_render(job, page, updated)
 
 
@@ -360,11 +374,19 @@ def _inspect_saved(job: Job, page: Page, timeline: AdTimeline) -> None:
             Message.Level.PROBLEM,
         )
     updated = page.copy()
+    _note_first_layout(page, updated)
     if saved is page:
         updated["review"] = review.record() if review is not None else None
     else:
         updated["redrawn"] = {**saved, "review": review.record() if review is not None else None}
     _save_render(job, page, updated)
+
+
+def _note_first_layout(page: Page, updated: Page) -> None:
+    """A page whose words-step answer had no layout findings gets them at its next join."""
+    written = page.get("review")
+    if "layout_told" not in page and written is not None and "layout_findings" not in written:
+        updated["layout_told"] = False
 
 
 def _save_render(job: Job, page: Page, updated: Page) -> None:
@@ -490,4 +512,5 @@ def findings_for(job: Job, review: words_page.ReviewRecord | None) -> list[str]:
         f"“{text[:120]}” has no entrance animation." for text in review["text_without_entrance"]
     )
     findings.extend(review.get("card_findings", ()))
+    findings.extend(review.get("layout_findings", ()))
     return findings
