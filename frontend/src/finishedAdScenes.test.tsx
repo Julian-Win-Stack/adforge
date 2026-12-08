@@ -514,16 +514,20 @@ test("a finished ad is a small card in the chat's Latest version box; an older v
   const { user } = await session([
     ...madeAd(),
     said("agent", "Here's the new one.", {
-      attachments: [{ ...file("video", "/media/ad-2.mp4", null), scene_times: TIMES }],
+      // Its scenes end at 0:15; the end card plays on to 0:18.
+      attachments: [
+        { ...file("video", "/media/ad-2.mp4", null), scene_times: TIMES, seconds: 18.5 },
+      ],
     }),
   ]);
   const thread = screen.getByRole("list", { name: "Conversation" });
-  // No player for the ad in the chat: a card with its name, length and Watch.
+  // No player for the ad in the chat: a card with its name, the whole video's length (end card
+  // included) and Watch. The first video's length wasn't kept, so its card shows none.
   expect(within(thread).queryByLabelText("Your ad's video")).toBeNull();
   const cards = within(thread).getAllByRole("button", { name: /^Your ad/ });
   expect(cards.map((card) => card.textContent)).toEqual([
-    "Your ad0:15 · Earlier version",
-    "Your ad0:15 · WatchNew",
+    "Your adEarlier version",
+    "Your ad0:18 · WatchNew",
   ]);
   // Its picture: the first scene as it is in the ad.
   await waitFor(() =>

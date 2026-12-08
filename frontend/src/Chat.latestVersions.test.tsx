@@ -39,6 +39,8 @@ function video(seq: number, ad: number, take = 1) {
         scene: null,
         url: `/media/ad${ad}-take${take}.mp4`,
         scene_times: [{ scene: 1, start: 0, end: 14 }],
+        // The whole video: the end card plays after the last scene ends.
+        seconds: 17.5,
         finished_ad: true,
       },
     ],
@@ -175,7 +177,7 @@ test("the first delivery shows one box last, every ad in order and New, and no c
     "Ad 2 · Coffee to Cocktails · New",
     "Ad 3 · A Gift · New",
   ]);
-  expect(within(box()).getAllByRole("button")[0].textContent).toContain("0:14 · Watch");
+  expect(within(box()).getAllByRole("button")[0].textContent).toContain("0:17 · Watch");
   expect(cardsOutsideBox()).toEqual([]);
   // Ad 2's message keeps its words; the other two video messages leave no empty rows: the
   // owner's two messages, the Ideas card, Ad 2's words, the notice, the summary and the box.
@@ -206,8 +208,8 @@ test("two fixes back to back: the first lands with its ads New, the second moves
   // The first videos of Ads 2 and 3 stay where they were as earlier versions; Ad 1's first
   // video is only in the box.
   expect(cardsOutsideBox()).toEqual([
-    "Ad 2 · Coffee to Cocktails0:14 · Earlier version",
-    "Ad 3 · A Gift0:14 · Earlier version",
+    "Ad 2 · Coffee to Cocktails0:17 · Earlier version",
+    "Ad 3 · A Gift0:17 · Earlier version",
   ]);
   expect(within(box()).getAllByRole("button")[0].textContent).toContain("Watch");
 
@@ -221,9 +223,9 @@ test("two fixes back to back: the first lands with its ads New, the second moves
     "Ad 3 · A Gift · New",
   ]);
   expect(cardsOutsideBox()).toEqual([
-    "Ad 1 · The Floating Pearl0:14 · Earlier version",
-    "Ad 2 · Coffee to Cocktails0:14 · Earlier version",
-    "Ad 3 · A Gift0:14 · Earlier version",
+    "Ad 1 · The Floating Pearl0:17 · Earlier version",
+    "Ad 2 · Coffee to Cocktails0:17 · Earlier version",
+    "Ad 3 · A Gift0:17 · Earlier version",
   ]);
 });
 

@@ -378,6 +378,7 @@ def test_an_agent_message_can_carry_a_picture_a_sound_and_a_video(
             "sent": None,
             "note_scene": None,
             "scene_times": None,
+            "seconds": None,
             "finished_ad": False,
         },
         {
@@ -389,6 +390,7 @@ def test_an_agent_message_can_carry_a_picture_a_sound_and_a_video(
             "sent": None,
             "note_scene": None,
             "scene_times": None,
+            "seconds": None,
             "finished_ad": False,
         },
         # A video posted without a stored clip or ad carries no sent list.
@@ -401,6 +403,7 @@ def test_an_agent_message_can_carry_a_picture_a_sound_and_a_video(
             "sent": None,
             "note_scene": None,
             "scene_times": None,
+            "seconds": None,
             "finished_ad": False,
         },
     ]
@@ -445,6 +448,7 @@ def test_a_reopened_session_says_which_scene_each_file_and_step_message_is_about
                     "sent": NOTHING_SENT,
                     "note_scene": None,
                     "scene_times": None,
+                    "seconds": None,
                     "finished_ad": False,
                 }
             ],
@@ -723,6 +727,8 @@ def test_a_finished_ad_carries_where_each_scene_plays_and_other_files_carry_none
         job=clip.job,
         kind=ProducedItem.Kind.FINISHED_AD,
         file=file_store.save("ad.mp4", b"a finished ad"),
+        # The ad's whole length, its end card after the last scene included.
+        seconds=17.5,
         # Scene 2 plays in two cuts, around scene 1: it spans from its first start to its
         # last end, and the scenes come in the order they start.
         cuts=[
@@ -756,6 +762,11 @@ def test_a_finished_ad_carries_where_each_scene_plays_and_other_files_carry_none
         {"scene": 3, "start": 9.5, "end": 14.5, "current_scene": 3},
     ]
     assert before_cuts["scene_times"] is None
+    # How long the whole ad plays, end card included, not where its last scene ends.
+    assert finished["seconds"] == 17.5
+    assert before_cuts["seconds"] is None
+    assert scene_clip["seconds"] is None
+    assert picture["seconds"] is None
     assert finished["finished_ad"] and before_cuts["finished_ad"]
     assert not scene_clip["finished_ad"]
     assert scene_clip["scene_times"] is None
