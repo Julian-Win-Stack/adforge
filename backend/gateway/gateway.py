@@ -20,7 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from functools import cache, lru_cache
+from functools import cache, lru_cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -339,17 +339,6 @@ def take_turn(
         reasoning_dropped = True
         notices.record(session, notices.REASONING_DROPPED, detail, Message.Level.PROBLEM)
 
-    def replace_file() -> None:
-        from chat.models import Message
-        from jobs import notices
-
-        notices.record(
-            session,
-            notices.CLAUDE_FILE_REJECTED,
-            "Claude no longer had an uploaded picture. Uploading it again before retrying.",
-            Message.Level.PROBLEM,
-        )
-
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     provider = _agents(model)
     uses_file_ids = provider.name == "anthropic"
@@ -361,7 +350,7 @@ def take_turn(
         tools=tuple(tools),
         images=tuple(shown) if uses_file_ids else tuple(_load(image) for image in shown),
         on_reasoning_dropped=drop_reasoning,
-        on_file_rejected=replace_file if uses_file_ids else None,
+        on_file_rejected=partial(_file_rejected, session) if uses_file_ids else None,
         load_image=_load if uses_file_ids else None,
     )
     images = _shown(shown)
@@ -475,6 +464,18 @@ def _record_claude_failure(
     notices.record(session, kind, str(error), Message.Level.PROBLEM)
 
 
+def _file_rejected(session: Session) -> None:
+    from chat.models import Message
+    from jobs import notices
+
+    notices.record(
+        session,
+        notices.CLAUDE_FILE_REJECTED,
+        "Claude no longer had an uploaded picture. Uploading every picture again before retrying.",
+        Message.Level.PROBLEM,
+    )
+
+
 def summarize_producer(
     session: Session,
     *,
@@ -489,7 +490,14 @@ def summarize_producer(
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     handoff, shown = _turn_input(conversation, tools)
     request = TurnRequest(
-        purpose, model, instructions, handoff, tuple(tools), tuple(shown), load_image=_load
+        purpose,
+        model,
+        instructions,
+        handoff,
+        tuple(tools),
+        tuple(shown),
+        on_file_rejected=partial(_file_rejected, session),
+        load_image=_load,
     )
     provider = _anthropic()
 

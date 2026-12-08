@@ -1016,6 +1016,7 @@ def test_a_summary_uploads_stale_pictures_again_and_retries_once(
         request([Said(by="user", text="Hi", pictures=shown)]),
         images=tuple(Image(each.label, each.key) for each in shown),
         load_image=_load,
+        on_file_rejected=MagicMock(),
     )
 
     reply = AnthropicProvider().summarize(turn, "Summarize")
@@ -1023,3 +1024,5 @@ def test_a_summary_uploads_stale_pictures_again_and_retries_once(
     assert reply.block["content"] == _BLOCK["content"]
     assert create.call_count == 2
     assert upload.call_count == 3
+    assert turn.on_file_rejected is not None
+    cast(MagicMock, turn.on_file_rejected).assert_called_once_with()
