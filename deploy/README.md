@@ -98,6 +98,10 @@ answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask f
   backend couldn't say what runs); save the database to
   `~/deploy-backups/before-deploy-<UTC time>.sql.gz` (the last 5 are kept; a failed save
   stops the deploy); then restart on the built images. `FORCE=1` skips the wait.
+- While the backend restarts (about 13 s), Caddy holds `/api`, `/shared` and the sign-in check
+  in front of `/media` for up to 30 s until it answers, instead of failing them with 502.
+- Caddy writes one line per `/media` request (status, bytes, time, protocol, byte range;
+  cookies redacted) to `/data/logs/media.log` in the `caddydata` volume, rolled at 20 MiB, 3 kept.
 - A changed `deploy/.env` (a new `SITE_ADDRESS` or `WEBSITE_ADDRESS`, say) takes effect only
   when `deploy.sh` restarts the services; `caddy reload` keeps the old values.
 - Never start a second worker, and never restart the worker while ads are being made: a

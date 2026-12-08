@@ -4,6 +4,7 @@ import type { CardPicture, CardStartingPicture, CardVersion } from "./api";
 import { CheckIcon, CrossIcon, DashIcon, ImageIcon } from "./icons";
 import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { ATTACHMENT_TYPES, Thumb, pastedPhotos } from "./photos";
+import { usePreloadWhenNear } from "./nearScreen";
 import { SceneClipPlayer } from "./SceneClipPlayer";
 import { noVersionPassed, versionOnShow, type SceneCard } from "./scenes";
 import { MOST_NOTE_PHOTOS, type SceneWork, type WatchClip } from "./sceneWork";
@@ -488,6 +489,8 @@ function VersionThumb({
   previewing: boolean;
   onPick: () => void;
 }) {
+  const firstFrame = useRef<HTMLVideoElement>(null);
+  const preload = usePreloadWhenNear(firstFrame);
   const old = !version.in_ad && !version.free;
   const line = version.line !== current?.line ? version.line : null;
   const shows = version.shows !== current?.shows ? version.shows : null;
@@ -512,7 +515,14 @@ function VersionThumb({
       {version.picture ? (
         <img src={version.picture} alt="" loading="lazy" />
       ) : (
-        <video src={`${version.url}#t=0.1`} muted playsInline preload="metadata" tabIndex={-1} />
+        <video
+          ref={firstFrame}
+          src={`${version.url}#t=0.1`}
+          muted
+          playsInline
+          preload={preload}
+          tabIndex={-1}
+        />
       )}
       <span className={`scene-thumb-badge ${version.verdict}`} aria-hidden="true">
         {version.verdict === "pass" ? (
