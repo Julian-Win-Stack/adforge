@@ -20,6 +20,9 @@ export type Attachment = {
   /** For a finished ad, where each scene plays in it, in seconds, in the order the scenes
    * start. Null (or absent) on any other file, and on an ad made before they were kept. */
   scene_times?: SceneTime[] | null;
+  /** For a finished ad, how long the whole video plays, end card included. Null (or absent)
+   * on any other file, and on an ad whose length wasn't kept. */
+  seconds?: number | null;
   finished_ad?: boolean;
 };
 

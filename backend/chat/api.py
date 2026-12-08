@@ -111,10 +111,20 @@ PASTE_TOO_LONG = (
 ATTACH_A_PHOTO = "Attach at least one photo of the product with the page's text."
 
 
+class _FinishedAd(NamedTuple):
+    """A session's finished ad as the chat shows it: its ad number, its cuts and its whole
+    length in seconds, end card included (None when not kept)."""
+
+    number: int
+    cuts: list[dict[str, Any]]
+    seconds: float | None
+
+
 class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
     url = serializers.SerializerMethodField()
     sent = serializers.SerializerMethodField()
     scene_times = serializers.SerializerMethodField()
+    seconds = serializers.SerializerMethodField()
     finished_ad = serializers.SerializerMethodField()
 
     class Meta:
@@ -128,6 +138,7 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
             "sent",
             "note_scene",
             "scene_times",
+            "seconds",
             "finished_ad",
         ]
 
@@ -140,7 +151,7 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         if ad is None and instance.clip is not None:
             ad = instance.clip.job.number
         if ad is None and (finished := self._finished_ad(instance)) is not None:
-            ad = finished[0]
+            ad = finished.number
         if ad is not None:
             data["ad"] = ad
         return data
@@ -166,9 +177,9 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         scenes start: a scene cut in several places spans from its first start to its last
         end. Null for any other file, and for an ad made before its cuts were kept."""
         finished = self._finished_ad(attachment)
-        if finished is None or not finished[1]:
+        if finished is None or not finished.cuts:
             return None
-        _, cuts = finished
+        cuts = finished.cuts
         spans: dict[int, tuple[float, float]] = {}
         current: dict[int, int | None] = {}
         numbers = self._cut_scene_numbers(attachment.message.session_id)
@@ -183,24 +194,30 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
             for scene, (start, end) in sorted(spans.items(), key=lambda span: span[1][0])
         ]
 
-    def _finished_ad(self, attachment: Attachment) -> tuple[int, list[dict[str, Any]]] | None:
+    def get_seconds(self, attachment: Attachment) -> float | None:
+        """For a finished ad, how long the whole video plays, its end card included: the
+        length the chat shows. Null for any other file."""
+        finished = self._finished_ad(attachment)
+        return None if finished is None else finished.seconds
+
+    def _finished_ad(self, attachment: Attachment) -> _FinishedAd | None:
         if attachment.kind != Attachment.Kind.VIDEO or attachment.scene is not None:
             return None
         return self._finished_ads(attachment.message.session_id).get(attachment.file)
 
-    def _finished_ads(self, session_id: uuid.UUID) -> dict[str, tuple[int, list[dict[str, Any]]]]:
+    def _finished_ads(self, session_id: uuid.UUID) -> dict[str, _FinishedAd]:
         """Each finished ad of the session's jobs, by its file, with its cuts: asked for once
         per session however many messages are shown, and kept on the outermost serializer,
         which shows every message of the answer."""
-        kept: dict[uuid.UUID, dict[str, tuple[int, list[dict[str, Any]]]]] = vars(
-            self.root
-        ).setdefault("_finished_ads", {})
+        kept: dict[uuid.UUID, dict[str, _FinishedAd]] = vars(self.root).setdefault(
+            "_finished_ads", {}
+        )
         if session_id not in kept:
             kept[session_id] = {
-                file: (number, cuts)
-                for file, number, cuts in ProducedItem.objects.filter(
+                file: _FinishedAd(number, cuts, seconds)
+                for file, number, cuts, seconds in ProducedItem.objects.filter(
                     kind=ProducedItem.Kind.FINISHED_AD, job__session_id=session_id
-                ).values_list("file", "job__number", "cuts")
+                ).values_list("file", "job__number", "cuts", "seconds")
             }
         return kept[session_id]
 
@@ -210,8 +227,8 @@ class AttachmentSerializer(serializers.ModelSerializer[Attachment]):
         if session_id not in kept:
             ids = {
                 cut["clip"]
-                for _, cuts in self._finished_ads(session_id).values()
-                for cut in cuts
+                for finished in self._finished_ads(session_id).values()
+                for cut in finished.cuts
                 if cut.get("clip") is not None
             }
             kept[session_id] = dict(

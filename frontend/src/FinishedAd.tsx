@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { Attachment, Message, SceneTime } from "./api";
+import type { Attachment, Message } from "./api";
 import type { LatestVersions } from "./latestVersions";
 
 /** Where a finished ad's message is, the chat shows this small card instead of a player: a
@@ -24,7 +24,7 @@ export function AdReady({
   fresh?: boolean;
   onOpen: () => void;
 }) {
-  const length = adLength(attachment.scene_times);
+  const length = attachment.seconds ?? null;
   const said = earlier ? "Earlier version" : "Watch";
   return (
     <button type="button" className="finished-card" onClick={onOpen}>
@@ -84,13 +84,6 @@ export function LatestVersionsBox({
       </ul>
     </section>
   );
-}
-
-/** How long a finished ad plays, from where its last scene ends; null when its scenes' times
- * weren't kept. */
-export function adLength(times: SceneTime[] | null | undefined): number | null {
-  if (!times || times.length === 0) return null;
-  return Math.max(...times.map((time) => time.end));
 }
 
 /** Each ad's idea title, by ad number, as the answered Ideas card gives it. A card answered
