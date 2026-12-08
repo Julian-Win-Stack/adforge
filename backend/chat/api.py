@@ -956,13 +956,10 @@ def session_messages(request: Request, session_id: str) -> Response:
     return Response(shown, headers=poll_headers)
 
 
-class PlanCardChangesSerializer(serializers.Serializer[None]):
-    """The owner's notes on named ideas, by the idea's zero-based index, and what they had
-    ticked, which the card that replaces this one keeps."""
+class PlanCardDraftSerializer(serializers.Serializer[None]):
+    """What the owner has done on an open Ideas card so far, which the card that replaces it
+    keeps: ticks, own-idea words, typed answers, tapped choices and the questions answered."""
 
-    notes = serializers.DictField(
-        child=serializers.CharField(allow_blank=True, max_length=plan_card.MOST_IDEA_CHARACTERS)
-    )
     ideas = serializers.ListField(
         child=serializers.IntegerField(min_value=0), required=False, default=list, max_length=3
     )
@@ -984,6 +981,45 @@ class PlanCardChangesSerializer(serializers.Serializer[None]):
         child=serializers.CharField(max_length=64), required=False, default=list, max_length=50
     )
     own_ticks = serializers.BooleanField(required=False, allow_null=True, default=None)
+
+
+class PlanCardChangesSerializer(PlanCardDraftSerializer):
+    """The owner's notes on named ideas, by the idea's zero-based index, with their draft."""
+
+    notes = serializers.DictField(
+        child=serializers.CharField(allow_blank=True, max_length=plan_card.MOST_IDEA_CHARACTERS)
+    )
+
+
+@api_view(["PUT"])
+def plan_card_draft(request: Request, session_id: str, card_id: int) -> Response:
+    """Keep what the owner has done on an open Ideas card before their chat message is sent,
+    so a card that replaces it keeps their answers. Posts nothing, wakes nobody, starts
+    nothing. A closed card is refused."""
+    found = _session_for_view(request, session_id)
+    card = get_object_or_404(PlanCard, pk=card_id, session=found)
+    draft = PlanCardDraftSerializer(data=request.data)
+    draft.is_valid(raise_exception=True)
+    try:
+        plan_card.keep_draft(
+            card,
+            draft.validated_data["ideas"],
+            draft.validated_data["idea"],
+            draft.validated_data["answers"],
+            choices=draft.validated_data["choices"],
+            answered=draft.validated_data["answered"],
+            own_ticks=draft.validated_data["own_ticks"],
+        )
+    except plan_card.Replaced:
+        # The owner never sees this save, so no notice: their message still goes.
+        return Response({"detail": plan_card.ANSWER_THE_NEWEST}, status=status.HTTP_409_CONFLICT)
+    except plan_card.NotOpen:
+        return Response(
+            {"detail": "This card was already answered."}, status=status.HTTP_409_CONFLICT
+        )
+    except plan_card.NotAChoice as wrong:
+        return Response({"detail": str(wrong)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @api_view(["POST"])
