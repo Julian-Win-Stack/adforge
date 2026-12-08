@@ -70,6 +70,7 @@
     transparent 65%
   );
   --box-ground: linear-gradient(180deg, #27221c, #1f1b17);
+  --video-scrim: rgba(0, 0, 0, 0.62);
   --shadow-box: 0 22px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 236, 214, 0.07);
   --shadow-ember: 0 6px 18px rgba(255, 110, 60, 0.4);
   --shadow-ember-small: 0 4px 14px rgba(255, 110, 60, 0.35);
@@ -5881,7 +5882,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   width: min(200px, calc(100% - 16px));
   padding: 12px;
   border-radius: var(--radius-12);
-  background: rgba(0, 0, 0, 0.62);
+  background: var(--video-scrim);
   text-align: center;
   color: var(--text);
   font-size: var(--font-size-14);

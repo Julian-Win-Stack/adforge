@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { AdsPanel, type PanelAd } from "./AdsPanel";
 import type { Attachment, Message } from "./api";
 import { AttachmentView } from "./ChatAttachment";
+import { SceneClipPlayer } from "./SceneClipPlayer";
 import { useSceneWork } from "./sceneWork";
 import { WatchPage } from "./WatchPage";
 
@@ -91,6 +93,16 @@ function fakeVideo(video: HTMLVideoElement, duration = 15) {
       ready = HTMLMediaElement.HAVE_CURRENT_DATA;
       act(() => {
         video.dispatchEvent(new Event("waiting"));
+      });
+    },
+    /** The video has enough loaded again, as a browser says once a short wait is over. */
+    recover() {
+      ready = HTMLMediaElement.HAVE_ENOUGH_DATA;
+    },
+    /** A pause from outside the video's controls, such as a keyboard's media key. */
+    pauseFromOutside() {
+      act(() => {
+        video.dispatchEvent(new Event("pause"));
       });
     },
     playing: () => !paused,
@@ -250,6 +262,83 @@ test("the ads panel prepares its ad, and Mark a fix drops the pending start", as
   expect(screen.getByText(PREPARING)).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Mark a fix" }));
+  expect(screen.queryByText(PREPARING)).toBeNull();
+  video.arrive(7, 2_000);
+  expect(video.playing()).toBe(false);
+});
+
+test("a pause from outside the controls while preparing drops the start", async () => {
+  const video = await sharedVideo();
+  video.press();
+  video.pauseFromOutside();
+  expect(screen.queryByText(PREPARING)).toBeNull();
+  video.arrive(7, 2_000);
+  expect(video.playing()).toBe(false);
+});
+
+test("a press again once the video is safe plays at once", async () => {
+  const video = await sharedVideo();
+  video.press();
+  video.load(15);
+  video.press();
+  expect(video.playing()).toBe(true);
+  expect(screen.queryByText(PREPARING)).toBeNull();
+});
+
+test("a short wait the browser gets over by itself is left alone", async () => {
+  const video = await sharedVideo();
+  video.arrive(2, 2_500);
+  video.press();
+  video.wait(2_000);
+  video.runDry(5);
+  video.recover();
+  video.wait(500);
+  expect(video.playing()).toBe(true);
+  expect(screen.queryByText(PREPARING)).toBeNull();
+});
+
+test("a scene preview prepares like the rest", () => {
+  const ref = createRef<HTMLVideoElement>();
+  render(
+    <SceneClipPlayer
+      url="/media/s1.mp4"
+      poster={null}
+      captions={[]}
+      scene={1}
+      label="Scene 1 clip"
+      autoPlay={false}
+      video={ref}
+    />,
+  );
+  vi.useFakeTimers();
+  const video = fakeVideo(ref.current!);
+  video.press();
+  expect(screen.getByText(PREPARING)).toBeTruthy();
+  video.arrive(7, 1_250);
+  expect(video.playing()).toBe(true);
+  expect(screen.queryByText(PREPARING)).toBeNull();
+});
+
+test("Mark a fix on a chat clip drops its pending start", () => {
+  const clip: Attachment = { position: 1, kind: "video", url: "/media/s3.mp4", scene: 3 };
+  render(
+    <AttachmentView
+      attachment={clip}
+      role="agent"
+      label="Clip"
+      cover="/media/s3.png"
+      markFix={{
+        source: { label: "Scene 3 clip", url: clip.url, video: { clip: 3 } },
+        open: () => {},
+      }}
+    />,
+  );
+  const element = screen.getByLabelText("Video the agent made") as HTMLVideoElement;
+  vi.useFakeTimers();
+  const video = fakeVideo(element);
+  video.press();
+  expect(screen.getByText(PREPARING)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Mark a fix/ }));
   expect(screen.queryByText(PREPARING)).toBeNull();
   video.arrive(7, 2_000);
   expect(video.playing()).toBe(false);

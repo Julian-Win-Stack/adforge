@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import type { MarkFixSource } from "./MarkFixPanel";
+import { cancelPreparing } from "./usePlayThrough";
 
 export type OpenMarkFix = (source: MarkFixSource, trigger: HTMLButtonElement) => void;
 
@@ -35,6 +36,7 @@ export function MarkClipFix({
       onClick={(event) => {
         const video = player.current;
         const initialTime = video?.currentTime;
+        cancelPreparing(video);
         video?.pause();
         action.open({ ...action.source, sceneTimes: [], initialTime }, event.currentTarget);
       }}

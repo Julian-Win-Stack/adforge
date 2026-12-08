@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { playThrough } from "./playThrough";
 
 /** How often a preparing video checks how much has loaded. */
@@ -37,9 +37,16 @@ export type Preparing = {
   preparing: boolean;
   /** How much of what is needed has loaded, 0 to 1. */
   progress: number;
-  /** Drop a pending start, for a caller that takes the viewer away from the video. */
-  cancel: () => void;
 };
+
+/** The way to drop each preparing video's pending start. */
+const pending = new WeakMap<HTMLVideoElement, () => void>();
+
+/** Drops a video's pending start, for a control that takes the viewer away from it (Mark a
+ * fix). A preparing video is already paused, so its `pause()` alone changes nothing. */
+export function cancelPreparing(video: HTMLVideoElement | null) {
+  if (video) pending.get(video)?.();
+}
 
 /**
  * Holds a pressed play until the video can play to its end without stopping to load, and does
@@ -52,7 +59,6 @@ export function usePlayThrough(
   source: string,
 ): Preparing {
   const [state, setState] = useState({ preparing: false, progress: 0 });
-  const cancelRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     const player = video.current;
@@ -107,20 +113,8 @@ export function usePlayThrough(
 
     function resume() {
       stop();
-      player!.play()?.catch((error: unknown) => {
-        // A browser that does not count the earlier press for a start with sound still
-        // allows one without; the sound comes back as soon as it plays.
-        if (!(error instanceof DOMException) || error.name !== "NotAllowedError") return;
-        player!.muted = true;
-        void player!
-          .play()
-          ?.then(() => {
-            player!.muted = false;
-          })
-          .catch(() => {
-            player!.muted = false;
-          });
-      });
+      // Chrome and iOS Safari count the viewer's earlier press, so this starts with sound.
+      void player!.play()?.catch(() => undefined);
     }
 
     function prepare(progress: number) {
@@ -134,13 +128,13 @@ export function usePlayThrough(
       }
       clearInterval(tick);
       tick = setInterval(() => {
-        const now = check();
-        if (now.safe) return resume();
+        const verdict = check();
+        if (verdict.safe) return resume();
         if (Date.now() - lastGrowth >= STALL_MS) {
           letBrowser = true;
           return resume();
         }
-        setState({ preparing: true, progress: now.progress });
+        setState({ preparing: true, progress: verdict.progress });
       }, TICK_MS);
     }
 
@@ -148,8 +142,8 @@ export function usePlayThrough(
       // A video that loads only when played (a chat clip) starts loading with the press.
       if (player!.preload !== "auto") player!.preload = "auto";
       if (letBrowser) return;
-      const now = check();
-      if (!now.safe) prepare(now.progress);
+      const verdict = check();
+      if (!verdict.safe) prepare(verdict.progress);
       else if (preparing) stop();
     }
 
@@ -168,8 +162,8 @@ export function usePlayThrough(
       clearTimeout(dry);
       dry = setTimeout(() => {
         if (player!.paused || player!.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
-        const now = check();
-        if (!now.safe) prepare(now.progress);
+        const verdict = check();
+        if (!verdict.safe) prepare(verdict.progress);
       }, DRY_MS);
     }
 
@@ -181,9 +175,9 @@ export function usePlayThrough(
       letBrowser = false;
     }
 
-    cancelRef.current = () => {
+    pending.set(player, () => {
       if (preparing) stop();
-    };
+    });
     sample();
     const listeners: [string, () => void][] = [
       ["play", onPlay],
@@ -198,12 +192,11 @@ export function usePlayThrough(
       for (const [name, listener] of listeners) player.removeEventListener(name, listener);
       clearInterval(tick);
       clearTimeout(dry);
-      cancelRef.current = () => undefined;
+      pending.delete(player);
       samples = [];
       if (preparing) setState({ preparing: false, progress: 0 });
     };
   }, [video, source]);
 
-  const cancel = useCallback(() => cancelRef.current(), []);
-  return { ...state, cancel };
+  return state;
 }
