@@ -137,13 +137,13 @@ def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
     assert " ".join(caption["text"] for caption in voice_over) == written["scenes"][1]["line"]
     assert (talking[0]["start"], talking[-1]["end"]) == (0.6, 1.8)
     assert (voice_over[0]["start"], voice_over[-1]["end"]) == (2.9, 4.3)
-    assert ad.seconds == 11.3
+    assert ad.seconds == 11.7
     sent = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
     assert any(
         attachment["kind"] == "video" for message in sent for attachment in message["attachments"]
     )
     rendered = file_store.read(ad.file)
-    assert video(rendered)[2] == pytest.approx(11.3, abs=0.09)
+    assert video(rendered)[2] == pytest.approx(11.7, abs=0.09)
     alone = loudness(rendered, "music", between=(5.35, 6.35))
     for span in ((0.85, 1.35), (3.25, 3.75)):
         assert loudness(rendered, "voice", between=span) > -40
@@ -352,12 +352,13 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
     for scene, seconds in zip(job.scenes.order_by("number"), (4, 5), strict=True):
         source = clip(tmp_path, f"made-{scene.number}", seconds=seconds)
         _finished_clip(scene, source, seconds, last_word=0.9)
+    # The saved track is kept for the plan's 12 seconds of music, but its file plays only 11.
     track = fake_model.compose(model="fake", prompt="Evening jazz trio", seconds=11)
     job.produced.create(
         kind=ProducedItem.Kind.MUSIC,
         version=1,
         file=file_store.save("previous-music.wav", track),
-        seconds=11,
+        seconds=12,
         text=music_prompt(job.music_mood),
     )
 
@@ -366,11 +367,11 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [cut["end"] for cut in ad.cuts] == pytest.approx([3.75, 8.25], abs=0.04)
-    assert ad.seconds == pytest.approx(11.25, abs=0.04)
+    assert ad.seconds == pytest.approx(11.65, abs=0.04)
     rendered = file_store.read(ad.file)
     playing = loudness(rendered, "music", between=(7.5, 8.0))
     assert loudness(rendered, "music", between=(9.5, 9.75)) < playing - 3
-    assert loudness(rendered, "music", between=(11.15, 11.25)) < playing - 18
+    assert loudness(rendered, "music", between=(11.55, 11.65)) < playing - 18
     job.refresh_from_db()
     assert any(warning["kind"] == "music_repeated_for_ad" for warning in warnings_for_ad(job))
     assert not handoffs("make_music")

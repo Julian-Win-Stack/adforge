@@ -93,9 +93,9 @@ def test_an_unchecked_scene_can_start_only_if_its_line_fits_one_clip(
 
 
 # The plan's lines of 12 words each play as clips of 5 seconds: each clip lasts its words at
-# the fixed 2.8 words per second, plus 0.6 seconds, rounded up, at least 5. The 3-second end
-# card follows them.
-@pytest.mark.parametrize("target_seconds", [15, 17])
+# the fixed 2.8 words per second, plus 0.6 seconds, rounded up, at least 5. The 3.4-second
+# end card follows them.
+@pytest.mark.parametrize("target_seconds", [16, 17])
 def test_a_script_no_more_than_3_seconds_over_its_target_fits(
     fake_model: FakeModel, product_page_url: str, say: Callable[..., None], target_seconds: int
 ) -> None:
@@ -126,12 +126,12 @@ def test_an_over_target_script_reports_the_duration_without_changing_the_plan(
     say("Check this plan before making it.")
 
     (result,) = results_of("run_planning_checks")
-    assert "18 seconds" in result and "6 seconds over the 12-second target" in result
+    assert "18.4 seconds" in result and "6.4 seconds over the 12-second target" in result
     assert scenes_now() == before
     assert not {"shorten_script", "shorten_line", "lengthen_line"} & {
         request.purpose for request in fake_model.asked
     }
-    assert any("6 seconds over" in text for _, text in recorded(api, session_id))
+    assert any("6.4 seconds over" in text for _, text in recorded(api, session_id))
     assert not any(
         "6 seconds over" in text for role, text in chat(api, session_id) if role == "notice"
     )
@@ -150,7 +150,7 @@ def test_music_can_continue_after_a_target_length_finding(
 
     say(product_page_url)
 
-    assert "7 seconds over the 11-second target" in results_of("run_planning_checks")[-1]
+    assert "7.4 seconds over the 11-second target" in results_of("run_planning_checks")[-1]
     assert "shorten_script" not in {request.purpose for request in fake_model.asked}
     assert results_of("create_music")[-1].startswith("Made the music")
 

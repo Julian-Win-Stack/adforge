@@ -27,9 +27,9 @@ from .test_producer_restarts import WorkerStopped, the_producer_died, the_worker
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
-# The script's whole H3 clips last 5 + 5 + 5 seconds at 2.8 words a second, and the end card
-# 3 more.
-MUSIC_SECONDS = 18
+# The script's whole H3 clips last 5 + 5 + 5 seconds at 2.8 words a second, and the 3.4-second
+# end card brings the music to 19 whole seconds.
+MUSIC_SECONDS = 19
 MUSIC_PROMPT = music_prompt("Light upbeat lo-fi")
 FORMER_UNIFIED_PROMPT = (
     "Light upbeat lo-fi. Instrumental background music for a short video ad, with a clear "
@@ -82,7 +82,7 @@ def test_the_music_covers_every_whole_scene_clip(
         Decimal("0.08"),
     )
     assert results_of("create_music") == [
-        "Made the music (version 1, 18 seconds): Light upbeat lo-fi. It isn't "
+        "Made the music (version 1, 19 seconds): Light upbeat lo-fi. It isn't "
         "shown to the shop owner: they hear it in the finished ad."
     ]
     # The shop owner sees the portrait, the voice and the finished ad, never the music alone.
@@ -124,7 +124,7 @@ def test_music_asked_for_again_in_the_same_mood_is_handed_back_without_paying_ag
     assert paid_for().count("make_music") == 1
     assert Job.objects.get().produced.filter(kind="music").count() == 1
     assert results_of("create_music")[1] == (
-        "The music was already made in this mood for this script (version 1, 18 seconds), "
+        "The music was already made in this mood for this script (version 1, 19 seconds), "
         "so nothing was made again."
     )
 
@@ -170,7 +170,7 @@ def test_the_mood_is_told_back_whole_even_with_a_full_stop_inside_it(
     make_music(fake_model, say, "calm. slow piano.")
 
     assert results_of("create_music")[0].startswith(
-        "Made the music (version 1, 18 seconds): Calm. slow piano."
+        "Made the music (version 1, 19 seconds): Calm. slow piano."
     )
 
 

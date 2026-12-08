@@ -168,10 +168,10 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
     monkeypatch.setattr(clip_judge, "cut_frames", while_looking)
     producer.told(
         "Put the words on ad 2, inspect it and fix its opening words.",
-        ("write_words_page", {"ad": 2, "html": page, "end_card_seconds": 2}),
+        ("write_words_page", {"ad": 2, "html": page, "end_card_seconds": 2.5}),
         ("assemble_ad", {"ad": 2}),
         _see(2),
-        ("write_words_page", {"ad": 2, "html": revised, "end_card_seconds": 2}),
+        ("write_words_page", {"ad": 2, "html": revised, "end_card_seconds": 2.5}),
         ("assemble_ad", {"ad": 2}),
         "Here is the revised edit.",
     )
@@ -180,12 +180,12 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
     assert answer["result"].startswith("Finished ad 2, version 1.")
     assert "Scene 1: 0 to 0.8 s" in answer["result"]
     assert "Scene 2: 0.8 to 1.4 s" in answer["result"]
-    assert "End card: 1.4 to 3.4 s" in answer["result"]
+    assert "End card: 1.4 to 3.9 s" in answer["result"]
     assert "These frames carry no sound." in answer["result"]
     first, next_, *_, last = answer["pictures"]
     assert "Frames at 0 s, 0.2 s, 0.4 s, 0.6 s" in first["label"]
     assert "0.8 s" in next_["label"]
-    assert "3.36 s" in last["label"]
+    assert "3.86 s" in last["label"]
     with PIL.Image.open(io.BytesIO(file_store.read(first["key"]))) as sheet:
         assert _rgb(sheet, 100, 285)[1] > 230
         assert (

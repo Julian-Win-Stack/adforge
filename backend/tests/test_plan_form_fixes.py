@@ -84,7 +84,7 @@ def test_the_ads_own_length_is_saved_outside_the_usual_band(
     assert changed.startswith("Changed the plan:")
     assert "under 15" in changed.split("These findings are advice")[1]
     job.refresh_from_db()
-    assert job.target_seconds == 12
+    assert job.target_seconds == 13
 
     impossible = free_scene(text_only=True, seconds=32_767)
     producer.told(
@@ -97,7 +97,7 @@ def test_the_ads_own_length_is_saved_outside_the_usual_band(
         refused = results_of(tool)[-1]
         assert refused.startswith("Refused:") and "32,767 seconds" in refused
     job.refresh_from_db()
-    assert job.target_seconds == 12
+    assert job.target_seconds == 13
     assert list(job.scenes.order_by("number").values_list("seconds", flat=True)) == [5, 5]
 
 

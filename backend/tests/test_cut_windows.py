@@ -81,7 +81,7 @@ def test_a_cut_window_joins_only_those_frames_of_a_saved_clip(
 
     result = results_of("set_cut_windows")[-1]
     assert "Scene 2" in result and "1.2 to 3.6" in result and "2.3 to 4.7" in result
-    assert "End card starts at 7" in result and "10 seconds" in result
+    assert "End card starts at 7" in result and "10.4 seconds" in result
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
     producer.told("Join that version", ("assemble_ad", {}), "Here's the new cut.")
 
@@ -93,7 +93,7 @@ def test_a_cut_window_joins_only_those_frames_of_a_saved_clip(
         2.3,
         4.7,
     )
-    assert revised.seconds == 10
+    assert revised.seconds == 10.4
     for at in (2.45, 4.45):
         red, _, blue = cast(
             tuple[int, int, int],
