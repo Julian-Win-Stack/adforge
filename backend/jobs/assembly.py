@@ -71,7 +71,10 @@ SAFE_RIGHT = FRAME_WIDTH // 10
 # Assembly re-encodes the whole ad, which takes a while for a long one at full size.
 TIMEOUT_SECONDS = 600
 
-# Encode the pictures once, before the mix is measured. The final mux copies them.
+# Encode the pictures once, before the mix is measured. The final mux copies them. The
+# encoder is told the frame rate: the joined pictures come out of concat without one, and
+# ffmpeg 7 then hands x264 a million frames a second, which labels the ad H.264 level 6.2.
+# iPhones refuse to play a video labelled above 5.2 (#1406); at 25 it is labelled 4.0.
 VIDEO_ENCODING = (
     "-c:v",
     "libx264",
@@ -79,6 +82,8 @@ VIDEO_ENCODING = (
     "veryfast",
     "-pix_fmt",
     "yuv420p",
+    "-r",
+    str(FRAME_RATE),
 )
 
 

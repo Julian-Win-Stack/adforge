@@ -57,6 +57,11 @@ def copy_to(key: str, path: Path) -> None:
         shutil.copyfileobj(stored, output)
 
 
+def path_of(key: str) -> Path:
+    """Where the stored file is on this machine's disk, for a fix made to it in place."""
+    return Path(default_storage.path(key))
+
+
 def url(key: str) -> str:
     return default_storage.url(key)
 
