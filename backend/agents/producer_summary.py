@@ -16,9 +16,9 @@ from chat.models import Message, Session
 from gateway.anthropic_adapter import summary_cut
 from gateway.gateway import summarize_producer
 from gateway.models import ModelCall
-from gateway.types import Happened, Image, Said, Shown, Summary, Turn
+from gateway.types import Happened, Image, Said, Shown, Summary, ToolUse, Turn
 from jobs import notices
-from jobs.models import SceneStep
+from jobs.models import Product, SceneStep
 
 from .models import ProducerSummary, SystemNote
 
@@ -409,6 +409,8 @@ def _add_recovery_note(
         "Use read_ad, see, see_page or read_earlier_call to see them again. "
         f"{photos_line}"
     )
+    if page := _page_words_after_summary(attempt.session, kept):
+        text += f"\n\n{page}"
     if tip_files:
         text += "\n\nAdvice for the current step\n\n" + "\n\n".join(
             playbooks.read(page) for page in tip_files
@@ -421,6 +423,21 @@ def _add_recovery_note(
         read_at=saved_at,
     )
     attempt.tip_files = [*tip_files, *retained_note_tips]
+
+
+def _page_words_after_summary(session: Session, kept: Sequence[Happened]) -> str:
+    """The page's words when no turn kept word for word holds them: the status note leaves
+    them out, so the Producer has them once in its conversation (#1390)."""
+    from .page_for_producer import PAGE_HEADING, page_words
+
+    product = Product.objects.filter(session=session).first()
+    if product is None or not product.page_text:
+        return ""
+    for item in kept:
+        text = item.result if isinstance(item, ToolUse) else getattr(item, "text", "")
+        if PAGE_HEADING in text:
+            return ""
+    return "\n".join(page_words(product))
 
 
 def _photos_after_summary(

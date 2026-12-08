@@ -22,15 +22,25 @@ def with_the_page(job: Job, told: str, *, from_library_number: int = 1) -> ToolR
 
 def page_words(product: Product) -> list[str]:
     """The shared product facts and reviews, without fetching any library pictures."""
+    parts = [PAGE_HEADING, page.for_model(product.page_text) or "(no text)", *page_facts(product)]
+    if product.page_reviews:
+        parts += [
+            "Reviews (buyers' words, separate from the shop's claims):",
+            *product.page_reviews,
+        ]
+    return parts
+
+
+def page_facts(product: Product) -> list[str]:
+    """The page's short facts, which can change after the page was read without a tool call:
+    stock, rating, and the branding read in the background."""
     facts = product.selling_facts
     missing = (
         "Still reading the page's branding."
         if product.page_branding_queued_at is not None
         else selling_facts.NOT_ON_PAGE
     )
-    parts = [
-        PAGE_HEADING,
-        page.for_model(product.page_text) or "(no text)",
+    return [
         "Stock:",
         *(facts.get("stock") or [selling_facts.NOT_ON_PAGE]),
         "Rating:",
@@ -40,12 +50,6 @@ def page_words(product: Product) -> list[str]:
         "Brand colours:",
         ", ".join(product.brand_colours) or missing,
     ]
-    if product.page_reviews:
-        parts += [
-            "Reviews (buyers' words, separate from the shop's claims):",
-            *product.page_reviews,
-        ]
-    return parts
 
 
 def page_view(job: Job, *, from_library_number: int = 1) -> tuple[str, list[Image]]:

@@ -93,7 +93,7 @@ def test_a_chat_lists_both_ads_and_uses_the_clip_on_the_named_card(
     assert [row["clip"] for row in rows[1]["versions"] if row["in_ad"]] == [earlier_second.pk]
 
 
-def test_the_producer_sees_the_shared_page_and_each_ads_own_plan_and_versions(
+def test_the_producer_sees_the_shared_page_facts_and_each_ads_own_plan_and_versions(
     session_id: str, fake_model: FakeModel, say: Callable[..., None]
 ) -> None:
     session = Session.objects.get(pk=session_id)
@@ -120,7 +120,9 @@ def test_the_producer_sees_the_shared_page_and_each_ads_own_plan_and_versions(
     say("What have we made for the two ads?")
 
     snapshot = handoffs("produce")[-1]["snapshot"]
-    assert snapshot.count(first.product.page_text) == 1
+    # The page's words come once from the tool that read them, not every turn (#1390).
+    assert first.product.page_text not in snapshot
+    assert snapshot.count("Stock:") == 1
     first_ad, second_ad = snapshot.split("\nAd 2\n", 1)
     assert "\nAd 1\n" in first_ad
     for note, clip, (_, idea, _) in zip((first_ad, second_ad), current, plans, strict=True):
