@@ -968,8 +968,8 @@ def test_typed_go_on_a_later_open_card_creates_another_ad(
             "Hot all morning",
             15,
             "Use the agent's picks.\nWhich idea? “Hot all morning” (Product in use, 15 s)",
-            17,
-            "The ad runs 17 seconds, including the end card.",
+            18,
+            "The ad runs 18 seconds, including the end card.",
         ),
         (
             {"choices": {"plan": 2, "length": 0}},
@@ -977,8 +977,8 @@ def test_typed_go_on_a_later_open_card_creates_another_ad(
             30,
             "Which idea? “Ten-year guarantee” (Comparison, 30 s)"
             "\nHow long should the ad be? The length the idea needs",
-            17,
-            "The ad runs 17 seconds, including the end card.",
+            18,
+            "The ad runs 18 seconds, including the end card.",
         ),
         (
             {"choices": {"plan": 2, "length": 1}},
@@ -1013,7 +1013,7 @@ def test_a_card_answer_plans_at_the_chosen_ideas_length(
     }
     _card_shown(producer, product_page_url, card=card)
     card_id = _the_card(api, session_id)["id"]
-    # The plan's three 5-second scenes and the end card run 17 seconds.
+    # The plan's three 5-second scenes and the end card run 18 seconds.
     producer.fake_model.respond(
         "produce", turn(calls=[_write_plan()]), turn(says="Here's the plan.")
     )
@@ -1061,7 +1061,7 @@ def test_a_card_takes_one_answer(
 @pytest.mark.parametrize(
     ("words", "idea_number", "seconds", "length_answer", "planned"),
     [
-        ("Go with the second idea.", 2, 30, None, 17),
+        ("Go with the second idea.", 2, 30, None, 18),
         ("Make it 30", 1, 30, 2, 30),
         ("Make idea 2 and make it 30", 2, 30, 2, 30),
         ("Make it 45 seconds.", 1, 45, None, 45),
@@ -1098,11 +1098,11 @@ def test_a_typed_go_uses_the_ideas_length_unless_the_owner_changes_it(
     assert ("agent", f"I'll make “{title}”, about {seconds} seconds.\nOpens on {title}.") in chat(
         api, session_id
     )
-    # A length the owner typed stays; otherwise the 17-second plan keeps its own length.
+    # A length the owner typed stays; otherwise the 18-second plan keeps its own length.
     job = Job.objects.get()
     assert job.target_seconds == planned
     assert job.chosen_plan is not None
-    assert job.chosen_plan["length_by_owner"] is (planned != 17)
+    assert job.chosen_plan["length_by_owner"] is (planned != 18)
     idea = IDEAS[idea_number - 1]
     [go] = results_of("take_owners_idea")
     assert CARD["special"] in go
@@ -2279,7 +2279,7 @@ def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
 ) -> None:
     _card_shown(producer, product_page_url)
     card_id = _the_card(api, session_id)["id"]
-    # Three 7-second scenes and the 3-second end card of an ad over 20 seconds: 24 seconds.
+    # Three 7-second scenes and the end card: 24 seconds.
     # Repeating the idea's 15 seconds as the target is not the owner asking for a length.
     producer.fake_model.respond(
         "produce", turn(calls=[_plan_of(7, target_seconds=15)]), turn(says="Planned.")
@@ -2289,7 +2289,7 @@ def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
     assert job.target_seconds == 24
     assert "The ad runs 24 seconds, including the end card." in results_of("write_plan")[0]
 
-    # The 33-, 12- and 19-second replans save, even when the Producer repeats the
+    # The 33-, 13- and 20-second replans save, even when the Producer repeats the
     # original idea's 15 seconds as its target.
     producer.told(
         "Change the plan.",
@@ -2302,15 +2302,15 @@ def test_without_the_owners_length_each_plan_keeps_the_length_it_needs(
     over, under, kept = results_of("write_plan")[1:]
     assert "The ad runs 33 seconds" in over
     assert "33 seconds, over 30" in over.split("These findings are advice")[1]
-    assert "The ad runs 12 seconds" in under
-    assert "12 seconds, under 15" in under.split("These findings are advice")[1]
-    assert "The ad runs 19 seconds" in kept
+    assert "The ad runs 13 seconds" in under
+    assert "13 seconds, under 15" in under.split("These findings are advice")[1]
+    assert "The ad runs 20 seconds" in kept
     job.refresh_from_db()
-    assert job.target_seconds == 19
+    assert job.target_seconds == 20
     assert job.chosen_plan is not None
     assert job.chosen_plan["length_by_owner"] is False
 
-    # A scene edit keeps the ad at its own length: 5.5 + 9 + 5.5 seconds and a 3-second end card.
+    # A scene edit keeps the ad at its own length: 5.5 + 9 + 5.5 seconds and the end card.
     from .test_write_plan import free_scene_from
 
     longer = free_scene_from(plan_for_scenes(PLAN, seconds=5.5)["scenes"][1]) | {"seconds": 9}
@@ -2367,7 +2367,7 @@ def test_the_owners_first_length_fixes_every_ideas_length(
     )
 
     [refused] = results_of("show_plan_card")[:1]
-    assert "23.4 seconds" in refused
+    assert "24 seconds" in refused
     assert "asked for 20" in refused
     assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
     card = _the_card(api, session_id)

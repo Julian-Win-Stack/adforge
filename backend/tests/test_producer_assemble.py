@@ -149,7 +149,7 @@ def test_the_scenes_are_assembled_into_one_ad_that_plays_in_the_chat(
 ) -> None:
     assemble(fake_model, say, review=True)
 
-    assert results_of("assemble_ad")[0].startswith("Assembled the ad (version 1, 18 seconds)")
+    assert results_of("assemble_ad")[0].startswith("Assembled the ad (version 1, 18.4 seconds)")
     (ad,) = ads()
     # The three 5-second clips, then the end card.
     assert (ad.version, ad.scene, ad.seconds) == (1, None, 15.0 + END_CARD_SECONDS)
@@ -457,7 +457,7 @@ def test_an_ad_already_assembled_is_handed_back_and_charges_nothing(
     assert len(ads_shown(api, session_id)) == 1
     answer = results_of("assemble_ad")[-1]
     assert answer.startswith("The ad was already assembled")
-    assert "version 1, 18 seconds" in answer
+    assert "version 1, 18.4 seconds" in answer
     assert "0.2" in answer and "0.9" in answer
     assert "one world across the cuts" in answer
 
@@ -518,7 +518,7 @@ def test_the_music_mix_is_kept_through_a_new_cut_and_can_reset(
     say("Shorten the opening.")
     assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 3,")
     assert levels in results_of("assemble_ad")[-1]
-    assert "1 from second 14 to 15.5." in results_of("assemble_ad")[-1]
+    assert "1 from second 14 to 15.9." in results_of("assemble_ad")[-1]
     assert Job.objects.get().music_mix == choice
 
     fake_model.respond(
@@ -561,17 +561,21 @@ def test_the_music_mix_is_kept_through_a_new_cut_and_can_reset(
         ),
         (
             {"moments": [{"start": 16, "end": 19, "level": 0.4}]},
-            "Music moment 1 plays from second 16 to 18, fitted by code into the 18-second ad.",
-            {"under_voice": 0.2, "alone": 0.9, "moments": [{"start": 16, "end": 18, "level": 0.4}]},
+            "Music moment 1 plays from second 16 to 18.4, fitted by code into the 18.4-second ad.",
+            {
+                "under_voice": 0.2,
+                "alone": 0.9,
+                "moments": [{"start": 16, "end": 18.4, "level": 0.4}],
+            },
         ),
         (
             {"moments": [{"start": 10, "end": 9, "level": 0.4}]},
-            "Music moment 1 plays from second 9 to 10, fitted by code into the 18-second ad.",
+            "Music moment 1 plays from second 9 to 10, fitted by code into the 18.4-second ad.",
             {"under_voice": 0.2, "alone": 0.9, "moments": [{"start": 9, "end": 10, "level": 0.4}]},
         ),
         (
             {"moments": [{"start": 19, "end": 20, "level": 0.4}]},
-            "Music moment 1 was dropped because it has no duration within the 18-second ad.",
+            "Music moment 1 was dropped because it has no duration within the 18.4-second ad.",
             None,
         ),
     ],
