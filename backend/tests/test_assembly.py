@@ -399,6 +399,37 @@ def test_clips_of_different_sizes_and_frame_rates_are_joined_into_one_ad_at_1080
     assert assembly.seconds_of(ad) == pytest.approx(4, abs=0.1)
 
 
+def h264_level(video: Path) -> int:
+    """The H.264 level a video says it needs, times ten (40 is level 4.0), as ffprobe reads
+    it. A phone's player refuses a video that says it needs more than its chip decodes."""
+    probed = subprocess.run(
+        [settings.FFPROBE, "-v", "error", "-select_streams", "v", "-show_streams", "-of", "json"]
+        + [str(video)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    (stream,) = json.loads(probed.stdout)["streams"]
+    return int(stream["level"])
+
+
+def test_a_finished_ad_says_it_needs_no_more_than_a_phone_decodes(tmp_path: Path) -> None:
+    # iPhones refuse a video labelled above level 5.2; ads labelled 6.2 played on laptops
+    # but showed a crossed-out play button on every iPhone. 1080x1920 at 25 frames a
+    # second fits level 4.0, the label phone videos and other ad tools' videos carry.
+    parts = [(clip(tmp_path, "scene-1", seconds=2), a_cut(1, picture=(0, 2, 0, 2)))]
+    ad = tmp_path / "ad.mp4"
+
+    assembly.join(parts, ad, music=music(tmp_path, seconds=2), drawn=[])
+
+    assert h264_level(ad) == 40
+    # ffmpeg 6, as on CI, works the rate out by itself; ffmpeg 7, as on the cloud machines,
+    # only knows it when told, and labels the ad 6.2 otherwise.
+    rate = assembly.VIDEO_ENCODING.index("-r") + 1
+    assert assembly.VIDEO_ENCODING[rate] == str(assembly.FRAME_RATE)
+
+
 def test_clips_a_few_pixels_apart_in_size_are_joined(tmp_path: Path) -> None:
     # Two B-roll clips of one ad from the video model's two filming modes: scaled to the
     # ad's frame, their pixels would be a hair off square, each by a different amount, which
