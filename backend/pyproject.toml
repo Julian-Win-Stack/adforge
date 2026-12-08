@@ -25,6 +25,8 @@ dependencies = [
     "scipy>=1.18.1",
     "sentry-sdk>=2.0",
     "tinycss2>=1.4.0",
+    # Runs the sharpening model on CPU (jobs/sharpen.py); Linux takes the CPU-only build.
+    "torch>=2.15.0",
     "yt-dlp==2026.10.26",
 ]
 
@@ -41,6 +43,14 @@ dev = [
     "pytest-xdist>=3.8.0",
     "ruff>=0.16.8",
 ]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.ruff]
 line-length = 100
@@ -86,6 +96,7 @@ markers = [
     "real_ffmpeg: run ffmpeg every time, never replaying an earlier run",
     "real_words_page: draw a words page with Chromium and run ffmpeg without replay",
     "without_end_card_rules: historical marker for fixtures written before planner removal",
+    "real_sharpening: run the real sharpening model; skipped where its weights file is missing",
     "slow: commits to the database or draws a words page; the fast run is -m \"not slow\"",
 ]
 # Langfuse's retry library, not our code.

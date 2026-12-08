@@ -124,7 +124,7 @@ def needs_extension(photo: str, method: FitChoice) -> bool:
     if method == "crop":
         return False
     try:
-        width, height = _opened(photo).size
+        width, height = opened(photo).size
     except OSError, PIL.Image.DecompressionBombError:
         # Let fit give the reason for a photo it cannot open.
         return False
@@ -133,14 +133,14 @@ def needs_extension(photo: str, method: FitChoice) -> bool:
 
 def detail_source(
     key: str, how: FitMethod, focus_x: int, focus_y: int, *, feather: int | None = None
-) -> DetailSource | None:
-    """Use native pixels in the close frame when the source has more pixels than the frame."""
+) -> DetailSource:
+    """The photo at `key` placed as the starting frame placed it, so a close frame is cut from,
+    and counts, the photo's own pixels whatever its size. `key` may also be a copy of that
+    photo at another size: the placement is kept in proportions of the picture."""
     try:
-        original = _opened(key)
+        original = opened(key)
     except (OSError, PIL.Image.DecompressionBombError) as error:
         raise OriginalNotReadable(str(error)) from error
-    if original.width * original.height <= FRAME_WIDTH * FRAME_HEIGHT:
-        return None
     return DetailSource(original, how, focus_x, focus_y, feather)
 
 
@@ -210,7 +210,7 @@ def fit(
     (percent of its width and height) or extended with drawn bands. Old calls without a
     choice use the former width rule. `extended` reuses bands previously drawn for the call."""
     try:
-        picture = _opened(photo)
+        picture = opened(photo)
     except (OSError, PIL.Image.DecompressionBombError) as error:
         raise PhotoNotFitted("the photo file could not be opened") from error
     box = _fit_crop_box(picture.size, method, focus_x, focus_y)
@@ -269,7 +269,7 @@ def _extended(
             keep_shape=True,
         )
     try:
-        drawn = _opened(key)
+        drawn = opened(key)
     except (OSError, PIL.Image.DecompressionBombError) as error:
         raise PixelsNotPasted("the extended picture could not be opened") from error
     if abs(drawn.width / drawn.height - TALL) > SHAPE_TOLERANCE:
@@ -645,7 +645,7 @@ def _crop_box(size: tuple[int, int], focus_x: int, focus_y: int) -> Box:
     return (left, 0, left + kept, height)
 
 
-def _opened(key: str) -> PIL.Image.Image:
+def opened(key: str) -> PIL.Image.Image:
     """The picture at `key` upright, as a phone's note in it says, with any see-through
     background laid on white."""
     with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
