@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from rest_framework.test import APIClient
 
+from agents import plan_card
 from agents.models import ToolCall
 from gateway.fake import turn
 from jobs.models import PlanCard
@@ -98,7 +99,7 @@ def test_a_choice_the_card_has_not_got_is_dropped_and_the_rest_kept(
         notes={"1": "At night."},
         ideas=[1],
         own_ticks=True,
-        choices={"question_1": 5, "question_9": 0, "plan": 0, "length": 0},
+        choices={"question_1": 5, "question_9": 0, "plan": 0, "length": 0, "length ": -1},
         answered=["question_9", "plan", "length"],
     )
 
@@ -156,6 +157,7 @@ def test_a_second_round_of_notes_keeps_the_first_rounds_answers(
 
     assert sent.status_code == 201, sent.json()
     shown = _cards(api, session_id)[-1]
+    # Idea 2, ticked by code in round 1, was shown ticked in full and left: it stays.
     assert shown["ticked"] == [0, 1]
     assert shown["chosen"] == {"question_1": 1, "length": 1}
     assert shown["answered"] == ["length", "question_1"]
@@ -198,4 +200,4 @@ def test_the_producer_is_told_the_answers_are_kept(
     _change(api, session_id, old.pk, notes={"1": "At night."}, ideas=[0], own_ticks=False)
 
     result = ToolCall.objects.get(tool="change_ideas").result
-    assert "ticks and answers so far are kept on the card" in result
+    assert plan_card.KEPT_ON_CARD in result

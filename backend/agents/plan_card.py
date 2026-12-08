@@ -723,6 +723,7 @@ OWNER_DRAFT = "owner_draft"
 CHOSEN = "chosen"
 ANSWERED = "answered"
 OWN_TICKS = "own_ticks"
+KEPT_ON_CARD = "The owner's ticks and answers so far are kept on the card, so don't ask them again."
 
 
 class ChangeIdeas(Tool):
@@ -808,6 +809,8 @@ class ChangeIdeas(Tool):
             kept_ticks = draft.get("ideas", []) if draft.get(OWN_TICKS, True) else []
             # The agent's untouched pick is not kept: only the rewritten ideas show in full,
             # so a folded tick the owner never made would make an idea they did not choose.
+            # The new ticks count as the owner's: they saw each rewritten idea ticked in full
+            # and left it, so a later round keeps it.
             new[OWNER_DRAFT] = {
                 **draft,
                 "ideas": sorted({*kept_ticks, *new[CHANGED]}),
@@ -832,8 +835,7 @@ class ChangeIdeas(Tool):
             card.save(update_fields=["replaced_at"])
             call.result = (
                 f"The Ideas card is shown with {_named(numbers)} rewritten; the other ideas, "
-                "the questions and the rest of the card were copied word for word. The owner's "
-                "ticks and answers so far are kept on the card, so don't ask them again."
+                f"the questions and the rest of the card were copied word for word. {KEPT_ON_CARD}"
             )
             if changed:
                 call.result += f" Code changed: {'; '.join(changed)}."
@@ -880,7 +882,7 @@ def ask_changes(
             raise NotAChoice("Write what should change in an idea.")
         if any(not 0 <= index < len(ideas) for index in [*kept, *ticked]):
             raise NotAChoice("That idea isn't on this card.")
-        later = _answerable(card)
+        answerable = _answerable(card)
         before = card.card.get(OWNER_DRAFT, {})
         draft: dict[str, Any] = {
             "ideas": sorted(set(ticked)),
@@ -888,16 +890,17 @@ def ask_changes(
             "answers": {
                 key: words.strip()
                 for key, words in (answers or {}).items()
-                if words.strip() and key in later
+                if words.strip() and key in answerable
             },
-            # A card that came back after a change hides what was answered before, so the
-            # page may send only what changed on it: keep the earlier round's answers.
+            # The page sends its whole state, but a card that came back after a change hides
+            # what was answered before: the earlier round's answers are kept either way, so
+            # a saved answer never leaves a later draft.
             CHOSEN: {
                 **_kept_choices(card, before.get(CHOSEN, {})),
                 **_kept_choices(card, choices or {}),
             },
             ANSWERED: sorted(
-                {key for key in [*before.get(ANSWERED, []), *(answered or [])] if key in later}
+                {key for key in [*before.get(ANSWERED, []), *(answered or [])] if key in answerable}
             ),
         }
         if own_ticks is not None:
@@ -999,15 +1002,16 @@ def shown(card: PlanCard) -> dict[str, object]:
         view["longer"] = "Want 30 seconds? Say so in the chat."
     else:
         box = card.card.get(GIFT_BOX)
+        draft = card.card.get(OWNER_DRAFT, {})
         view.update(
             buy=card.card["buy"],
             pick_why=card.card["pick_why"],
-            ticked=card.card.get(OWNER_DRAFT, {}).get("ideas"),
-            own_idea=card.card.get(OWNER_DRAFT, {}).get("idea", ""),
-            typed=card.card.get(OWNER_DRAFT, {}).get("answers", {}),
-            chosen=card.card.get(OWNER_DRAFT, {}).get(CHOSEN, {}),
-            answered=card.card.get(OWNER_DRAFT, {}).get(ANSWERED, []),
-            own_ticks=card.card.get(OWNER_DRAFT, {}).get(OWN_TICKS),
+            ticked=draft.get("ideas"),
+            own_idea=draft.get("idea", ""),
+            typed=draft.get("answers", {}),
+            chosen=draft.get(CHOSEN, {}),
+            answered=draft.get(ANSWERED, []),
+            own_ticks=draft.get(OWN_TICKS),
             gift_box={"url": file_store.url(box["file"])} if box else None,
         )
     return view

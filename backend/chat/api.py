@@ -978,9 +978,8 @@ class PlanCardChangesSerializer(serializers.Serializer[None]):
     )
     # The choice shown as chosen under each later question, the keys of the questions
     # answered, and whether the ticks are the owner's own; the card that comes back keeps them.
-    choices = serializers.DictField(
-        child=serializers.IntegerField(min_value=0), required=False, default=dict
-    )
+    # Bad keys and indexes are dropped by plan_card.ask_changes, not refused.
+    choices = serializers.DictField(child=serializers.IntegerField(), required=False, default=dict)
     answered = serializers.ListField(
         child=serializers.CharField(max_length=64), required=False, default=list, max_length=50
     )

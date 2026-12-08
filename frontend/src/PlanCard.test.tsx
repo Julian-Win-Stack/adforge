@@ -1123,7 +1123,8 @@ test("typed answers go with change notes and come back on the new card", async (
     ideas: [0],
     answers: { length: "20 s" },
     choices: { question_1: 0 },
-    answered: [],
+    // A typed answer, also one restored from an older draft, counts as answered.
+    answered: ["length"],
     own_ticks: false,
   });
 });
@@ -1249,6 +1250,29 @@ test("with one of two questions answered before, the card asks only the other", 
   await userEvent.click(card.getByRole("button", { name: "Next" }));
   expect(card.getByText("How long should the ad be?")).toBeTruthy();
   expect(card.getByRole("button", { name: "Make this ad" })).toBeTruthy();
+});
+
+test("a card without a rewritten idea, or one opened to read, asks every question", async () => {
+  const draft = { chosen: { question_1: 1 }, answered: ["length", "question_1"] };
+  const onAnswer = async () => {};
+  render(<PlanCardView card={askingCard(draft)} state="open" answer={null} onAnswer={onAnswer} />);
+  expect(screen.getByText("Question 1 of 3")).toBeTruthy();
+  expect(screen.queryByText(/Your answers are kept/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show" })).toBeNull();
+  cleanup();
+
+  render(
+    <PlanCardView
+      card={cameBack({ ...draft, state: "replaced" })}
+      state="replaced"
+      answer={null}
+      onAnswer={onAnswer}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Replaced by a newer card" }));
+  expect(screen.getByText("Question 1 of 3")).toBeTruthy();
+  // Every idea in full: the pick and the third idea share the scarf's opening.
+  expect(screen.getAllByText(SCARF.opens)).toHaveLength(2);
 });
 
 test("Change answers brings the kept questions back as steps with the owner's choices", async () => {

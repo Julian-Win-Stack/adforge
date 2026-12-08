@@ -157,7 +157,11 @@ export function PlanCardView({
         )
       : {}),
   }));
-  const kept = modern
+  // Only an open card that came back after a change leaves out what was answered before;
+  // a card opened to read, or one without a rewritten idea, asks every question as before.
+  const cameBack =
+    modern && state === "open" && (plans?.choices.some((choice) => choice.changed) ?? false);
+  const kept = cameBack
     ? questions.filter((question) => card.answered?.includes(question.key)).map(({ key }) => key)
     : [];
   // "Change answers" makes the kept questions steps again.
@@ -301,7 +305,7 @@ export function PlanCardView({
     })
     .filter(Boolean)
     .join(" · ");
-  const folding = !readOnly && plans?.choices.some((choice) => choice.changed);
+  const folding = cameBack;
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
   // On an Ideas card the box's words go with the ticks; the agent reads whether they change
   // the ticked ideas or are a new one.
@@ -342,7 +346,7 @@ export function PlanCardView({
         choices: chosen,
         answered: questions
           .map(({ key }) => key)
-          .filter((key) => kept.includes(key) || answeredHere.includes(key)),
+          .filter((key) => kept.includes(key) || answeredHere.includes(key) || key in typedAnswers),
         own_ticks: ownTicks,
       });
       setNotes({});
