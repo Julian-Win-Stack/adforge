@@ -6,7 +6,7 @@ from typing import Any
 from django.core.management.base import BaseCommand
 
 from adforge import file_store
-from chat.models import Attachment
+from chat.models import Attachment, Message
 from jobs import phone_labels
 
 
@@ -15,7 +15,11 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         keys = list(
-            Attachment.objects.filter(kind=Attachment.Kind.VIDEO, file__endswith=".mp4")
+            Attachment.objects.filter(
+                kind=Attachment.Kind.VIDEO,
+                message__role=Message.Role.AGENT,
+                file__endswith=".mp4",
+            )
             .order_by("file")
             .values_list("file", flat=True)
             .distinct()

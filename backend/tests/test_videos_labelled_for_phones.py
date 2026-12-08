@@ -76,10 +76,10 @@ def probed(data: bytes) -> Probed:
     return Probed(int(picture["level"]), len(found), frames.stdout.strip())
 
 
-def finished_ad(chat: Session, data: bytes) -> Attachment:
+def finished_ad(chat: Session, data: bytes, *, role: str = "agent") -> Attachment:
     message = messages.add(
         chat,
-        role=Message.Role.AGENT,
+        role=Message.Role(role),
         text="Here is your ad.",
         carrying=[messages.AttachedFile(Attachment.Kind.VIDEO, file_store.save("ad.mp4", data))],
     )
@@ -94,6 +94,7 @@ def test_an_ad_labelled_beyond_a_phone_is_relabelled_in_place_and_its_link_plays
     fine = video(level="3.0")
     old_ad = finished_ad(chat, too_high)
     new_ad = finished_ad(chat, fine)
+    owners_own = finished_ad(chat, too_high, role="user")
     message = Message.objects.get(attachments=old_ad)
     link = owner.post(
         f"/api/sessions/{chat.pk}/messages/{message.seq}/attachments/1/share/"
@@ -114,5 +115,6 @@ def test_an_ad_labelled_beyond_a_phone_is_relabelled_in_place_and_its_link_plays
     got = Client().get(f"/shared/{token}/video.mp4")
     assert isinstance(got, FileResponse)
     assert b"".join(got.streaming_content) == relabelled
-    # A video a phone already plays is left exactly as it was.
+    # A video a phone already plays is left exactly as it was, and so is the owner's own file.
     assert hashlib.sha256(file_store.read(new_ad.file)).digest() == hashlib.sha256(fine).digest()
+    assert file_store.read(owners_own.file) == too_high

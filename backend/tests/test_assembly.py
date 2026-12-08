@@ -424,6 +424,10 @@ def test_a_finished_ad_says_it_needs_no_more_than_a_phone_decodes(tmp_path: Path
     assembly.join(parts, ad, music=music(tmp_path, seconds=2), drawn=[])
 
     assert h264_level(ad) == 40
+    # ffmpeg 6, as on CI, works the rate out by itself; ffmpeg 7, as on the cloud machines,
+    # only knows it when told, and labels the ad 6.2 otherwise.
+    rate = assembly.VIDEO_ENCODING.index("-r") + 1
+    assert assembly.VIDEO_ENCODING[rate] == str(assembly.FRAME_RATE)
 
 
 def test_clips_a_few_pixels_apart_in_size_are_joined(tmp_path: Path) -> None:
