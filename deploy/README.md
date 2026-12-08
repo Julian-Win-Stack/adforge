@@ -37,7 +37,10 @@ DJANGO_DEBUG=0
 DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS names>,localhost,127.0.0.1,backend   commas only, no spaces; the first makes manage.py invite links and share links
 # PUBLIC_APP_URL=https://app.<domain>   share links name it; default https:// + DJANGO_ALLOWED_HOSTS' first entry
 ADFORGE_MACHINE_KEY=<long random>   scripts on the machine send it (python3 -c "import secrets; print(secrets.token_urlsafe(48))")
-# WORKER_CONCURRENCY=48          how many tasks the one worker runs at once
+# WORKER_CONCURRENCY=48          how many tasks the one worker runs at once. Each scene step
+#                                holds one for its whole run, and a 3-ad chat peaks at 16-24.
+#                                An idle slot uses ~0.23 GB, a busy one up to the line below,
+#                                so size it to RAM: 128 on 64 GB (~5 chats), 80 on 32 GB (~3)
 # WORKER_MAX_MEMORY_KB=1500000   a worker process past this is replaced after its task
 ```
 
