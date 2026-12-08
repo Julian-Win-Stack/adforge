@@ -34,15 +34,26 @@ def holds_the_page(conversation: Sequence[Happened]) -> bool:
 
 def give_page_once(session: Session, conversation: Sequence[Happened]) -> bool:
     """Add a note with the page's words when the Producer's conversation, as it will be shown,
-    has none: the status note leaves them out (#1390). Covers a chat summarized before the
-    page went into the summary recovery note, and a read whose answer had no page (no product
-    photo yet). Says whether a note was added."""
+    has none and no pasted-page note asks for see_page: the status note leaves them out
+    (#1390). Covers a chat summarized before the page went into the summary recovery note,
+    and a read whose answer had no page (no product photo yet). Says whether a note was
+    added."""
     from .producer_summary import with_summaries
 
     product = Product.objects.filter(session=session).first()
     if product is None or not product.page_text:
         return False
-    if holds_the_page(with_summaries(session, conversation)):
+    shown = with_summaries(session, conversation)
+    if holds_the_page(shown):
+        return False
+    # A pasted page's note already tells the Producer to call see_page for it.
+    pasted = {
+        f"note:{pk}"
+        for pk in session.system_notes.filter(kind=SystemNote.Kind.PAGE_PASTED).values_list(
+            "pk", flat=True
+        )
+    }
+    if any(item.source_id in pasted for item in shown):
         return False
     SystemNote.objects.create(
         session=session, kind=SystemNote.Kind.PAGE_WORDS, text="\n".join(page_words(product))
