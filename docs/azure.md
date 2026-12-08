@@ -48,6 +48,52 @@ export ADFORGE_MACHINE_KEY=$(grep '^ADFORGE_MACHINE_KEY=' /srv/adforge/deploy/.e
 - Keep `QUALITY_CHECKS` on. Watch RAM; one worker runs up to `WORKER_CONCURRENCY` (48) tasks.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker`.
 
+## Moving chats between deployments
+
+Two commands move chats (sessions) with every row and file they hold from one deployment to another, as from the prototype box to the live app. Only on the owner's word. The rows keep their session ids; a chat already on the receiving side is skipped, so a retry adds nothing.
+
+1. **Export** on the sending box, into a new folder inside the backend container. A chat still making something is refused with the reason; the rest are exported.
+
+   ```bash
+   docker compose -f deploy/compose.yml exec -T backend \
+     python manage.py export_sessions /tmp/moved-chats --email <owner email>   # or --session <id> (repeat)
+   ```
+
+   On code without the command (older than this section), pipe the module from `main` into the shell instead:
+
+   ```bash
+   git fetch origin main
+   git show origin/main:backend/chat/session_export.py | docker compose -f deploy/compose.yml exec -T \
+     -e ADFORGE_EXPORT_TO=/tmp/moved-chats -e ADFORGE_EXPORT_EMAIL=<owner email> \
+     backend python manage.py shell
+   ```
+
+   (`ADFORGE_EXPORT_SESSIONS=<id>,<id>` in place of the email exports chats by id.) Then copy it out: `docker compose -f deploy/compose.yml cp backend:/tmp/moved-chats ./moved-chats`.
+
+2. Carry `moved-chats/` to the receiving box and copy it in: `docker compose -f deploy/compose.yml cp ./moved-chats backend:/tmp/moved-chats`.
+
+3. **Take a database backup first**: `deploy/backup.sh`.
+
+4. **Dry run**, which writes nothing: it lists the chats, their owners and folders, the rows per table, the files and their bytes, and anything it refuses.
+
+   ```bash
+   docker compose -f deploy/compose.yml exec -T backend \
+     python manage.py import_sessions /tmp/moved-chats --dry-run
+   ```
+
+5. **Import**: the same without `--dry-run`. It is all or nothing.
+
+   ```bash
+   docker compose -f deploy/compose.yml exec -T backend python manage.py import_sessions /tmp/moved-chats
+   ```
+
+What the import refuses, writing nothing:
+
+- **Tables of another shape**: the two deployments' applied migrations differ for the exported apps. Deploy the same `main` on both sides (merge `main` into a prototype branch first), export again.
+- **No account with the owner's email**: invite it first, or give every chat to one account with `--owner <email>`.
+
+Each chat goes to its owner's account with the same email and into that owner's folder of the same name (made when missing). Its files are saved under `moved/<session id>/` on the receiving side, and every row naming them is changed to match; a file the export lacks is named under `moved/<session id>/missing/`, so it never opens another chat's file.
+
 ## Running tests on Azure
 
 The test suite runs in GitHub Actions (`.github/workflows/ci.yml`) on every PR, and locally. The production containers don't hold the test dependencies or a test database, so don't run `pytest` on the VM.
