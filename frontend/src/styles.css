@@ -1950,6 +1950,10 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-13);
 }
 
+.plan-card-on-hold {
+  margin: 0;
+}
+
 .attachments {
   display: flex;
   flex-wrap: wrap;
@@ -2394,9 +2398,25 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 .working-waiting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-top: 22px;
   color: var(--text-3);
   font-size: var(--font-size-13);
+}
+
+/* Back to an open Ideas card that scrolled away. */
+.working-waiting-link {
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.working-waiting-link:hover {
+  color: var(--text);
 }
 
 @media (prefers-reduced-motion: reduce) {

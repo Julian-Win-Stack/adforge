@@ -27,6 +27,7 @@ export function ChatMessage({
   answerCard,
   changeCard,
   producerReadUpTo,
+  cardOnHold = false,
   pendingPastedPages,
   taken,
   onEdited,
@@ -40,6 +41,8 @@ export function ChatMessage({
   answerCard: (card: number, answer: PlanCardAnswer) => Promise<void>;
   changeCard: (card: number, changes: PlanCardChanges) => Promise<void>;
   producerReadUpTo: number | null;
+  /** Whether this message's open Ideas card waits while the agent works on a later message. */
+  cardOnHold?: boolean;
   pendingPastedPages: readonly number[];
   taken: readonly number[];
   onEdited: (edited: Message | null) => void;
@@ -96,6 +99,7 @@ export function ChatMessage({
                 card={message.plan_card}
                 revision={message.change}
                 state={cardStates.get(message.plan_card.id) ?? "open"}
+                onHold={cardOnHold}
                 answer={cardAnswers.get(message.plan_card.id) ?? message.plan_card.answer}
                 onAnswer={(answer) => answerCard(message.plan_card!.id, answer)}
                 onChangeIdeas={(changes) => changeCard(message.plan_card!.id, changes)}
