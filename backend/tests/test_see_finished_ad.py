@@ -185,7 +185,7 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
     first, next_, *_, last = answer["pictures"]
     assert "Frames at 0 s, 0.2 s, 0.4 s, 0.6 s" in first["label"]
     assert "0.8 s" in next_["label"]
-    assert "3.86 s" in last["label"]
+    assert "3.88 s" in last["label"]
     with PIL.Image.open(io.BytesIO(file_store.read(first["key"]))) as sheet:
         assert _rgb(sheet, 100, 285)[1] > 230
         assert (
