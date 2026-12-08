@@ -288,6 +288,7 @@ function AdView({
               className="results-panel-video"
               controls
               playsInline
+              preload="auto"
               src={showing.attachment.url}
               autoPlay={!isNewest}
               aria-label={isNewest ? `${label}'s video` : `${label}'s earlier version`}

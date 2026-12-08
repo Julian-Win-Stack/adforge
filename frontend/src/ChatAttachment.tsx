@@ -12,6 +12,7 @@ import { ArrivingPicture } from "./PictureProgress";
 import { attachmentAd } from "./scenes";
 import { SoundIcon } from "./icons";
 import { FullscreenFrame } from "./FullscreenFrame";
+import { usePreloadWhenNear } from "./nearScreen";
 
 /** What a picture or clip is shown as: its scene and what it is ("Scene 3 picture", "Scene 3
  * clip"), never its version label, which can hold the instruction it was made from; or, for the old and new version a failed fix check shows side by side, which is which. The
@@ -86,6 +87,9 @@ export function AttachmentView({
   markFix?: ClipFixAction;
 }) {
   const player = useRef<HTMLVideoElement>(null);
+  // A clip with its starting picture shows that and loads only when played; one without
+  // loads its first frame once it comes near the screen (spec #1404).
+  const nearPreload = usePreloadWhenNear(player);
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
   const labelled = (media: ReactNode) =>
     label === null ? (
@@ -125,7 +129,7 @@ export function AttachmentView({
         className="video"
         controls
         playsInline
-        preload="metadata"
+        preload={cover ? "none" : nearPreload}
         poster={cover}
         src={attachment.url}
         aria-label="Video the agent made"

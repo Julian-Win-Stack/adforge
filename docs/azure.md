@@ -47,6 +47,7 @@ export ADFORGE_MACHINE_KEY=$(grep '^ADFORGE_MACHINE_KEY=' /srv/adforge/deploy/.e
 
 - Keep `QUALITY_CHECKS` on. Watch RAM; one worker runs up to `WORKER_CONCURRENCY` tasks (default 48; set per machine in `deploy/.env`, sized to RAM as `deploy/README.md` says). Each scene step holds one task slot for its whole run; a 3-ad chat peaks at 16-24 at once, so slots decide how many chats run without queueing.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker`.
+- A video that paused: read Caddy's `/media` requests for that minute with `docker compose -f deploy/compose.yml exec web tail -n 200 /data/logs/media.log`.
 
 ## Moving chats between deployments
 

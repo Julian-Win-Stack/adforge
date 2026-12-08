@@ -57,7 +57,7 @@ export function WatchPage({ code }: { code: string }) {
             src={video}
             controls
             playsInline
-            preload="metadata"
+            preload="auto"
             aria-label="Shared video"
           />
           <a className="watch-download" href={video} download="video.mp4">

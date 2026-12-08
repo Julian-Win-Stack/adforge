@@ -1,6 +1,7 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import type { Attachment, Message } from "./api";
 import type { LatestVersions } from "./latestVersions";
+import { usePreloadWhenNear } from "./nearScreen";
 
 /** Where a finished ad's message is, the chat shows this small card instead of a player: a
  * small picture of the ad, its name ("Ad 1", or "Your ad" in a chat with one ad) and the
@@ -24,6 +25,8 @@ export function AdReady({
   fresh?: boolean;
   onOpen: () => void;
 }) {
+  const firstFrame = useRef<HTMLVideoElement>(null);
+  const preload = usePreloadWhenNear(firstFrame);
   const length = attachment.seconds ?? null;
   const said = earlier ? "Earlier version" : "Watch";
   return (
@@ -32,11 +35,12 @@ export function AdReady({
         <img className="finished-card-picture" src={picture} alt="" loading="lazy" />
       ) : (
         <video
+          ref={firstFrame}
           className="finished-card-picture"
           src={`${attachment.url}#t=0.1`}
           muted
           playsInline
-          preload="metadata"
+          preload={preload}
           tabIndex={-1}
           aria-hidden="true"
         />

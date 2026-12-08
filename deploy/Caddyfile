@@ -5,8 +5,26 @@
 	# (deploy/README.md). Mounted from the machine, never committed.
 	import /etc/caddy/gate.caddy
 
+	# One line per /media request (status, bytes, how long, protocol, Range; cookies show as
+	# REDACTED) in a small rolling file, so a video that paused can be looked up afterwards.
+	# Everything else is skipped: /shared paths hold a link's secret code.
+	@not_media not path /media/*
+	log_skip @not_media
+	log {
+		output file /data/logs/media.log {
+			roll_size 20MiB
+			roll_keep 3
+		}
+	}
+
+	# During a deploy the backend restarts for about 13 seconds. Each place that reaches it
+	# waits up to 30 s for it to listen again instead of answering 502 at once. Caddy resends
+	# only a request it could not connect for, or a GET, so a POST is never sent twice.
 	handle /api/* {
-		reverse_proxy backend:8000
+		reverse_proxy backend:8000 {
+			lb_try_duration 30s
+			lb_try_interval 250ms
+		}
 	}
 
 	# The photos, pictures and clips the app saves, read straight from the media volume,
@@ -14,6 +32,8 @@
 	handle /media/* {
 		forward_auth backend:8000 {
 			uri /api/auth/check/
+			lb_try_duration 30s
+			lb_try_interval 250ms
 		}
 		root * /srv
 		file_server
@@ -26,6 +46,8 @@
 	handle /shared/* {
 		header X-Robots-Tag noindex
 		reverse_proxy backend:8000 {
+			lb_try_duration 30s
+			lb_try_interval 250ms
 			@named header X-Shared-File *
 			handle_response @named {
 				root * /srv

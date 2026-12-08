@@ -3,6 +3,7 @@ import type { Attachment, Message, MessageTries, OwnerCheck, TryClip } from "./a
 import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { attachmentAd, messageAd } from "./scenes";
 import { FullscreenFrame } from "./FullscreenFrame";
+import { usePreloadWhenNear } from "./nearScreen";
 
 /** A notice's own row: its text, which may open the clip it is about, and what it carries. */
 export function NoticeRow({
@@ -82,6 +83,7 @@ function TryView({
   onMarkFix: OpenMarkFix;
 }) {
   const player = useRef<HTMLVideoElement>(null);
+  const preload = usePreloadWhenNear(player);
   const title = clipFixTitle(clipFixName(scene, adLabel), attempt.version);
   return (
     <li className="try" aria-label={attempt.name}>
@@ -91,7 +93,7 @@ function TryView({
           className="video"
           controls
           playsInline
-          preload="metadata"
+          preload={preload}
           src={attempt.url}
           aria-label={`Scene ${scene}, ${attempt.name}`}
         />
