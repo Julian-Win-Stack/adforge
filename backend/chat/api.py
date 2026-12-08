@@ -976,6 +976,15 @@ class PlanCardChangesSerializer(serializers.Serializer[None]):
         required=False,
         default=dict,
     )
+    # The choice shown as chosen under each later question, the keys of the questions
+    # answered, and whether the ticks are the owner's own; the card that comes back keeps them.
+    choices = serializers.DictField(
+        child=serializers.IntegerField(min_value=0), required=False, default=dict
+    )
+    answered = serializers.ListField(
+        child=serializers.CharField(max_length=64), required=False, default=list, max_length=50
+    )
+    own_ticks = serializers.BooleanField(required=False, allow_null=True, default=None)
 
 
 @api_view(["POST"])
@@ -1004,6 +1013,9 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
                 changing.validated_data["ideas"],
                 changing.validated_data["idea"],
                 changing.validated_data["answers"],
+                choices=changing.validated_data["choices"],
+                answered=changing.validated_data["answered"],
+                own_ticks=changing.validated_data["own_ticks"],
             )
         except plan_card.Replaced:
             post_notice(

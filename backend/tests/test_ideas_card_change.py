@@ -87,7 +87,8 @@ def test_a_note_on_one_idea_rewrites_only_that_idea_and_starts_nothing(
         True,
         False,
     ]
-    assert shown["ticked"] == [0]
+    # The rewritten idea comes back ticked beside the owner's ticks (#1410).
+    assert shown["ticked"] == [0, 1]
     assert not Job.objects.filter(chosen_plan__isnull=False).exists()
     result = ToolCall.objects.get(tool="change_ideas").result
     assert "idea 2" in result
