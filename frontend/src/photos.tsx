@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+} from "react";
 import { isVideoFile } from "./api";
 import { CloseIcon, PlayIcon } from "./icons";
 
@@ -7,6 +14,26 @@ export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"
 
 /** The file formats accepted by the chat and scene notes. */
 export const ATTACHMENT_TYPES = [...PHOTO_TYPES, "video/mp4", "video/quicktime", "video/webm"];
+
+/** The files of a drop the app can take, and a sentence naming the ones it leaves out. */
+export function droppedAttachments(files: Iterable<File>): {
+  usable: File[];
+  leftOut: string | null;
+} {
+  const all = Array.from(files);
+  const usable = all.filter((file) => ATTACHMENT_TYPES.includes(file.type));
+  const others = all.filter((file) => !usable.includes(file)).map((file) => file.name);
+  const leftOut =
+    others.length === 0
+      ? null
+      : `${others.join(", ")} ${others.length === 1 ? "isn't a photo or video" : "aren't photos or videos"} the app can use (JPG, PNG, WebP, GIF, MP4, MOV or WebM).`;
+  return { usable, leftOut };
+}
+
+/** Whether a drag carries files, which is all a drop on a box takes. */
+export function dragsFiles(event: DragEvent) {
+  return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+}
 
 /** The photos a paste carries, such as one copied from a web page. A paste of photos alone
  * doesn't also land in the box it was pasted into; one that carries text too pastes its

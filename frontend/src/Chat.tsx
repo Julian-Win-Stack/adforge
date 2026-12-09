@@ -58,6 +58,7 @@ export function Chat({
   onTitleChanged,
   onMultipleAds,
   onWaitingChanged,
+  onAdsReady,
   copiedFrom = null,
 }: {
   sessionId: string | null;
@@ -70,6 +71,9 @@ export function Chat({
   onMultipleAds?: (sessionId: string | null) => void;
   /** Whether the open chat shows "Waiting for your answer", so its row and the tab agree. */
   onWaitingChanged?: (sessionId: string, waiting: boolean) => void;
+  /** The ads whose finished videos a poll brought while the browser tab was hidden, so the
+   * tab can call the owner back. Never the ads a chat already had when it was opened. */
+  onAdsReady?: (sessionId: string, ads: number[]) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
 }) {
@@ -181,6 +185,13 @@ export function Chat({
       .filter((message) => message.suggested_note || message.tries)
       .at(-1);
     const scene = asked?.suggested_note?.scene ?? asked?.tries?.scene;
+    if (
+      !opening &&
+      finished.length > 0 &&
+      sessionId !== null &&
+      document.visibilityState === "hidden"
+    )
+      onAdsReady?.(sessionId, finished);
     if (opening) {
       if (asked && scene !== undefined) {
         // The ad gets its tab and the "Your ads" button even when the panel stays shut.
