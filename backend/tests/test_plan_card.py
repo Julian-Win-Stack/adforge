@@ -1940,7 +1940,7 @@ def test_an_option_list_that_does_not_match_the_choices_is_dropped_and_the_card_
     assert "Code changed:" in shown and "The Ideas card is shown." in shown
     assert (
         "question 2 gave 2 product options for 3 choices, so its option list was dropped and "
-        "it asks in plain choices; every product photo stays usable for its choices"
+        "it asks in plain choices that set no option"
     ) in shown
     assert not recorded(api, session_id, kind="plan_card_invalid")
     assert len(recorded(api, session_id, kind="plan_card_adjusted")) == 1
@@ -1981,6 +1981,39 @@ def test_an_option_named_that_the_page_does_not_sell_is_dropped_and_the_card_sho
     assert not _chosen().get("product_option")
     assert not job.product_option
     assert len(library_items.originals(job)) == 3
+
+
+def test_an_unknown_option_named_beside_an_option_question_leaves_the_question_to_set_it(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811 (the fixture)
+) -> None:
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        turn(
+            calls=[
+                (
+                    "show_plan_card",
+                    {**_option_card(WHICH_STONE, 'Jade pendant 18"'), "why": "Read."},
+                )
+            ]
+        ),
+    )
+
+    [shown] = results_of("show_plan_card")
+    assert "only 'Which stone?' sets it; option_named was cleared" in shown
+    assert "the card decides no option" not in shown
+    assert not recorded(api, session_id, kind="plan_card_invalid")
+    card = _the_card(api, session_id)
+    producer.fake_model.respond("produce", turn(says="On it."))
+
+    answered = _answer(api, session_id, card["id"], choices={"question_1": 0, "plan": 0})
+
+    assert answered.status_code == 201, answered.json()
+    assert product_options.chosen(Job.objects.get()) == "Jade"
 
 
 def test_default_title_on_a_page_with_no_options_shows_the_card_in_one_call(
@@ -2028,9 +2061,9 @@ def test_a_choice_whose_option_the_page_does_not_sell_narrows_nothing(
     [shown] = results_of("show_plan_card")
     assert "The Ideas card is shown." in shown
     assert (
-        "question 1's product option 'Rose quartz 18 inch' is not one of the page's product "
-        "options (Jade; Rose quartz), so that choice uses 'all' and every product photo stays "
-        "usable for it"
+        "question 1's product option names 'Rose quartz 18 inch' are not the page's product "
+        "options (Jade; Rose quartz), so a choice with such a name uses 'all' and every product "
+        "photo stays usable for it"
     ) in shown
     assert not recorded(api, session_id, kind="plan_card_invalid")
     card = _the_card(api, session_id)

@@ -442,13 +442,6 @@ class ShowPlanCard(Tool):
         self, job: Job, changed: list[str]
     ) -> tuple[list[tuple[int, Question]], str]:
         option_named = self.option_named
-        if option_named.strip() and not _option(job, option_named):
-            changed.append(
-                f"option_named was {option_named!r}, which is not one of the page's product "
-                f"options ({_page_options(job)}), so the card decides no option and every "
-                "product photo stays usable"
-            )
-            option_named = ""
         prepared: list[tuple[int, Question]] = []
         for number, question in enumerate(self.questions, start=1):
             choices = list(question.choices)
@@ -487,6 +480,13 @@ class ShowPlanCard(Tool):
                 "sets it; option_named was cleared and other questions keep their choices "
                 "as plain words"
             )
+        if option_named.strip() and not _option(job, option_named):
+            changed.append(
+                f"option_named was {option_named!r}, which is not one of the page's product "
+                f"options ({_page_options(job)}), so the card decides no option and every "
+                "product photo stays usable"
+            )
+            option_named = ""
         questions = []
         for number, question in prepared:
             options = question.product_options if question is first else None
@@ -577,29 +577,25 @@ def _known_options(
     changed: list[str],
 ) -> list[str] | None:
     """A question's option names, each a page option or 'all': one that is neither becomes
-    'all', and a list that does not match the choices is dropped. Code narrows the ad's photos
-    only by a page option, so a slip here changes nothing the owner reads."""
+    'all', and a list that does not match the choices is dropped. The owner reads only the
+    choices' words; the names only narrow the ad's photos, which a page option alone does."""
     if options is None:
         return None
     if len(options) != len(choices):
         changed.append(
             f"question {number} gave {len(options)} product options for {len(choices)} choices, "
-            "so its option list was dropped and it asks in plain choices; every product photo "
-            "stays usable for its choices"
+            "so its option list was dropped and it asks in plain choices that set no option"
         )
         return None
-    known = []
-    for option in options:
-        if _option(job, option):
-            known.append(option)
-            continue
+    unknown = [option for option in options if not _option(job, option)]
+    if unknown:
+        names = ", ".join(repr(option) for option in unknown)
         changed.append(
-            f"question {number}'s product option {option!r} is not one of the page's product "
-            f"options ({_page_options(job)}), so that choice uses 'all' and every product photo "
-            "stays usable for it"
+            f"question {number}'s product option names {names} are not the page's product "
+            f"options ({_page_options(job)}), so a choice with such a name uses 'all' and "
+            "every product photo stays usable for it"
         )
-        known.append(product_options.ALL)
-    return known
+    return [option if option not in unknown else product_options.ALL for option in options]
 
 
 def _tidied_base_idea(number: int, idea: Idea, changed: list[str]) -> Idea:
