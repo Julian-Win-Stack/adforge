@@ -141,7 +141,14 @@ Its three parts are IDEA and cast, SCENES, and NOW when work is active. Each ad 
 saved idea and scene list, even if the owner suggests another idea in chat. The note marks
 the key moment alongside its scene and gives the
 Producer the scene state, findings and current work without repeating the full playbooks.
-A kept clip shows its length in seconds. When the ad's product option leaves library photos
+A kept clip shows its length in seconds. The same scene state also reaches the
+Producer where it changes, so the conversation holds it without the note: each film try's
+answer (finished or failed) ends with a "Scene N now:" line (the picture and its check, the
+try's finding, clip number and length, the tries used and what the next try is), and so do
+`keep_clip` and `reuse_clip` (kept try, key moment, check finding, clip number, length,
+picture). `read_ad` gives every scene a "Now:" line with the same state
+(`backend/agents/one_agent_note.py:scene_now`, `one_agent_filming.py:scene_now_line`,
+`snapshot.py:scene_in_full`). When the ad's product option leaves library photos
 out, the note gives the ad's library numbers and each left-out photo with the option it shows.
 Once for the chat, before the ads' notes, the snapshot lists the library pictures that may be
 shown on screen by their exact words-page names, the ones that failed the on-screen check
