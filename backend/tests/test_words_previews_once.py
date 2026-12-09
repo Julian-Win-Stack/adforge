@@ -130,6 +130,29 @@ def test_the_same_page_again_sends_none_of_its_previews_again(
     assert sizes == {label: (720, 1280) for label in labels} | {STRIP: (648, 384)}
 
 
+def test_a_picture_repeated_within_one_answer_is_sent_once_and_named(
+    ready: Job, producer: ScriptedProducer, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn = words_page.draw_words_draft
+
+    def still(html: str, **options: Any) -> words_page.Drawing[words_page.Draft]:
+        drawing = drawn(html, **options)
+        assert drawing.value is not None
+        frame = drawing.value.frames[0.0]
+        return words_page.Drawing(replace(drawing.value, frames={0.0: frame, 3.0: frame}))
+
+    monkeypatch.setattr(words_page, "draw_words_draft", still)
+    producer.told("Put the words on.", _write("<p>One</p><p>Two</p>"), "The words are on.")
+
+    [answer] = _answers(fake_model)
+    labels = [picture.label for picture in answer.pictures]
+    assert "Words page at 0 seconds" in labels and "Words page at 3 seconds" not in labels
+    assert "Words page at 3 seconds: the same picture as Words page at 0 seconds." in (
+        answer.result
+    )
+    assert SHOWN_EARLIER not in answer.result
+
+
 def test_only_the_changed_scene_preview_is_sent_again(
     ready: Job, producer: ScriptedProducer, fake_model: FakeModel
 ) -> None:

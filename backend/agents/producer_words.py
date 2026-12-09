@@ -152,17 +152,26 @@ class WriteWordsPage(AdTool):
                         "text": list(draft.text),
                         "review": review,
                     }
-                    pictures = [
-                        Image(label, _stored_preview(current, frame))
-                        for label, frame in [
-                            *(
-                                (f"Words page at {second:g} seconds", frame)
-                                for second, frame in draft.frames.items()
-                            ),
-                            *extra_pictures,
-                        ]
+                    pictures: list[Image] = []
+                    same: list[str] = []
+                    for label, frame in [
+                        *(
+                            (f"Words page at {second:g} seconds", frame)
+                            for second, frame in draft.frames.items()
+                        ),
+                        *extra_pictures,
+                    ]:
+                        key = _stored_preview(current, frame)
+                        earlier = next((shown for shown in pictures if shown.key == key), None)
+                        if earlier is None:
+                            pictures.append(Image(label, key))
+                        else:
+                            same.append(f"{label}: the same picture as {earlier.label}.")
+                    reply = [
+                        "Stored the words page. The ad needs a new join.",
+                        *code_changed,
+                        *same,
                     ]
-                    reply = ["Stored the words page. The ad needs a new join.", *code_changed]
                     if failed_note:
                         reply.append(failed_note)
                     if job.words_page and job.words_page["timings"] != timings:
