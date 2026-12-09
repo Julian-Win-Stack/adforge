@@ -35,6 +35,7 @@ workarounds.
 - **Hard limit:** H3 writes no words by itself: words that are not already in the starting picture come out garbled. Words added on screen go on the words page (`write_words_page`).
 - **Hard limit:** H3 redraws the picture in every frame. Words printed on the product hold when they are right in the starting picture, the product stays still and the last frame is pinned with the same words. They drift when the product moves, and small letters drift when the camera zooms far.
 - **Hard limit:** So the product is never changed to suit the video model: draw it as the shop's photos show it, printed words included, and change the shot instead (closer, product still, last frame pinned). When no shot can hold a detail that matters, tell the shop owner before filming.
+- **Hard limit:** H3 cannot film a clasp being fastened: the fingers hooking it shut come out wrong. What works is starting the shot just after it is fastened: the piece is already on, the hands are letting go and the piece settles, so the viewer reads that it was just put on and the putting-on moment stays in the story. If the shop owner asks to see the fastening, tell them this and offer the just-fastened shot; their answer decides.
 
 The producer reads these limits through `agents/hard_limits.py:hard_limits`. Words printed on
 the product are drawn into the starting picture and kept by the shot (section 9). For a checked
@@ -286,6 +287,13 @@ limits.
 - **What H3 does:** H3 can render lettering, introduce cuts or change locations based on words anywhere in a clip request, including an ad-wide style sentence.
 - **How we get around it:** Film requests describe the individual shot. The app sends the saved ad look only to drawn picture requests and shows it in the words-page answer. The Producer writes on-screen text on the words page. Code overlays it at the join.
 - **Status:** In code (#1139).
+
+## 23. It can't film a clasp being fastened
+
+- **What H3 does:** Fingers hooking a necklace or bracelet clasp shut come out wrong, and the owner sees a broken moment in the middle of the ad. The clip check passes these clips, so the plan's `riskiest_shot` backup never runs.
+- **How we get around it:** A `Hard limit` bullet above tells the Producer, from its first turn, to start the shot just after it is fastened: the piece already on, the hands letting go, the piece settling (`agents/hard_limits.py:hard_limits`). The product-shot playbook no longer gives a clasp as a small hand action to film. If the owner asks for the fastening, the Producer advises and the owner's answer decides.
+- **Proof:** Julian's report, Dec 8 2026: "we cannot show exactly how the clasping happen because video gen api cannot make it". In the 9 saved Opus test ads of Dec 6, 5 shots showed a clasp being fastened (`runs/cleanup-proto-dec5/` round 5: bird 1 s3, bird 3 s2, pearl 1 s3, pearl 3 s1; round-7-three-models: opus ad 1 s4), and all 5 passed the clip check and were kept on the first try (#1427).
+- **Status:** Told to the Producer as a hard limit; no check, no refusal; no graded round yet.
 
 ## How to fix a failed clip (Julian, R11)
 

@@ -77,6 +77,7 @@ LIMIT_WORDS = [
     ("writes no words", ["word", "text", "spell", "writ", "letter"]),
     ("redraws the picture", ["print", "label", "letter"]),
     ("never changed to suit", ["print", "label", "word"]),
+    ("film a clasp", ["clasp", "fasten"]),
     ("Captions", ["caption style", "caption font", "caption timing"]),
     ("Logos", ["remote logo", "external logo", "speak spanish", "speak french"]),
     ("Exact length", ["seconds long", "length of the ad", "shorter ad", "longer ad"]),
