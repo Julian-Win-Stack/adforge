@@ -209,7 +209,15 @@ def test_after_a_summary_the_page_is_in_the_conversation_once(
 
     assert isinstance(after[0], Summary)
     assert _page_copies(after) == 1
-    [note] = [item for item in after if isinstance(item, StepFinished)]
+    facts = {
+        f"note:{pk}"
+        for pk in SystemNote.objects.filter(kind=SystemNote.Kind.CHANGING_FACT).values_list(
+            "pk", flat=True
+        )
+    }
+    [note] = [
+        item for item in after if isinstance(item, StepFinished) and item.source_id not in facts
+    ]
     assert (PAGE_HEADING in note.text) is not page_kept
     if not page_kept:
         assert product.page_text in note.text and REVIEW in note.text

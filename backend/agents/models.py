@@ -188,6 +188,9 @@ class SystemNote(models.Model):
         SUMMARY_RECOVERY = "summary_recovery"
         # The page's words, when the conversation as shown has none (#1390).
         PAGE_WORDS = "page_words"
+        # A fact that changes with no tool call (date, page facts, on-screen list...), told
+        # once and again when it changes (#1423, agents/changing_facts.py).
+        CHANGING_FACT = "changing_fact"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"
@@ -209,6 +212,12 @@ class SystemNote(models.Model):
         db_default=False,
         help_text="For a version swapped in from a scene's card: code has assembled the ad "
         "again for it (or there was no ad to assemble), and the text says how it went.",
+    )
+    fact = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="For a changing fact: its key and what the Producer holds of it once this note "
+        "is given (agents/changing_facts.py).",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 

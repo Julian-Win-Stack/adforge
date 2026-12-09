@@ -63,7 +63,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             shared.append(screen)
     breakdowns = _reference_ad_breakdowns(session, read_up_to, plans)
     numbers = {picture.file: number for number, picture in chat_files.items()}
-    waiting = _ads_waiting_after_filter(session, jobs, read_up_to)
+    waiting = ads_waiting_after_filter(session, jobs, read_up_to)
     notes = []
     for job, scenes in plans:
         pending = (
@@ -114,7 +114,7 @@ def _notes_for_later(session: Session, read_up_to: int, *, multi: bool) -> str:
     return "\n".join(["Notes you left for later steps, oldest first:", *lines]) if lines else ""
 
 
-def _ads_waiting_after_filter(session: Session, jobs: list[Job], read_up_to: int) -> set[int]:
+def ads_waiting_after_filter(session: Session, jobs: list[Job], read_up_to: int) -> set[int]:
     """Use the same owner-message cutoff as the ad tools, looking up that message once."""
     stops = [
         (job.number, datetime.fromisoformat(warning["at"]))

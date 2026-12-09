@@ -197,7 +197,11 @@ def test_three_ads_keep_the_whole_conversation(
     assert isinstance(summary_item, Summary) and summary_item.block == block
     kept = final[cut:]
     assert rest[: len(kept)] == kept
-    last_reply, recovery_note, owner_change = rest[len(kept) :]
+    last_reply, recovery_note, owner_change, *told_again = rest[len(kept) :]
+    # The changing facts whose telling the summary cut away are told again once (#1423).
+    assert told_again and all(
+        isinstance(each, StepFinished) and each.passive for each in told_again
+    )
     assert isinstance(last_reply, Said) and last_reply.text == "Here is ad 3."
     assert isinstance(recovery_note, StepFinished)
     assert recovery_note.system_note_id == summary.recovery_note_id
