@@ -53,6 +53,7 @@ FOR_THE_OWNER = {
     "presenter_photo_refused",
     "reply",
     "producer_stopped",
+    "chat_full",
     "ad_blocked_by_filter",
     "ad_waiting_after_filter",
     "face_swap_failed",

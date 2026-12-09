@@ -713,6 +713,49 @@ def test_a_failed_opus_turn_stops_the_producer_and_the_next_message_carries_on(
     assert set(ModelCall.objects.values_list("provider", flat=True)) == {"anthropic"}
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_chat_over_claudes_input_limit_tells_the_owner_it_is_full_once_per_stop(
+    api: APIClient,
+    session_id: str,
+    say: Callable[..., None],
+    anthropic_client: MagicMock,
+    sentry_events: list[dict[str, Any]],
+) -> None:
+    too_long = status_error(
+        400, anthropic.BadRequestError, "prompt is too long: 1012345 tokens > 1000000 maximum"
+    )
+    opening = anthropic_client.messages.stream.return_value.__enter__
+    stream = opening.return_value
+    opening.side_effect = [too_long, too_long, stream]
+    stream.get_final_message.return_value = answer("What should we work on?")
+
+    say("Make me an ad")
+
+    # The owner reads the truth, under its own kind, not "send me any message".
+    assert chat(api, session_id) == [("user", "Make me an ad"), ("notice", loop.CHAT_FULL)]
+    assert recorded(api, session_id, kind=notices.CHAT_FULL.name) == [("problem", loop.CHAT_FULL)]
+    assert recorded(api, session_id, kind=notices.PRODUCER_STOPPED.name) == []
+    # The developer record says it was over the limit, and by how much.
+    assert [
+        event["extra"]["text"]
+        for event in sentry_events
+        if event["fingerprint"] == ["notice", "producer_gave_up"]
+    ] == [
+        "The producer stopped: the chat is over Claude's input limit "
+        "(1,012,345 tokens, limit 1,000,000, 12,345 over)."
+    ]
+    assert ModelCall.objects.get().error.startswith("ChatTooLong: ")
+
+    # A later message starts the Producer again; still over the limit, the same line, once.
+    say("Carry on")
+    assert chat(api, session_id)[-2:] == [("user", "Carry on"), ("notice", loop.CHAT_FULL)]
+    assert len(recorded(api, session_id, kind=notices.CHAT_FULL.name)) == 2
+
+    # Once it fits (a summary made room), the chat carries on.
+    say("Carry on")
+    assert chat(api, session_id)[-1] == ("agent", "What should we work on?")
+
+
 @pytest.mark.django_db
 def test_a_replayed_thinking_rejection_retries_without_it_and_records_the_drop(
     api: APIClient,
