@@ -317,12 +317,15 @@ def take_turn(
     conversation: Sequence[Happened],
     tools: Sequence[ToolSpec],
     since: datetime | None = None,
+    on_reasoning_dropped: Callable[[], None] | None = None,
 ) -> Turn:
     """Give an agent its conversation and the tools it may call, and have it take one turn:
     say something, ask for tools, or both. The pictures its tools handed back are shown
     with their labels. Claude reuses uploads of those pictures. An agent whose conversations
     start afresh passes when this one started (`since`): a turn taken in
-    an earlier one, handed the same words, isn't this one's to take again."""
+    an earlier one, handed the same words, isn't this one's to take again. When the model
+    refuses the reasoning given back and the turn is taken without it, the developer notice
+    is recorded and `on_reasoning_dropped` is told."""
     handoff, shown = _turn_input(conversation, tools)
     # The reasoning given back is sent, but neither recorded nor matched: it is the model's
     # own, encrypted, and the same conversation without it is the same turn.
@@ -333,6 +336,8 @@ def take_turn(
         nonlocal reasoning_dropped
         reasoning_dropped = True
         _reasoning_dropped(session, detail)
+        if on_reasoning_dropped is not None:
+            on_reasoning_dropped()
 
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     provider = _agents(model)

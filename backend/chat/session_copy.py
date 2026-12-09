@@ -355,6 +355,12 @@ def _copied(session: Session) -> Session:
             _keep_times(model, originals, copies)
     outside = _relink(rows, new)
     made = Session.objects.get(pk=new[Session][session.pk])
+    if through := session.producer_thinking_left_through:
+        # The mark names a tool call; the copy's calls have new, higher ids.
+        made.producer_thinking_left_through = max(
+            (copied for old, copied in new[ToolCall].items() if old <= through), default=0
+        )
+        made.save(update_fields=["producer_thinking_left_through"])
     if outside:
         notices.record(
             made,

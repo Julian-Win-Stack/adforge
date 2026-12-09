@@ -717,6 +717,9 @@ def take_a_turn(
             conversation=request,
             tools=tools,
             since=since,
+            on_reasoning_dropped=(
+                partial(_leave_thinking_through, session, request) if purpose == "produce" else None
+            ),
         )
 
     try:
@@ -1380,6 +1383,25 @@ FILTER_STOPPED = (
 )
 
 
+def _leave_thinking_through(session: Session, conversation: Sequence[Happened]) -> None:
+    """Claude refused the thinking replayed in `conversation` and the turn was taken
+    without it: from now on the chat leaves out the thinking of every call in it and keeps
+    the thinking written after it. Each later request keeps its earlier part word for word,
+    since the retried turn was already taken with none of that thinking."""
+    through = max(
+        (
+            int(source.removeprefix("tool:"))
+            for each in conversation
+            if isinstance(each, ToolUse) and (source := each.source_id or "").startswith("tool:")
+        ),
+        default=0,
+    )
+    if through:
+        Session.objects.filter(pk=session.pk).update(
+            producer_thinking_left_through=Greatest("producer_thinking_left_through", through)
+        )
+
+
 def say_it_stopped(
     session: Session, told: str, why: str, *, kind: notices.Kind = notices.PRODUCER_STOPPED
 ) -> None:
@@ -1483,9 +1505,18 @@ def _conversation(
             call.legacy_fold_advice = work.restore(call)
     if freeze_legacy_folds and agent.name == "producer" and legacy_folds:
         ToolCall.objects.bulk_update(legacy_folds, ["legacy_fold_full", "legacy_fold_advice"])
-    # The Producer keeps thinking with each original call across the owner's messages.
+    # The Producer keeps thinking with each original call across the owner's messages,
+    # except the thinking Claude refused once (`_leave_thinking_through`).
     owner_spoke = None
-    if agent.name != "producer":
+    thinking_after = 0
+    if agent.name == "producer":
+        thinking_after = (
+            Session.objects.filter(pk=session.pk)
+            .values_list("producer_thinking_left_through", flat=True)
+            .first()
+            or 0
+        )
+    else:
         owner_spoke = max(
             (message.created_at for message in said if message.role == Message.Role.USER),
             default=None,
@@ -1532,6 +1563,7 @@ def _conversation(
                 numbered_ads=numbered_ads,
                 files_by_ad=files_by_ad,
                 reasoning=isinstance(each, ToolCall)
+                and each.pk > thinking_after
                 and (owner_spoke is None or each.created_at > owner_spoke),
             )
         )

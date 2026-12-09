@@ -101,6 +101,13 @@ class Session(models.Model):
         help_text="The producer's heartbeat. A producer that is running but hasn't been seen "
         "for PRODUCER_DEAD_AFTER_SECONDS has died.",
     )
+    producer_thinking_left_through = models.PositiveBigIntegerField(
+        default=0,
+        db_default=0,
+        help_text="Claude refused this chat's replayed thinking (a deploy changed the "
+        "Producer's instructions or tools): the thinking of tool calls with this id or a "
+        "lower one is no longer sent. 0 when it never refused.",
+    )
     producer_read_up_to = models.PositiveIntegerField(
         default=0,
         db_default=0,
