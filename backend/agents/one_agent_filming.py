@@ -4,10 +4,20 @@ from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
 from functools import cache
+from typing import Any, Literal
 
 from django.db import transaction
 from django.db.models import QuerySet
-from pydantic import BaseModel, Field, FiniteFloat, create_model
+from pydantic import (
+    BaseModel,
+    Field,
+    FiniteFloat,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    ValidationInfo,
+    create_model,
+    model_validator,
+)
 
 from adforge import file_store
 from chat import messages
@@ -125,6 +135,35 @@ FILM_END_PICTURE_HELP = (
     "End picture made from this starting picture, if needed. The clip lands on "
     "this exact picture, so everything that moves must end as shown without undoing itself. "
     "To hold the product's look, preview a crop with show_close_frame and use a pinned move."
+)
+WordsShot = Literal["words must be read", "action shot"]
+WORDS_SHOT: WordsShot = "words must be read"
+ACTION_SHOT: WordsShot = "action shot"
+FILM_WORDS_SHOT_HELP = (
+    "Asked when this starting picture was drawn with product words listed. Can a viewer read "
+    "those words on a phone in the starting picture, and is this shot there to show them? "
+    "Words need not be read in every shot of an ad. "
+    f'"{WORDS_SHOT}": the video model redraws the words in every frame, so they hold when the '
+    "product stays still and the last frame is pinned with the same words: an end picture "
+    "made from this starting picture that shows the same words, or a previewed close frame for "
+    "a pinned push in or pull back. The smaller the words, the less the camera moves; a static "
+    "camera holds the smallest. "
+    f'"{ACTION_SHOT}": the product moves freely. Make no end picture for the words: the video '
+    "model lands on an end picture even when the motion has to bend to get there. The words "
+    "stay right in the starting picture and are read in a words shot elsewhere. "
+    "Null when the starting picture was drawn with no product words listed."
+)
+FILM_WORDS_SHOT_BLANK = (
+    "product_words_shot is empty, and this starting picture was drawn with product words "
+    f'listed. Choose the kind of shot. "{WORDS_SHOT}": the product stays still and the last '
+    "frame is pinned with the same words, so they hold through the clip. "
+    f'"{ACTION_SHOT}": the product moves freely with no end picture for the words; they stay '
+    "right in the starting picture and are read in another shot."
+)
+WORDS_SHOT_CLIP_NOTE = (
+    "\nThe words you listed as printed on the product:\n{words}\nCompare them in these frames "
+    "with the starting picture. If letters slipped, the next try goes closer or holds the "
+    "camera still; never blank the product to get around it."
 )
 REUSE_CLIP_RULE = (
     "Reuse only a clip that shows this scene's saved cast in its current voice; "
@@ -296,6 +335,21 @@ class FilmScene(AdTool):
         description="Close frame number from show_close_frame when moving to or from a crop.",
     )
     owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
+    product_words_shot: WordsShot | None = Field(default=None, description=FILM_WORDS_SHOT_HELP)
+
+    _saved_before_words_shot: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _saved_without_the_words_shot(
+        cls, data: Any, handler: ModelWrapValidatorHandler[FilmScene], info: ValidationInfo
+    ) -> FilmScene:
+        """A call saved before the box existed lacks it. Run again after a restart, it still
+        films; a new call is refused the blank box in `_film`."""
+        tool = handler(data)
+        if (info.context or {}).get("restarted") and isinstance(data, dict):
+            tool._saved_before_words_shot = "product_words_shot" not in data
+        return tool
 
     def run(self, call: ToolCall) -> str:
         try:
@@ -360,6 +414,13 @@ class FilmScene(AdTool):
                 page_video_left_out = holds_page_video(scene)
                 examples = self.example_items(scene, changes)
                 picture = None if examples else self.starting_picture(scene)
+                if (
+                    picture is not None
+                    and self.product_words_shot is None
+                    and not self._saved_before_words_shot
+                    and one_agent_scenes.drawn_words(picture)
+                ):
+                    raise Refused(FILM_WORDS_SHOT_BLANK)
                 source = None
                 if picture is not None:
                     _, _, end = self.frames(call, picture)
@@ -761,9 +822,19 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
     filed = one_agent_changes.result(run, step)
     now = scene_now_line(step.scene, finishing=step)
     return ToolResult(
-        f"Scene {step.scene.number}. {result.text}{words}{notes}{filed}{now}",
+        f"Scene {step.scene.number}. {result.text}{words}{_words_shot_note(step)}{notes}"
+        f"{filed}{now}",
         result.pictures,
     )
+
+
+def _words_shot_note(step: SceneStep) -> str:
+    """For a words shot: the listed words to compare in the frames, and the next step."""
+    if step.tool_call.arguments.get("product_words_shot") != WORDS_SHOT:
+        return ""
+    picture = step.made_from or step.picture
+    words = one_agent_scenes.drawn_words(picture) if picture is not None else ""
+    return WORDS_SHOT_CLIP_NOTE.format(words=words) if words else ""
 
 
 def scene_now_line(scene: Scene, *, finishing: SceneStep | None = None) -> str:
