@@ -436,12 +436,16 @@ def _summarized_calls(
     session: Session, summarized: Sequence[Happened], kept: Sequence[Happened]
 ) -> set[str]:
     """The Producer's calls this summary takes out of view. An earlier summary's calls count
-    too, unless its recovery note, which already carries them, stays in the kept turns."""
+    too, unless its recovery note, which already carries their notes, stays in the kept turns.
+    A note saved before #1425 carries none, so it does not count."""
+    from .snapshot import ADS_AFTER_SUMMARY, BREAKDOWN, NOTES_FOR_LATER
+
     earlier_notes = {
         f"note:{pk}"
-        for pk in session.producer_summaries.exclude(recovery_note=None).values_list(
-            "recovery_note_id", flat=True
+        for pk, text in session.producer_summaries.exclude(recovery_note=None).values_list(
+            "recovery_note_id", "recovery_note__text"
         )
+        if any(mark in text for mark in (ADS_AFTER_SUMMARY, NOTES_FOR_LATER, BREAKDOWN))
     }
     if any(item.source_id in earlier_notes for item in kept):
         return {item.call_id for item in summarized if isinstance(item, ToolUse)}

@@ -613,6 +613,18 @@ def test_the_recovery_note_gives_the_ads_state_once(
     def noted(note: str) -> tuple[str, dict[str, Any]]:
         return ("read_earlier_call", {"call_id": "not-a-real-call", "not_asked": note})
 
+    # A breakdown of the owner's video, in the summarized part, that no ad was planned from yet.
+    ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="break_down_reference_ad",
+        call_id="breakdown-1",
+        arguments={"video": 1},
+        answer="made",
+        result="Shot 1: a hand opens the box.",
+        started_at=timezone.now(),
+        finished_at=timezone.now(),
+    )
     fake_model.INPUT_TOKENS = 300_000
     _work(fake_model, noted("Old note A."), noted("Old note B."), noted("Kept note C."), _READ)
     say("Use this photo.", ("owner.png", photo(52)))
@@ -636,8 +648,54 @@ def test_the_recovery_note_gives_the_ads_state_once(
     assert notes.index("Old note A.") < notes.index("Old note B.")
     assert "Kept note C." not in text
     assert "Chat picture 1: owner photo 1" in ads
+    assert f"{snapshot.BREAKDOWN} 1." in ads and "a hand opens the box" in ads
 
     assert next_turn[: len(after)] == after
     later = next_turn[len(after) :]
     assert not any(snapshot.ADS_AFTER_SUMMARY in getattr(item, "text", "") for item in later)
     assert sum(snapshot.ADS_AFTER_SUMMARY in getattr(i, "text", "") for i in next_turn) == 1
+
+
+@pytest.mark.parametrize("earlier_note", ["kept", "summarized"])
+def test_a_note_for_later_is_given_once_across_two_summaries(
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    advance: Callable[[int], None],
+    anthropic_client: MagicMock,
+    earlier_note: str,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    Job.start(session)
+
+    def noted(note: str) -> tuple[str, dict[str, Any]]:
+        return ("read_earlier_call", {"call_id": "not-a-real-call", "not_asked": note})
+
+    fake_model.INPUT_TOKENS = 300_000
+    _work(fake_model, noted("Old note A."), _READ, _READ, _READ)
+    say("Make the ad.")
+    anthropic_client.beta.messages.create.return_value = _summary_reply(_BLOCK)
+    advance(240)
+    _check(session)
+    if earlier_note == "kept":
+        fake_model.respond("produce", turn(says="I'll finish the scene."))
+    else:
+        _work(fake_model, noted("Later note E."), _READ, _READ, _READ)
+    say("Carry on.")
+    advance(240)
+    _check(session)
+    assert session.producer_summaries.filter(outcome="saved").count() == 2
+
+    fake_model.respond("produce", turn(says="Done."))
+    say("Show me.")
+    conversation = fake_model.turns_taken[-1].handoff.conversation
+    notes = [item for item in conversation if isinstance(item, StepFinished)]
+    assert len(notes) == (2 if earlier_note == "kept" else 1)
+    said = [item.text for item in notes] + [
+        str(item.arguments.get("not_asked", ""))
+        for item in conversation
+        if isinstance(item, ToolUse)
+    ]
+    assert sum(text.count("Old note A.") for text in said) == 1
+    if earlier_note == "summarized":
+        assert sum(text.count("Later note E.") for text in said) == 1
