@@ -8,8 +8,11 @@ from agents.models import SystemNote, ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 from gateway.types import StepFinished
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneStep
+
+from .conftest import told_text
 
 
 @pytest.mark.django_db(transaction=True)
@@ -105,6 +108,17 @@ def test_the_producer_continues_a_chat_with_an_earlier_scene_run(
         "earlier-take-2.mp4",
     ]
 
+    # Its last turn was given the status note, as every turn before #1426 was.
+    ModelCall.objects.create(
+        session_id=session.pk,
+        purpose="produce",
+        model="claude-opus-5-5",
+        provider="anthropic",
+        outcome=ModelCall.Outcome.SUCCEEDED,
+        handoff={"conversation": [], "tools": [], "snapshot": "The ad as it stood."},
+        attempt=1,
+        duration_ms=0,
+    )
     fake_model.respond(
         "produce",
         turn(calls=[("edit_scene", {"scene": 1, "overlay": "Keep it simple"})]),
@@ -112,7 +126,7 @@ def test_the_producer_continues_a_chat_with_an_earlier_scene_run(
     )
     posted = api.post(path + "messages/", {"text": "Change the words on scene 1."}, format="json")
     assert posted.status_code == 201
-    assert earlier_idea in fake_model.turns_taken[0].handoff.snapshot
+    assert earlier_idea in told_text(fake_model.turns_taken[0].handoff)
     history = [
         item.text
         for item in fake_model.turns_taken[0].handoff.conversation

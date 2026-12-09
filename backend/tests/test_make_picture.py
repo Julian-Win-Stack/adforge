@@ -30,7 +30,7 @@ from jobs.library_items import library_text
 from jobs.models import Job, LibraryItem, Scene
 from jobs.notices import warnings_for_ad
 
-from .conftest import LABELLED, HeldSteps, handoffs, photo
+from .conftest import LABELLED, HeldSteps, handoffs, photo, told_text
 from .test_picker_labels import LABELS, labelled_page  # noqa: F401 (a fixture)
 from .test_producer_restarts import (
     WorkerStopped,
@@ -117,7 +117,7 @@ def test_an_owner_photo_can_make_a_picture_in_chat_without_starting_an_ad(
     assert str(drawing.session_id) == session_id and drawing.job_id is None
     assert [file_store.url(key) for key in drawing.handoff["pictures"]] == [start["url"]]
     assert drawing.output is not None and file_store.url(drawing.output["file"]) == made["url"]
-    assert "Chat picture 1: owner photo 1" in handoffs("produce")[0]["snapshot"]
+    assert "owner photo 1 (chat picture 1)" in told_text(handoffs("produce")[0])
 
 
 def test_a_picture_from_words_alone_in_a_chat_without_a_product_uses_medium(
@@ -206,7 +206,7 @@ def test_two_whole_owner_photos_can_be_combined_then_the_posted_picture_changed(
     assert posted == [file_store.url(first.output["file"]), file_store.url(second.output["file"])]
     assert posted[0] != posted[1]
     assert edits == [[person, product], [file_store.read(first.output["file"])]]
-    assert "Chat picture 3:" in handoffs("produce")[2]["snapshot"]
+    assert "Posted chat picture 3:" in told_text(handoffs("produce")[2])
     assert not Job.objects.exists()
 
 
@@ -287,8 +287,8 @@ def test_a_picture_tool_can_only_use_chat_pictures_from_its_own_turn(
 
     assert asked("make_picture") == []
     assert ToolCall.objects.get(tool="make_picture").answer == "cant"
-    assert "Chat picture 2:" not in handoffs("produce")[0]["snapshot"]
-    assert "Chat picture 2: owner photo 2" in handoffs("produce")[1]["snapshot"]
+    assert "(chat picture 2)" not in told_text(handoffs("produce")[0])
+    assert "owner photo 2 (chat picture 2)" in told_text(handoffs("produce")[1])
 
 
 @pytest.fixture

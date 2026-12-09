@@ -5,12 +5,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from chat.messages import chat_pictures
 from gateway.fake import FakeModel, turn
-from gateway.types import StepFinished, Turn
-from jobs import assembly, words_page
+from gateway.types import StepFinished, ToolUse, Turn
+from jobs import assembly, product_options, words_page
 from jobs.models import Job, ProducedItem
 
 from .conftest import (
@@ -293,3 +295,33 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
     assert review and not review.startswith(("Refused", "Failed"))
     [delivery] = ads_shown(api, producer.session_id)
     assert any(file["url"].endswith(joined.file) for file in delivery["attachments"])
+
+    # With no status note (#1426), the conversation itself holds each fact before the first
+    # call that uses it, and no turn was given a note after its conversation.
+    assert all(not request.handoff.snapshot for request in fake_model.turns_taken)
+    conversation = fake_model.turns_taken[-1].handoff.conversation
+
+    def told_before(tool: str) -> str:
+        first = next(
+            i
+            for i, each in enumerate(conversation)
+            if isinstance(each, ToolUse) and each.tool == tool
+        )
+        return "\n".join(
+            text
+            for each in conversation[:first]
+            for text in (
+                getattr(each, "result", "") or getattr(each, "text", ""),
+                *(picture.label for picture in each.pictures),
+            )
+        )
+
+    assert f"Today: {timezone.localdate().isoformat()}." in told_before("show_plan_card")
+    if options := product_options.in_the_photos(job.product):
+        assert options in told_before("show_plan_card")
+    assert "may be shown:" in told_before("write_words_page")
+    assert "Tries: 1/4. Next: the scene as written, try 2 of 2." in told_before("keep_clip")
+    starting = job.scenes.get(number=1).current_picture()
+    assert starting is not None and job.session is not None
+    numbers = {picture.file: number for number, picture in chat_pictures(job.session).items()}
+    assert f"(chat picture {numbers[starting.file]})" in told_before("film")

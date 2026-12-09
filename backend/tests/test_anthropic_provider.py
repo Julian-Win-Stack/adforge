@@ -239,7 +239,6 @@ def test_a_later_claude_request_marks_the_same_block_when_it_is_still_present(
             instructions="Make the ad.",
             conversation=conversation,
             tools=[],
-            snapshot="Current status",
         )
         return cast(dict[str, Any], anthropic_client.messages.stream.call_args.kwargs)
 
@@ -278,7 +277,8 @@ def test_a_later_claude_request_marks_the_same_block_when_it_is_still_present(
     )
     assert marked_text(second) == expected
     sent = second["messages"][-1]["content"]
-    assert sent[-1] == {"type": "text", "text": "[System note] Current status"}
+    # The conversation ends the request: nothing follows it (#1426).
+    assert sent[-1] == {"type": "text", "text": "Detail 59", "cache_control": {"type": "ephemeral"}}
     assert "cache_control" not in sent[1 if keep_previous else 0]
     if interrupted is not None:
         assert recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name) == []
@@ -346,7 +346,7 @@ def test_a_claude_cache_miss_is_recorded_only_for_a_warm_turn(
 
 
 @pytest.mark.django_db
-def test_pictures_parallel_results_and_snapshot_go_in_their_protocol_order(
+def test_pictures_and_parallel_results_go_in_their_protocol_order_with_nothing_after(
     anthropic_client: MagicMock,
 ) -> None:
     stream = anthropic_client.messages.stream.return_value.__enter__.return_value
@@ -373,7 +373,7 @@ def test_pictures_parallel_results_and_snapshot_go_in_their_protocol_order(
             reasoning=[{"type": "claude_turn"}],
         ),
     ]
-    handoff = TurnHandoff(conversation=history, tools=["look"], snapshot="Three drawings.")
+    handoff = TurnHandoff(conversation=history, tools=["look"])
     turn_request = replace(
         request(history),
         handoff=handoff,
@@ -403,8 +403,10 @@ def test_pictures_parallel_results_and_snapshot_go_in_their_protocol_order(
     ]
     anthropic_client.files.upload.assert_called_once_with(file=("picture.png", b"pic", "image/png"))
     assert results[2] == {"type": "text", "text": "[System note] The drawings are ready."}
-    assert messages[-1]["content"][0]["cache_control"] == {"type": "ephemeral"}
-    assert messages[-1]["content"][-1] == {"type": "text", "text": "[System note] Three drawings."}
+    # The conversation's last answer ends the request: no status note follows it (#1426).
+    [last] = messages[-1]["content"]
+    assert last["tool_use_id"] == "use_3"
+    assert last["cache_control"] == {"type": "ephemeral"}
 
 
 def status_error(
@@ -436,7 +438,6 @@ def test_a_second_turn_uploads_only_new_pictures_and_still_records_every_picture
             instructions="Make the ad.",
             conversation=[Said(by="user", text="Hi", pictures=pictures[:count])],
             tools=[],
-            snapshot="Working on the first ad.",
         )
 
     assert [entry.args[0] for entry in read.call_args_list] == list(content)

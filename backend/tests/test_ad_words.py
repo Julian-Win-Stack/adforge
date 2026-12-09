@@ -21,7 +21,6 @@ from .conftest import (
     MUG_FRONT,
     REVIEW_FIRST_AD,
     ScriptedProducer,
-    handoffs,
     loudness,
     paid_for,
     recorded,
@@ -919,10 +918,6 @@ def test_each_ad_has_its_own_words_page_and_legacy_join(
     assert first.words_page["end_card_seconds"] == 3.4
     assert second.words_page["end_card_seconds"] == 4
     assert second.words_page["layer"] != first.words_page["layer"]
-    snapshot = handoffs("produce")[-1]["snapshot"]
-    one, _, two = snapshot.partition("\n\nAd 2\n")
-    assert "Words on screen: saved. Joined ad: none." in one
-    assert "Words on screen: saved. Joined ad: version 1." in two
     joined = second.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert joined.end_card is not None and "words_page" not in joined.end_card
     [legacy] = commands

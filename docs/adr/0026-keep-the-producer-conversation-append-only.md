@@ -17,7 +17,8 @@ back after the cache expired, and that turn cost $0.41.
 The Producer keeps what it has already sent in order. Each picture stays with the first
 answer that showed it. Anthropic files are keyed by the picture in the file store, so later
 requests reuse the file ID. The Producer sends its earlier tool calls with their thinking.
-The status note is built from current state and follows the cached conversation. Cache marks
+Nothing follows the conversation: the status note that did is gone (see the amendment below).
+Cache marks
 cover the instructions, the previous request's end when it is still in view, and the current
 conversation's end. Each turn records fresh, read and written tokens and reports unexpected
 misses when a turn starts less than 270 seconds after the previous one and reads less than
@@ -35,8 +36,8 @@ keep the latest three or twelve assistant messages, respectively. A summary in p
 delivery is discarded if the shop owner writes. A safety summary that failed, was discarded
 or was left unfinished is asked for again at the next turn start, once per turn start. A saved summary carries a new note with the
 shop's photos and any tip pages the current step needs, placed after the kept turns. The
-same note gives, once, the ads as they stood when the summary was saved: each ad's state
-without the `NOW:` reminders, the Producer's notes for later and the reference-video
+same note gives, once, the ads as they stood when the summary was saved: each ad's state,
+the Producer's notes for later and the reference-video
 breakdowns whose calls were summarized away, and the chat pictures with their numbers. It is
 saved once and never rebuilt.
 
@@ -50,3 +51,33 @@ fold or hidden-picture records. The Producer keeps the first rendering of each h
 folded answer, including any restored advice, on later turns. The first production turns
 should show warm cache reads in the model call records. If sustained misses return or
 summaries lose owner instructions, those records identify the turns to investigate.
+
+## Amended Dec 8, 2026: no status note
+
+Decided by Julian on Dec 8, 2026 ("i think we should remove the note", "this is useless
+imo"). [Spec #1419](https://github.com/Julian-Win-Stack/adforge/issues/1419), built by #1426.
+
+Until then a status note, built from the database before every Producer call, was sent after
+the conversation. It repeated what the conversation already held, and its `NOW:` tips were
+fixed lines. Claude accepts a replayed thinking block only when everything before it in the
+request is word for word what it was when the block was written; the note sat at the end of
+each request and was gone from that place on the next, so every turn broke that. Measured on
+Dec 6 to 8, 2026: on a test chat the count of mismatched thinking blocks grew by exactly one
+per step; the Claude account in use since Dec 7 answers a mismatch with a refusal, so turns
+were taken again without the Producer's earlier thinking (571 times by Dec 8), and every
+summary failed (153 of 153) until it got its own retry; and the note's 6,000 to 10,000 fresh
+tokens a step cost $2.15 of the Producer's $10.54 on the test chat.
+
+Now a Producer request holds the instructions, the tools and the conversation, and nothing
+after it. Every fact the note alone carried reaches the conversation once, where it changes:
+each scene's state in the answer or step note that changed it and in `read_ad`; the facts
+that change with no tool call as system notes, told again when they change or after a
+summary cut them away; each picture's chat picture number where it arrives; and after a
+summary, the ads' state once in the saved note. Left out on purpose: the `NOW:` reminder
+lines (the full tip page still arrives at its step and after a summary), the repeated notes
+for later, the repeated reference-video breakdown and the per-turn scene list. A chat picture
+whose number no text in the conversation gives is named once with it. A chat begun while the
+note was sent is told once, on its first turn without it, each ad's scene state and the notes
+on calls an old fold shows as one line. Its earlier thinking was
+written with a note after it, so Claude refuses it once more and the existing retry carries
+the turn on without it. A turn recorded with a note still loads.

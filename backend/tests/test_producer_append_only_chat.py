@@ -1,6 +1,6 @@
 """A whole Producer chat keeps its earlier turns as it makes and delivers three ads."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import timedelta
 from itertools import count, pairwise
@@ -15,8 +15,9 @@ from rest_framework.test import APIClient
 
 from agents.models import ProducerSummary
 from chat.models import Session
+from gateway import anthropic_adapter
 from gateway.fake import FakeModel, meanwhile, turn
-from gateway.types import Said, StepFinished, Summary, Turn
+from gateway.types import Happened, Said, StepFinished, Summary, ToolUse, Turn
 from jobs.models import Job, LibraryItem, ProducedItem, SceneStep
 
 from .conftest import (
@@ -138,11 +139,23 @@ def test_three_ads_keep_the_whole_conversation(
         )
 
     turns = [request for request in fake_model.turns_taken if request.purpose == "produce"]
+    assert len(turns) >= 3
+    compared = 0
     for earlier, later in pairwise(turns):
         history = earlier.handoff.conversation
         assert later.handoff.conversation[: len(history)] == history
         assert later.instructions == earlier.instructions
         assert later.tools == earlier.tools
+        # What Claude is sent: the earlier request's messages with only more at the end, and
+        # no status note after them (#1426). A next call with no thinking of its own is sent
+        # beside the earlier turn's calls, so only a later request that starts its new part
+        # otherwise is compared block by block.
+        if not starts_a_tool_turn_without_thinking(later.handoff.conversation[len(history) :]):
+            sent = as_sent(history)
+            assert as_sent(later.handoff.conversation)[: len(sent)] == sent
+            compared += 1
+    assert compared >= 3
+    assert all(not request.handoff.snapshot for request in turns)
     final = turns[-1].handoff.conversation
     seen = [picture.key for item in final for picture in item.pictures]
     assert details.issubset(seen)
@@ -210,6 +223,9 @@ def test_three_ads_keep_the_whole_conversation(
     assert isinstance(owner_change, Said) and owner_change.text == change
     for earlier_history, later_history in pairwise(after):
         assert later_history[: len(earlier_history)] == earlier_history
+        if not starts_a_tool_turn_without_thinking(later_history[len(earlier_history) :]):
+            sent = as_sent(earlier_history)
+            assert as_sent(later_history)[: len(sent)] == sent
     counts = [
         Job.objects.get(session=session, number=ad)
         .produced.filter(kind=ProducedItem.Kind.FINISHED_AD)
@@ -217,6 +233,22 @@ def test_three_ads_keep_the_whole_conversation(
         for ad in (1, 2, 3)
     ]
     assert counts == [1, 2, 1]
+
+
+def starts_a_tool_turn_without_thinking(added: Sequence[Happened]) -> bool:
+    return bool(added) and isinstance(added[0], ToolUse) and not added[0].reasoning
+
+
+def as_sent(conversation: Sequence[Happened]) -> list[tuple[str, dict[str, Any]]]:
+    """Each block of the messages Claude is sent for `conversation`, with its role, in order,
+    without the cache marks that move to the end of each request."""
+    ids = {picture.key: f"file_{picture.key}" for item in conversation for picture in item.pictures}
+    messages, _ = anthropic_adapter._messages(conversation, ids)
+    return [
+        (message["role"], {key: value for key, value in block.items() if key != "cache_control"})
+        for message in messages
+        for block in message["content"]
+    ]
 
 
 PLAN_EDITS: dict[str, tuple[str, dict[str, Any]]] = {
@@ -239,7 +271,7 @@ def test_a_plan_edit_keeps_the_scene_results_already_given(
     edit: str,
 ) -> None:
     """Scenes renumbered after their results were given keep their old notes word for word:
-    the Producer reads the new numbers from the edit's answer and the status note."""
+    the Producer reads the new numbers from the edit's answer."""
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     more_ads(session_id, 1)
     producer.told(

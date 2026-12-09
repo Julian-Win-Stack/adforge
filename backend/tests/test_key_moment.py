@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, Scene
 
-from .conftest import READABLE, ScriptedProducer, handoffs, results_of
+from .conftest import READABLE, ScriptedProducer, results_of
 from .test_free_scene_plan import free_plan, free_scene
 from .test_idea_feeling import _directions
 from .test_plan_card import CARD, _answer, _card_shown, _the_card
@@ -74,16 +74,7 @@ def test_the_card_plan_and_note_keep_the_named_moment_in_view(
     line = rest.splitlines()[0]
     assert "scene 2" in line and purpose in line
     assert "on screen long enough" in line
-    note = handoffs("produce")[-1]["snapshot"]
-    assert _marked_scene(note) == 2
-    [marked] = [line for line in note.splitlines() if line.startswith("2 [key moment")]
-    assert ideas[0]["key_moment"].rstrip(".") in marked
-
-
-def _marked_scene(note: str) -> int:
-    scenes = note.split("\nSCENES\n", 1)[1]
-    (marked,) = [line for line in scenes.splitlines() if "[key moment" in line]
-    return int(marked.split(maxsplit=1)[0])
+    assert ideas[0]["key_moment"].rstrip(".") in saved
 
 
 def test_replanning_keeps_the_moment_after_renumbering_and_replaces_it_if_removed(
@@ -121,7 +112,6 @@ def test_replanning_keeps_the_moment_after_renumbering_and_replaces_it_if_remove
     saved = results_of("write_plan")[-1]
     assert "Key moment: scene 1" in saved and action in saved
     assert original.key_moment_action == action
-    assert _marked_scene(handoffs("produce")[-1]["snapshot"]) == 1
 
     other = free_plan(dict(opening, same_as=2, purpose=None), key_moment=None)
     producer.told("Drop the payoff.", ("write_plan", other), "The new plan is ready.")
@@ -131,7 +121,6 @@ def test_replanning_keeps_the_moment_after_renumbering_and_replaces_it_if_remove
     original.refresh_from_db()
     assert original.key_moment_id == opening_id and original.scenes.count() == 1
     assert "Set up the task" in saved.split("Key moment:")[-1]
-    assert _marked_scene(handoffs("produce")[-1]["snapshot"]) == 1
 
 
 def test_a_copy_follows_its_own_key_moment_and_removing_one_keeps_the_other(
@@ -162,7 +151,6 @@ def test_a_copy_follows_its_own_key_moment_and_removing_one_keeps_the_other(
     copied.refresh_from_db()
     assert original.key_moment_id is None and copied.key_moment_id == copied_key
     assert original.key_moment_action == "" and copied.key_moment_action == action
-    assert "[key moment]" not in handoffs("produce")[-1]["snapshot"]
 
 
 def test_removing_a_kept_legacy_key_moment_asks_for_a_replacement(

@@ -254,12 +254,9 @@ def test_replanning_keeps_a_face_when_the_same_scene_and_person_are_kept(
     assert job.scenes.get(number=1).pk == scene_id == job.key_moment_id
     assert job.key_moment_face == ELI["name"]
     assert job.key_moment_action == _directions()[0]["key_moment"]
-    tag = next(
-        line
-        for line in handoffs("produce")[-1]["snapshot"].splitlines()
-        if line.startswith("1 [key moment")
-    )
-    assert job.key_moment_action.rstrip(".") in tag and job.key_moment_face in tag
+    saved = results_of("write_plan")[-1]
+    assert "Key moment: scene 1" in saved
+    assert job.key_moment_action.rstrip(".") in saved
 
     producer.told(
         "Use the other scene as the key moment.",

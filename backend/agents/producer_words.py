@@ -34,8 +34,8 @@ line of words, is centered on it. So a layout centered across keeps equal room o
 clear of the right strip, it is at most {assembly.FRAME_WIDTH - 2 * assembly.SAFE_RIGHT} pixels
 wide ({assembly.SAFE_RIGHT} to {assembly.FRAME_WIDTH - assembly.SAFE_RIGHT}).
 Use the shipped fonts ({", ".join(words_page.FONT_NAMES)}),
-library pictures by the exact names the ad as it stands lists under "may be shown", and the shop
-logo and CSS brand colours when listed. Put words in CSS content
+library pictures by the exact names the app's note of library pictures on screen lists under
+"may be shown", and the shop logo and CSS brand colours when listed. Put words in CSS content
 only as plain strings or attr(), so the page check can read them. There is no
 internet or script. Set data-start and data-end in seconds or tie them to a cut with
 cut:2:start, cut:2:end, cut:2:start+0.25 or cut:2:end-0.2. The end card is the final

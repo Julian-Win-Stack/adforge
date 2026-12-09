@@ -271,7 +271,8 @@ OPTION_RULES = (
     "At most one question on a card sets the product option. When the page sells two kinds "
     "of option, such as a material and a size, the question that changes how the product "
     "looks carries product_options; ask the other in plain choices with product_options null. "
-    "Offer and pick only options the photos show (the ad as it stands lists them), or 'all'. "
+    "Offer and pick only options the photos show (the app's note of the product options in "
+    "the photos lists them), or 'all'. "
     "A detail that does not change how the product looks, such as a pack or clothing size, "
     "stays in the choice's words with product_options null."
 )

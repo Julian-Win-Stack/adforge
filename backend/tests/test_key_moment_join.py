@@ -14,7 +14,7 @@ from jobs import assembly, key_moment, notices, work
 from jobs.beats import Beats
 from jobs.models import Job, ProducedItem
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, recorded, results_of
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, recorded, results_of
 from .test_assembly import clip
 from .test_free_scene_plan import free_from_checked
 from .test_mixed_assembly import _finished_clip
@@ -116,9 +116,8 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     assert "Code moved the key moment mark to 0.5-1 s" in kept
     assert other_kept.startswith("Kept try 1 for scene 1")
     assert "Code ignored key_moment_seconds" in other_kept
-    note = handoffs("produce")[-1]["snapshot"]
-    [key_scene] = [line for line in note.splitlines() if line.startswith("2 [key moment]")]
-    assert "clip seconds 0.5 to 1" in key_scene
+    # The keep's answer says the scene's state with its moved mark (#1422).
+    assert "Key moment at clip seconds 0.5 to 1." in kept
     offered = {
         tool.name: tool.arguments.model_json_schema() for tool in fake_model.turns_taken[-1].tools
     }
@@ -155,9 +154,8 @@ def test_keep_checks_when_the_key_moment_can_be_seen(
     new_mark = scene.key_moment_seconds
     assert new_mark is not None and new_mark["clip"] != old_mark["clip"]
     assert scene.clean_seconds is None
-    note = handoffs("produce")[-1]["snapshot"]
-    [key_scene] = [line for line in note.splitlines() if line.startswith("2 [key moment]")]
-    assert "clip seconds 2 to 3" in key_scene and "clip seconds 1 to 2" not in key_scene
+    kept = results_of("keep_clip")[-1]
+    assert "Key moment at clip seconds 2 to 3." in kept and "clip seconds 1 to 2" not in kept
 
 
 @pytest.mark.django_db(transaction=True)

@@ -481,8 +481,8 @@ def _summarized_calls(
 
 
 def _page_words_after_summary(session: Session, kept: Sequence[Happened]) -> str:
-    """The page's words when no turn kept word for word holds them: the status note leaves
-    them out, so the Producer has them once in its conversation (#1390)."""
+    """The page's words when no turn kept word for word holds them, so the Producer has them
+    once in its conversation (#1390)."""
     from .page_for_producer import holds_the_page, page_words
 
     product = Product.objects.filter(session=session).first()

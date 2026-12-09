@@ -1,6 +1,5 @@
 """Advice given only to the agent doing the work it describes."""
 
-import re
 from functools import cache
 from pathlib import Path
 from typing import Literal, get_args
@@ -26,7 +25,7 @@ _IMAGE_DOCS = _HERE.parents[1] / "docs/playbooks"
 
 @cache
 def read(name: Playbook) -> str:
-    """Read the advice shared by the Producer's tools and status note."""
+    """Read the advice the Producer's tools hand over."""
     directory = _REPO_DOCS if _REPO_DOCS.is_dir() else _IMAGE_DOCS
     path = directory / f"{name}.md"
     words = path.read_text(encoding="utf-8").strip()
@@ -35,29 +34,10 @@ def read(name: Playbook) -> str:
     return words
 
 
-@cache
-def reminders(name: Playbook) -> tuple[str, ...]:
-    sections = read(name).split("\n\n", 3)
-    if len(sections) == 4 and sections[2] in ("## Reminders", "## Five reminders"):
-        lines = []
-        for line in sections[3].splitlines():
-            if re.match(r"^#{1,6}(?:[ \t]+|$)", line):
-                break
-            if line.strip():
-                lines.append(line)
-        if 1 <= len(lines) <= 5 and all(
-            line.startswith("- ") and line[2:].strip() for line in lines
-        ):
-            return tuple(line[2:].strip() for line in lines)
-    raise ValueError(
-        f"Playbook {name} needs one to five one-line reminders after its opening advice"
-    )
-
-
 def load() -> None:
-    """Check that every playbook and its reminders are available at startup."""
+    """Check that every playbook is available at startup."""
     for name in names():
-        reminders(name)
+        read(name)
 
 
 def names() -> tuple[Playbook, ...]:

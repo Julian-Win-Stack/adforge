@@ -35,6 +35,7 @@ from .conftest import (
     results_of,
     shampoo_picked,
     shots_for,
+    told_text,
 )
 from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
 from .test_producer_page_media import mark, marks_of
@@ -219,9 +220,7 @@ def test_a_product_link_gets_three_ideas_and_all_questions_before_making(
     assert [choice["story"] for choice in saved_choices] == [
         _card_idea(idea)["story"] for idea in ideas
     ]
-    assert all(
-        str(timezone.localdate()) in received["snapshot"] for received in handoffs("produce")
-    )
+    assert all(str(timezone.localdate()) in told_text(received) for received in handoffs("produce"))
     assert card["buy"] == "A considered buy because it needs to fit their routine."
     assert card["pick_why"] == "Fit is the main buying question."
     [shown_ideas, length, *shown_questions] = card["questions"]
@@ -1770,7 +1769,7 @@ def test_before_the_card_the_producer_is_told_which_options_the_photos_show(
         turn(calls=[("show_plan_card", {**_option_card(WHICH_STONE), "why": "Read."})]),
     )
 
-    before_the_card = handoffs("produce")[1]["snapshot"]
+    before_the_card = told_text(handoffs("produce")[1])
     job = Job.objects.get()
     told = product_options.in_the_photos(job.product)
     assert told in before_the_card
@@ -1822,7 +1821,7 @@ def test_no_options_block_without_a_labelled_photo_or_a_second_option(
     )
 
     assert product_options.in_the_photos(Job.objects.get().product) == ""
-    assert "product options in the photos" not in handoffs("produce")[1]["snapshot"]
+    assert "product options in the photos" not in told_text(handoffs("produce")[1])
 
 
 def test_the_card_and_typed_go_tell_the_kept_rules_in_the_relevant_boxes() -> None:

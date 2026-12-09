@@ -1,16 +1,16 @@
 """Notes the Producer leaves on its forms reach later turns through the chat."""
 
-from collections.abc import Callable
-
 import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from agents import snapshot
 from agents.loop import Agent
 from agents.models import ToolCall
 from agents.scene_agent.keep_clip import KeepClip
 from chat.models import Session
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 
 from .conftest import READABLE, ScriptedProducer, handoffs, results_of
 from .test_one_agent_film import film
@@ -51,17 +51,22 @@ def test_an_ideas_card_note_reaches_the_producers_film_turn_after_folding(
     producer.told("Draw that shot.", draw(description=action), "Drawing the mug now.")
     producer.steps_run()
 
+    # Every turn so far was given the status note, as before #1426.
+    for call in ModelCall.objects.filter(purpose="produce"):
+        call.handoff = {**call.handoff, "snapshot": "The ad as it stood."}
+        call.save(update_fields=["handoff"])
     producer.told("Film that shot.", film(description=action), "Filming the mug now.")
+    # The folded call shows one line, so its note is given once on the first turn without
+    # the status note (#1426).
     film_turn = handoffs("produce")[-2]
-    assert f"- (show_plan_card) {note}" in film_turn["snapshot"]
-    assert "- (write_plan) nothing" not in film_turn["snapshot"]
-    assert note not in str(film_turn["conversation"])
+    assert str(film_turn["conversation"]).count(f"- (show_plan_card) {note}") == 1
+    assert "- (write_plan) nothing" not in str(film_turn["conversation"])
     assert results_of("film")[-1].startswith("Started")
 
 
 @pytest.mark.django_db(transaction=True)
-def test_only_the_latest_thirty_meaningful_finished_notes_reach_each_turn(
-    fake_model: FakeModel, say: Callable[..., None], session_id: str
+def test_a_summary_gives_only_the_latest_thirty_meaningful_notes_it_cut_away(
+    session_id: str,
 ) -> None:
     session = Session.objects.get(pk=session_id)
     now = timezone.now()
@@ -92,11 +97,9 @@ def test_only_the_latest_thirty_meaningful_finished_notes_reach_each_turn(
         for number, placeholder in enumerate(["Nothing.", "none", "N/A", ""] * 31)
     )
     ToolCall.objects.bulk_create(calls)
-    fake_model.respond("produce", turn(says="Here is where we left off."))
+    summarized = {call.call_id for call in calls}
 
-    say("What is left to do?")
-
-    snapshot = handoffs("produce")[-1]["snapshot"]
-    assert [line for line in snapshot.splitlines() if line.startswith("- (read_ad)")] == [
+    after = snapshot.ads_after_summary(session, 10_000, summarized=summarized)
+    assert [line for line in after.splitlines() if line.startswith("- (read_ad)")] == [
         f"- (read_ad) A detail from turn {number}." for number in range(3, 33)
     ]

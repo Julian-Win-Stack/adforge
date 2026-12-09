@@ -11,15 +11,22 @@ answer, the dropped ads in drop_ad's and bring_back_ad's answers, the page's sho
 the page read's answer.
 
 Left out, told elsewhere at the moment it changes: the hold (the shop owner's Pause note,
-`loop._note_the_hold`'s on-hold line, and the resume answer)."""
+`loop._note_the_hold`'s on-hold line, and the resume answer).
 
-from collections.abc import Sequence
+A chat picture whose number no text in the conversation gives (posted by a tool that does not
+hand it over, or arrived before #1424) is named once with its number. A chat begun while the
+Producer was given the status note (removed by #1426) is told once, on its first turn without
+it, each ad's scene state (`after_the_status_note`)."""
+
+import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from django.utils import timezone
 
 from chat.models import Session
+from gateway.models import ModelCall
 from gateway.types import Happened, Said, StepFinished, ToolUse
 from jobs import ad_words, library_items, product_card, product_options
 from jobs.models import Job, Product
@@ -68,7 +75,83 @@ def tell_changes(session: Session, conversation: Sequence[Happened], read_up_to:
                 session=session, kind=SystemNote.Kind.CHANGING_FACT, text=note[0], fact=note[1]
             )
             added = True
-    return added
+    added = _tell_unsaid_chat_pictures(session, shown, read_up_to) or added
+    return after_the_status_note(session, read_up_to, notes.values()) or added
+
+
+# The saved fact of the note naming chat pictures no text in the conversation numbers.
+CHAT_PICTURES = "chat_pictures"
+
+
+def _tell_unsaid_chat_pictures(
+    session: Session, shown: Sequence[Happened], read_up_to: int
+) -> bool:
+    """Add a note naming each chat picture whose number no text in the conversation gives:
+    one posted by a tool that does not hand it to the Producer, such as a portrait, a place or
+    a drawn owner part, or one that arrived before pictures said their numbers (#1424). Its
+    number is what make_picture takes. Says whether a note was added."""
+    from .snapshot import unsaid_chat_pictures
+
+    if not (text := unsaid_chat_pictures(session, read_up_to, said=chat_pictures_said(shown))):
+        return False
+    SystemNote.objects.create(
+        session=session,
+        kind=SystemNote.Kind.CHANGING_FACT,
+        text=text,
+        fact={"key": CHAT_PICTURES, "told": text},
+    )
+    return True
+
+
+# The saved fact of the note a chat begun with the status note is given once (#1426).
+STATUS_NOTE_GONE = "status_note_gone"
+
+_CHAT_PICTURES = re.compile(r"chat pictures? (\d+(?:(?:, | and )\d+)*)", re.IGNORECASE)
+
+
+def after_the_status_note(session: Session, read_up_to: int, notes: Collection[SystemNote]) -> bool:
+    """On the first turn without the status note of a chat whose last turn was given one, add
+    a note, once, with each ad's scene state, which only the status note said there when its
+    answers came before #1422. Says whether one was added."""
+    from .snapshot import after_the_status_note as what_only_it_said
+
+    if any((note.fact or {}).get("key") == STATUS_NOTE_GONE for note in notes):
+        return False
+    last = (
+        ModelCall.objects.filter(
+            session=session, purpose="produce", outcome=ModelCall.Outcome.SUCCEEDED
+        )
+        .order_by("-id")
+        .values_list("handoff", flat=True)
+        .first()
+    )
+    if not (last or {}).get("snapshot"):
+        return False
+    # Asked again only until a turn without the status note succeeds.
+    if not (text := what_only_it_said(session, read_up_to)):
+        return False
+    SystemNote.objects.create(
+        session=session,
+        kind=SystemNote.Kind.CHANGING_FACT,
+        text=text,
+        fact={"key": STATUS_NOTE_GONE, "told": text},
+    )
+    return True
+
+
+def chat_pictures_said(conversation: Sequence[Happened]) -> set[int]:
+    """The chat picture numbers some text in `conversation` gives, other than the Producer's
+    own words: an owner message's files note, a tool answer, a step note or a picture's
+    label."""
+    said: set[int] = set()
+    for item in conversation:
+        if isinstance(item, Said) and item.by == "agent":
+            continue
+        texts = [_text(item), *(picture.label for picture in item.pictures)]
+        for text in texts:
+            for found in _CHAT_PICTURES.finditer(text):
+                said.update(int(number) for number in re.findall(r"\d+", found.group(1)))
+    return said
 
 
 def _note_for(
@@ -110,7 +193,7 @@ def _text(item: Happened) -> str:
 
 
 def facts_now(session: Session, read_up_to: int) -> list[Fact]:
-    """Every fact as it stands, worded as the status note words it."""
+    """Every fact as it stands now."""
     from .snapshot import ads_waiting_after_filter
 
     today = timezone.localdate()

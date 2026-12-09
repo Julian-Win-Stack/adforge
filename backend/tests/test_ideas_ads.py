@@ -1,6 +1,5 @@
 """Accept three Ideas and make their ads independently through the chat."""
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,7 +19,7 @@ from jobs.cast import members
 from jobs.library import Moment, VideoWatch, keep_watch
 from jobs.models import Job, ProducedItem, ProductVideo, ReferenceAdBreakdown, SceneStep
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, chat, handoffs, results_of
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, chat, handoffs, results_of, told_text
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
 from .test_owner_video_purpose import send_video
@@ -97,7 +96,6 @@ def test_the_reference_breakdown_guides_ideas_and_the_correct_ad_plan(
         first = Job.objects.get()
         assert first.scenes.count() == 1, results_of("write_plan")
         ProducedItem.objects.create(job=first, kind=ProducedItem.Kind.FINISHED_AD, file="first.mp4")
-        assert "Reference ad (" not in handoffs("produce")[-1]["snapshot"]
 
     # Even if the Producer mistakenly uses the claim in its title, picking the Idea is not
     # the owner's own statement of a price. A product question the owner answers still is.
@@ -139,15 +137,14 @@ def test_the_reference_breakdown_guides_ideas_and_the_correct_ad_plan(
         "facts": ["Product only", "No talking", "2 shots"],
         "sells": _card_idea(idea)["sells"],
     }
-    snapshot = handoffs("produce")[-1]["snapshot"]
-    _, breakdown = snapshot.split("Breakdown for owner video 1", maxsplit=1)
-    assert claim in json.loads(breakdown.splitlines()[1])
+    # The breakdown's answer holds the claim the video says.
+    assert claim in results_of("break_down_reference_ad")[-1]
     assert all(claim not in text for _, text in chat(api, session_id))
     assert len(handoffs("label_reference_ad")) == 1
 
     fake_model.respond("produce", turn(says="I’ll show the mug with a straight cut."))
     say("What would change in the reference idea?")
-    assert claim in handoffs("produce")[-1]["snapshot"]
+    assert claim in told_text(handoffs("produce")[-1])
     for tool in ("show_plan_card", "break_down_reference_ad"):
         ToolCall.objects.filter(session_id=session_id, tool=tool).update(fold_line="Folded.")
 
@@ -199,10 +196,8 @@ def test_the_reference_breakdown_guides_ideas_and_the_correct_ad_plan(
         assert Job.objects.get(number=1).scenes.get().line == MIXED_SCENES[0]["line"]
         assert first.product.videos.get(file=stored.file).transcript == claim
         assert claim in library_sheets.moments_text(first)
-    original, reference, *_ = handoffs("produce")[-4:]
+    original, *_ = handoffs("produce")[-4:]
     assert difference in str(original["conversation"])
-    assert f"Breakdown for owner video 1 (for ad {number + 1})" in reference["snapshot"]
-    assert all("Reference ad (" not in h["snapshot"] for h in handoffs("produce")[-2:])
     assert all(request.purpose != "fact_check" for request in fake_model.asked)
 
 
@@ -379,9 +374,9 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
 
     stopped = "Ad 2 waits for the owner after a safety-filter stop."
     before, after, *_ = handoffs("produce")[first_turn:]
-    assert stopped not in before["snapshot"]
-    assert after["snapshot"].count(stopped) == 1
-    assert "Ad 1 waits" not in after["snapshot"] and "Ad 3 waits" not in after["snapshot"]
+    assert stopped not in told_text(before)
+    assert told_text(after).count(stopped) == 1
+    assert "Ad 1 waits" not in told_text(after) and "Ad 3 waits" not in told_text(after)
     assert results_of("write_plan")[3].startswith(
         "Refused: ad 2 is waiting for the shop owner after a safety-filter stop."
     )
@@ -406,4 +401,4 @@ def test_a_blocked_required_tool_holds_only_its_ad_until_the_owner_replies(
     )
     assert second.scenes.count() == 3
     assert tried[-1] == 2
-    assert stopped not in handoffs("produce")[resumed]["snapshot"]
+    assert "Ad 2 no longer waits" in told_text(handoffs("produce")[resumed])

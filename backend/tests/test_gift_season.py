@@ -9,7 +9,7 @@ from django.utils import timezone
 from agents import gift_season
 from gateway.fake import turn
 
-from .conftest import READABLE, ScriptedProducer, handoffs
+from .conftest import READABLE, ScriptedProducer, handoffs, told_text
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -32,11 +32,11 @@ def _snapshots_on(
         ("read_page", {"link": product_page_url, "target_seconds": None}),
         turn(says="I read your page."),
     )
-    return [received["snapshot"] for received in handoffs("produce")]
+    return [told_text(received) for received in handoffs("produce")]
 
 
 @pytest.mark.parametrize("day", ["2026-11-01", "2026-12-04", "2026-12-24"])
-def test_in_the_christmas_season_the_producer_is_told_every_turn_to_offer_a_gift_idea(
+def test_in_the_christmas_season_the_producer_is_told_to_offer_a_gift_idea(
     day: str,
     producer: ScriptedProducer,
     product_page_url: str,
@@ -92,7 +92,7 @@ def test_out_of_season_the_producer_hears_nothing_about_gifts(
     assert len(snapshots) == 2
     for snapshot in snapshots:
         assert f"Today: {day}" in snapshot
-        assert "gift" not in snapshot.lower()
+        assert GIFT_SEASON_WORDS not in snapshot
 
 
 @pytest.mark.parametrize(

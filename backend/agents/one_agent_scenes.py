@@ -272,7 +272,10 @@ class LibraryPick(BaseModel):
 
 
 class EarlierPicturePick(BaseModel):
-    picture: int = Field(description="A picture number saved in the note for any ad in this chat.")
+    picture: int = Field(
+        description="A saved picture number for any ad in this chat, from the answer that "
+        "made it or from read_ad."
+    )
     take: str = Field(description="What to take from this picture.")
 
 
@@ -481,7 +484,7 @@ class DrawScenePicture(AdTool):
         if missing := sorted({pick.picture for pick in earlier_picks} - by_number.keys()):
             raise Refused(
                 f"No finished scene pictures {', '.join(map(str, missing))} in this chat. "
-                "Use the picture number returned for a finished draw or listed in the note."
+                "Use the picture number returned for a finished draw or given by read_ad."
             )
         reusable_media.check_ancestry(scene, (item.file for item in by_number.values()))
         if any(not pick.take.strip() for pick in self.picks):

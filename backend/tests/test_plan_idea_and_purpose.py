@@ -8,7 +8,7 @@ from django.utils import timezone
 from gateway.fake import FakeModel
 from jobs.models import Job, SceneStep
 
-from .conftest import READABLE, ScriptedProducer, handoffs, results_of
+from .conftest import READABLE, ScriptedProducer, handoffs, results_of, told_text
 from .test_write_plan import (
     MIXED_SCENES,
     free_plan_from,
@@ -82,7 +82,7 @@ def test_the_plan_requires_an_idea_and_fills_missing_or_blank_purposes(
     assert before.startswith("Refused:")
     for scene in (filled, filled_again):
         assert f"Purpose: {FREE_SCENES[1]['shows']}" in scene
-    snapshot = handoffs("produce")[-1]["snapshot"]
+    snapshot = told_text(handoffs("produce")[-1])
     for words in (IDEA, *PURPOSES):
         assert words in read
         assert words in snapshot
@@ -175,7 +175,7 @@ def test_replanning_replaces_the_idea_and_keeps_the_purposes_of_kept_scenes(
     assert "kept earlier scene 1" in results_of("write_plan")[-1]
     assert list(job.scenes.order_by("number").values_list("pk", flat=True)) == scene_ids
     (read,) = results_of("read_ad")
-    snapshot = handoffs("produce")[-1]["snapshot"]
+    snapshot = told_text(handoffs("produce")[-1])
     for answer in (read, snapshot):
         assert new_idea in answer and IDEA not in answer
         assert all(purpose in answer for purpose in PURPOSES)

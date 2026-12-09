@@ -1,4 +1,4 @@
-"""The Producer gets the latest ad state after the conversation and can read the ad in full."""
+"""The Producer is given nothing after its conversation (#1426) and can read the ad in full."""
 
 import json
 from collections.abc import Callable
@@ -8,7 +8,6 @@ from django.db.models.signals import post_save
 from pytest_httpserver import HTTPServer
 from rest_framework.test import APIClient
 
-from agents.snapshot import AD_AS_IT_STANDS
 from agents.tasks import restart_dead_producers
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
@@ -23,7 +22,6 @@ from .conftest import (
     a_producer_last_beat,
     chat,
     checked_plan,
-    given_to_the_producer,
     openai_answer,
     openai_turn,
     producer_turns,
@@ -55,8 +53,7 @@ def test_a_turn_paid_for_before_the_worker_stopped_isnt_paid_again_after_work_ch
     with turn_paid_for, pytest.raises(WorkerStopped):
         say("What is scene 2?")
     # Work running in the background changes the ad meanwhile, as a fix filming scene 2
-    # again with a new shot does, so the ad as it stands is not what the paid turn was given.
-    given = snapshot_given(producer_turns())
+    # again with a new shot does.
     Scene.objects.filter(number=2).update(shows="The mug rocks gently on its saucer.")
     a_producer_last_beat(session_id, seconds_before_it_counts_as_dead=-1)
     # Only the turn after it is scripted: paying for the stopped turn again would take this.
@@ -68,16 +65,8 @@ def test_a_turn_paid_for_before_the_worker_stopped_isnt_paid_again_after_work_ch
     assert chat(api, session_id)[-1] == ("agent", "Scene 2 is being filmed again.")
     # The paid turn was handed back, and the call it asked for ran.
     assert len(results_of("read_ad")) == 1
-    # The turn after it is given the ad as it stands now.
-    assert snapshot_given(producer_turns()) != given
-    assert "The mug rocks gently on its saucer." in snapshot_given(producer_turns())
-
-
-def snapshot_given(number: int) -> str:
-    """The snapshot of the ad the producer was given last on its `number`th turn (from 1)."""
-    calls = ModelCall.objects.filter(purpose="produce").order_by("created_at", "id")
-    snapshot: str = calls[number - 1].handoff.get("snapshot", "")
-    return snapshot
+    # The read it asked for gives the ad as it stands now.
+    assert "The mug rocks gently on its saucer." in results_of("read_ad")[-1]
 
 
 @pytest.fixture
@@ -91,7 +80,7 @@ def sent(clipped: None) -> None:  # noqa: F811 (the fixture imported above)
     keep_sent_list(clip, sent)
 
 
-def test_the_ad_as_it_stands_is_given_last_and_any_part_is_read_again_in_full(
+def test_nothing_follows_the_conversation_and_any_part_is_read_again_in_full(
     fake_model: FakeModel, say: Callable[..., None], sent: None
 ) -> None:
     fake_model.respond(
@@ -102,18 +91,13 @@ def test_the_ad_as_it_stands_is_given_last_and_any_part_is_read_again_in_full(
 
     say("Where are we?")
 
-    snapshot = snapshot_given(producer_turns())
+    calls = ModelCall.objects.filter(purpose="produce").order_by("created_at", "id")
+    assert all("snapshot" not in call.handoff for call in calls)
     job = Job.objects.get()
-    for purpose in job.scenes.values_list("purpose", flat=True):
-        assert purpose and purpose in snapshot
     clip = job.produced.get(kind=ProducedItem.Kind.CLIP, scene__number=1)
-    assert f"Clip {clip.pk}." in snapshot
-    assert "library items 14, 4, 9, 11, 12, 13" not in snapshot
-    assert "It cost" not in snapshot and "Spent in this chat" not in snapshot
-    # Not in the conversation itself, which stays as it happened.
-    assert snapshot.splitlines()[0] not in json.dumps(given_to_the_producer(producer_turns()))
-    # A scene read in full: its sent list's labels, tiers and pieces, and its prompt.
+    # A scene read in full: its state, its sent list's labels, tiers and pieces, and its prompt.
     scene, whole = results_of("read_ad")
+    assert f"Clip {clip.pk}." in scene
     assert "Image 2 (tier 2, for in-use): A hand squeezing the press over a bowl." in scene
     assert "Video 2: page video 2, moment 1, 3-13 s (pieces_over_limit)" in scene
     assert "Left out: The garlic press, closed, seen from the top. (tier 4)" in scene
@@ -123,7 +107,7 @@ def test_the_ad_as_it_stands_is_given_last_and_any_part_is_read_again_in_full(
     assert "Scene 3" in whole
 
 
-def test_the_snapshot_reaches_the_model_last_after_the_conversation(
+def test_the_conversation_ends_the_openai_request(
     httpserver: HTTPServer,
     openai_server: Callable[..., None],
     product_page_url: str,
@@ -150,10 +134,7 @@ def test_the_snapshot_reaches_the_model_last_after_the_conversation(
         for request, _ in httpserver.log
         if request.path == "/v1/responses" and "tools" in json.loads(request.get_data())
     ]
-    # Planned only by the second turn: the last one, after the plan, is given the ad.
+    # The last turn, after the plan, ends with the plan's answer: no status note follows it.
     *_, given = turns[-1]["input"]
-    assert given.get("role") == "developer"
-    assert given["content"].startswith(AD_AS_IT_STANDS)
-    assert form["idea"] in given["content"]
-    assert form["scenes"][0]["purpose"] in given["content"]
-    assert all(form["idea"] not in json.dumps(each) for each in turns[0]["input"])
+    assert given["type"] == "function_call_output"
+    assert given["call_id"] == "call_2"

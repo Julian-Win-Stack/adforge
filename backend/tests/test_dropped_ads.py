@@ -31,12 +31,12 @@ from .conftest import (
     paid_for,
     producer_turns,
     results_of,
+    told_on,
 )
 from .test_page_views_to_pictures import ready  # noqa: F401 (a fixture)
 from .test_pause_stops_running_steps import a_draw_that_recolours_first
 from .test_plan_card import _answer, _card_shown, _the_card
 from .test_producer_broll import calling, checked, instructed  # noqa: F401 (fixtures)
-from .test_producer_snapshot import snapshot_given
 from .test_scene_pictures import PICTURE_PASSES, picture_checked  # noqa: F401
 from .test_write_plan import free_plan_from
 
@@ -141,11 +141,9 @@ def test_the_owner_drops_two_unwanted_ads_and_the_producer_works_on_only_the_one
         .order_by("number")
         .values_list("number", "dropped_words")
     ) == [(1, ""), (2, "don't make ad 2 and 3"), (3, "don't make ad 2 and 3")]
-    # Its next conversation has no section for ads 2 and 3, and the dropped line.
-    snapshot = snapshot_given(producer_turns())
-    assert dropped_ads.dropped_line(Session.objects.get(pk=session_id)) in snapshot
-    assert "Ad 1\n" in snapshot
-    assert "Ad 2\n" not in snapshot and "Ad 3\n" not in snapshot
+    # Its next conversation holds the dropped line.
+    told = told_on(producer_turns())
+    assert dropped_ads.dropped_line(Session.objects.get(pk=session_id)) in told
 
 
 def test_the_nudge_names_only_the_ads_left_and_none_once_the_one_left_is_busy(
@@ -391,8 +389,6 @@ def test_a_dropped_ad_is_brought_back_on_words_said_after_the_drop(
     assert back.startswith("Ad 2 is back as it was.")
     assert "Ad 2 is back." in notices_shown(api, session_id)
     assert SceneStep.objects.filter(scene__job__number=2).exists()
-    assert "Ad 2\n" in snapshot_given(producer_turns())
-    assert "Dropped at the shop owner's word" not in snapshot_given(producer_turns())
 
 
 def test_the_owners_word_after_a_pause_drops_the_ad(

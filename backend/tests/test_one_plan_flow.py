@@ -272,7 +272,6 @@ def test_the_producer_gets_the_ad_types_guide_for_ideas_planning_and_music(
     )
 
     assert len(handoffs("make_music")) == 2
-    assert all(ad_types not in turn["snapshot"] for turn in handoffs("produce"))
 
 
 @pytest.mark.real_ffmpeg
