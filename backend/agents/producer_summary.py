@@ -17,7 +17,7 @@ from chat.models import Message, Session
 from gateway.anthropic_adapter import summary_cut
 from gateway.gateway import summarize_producer
 from gateway.models import ModelCall
-from gateway.types import Happened, Image, Said, Shown, Summary, Turn
+from gateway.types import Happened, Image, Said, Shown, Summary, ToolUse, Turn
 from jobs import notices
 from jobs.models import Product, SceneStep
 
@@ -421,7 +421,7 @@ def _add_recovery_note(
     saved_at: datetime,
 ) -> None:
     """Save the photos and pages the Producer needs beside this exact summary cut."""
-    from . import playbooks, producer_tips
+    from . import playbooks, producer_tips, snapshot
 
     pictures = _photos_after_summary(attempt.session, summarized, kept)
     tip_files, retained_note_tips = producer_tips.for_summary(attempt.session, kept)
@@ -438,6 +438,13 @@ def _add_recovery_note(
         text += "\n\nAdvice for the current step\n\n" + "\n\n".join(
             playbooks.read(page) for page in tip_files
         )
+    read_up_to = Session.objects.values_list("producer_read_up_to", flat=True).get(
+        pk=attempt.session_id
+    )
+    if ads := snapshot.ads_after_summary(
+        attempt.session, read_up_to, summarized=_summarized_calls(attempt.session, summarized, kept)
+    ):
+        text += f"\n\n{ads}"
     attempt.recovery_note = SystemNote.objects.create(
         session=attempt.session,
         kind=SystemNote.Kind.SUMMARY_RECOVERY,
@@ -446,6 +453,28 @@ def _add_recovery_note(
         read_at=saved_at,
     )
     attempt.tip_files = [*tip_files, *retained_note_tips]
+
+
+def _summarized_calls(
+    session: Session, summarized: Sequence[Happened], kept: Sequence[Happened]
+) -> set[str]:
+    """The Producer's calls this summary takes out of view. An earlier summary's calls count
+    too, unless its recovery note, which already carries their notes, stays in the kept turns.
+    A note saved before #1425 carries none, so it does not count."""
+    from .snapshot import ADS_AFTER_SUMMARY, BREAKDOWN, NOTES_FOR_LATER
+
+    earlier_notes = {
+        f"note:{pk}"
+        for pk, text in session.producer_summaries.exclude(recovery_note=None).values_list(
+            "recovery_note_id", "recovery_note__text"
+        )
+        if any(mark in text for mark in (ADS_AFTER_SUMMARY, NOTES_FOR_LATER, BREAKDOWN))
+    }
+    if any(item.source_id in earlier_notes for item in kept):
+        return {item.call_id for item in summarized if isinstance(item, ToolUse)}
+    in_view = {item.call_id for item in kept if isinstance(item, ToolUse)}
+    finished = session.tool_calls.filter(agent="producer", finished_at__isnull=False)
+    return set(finished.values_list("call_id", flat=True)) - in_view
 
 
 def _page_words_after_summary(session: Session, kept: Sequence[Happened]) -> str:
