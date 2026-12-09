@@ -296,10 +296,10 @@ def read_and_check_page(
                 )
                 assert started is not None
                 checked = started.result()
-        except BaseException:
+        except Exception:
+            # No filter is left running after its read failed; a read run again is given
+            # its saved answer. A stop or time limit (not an Exception) leaves at once.
             if early is not None:
-                # No filter is left running after its read failed; a read run again is
-                # given its saved answer.
                 early.wait()
             raise
     _keep_checked_download(job, link, checked)
@@ -368,9 +368,14 @@ def _filtered_text(
     product_page: page.ProductPage,
     record: dict[str, Any] | firecrawl.FirecrawlFailed | None,
 ) -> page_text.FilteredPage:
-    # Its own Job, as the page check's thread; the read's job posts the result's notices.
-    job = Job.with_dropped.select_related("product", "session").get(pk=job_id)
-    return _filter_page(job, download, product_page, record)
+    # The read's job posts the result's notices.
+    return _filter_page(_thread_job(job_id), download, product_page, record)
+
+
+def _thread_job(job_id: UUID) -> Job:
+    """The job, read afresh for a thread of its own: no model object is shared between
+    threads."""
+    return Job.with_dropped.select_related("product", "session").get(pk=job_id)
 
 
 def _check_page_while_others_arrive(
@@ -382,8 +387,7 @@ def _check_page_while_others_arrive(
 ) -> _CheckedDownload:
     # The collector alone writes the saved Firecrawl responses. This thread has its own
     # Job and only returns what should be done with the full-page response after the check.
-    job = Job.with_dropped.select_related("product", "session").get(pk=job_id)
-    checked = _check_firecrawl_page(job, link, answer)
+    checked = _check_firecrawl_page(_thread_job(job_id), link, answer)
     if checked.check.decision == "readable":
         if early is not None:
             early.page_checked(checked)
@@ -532,7 +536,8 @@ def _firecrawl_answers(
     answers: dict[_FirecrawlCall, _Answer | Exception] = {
         call: json.loads(file_store.read(saved[call])) for call in _FIRECRAWL_ORDER if call in saved
     }
-    source = page_source.current_source() or firecrawl
+    stand_in = page_source.current_source()
+    source = stand_in or firecrawl
     asks: dict[_FirecrawlCall, Callable[[], Any]] = {
         "page": lambda: source.read_page(link),
         "marked": lambda: source.marked_screenshot(link),
@@ -550,7 +555,8 @@ def _firecrawl_answers(
                 _firecrawl_answer,
                 job,
                 asks[call],
-                turns[number - 1] if number else None,
+                # A stand-in source takes no Firecrawl slot, so its asks aren't ordered.
+                turns[number - 1] if number and stand_in is None else None,
                 turns[number],
             ): call
             for number, call in enumerate(to_ask)

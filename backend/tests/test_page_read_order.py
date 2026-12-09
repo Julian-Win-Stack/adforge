@@ -1,6 +1,7 @@
 """A product link's read, through the chat: Firecrawl is asked for the marked screenshot
 first, and the page text is filtered while the screenshot is still being taken (#1441)."""
 
+import contextlib
 import threading
 import time
 from collections.abc import Callable
@@ -20,16 +21,17 @@ from gateway.models import ModelCall
 from gateway.types import ModelRequest
 from jobs import firecrawl as firecrawl_api
 from jobs.models import Job
+from jobs.page_text import NumberedPage
 
 from .conftest import (
     KEEP_PAGE_TEXT,
     READABLE,
     SHAMPOO_PICKED,
     FakeFirecrawl,
-    _which_call,
     handoffs,
     paid_for,
     recorded,
+    which_firecrawl_call,
 )
 from .test_producer_restarts import (
     WorkerStopped,
@@ -88,7 +90,7 @@ def test_a_fresh_read_asks_for_the_screenshot_first_then_the_page_then_the_recor
         with lock:
             active += 1
             most = max(active, most)
-            started.append(_which_call(kwargs["json"]))
+            started.append(which_firecrawl_call(kwargs["json"]))
         try:
             time.sleep(0.15)
             return post(*args, **kwargs)
@@ -105,6 +107,26 @@ def test_a_fresh_read_asks_for_the_screenshot_first_then_the_page_then_the_recor
     assert Job.objects.get().product.page_text_full
 
 
+def _screenshot_held_until_filtered(fake_model: FakeModel, firecrawl: FakeFirecrawl) -> list[bool]:
+    """Hold the screenshot's answer until the filter is asked, which marks the last block as
+    buyers' words. Gives, once the screenshot was answered, whether the filter came first."""
+    filtered = Event()
+    filtered_while_held: list[bool] = []
+
+    def filter_text(request: ModelRequest[Any]) -> dict[str, Any]:
+        filtered.set()
+        assert isinstance(request.handoff, NumberedPage)
+        last = max(int(number) for number in request.handoff.blocks)
+        return {**KEEP_PAGE_TEXT, "buyers_words": [last]}
+
+    def hold_screenshot() -> None:
+        filtered_while_held.append(filtered.wait(10))
+
+    fake_model.answer_unscripted(FILTER, filter_text)
+    firecrawl.before_answer["marked"] = hold_screenshot
+    return filtered_while_held
+
+
 def test_the_text_is_filtered_while_the_screenshot_is_taken_and_the_read_is_unchanged(
     fake_model: FakeModel,
     firecrawl: FakeFirecrawl,
@@ -114,18 +136,7 @@ def test_the_text_is_filtered_while_the_screenshot_is_taken_and_the_read_is_unch
     session_id: str,
 ) -> None:
     _reads(fake_model, shampoo_page_url)
-    filtered = Event()
-    filtered_while_held: list[bool] = []
-
-    def filter_text(_: ModelRequest[Any]) -> dict[str, Any]:
-        filtered.set()
-        return KEEP_PAGE_TEXT
-
-    def hold_screenshot() -> None:
-        filtered_while_held.append(filtered.wait(10))
-
-    fake_model.answer_unscripted(FILTER, filter_text)
-    firecrawl.before_answer["marked"] = hold_screenshot
+    filtered_while_held = _screenshot_held_until_filtered(fake_model, firecrawl)
 
     say(shampoo_page_url)
 
@@ -134,6 +145,7 @@ def test_the_text_is_filtered_while_the_screenshot_is_taken_and_the_read_is_unch
     assert paid_for().count("pick_photos") == 1
     product = Job.objects.get().product
     assert "Detox" in product.page_text
+    assert len(product.page_reviews) == 1
     result = ToolCall.objects.get(tool="read_page").result
     assert "Kept 1 product photo" in result
     assert product.photos.count() == 1
@@ -165,7 +177,9 @@ def test_a_page_that_fails_its_check_is_never_filtered(
     assert [message for message in shown if message.get("wants_pasted_page")]
 
 
-def test_a_failed_record_still_filters_the_text_without_it(
+@pytest.mark.parametrize("record", ["failed", "none"])
+def test_a_failed_or_missing_record_still_filters_the_text_early_without_it(
+    record: str,
     fake_model: FakeModel,
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
@@ -174,18 +188,95 @@ def test_a_failed_record_still_filters_the_text_without_it(
     session_id: str,
 ) -> None:
     _reads(fake_model, shampoo_page_url)
-    firecrawl.answers_first(400, "No product here.", call="product")
+    filtered_while_held = _screenshot_held_until_filtered(fake_model, firecrawl)
+    if record == "failed":
+        firecrawl.answers_first(400, "No product here.", call="product")
+    else:
+        firecrawl.product["data"].pop("product")
 
     say(shampoo_page_url)
 
+    assert filtered_while_held == [True]
     assert paid_for().count(FILTER) == 1
     product = Job.objects.get().product
     assert "Detox" in product.page_text
-    assert [
-        text
+    told = [text for _, text in recorded(api, session_id)]
+    assert any("couldn't get the shop's record of the product" in text for text in told) == (
+        record == "failed"
+    )
+
+
+def test_a_screenshot_that_fails_before_its_turn_holds_up_no_other_call(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    api: APIClient,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _reads(fake_model, shampoo_page_url)
+
+    def no_screenshot(link: str) -> tuple[dict[str, Any], bytes]:
+        raise firecrawl_api.FirecrawlFailed("no browser")
+
+    monkeypatch.setattr(firecrawl_api, "marked_screenshot", no_screenshot)
+
+    say(shampoo_page_url)
+
+    assert len(firecrawl.asked("page")) == len(firecrawl.asked("product")) == 1
+    assert paid_for().count(FILTER) == 1
+    assert "Detox" in Job.objects.get().product.page_text
+    assert any(
+        "couldn't take the page's marked screenshot" in text
         for _, text in recorded(api, session_id)
-        if "couldn't get the shop's record of the product" in text
-    ]
+    )
+
+
+def test_a_read_that_fails_after_the_filter_started_leaves_no_filter_running(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _reads(fake_model, shampoo_page_url)
+    filter_asked, release_filter = Event(), Event()
+
+    def slow_filter(_: ModelRequest[Any]) -> dict[str, Any]:
+        filter_asked.set()
+        assert release_filter.wait(10)
+        return KEEP_PAGE_TEXT
+
+    fake_model.answer_unscripted(FILTER, slow_filter)
+    taking = firecrawl_api.marked_screenshot
+
+    def broken_screenshot(link: str) -> tuple[dict[str, Any], bytes]:
+        taking(link)  # its turn in the line, so the page is read and filtered
+        assert filter_asked.wait(10)
+        threading.Timer(0.3, release_filter.set).start()
+        raise RuntimeError("the screenshot code broke")
+
+    monkeypatch.setattr(firecrawl_api, "marked_screenshot", broken_screenshot)
+
+    with contextlib.suppress(Exception):
+        say(shampoo_page_url)
+
+    # The read waited for its filter before it failed: the paid answer is saved.
+    assert release_filter.is_set()
+    assert times_paid_for(FILTER) == 1
+
+    monkeypatch.setattr(firecrawl_api, "marked_screenshot", taking)
+    fake_model.respond(
+        "produce",
+        turn(calls=[("read_page", {"link": shampoo_page_url, "target_seconds": None})]),
+        turn(says="Read it."),
+    )
+    say(shampoo_page_url)
+
+    assert times_paid_for(FILTER) == 1
+    assert len(firecrawl.asked("page")) == len(firecrawl.asked("product")) == 1
+    assert "Detox" in Job.objects.get().product.page_text
 
 
 def test_a_read_stopped_after_the_early_filter_pays_for_nothing_twice(

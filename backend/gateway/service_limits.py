@@ -9,6 +9,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
 
@@ -32,10 +33,19 @@ _KEYS: dict[Service, int] = {
     "video_watcher": 61904,
 }
 _job: ContextVar[Job | None] = ContextVar("outside_call_job", default=None)
-# A call's place in an ordered group: the turn it waits for, and the one it gives.
-_turn: ContextVar[tuple[Service, threading.Event | None, threading.Event] | None] = ContextVar(
-    "outside_call_turn", default=None
-)
+
+
+@dataclass(frozen=True)
+class _Turn:
+    """A call's place in an ordered group: the call before it is in once `after` is set,
+    and it sets `admitted` once it is in."""
+
+    service: Service
+    after: threading.Event | None
+    admitted: threading.Event
+
+
+_turn: ContextVar[_Turn | None] = ContextVar("outside_call_turn", default=None)
 
 
 @contextmanager
@@ -55,7 +65,7 @@ def in_turn(
     """Enter `service`'s line only once `after` is set, and set `admitted` once in, so a
     group of calls starts in the order the caller chains them. `admitted` is set on leaving
     too, so a call that ends before it entered holds up no one."""
-    token = _turn.set((service, after, admitted))
+    token = _turn.set(_Turn(service, after, admitted))
     try:
         yield
     finally:
@@ -84,9 +94,9 @@ def slot(service: Service, *, job: Job | None = None) -> Iterator[None]:
         raise ValueError(f"{service} limits must be positive")
 
     turn = _turn.get()
-    after, admitted = (
-        (turn[1], turn[2]) if turn is not None and turn[0] == service else (None, None)
-    )
+    if turn is None or turn.service != service:
+        turn = None
+    after = turn.after if turn is not None else None
     started = time.monotonic()
     notified = False
     while True:
@@ -98,8 +108,8 @@ def slot(service: Service, *, job: Job | None = None) -> Iterator[None]:
             if held is not None:
                 break
         time.sleep(0.05)
-    if admitted is not None:
-        admitted.set()
+    if turn is not None:
+        turn.admitted.set()
     try:
         yield
     finally:
