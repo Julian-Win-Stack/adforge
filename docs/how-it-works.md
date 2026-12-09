@@ -41,6 +41,12 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    summary and shots, and the Producer reads the full story of the selected idea with the go.
    The plan opens with the Producer's second-by-second story, then the message, the place and
    light, and the riskiest shot with a fallback. The saved plan's reply returns its story.
+   A yes/no `product_container` box says whether a gift box, bag, wrapping or other container
+   holds or hides the product in any shot; a blank is refused, and a plan saved before the box
+   existed counts as no. A yes adds the gift box advice to that plan's reply: give the
+   container a size that fits the real product in each picture's `real_size` box, and start
+   every shot that shows it with the container already in the starting picture
+   (`plan_tools.py:CONTAINER_ADVICE`).
    Each scene says what the hands do, which words appear on screen and what carries its part of
    the message. A shared place is added to the look for drawings. The Producer can give each shot
    its own setting and keep the same light and colours across shots. The plan tool returns its

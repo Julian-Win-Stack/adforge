@@ -102,6 +102,7 @@ def test_the_approved_plan_saves_and_returns_its_story_with_the_scene_detail(
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved 1 scene")
     assert story in saved
+    assert "a container holds or hides the product" not in saved
     assert "Does the first second stop the scroll?" not in saved
     job.refresh_from_db()
     assert job.look == saved_look
@@ -111,6 +112,7 @@ def test_the_approved_plan_saves_and_returns_its_story_with_the_scene_detail(
             "message": "Something familiar makes the rush feel manageable.",
             "place": place.strip(),
             "riskiest_shot": "none",
+            "product_container": "no",
             "scenes": [
                 {
                     "hands": "no people",
@@ -124,9 +126,14 @@ def test_the_approved_plan_saves_and_returns_its_story_with_the_scene_detail(
     schema: dict[str, Any] | None = _tool(offered)["parameters"]
     assert schema is not None
     order = list(schema["properties"])
-    assert order[:4] == ["story", "message", "place", "riskiest_shot"]
+    assert order[:5] == ["story", "message", "place", "riskiest_shot", "product_container"]
     assert order.index("look") < order.index("scenes") < order.index("cast")
-    assert {"story", "message", "place", "riskiest_shot"} <= set(schema["required"])
+    assert {"story", "message", "place", "riskiest_shot", "product_container"} <= set(
+        schema["required"]
+    )
+    container = schema["properties"]["product_container"]
+    assert "gift box, bag, wrapping" in container["description"]
+    assert "own bag or case" in container["description"]
     assert not {"added", "cut"}.intersection(order)
     scene = schema["$defs"]["OneAgentReplannedScene"]
     assert {"hands", "words_on_screen", "carries"} <= set(scene["required"])
@@ -154,11 +161,14 @@ def test_blank_plan_detail_boxes_refuse_without_saving_the_plan(
     )
     for scene in good["scenes"]:
         scene.update(hands="no people", words_on_screen="none", carries="nothing")
-    top = ("message", "place", "riskiest_shot")
+    top = ("message", "place", "riskiest_shot", "product_container")
     per_scene = ("hands", "words_on_screen", "carries")
     producer.told(
         "Work out the details for my ad.",
-        *(("write_plan", good | {box: " \t "}) for box in top),
+        *(
+            ("write_plan", good | {box: None if box == "product_container" else " \t "})
+            for box in top
+        ),
         *(
             ("write_plan", good | {"scenes": [good["scenes"][0], good["scenes"][1] | {box: " "}]})
             for box in per_scene
@@ -172,6 +182,51 @@ def test_blank_plan_detail_boxes_refuse_without_saving_the_plan(
     job.refresh_from_db()
     assert not job.scenes.exists()
     assert job.chosen_plan == original_choice and job.look == original_look
+
+
+GIFT_BOX_FACTS = (
+    "picture model knows no sizes",
+    "product's real size",
+    "real_size box",
+    "person holding it",
+    "video model makes up whatever the starting picture doesn't show",
+    "already in the starting picture",
+)
+
+
+def test_a_plan_with_a_container_holding_the_product_gets_the_gift_box_advice(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        turn(calls=[("show_plan_card", CARD)]),
+    )
+    card = _the_card(api, producer.session_id)
+    fake_model.respond("produce", turn(says="I will plan your choice."))
+    assert _answer(api, producer.session_id, card["id"], use_picks=True).status_code == 201
+    first = free_plan_from(plan(person=None, voice=None, scenes=[MIXED_SCENES[2]]))
+    kept = free_plan_from(plan(person=None, voice=None, scenes=[MIXED_SCENES[2] | {"same_as": 1}]))
+    producer.told(
+        "Plan that choice as a gift.",
+        ("write_plan", first | {"product_container": "yes"}),
+        "The plan is ready.",
+    )
+    producer.told("Now without the gift wrap.", ("write_plan", kept), "Replanned.")
+    producer.told(
+        "Wrap it again.", ("write_plan", kept | {"product_container": "yes"}), "Replanned."
+    )
+
+    gift, plain, gift_again = results_of("write_plan")
+    for answer in (gift, gift_again):
+        assert all(fact in answer for fact in GIFT_BOX_FACTS)
+    assert not any(fact in plain for fact in GIFT_BOX_FACTS)
+    assert "a container holds or hides the product" not in plain
+    stored = list(ToolCall.objects.filter(tool="write_plan").order_by("created_at"))
+    assert [call.result for call in stored] == [gift, plain, gift_again]
+    chosen = Job.objects.get().chosen_plan
+    assert chosen and chosen["plan_detail"]["product_container"] == "yes"
 
 
 def test_the_producer_gets_the_ad_types_guide_for_ideas_planning_and_music(
