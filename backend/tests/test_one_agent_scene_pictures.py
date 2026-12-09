@@ -133,7 +133,8 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     assert "The handle floats beside the product." in first.text
     assert "starting pictures 1 of 6" in first.text
     [picture] = first.pictures
-    assert picture.label.removeprefix("Starting picture ").isdigit()
+    number, chat = picture.label.removeprefix("Starting picture ").split(" (chat picture ")
+    assert number.isdigit() and chat.removesuffix(")").isdigit()
     [drawn] = handoffs("draw_scene_picture")
     originals = {item.number: item.file for item in library_of(Job.objects.get())}
     assert FIRST_DESCRIPTION in drawn["prompt"]
@@ -371,7 +372,9 @@ def test_the_run_can_reuse_a_picture_and_refuses_a_seventh_draw(
             [starting] = latest.pictures
             picks = [
                 {
-                    "picture": int(starting.label.removeprefix("Starting picture ")),
+                    "picture": int(
+                        starting.label.removeprefix("Starting picture ").split(" (chat picture")[0]
+                    ),
                     "take": "Keep the setting.",
                 }
             ]

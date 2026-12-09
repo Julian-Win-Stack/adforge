@@ -983,9 +983,11 @@ def settle(
                 _say_it_ran_without_a_why(call)
         call.result = answer.text
         call.answer = answer.kind
-        call.pictures = [
-            {"label": picture.label, "key": picture.key} for picture in answer.pictures
-        ]
+        # A picture the tool posted, or one already in the chat, says its number (#1424).
+        call.pictures = messages.with_chat_picture_numbers(
+            call.session,
+            [{"label": picture.label, "key": picture.key} for picture in answer.pictures],
+        )
         call.finished_at = timezone.now()
         fields = ["result", "answer", "pictures", "asked_about", "finished_at"]
         owns_tip_checkpoint = agent.name == "producer" and call.tool in producer_tips.TIP_TOOLS

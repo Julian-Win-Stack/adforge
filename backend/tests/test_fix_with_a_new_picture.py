@@ -56,9 +56,9 @@ def test_filming_again_with_the_same_picture_posts_a_developer_notice(
     # The failed try's frames name the starting picture already shown during drawing.
     assert [
         frame.label for event in earlier for frame in event.pictures if frame.key == picture.file
-    ] == [f"Starting picture {picture.pk}"]
+    ] == [f"Starting picture {picture.pk} (chat picture 1)"]
     assert all(frame.key != picture.file for frame in failed.pictures)
-    assert f"starting picture {picture.pk} {SHOWN_EARLIER}" in failed.text
+    assert f"starting picture {picture.pk} (chat picture 1) {SHOWN_EARLIER}" in failed.text
     [again] = [
         warning
         for warning in warnings_for_ad(Job.objects.get())

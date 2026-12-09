@@ -419,7 +419,10 @@ def _add_recovery_note(
         session=attempt.session,
         kind=SystemNote.Kind.SUMMARY_RECOVERY,
         text=text,
-        pictures=[picture.model_dump() for picture in pictures],
+        # Each owner photo says its chat picture number too (#1424).
+        pictures=messages.with_chat_picture_numbers(
+            attempt.session, [picture.model_dump() for picture in pictures]
+        ),
         read_at=saved_at,
     )
     attempt.tip_files = [*tip_files, *retained_note_tips]

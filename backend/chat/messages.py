@@ -1,7 +1,7 @@
 """Adding to a conversation. Every message in a session goes through here, so they are
 always numbered in the order they become visible."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal, NamedTuple
 
 from django.db import transaction
@@ -232,10 +232,12 @@ def as_read(message: Message, *, numbered: bool = False, numbered_ads: bool | No
     carried = [f"{count} {kind}{'s' if count != 1 else ''}" for kind, count in counts.items()]
     numbers_said = ""
     if numbered and message.role == Message.Role.USER:
+        chat = chat_picture_numbers(message) if message.says_chat_pictures else {}
         named = [
-            _with_their_notes(message, kind, name, numbered_ads=numbered_ads)
+            _with_their_notes(message, kind, name, numbered_ads=numbered_ads, chat=chat)
             if _sent_with_notes(message)
             else _numbered(name, _owner_files_before(message, kind) + 1, counts[kind])
+            + as_chat_pictures(list(chat.values()) if kind == Attachment.Kind.PICTURE else [])
             for kind, name in ((Attachment.Kind.PICTURE, "photo"), (Attachment.Kind.VIDEO, "video"))
             if counts.get(kind)
         ]
@@ -252,6 +254,28 @@ def owner_photos(session: Session, *, through: int | None = None) -> dict[int, A
 def chat_pictures(session: Session, *, through: int | None = None) -> dict[int, Attachment]:
     """Pictures posted by the owner or app, with stable numbers across withdrawals."""
     return numbered_files(session, Attachment.Kind.PICTURE, through=through, owner_only=False)
+
+
+def with_chat_picture_numbers(
+    session: Session, pictures: Sequence[Mapping[str, str]]
+) -> list[dict[str, str]]:
+    """`pictures`, as {"label", "key"}, each one that is a chat picture saying its number
+    after its label, as "Starting picture 2 (chat picture 7)": the number make_picture takes
+    (#1424). Called as a result is saved, after its picture is posted, so what is saved is
+    what the Producer is given on every turn. A picture not in the chat keeps its label."""
+    if not pictures:
+        return []
+    numbers: dict[str, int] = {}
+    for number, posted in chat_pictures(session).items():
+        numbers.setdefault(posted.file, number)
+    labelled = []
+    for picture in pictures:
+        label = picture["label"]
+        found = numbers.get(picture["key"])
+        if found is not None and f"chat picture {found}" not in label.casefold():
+            label += as_chat_pictures([found])
+        labelled.append({"label": label, "key": picture["key"]})
+    return labelled
 
 
 def owner_videos(session: Session, *, through: int | None = None) -> dict[int, Attachment]:
@@ -336,10 +360,38 @@ def _sent_with_notes(message: Message) -> bool:
     return any(attachment.note_scene is not None for attachment in message.attachments.all())
 
 
+def chat_picture_numbers(message: Message) -> dict[int, int]:
+    """The chat picture number of each picture `message` carries, by its attachment's id, in
+    the order the message shows them: the numbers make_picture takes (#1424)."""
+    if not any(each.kind == Attachment.Kind.PICTURE for each in message.attachments.all()):
+        return {}
+    numbers = {
+        picture.pk: number
+        for number, picture in chat_pictures(message.session, through=message.seq).items()
+        if picture.message_id == message.pk
+    }
+    return dict(sorted(numbers.items(), key=lambda each: each[1]))
+
+
+def as_chat_pictures(numbers: Sequence[int]) -> str:
+    """Such as " (chat picture 3)", or " (chat pictures 3 and 4)"; nothing for none."""
+    if not numbers:
+        return ""
+    listed = [str(number) for number in numbers]
+    said = listed[0] if len(listed) == 1 else f"{', '.join(listed[:-1])} and {listed[-1]}"
+    return f" (chat picture{'s' if len(listed) != 1 else ''} {said})"
+
+
 def _with_their_notes(
-    message: Message, kind: str, name: str, *, numbered_ads: bool | None = None
+    message: Message,
+    kind: str,
+    name: str,
+    *,
+    numbered_ads: bool | None = None,
+    chat: Mapping[int, int] | None = None,
 ) -> str:
-    """Each owner file of `kind`, numbered through the session, with its note's scene."""
+    """Each owner file of `kind`, numbered through the session, with its chat picture number
+    when `chat` gives one, and with its note's scene."""
     first = _owner_files_before(message, kind) + 1
     files = [each for each in message.attachments.all() if each.kind == kind]
     if numbered_ads is None:
@@ -348,6 +400,8 @@ def _with_their_notes(
     labels = []
     for number, file in enumerate(files, start=first):
         label = f"owner {name} {number}"
+        if chat and (picture := chat.get(file.pk)) is not None:
+            label += as_chat_pictures([picture])
         if file.note_scene is not None:
             ad = f"Ad {file.ad or 1}, " if multi else ""
             label += f", sent with the {ad}Scene {file.note_scene} note"

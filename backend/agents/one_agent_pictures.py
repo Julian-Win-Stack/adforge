@@ -374,7 +374,12 @@ def previewed_frame(call: ToolCall, picture: ProducedItem, number: int) -> str:
     ).first()
     if preview is not None and len(preview.pictures) == 2:
         whole, close = preview.pictures
-        if whole == {"label": f"Whole starting picture {picture.pk}", "key": picture.file} and (
+        # The whole picture's label may say its chat picture number after it (#1424).
+        label = f"Whole starting picture {picture.pk}"
+        if (
+            whole["key"] == picture.file
+            and (whole["label"] == label or whole["label"].startswith(f"{label} (chat picture "))
+        ) and (
             ModelCall.objects.filter(
                 session=call.session,
                 purpose="produce",
