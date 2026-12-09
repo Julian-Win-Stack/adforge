@@ -6,7 +6,7 @@ locks: closing a worker's connection, including on process death, returns its sl
 
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -32,17 +32,35 @@ _KEYS: dict[Service, int] = {
     "elevenlabs": 61903,
     "video_watcher": 61904,
 }
+# Held shared, from a read's start until its call is in, by each call that someone waits on
+# first, such as the page text a chat's first questions are written from.
+_FIRST_ANSWER_KEYS: dict[Service, int] = {service: key + 10 for service, key in _KEYS.items()}
 _job: ContextVar[Job | None] = ContextVar("outside_call_job", default=None)
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Turn:
-    """A call's place in an ordered group: the call before it is in once `after` is set,
-    and it sets `admitted` once it is in."""
+    """A call's place in an ordered group: the calls before it are in once every `after` is
+    set, and it sets `admitted` once it is in. A `first_answer` call may go ahead of the
+    calls before it when at most one slot is free, and is marked waiting in Postgres while
+    it is not in. A `yields` call leaves the last free slot to any first-answer call still
+    to start: `yields_to` in its own group, or one marked waiting by any worker."""
 
     service: Service
-    after: threading.Event | None
+    after: tuple[threading.Event, ...]
     admitted: threading.Event
+    first_answer: bool = False
+    yields: bool = False
+    yields_to: threading.Event | None = None
+    marked_waiting: bool = False
+
+    def stop_waiting(self) -> None:
+        if self.marked_waiting:
+            self.marked_waiting = False
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_unlock_shared(%s, 0)", [_FIRST_ANSWER_KEYS[self.service]]
+                )
 
 
 _turn: ContextVar[_Turn | None] = ContextVar("outside_call_turn", default=None)
@@ -60,17 +78,39 @@ def for_job(job: Job) -> Iterator[None]:
 
 @contextmanager
 def in_turn(
-    service: Service, after: threading.Event | None, admitted: threading.Event
+    service: Service,
+    after: threading.Event | tuple[threading.Event, ...] | None,
+    admitted: threading.Event,
+    *,
+    first_answer: bool = False,
+    yields: bool = False,
+    yields_to: threading.Event | None = None,
 ) -> Iterator[None]:
-    """Enter `service`'s line only once `after` is set, and set `admitted` once in, so a
-    group of calls starts in the order the caller chains them. `admitted` is set on leaving
-    too, so a call that ends before it entered holds up no one."""
-    token = _turn.set(_Turn(service, after, admitted))
+    """Enter `service`'s line only once every `after` is set, and set `admitted` once in, so
+    a group of calls starts in the order the caller chains them. `admitted` is set on leaving
+    too, so a call that ends before it entered holds up no one.
+
+    A `first_answer` call is one someone waits on first: when at most one slot is free it
+    may go before the calls it is chained after, and a `yields` call never takes the last
+    free slot while it, `yields_to` or any worker's first-answer call is still to start."""
+    if after is None:
+        after = ()
+    elif isinstance(after, threading.Event):
+        after = (after,)
+    turn = _Turn(service, after, admitted, first_answer, yields, yields_to)
+    if first_answer:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_lock_shared(%s, 0)", [_FIRST_ANSWER_KEYS[service]])
+        turn.marked_waiting = True
+    token = _turn.set(turn)
     try:
         yield
     finally:
         _turn.reset(token)
-        admitted.set()
+        try:
+            turn.stop_waiting()
+        finally:
+            admitted.set()
 
 
 @contextmanager
@@ -96,19 +136,19 @@ def slot(service: Service, *, job: Job | None = None) -> Iterator[None]:
     turn = _turn.get()
     if turn is None or turn.service != service:
         turn = None
-    after = turn.after if turn is not None else None
     started = time.monotonic()
     notified = False
     while True:
         if not notified and time.monotonic() - started >= settings.SERVICE_LIMIT_NOTICE_SECONDS:
             _say_waiting(service, job or _job.get(), time.monotonic() - started)
             notified = True
-        if after is None or after.is_set():
-            held = _admit(service, rate, concurrency)
+        if _may_try(turn, service, concurrency):
+            held = _admit(service, rate, concurrency, yields=_yields(turn))
             if held is not None:
                 break
         time.sleep(0.05)
     if turn is not None:
+        turn.stop_waiting()
         turn.admitted.set()
     try:
         yield
@@ -117,8 +157,55 @@ def slot(service: Service, *, job: Job | None = None) -> Iterator[None]:
             _unlock(_KEYS[service], held)
 
 
-def _admit(service: Service, rate: float | None, concurrency: int | None) -> int | None:
-    """Atomically check the pace and take a concurrency slot; None means wait."""
+def _may_try(turn: _Turn | None, service: Service, concurrency: int | None) -> bool:
+    """Whether a call may try to enter now: once the calls before it are in, or, for a
+    first-answer call, as soon as at most one slot is free."""
+    if turn is None or all(event.is_set() for event in turn.after):
+        return True
+    return turn.first_answer and concurrency is not None and _free(service, concurrency) <= 1
+
+
+def _yields(turn: _Turn | None) -> Callable[[], bool] | None:
+    """For a call that yields, whether a first-answer call is still to start."""
+    if turn is None or not turn.yields:
+        return None
+    own = turn.yields_to
+
+    def waiting() -> bool:
+        if own is not None and not own.is_set():
+            return True
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"{_HELD_LOCKS} AND objid = 0 AND mode = 'ShareLock'",
+                [_FIRST_ANSWER_KEYS[turn.service]],
+            )
+            return bool(cursor.fetchone()[0])
+
+    return waiting
+
+
+# Session advisory locks with two keys held in this database, by any connection.
+_HELD_LOCKS = """SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted
+AND objsubid = 2 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+AND classid = %s::oid"""
+
+
+def _free(service: Service, concurrency: int) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute(f"{_HELD_LOCKS} AND objid BETWEEN 1 AND %s", [_KEYS[service], concurrency])
+        return concurrency - int(cursor.fetchone()[0])
+
+
+def _admit(
+    service: Service,
+    rate: float | None,
+    concurrency: int | None,
+    *,
+    yields: Callable[[], bool] | None = None,
+) -> int | None:
+    """Atomically check the pace and take a concurrency slot; None means wait. A call that
+    `yields` waits instead of taking the last free slot while a first-answer call is still to
+    start."""
     key = _KEYS[service]
     if not _lock(key, 0):
         return None
@@ -132,6 +219,13 @@ def _admit(service: Service, rate: float | None, concurrency: int | None) -> int
             pace, _ = ServicePace.objects.get_or_create(service=service)
             if pace.next_start is not None and pace.next_start > now:
                 return None
+        if (
+            concurrency is not None
+            and yields is not None
+            and _free(service, concurrency) <= 1
+            and yields()
+        ):
+            return None
         if concurrency is not None:
             held = next((n for n in range(1, concurrency + 1) if _lock(key, n)), 0)
             if not held:

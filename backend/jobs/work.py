@@ -484,20 +484,32 @@ type _Answer = dict[str, Any]
 type _FirecrawlCall = Literal["page", "marked", "product"]
 
 
-# A fresh read asks for the slowest answer, the marked screenshot, first.
+# A fresh read asks for the slowest answer, the marked screenshot, first, unless that would
+# take the last free Firecrawl slot while a page call is still to start.
 _FIRECRAWL_ORDER: tuple[_FirecrawlCall, ...] = ("marked", "page", "product")
 
 
 def _firecrawl_answer(
     job: Job,
     ask: Callable[[], Any],
-    after: threading.Event | None,
+    after: tuple[threading.Event, ...] | None,
     admitted: threading.Event,
+    call: _FirecrawlCall,
+    page_in: threading.Event | None,
 ) -> Any:
     try:
         with (
             service_limits.for_job(job),
-            service_limits.in_turn("firecrawl", after, admitted),
+            # The first questions are written from the page, so its call never waits on a
+            # screenshot that took the last free slot, this chat's or another's.
+            service_limits.in_turn(
+                "firecrawl",
+                after,
+                admitted,
+                first_answer=call == "page",
+                yields=call == "marked",
+                yields_to=page_in if call == "marked" else None,
+            ),
         ):
             return ask()
     finally:
@@ -550,6 +562,7 @@ def _firecrawl_answers(
     with ThreadPoolExecutor(max_workers=3) as pool:
         to_ask = [call for call in _FIRECRAWL_ORDER if call not in answers]
         turns = [threading.Event() for _ in to_ask]
+        page_in = turns[to_ask.index("page")] if "page" in to_ask else None
         asked = {
             pool.submit(
                 contextvars.copy_context().run,
@@ -557,8 +570,10 @@ def _firecrawl_answers(
                 job,
                 asks[call],
                 # A stand-in source takes no Firecrawl slot, so its asks aren't ordered.
-                turns[number - 1] if number and stand_in is None else None,
+                tuple(turns[:number]) if stand_in is None else None,
                 turns[number],
+                call,
+                page_in,
             ): call
             for number, call in enumerate(to_ask)
         }
