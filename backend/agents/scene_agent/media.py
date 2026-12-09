@@ -1,5 +1,6 @@
 """Conversation and media readers, including historical clip records."""
 
+import hashlib
 import json
 import math
 import tempfile
@@ -428,13 +429,21 @@ def _each_second(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _cut_each_second(clip: str) -> list[dict[str, Any]]:
-    """The clip's frame nearest each whole second, cut now and kept in the file store."""
+    """The clip's frame nearest each whole second, cut now and kept in the file store under a
+    name made from the clip and the time, so cutting it again gives the same keys."""
     with tempfile.TemporaryDirectory() as folder:
         video = Path(folder) / "clip.mp4"
         video.write_bytes(file_store.read(clip))
         frames = clip_judge.cut_frames(video, Path(folder) / "frames", NEW_CLIP_FRAMES_PER_SECOND)
         return [
-            {"times": [time], "key": file_store.save("clip_frame.jpg", path.read_bytes())}
+            {
+                "times": [time],
+                "key": file_store.save_once(
+                    f"new_clip_frame_{hashlib.sha256(f'{clip}@{time:g}'.encode()).hexdigest()[:32]}.jpg",
+                    path.read_bytes,
+                    whole=file_store.whole_picture,
+                ),
+            }
             for path, time in frames
         ]
 

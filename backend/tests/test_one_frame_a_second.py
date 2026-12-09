@@ -7,6 +7,7 @@ import pytest
 from pytest_django import Settings
 
 from agents.scene_agent.lifecycle import NEW_CLIP_FRAMES_LINE
+from agents.scene_agent.media import new_clip_frames
 from gateway.fake import FakeModel, turn
 from jobs.models import ProducedItem, SceneStep
 
@@ -66,6 +67,9 @@ def test_a_filmed_clip_is_told_one_frame_a_second_and_see_shows_five(
     five = [round(index / 5, 2) for index in range(25)]
     if kept:
         assert [time for each in kept for time in each["times"]] == five
+    # Cut again, as when the note is made again, the frames keep their keys.
+    again = [each.key for each in new_clip_frames(clip, "Try 1, new clip")]
+    assert again == [each["key"] for each in step.pictures if ", new clip, " in each["label"]]
 
     # The closer look still shows five frames a second, in today's words.
     producer.told("Look closer at the clip.", _see_clip(), "I looked closer.")

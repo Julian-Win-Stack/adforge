@@ -62,7 +62,7 @@
   },
   {
    "id": "a3-282",
-   "rule": "After each failed clip the agent is shown that try's starting picture, its frames (5 a second, 4 to a picture), and the judge's product faults first in fixed form.",
+   "rule": "After each failed clip the agent is shown that try's starting picture, its frames (one a second, 4 to a picture; see with what=\"clip\" shows 5 a second), and the judge's product faults first in fixed form.",
    "where": [
     "backend/agents/scene_agent/lifecycle.py:_told (line 361)",
     "backend/agents/scene_agent/media.py:judge_words, _product_faults, _frames"
