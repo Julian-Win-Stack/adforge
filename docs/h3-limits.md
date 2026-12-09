@@ -39,9 +39,9 @@ workarounds.
 
 The producer reads these limits through `agents/hard_limits.py:hard_limits`. Words printed on
 the product are drawn into the starting picture and kept by the shot (section 9). For a checked
-plan, use `write_words_page` to add on-screen words the owner asks for (a headline, a price)
-during the edit; it never stands in for words printed on the product. A words-page change needs
-a new join and no refilm. Saved legacy ads can still use their scene
+plan, use `write_words_page` to add on-screen words the Producer plans or the owner asks for
+(a headline, a price) during the edit; it never stands in for words printed on the product. A
+words-page change needs a new join and no refilm. Saved legacy ads can still use their scene
 overlays. At the finish, the first join gives the Producer a look at the saved ad. It can change
 cuts or words using the saved H3 clips. The shop owner gets the result when the review ends
 (`agents/producer_versions.py:publish_first_joins`). The edit playbook also gives tips on
@@ -155,7 +155,7 @@ limits.
   - The Producer is told the rule (Julian, Dec 8 2026, spec #1435): the product is never changed to suit the video model. It is drawn as the shop's photos show it, printed words included, and the shot changes instead (closer, product still, last frame pinned). When no shot can hold a detail that matters, the Producer tells the shop owner before filming. This is told in the hard limits above, with no code refusal.
   - `draw_scene_picture` gets a `product_words` box (coming with #1437): the product's printed words in this shot, one entry per item in view, or "none in view". Code adds them to the picture request.
   - `film` gets a `product_words_shot` box (coming with #1438), asked only when the picture's drawing request listed words: "words must be read" (product still, last frame pinned with the same words) or "action shot" (the product moves freely; its words are read in another shot).
-  - On-screen words the owner asks for (a headline, a price) go on the words page (`write_words_page`) without refilming. It never stands in for words printed on the product.
+  - On-screen words the Producer plans or the owner asks for (a headline, a price) go on the words page (`write_words_page`) without refilming. It never stands in for words printed on the product.
   - Scene descriptions can include quoted details. Code supplies the spoken line (`agents/scene_prompts.py:prose_video_prompt`).
   - The scene playbooks advise describing the product's printed words in the drawing prompt and warn about props with garbled writing.
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
