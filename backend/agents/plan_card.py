@@ -1431,9 +1431,15 @@ def _typed_lines(card: PlanCard) -> list[str]:
 
 def _draft_ads(session: Session, *, any_direction: bool = False) -> QuerySet[Job]:
     """Find page-read drafts that have made nothing and never had an accepted idea, or, with
-    `any_direction`, whatever direction they keep."""
+    `any_direction`, whatever direction they keep. A draft that holds only the owner's typed
+    words, which no take turned into an idea, is still free: the next card answer reuses it,
+    so no empty ad is left behind (#1463)."""
     return session.jobs.filter(
-        Q() if any_direction else Q(chosen_plan__isnull=True) | Q(chosen_plan__has_key=NO_PHOTO),
+        Q()
+        if any_direction
+        else Q(chosen_plan__isnull=True)
+        | Q(chosen_plan__has_key=NO_PHOTO)
+        | Q(chosen_plan__idea=None),
         ~Exists(Scene.with_removed.filter(job_id=OuterRef("pk"))),
         ~Exists(ProducedItem.objects.filter(job_id=OuterRef("pk"))),
         status=Job.Status.PAGE_READ,
