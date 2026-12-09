@@ -466,7 +466,6 @@ def _conversation(
         request.handoff.conversation,
         file_ids,
         previous_cache_end=request.previous_cache_end,
-        snapshot=request.handoff.snapshot,
         with_thinking=with_thinking,
     )
 
@@ -488,7 +487,6 @@ def _messages(
     file_ids: Mapping[str, str],
     *,
     previous_cache_end: str = "",
-    snapshot: str = "",
     with_thinking: bool = True,
     assistant_starts: list[int] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
@@ -558,8 +556,6 @@ def _messages(
 
     flush_results()
     cache_end = _mark_conversation(item_ends, previous_cache_end)
-    if snapshot:
-        add("user", [{"type": "text", "text": f"[System note] {snapshot}"}])
     has_summary = bool(history and isinstance(history[0], Summary))
     if not messages or (not has_summary and messages[0]["role"] != "user"):
         messages.insert(0, {"role": "user", "content": [{"type": "text", "text": "(start)"}]})

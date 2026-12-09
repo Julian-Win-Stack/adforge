@@ -1,7 +1,5 @@
 """The Producer can use saved media again across scenes and ads of the same chat."""
 
-import re
-
 import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -16,7 +14,7 @@ from jobs import colours, stale, work
 from jobs.library import SentList, StartingPicture, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, results_of, shop_owner
+from .conftest import REVIEW_FIRST_AD, ScriptedProducer, handoffs, results_of, shop_owner, told_text
 from .test_free_scene_plan import free_from_checked, free_plan
 from .test_one_agent_cast import CAST, shot
 from .test_one_agent_film import film, keep, product_plan, write_through_chat
@@ -68,9 +66,9 @@ def test_draw_with_one_scenes_picture_then_film_another_from_it(
         ),
         "The picture is underway.",
     )
-    note = handoffs("produce")[reuse_turn]["snapshot"]
-    assert f"Saved pictures: portrait {portrait.pk}." in note
-    assert re.search(rf"(?m)^1\b.*\bPicture {first.pk}\.", note)
+    note = told_text(handoffs("produce")[reuse_turn])
+    # Each number the call uses was in an answer or step note before it (#1422).
+    assert f"Starting picture {first.pk}" in note
     assert len(producer.steps.held) == 1
     assert finding in results_of("draw_scene_picture")[-1]
     pending = ToolCall.objects.filter(tool="draw_scene_picture").latest("id")
@@ -140,9 +138,8 @@ def test_a_kept_clip_finishes_other_scenes_and_ads_with_its_own_window(
         [REVIEW_FIRST_AD, ("see", {"what": "finished_ad", "ad": 2, "scene": None, "number": None})],
         "Both ads are ready.",
     )
-    note = handoffs("produce")[reuse_turn]["snapshot"]
-    first_ad_note = note.partition("Ad 1\n")[2].partition("Ad 2\n")[0]
-    assert re.search(rf"(?m)^2\b.*\bClip {source.pk}\.", first_ad_note)
+    note = told_text(handoffs("produce")[reuse_turn])
+    assert f"Clip {source.pk}." in note
     assert len(handoffs("make_broll_clip")) == 1
     assert len(handoffs("draw_scene_picture")) == 1
     assert list(SceneAgentRun.objects.values_list("pk", "starting_pictures", "clips")) == tries
@@ -368,9 +365,8 @@ def test_named_cast_can_reuse_its_own_frames_and_clips_but_not_another_cast(
     producer.told(
         "Keep the host's original clip in scene two.", ("reuse_clip", {"scene": 2, "clip": clip.pk})
     )
-    note = handoffs("produce")[reuse_turn]["snapshot"]
-    assert re.search(r"(?m)^People: host \(picture \d+\), guest \(picture \d+\)\.", note)
-    assert re.search(rf"(?m)^1\b.*\bClip {clip.pk}\.", note)
+    note = told_text(handoffs("produce")[reuse_turn])
+    assert f"Clip {clip.pk}." in note
     assert f"end picture {end.pk}" in note
     same_cast.refresh_from_db()
     reused = stale.current_clip(same_cast)

@@ -191,7 +191,7 @@ def screen_pictures(product: Product) -> str:
     return " ".join(lines)
 
 
-# A failed picture's reason is cut to its first words, to keep the snapshot short.
+# A failed picture's reason is cut to its first words, to keep the list short.
 _REASON_WORDS = 8
 
 

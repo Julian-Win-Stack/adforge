@@ -117,7 +117,6 @@ def test_imagined_shots_with_a_hand_and_a_faceless_person_film_without_a_present
     saved = ToolCall.objects.get(tool="write_plan")
     assert saved.arguments["scenes"] == free_plan_from(arguments)["scenes"]
     assert "Saved 2 scenes" in results_of("write_plan")[-1]
-    assert "photo_check" not in handoffs("produce")[-1]["snapshot"]
     owner_scenes = api.get(f"/api/sessions/{producer.session_id}/scenes/")
     assert owner_scenes.status_code == 200
     assert "photo_check" not in owner_scenes.content.decode()

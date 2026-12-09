@@ -4,18 +4,10 @@ import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
-from typing import get_args
 
 import pytest
 
 from agents import playbooks
-
-
-@pytest.mark.parametrize("name", get_args(playbooks.Playbook))
-def test_each_playbook_has_one_to_five_reminders(name: playbooks.Playbook) -> None:
-    reminders = playbooks.reminders(name)
-    assert 1 <= len(reminders) <= 5
-    assert all(reminder and "\n" not in reminder for reminder in reminders)
 
 
 def test_no_advice_sentence_is_shared_between_playbooks() -> None:
@@ -47,17 +39,10 @@ def test_shared_advice_uses_the_tools_for_each_path(name: playbooks.Playbook) ->
 
     assert "scene agent" not in direct and "start_scene_agent" not in direct
     assert "<!-- Old path:" not in direct
-    assert all(reminder in direct for reminder in playbooks.reminders(name))
 
 
-@pytest.mark.parametrize("count", [1, 5])
-def test_playbook_with_one_to_five_reminders_loads_in_the_backend_image(
-    tmp_path: Path, count: int
-) -> None:
-    items = "\n".join(f"- Read this reminder {number}." for number in range(1, count + 1))
-    result = load_in_backend_image(
-        tmp_path, content=f"# Checking\n\nOpening advice.\n\n## Reminders\n\n{items}\n"
-    )
+def test_the_playbooks_load_in_the_backend_image(tmp_path: Path) -> None:
+    result = load_in_backend_image(tmp_path)
 
     assert result.returncode == 0, result.stderr
 
@@ -66,38 +51,7 @@ def test_playbook_with_one_to_five_reminders_loads_in_the_backend_image(
     ("missing_file", "malformed_content", "error"),
     [
         ("sound.md", None, "sound.md"),
-        (
-            None,
-            "# A playbook without reminders\n",
-            "Playbook checking needs one to five one-line reminders after its opening advice",
-        ),
-        (
-            None,
-            "# Checking\n\nOpening advice.\n\n## Reminders\n\n## Checking pictures\n",
-            "Playbook checking needs one to five one-line reminders after its opening advice",
-        ),
-        (
-            None,
-            "# Checking\n\nOpening advice.\n\n## Reminders\n\n"
-            "- One\n- Two\n- Three\n- Four\n- Five\n\n- Six\n\n## Checking pictures\n",
-            "Playbook checking needs one to five one-line reminders after its opening advice",
-        ),
-        (
-            None,
-            "# Checking\n\nOpening advice.\n\n## Reminders\n\n- One\nContinues here.\n",
-            "Playbook checking needs one to five one-line reminders after its opening advice",
-        ),
-        (
-            None,
-            "# Checking\n\nOpening advice.\n\n## Reminders\n\n"
-            "- One\n#without a heading space\n- Two\n\n## Checking pictures\n",
-            "Playbook checking needs one to five one-line reminders after its opening advice",
-        ),
-        (
-            None,
-            "# Checking\n\nOpening advice.\n\n## Reminders\n\n- One\n- \n\n## Checking pictures\n",
-            "Playbook checking needs one to five one-line reminders after its opening advice",
-        ),
+        (None, "  \n", "Empty playbook"),
     ],
 )
 def test_invalid_playbook_stops_startup_in_the_backend_image(

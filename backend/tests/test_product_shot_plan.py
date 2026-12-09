@@ -71,7 +71,6 @@ def test_a_plain_shop_photo_saves_with_advice_and_a_drawn_scene_keeps_its_settin
     )
     assert results_of("write_plan")[-1].startswith("Saved 1 scene")
     assert Job.objects.get().scenes.get().product_setting == SETTING
-    assert SETTING in fake_model.turns_taken[-1].handoff.snapshot
 
 
 def test_a_product_clip_fills_blank_movement_for_a_pinned_frame(

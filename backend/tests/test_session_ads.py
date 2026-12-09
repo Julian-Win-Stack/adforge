@@ -19,7 +19,7 @@ from gateway.types import BlockedBySafetyFilter, Said
 from jobs import notices, work
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from .conftest import READABLE, handoffs, photo, results_of
+from .conftest import READABLE, handoffs, photo, results_of, told_text
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -119,15 +119,12 @@ def test_the_producer_sees_the_shared_page_facts_and_each_ads_own_plan_and_versi
 
     say("What have we made for the two ads?")
 
-    snapshot = handoffs("produce")[-1]["snapshot"]
-    # The page's words come once from the tool that read them, not every turn (#1390).
-    assert first.product.page_text not in snapshot
-    assert snapshot.count("Stock:") == 1
-    first_ad, second_ad = snapshot.split("\nAd 2\n", 1)
-    assert "\nAd 1\n" in first_ad
-    for note, clip, (_, idea, _) in zip((first_ad, second_ad), current, plans, strict=True):
-        assert idea in note
-        assert f"Clip {clip}." in note
+    snapshot = told_text(handoffs("produce")[-1])
+    # The page's words and its short facts are each told once (#1390, #1423).
+    assert snapshot.count(first.product.page_text) == 1
+    for read, clip, (_, idea, _) in zip(results_of("read_ad"), current, plans, strict=True):
+        assert idea in read
+        assert f"Clip {clip}." in read
     for read, (_, _, line) in zip(results_of("read_ad"), plans, strict=True):
         assert line in read
         assert "v1" in read and "v2" in read

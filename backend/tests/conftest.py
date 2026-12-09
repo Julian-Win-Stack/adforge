@@ -7,7 +7,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
@@ -47,6 +47,7 @@ from gateway.types import (
     StepFinished,
     ToolUse,
     Turn,
+    TurnHandoff,
     TurnReply,
     TurnRequest,
 )
@@ -1045,6 +1046,28 @@ def given_to_the_producer(number: int) -> list[dict[str, Any]]:
     calls = ModelCall.objects.filter(purpose="produce").order_by("created_at", "id")
     conversation: list[dict[str, Any]] = calls[number - 1].handoff["conversation"]
     return conversation
+
+
+def told_text(handoff: Mapping[str, Any] | TurnHandoff) -> str:
+    """Every word a Producer turn was given in its conversation, recorded or as the fake model
+    took it: what was said, each tool's answer, each system note and each picture's label, in
+    order. With no status note (#1426), what it knows is here."""
+    if isinstance(handoff, TurnHandoff):
+        handoff = handoff.model_dump(mode="json")
+    return "\n".join(
+        text
+        for item in handoff["conversation"]
+        for text in (
+            item.get("result") or item.get("text") or "",
+            *(picture["label"] for picture in item.get("pictures") or ()),
+        )
+    )
+
+
+def told_on(number: int) -> str:
+    """`told_text` of the producer's `number`th turn (from 1), as recorded."""
+    calls = ModelCall.objects.filter(purpose="produce").order_by("created_at", "id")
+    return told_text(calls[number - 1].handoff)
 
 
 def producer_turns() -> int:

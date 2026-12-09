@@ -245,7 +245,6 @@ def test_the_page_plan_and_new_scene_kinds_give_tips_once_in_the_chat(
     known, unknown = results_of("read_tips")
     assert known == playbooks.read("edit")
     assert "Refused" in unknown and "talking-scene" in unknown and "sound" in unknown
-    assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
 
 
 @pytest.mark.parametrize("give_up", [False, True])
@@ -316,8 +315,6 @@ def test_the_last_scene_delivers_edit_tips(
     positions = [answer.index(line) for line in expected]
     assert positions == sorted(positions)
     assert len([result for result in results_of(finish(3)[0]) if expected[1] in result]) == 1
-
-    assert not books_in(fake_model.turns_taken[-1].handoff.snapshot)
 
     second = Job.start(job.session)
     request = "Make the second ad a text-only screen."

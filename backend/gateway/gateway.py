@@ -317,15 +317,13 @@ def take_turn(
     conversation: Sequence[Happened],
     tools: Sequence[ToolSpec],
     since: datetime | None = None,
-    snapshot: str = "",
 ) -> Turn:
     """Give an agent its conversation and the tools it may call, and have it take one turn:
     say something, ask for tools, or both. The pictures its tools handed back are shown
     with their labels. Claude reuses uploads of those pictures. An agent whose conversations
     start afresh passes when this one started (`since`): a turn taken in
-    an earlier one, handed the same words, isn't this one's to take again. A `snapshot` of
-    what the agent works on is given after its conversation."""
-    handoff, shown = _turn_input(conversation, tools, snapshot=snapshot)
+    an earlier one, handed the same words, isn't this one's to take again."""
+    handoff, shown = _turn_input(conversation, tools)
     # The reasoning given back is sent, but neither recorded nor matched: it is the model's
     # own, encrypted, and the same conversation without it is the same turn.
     record_handoff = _without_reasoning(handoff)
@@ -614,11 +612,9 @@ def _without_reasoning(handoff: TurnHandoff) -> TurnHandoff:
 
 
 def _turn_input(
-    conversation: Sequence[Happened], tools: Sequence[ToolSpec], *, snapshot: str = ""
+    conversation: Sequence[Happened], tools: Sequence[ToolSpec]
 ) -> tuple[TurnHandoff, list[Image]]:
-    handoff = TurnHandoff(
-        conversation=list(conversation), tools=[tool.name for tool in tools], snapshot=snapshot
-    )
+    handoff = TurnHandoff(conversation=list(conversation), tools=[tool.name for tool in tools])
     # Validate again here rather than trusting the caller built the handoff properly.
     data = handoff.model_dump()
     for item, each in zip(data["conversation"], handoff.conversation, strict=True):
@@ -1909,7 +1905,8 @@ def _answered_before(
     pk: int | None = None,
 ) -> dict[str, Any] | None:
     """What a call for `purpose` answered when handed exactly `handoff` (an agent's turn: its
-    conversation and tools, whatever its snapshot) and shown exactly
+    conversation and tools, whatever the status note a turn taken before #1426 was given) and
+    shown exactly
     `images`, or any images with `images_may_move`, if one was paid for. Every call is recorded
     as soon as it succeeds, so an answer a worker stopped before it could keep is handed back
     rather than paid for again."""
@@ -1918,9 +1915,9 @@ def _answered_before(
     if pk is not None:
         calls = calls.filter(pk=pk)
     if isinstance(handoff, TurnHandoff):
-        # A turn's snapshot is the state as it was built, which work running in the
-        # background changes meanwhile: the turn is the one taken with the same conversation
-        # and tools.
+        # A turn is the one taken with the same conversation and tools. One taken before
+        # #1426 was also given a status note, built from rows that work running in the
+        # background changed meanwhile.
         calls = calls.filter(
             handoff__conversation=dumped["conversation"], handoff__tools=dumped["tools"]
         )

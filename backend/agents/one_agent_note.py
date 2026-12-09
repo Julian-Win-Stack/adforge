@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from enum import Enum, auto
 from math import floor, isfinite
 
 from django.db.models import Q
@@ -11,15 +10,9 @@ from jobs import auto_fix, cast, library_items, product_card, script_words, work
 from jobs.card_parts import CardParts, PartKind
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from . import playbooks, reusable_media
+from . import reusable_media
 
 _MAKING = (SceneStep.Kind.DRAW_SCENE_PICTURE, SceneStep.Kind.FILM_SCENE)
-
-
-class _SceneWork(Enum):
-    READY = auto()
-    MAKING = auto()
-    GIVEN_UP = auto()
 
 
 def for_ad(
@@ -28,12 +21,9 @@ def for_ad(
     *,
     date: str,
     chat_pictures: Mapping[str, int],
-    editing: bool,
     waits_after_filter: bool,
-    reminders: bool = True,
 ) -> str:
-    """Give the Producer one short, current note for this ad. Without `reminders` it is the
-    ad's state alone, with no `NOW:` block."""
+    """The ad's state, short: its idea, people, one line per scene, music, words and join."""
     name = product_card.card_of(job).name
     option = job.product_option or (job.chosen_plan or {}).get("product_option")
     product = ", ".join(
@@ -72,15 +62,10 @@ def for_ad(
     if pictures_of_ad := saved[None]:
         lines.append(f"Saved pictures: {', '.join(map(reusable_media.label, pictures_of_ad))}.")
     lines.extend(("", "SCENES"))
-    unmade = []
-    ready = bool(scenes)
     if scenes:
         for scene in scenes:
-            state, work_state = _scene_state(scene, saved[scene.pk])
+            state = _scene_state(scene, saved[scene.pk])
             lines.append(_scene_line(scene, state))
-            ready = ready and work_state is _SceneWork.READY
-            if work_state is _SceneWork.MAKING:
-                unmade.append(scene)
     else:
         lines.append("No scenes saved.")
     music = work.latest(job, ProducedItem.Kind.MUSIC)
@@ -90,13 +75,6 @@ def for_ad(
         f"Words on screen: {'saved' if job.words_page else 'not written'}. "
         f"Joined ad: {f'version {joined.version}' if joined else 'none'}."
     )
-    steps = _reminder_steps(job, scenes, unmade, editing=editing and ready) if reminders else {}
-    if steps:
-        lines.extend(("", f"NOW: {', '.join(steps)}"))
-        for step, book in steps.items():
-            if len(steps) > 1:
-                lines.append(f"{step.capitalize()}:")
-            lines.extend(f"- {line}" for line in playbooks.reminders(book))
     return "\n".join(lines)
 
 
@@ -157,17 +135,17 @@ def scene_now(scene: Scene, *, finishing: SceneStep | None = None) -> str:
             .only("kind", "scene_id")
             .order_by("pk")
         )
-    states, _ = _scene_state(scene, saved, finishing=finishing)
+    states = _scene_state(scene, saved, finishing=finishing)
     return " ".join(states)
 
 
 def _scene_state(
     scene: Scene, saved: Sequence[ProducedItem], *, finishing: SceneStep | None = None
-) -> tuple[list[str], _SceneWork]:
+) -> list[str]:
     run = latest_run(scene)
     given_up = _give_up(scene, run) if run is not None and run.finished_at is not None else ""
     if scene.kind == Scene.Kind.TEXT:
-        return ["Words only.", *([given_up] if given_up else [])], _SceneWork.READY
+        return ["Words only.", *([given_up] if given_up else [])]
     picture = scene.current_picture()
     other_pictures = [
         reusable_media.label(item) for item in saved if picture is None or item.pk != picture.pk
@@ -191,7 +169,7 @@ def _scene_state(
             *([f"Picture {picture.pk}."] if picture is not None else []),
             *saved_labels,
             *([given_up] if given_up else []),
-        ], _SceneWork.READY
+        ]
     states = []
     if picture is not None:
         states.append(f"Picture {picture.pk}.")
@@ -207,7 +185,7 @@ def _scene_state(
         making = "Filming" if running.kind == SceneStep.Kind.FILM_SCENE else "Making the picture"
         states.append(f"{making}.")
     if given_up:
-        return [*states, *saved_labels, given_up], _SceneWork.GIVEN_UP
+        return [*states, *saved_labels, given_up]
     active = run if run is not None and run.finished_at is None else None
     if active is not None:
         attempt = (
@@ -250,7 +228,7 @@ def _scene_state(
     # A finished run's count carries on to the scene's next Producer run (#1130).
     used = run.clips if run is not None else 0
     states.append(_tries_left(used, running=running is not None))
-    return states, _SceneWork.MAKING
+    return states
 
 
 def _length(clip: ProducedItem) -> str:
@@ -367,24 +345,6 @@ def _price(job: Job) -> str:
         ),
         "",
     )
-
-
-def _reminder_steps(
-    job: Job, scenes: Sequence[Scene], unmade: Sequence[Scene], *, editing: bool
-) -> dict[str, playbooks.Playbook]:
-    if not scenes:
-        return {"planning": "planning"} if job.product.page_html_key else {}
-    steps: dict[str, playbooks.Playbook] = {}
-    for scene in unmade:
-        if scene.line:
-            steps["making a speaking scene"] = "talking-scene"
-        elif shows_person(scene):
-            steps["making a scene with a person"] = "people"
-        else:
-            steps["making a product shot"] = "product-shot"
-    if not steps and editing:
-        steps["editing"] = "edit"
-    return steps
 
 
 def shows_person(scene: Scene) -> bool:

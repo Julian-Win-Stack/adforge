@@ -1,10 +1,9 @@
-"""The ad as it stands (spec #247 point 15): a compact snapshot of the ad, given to the producer
-last on every turn, so it knows the ad's current state:
-the plan, and per scene its versions and what each clip was sent. The producer
-reads any part in full with its read_ad tool (`scene_in_full`).
+"""The ads' state in words: what read_ad gives in full (`scene_in_full`, `ad_in_full`), and
+what the note saved after a summary gives once (`ads_after_summary`).
 
-Built from the rows each time; a turn paid for before a worker stopped is matched without
-it (gateway._answered_before), as work running meanwhile may have changed it."""
+Until #1426 (spec #1419) a short form of it was given to the Producer last on every turn, the
+status note. That broke Claude's replayed thinking on every turn, so it is gone: every fact
+it alone carried reaches the conversation once, where it changes (ADR 0026)."""
 
 import json
 from collections.abc import Collection, Mapping, Sequence
@@ -15,84 +14,13 @@ from django.utils import timezone
 
 from chat.messages import chat_pictures, owner_photo_number
 from chat.models import Attachment, Message, Session
-from jobs import ad_words, notices, product_card, product_options, work
 from jobs import cast as ad_cast
+from jobs import notices, work
 from jobs.library import PictureRef, SentList, sent_list_of
-from jobs.models import Job, ProducedItem, Product, Scene, SceneStep
+from jobs.models import Job, Scene, SceneStep
 from jobs.scene_paths import describe_planned_scene, is_silent
 
-from . import dropped_ads, gift_season, one_agent_note
-from .loop import on_hold
-from .page_for_producer import page_facts
-
-# How the snapshot begins, so the producer reads it as the app's and knows what it is.
-AD_AS_IT_STANDS = (
-    "From the app, not the shop owner: the ad as it stands now, given last on every turn. "
-    "Use read_ad to read any part of the ad in full. Use read_earlier_call for the whole "
-    "answer of an earlier call."
-)
-
-# Said while the work is on hold since the shop owner's Pause (spec #1183).
-ON_HOLD_STATE = "The work is on hold since the shop owner's Pause."
-
-
-def ad_as_it_stands(session: Session, read_up_to: int) -> str:
-    """Today's date, the shared page and Product card, the work kept for each ad, and in a
-    gift season the gift-idea note."""
-    today = timezone.localdate()
-    date = today.isoformat()
-    jobs = list(session.jobs.select_related("product").order_by("number"))
-    # Ads are named by number while the chat has had more than one, dropped ones too.
-    multi = len(jobs) > 1 or dropped_ads.dropped(session).exists()
-    chat_files = chat_pictures(session, through=read_up_to)
-    pictures = _chat_picture_list(chat_files, multi=multi)
-    plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    product = jobs[0].product if jobs else Product.objects.filter(session=session).first()
-    shared = []
-    if product is not None:
-        # The page's words are in the conversation once, from the tool that read them or the
-        # summary recovery note (#1390); only its short facts that can change come here.
-        if product.page_text:
-            shared.append("\n".join(page_facts(product)))
-        if card := product_card.for_producer(product):
-            shared.append(card)
-        if options := product_options.in_the_photos(product):
-            shared.append(options)
-        # Once for the chat: its ads share the library (#1232).
-        if screen := ad_words.screen_pictures(product):
-            shared.append(screen)
-    breakdowns = _reference_ad_breakdowns(session, read_up_to, plans)
-    numbers = {picture.file: number for number, picture in chat_files.items()}
-    waiting = ads_waiting_after_filter(session, jobs, read_up_to)
-    notes = []
-    for job, scenes in plans:
-        pending = (
-            bool(scenes)
-            and all(scene.status == Scene.Status.FINISHED for scene in scenes)
-            and _edit_pending(session, job, [(scene, work.versions(scene)) for scene in scenes])
-        )
-        note = one_agent_note.for_ad(
-            job,
-            scenes,
-            date=date,
-            chat_pictures=numbers,
-            editing=pending,
-            waits_after_filter=job.number in waiting,
-        )
-        notes.append(f"Ad {job.number}\n{note}" if multi else note)
-    sections = (
-        AD_AS_IT_STANDS,
-        ON_HOLD_STATE if on_hold(session) else "",
-        *shared,
-        *(notes or [f"Today: {date}."]),
-        dropped_ads.dropped_line(session),
-        gift_season.note_for(today),
-        *breakdowns,
-        _notes_for_later(session, read_up_to, multi=multi),
-        pictures,
-    )
-    return "\n\n".join(section for section in sections if section)
-
+from . import dropped_ads, one_agent_note
 
 NOTES_FOR_LATER = "Notes you left for later steps, oldest first:"
 BREAKDOWN = "Breakdown for owner video"
@@ -102,28 +30,14 @@ ADS_AFTER_SUMMARY = "The ads as they stood when this summary was saved:"
 
 
 def ads_after_summary(session: Session, read_up_to: int, *, summarized: Collection[str]) -> str:
-    """Each ad's state without the NOW reminders, the notes for later and the reference-video
-    breakdowns of the `summarized` calls, and the chat pictures with their numbers: what the
-    every-turn note carried and the summary may have left out, saved once beside it (#1425)."""
-    today = timezone.localdate()
+    """Each ad's state, the notes for later and the reference-video breakdowns of the
+    `summarized` calls, and the chat pictures with their numbers: what the summary may have
+    left out, saved once beside it (#1425)."""
     jobs = list(session.jobs.select_related("product").order_by("number"))
-    multi = len(jobs) > 1 or dropped_ads.dropped(session).exists()
+    multi = _many_ads(session, jobs)
     chat_files = chat_pictures(session, through=read_up_to)
-    numbers = {picture.file: number for number, picture in chat_files.items()}
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    waiting = ads_waiting_after_filter(session, jobs, read_up_to)
-    ads = []
-    for job, scenes in plans:
-        note = one_agent_note.for_ad(
-            job,
-            scenes,
-            date=today.isoformat(),
-            chat_pictures=numbers,
-            editing=False,
-            waits_after_filter=job.number in waiting,
-            reminders=False,
-        )
-        ads.append(f"Ad {job.number}\n{note}" if multi else note)
+    ads = _ads(session, plans, chat_files, read_up_to, multi=multi)
     sections = (
         "\n\n".join([ADS_AFTER_SUMMARY, *ads]) if ads else "",
         *_reference_ad_breakdowns(session, read_up_to, plans, among=summarized),
@@ -131,6 +45,80 @@ def ads_after_summary(session: Session, read_up_to: int, *, summarized: Collecti
         _chat_picture_list(chat_files, multi=multi),
     )
     return "\n\n".join(section for section in sections if section)
+
+
+# How the note begins that a chat begun before #1426 is given once.
+ADS_ONCE = (
+    "Told once: the ads as they stand now. Tool answers and step notes say each "
+    "change from here on, and read_ad gives any part of an ad in full."
+)
+
+
+def ads_once_after_the_status_note(session: Session, read_up_to: int) -> str:
+    """For a chat begun while the Producer was given the status note (#1426): each ad that has
+    scenes, with their state, and the notes for later of calls an old fold shows as one line,
+    whose notes only the status note gave. Nothing when there is neither."""
+    jobs = list(session.jobs.select_related("product").order_by("number"))
+    multi = _many_ads(session, jobs)
+    chat_files = chat_pictures(session, through=read_up_to)
+    plans = [(job, scenes) for job in jobs if (scenes := list(job.scenes.order_by("number")))]
+    folded = (
+        session.tool_calls.filter(agent="producer")
+        .exclude(fold_line="")
+        .exclude(legacy_fold_full=True)
+    )
+    sections = [
+        *_ads(session, plans, chat_files, read_up_to, multi=multi),
+        _notes_for_later(
+            session,
+            read_up_to,
+            multi=multi,
+            among=set(folded.values_list("call_id", flat=True)),
+        ),
+    ]
+    if not any(sections):
+        return ""
+    return "\n\n".join([ADS_ONCE, *(section for section in sections if section)])
+
+
+def unsaid_chat_pictures(session: Session, read_up_to: int, *, said: Collection[int]) -> str:
+    """The chat pictures whose numbers are not in `said`, with the numbers make_picture takes;
+    nothing when there is none."""
+    chat_files = chat_pictures(session, through=read_up_to)
+    unsaid = {number: file for number, file in chat_files.items() if number not in said}
+    if not unsaid:
+        return ""
+    multi = _many_ads(session, list(session.jobs.all()))
+    return _chat_picture_list(unsaid, multi=multi)
+
+
+def _many_ads(session: Session, jobs: Sequence[Job]) -> bool:
+    """Ads are named by number while the chat has had more than one, dropped ones too."""
+    return len(jobs) > 1 or dropped_ads.dropped(session).exists()
+
+
+def _ads(
+    session: Session,
+    plans: Sequence[tuple[Job, list[Scene]]],
+    chat_files: Mapping[int, Attachment],
+    read_up_to: int,
+    *,
+    multi: bool,
+) -> list[str]:
+    today = timezone.localdate().isoformat()
+    numbers = {picture.file: number for number, picture in chat_files.items()}
+    waiting = ads_waiting_after_filter(session, [job for job, _ in plans], read_up_to)
+    ads = []
+    for job, scenes in plans:
+        note = one_agent_note.for_ad(
+            job,
+            scenes,
+            date=today,
+            chat_pictures=numbers,
+            waits_after_filter=job.number in waiting,
+        )
+        ads.append(f"Ad {job.number}\n{note}" if multi else note)
+    return ads
 
 
 def _notes_for_later(
@@ -240,57 +228,6 @@ def _chat_picture_list(pictures: Mapping[int, Attachment], *, multi: bool) -> st
             origin = "posted by the app"
         lines.append(f"Chat picture {number}: {origin}, message {picture.message.seq}.")
     return "\n".join(["From the app, pictures available as references:", *lines]) if lines else ""
-
-
-def _edit_pending(
-    session: Session, job: Job, versions: Sequence[tuple[Scene, list[work.Version]]]
-) -> bool:
-    """All clips are ready and their edit is still to be delivered."""
-    cuts: list[tuple[int | None, str, list[float] | None, float | None]] = []
-    for scene, found in versions:
-        if scene.status != Scene.Status.FINISHED:
-            return False
-        if scene.kind == Scene.Kind.TEXT:
-            assert scene.seconds is not None
-            cuts.append((None, "", None, round(scene.seconds, 3)))
-            continue
-        clip = next((version.clip for version in reversed(found) if version.clip), None)
-        if clip is None:
-            return False
-        window = work.clip_window(scene, clip.pk)
-        cuts.append(
-            (
-                clip.pk,
-                "" if job.words_page else scene.overlay,
-                list(window) if window is not None else None,
-                None,
-            )
-        )
-
-    ad = work.latest(job, ProducedItem.Kind.FINISHED_AD)
-    if (
-        ad is None
-        or not Attachment.objects.filter(
-            message__session=session, message__role=Message.Role.AGENT, file=ad.file
-        ).exists()
-    ):
-        return True
-    if cuts != [
-        (
-            cut["clip"],
-            cut.get("overlay") or "",
-            cut.get("window"),
-            round(cut["end"] - cut["start"], 3) if cut["clip"] is None else None,
-        )
-        for cut in ad.cuts
-    ]:
-        return True
-    music = work.latest(job, ProducedItem.Kind.MUSIC)
-    if music is not None and ad.made_from_id != music.pk:
-        return True
-    if job.words_page:
-        return (ad.end_card or {}).get("words_page") != ad_words.layer_of(job.words_page)
-    return bool(job.end_card and (ad.end_card or {}).get("card") != job.end_card)
 
 
 def scene_in_full(scene: Scene, *, with_purpose: bool = False) -> str:

@@ -10,10 +10,8 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from agents import page_for_producer
 from agents.models import ProducerSummary, SystemNote
 from agents.page_for_producer import PAGE_HEADING
-from agents.snapshot import ad_as_it_stands
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import Happened, Said, StepFinished, Summary, ToolUse
@@ -53,12 +51,16 @@ def _card_shown(producer: ScriptedProducer, fake_model: FakeModel, link: str) ->
     )
 
 
-def _page_facts_shown(snapshot: str) -> None:
+def _told(conversation: Sequence[Happened]) -> str:
+    return "\n".join(_texts(conversation))
+
+
+def _page_facts_shown(told: str) -> None:
     for heading in ("Stock:", "Rating:", "Shop logo:", "Brand colours:"):
-        assert heading in snapshot
+        assert heading in told
 
 
-def test_two_ads_carry_the_page_once_and_only_its_short_facts_in_the_status_note(
+def test_two_ads_carry_the_page_and_its_short_facts_once(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -77,47 +79,13 @@ def test_two_ads_carry_the_page_once_and_only_its_short_facts_in_the_status_note
     assert answered.status_code == 201, answered.json()
     assert Job.objects.filter(session_id=session_id).count() == 2
     later = [request for request in fake_model.turns_taken if request.purpose == "produce"][-1]
-    snapshot = later.handoff.snapshot
-    page_text = product.page_text.strip()
-    assert page_text and page_text not in snapshot
-    assert PAGE_HEADING not in snapshot
-    assert REVIEW not in snapshot
-    _page_facts_shown(snapshot)
+    told = _told(later.handoff.conversation)
+    _page_facts_shown(told)
+    assert told.count("Stock:") == 1
     assert _page_copies(later.handoff.conversation) == 1
 
 
-def test_the_status_note_is_much_shorter_for_a_long_page(
-    producer: ScriptedProducer,
-    fake_model: FakeModel,
-    product_page_url: str,
-    api: APIClient,
-    session_id: str,
-) -> None:
-    _card_shown(producer, fake_model, product_page_url)
-    card_id = _the_card(api, session_id)["id"]
-    fake_model.respond("produce", turn(says="I'll make both."))
-    assert _answer(api, session_id, card_id, ideas=[0, 1], choices={"length": 1}).status_code == 201
-    product = Product.objects.get(session_id=session_id)
-    sentence = "This hand-thrown stoneware mug keeps coffee warm and fits a car cup holder. "
-    product.page_text = sentence * (20_000 // len(sentence))
-    product.page_reviews = [REVIEW] * 5
-    product.save(update_fields=["page_text", "page_reviews"])
-
-    session = Session.objects.get(pk=session_id)
-    after = ad_as_it_stands(session, read_up_to=10_000)
-    # The note before #1390 had each line of page_words as its own section, in place of the
-    # one section of short facts.
-    before = (
-        len(after)
-        - len("\n".join(page_for_producer.page_facts(product)))
-        + len("\n\n".join(page_for_producer.page_words(product)))
-    )
-
-    print(f"status note for a {len(product.page_text)}-character page: {before} -> {len(after)}")
-    assert len(after) <= 0.4 * before
-
-
-def test_the_first_read_gives_the_page_in_the_tool_answer_not_the_status_note(
+def test_the_first_read_gives_the_page_in_the_tool_answer(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -126,9 +94,6 @@ def test_the_first_read_gives_the_page_in_the_tool_answer_not_the_status_note(
     _card_shown(producer, fake_model, product_page_url)
 
     last = [request for request in fake_model.turns_taken if request.purpose == "produce"][-1]
-    product = Product.objects.get(session_id=session_id)
-    assert product.page_text.strip() not in last.handoff.snapshot
-    assert PAGE_HEADING not in last.handoff.snapshot
     reads = [
         item.result
         for item in last.handoff.conversation
@@ -138,7 +103,7 @@ def test_the_first_read_gives_the_page_in_the_tool_answer_not_the_status_note(
     assert _page_copies(last.handoff.conversation) == 1
 
 
-def test_branding_that_arrives_after_the_read_shows_in_the_next_status_note(
+def test_branding_that_arrives_after_the_read_is_told_on_the_next_turn(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -149,7 +114,7 @@ def test_branding_that_arrives_after_the_read_shows_in_the_next_status_note(
     product.page_branding_queued_at = timezone.now()
     product.save(update_fields=["page_branding_queued_at"])
     producer.told("How is it going?", "Still reading the branding.")
-    waiting = fake_model.turns_taken[-1].handoff.snapshot
+    waiting = _told(fake_model.turns_taken[-1].handoff.conversation)
     assert "Shop logo:\nStill reading the page's branding." in waiting
 
     product.page_branding_queued_at = None
@@ -157,9 +122,9 @@ def test_branding_that_arrives_after_the_read_shows_in_the_next_status_note(
     product.save(update_fields=["page_branding_queued_at", "brand_colours"])
     producer.told("And now?", "The colours are in.")
 
-    snapshot = fake_model.turns_taken[-1].handoff.snapshot
-    assert "Brand colours:\n#112233, #ddeeff" in snapshot
-    assert PAGE_HEADING not in snapshot
+    told = _told(fake_model.turns_taken[-1].handoff.conversation)
+    assert "Brand colours:\n#112233, #ddeeff" in told
+    assert _page_copies(fake_model.turns_taken[-1].handoff.conversation) == 1
 
 
 @pytest.fixture
@@ -221,7 +186,6 @@ def test_after_a_summary_the_page_is_in_the_conversation_once(
     assert (PAGE_HEADING in note.text) is not page_kept
     if not page_kept:
         assert product.page_text in note.text and REVIEW in note.text
-    assert PAGE_HEADING not in fake_model.turns_taken[-1].handoff.snapshot
 
 
 def test_a_chat_summarized_without_the_page_gets_it_back_once_in_a_note(

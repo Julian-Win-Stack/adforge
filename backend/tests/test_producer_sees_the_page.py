@@ -41,6 +41,7 @@ from .conftest import (
     photo,
     producer_turns,
     recorded,
+    told_text,
 )
 
 pytestmark = [
@@ -347,8 +348,8 @@ def test_a_page_pasted_in_the_panel_is_shown_to_the_producer_when_it_looks(
     before, after = handoffs("produce")[-2:]
     advice = playbooks.read("planning")
     assert advice not in str(before["conversation"])
-    assert advice not in after["snapshot"]
     assert seen["result"].count(advice) == 1
+    assert told_text(after).count(advice) == 1
 
 
 def test_see_page_fits_a_library_start_before_one(

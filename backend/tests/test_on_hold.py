@@ -22,11 +22,9 @@ from agents.loop import (
 )
 from agents.models import SystemNote, ToolCall
 from agents.resume_tool import NOT_ON_HOLD, NOT_THEIR_WORDS, RESUMED_NOTICE, Resume
-from agents.snapshot import ON_HOLD_STATE
 from agents.tasks import FINISHED_ON_HOLD
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
-from gateway.models import ModelCall
 from jobs.models import SceneStep
 
 from .conftest import (
@@ -59,11 +57,6 @@ def on_hold(session_id: str) -> bool:
 def last_given(number: int) -> str:
     """The last item of the producer's conversation on its `number`th turn."""
     return str(given_to_the_producer(number)[-1].get("text"))
-
-
-def snapshot_given(number: int) -> str:
-    calls = ModelCall.objects.filter(purpose="produce").order_by("created_at", "id")
-    return str(calls[number - 1].handoff["snapshot"])
 
 
 def resumed_lines(api: APIClient, session_id: str) -> list[str]:
@@ -158,17 +151,13 @@ def test_a_making_tool_is_refused_on_hold_and_runs_once_resume_quotes_the_owner(
     # One step for scene 2 started by the refused call's retry, none by the refusal.
     assert SceneStep.objects.filter(scene__number=2, status="running").count() == 1
 
-    # Given the owner's message on hold, the on-hold line was the last thing it read, and the
-    # every-turn state said the work is on hold.
+    # Given the owner's message on hold, the on-hold line was the last thing it read.
     assert last_given(turns + 1) == f"{SYSTEM_NOTE} {ON_HOLD_LINE}"
-    assert ON_HOLD_STATE in snapshot_given(turns + 1)
-    assert ON_HOLD_STATE == "The work is on hold since the shop owner's Pause."
     assert "then call again what is still needed" not in ON_HOLD_LINE
-    # After resume, no new line: the old one keeps its place, and the state no longer says it.
+    # After resume, no new line: the old one keeps its place.
     given = [str(each.get("text")) for each in given_to_the_producer(turns + 3)]
     assert given.count(f"{SYSTEM_NOTE} {ON_HOLD_LINE}") == 1
     assert given[-1] != f"{SYSTEM_NOTE} {ON_HOLD_LINE}"
-    assert ON_HOLD_STATE not in snapshot_given(turns + 3)
 
 
 def test_resume_answers_when_not_on_hold_and_requires_the_owners_words_after_a_pause(

@@ -220,8 +220,8 @@ WHY = (
 
 NOT_ASKED = (
     "What does this ad need that this form did not ask? Write as much as you need about an "
-    "unusual case, a worry or something a later step must know. This note is kept and shown "
-    'back to you at later steps. Write "nothing" if there is nothing to add.'
+    "unusual case, a worry or something a later step must know. This note stays in the "
+    'conversation for later steps. Write "nothing" if there is nothing to add.'
 )
 
 
@@ -266,9 +266,6 @@ class Agent:
     # Whether a model whose paid answer breaks a rule of its output, inside one of its tool
     # calls, is told why and asked again (spec #247 point 8): the producer's are.
     asks_again: bool = False
-    # What it is given last on every turn, rebuilt from the database each time: the
-    # producer's is the ad as it stands (agents/snapshot.py). None for no snapshot.
-    snapshot: Callable[[Session, int], str] | None = None
     # Whether code holds its turn open as it goes to end it, having left it a system note
     # saying why: the producer's holds it while a file sent with a scene's note is unused
     # (agents/note_photos.py). None never holds it.
@@ -500,8 +497,6 @@ def _turns(
         # The read mark is now durable. Extract frames outside the session lock, so the
         # owner can send another message while the worker reads the marked video.
         conversation = _show_marks(session, conversation)
-        # Built with it, so what it says has the conversation's steps.
-        snapshot = agent.snapshot(session, read_up_to) if agent.snapshot else ""
         worked = True
         # The turn is traced with the tools it asked for inside it.
         ads = list(session.jobs.order_by("number")[:2])
@@ -528,7 +523,6 @@ def _turns(
                         tools=tools,
                         done="the work on your ad carried on",
                         gathered_at=gathered_at,
-                        snapshot=snapshot,
                         keep_first_pictures=agent.name == "producer",
                     ),
                 )
@@ -659,7 +653,6 @@ def take_a_turn(
     done: str,
     gathered_at: datetime,
     since: datetime | None = None,
-    snapshot: str = "",
     keep_first_pictures: bool = False,
 ) -> Turn:
     """An agent's turn (`take_turn`), past the safety filter (requirement 22). A model's
@@ -670,7 +663,7 @@ def take_a_turn(
     recorded, with a warning line: `done` says what went on without it, as "the work on
     your ad carried on". If the filter still refuses, agents other than the Producer can
     retry without any pictures. Raises the filter's BlockedBySafetyFilter when every try is
-    refused. A `snapshot` is given after the conversation, as take_turn says."""
+    refused."""
     from .producer_summary import before_turn, report_remaining_input, with_summaries
 
     refused_pictures = _refused_pictures(session, purpose)
@@ -724,7 +717,6 @@ def take_a_turn(
             conversation=request,
             tools=tools,
             since=since,
-            snapshot=snapshot,
         )
 
     try:

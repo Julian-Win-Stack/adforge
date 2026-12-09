@@ -1,37 +1,18 @@
-"""The producer's note comes from the saved ad instead of the chat's claims."""
+"""The ads' state (given once after a summary, and to a chat begun with the status note) comes
+from the saved ad instead of the chat's claims."""
 
 from typing import Any
 
 import pytest
 from django.utils import timezone
 
-from agents import one_agent_note, playbooks, snapshot
+from agents import one_agent_note, snapshot
 from agents.models import ToolCall
 from chat import messages
 from chat.models import Attachment, Message, Session
-from gateway.fake import FakeModel
 from jobs.models import AgentFix, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from .conftest import ScriptedProducer, handoffs
-from .test_plan_idea_and_purpose import IDEA, PURPOSES, a_plan
-from .test_write_plan import write_through_chat
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("producer_starts_page_read")
-def test_the_next_producer_turn_gets_the_saved_idea_and_scenes_once(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    write_through_chat(producer, fake_model, product_page_url, a_plan())
-
-    replacement = "Use a new idea about a midnight train."
-    producer.told(replacement, "I have read the change.")
-    note = handoffs("produce")[-1]["snapshot"]
-
-    assert note.count(f"IDEA: {IDEA}\n") == 1
-    assert note.count("\nSCENES\n") == 1
-    assert replacement not in note
-    assert all(purpose in note for purpose in PURPOSES)
+from .test_plan_idea_and_purpose import IDEA
 
 
 @pytest.fixture
@@ -67,7 +48,7 @@ def _plan(ad: Job, number: int = 1, **fields: Any) -> Scene:
 
 def _note(ad: Job) -> str:
     assert ad.session is not None
-    return snapshot.ad_as_it_stands(ad.session, 100)
+    return snapshot.ads_after_summary(ad.session, 100, summarized=set())
 
 
 def _call(ad: Job, tool: str, *, number: int = 1, **fields: Any) -> ToolCall:
@@ -109,9 +90,6 @@ def test_planning_note_reports_only_saved_product_facts(ad: Job) -> None:
     note = _note(ad)
     assert f"Today: {timezone.localdate().isoformat()}. Product: Travel mug, Large, $25." in note
     assert "No scenes saved." in note
-    assert "NOW: planning" in note
-    assert all(word in note for word in playbooks.reminders("planning"))
-    assert playbooks.read("planning") not in note
 
 
 @pytest.mark.django_db
@@ -141,39 +119,13 @@ def test_the_note_names_the_saved_presenter_and_their_available_picture(ad: Job)
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("fields", "step", "book"),
-    [
-        ({"line": "It fits in my bag."}, "making a speaking scene", "talking-scene"),
-        ({"saved_person_in_shot": True}, "making a scene with a person", "people"),
-        ({}, "making a product shot", "product-shot"),
-    ],
-)
-def test_unmade_scene_names_its_step(
-    ad: Job, fields: dict[str, Any], step: str, book: playbooks.Playbook
-) -> None:
-    _plan(ad, **fields)
+def test_an_unmade_scene_says_its_purpose_and_that_it_is_not_made(ad: Job) -> None:
+    _plan(ad)
 
     note = _note(ad)
 
     assert "1 (purpose: Show the real size against a familiar thing.): The mug rests" in note
     assert "Not made." in note
-    assert f"NOW: {step}" in note
-    assert all(word in note for word in playbooks.reminders(book))
-    assert playbooks.read(book) not in note
-
-
-@pytest.mark.django_db
-def test_each_unmade_scene_step_is_named_once(ad: Job) -> None:
-    _plan(ad, 1, line="It fits in my bag.")
-    _plan(ad, 2, line="I can carry it.")
-    _plan(ad, 3)
-
-    note = _note(ad)
-
-    assert note.count("NOW:") == 1
-    assert note.count("making a speaking scene") == 1
-    assert note.count("making a product shot") == 1
 
 
 @pytest.mark.django_db
@@ -267,7 +219,6 @@ def test_the_latest_attempt_and_the_kept_clip_keep_the_check_finding(ad: Job) ->
     scene.save(update_fields=["shows"])
     rewritten = _note(ad)
     assert "Kept try 2" not in rewritten and fault not in rewritten
-    assert "NOW: making a product shot" in rewritten
 
 
 @pytest.mark.django_db
@@ -288,7 +239,6 @@ def test_a_give_up_displays_its_saved_alternative(ad: Job) -> None:
 
     assert "Given up: Show the detail in the opening." in note
     assert "keep the best take or give up" not in note
-    assert "NOW:" not in note
     assert one_agent_note.scene_settled(scene)
 
     scene.kind = Scene.Kind.TEXT
@@ -304,7 +254,6 @@ def test_a_give_up_displays_its_saved_alternative(ad: Job) -> None:
     assert "Given up" not in rewritten
     # Rewriting the scene doesn't give it four new tries (#1130).
     assert "Tries: 4/4" in rewritten
-    assert "NOW: making a product shot" in rewritten
 
 
 @pytest.mark.django_db
@@ -329,15 +278,12 @@ def test_an_alternate_keeps_the_open_run_budget_without_repeating_the_old_check(
 
 
 @pytest.mark.django_db
-def test_ready_scene_leads_to_editing_until_its_join_is_shown(ad: Job) -> None:
+def test_a_ready_ad_says_its_music_and_its_join(ad: Job) -> None:
     _plan(ad, kind=Scene.Kind.TEXT, on_screen="text", status=Scene.Status.FINISHED)
     music = _media(ad, ProducedItem.Kind.MUSIC, "music.mp3")
     editing = _note(ad)
     assert "Words only." in editing
     assert "Music: ready. Words on screen: not written. Joined ad: none." in editing
-    assert "NOW: editing" in editing
-    assert all(word in editing for word in playbooks.reminders("edit"))
-    assert playbooks.read("edit") not in editing
 
     finished = _media(
         ad,
@@ -355,7 +301,6 @@ def test_ready_scene_leads_to_editing_until_its_join_is_shown(ad: Job) -> None:
 
     delivered = _note(ad)
     assert "Joined ad: version 1." in delivered
-    assert "NOW:" not in delivered
 
 
 @pytest.mark.django_db

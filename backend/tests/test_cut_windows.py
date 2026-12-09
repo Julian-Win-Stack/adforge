@@ -12,7 +12,6 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.models import ToolCall
 from agents.producer_cuts import WINDOW_KEY_MOMENT
-from agents.snapshot import _edit_pending
 from chat.models import Attachment
 from gateway.fake import FakeModel
 from jobs import assembly, card_versions, notices, words_page, work
@@ -120,8 +119,6 @@ def test_a_cut_window_joins_only_those_frames_of_a_saved_clip(
     assert current is not None
     assert (current.version, current.file, current.cuts) == (4, revised.file, revised.cuts)
     assert job.session is not None
-    versions = [(scene, work.versions(scene)) for scene in job.scenes.all()]
-    assert not _edit_pending(job.session, job, versions)
     shown = Attachment.objects.filter(
         message__session=job.session, file__in=[original.file, revised.file, alternate.file]
     ).order_by("message__seq")

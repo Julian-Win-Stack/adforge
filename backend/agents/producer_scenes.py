@@ -537,7 +537,7 @@ class ReadAd(AdTool):
     video, what was left out, the recolours and the prompt); or, with
     no scene, the whole plan and every scene so. Each scene's "Now:" line says where it
     stands: the clip kept and its check, the latest try, the tries used and what the next try
-    is. The ad as it stands, given to you last on every turn, is the short form of it."""
+    is. The answer or step note that changed a scene says its state too."""
 
     name = "read_ad"
     # Reads what is kept; spends nothing.

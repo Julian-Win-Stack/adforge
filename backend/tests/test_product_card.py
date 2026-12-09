@@ -32,6 +32,7 @@ from .conftest import (
     handoffs,
     recorded,
     results_of,
+    told_text,
 )
 from .test_one_agent_scene_pictures import draw
 from .test_page_panel import FRONT, PASTE, paste, unreadable  # noqa: F401 (fixtures)
@@ -102,7 +103,7 @@ def test_the_page_read_replies_before_its_card_is_ready(
     product_card.ensure(other)
     reading(fake_model, product_page_url)
     say("Read the same page again.")
-    snapshot = handoffs("produce")[-1]["snapshot"]
+    snapshot = told_text(handoffs("produce")[-1])
     assert snapshot.count("Product card:") == 1
     assert all(value in snapshot for value in MUG_CARD.values() if isinstance(value, str))
     assert other.product_id == job.product_id
@@ -142,7 +143,7 @@ def test_a_real_photo_can_be_fitted_while_the_product_card_is_queued(
 
     card = product_card.card_of(_written())
     producer.told("What do you know about the product?", "I can see the product card.")
-    given = handoffs("produce")[-1]["snapshot"]
+    given = told_text(handoffs("produce")[-1])
     assert all(value in given for value in MUG_CARD.values() if isinstance(value, str))
     assert card.estimated and card.size_words in given
     assert card.name == "Stoneware Mug"
@@ -169,9 +170,10 @@ def test_the_owners_size_correction_reaches_the_producer_and_the_next_scene(
         ),
     )
 
-    previous, current = [turn["snapshot"] for turn in handoffs("produce")[-2:]]
-    assert MUG_CARD["real_size"] in previous
-    assert corrected_size in current and MUG_CARD["real_size"] not in current
+    previous, current = [told_text(each) for each in handoffs("produce")[-2:]]
+    assert str(MUG_CARD["real_size"]) in previous
+    assert f"Real size: {corrected_size}" not in previous
+    assert f"Real size: {corrected_size}" in current
     assert product_card.card_of(Job.objects.get()).model_dump() == {
         **MUG_CARD,
         "real_size": corrected_size,
@@ -452,7 +454,7 @@ def test_a_failed_card_leaves_the_page_read_and_tells_the_producer_about_the_mis
 
     fake_model.respond("produce", turn(says="I have the product page."))
     say("What do you have so far?")
-    assert handoffs("produce")[-1]["snapshot"].count(product_card.NO_KNOWN_SIZE) == 1
+    assert told_text(handoffs("produce")[-1]).count(product_card.NO_KNOWN_SIZE) == 1
     assert ModelCall.objects.filter(purpose=product_card.PURPOSE).count() == 1
 
 
@@ -560,10 +562,7 @@ def test_a_restarted_card_write_keeps_the_owner_correction_for_both_ads(
                 size,
                 size,
             ]
-            snapshot = handoffs("produce")[-1]["snapshot"]
-            assert snapshot.count("Product card:") == 1
-            assert f"Real size: {size}" in snapshot
-            assert "Ad 1" in snapshot and "Ad 2" in snapshot
+            assert f"Real size: {size}" in told_text(handoffs("produce")[-1])
             interrupted.shutdown(wait=False, cancel_futures=True)
         finally:
             release.set()

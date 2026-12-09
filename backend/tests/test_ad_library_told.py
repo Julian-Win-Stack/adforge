@@ -1,5 +1,5 @@
 """The Producer is told this ad's library and which pictures may be shown on screen before it
-draws, edits or writes the words page (#1232): the snapshot names them, so its first call is
+draws, edits or writes the words page (#1232): a system note names them, so its first call is
 right, and the refusals that stay as the last net say why."""
 
 import re
@@ -17,7 +17,15 @@ from jobs import cast, library
 from jobs.library import PagePhoto, PictureLabel, add_to_library
 from jobs.models import Job, Scene
 
-from .conftest import MUG_FRONT, MUG_SIDE, ScriptedProducer, handoffs, picture, results_of
+from .conftest import (
+    MUG_FRONT,
+    MUG_SIDE,
+    ScriptedProducer,
+    handoffs,
+    picture,
+    results_of,
+    told_text,
+)
 from .test_ad_words import _ready_ad
 from .test_on_screen_check import BUYER_REASON, _answered, _buyer_photo, _card, _drawn, _name
 from .test_one_agent_scene_pictures import draw
@@ -61,7 +69,7 @@ def _optioned_ad(session_id: str, *, chosen: str, options: tuple[str, str, str])
     return job
 
 
-def test_the_snapshot_names_this_ads_library_and_the_drawing_refusal_says_why(
+def test_a_note_names_this_ads_library_and_the_drawing_refusal_says_why(
     session_id: str, fake_model: FakeModel, say: Callable[..., None]
 ) -> None:
     _optioned_ad(session_id, chosen="Gold", options=("Gold", "Silver", ""))
@@ -78,8 +86,8 @@ def test_the_snapshot_names_this_ads_library_and_the_drawing_refusal_says_why(
 
     say("Make the ad.")
 
-    snapshot = handoffs("produce")[0]["snapshot"]
-    assert re.search(r"\b1, 3\b.*\b2 \(shows Silver\)", snapshot)
+    told = told_text(handoffs("produce")[0])
+    assert re.search(r"\b1, 3\b.*\b2 \(shows Silver\)", told)
     other_option, missing = results_of("draw_scene_picture")
     assert other_option.startswith("Refused:")
     assert all(word in other_option for word in ("Silver", "Gold", "1, 3"))
@@ -121,12 +129,12 @@ def test_the_library_line_is_absent_when_nothing_is_left_out(
 
     say("Make the ad.")
 
-    snapshot = handoffs("produce")[0]["snapshot"]
-    assert "Left out" not in snapshot
+    told = told_text(handoffs("produce")[0])
+    assert "Left out" not in told
 
 
 @pytest.mark.usefixtures("background_on_screen_checks")
-def test_before_any_words_page_the_snapshot_names_what_may_be_shown_and_each_clip_length(
+def test_before_any_words_page_a_note_names_what_may_be_shown(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -158,18 +166,17 @@ def test_before_any_words_page_the_snapshot_names_what_may_be_shown_and_each_cli
 
     producer.told("Make the end card.", "I'll write it next.")
 
-    snapshot = handoffs("produce")[-1]["snapshot"]
+    told = told_text(handoffs("produce")[-1])
     passed = _name(job, 1)
     failed = _name(job, buyer.number)
     shown, failing, waiting = (
-        snapshot.index(name) for name in (passed, failed, _name(job, unchecked.number))
+        told.index(name) for name in (passed, failed, _name(job, unchecked.number))
     )
     # In that order: passed, failed with its reason, not checked yet.
-    assert shown < failing < snapshot.index("dim phone snapshot") < waiting
-    assert f"Failed the on-screen check: {failed}" in snapshot
-    assert "references only" not in snapshot
-    assert f"picture-{portrait.number}." not in snapshot
-    assert re.search(r"\b4 s\b", snapshot)
+    assert shown < failing < told.index("dim phone snapshot") < waiting
+    assert f"Failed the on-screen check: {failed}" in told
+    assert "references only" not in told
+    assert f"picture-{portrait.number}." not in told
     assert not results_of("write_words_page")
 
     _drawn(monkeypatch)
@@ -184,6 +191,6 @@ def test_before_any_words_page_the_snapshot_names_what_may_be_shown_and_each_cli
     label = f"Not for on-screen use: {BUYER_REASON}"
     assert label in page
     assert f"{failed}: {label}" in words
-    for text in (snapshot, page, words):
+    for text in (told, page, words):
         assert "references only" not in text and "reference only" not in text
         assert "Use it only as a reference" not in text

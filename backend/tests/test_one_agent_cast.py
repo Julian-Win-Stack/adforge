@@ -6,7 +6,8 @@ import pytest
 from pytest_django import Settings
 
 from adforge import file_store
-from agents.models import ToolCall
+from agents.changing_facts import CHAT_PICTURES
+from agents.models import SystemNote, ToolCall
 from agents.one_agent_scenes import WEARER_TAKE
 from agents.scene_prompts import OFF_CAMERA_VOICE
 from chat.messages import chat_pictures
@@ -503,11 +504,13 @@ def test_the_producer_uses_named_portraits_and_speaker(
     assert "guest" in results_of("read_ad")[-1] and "host" in results_of("read_ad")[-1]
     assert job.session is not None
     numbers = {picture.file: number for number, picture in chat_pictures(job.session).items()}
-    people = (
-        f"People: host (picture {numbers[portraits['host']]}), "
-        f"guest (picture {numbers[portraits['guest']]}), narrator."
+    # Each portrait's chat picture number is told in the app's note, as make_picture takes it.
+    told = "\n".join(
+        note.text
+        for note in SystemNote.objects.filter(session=job.session, fact__key=CHAT_PICTURES)
     )
-    assert people in fake_model.turns_taken[-1].handoff.snapshot.splitlines()
+    for name in ("host", "guest"):
+        assert f"Chat picture {numbers[portraits[name]]}:" in told
 
     changed_cast = [*CAST, NARRATOR | {"voice": "bright alto"}]
     producer.told(

@@ -152,7 +152,11 @@ def test_the_private_idea_details_follow_the_owners_pick_into_the_saved_plan(
     assert job.chosen_plan and job.chosen_plan["idea"] == {**ideas[0], "seconds": 15}
     assert job.idea == sentence and job.scenes.count() == 3
     assert job.key_moment_action == ideas[0]["key_moment"]
-    assert sentence in handoffs("produce")[-1]["snapshot"]
+    # Its own plan call, with the sentence, stays in its conversation.
+    assert any(
+        (item.get("arguments") or {}).get("idea") == sentence
+        for item in handoffs("produce")[-1]["conversation"]
+    )
     accepted = [part["text"] for part in given_to_the_producer(3) if part.get("by") == "user"][-1]
     assert PEOPLE in accepted and FEELING in accepted
     assert ideas[0]["key_moment"] in accepted

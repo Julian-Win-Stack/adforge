@@ -34,10 +34,9 @@ def holds_the_page(conversation: Sequence[Happened]) -> bool:
 
 def give_page_once(session: Session, conversation: Sequence[Happened]) -> bool:
     """Add a note with the page's words when the Producer's conversation, as it will be shown,
-    has none and no pasted-page note asks for see_page: the status note leaves them out
-    (#1390). Covers a chat summarized before the page went into the summary recovery note,
-    and a read whose answer had no page (no product photo yet). Says whether a note was
-    added."""
+    has none and no pasted-page note asks for see_page (#1390). Covers a chat summarized
+    before the page went into the summary recovery note, and a read whose answer had no page
+    (no product photo yet). Says whether a note was added."""
     from .producer_summary import with_summaries
 
     product = Product.objects.filter(session=session).first()

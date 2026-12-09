@@ -305,17 +305,18 @@ type Happened = Said | ToolUse | StepFinished | Summary
 
 
 class TurnHandoff(Handoff):
-    """What an agent is given for one turn: its conversation so far, the names of the tools
-    it may call, and, for an agent given one, the snapshot of the ad as it stands, given after
-    the conversation (spec #247 point 15)."""
+    """What an agent is given for one turn: its conversation so far and the names of the tools
+    it may call."""
 
     conversation: list[Happened]
     tools: list[str]
+    # The Producer's status note, given after the conversation until #1426 removed it. Kept
+    # so a turn recorded with one still loads; nothing sends it any more.
     snapshot: str = ""
 
     @model_serializer(mode="wrap")
     def _no_snapshot_left_out(self, dump: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        # A turn with no snapshot is recorded exactly as before snapshots were given.
+        # A turn with no status note is recorded exactly as before it was given.
         dumped: dict[str, Any] = dump(self)
         if not self.snapshot:
             dumped.pop("snapshot", None)

@@ -966,7 +966,8 @@ def _ready_run(scene: Scene) -> SceneAgentRun:
 
 class ReuseSceneClip(AdTool):
     __doc__ = (
-        "Keep another scene's saved clip for this scene. Use its number from the note. "
+        "Keep another scene's saved clip for this scene. Use its clip number from the answer "
+        "that made it or from read_ad. "
         "Use set_cut_windows to choose the part that plays here. " + REUSE_CLIP_RULE
     )
 
