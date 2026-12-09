@@ -11,7 +11,8 @@ import math
 import mimetypes
 import re
 import tempfile
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections import deque
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from copy import copy
 from dataclasses import asdict, dataclass, field
@@ -1008,13 +1009,14 @@ def save_photos(
     staged: list[_StagedPagePhoto] = []
     skipped: list[SkippedPhoto] = []
     with tempfile.TemporaryDirectory() as directory:
-        for url, alternatives in _page_photo_urls(urls, as_given or {}).items():
-            if url in links or any(copy in links for copy in alternatives):
-                continue
-            try:
-                downloaded = _photo_at(url, alternatives)
-            except (page.PageUnreadable, OutsideServiceDown) as error:
-                skipped.append(SkippedPhoto(url, str(error).rstrip(".") + "."))
+        wanted = [
+            (url, alternatives)
+            for url, alternatives in _page_photo_urls(urls, as_given or {}).items()
+            if url not in links and not any(copy in links for copy in alternatives)
+        ]
+        for url, alternatives, downloaded in _page_photos_in_order(wanted):
+            if isinstance(downloaded, SkippedPhoto):
+                skipped.append(downloaded)
                 continue
             look = photos.photo_look(downloaded.content)
             if look is not None and any(photos.same_photo(look, prior) for prior in earlier_looks):
@@ -1203,6 +1205,51 @@ class _DownloadedPagePhoto:
     @property
     def pixels(self) -> int:
         return self.size[0] * self.size[1]
+
+
+# A page's photos download side by side, this many at once. Results are taken in page order,
+# so at most this many downloaded photos wait in memory.
+PAGE_PHOTO_DOWNLOADS = 8
+
+
+def _page_photos_in_order(
+    wanted: Sequence[tuple[str, tuple[str, ...]]],
+) -> Iterator[tuple[str, tuple[str, ...], _DownloadedPagePhoto | SkippedPhoto]]:
+    """Download each wanted photo (its link and page copies) side by side, and give each
+    result in the order wanted, whichever finishes first: the photo, or why it was skipped."""
+    pool = ThreadPoolExecutor(max_workers=PAGE_PHOTO_DOWNLOADS)
+    ahead: deque[tuple[str, tuple[str, ...], Future[_DownloadedPagePhoto | SkippedPhoto]]]
+    ahead = deque()
+    try:
+        for url, alternatives in wanted:
+            ahead.append(
+                (
+                    url,
+                    alternatives,
+                    pool.submit(
+                        contextvars.copy_context().run,
+                        _closing_its_connection,
+                        _photo_or_skipped,
+                        url,
+                        alternatives,
+                    ),
+                )
+            )
+            if len(ahead) >= PAGE_PHOTO_DOWNLOADS:
+                url, alternatives, downloading = ahead.popleft()
+                yield url, alternatives, downloading.result()
+        while ahead:
+            url, alternatives, downloading = ahead.popleft()
+            yield url, alternatives, downloading.result()
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
+def _photo_or_skipped(url: str, as_given: Sequence[str]) -> _DownloadedPagePhoto | SkippedPhoto:
+    try:
+        return _photo_at(url, as_given)
+    except (page.PageUnreadable, OutsideServiceDown) as error:
+        return SkippedPhoto(url, str(error).rstrip(".") + ".")
 
 
 def _photo_at(url: str, as_given: Sequence[str]) -> _DownloadedPagePhoto:
