@@ -1362,7 +1362,7 @@ def _the_same(now: Happened, then: Happened) -> bool:
 # What the shop owner is told when the producer stopped and a message restarts it (spec #272):
 # plain words; why goes to the developer record. Never "start a new chat", except for a chat
 # that is full: Julian, Dec 8 2026 (spec #1419), chats are kept going as long as possible, and
-# one Claude refuses as over its input limit tells the owner, as CHAT_FULL, to start a new one.
+# a chat Claude refuses as over its input limit tells the owner to start a new one (CHAT_FULL).
 STOPPED = "I had to stop for a moment. Send me any message and I'll pick it up."
 CHAT_FULL = (
     "This chat is full, so I can't keep working in it. The ads made here stay here for you to "
