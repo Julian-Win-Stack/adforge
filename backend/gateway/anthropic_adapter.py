@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from time import sleep
 from typing import Any, cast
@@ -121,8 +121,7 @@ class AnthropicProvider:
         compaction: BetaCompactionConfigParam = {"type": "summarize", "instructions": instructions}
         betas: list[AnthropicBetaParam] = [_THINKING_BETA, _COMPACTION_BETA]
 
-        def ask(file_ids: dict[str, str]) -> BetaMessage:
-            messages, _ = _conversation(request, file_ids)
+        def ask(messages: list[dict[str, Any]]) -> BetaMessage:
             return client.beta.messages.create(
                 model=request.model,
                 max_tokens=_SUMMARY_MAX_OUTPUT_TOKENS,
@@ -136,13 +135,13 @@ class AnthropicProvider:
             )
 
         try:
-            file_ids = file_ids_for(client, request)
-            try:
-                reply = ask(file_ids)
-            except anthropic.APIError as error:
-                if not _rejected_file_ids(error, file_ids.values()):
-                    raise
-                reply = ask(_replace_every_file(client, request, file_ids))
+            reply, _ = _with_recovery(
+                client,
+                request,
+                ask,
+                retrying="Claude refused replayed thinking in a summary request; "
+                "asking for the summary again without it.",
+            )
         except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
@@ -174,14 +173,31 @@ class AnthropicProvider:
 def _take_with_recovery(
     client: anthropic.Anthropic, request: TurnRequest
 ) -> tuple[Message, int, str]:
+    (reply, mismatches), cache_end = _with_recovery(
+        client,
+        request,
+        lambda messages: _ask(client, request, messages),
+        retrying="Claude refused replayed thinking; taking the turn again without it.",
+    )
+    return reply, mismatches, cache_end
+
+
+def _with_recovery[Reply](
+    client: anthropic.Anthropic,
+    request: TurnRequest,
+    ask: Callable[[list[dict[str, Any]]], Reply],
+    *,
+    retrying: str,
+) -> tuple[Reply, str]:
+    """Ask once, again with every picture uploaded afresh when Claude lost one, and again
+    without the replayed thinking when Claude refuses it (`retrying` says so)."""
     file_ids = file_ids_for(client, request)
     with_thinking = True
     replaced_file = False
     messages, cache_end = _conversation(request, file_ids)
     while True:
         try:
-            reply, mismatches = _ask(client, request, messages)
-            return reply, mismatches, cache_end
+            return ask(messages), cache_end
         except anthropic.APIError as error:
             if not replaced_file and _rejected_file_ids(error, file_ids.values()):
                 file_ids = _replace_every_file(client, request, file_ids)
@@ -197,10 +213,9 @@ def _take_with_recovery(
             without_thinking, cache_end = _conversation(request, file_ids, with_thinking=False)
             if messages == without_thinking:
                 raise
-            detail = "Claude refused replayed thinking; taking the turn again without it."
-            logger.warning("%s", detail)
+            logger.warning("%s", retrying)
             if request.on_reasoning_dropped is not None:
-                request.on_reasoning_dropped(detail)
+                request.on_reasoning_dropped(retrying)
             with_thinking = False
             messages = without_thinking
 

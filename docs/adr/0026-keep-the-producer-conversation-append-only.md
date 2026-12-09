@@ -23,14 +23,17 @@ conversation's end. Each turn records fresh, read and written tokens and reports
 misses when a turn starts less than 270 seconds after the previous one and reads less than
 90% of the previous turn's cached input. A summary saved in between starts a new prefix.
 If Anthropic rejects a stored file ID, the retry replaces the rejected ID. If Anthropic
-rejects replayed thinking, the retry omits it for that request and records a notice.
+rejects replayed thinking, the retry omits it for that request and records a notice. A summary
+request does the same: refused thinking is left out of a second summary request, with the same
+notice, so a refusal can't stop a chat from shrinking.
 
 Claude's signed summary is the only way the conversation shrinks. After delivery, a check
 runs after 240 seconds of inactivity and considers conversations of at least 200,000 input
 tokens. Before a turn, the safety trigger checks for at least 800,000 input tokens on the
 last successful turn or more than 500 pictures in the request being prepared. These triggers
 keep the latest three or twelve assistant messages, respectively. A summary in progress after
-delivery is discarded if the shop owner writes. A saved summary carries a new note with the
+delivery is discarded if the shop owner writes. A safety summary that failed, was discarded
+or was left unfinished is asked for again at the next turn start, once per turn start. A saved summary carries a new note with the
 shop's photos and any tip pages the current step needs, placed after the kept turns.
 
 The summary prompt asks Claude to quote every owner instruction verbatim. Four prototype
