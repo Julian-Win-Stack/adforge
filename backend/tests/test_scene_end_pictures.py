@@ -131,8 +131,8 @@ def test_the_producer_sees_each_end_beside_its_start_and_films_the_chosen_pair(
         end = ProducedItem.objects.filter(kind=ProducedItem.Kind.END_PICTURE).latest("pk")
         assert [
             image.label for event in earlier for image in event.pictures if image.key == start.file
-        ] == [f"Starting picture {start.pk}"]
-        assert f"Starting picture {start.pk} {SHOWN_EARLIER}" in reply.text
+        ] == [f"Starting picture {start.pk} (chat picture 1)"]
+        assert f"Starting picture {start.pk} (chat picture 1) {SHOWN_EARLIER}" in reply.text
         assert [(image.label, image.key) for image in reply.pictures] == [
             (f"End picture {end.pk}", end.file),
         ]

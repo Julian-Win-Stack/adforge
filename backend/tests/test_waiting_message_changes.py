@@ -81,7 +81,7 @@ def test_the_producer_reads_only_the_edited_interrupt_with_its_original_photo(
     heard = given_to_the_producer(2)
     assert what_the_user_said(heard) == [
         "Make an ad for my mug.",
-        "Make it fifteen seconds.\n\n[Attached 1 picture: owner photo 1]",
+        "Make it fifteen seconds.\n\n[Attached 1 picture: owner photo 1 (chat picture 1)]",
     ]
     assert ("user", "Make it fifteen seconds.") in chat(api, session_id)
     [edited] = api.get(url, {"after": 3, "changed_after": 0}).json()
@@ -134,7 +134,8 @@ def test_removing_a_waiting_message_keeps_other_media_numbers(
 
     assert what_the_user_said(given_to_the_producer(2)) == [
         "Make an ad for my mug.",
-        "Use these instead.\n\n[Attached 1 picture and 1 video: owner photo 2 and owner video 2]",
+        "Use these instead.\n\n[Attached 1 picture and 1 video: "
+        "owner photo 2 (chat picture 2) and owner video 2]",
     ]
     assert [message["seq"] for message in api.get(url).json()] == [1, 3, 4]
     session = Session.objects.get(pk=session_id)

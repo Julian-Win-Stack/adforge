@@ -419,7 +419,7 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
     assert producer_summary.RECOVERY_WITH_PHOTOS in note.text
     assert [(picture.label, picture.key) for picture in note.pictures] == [
         (sheet.label, sheet.key),
-        ("Owner photo 1", owner.file),
+        ("Owner photo 1 (chat picture 1)", owner.file),
     ]
     assert next_turn[: len(first_after)] == first_after
 

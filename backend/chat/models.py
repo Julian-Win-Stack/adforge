@@ -278,6 +278,14 @@ class Message(models.Model):
         db_default=False,
         help_text="The Producer's early reply before its Ideas card.",
     )
+    says_chat_pictures = models.BooleanField(
+        default=True,
+        db_default=True,
+        help_text=(
+            "Its files note names its pictures' chat picture numbers too. False for a message "
+            "given to the Producer before it did (#1424): what was sent stays as sent."
+        ),
+    )
     step_ad = models.PositiveSmallIntegerField(
         null=True, blank=True, help_text="The number of the ad this work belongs to, if any."
     )

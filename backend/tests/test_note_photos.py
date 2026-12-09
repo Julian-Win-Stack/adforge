@@ -127,7 +127,8 @@ def test_a_photo_sent_with_a_scene_note_is_kept_with_its_scene_and_read_so(
     assert [each["note_scene"] for each in sent["message"]["attachments"]] == [2]
     # The producer read which scene the photo is for.
     assert owner_said(first)[-1] == (
-        f"{NOTES}\n\n[Attached 1 picture: owner photo 1, sent with the Scene 2 note]"
+        f"{NOTES}\n\n[Attached 1 picture: owner photo 1 (chat picture 2), "
+        "sent with the Scene 2 note]"
     )
     # Picked in scene 2's draw, its turn ended at once.
     assert "Filed the owner's change for scene 2" in answer_of("file_scene_change")
@@ -247,8 +248,8 @@ def test_two_photos_each_with_its_own_scene_are_held_until_both_are_used(
 
     assert owner_said(first)[-1].startswith("Scene 1: like this\nScene 2: lid on, like this\n\n")
     assert owner_said(first)[-1].endswith(
-        "[Attached 2 pictures: owner photo 1, sent with the Scene 1 note; owner photo 2, sent "
-        "with the Scene 2 note]"
+        "[Attached 2 pictures: owner photo 1 (chat picture 2), sent with the Scene 1 note; "
+        "owner photo 2 (chat picture 3), sent with the Scene 2 note]"
     )
     # Only the photo still unused is named.
     (reminder,) = reminders()
@@ -531,7 +532,8 @@ def test_a_photo_sent_in_the_chat_box_with_no_scene_holds_nothing(
     (attachment,) = Attachment.objects.filter(message__role="user")
     assert attachment.note_scene is None
     assert (
-        owner_said(producer_turns())[-1] == "Here's a photo.\n\n[Attached 1 picture: owner photo 1]"
+        owner_said(producer_turns())[-1]
+        == "Here's a photo.\n\n[Attached 1 picture: owner photo 1 (chat picture 2)]"
     )
 
 

@@ -234,7 +234,7 @@ def test_giving_up_with_tries_left_is_accepted_and_a_different_shot_is_advised(
     producer.told("Draw a starting picture for the next scene.", draw(2), turn())
     producer.steps.run_held()
     [picture] = recent_results(fake_model)[-1].pictures
-    picture_number = int(picture.label.split()[-1])
+    picture_number = int(picture.label.split(" (chat picture")[0].split()[-1])
     for _ in range(2):
         producer.told(
             "Film the opening from this picture.", film(1, picture=picture_number), turn()
@@ -250,7 +250,7 @@ def test_giving_up_with_tries_left_is_accepted_and_a_different_shot_is_advised(
         )
         producer.steps.run_held()
         [*_, new_picture] = recent_results(fake_model)[-1].pictures
-        picture_number = int(new_picture.label.split()[-1])
+        picture_number = int(new_picture.label.split(" (chat picture")[0].split()[-1])
     if shot_change == "description":
         new_plan = free_from_checked(product_plan()["scenes"][0]) | {
             "purpose": PURPOSE,

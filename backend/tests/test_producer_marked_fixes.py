@@ -172,12 +172,12 @@ def test_a_fix_shows_lettered_boxes_then_its_owners_photo(
     heard = _given(fake_model, sent.json()["message"])
     assert "Where: box A, middle right (x=576 y=816 w=408 h=576" in heard.text
     assert "; box B, lower left (x=54 y=1459 w=216 h=384" in heard.text
-    assert "Fix 1: owner's photo (owner photo 2)." in heard.text
+    assert "Fix 1: owner's photo (owner photo 2, chat picture 2)." in heard.text
     assert [picture.label for picture in fake_model.turns_taken[-1].images] == [
         "Fix 1: whole picture",
         "Fix 1: close-up A",
         "Fix 1: close-up B",
-        "Fix 1: owner's photo (owner photo 2)",
+        "Fix 1: owner's photo (owner photo 2, chat picture 2)",
     ]
 
     def unreadable(*_: object) -> None:
