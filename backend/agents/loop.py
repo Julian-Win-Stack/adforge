@@ -1276,12 +1276,21 @@ def _only_withdrawn(
         return False
     given = last_turn_given(session, agent.purpose)
     conversation = _shown_with_last_summary(session, given, conversation)
+    # Passive notes join a later turn but never start one (as in _only_gained_its_answer).
+    active = [
+        each for each in conversation if not (isinstance(each, StepFinished) and each.passive)
+    ]
+    given_active = (
+        [each for each in given if not (isinstance(each, StepFinished) and each.passive)]
+        if given is not None
+        else None
+    )
     return (
-        not conversation
+        not active
         or _only_gained_its_answer(agent, given, conversation)
-        or given is not None
-        and len(conversation) == len(given)
-        and all(_the_same(now, before) for now, before in zip(conversation, given, strict=True))
+        or given_active is not None
+        and len(active) == len(given_active)
+        and all(_the_same(now, before) for now, before in zip(active, given_active, strict=True))
     )
 
 

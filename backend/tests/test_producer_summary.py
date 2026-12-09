@@ -28,7 +28,7 @@ from gateway.types import Said, StepFinished, Summary, ToolUse, Turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from .conftest import photo, recorded
+from .conftest import photo, recorded, without_fact_notes
 from .test_anthropic_provider import answer
 from .test_producer_see import _library_picture, _see
 
@@ -195,7 +195,7 @@ def test_a_summary_replaces_the_prefix_and_keeps_the_recent_turns(
     fake_model.respond("produce", turn(says="I'll make that change."))
     say("Add the price at the end.")
     after = fake_model.turns_taken[-1]
-    compacted = after.handoff.conversation
+    compacted = without_fact_notes(after.handoff.conversation)
     assert isinstance(compacted[0], Summary) and compacted[0].block == _BLOCK
     kept = [item for item in before.handoff.conversation if isinstance(item, ToolUse)][-2:]
     assert compacted[1 : 1 + len(kept)] == kept
@@ -227,7 +227,9 @@ def test_a_summary_replaces_the_prefix_and_keeps_the_recent_turns(
     with_copy = fake_model.turns_taken[-1].handoff.conversation
     assert isinstance(with_copy[0], Summary) and with_copy[0].summary_id == copied_saved.pk
     assert with_copy[0].block == _BLOCK
-    [copied_note] = [item for item in with_copy if isinstance(item, StepFinished)]
+    [copied_note] = [
+        item for item in without_fact_notes(with_copy) if isinstance(item, StepFinished)
+    ]
     assert copied_note.text == note.text
 
     _work(fake_model, _READ, _READ, _READ, _READ)
@@ -406,7 +408,8 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
     steps = [("read_earlier_call", {"call_id": first.call_id})] if recover_page else []
     _work(fake_model, *steps, see_page)
     say("Check the page again.")
-    first_after = fake_model.turns_taken[-2 - len(steps)].handoff.conversation
+    given_first = fake_model.turns_taken[-2 - len(steps)].handoff.conversation
+    first_after = without_fact_notes(given_first)
     next_turn = fake_model.turns_taken[-1].handoff.conversation
     assert isinstance(first_after[0], Summary) and first_after[0].block == _BLOCK
     kept = [item for item in before if isinstance(item, ToolUse)][-2:]
@@ -420,7 +423,7 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
         (sheet.label, sheet.key),
         ("Owner photo 1", owner.file),
     ]
-    assert next_turn[: len(first_after)] == first_after
+    assert next_turn[: len(given_first)] == given_first
 
     expected = {
         "checking",
@@ -464,7 +467,9 @@ def test_a_summary_restores_photos_and_only_tips_no_longer_in_view(
         say("Carry on with the scene.")
         after_next_summary = fake_model.turns_taken[-1].handoff.conversation
         older_note, new_note = [
-            item for item in after_next_summary if isinstance(item, StepFinished)
+            item
+            for item in without_fact_notes(after_next_summary)
+            if isinstance(item, StepFinished)
         ]
         assert older_note == note
         assert all(playbooks.read(page) not in new_note.text for page in playbooks.names())
@@ -517,7 +522,7 @@ def test_a_summary_only_restores_the_latest_sheet_for_each_library_start(
     say("Use the product photos in the ad.")
     after = fake_model.turns_taken[-1].handoff.conversation
     assert isinstance(after[0], Summary)
-    [note] = [item for item in after if isinstance(item, StepFinished)]
+    [note] = [item for item in without_fact_notes(after) if isinstance(item, StepFinished)]
     assert note.pictures == ([] if latest_kept else [latest, independent])
     assert [picture for item in after for picture in item.pictures] == [latest, independent]
 

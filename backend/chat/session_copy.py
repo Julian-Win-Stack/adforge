@@ -156,6 +156,8 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (ToolCall, "tip_files"),
     (SceneStep, "pictures"),
     (SystemNote, "pictures"),
+    # A changing fact's key and the words told, never a row.
+    (SystemNote, "fact"),
     (PageVideoWatch, "players"),
     (ReferenceAdBreakdown, "shots"),
     (ProducerSummary, "block"),

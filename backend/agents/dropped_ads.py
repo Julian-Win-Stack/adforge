@@ -42,13 +42,17 @@ def dropped(session: Session) -> QuerySet[Job]:
     return Job.with_dropped.filter(session=session, dropped_at__isnull=False).order_by("number")
 
 
+# How the line naming the dropped ads begins.
+DROPPED_AT = "Dropped at the shop owner's word:"
+
+
 def dropped_line(session: Session) -> str:
     """The line naming the dropped ads, or nothing."""
     ads = ", ".join(f"ad {number}" for number in dropped(session).values_list("number", flat=True))
     if not ads:
         return ""
     return (
-        f"Dropped at the shop owner's word: {ads}. Every tool refuses them; call bring_back_ad "
+        f"{DROPPED_AT} {ads}. Every tool refuses them; call bring_back_ad "
         "if the owner asks for one again."
     )
 

@@ -44,6 +44,7 @@ from gateway.types import (
     BlockedBySafetyFilter,
     ModelReply,
     ModelRequest,
+    StepFinished,
     ToolUse,
     Turn,
     TurnReply,
@@ -1766,3 +1767,38 @@ def producer(
     scripted = ScriptedProducer(fake_model, say, steps, api, session_id)
     yield scripted
     assert scripted.scripts_left() == {}, "Scripted but never used"
+
+
+def without_passive_notes[T](conversation: Sequence[T]) -> list[T]:
+    """`conversation` without the passive notes that join a turn but never start one: the
+    changing facts told once (#1423) and the page's evidence notes. For tests that pin the
+    rest of what a turn was given."""
+    return [
+        each
+        for each in conversation
+        if not (
+            each.get("passive")
+            if isinstance(each, dict)
+            else isinstance(each, StepFinished) and each.passive
+        )
+    ]
+
+
+def without_fact_notes[T](conversation: Sequence[T]) -> list[T]:
+    """`conversation` without the notes of changing facts told once (#1423), for tests that
+    pin the rest of what a turn was given."""
+    from agents.loop import SYSTEM_NOTE
+    from agents.models import SystemNote
+
+    notes = SystemNote.objects.filter(kind=SystemNote.Kind.CHANGING_FACT)
+    ids = {f"note:{pk}" for pk in notes.values_list("pk", flat=True)}
+    texts = {f"{SYSTEM_NOTE} {text}" for text in notes.values_list("text", flat=True)}
+    return [
+        each
+        for each in conversation
+        if not (
+            each.get("kind") == "step_finished" and each.get("text") in texts
+            if isinstance(each, dict)
+            else isinstance(each, StepFinished) and each.source_id in ids
+        )
+    ]

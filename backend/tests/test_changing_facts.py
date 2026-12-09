@@ -11,12 +11,14 @@ import pytest
 from django.utils import timezone
 from pytest_django import Settings
 
-from agents import changing_facts
+from agents import changing_facts, dropped_ads, loop
 from agents.models import SystemNote
-from chat.models import Session
+from agents.producer import PRODUCER
+from chat import messages
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.types import Happened, StepFinished, Summary
-from jobs import on_screen_check
+from jobs import ad_words, notices, on_screen_check
 from jobs.models import Job, LibraryItem, Product
 
 from .conftest import ScriptedProducer
@@ -101,10 +103,12 @@ def test_a_finished_on_screen_check_is_told_after_the_old_list_which_stays(
 
     before, after = _given(fake_model)[-2:]
     assert after[: len(before)] == before
-    [old] = [note for note in _fact_notes(before) if "may be shown: none yet" in note.text]
+    [old] = [
+        note for note in _fact_notes(before) if f"{ad_words.MAY_BE_SHOWN}: none yet" in note.text
+    ]
     [new] = _fact_notes(after[len(before) :])
     # A short library is told whole again; a long one only its changed pictures.
-    assert "may be shown: picture-1.png." in new.text
+    assert f"{ad_words.MAY_BE_SHOWN}: picture-1.png." in new.text
     assert after.index(old) < after.index(new)
 
 
@@ -119,7 +123,7 @@ def test_dropping_an_ad_and_bringing_it_back_each_tell_the_producer_once(
         "Ad 2 is dropped.",
     )
     producer.told("How is it going?", "Ad 1 carries on.")
-    dropped = "Dropped at the shop owner's word: ad 2."
+    dropped = f"{dropped_ads.DROPPED_AT} ad 2."
     assert _times_held(_given(fake_model)[-1], dropped) == 1
 
     producer.told(
@@ -131,7 +135,7 @@ def test_dropping_an_ad_and_bringing_it_back_each_tell_the_producer_once(
 
     last = _given(fake_model)[-1]
     assert _times_held(last, dropped) == 1
-    assert _times_held(last, "No ad is dropped now.") == 1
+    assert _times_held(last, dropped_ads.NONE_DROPPED) == 1
     assert not [note for note in _fact_notes(last) if "dropped" in note.text]
 
 
@@ -210,4 +214,85 @@ def test_only_the_changed_pictures_of_a_long_on_screen_list_are_told() -> None:
     assert changing_facts._screen_changes(before, now) == (
         f"{changing_facts.SCREEN_CHANGED} May be shown: picture-3.png. Failed the on-screen "
         "check: picture-7.png (blurry). Shop logo: shop-logo.png."
+    )
+
+
+@pytest.mark.usefixtures("ad_1_planned")
+def test_a_long_library_is_told_only_the_picture_whose_check_finished(
+    producer: ScriptedProducer, fake_model: FakeModel, session_id: str
+) -> None:
+    job = Job.objects.get(session_id=session_id, number=1)
+    for number in range(3, 15):
+        _library_picture(job, number)
+    LibraryItem.objects.filter(product=job.product).update(on_screen="")
+    producer.told("How is it going?", "Still checking the photos.")
+    first = LibraryItem.objects.filter(product=job.product).order_by("number").first()
+    assert first is not None
+    LibraryItem.objects.filter(pk=first.pk).update(on_screen=on_screen_check.PASSES)
+
+    producer.told("Any news?", "One picture may go on screen.")
+
+    before, after = _given(fake_model)[-2:]
+    [new] = _fact_notes(after[len(before) :])
+    assert changing_facts.SCREEN_CHANGED in new.text
+    changed = new.text.split(changing_facts.SCREEN_CHANGED)[1]
+    assert changed.startswith(f" May be shown: picture-{first.number}.")
+    assert ad_words.NOT_CHECKED not in changed.lower()
+
+
+@pytest.mark.usefixtures("ad_1_planned")
+def test_a_safety_filter_wait_is_told_once_and_once_more_when_the_owner_writes(
+    producer: ScriptedProducer, fake_model: FakeModel, session_id: str
+) -> None:
+    job = Job.objects.get(session_id=session_id, number=1)
+    job.ad_warnings = [
+        *job.ad_warnings,
+        {"kind": notices.AD_WAITING_AFTER_FILTER.name, "at": timezone.now().isoformat()},
+    ]
+    job.save(update_fields=["ad_warnings"])
+    waits = "Ad 1 waits for the owner after a safety-filter stop."
+    session = Session.objects.get(pk=session_id)
+    latest = session.messages.filter(role=Message.Role.USER).last()
+    assert latest is not None
+    fact = next(
+        each
+        for each in changing_facts.facts_now(session, read_up_to=latest.seq)
+        if each.key == "waits_after_filter:1"
+    )
+    assert fact.text == waits
+
+    producer.told("Please carry on.", "Carrying on.")
+
+    last = _given(fake_model)[-1]
+    assert _times_held(last, waits) == 0
+    assert _times_held(last, fact.gone) == 0
+    # Its stop was told before this message; the owner has written since.
+    assert changing_facts.tell_changes(session, last, read_up_to=latest.seq)
+    note = SystemNote.objects.filter(kind=SystemNote.Kind.CHANGING_FACT).last()
+    assert note is not None and note.text == waits
+
+    producer.told("Go on.", "Going on.")
+
+    told = _given(fake_model)[-1]
+    assert _times_held(told, waits) == 1
+    assert _times_held(told, fact.gone) == 1
+
+
+def test_a_withdrawn_message_with_a_finished_check_starts_no_turn(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, session_id: str
+) -> None:
+    _card_shown(producer, fake_model, product_page_url)
+    product = Product.objects.get(session_id=session_id)
+    LibraryItem.objects.filter(product=product).update(on_screen="")
+    # A turn that ends with nothing said: the conversation it was given is all there is.
+    producer.told("How is it going?", turn())
+    session = Session.objects.get(pk=session_id)
+    messages.add(session, role=Message.Role.WITHDRAWN, text="")
+    LibraryItem.objects.filter(product=product, number=1).update(on_screen=on_screen_check.PASSES)
+    conversation, read_up_to, steps, notes = loop._conversation(PRODUCER, session)
+    assert changing_facts.tell_changes(session, conversation, read_up_to)
+    conversation, _, steps, notes = loop._conversation(PRODUCER, session)
+
+    assert loop._only_withdrawn(
+        Session.objects.get(pk=session_id), PRODUCER, conversation, steps, notes
     )

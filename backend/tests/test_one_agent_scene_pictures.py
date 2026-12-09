@@ -91,7 +91,7 @@ def recent_results(fake: FakeModel) -> list[StepFinished]:
     return [
         event
         for event in fake.turns_taken[-1].handoff.conversation
-        if isinstance(event, StepFinished)
+        if isinstance(event, StepFinished) and not event.passive
     ]
 
 

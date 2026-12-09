@@ -46,6 +46,9 @@ class Fact:
     gone: str
     # For the on-screen list: each picture's state and the logo, to tell only what changed.
     screen: dict[str, Any] | None = field(default=None)
+    # Words that begin any telling of it, in a tool answer too: an earlier telling with other
+    # words is replaced, not repeated bare.
+    marker: str = ""
 
 
 def tell_changes(session: Session, conversation: Sequence[Happened], read_up_to: int) -> bool:
@@ -80,7 +83,7 @@ def _note_for(
     told = (last.fact or {}).get("told") if last is not None else None
     since = [_text(item) for item in shown[at + 1 :] if (item.source_id or "") not in notes]
     if not fact.text:
-        if not told or any(fact.gone in text for text in since):
+        if not fact.gone or not told or any(fact.gone in text for text in since):
             return None
         return fact.gone, {"key": fact.key, "told": ""}
     if told == fact.text or any(fact.text in text for text in since):
@@ -89,7 +92,8 @@ def _note_for(
     if fact.screen is not None:
         saved |= fact.screen
     if last is None:
-        return fact.text, saved
+        told_before = bool(fact.marker) and any(fact.marker in text for text in since)
+        return (f"{REPLACES}\n{fact.text}" if told_before else fact.text), saved
     if fact.screen is not None and told and "pictures" in (last.fact or {}):
         changed = _screen_changes(last.fact or {}, fact.screen)
         if changed and len(changed) < len(fact.text):
@@ -119,7 +123,12 @@ def facts_now(session: Session, read_up_to: int) -> list[Fact]:
     for job in jobs:
         found += _ad_facts(job, waits=job.number in waiting)
     found += [
-        Fact("dropped", dropped_ads.dropped_line(session), dropped_ads.NONE_DROPPED),
+        Fact(
+            "dropped",
+            dropped_ads.dropped_line(session),
+            dropped_ads.NONE_DROPPED,
+            marker=dropped_ads.DROPPED_AT,
+        ),
         Fact(
             "gift_season",
             gift_season.note_for(today),
@@ -134,8 +143,18 @@ def _product_facts(product: Product) -> list[Fact]:
 
     pictures, logo = ad_words.screen_states(product)
     return [
-        Fact("page_facts", "\n".join(page_facts(product)) if product.page_text else "", ""),
-        Fact("product_card", product_card.for_producer(product), "There is no Product card now."),
+        Fact(
+            "page_facts",
+            "\n".join(page_facts(product)) if product.page_text else "",
+            "",
+            marker="Stock:\n",
+        ),
+        Fact(
+            "product_card",
+            product_card.for_producer(product),
+            "There is no Product card now.",
+            marker="Product card:\n",
+        ),
         Fact(
             "photo_options",
             product_options.in_the_photos(product),

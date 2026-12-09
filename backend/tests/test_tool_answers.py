@@ -61,7 +61,7 @@ def test_every_producer_tool_call_keeps_the_why_the_producer_gave_it(
     # The tool's own arguments, without the why.
     assert call.arguments == {"link": product_page_url, "target_seconds": None}
     # The producer is given its call back as it made it, why and all.
-    used = given_to_the_producer(2)[-1]
+    used = _last_call_given(2)
     assert used["arguments"] == {"link": product_page_url, "target_seconds": None, "why": why}
     # Every producer tool asks for it.
     (asked,) = [each for each in fake_model.turns_taken if each.purpose == "produce"][:1]
@@ -108,7 +108,7 @@ def test_the_last_producer_box_is_required_but_runs_with_or_without_a_note(
     assert call.answer == "made"
     assert call.arguments == arguments
     assert call.left_for_later == note.strip()
-    replayed = given_to_the_producer(2)[-1]["arguments"]
+    replayed = _last_call_given(2)["arguments"]
     assert replayed == {**arguments, "why": DEFAULT_WHY} | (
         {"not_asked": note.strip()} if note.strip() else {}
     )
@@ -601,3 +601,9 @@ def test_an_agent_that_asks_no_why_runs_its_calls_without_one_and_says_nothing(
 
     assert ToolCall.objects.get().answer == "made"
     assert not session.messages.filter(role=Message.Role.NOTICE).exists()
+
+
+def _last_call_given(turn_number: int) -> dict[str, Any]:
+    """The last tool call in what the Producer was given on that turn: passive notes of
+    changing facts may follow it (#1423)."""
+    return [each for each in given_to_the_producer(turn_number) if "arguments" in each][-1]

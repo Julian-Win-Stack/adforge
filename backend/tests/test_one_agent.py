@@ -44,7 +44,11 @@ def background_steps(monkeypatch: pytest.MonkeyPatch, steps: HeldSteps) -> HeldS
 
 
 def _background_results(request: TurnRequest) -> list[StepFinished]:
-    return [each for each in request.handoff.conversation if isinstance(each, StepFinished)]
+    return [
+        each
+        for each in request.handoff.conversation
+        if isinstance(each, StepFinished) and not each.passive
+    ]
 
 
 @pytest.mark.parametrize("first_fails", [False, True])

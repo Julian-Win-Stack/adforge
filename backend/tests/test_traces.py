@@ -62,6 +62,7 @@ from .conftest import (
     openai_turn,
     picture,
     results_of,
+    without_fact_notes,
 )
 
 # The fixture for a chat with a clip made, and those it is built on, for pytest to find.
@@ -169,7 +170,7 @@ def test_an_agents_turn_is_shown_with_its_system_prompt_and_the_tools_it_was_off
         "why",
         "not_asked",
     }
-    assert given["handoff"]["conversation"] == [
+    assert without_fact_notes(given["handoff"]["conversation"]) == [
         {"kind": "said", "by": "user", "text": f"Make an ad for {page_read}"}
     ]
 
