@@ -272,7 +272,7 @@ def with_chat_picture_numbers(
     for picture in pictures:
         label = picture["label"]
         found = numbers.get(picture["key"])
-        if found is not None and f"chat picture {found}" not in label.casefold():
+        if found is not None and f"(chat picture {found})" not in label.casefold():
             label += as_chat_pictures([found])
         labelled.append({"label": label, "key": picture["key"]})
     return labelled

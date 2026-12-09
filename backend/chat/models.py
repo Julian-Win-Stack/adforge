@@ -280,6 +280,7 @@ class Message(models.Model):
     )
     says_chat_pictures = models.BooleanField(
         default=True,
+        db_default=True,
         help_text=(
             "Its files note names its pictures' chat picture numbers too. False for a message "
             "given to the Producer before it did (#1424): what was sent stays as sent."

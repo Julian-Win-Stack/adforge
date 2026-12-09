@@ -650,7 +650,9 @@ def test_an_owner_photo_and_video_enter_the_library_and_are_sent_for_scene_2(
         ),
     )
     sending(api, session_id, note, photos=[photo(7)], videos=[piece(3.0)])
-    assert "owner photo 1 and owner video 1" in str(given_to_the_producer(producer_turns() - 3))
+    assert "owner photo 1 (chat picture 2) and owner video 1" in str(
+        given_to_the_producer(producer_turns() - 3)
+    )
     entries = {item.number: item for item in library_of(job)}
     raw = owner_photo(1)
     assert entries[photo_number].source == OwnerPhoto(original=raw)
