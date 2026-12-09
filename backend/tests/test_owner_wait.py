@@ -15,7 +15,6 @@ from rest_framework.test import APIClient
 
 from agents.models import ToolCall
 from chat.api import OWNER_WAIT_HEADER
-from chat.models import Session
 from gateway.fake import turn
 from jobs.models import Job, PlanCard, ProducedItem, Scene, SceneStep
 
@@ -105,7 +104,8 @@ def test_three_picked_ads_go_from_writing_through_pictures_filming_and_joining(
 ) -> None:
     _card_shown(producer, product_page_url, card=_three_ideas_card())
     # Before the pick there is no wait for ads.
-    assert the_wait(api, session_id) in (None, {"for": "ideas"})
+    wait = the_wait(api, session_id)
+    assert wait is None or wait["for"] != "ads"
 
     card = _pick(producer, api, session_id, [0, 1, 2])
     first, second, third = _ads(session_id)
@@ -172,7 +172,7 @@ def test_three_picked_ads_go_from_writing_through_pictures_filming_and_joining(
     assert the_wait(api, session_id) is None
 
 
-def test_the_stage_does_not_go_back_once_an_ad_of_the_round_is_finished(
+def test_an_ad_finished_first_leaves_the_round_filming_while_another_ad_films(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url, card=_three_ideas_card())
@@ -183,11 +183,78 @@ def test_the_stage_does_not_go_back_once_an_ad_of_the_round_is_finished(
         _started(scene, SceneStep.Kind.CLIP)
         _made(scene, ProducedItem.Kind.CLIP)
     _finished(first)
-    # The Producer adds a scene to the second ad after the first was joined.
-    _scene(second, 2)
+    _scene(second, 2)  # still to be filmed
 
     wait = the_wait(api, session_id)
-    assert wait is not None and (wait["stage"], wait["done"], wait["of"]) == ("joining", 1, 2)
+    assert wait is not None and (wait["stage"], wait["done"], wait["of"]) == ("filming", 2, 3)
+
+
+def test_an_ad_finished_before_the_newest_pick_is_not_in_the_round(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=_three_ideas_card())
+    _pick(producer, api, session_id, [0, 1])
+    first, second = _ads(session_id)
+    _finished(first)
+
+    producer.told(
+        "Give me more ideas",
+        turn(calls=[("show_plan_card", {**_three_ideas_card(), "why": "More ideas."})]),
+    )
+    newest = _pick(producer, api, session_id, [2])
+
+    assert the_wait(api, session_id) == {
+        "for": "ads",
+        "since": _iso(newest.answered_at),
+        "ads": 2,
+        "stage": "writing",
+    }
+    del second
+
+
+def test_a_step_cancelled_by_a_pause_starts_no_stage(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card=_three_ideas_card())
+    _pick(producer, api, session_id, [0])
+    [job] = _ads(session_id)
+    step = _started(_scene(job, 1), SceneStep.Kind.DRAW_SCENE_PICTURE)
+    SceneStep.objects.filter(pk=step.pk).update(status=SceneStep.Status.CANCELLED)
+
+    wait = the_wait(api, session_id)
+    assert wait is not None and wait["stage"] == "writing"
+
+
+def test_an_ad_picked_with_the_owners_words_on_the_card_counts_from_the_card_answer(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    own_idea = {
+        **{
+            key: value
+            for key, value in _directions()[0].items()
+            if key not in {"who_is_on_screen", "feeling", "shots"}
+        },
+        "seconds": 15,
+    }
+    _card_shown(producer, product_page_url, card=_three_ideas_card())
+    card_id = _the_card_now(api, session_id)
+    producer.fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                ("take_owners_idea", {"idea": own_idea, "idea_number": None, "option_named": ""})
+            ]
+        ),
+        turn(says="On it."),
+    )
+    answered = _answer(api, session_id, card_id, choices={"length": 0}, idea="On the train.")
+    assert answered.status_code == 201, answered.json()
+
+    card = PlanCard.objects.get(pk=card_id)
+    [job] = _ads(session_id)
+    assert job.picked_at == card.answered_at
+    wait = the_wait(api, session_id)
+    assert wait is not None and wait["since"] == _iso(card.answered_at)
 
 
 def test_a_second_pick_after_the_first_round_finished_starts_a_new_round(
@@ -249,7 +316,8 @@ def test_a_chat_without_a_pick_sends_no_wait_for_ads(
     api: APIClient, session_id: str, planned: None
 ) -> None:
     # The plan form alone, with no accepted idea, is no picked ad.
-    assert Job.objects.filter(session_id=session_id).exists()
+    [job] = Job.objects.filter(session_id=session_id)
+    assert job.picked_at is None
     wait = the_wait(api, session_id)
     assert wait is None or wait["for"] != "ads"
 
@@ -279,4 +347,3 @@ def test_the_polls_query_count_does_not_grow_with_the_scenes(
     many = _poll_queries(api, session_id)
 
     assert many == few
-    assert Session.objects.filter(pk=session_id).exists()

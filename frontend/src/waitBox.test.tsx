@@ -31,12 +31,12 @@ test.each([
   [3, "Your 3 ads will be ready in about 15 minutes"],
   [5, "Your 5 ads will be ready in about 20 minutes"],
 ])("%i ads are told their time", (ads, line) => {
-  render(<WaitBox wait={wait({ ads })} />);
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads })} />);
   expect(screen.getByText(line)).toBeTruthy();
 });
 
 test("one ad is told in the singular, several in the plural", () => {
-  render(<WaitBox wait={wait({ ads: 1 })} />);
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads: 1 })} />);
   expect(
     screen.getByText(
       "Your ad is several filmed shots, and each shot is checked before it goes in.",
@@ -48,7 +48,7 @@ test("one ad is told in the singular, several in the plural", () => {
     ),
   ).toBeTruthy();
   cleanup();
-  render(<WaitBox wait={wait({ ads: 3 })} />);
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads: 3 })} />);
   expect(
     screen.getByText(
       "Each ad is several filmed shots, and each shot is checked before it goes in.",
@@ -62,14 +62,14 @@ test("one ad is told in the singular, several in the plural", () => {
 });
 
 test("the clock counts up from the pick", () => {
-  render(<WaitBox wait={wait()} />);
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait()} />);
   expect(screen.getByRole("timer").textContent).toBe("1:10");
   act(() => vi.advanceTimersByTime(5_000));
   expect(screen.getByRole("timer").textContent).toBe("1:15");
 });
 
 test("each stage marks the ones before it done and shows its own count", () => {
-  render(<WaitBox wait={wait()} />);
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait()} />);
   expect(stages()).toEqual([
     { name: "Writing the scenes", state: "current" },
     { name: "Pictures", state: "later" },
@@ -77,7 +77,12 @@ test("each stage marks the ones before it done and shows its own count", () => {
     { name: "Joining", state: "later" },
   ]);
   cleanup();
-  render(<WaitBox wait={wait({ stage: "pictures", done: 5, of: 12 })} />);
+  render(
+    <WaitBox
+      otherwise={<p>The agent is working</p>}
+      wait={wait({ stage: "pictures", done: 5, of: 12 })}
+    />,
+  );
   expect(stages()).toEqual([
     { name: "Writing the scenes", state: "done" },
     { name: "Pictures · 5 of 12", state: "current" },
@@ -85,15 +90,30 @@ test("each stage marks the ones before it done and shows its own count", () => {
     { name: "Joining", state: "later" },
   ]);
   cleanup();
-  render(<WaitBox wait={wait({ stage: "filming", done: 10, of: 12 })} />);
+  render(
+    <WaitBox
+      otherwise={<p>The agent is working</p>}
+      wait={wait({ stage: "filming", done: 10, of: 12 })}
+    />,
+  );
   expect(stages().map(({ state }) => state)).toEqual(["done", "done", "current", "later"]);
   expect(screen.getByText("Filming · 10 of 12")).toBeTruthy();
   cleanup();
-  render(<WaitBox wait={wait({ stage: "joining", done: 1, of: 3 })} />);
+  render(
+    <WaitBox
+      otherwise={<p>The agent is working</p>}
+      wait={wait({ stage: "joining", done: 1, of: 3 })}
+    />,
+  );
   expect(stages().map(({ state }) => state)).toEqual(["done", "done", "done", "current"]);
   expect(screen.getByText("Joining · 1 of 3 done")).toBeTruthy();
   cleanup();
-  render(<WaitBox wait={wait({ ads: 1, stage: "joining", done: 0, of: 1 })} />);
+  render(
+    <WaitBox
+      otherwise={<p>The agent is working</p>}
+      wait={wait({ ads: 1, stage: "joining", done: 0, of: 1 })}
+    />,
+  );
   expect(screen.getByText("Joining")).toBeTruthy();
 });
 
@@ -105,14 +125,19 @@ test("past the told time by a quarter the head line says it is taking longer", (
   expect(waitHeadline(4, 25 * 60)).toBe("Your 4 ads will be ready in about 20 minutes");
   expect(waitHeadline(4, 25 * 60 + 1)).toBe("Taking a bit longer than usual. Still working.");
 
-  render(<WaitBox wait={wait({ ads: 1, stage: "filming", done: 2, of: 4 })} />);
+  render(
+    <WaitBox
+      otherwise={<p>The agent is working</p>}
+      wait={wait({ ads: 1, stage: "filming", done: 2, of: 4 })}
+    />,
+  );
   act(() => vi.advanceTimersByTime((10 * 60 - 70 + 1) * 1000));
   expect(screen.getByText("Taking a bit longer than usual. Still working.")).toBeTruthy();
   expect(screen.getByText("Filming · 2 of 4")).toBeTruthy();
 });
 
 test("the head line is announced politely", () => {
-  render(<WaitBox wait={wait()} />);
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait()} />);
   const head = screen.getByText("Your 3 ads will be ready in about 15 minutes");
   expect(head.getAttribute("aria-live")).toBe("polite");
 });
@@ -130,4 +155,14 @@ test("the header is read only when it is a wait for ads", () => {
       JSON.stringify({ for: "ads", since: PICKED, ads: 2, stage: "filming", done: 3, of: 8 }),
     ),
   ).toEqual(wait({ ads: 2, stage: "filming", done: 3, of: 8 }));
+});
+
+test("a round left three times past its told time gives way to the usual working row", () => {
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads: 1 })} />);
+  expect(screen.getByRole("group", { name: "Your wait" })).toBeTruthy();
+  act(() => vi.advanceTimersByTime((24 * 60 - 70) * 1000));
+  expect(screen.getByRole("group", { name: "Your wait" })).toBeTruthy();
+  act(() => vi.advanceTimersByTime(2_000));
+  expect(screen.queryByRole("group", { name: "Your wait" })).toBeNull();
+  expect(screen.getByText("The agent is working")).toBeTruthy();
 });

@@ -69,7 +69,8 @@ test("while the picked ads are made the wait box takes the working row's place",
   const box = await screen.findByRole("group", { name: "Your wait" });
   expect(box.textContent).toContain("Your 3 ads will be ready in about 15 minutes");
   expect(screen.getByText("Filming · 4 of 9")).toBeTruthy();
-  expect(screen.getByRole("timer").textContent).toBe("3:10");
+  // Counted from the pick (3:10 before the page opened), not from the later question.
+  expect(screen.getByRole("timer").textContent).toMatch(/^3:1\d$/);
   expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
   expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
 });

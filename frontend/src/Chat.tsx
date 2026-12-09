@@ -794,7 +794,10 @@ export function Chat({
               )}
               {agentWorking &&
                 (adsWait !== null ? (
-                  <WaitBox wait={adsWait} />
+                  <WaitBox
+                    wait={adsWait}
+                    otherwise={<Working cards={cards} since={turnStarted} stepLine={stepLine} />}
+                  />
                 ) : (
                   <Working cards={cards} since={turnStarted} stepLine={stepLine} />
                 ))}

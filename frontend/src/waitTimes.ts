@@ -21,3 +21,12 @@ export function adsReadyMinutes(ads: number): number {
 export function runsLate(minutes: number, seconds: number): boolean {
   return seconds > minutes * 60 * LATE_AFTER;
 }
+
+/** Past the told time by this factor, the round is taken as left behind (an ad nobody went
+ * on with) and the chat shows its usual working row instead of the wait box. */
+export const LEFT_BEHIND_AFTER = 3;
+
+/** Whether a wait told as `minutes` is left behind after `seconds`. */
+export function leftBehind(minutes: number, seconds: number): boolean {
+  return seconds > minutes * 60 * LEFT_BEHIND_AFTER;
+}

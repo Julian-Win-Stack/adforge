@@ -1,5 +1,6 @@
 import type { AdsStage, AdsWait } from "./api";
-import { adsReadyMinutes, runsLate } from "./waitTimes";
+import type { ReactNode } from "react";
+import { adsReadyMinutes, leftBehind, runsLate } from "./waitTimes";
 import { clockText, useNow } from "./Working";
 
 /** The four stages of making the picked ads, in order, as the owner reads them. */
@@ -49,10 +50,13 @@ export function sameAdsWait(a: AdsWait | null, b: AdsWait | null): boolean {
 
 /** The wait box (spec #1475): while the ads the owner picked are made for the first time, it
  * takes the place of the working row and says how long, where it is, and that they may leave.
- * Its clock counts from the pick, so a question typed meanwhile doesn't set it back. */
-export function WaitBox({ wait }: { wait: AdsWait }) {
+ * Its clock counts from the pick, so a question typed meanwhile doesn't set it back. Far past
+ * the told time it gives way to `otherwise`, the usual working row. */
+export function WaitBox({ wait, otherwise }: { wait: AdsWait; otherwise: ReactNode }) {
   const now = useNow();
   const seconds = (now - Date.parse(wait.since)) / 1000;
+  // A round left far past its time is an ad nobody went on with: later work shows as usual.
+  if (leftBehind(adsReadyMinutes(wait.ads), seconds)) return otherwise;
   const current = STAGES.findIndex(({ stage }) => stage === wait.stage);
   const one = wait.ads === 1;
   return (
