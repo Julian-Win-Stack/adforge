@@ -171,7 +171,7 @@ def _yields(turn: _Turn | None) -> Callable[[], bool] | None:
         return None
     own = turn.yields_to
 
-    def waiting() -> bool:
+    def first_answer_pending() -> bool:
         if own is not None and not own.is_set():
             return True
         with connection.cursor() as cursor:
@@ -181,7 +181,7 @@ def _yields(turn: _Turn | None) -> Callable[[], bool] | None:
             )
             return bool(cursor.fetchone()[0])
 
-    return waiting
+    return first_answer_pending
 
 
 # Session advisory locks with two keys held in this database, by any connection.

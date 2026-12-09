@@ -420,7 +420,11 @@ def _check_firecrawl_page(job: Job, link: str, answer: _Answer | Exception) -> _
     unusable = _CheckedDownload(download, product_page, check, first_problem=check.reason)
     try:
         source = page_source.current_source()
-        with service_limits.for_job(job):
+        # The first questions wait on this page too, so it goes ahead of a screenshot.
+        with (
+            service_limits.for_job(job),
+            service_limits.in_turn("firecrawl", None, threading.Event(), first_answer=True),
+        ):
             fresh_answer = (source.read_page if source else firecrawl.read_page)(link, fresh=True)
     except (firecrawl.FirecrawlFailed, OutsideServiceDown, page.PageUnreadable) as error:
         logger.warning("Job %s: reading %s again, fresh, failed: %s", job.pk, link, error)

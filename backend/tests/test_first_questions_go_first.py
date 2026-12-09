@@ -180,6 +180,18 @@ def test_with_one_slot_a_read_asks_for_the_page_then_the_screenshot_then_the_rec
     assert set(Job.objects.get().product.firecrawl["files"]) >= {"page", "marked", "product"}
 
 
+def _screenshot(entered: threading.Event) -> None:
+    """A screenshot's call on the shared line, in a thread of its own; sets `entered` once in."""
+    try:
+        with (
+            service_limits.in_turn("firecrawl", None, threading.Event(), yields=True),
+            service_limits.slot("firecrawl"),
+        ):
+            entered.set()
+    finally:
+        connection.close()
+
+
 _WAITING_PAGE = """import os, sys
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "adforge.settings")
 import django
@@ -209,21 +221,11 @@ def test_a_screenshot_leaves_the_last_slot_to_a_page_call_waiting_in_another_wor
     )
     entered = threading.Event()
 
-    def screenshot() -> None:
-        try:
-            with (
-                service_limits.in_turn("firecrawl", None, threading.Event(), yields=True),
-                service_limits.slot("firecrawl"),
-            ):
-                entered.set()
-        finally:
-            connection.close()
-
     try:
         assert worker.stdout is not None
         assert worker.stdout.readline().strip() == "waiting"
         with service_limits.slot("firecrawl"), ThreadPoolExecutor(max_workers=1) as pool:
-            taken = pool.submit(screenshot)
+            taken = pool.submit(_screenshot, entered)
             assert not entered.wait(0.5), "The screenshot took the last slot."
             worker.kill()
             worker.wait(timeout=10)
@@ -246,17 +248,6 @@ def test_with_both_slots_free_a_screenshot_is_not_held_for_a_waiting_page_call(
     never = threading.Event()
     with service_limits.in_turn("firecrawl", never, threading.Event(), first_answer=True):
         entered = threading.Event()
-
-        def screenshot() -> None:
-            try:
-                with (
-                    service_limits.in_turn("firecrawl", None, threading.Event(), yields=True),
-                    service_limits.slot("firecrawl"),
-                ):
-                    entered.set()
-            finally:
-                connection.close()
-
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pool.submit(screenshot).result(timeout=10)
+            pool.submit(_screenshot, entered).result(timeout=10)
         assert entered.is_set()
