@@ -3238,6 +3238,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   border-color: var(--border-focus);
 }
 
+/* Photos or videos dragged over the box: it shows it takes them. */
+.composer.drop-target {
+  border-style: dashed;
+  border-color: var(--border-focus);
+}
+
 .composer textarea {
   display: block;
   width: 100%;
