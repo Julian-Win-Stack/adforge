@@ -1,12 +1,13 @@
 """Run the Producer's own scene steps using the saved runs that the cards read."""
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     ModelWrapValidatorHandler,
     PrivateAttr,
@@ -300,6 +301,44 @@ REAL_SIZE_BLANK = (
 )
 REAL_SIZE_LINE = "Real size in this picture: {size}"
 
+NONE_IN_VIEW = "none in view"
+PRODUCT_WORDS_BOX = (
+    "The words printed on the product in this shot. The picture model draws the words it is "
+    "given and leaves the rest blank or makes up its own, so copy them from the shop photo "
+    "exactly as written. Give one entry per item in view, each with the item and its printed "
+    "words. Long fine print can be named by its photo (for example, the ingredients panel as in "
+    "library photo 3). The product is drawn as the shop's photos show it, so list every printed "
+    f'word in view; never leave words off to make the picture easier. Answer "{NONE_IN_VIEW}" '
+    "when this shot shows no words on the product. Code gives these words to the picture model "
+    "with your description."
+)
+PRODUCT_WORDS_BLANK = (
+    "product_words is empty. It holds the words printed on the product in this shot, copied "
+    "from the shop photo: one entry per item in view, each with item and words filled, or "
+    f'"{NONE_IN_VIEW}" when this shot shows no words on the product.'
+)
+PRODUCT_WORDS_LINE = "Words printed on the product, to draw exactly as written:"
+
+
+class ProductWords(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item: str = Field(description="Which item in the picture.")
+    words: str = Field(
+        description="Its printed words in view in this shot, copied as written from the shop photo."
+    )
+
+
+def listed_words(product_words: Any) -> str:
+    """The listed words, one item a line, or nothing for "none in view" or an unlisted box."""
+    if not isinstance(product_words, list):
+        return ""
+    return "\n".join(
+        f'- {entry["item"].strip()}: "{entry["words"].strip()}"'
+        for entry in product_words
+        if isinstance(entry, dict)
+    )
+
 
 class DrawScenePicture(AdTool):
     __doc__ = (
@@ -314,6 +353,9 @@ class DrawScenePicture(AdTool):
     name = DRAW_PURPOSE
     scene: int
     real_size: str = Field(description=REAL_SIZE_BOX)
+    product_words: Literal["none in view"] | list[ProductWords] = Field(
+        description=PRODUCT_WORDS_BOX
+    )
     description: str = Field(description="The picture in your own words.")
     picks: list[LibraryPick | EarlierPicturePick | CastPick] = Field(
         default_factory=list,
@@ -323,28 +365,47 @@ class DrawScenePicture(AdTool):
         "excluded for this scene can't be used in it.",
     )
 
-    _saved_before_the_box: bool = PrivateAttr(default=False)
+    _saved_before: frozenset[str] = PrivateAttr(default=frozenset())
 
     @model_validator(mode="wrap")
     @classmethod
-    def _saved_without_real_size(
+    def _saved_without_the_boxes(
         cls, data: Any, handler: ModelWrapValidatorHandler[DrawScenePicture], info: ValidationInfo
     ) -> DrawScenePicture:
-        """A call saved before the box existed has no real size. Run again after a restart,
-        it still draws, with no size line; a new call is refused a blank box in `run`."""
-        missing = isinstance(data, dict) and "real_size" not in data
-        tool = handler({**data, "real_size": ""} if missing else data)
-        if missing and (info.context or {}).get("restarted"):
-            tool._saved_before_the_box = True
+        """A call saved before a box existed lacks it. Run again after a restart, it still
+        draws, with no line for that box; a new call is refused a blank box in `run`."""
+        if not isinstance(data, dict):
+            return handler(data)
+        missing = frozenset(box for box in ("real_size", "product_words") if box not in data)
+        filled = dict(data)
+        if "real_size" in missing:
+            filled["real_size"] = ""
+        words = filled.get("product_words")
+        if words is None or (isinstance(words, str) and not words.strip()):
+            filled["product_words"] = []
+        elif isinstance(words, str) and words.strip().casefold() == NONE_IN_VIEW:
+            filled["product_words"] = NONE_IN_VIEW
+        tool = handler(filled)
+        if (info.context or {}).get("restarted"):
+            tool._saved_before = missing
         return tool
+
+    def product_words_blank(self) -> bool:
+        if isinstance(self.product_words, str):
+            return False
+        return not self.product_words or any(
+            not entry.item.strip() or not entry.words.strip() for entry in self.product_words
+        )
 
     def run(self, call: ToolCall) -> str:
         caution = ""
         with transaction.atomic():
             started = call.scene_steps.filter(kind=SceneStep.Kind.DRAW_SCENE_PICTURE).first()
             if started is None:
-                if not self.real_size.strip() and not self._saved_before_the_box:
+                if not self.real_size.strip() and "real_size" not in self._saved_before:
                     raise Refused(REAL_SIZE_BLANK)
+                if self.product_words_blank() and "product_words" not in self._saved_before:
+                    raise Refused(PRODUCT_WORDS_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)
@@ -521,6 +582,8 @@ def draw(step: SceneStep) -> ProducedItem:
     description = tool.description
     if tool.real_size.strip():
         description += "\n" + REAL_SIZE_LINE.format(size=tool.real_size.strip())
+    if words := listed_words(tool.model_dump()["product_words"]):
+        description += f"\n{PRODUCT_WORDS_LINE}\n{words}"
     if step.scene.product_setting:
         description += f"\nProduct setting: {step.scene.product_setting}"
     if step.scene.distance:
@@ -557,6 +620,13 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
         if size
         else ""
     )
+    if words := listed_words(step.tool_call.arguments.get("product_words")):
+        reminder += (
+            f"The words you listed as printed on the product:\n{words}\nCompare them with the "
+            "picture before filming. When they differ, fix the picture first: an "
+            "edit_scene_picture that names the exact words, or the real shop photo fitted with "
+            "use_shop_photo. "
+        )
     return f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
 
 

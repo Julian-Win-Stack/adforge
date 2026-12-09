@@ -280,7 +280,7 @@ def edit_picture(step: SceneStep) -> ProducedItem:
     recover_picture(step, "draw_scene_picture")
     tool = EditScenePicture.model_validate(step.tool_call.arguments)
     picks, _, _ = one_agent_scenes.DrawScenePicture(
-        scene=tool.scene, real_size="", description=tool.change
+        scene=tool.scene, real_size="", product_words="none in view", description=tool.change
     ).references(step.scene)
     return draw_starting_picture(
         step.tool_call, tool.edit(), picks, editing=step.picture, step=step
