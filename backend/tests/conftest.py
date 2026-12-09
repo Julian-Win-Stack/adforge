@@ -14,10 +14,11 @@ from datetime import timedelta
 from itertools import groupby
 from pathlib import Path
 from typing import Any, Literal
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 from uuid import UUID
 
 import anthropic
+import httpx2
 import PIL.Image
 import pytest
 from django.conf import settings
@@ -36,7 +37,7 @@ from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from chat.models import Session
 from gateway import catalog, gateway
-from gateway.fake import FakeModel, turn
+from gateway.fake import PREFILL_REFUSED, FakeModel, ends_on_the_user_side, turn
 from gateway.gateway import use_model
 from gateway.models import ModelCall
 from gateway.openai_adapter import OpenAIProvider
@@ -80,10 +81,29 @@ class _FinishedStream:
         return self.reply
 
 
+def _refusing_prefill(*_: object, messages: Sequence[dict[str, Any]] = (), **__: object) -> object:
+    if not ends_on_the_user_side(messages):
+        request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+        body = {
+            "type": "error",
+            "error": {"type": "invalid_request_error", "message": PREFILL_REFUSED},
+        }
+        raise anthropic.BadRequestError(
+            f"Error code: 400 - {body}",
+            response=httpx2.Response(400, request=request, json=body),
+            body=body,
+        )
+    return DEFAULT
+
+
 @pytest.fixture
 def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[MagicMock]:
     client = MagicMock()
     client.with_options.return_value = client
+    # Claude refuses, with a 400, a request whose last message is not the user's: turns and
+    # summaries alike. A test that sets its own side effect takes this check off.
+    client.messages.stream.side_effect = _refusing_prefill
+    client.beta.messages.create.side_effect = _refusing_prefill
     # A summary is streamed. Tests script its whole reply on `beta.messages.create`, and
     # the stream asks that for the reply when it opens, as a real stream fails there too.
     client.beta.messages.stream.side_effect = lambda **kwargs: _FinishedStream(

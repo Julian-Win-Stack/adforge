@@ -191,6 +191,10 @@ class SystemNote(models.Model):
         # A fact that changes with no tool call (date, page facts, on-screen list...), told
         # once and again when it changes (#1423, agents/changing_facts.py).
         CHANGING_FACT = "changing_fact"
+        # Added when the Producer's conversation would end on its own side, such as the app's
+        # "Ad N: I'll make…" lines after the owner taps their Ideas card picks: Claude refuses
+        # a request that does not end with a user message (#1473, agents/loop.py).
+        CARRY_ON = "carry_on"
 
     session = models.ForeignKey(
         "chat.Session", on_delete=models.CASCADE, related_name="system_notes"

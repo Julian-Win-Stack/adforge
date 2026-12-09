@@ -470,6 +470,14 @@ def _conversation(
     )
 
 
+def ends_with_the_user(history: Sequence[Happened]) -> bool:
+    """Whether a request with this conversation would end with a user message, as Claude
+    requires: it answers any other with a 400 ("must end with a user message")."""
+    placeholder_ids = {picture.key: "" for item in history for picture in item.pictures}
+    messages, _ = _messages(history, placeholder_ids)
+    return bool(messages[-1]["role"] == "user")
+
+
 def summary_cut(
     history: Sequence[Happened], keep: int, *, allow_opening: bool = False
 ) -> int | None:
