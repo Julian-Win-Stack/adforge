@@ -19,6 +19,7 @@ import {
   type SendAs,
   type Sent,
   type StepLine,
+  type AdsWait,
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
@@ -26,6 +27,7 @@ import { latestVersions, onlyInBox } from "./latestVersions";
 import { MarkFixPanel, type MarkFixSource } from "./MarkFixPanel";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
+import { WaitBox, sameAdsWait } from "./WaitBox";
 import { Working } from "./Working";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { nextFollowing } from "./follow";
@@ -107,6 +109,7 @@ export function Chat({
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
+  const [adsWait, setAdsWait] = useState<AdsWait | null>(null);
   const [pictureActivity, setPictureActivity] = useState(initialPictureActivity);
   const pictureKeys = useRef<readonly string[]>([]);
   const [taken, setTaken] = useState<readonly number[]>([]);
@@ -258,6 +261,7 @@ export function Chat({
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
+        setAdsWait((before) => (sameAdsWait(before, polled.adsWait) ? before : polled.adsWait));
         pictureKeys.current = polled.pictureProgress.active.map(({ key }) => key);
         const observedAt = performance.now();
         setPictureActivity((previous) =>
@@ -788,7 +792,12 @@ export function Chat({
                   )}
                 </div>
               )}
-              {agentWorking && <Working cards={cards} since={turnStarted} stepLine={stepLine} />}
+              {agentWorking &&
+                (adsWait !== null ? (
+                  <WaitBox wait={adsWait} />
+                ) : (
+                  <Working cards={cards} since={turnStarted} stepLine={stepLine} />
+                ))}
             </div>
           </div>
 

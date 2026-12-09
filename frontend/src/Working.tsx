@@ -57,7 +57,7 @@ export function Working({
 }
 
 /** The time now, updated every second while the caller is on screen. */
-function useNow(): number {
+export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000);
