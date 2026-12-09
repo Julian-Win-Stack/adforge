@@ -66,9 +66,10 @@ TOOLS = {
     ),
     "write_words_page": (
         WORDS_PAGE_RULES
-        + "Use the page for on-screen words the owner requests. It never stands in for "
-        "words printed on the product, which are drawn into the starting picture. "
-        "Keep that request for editing if its clips are still being made."
+        + "Use the page for the ad's on-screen words: the lines you planned and any the "
+        "owner asks for. It never stands in for words printed on the product, which are "
+        "drawn into the starting picture. "
+        "Keep the words for editing if the clips are still being made."
     ),
     "write_plan": (
         "Imagine each shot from the approved idea. Check the existing library for the shot "

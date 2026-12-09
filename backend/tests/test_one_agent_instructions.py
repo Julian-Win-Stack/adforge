@@ -79,6 +79,8 @@ def test_the_producer_is_told_to_keep_printed_words_and_change_the_shot(
     words_page = next(tool for tool in request.tools if tool.name == "write_words_page")
     guidance = " ".join(words_page.description.split()).casefold()
     assert "readable label letters" not in guidance
+    assert "on-screen words the owner requests" not in guidance
+    assert "the lines you planned" in guidance
     assert "never stands in for words printed on the product" in guidance
 
 
