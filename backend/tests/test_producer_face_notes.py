@@ -155,10 +155,10 @@ def test_page_face_notes_and_labels_overlap_without_reordering_the_photos(
         ]
 
 
-def test_a_page_uses_at_most_three_workers_for_face_notes_and_for_labels(
+def test_a_page_asks_about_up_to_12_photos_at_once_for_face_notes_and_for_labels(
     fake_model: FakeModel, httpserver: HTTPServer, say: Callable[..., None]
 ) -> None:
-    urls = [f"/cap-photo-{index}.png" for index in range(5)]
+    urls = [f"/cap-photo-{index}.png" for index in range(14)]
     for index, path in enumerate(urls):
         httpserver.expect_request(path).respond_with_data(photo(index), content_type="image/png")
     declared = json.dumps(
@@ -182,18 +182,18 @@ def test_a_page_uses_at_most_three_workers_for_face_notes_and_for_labels(
         purpose: str, result: dict[str, Any]
     ) -> Callable[[ModelRequest[Any]], dict[str, Any]]:
         lock = threading.Lock()
-        first_three = threading.Barrier(3, timeout=15)
+        first_twelve = threading.Barrier(12, timeout=15)
         started = active = 0
 
         def answer(_: ModelRequest[Any]) -> dict[str, Any]:
             nonlocal started, active
             with lock:
                 started += 1
-                first_batch = started <= 3
+                first_batch = started <= 12
                 active += 1
                 peaks[purpose] = max(peaks[purpose], active)
             if first_batch:
-                first_three.wait()
+                first_twelve.wait()
                 time.sleep(0.1)
             with lock:
                 active -= 1
@@ -205,9 +205,9 @@ def test_a_page_uses_at_most_three_workers_for_face_notes_and_for_labels(
     fake_model.answer_unscripted("label_photo", observe("label_photo", LABELLED))
     say(f"Make an ad for {link}")
 
-    assert peaks == {"note_face": 3, "label_photo": 3}
+    assert peaks == {"note_face": 12, "label_photo": 12}
     assert paid_for().count("note_face") == paid_for().count("label_photo") == len(urls)
-    assert [item.number for item in library_of(Job.objects.get())] == [1, 2, 3, 4, 5]
+    assert [item.number for item in library_of(Job.objects.get())] == list(range(1, 15))
 
 
 def test_a_kept_declared_photo_gets_its_own_face_note_when_picking_fails(
