@@ -142,7 +142,7 @@ def test_a_man_remakes_the_look_and_voice_with_the_instruction_and_marks_what_sh
         if each.get("tool") == "see"
     )
     assert seen["pictures"] == [
-        {"label": "The presenter's portrait, version 2", "key": portrait.file}
+        {"label": "The presenter's portrait, version 2 (chat picture 2)", "key": portrait.file}
     ]
 
     # New filming uses the new portrait and agreed voice words.

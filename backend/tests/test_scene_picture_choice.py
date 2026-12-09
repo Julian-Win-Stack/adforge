@@ -30,7 +30,9 @@ def repair(edit: bool, picture: Shown) -> tuple[str, dict[str, object]]:
             "edit_scene_picture",
             {
                 "scene": 2,
-                "picture": int(picture.label.removeprefix("Starting picture ")),
+                "picture": int(
+                    picture.label.removeprefix("Starting picture ").split(" (chat picture")[0]
+                ),
                 "change": HANDLE,
                 "keep": ["the room"],
             },
@@ -108,7 +110,9 @@ def test_the_producer_can_film_an_earlier_picture_and_the_card_shows_it(
     assert previous_picture_reference(first) in comparison.text
     producer.told(
         "Film with the earlier picture.",
-        film(2, picture=int(first.label.removeprefix("Starting picture "))),
+        film(
+            2, picture=int(first.label.removeprefix("Starting picture ").split(" (chat picture")[0])
+        ),
     )
     producer.steps.run_held()
     producer.told("Keep that clip.", keep(2))
@@ -139,7 +143,9 @@ def test_repair_after_filming_compares_against_the_picture_that_was_filmed(
     producer.steps.run_held()
     producer.told(
         "Film with the first angle.",
-        film(2, picture=int(first.label.removeprefix("Starting picture "))),
+        film(
+            2, picture=int(first.label.removeprefix("Starting picture ").split(" (chat picture")[0])
+        ),
     )
     producer.steps.run_held()
     assert finding in recent_results(fake_model)[-1].text

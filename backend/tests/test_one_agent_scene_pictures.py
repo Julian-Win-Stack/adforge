@@ -10,7 +10,14 @@ from adforge import file_store
 from agents import tasks
 from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
-from agents.one_agent_scenes import REAL_SIZE_BOX, REAL_SIZE_LINE
+from agents.one_agent_scenes import (
+    NONE_IN_VIEW,
+    PRODUCT_WORDS_BOX,
+    PRODUCT_WORDS_LINE,
+    PRODUCT_WORDS_REMINDER,
+    REAL_SIZE_BOX,
+    REAL_SIZE_LINE,
+)
 from agents.scene_agent import draw_starting_picture
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
@@ -40,6 +47,7 @@ SECOND_DESCRIPTION = "Frame the product from the side on a dark shelf."
 REAL_SIZE = (
     "The mug is 9 cm tall, about the height of a palm; the whole mug shows, handle to the right."
 )
+MUG_WORDS = [{"item": "the mug", "words": "GOOD MORNING, SUNSHINE"}]
 SCENE_LINE = "Look at the details."
 PICTURE_FAILS = {
     **PICTURE_PASSES,
@@ -82,6 +90,7 @@ def draw(scene: int = 1, **details: Any) -> tuple[str, dict[str, Any]]:
     return "draw_scene_picture", {
         "scene": scene,
         "real_size": REAL_SIZE,
+        "product_words": NONE_IN_VIEW,
         "description": FIRST_DESCRIPTION,
         **details,
     }
@@ -133,7 +142,8 @@ def test_the_one_agent_draws_two_scenes_and_sees_each_result_as_it_finishes(
     assert "The handle floats beside the product." in first.text
     assert "starting pictures 1 of 6" in first.text
     [picture] = first.pictures
-    assert picture.label.removeprefix("Starting picture ").isdigit()
+    number, chat = picture.label.removeprefix("Starting picture ").split(" (chat picture ")
+    assert number.isdigit() and chat.removesuffix(")").isdigit()
     [drawn] = handoffs("draw_scene_picture")
     originals = {item.number: item.file for item in library_of(Job.objects.get())}
     assert FIRST_DESCRIPTION in drawn["prompt"]
@@ -371,7 +381,9 @@ def test_the_run_can_reuse_a_picture_and_refuses_a_seventh_draw(
             [starting] = latest.pictures
             picks = [
                 {
-                    "picture": int(starting.label.removeprefix("Starting picture ")),
+                    "picture": int(
+                        starting.label.removeprefix("Starting picture ").split(" (chat picture")[0]
+                    ),
                     "take": "Keep the setting.",
                 }
             ]
@@ -718,3 +730,153 @@ def test_a_draw_saved_before_the_box_that_never_started_still_draws_after_a_rest
     steps.run_next()
     [drawn] = handoffs("draw_scene_picture")
     assert FIRST_DESCRIPTION in drawn["prompt"]
+
+
+def test_the_product_words_reach_the_picture_model_and_come_back_with_the_picture(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw(product_words=MUG_WORDS)]))
+    say("Draw the first scene.")
+    steps.run_next()
+
+    [drawn] = handoffs("draw_scene_picture")
+    assert FIRST_DESCRIPTION in drawn["prompt"]
+    assert PRODUCT_WORDS_LINE in drawn["prompt"]
+    assert "the mug: \u201cGOOD MORNING, SUNSHINE\u201d" in drawn["prompt"]
+    [finished] = recent_results(fake_model)
+    assert PRODUCT_WORDS_REMINDER.format(words="- the mug: \u201cGOOD MORNING, SUNSHINE\u201d") in (
+        finished.text
+    )
+
+
+def test_every_listed_item_reaches_the_picture_model(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    two = [
+        {"item": "the left card", "words": "THANK YOU"},
+        {"item": "the right card", "words": "HAPPY BIRTHDAY"},
+    ]
+    fake_model.respond("produce", turn(calls=[draw(product_words=two)]))
+    say("Draw the first scene.")
+    steps.run_next()
+
+    [drawn] = handoffs("draw_scene_picture")
+    assert "the left card: \u201cTHANK YOU\u201d" in drawn["prompt"]
+    assert "the right card: \u201cHAPPY BIRTHDAY\u201d" in drawn["prompt"]
+    [finished] = recent_results(fake_model)
+    assert "THANK YOU" in finished.text and "HAPPY BIRTHDAY" in finished.text
+
+
+def test_none_in_view_draws_with_no_words_line(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw(product_words=NONE_IN_VIEW)]))
+    say("Draw the first scene.")
+    steps.run_next()
+
+    [drawn] = handoffs("draw_scene_picture")
+    assert FIRST_DESCRIPTION in drawn["prompt"]
+    assert PRODUCT_WORDS_LINE not in drawn["prompt"]
+    [finished] = recent_results(fake_model)
+    assert finished.pictures
+    assert PRODUCT_WORDS_REMINDER.split("{words}")[0] not in finished.text
+
+
+@pytest.mark.parametrize(
+    "blank",
+    [
+        None,
+        [],
+        "",
+        [{"item": "the mug", "words": "  "}],
+        [{"item": "", "words": "GOOD MORNING"}],
+    ],
+    ids=["missing", "empty-list", "empty-string", "blank-words", "blank-item"],
+)
+def test_a_blank_product_words_box_is_refused_before_any_work(
+    blank: Any, fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    name, arguments = draw(product_words=blank)
+    if blank is None:
+        del arguments["product_words"]
+    fake_model.respond("produce", turn(calls=[(name, arguments)]))
+    say("Draw the first scene.")
+
+    [refused] = results_of("draw_scene_picture")
+    assert refused.startswith("Refused:")
+    assert "product_words" in refused and NONE_IN_VIEW in refused
+    assert not steps.held
+    assert not SceneStep.objects.exists()
+    assert not handoffs("draw_scene_picture")
+
+    fake_model.respond("produce", turn(calls=[draw(product_words=MUG_WORDS)]))
+    say("Fill the words and draw it.")
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    steps.run_next()
+    assert len(handoffs("draw_scene_picture")) == 1
+
+
+def test_the_draw_form_asks_for_the_product_words_after_the_real_size(
+    fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn())
+    say("What picture can we draw?")
+    drawing = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}["draw_scene_picture"]
+    schema = drawing.arguments.model_json_schema()
+    assert "product_words" in schema["required"]
+    fields = list(schema["properties"])
+    assert fields.index("real_size") < fields.index("product_words") < fields.index("description")
+    assert schema["properties"]["product_words"]["description"] == PRODUCT_WORDS_BOX
+
+
+def test_a_draw_saved_before_the_product_words_box_still_draws(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw(product_words=MUG_WORDS)]))
+    say("Draw the first scene.")
+    saved = ToolCall.objects.get(tool="draw_scene_picture")
+    saved.arguments = {
+        key: value for key, value in saved.arguments.items() if key != "product_words"
+    }
+    saved.save(update_fields=["arguments"])
+
+    steps.run_next()
+
+    [drawn] = handoffs("draw_scene_picture")
+    assert FIRST_DESCRIPTION in drawn["prompt"]
+    assert PRODUCT_WORDS_LINE not in drawn["prompt"]
+    [finished] = recent_results(fake_model)
+    assert finished.pictures
+
+
+def test_a_draw_saved_with_the_size_but_before_the_words_box_draws_after_a_restart(
+    fake_model: FakeModel, checked: None, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    session = Session.objects.get()
+    ToolCall.objects.create(
+        session=session,
+        agent="producer",
+        tool="draw_scene_picture",
+        call_id="call-saved-before-the-words-box",
+        arguments={"scene": 1, "real_size": REAL_SIZE, "description": FIRST_DESCRIPTION},
+        why="Scene 1 opens the ad.",
+    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    say("Carry on.")
+
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    steps.run_next()
+    [drawn] = handoffs("draw_scene_picture")
+    assert REAL_SIZE_LINE.format(size=REAL_SIZE) in drawn["prompt"]
+    assert PRODUCT_WORDS_LINE not in drawn["prompt"]

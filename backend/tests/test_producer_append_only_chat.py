@@ -275,7 +275,7 @@ def test_a_second_ad_keeps_the_label_of_a_photo_already_given(
     fake_model.respond("produce", *scripted_turns(*filed(1), reply="Scene 2 uses your photo."))
     sending_notes(api, session_id, NOTES, [2])
     before = given_to_the_producer(producer_turns())
-    label = "[Attached 1 picture: owner photo 1, sent with the Scene 2 note]"
+    label = "[Attached 1 picture: owner photo 1 (chat picture 2), sent with the Scene 2 note]"
     assert any(item.get("text", "").endswith(label) for item in before), before
 
     more_ads(session_id, 1)

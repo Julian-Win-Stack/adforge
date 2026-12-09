@@ -119,10 +119,21 @@ def described(video: MarkedVideo) -> tuple[str, dict[int, list[Shown]]]:
         if any(fix.photos.all() for fix in fixes)
         else {}
     )
+    # Each photo's chat picture number too, the number make_picture takes (#1424).
+    chat_numbers = (
+        {
+            photo.pk: number
+            for number, photo in messages.chat_pictures(
+                video.message.session, through=video.message.seq
+            ).items()
+        }
+        if owner_numbers
+        else {}
+    )
     descriptions = []
     pictures: dict[int, list[Shown]] = {}
     for fix in fixes:
-        shown, unreadable = _pictures(video, fix, owner_numbers)
+        shown, unreadable = _pictures(video, fix, owner_numbers, chat_numbers)
         descriptions.append(_description(fix, shown, unreadable))
         pictures[fix.number] = shown
     text, order = write_block(
@@ -165,7 +176,10 @@ def _where(box: Box, letter: str, width: int | None, height: int | None) -> str:
 
 
 def _pictures(
-    video: MarkedVideo, fix: MarkedFix, owner_numbers: dict[int, int]
+    video: MarkedVideo,
+    fix: MarkedFix,
+    owner_numbers: dict[int, int],
+    chat_numbers: dict[int, int] | None = None,
 ) -> tuple[list[Shown], list[int]]:
     name = f"Fix {fix.number}: "
     shown = [Shown(label=name + "whole picture", key=fix.picture)] if fix.picture else []
@@ -177,7 +191,9 @@ def _pictures(
         number = owner_numbers.get(photo.pk)
         if number is None:
             continue
-        caption = f"owner's photo (owner photo {number})"
+        chat = (chat_numbers or {}).get(photo.pk)
+        said = f", chat picture {chat}" if chat is not None else ""
+        caption = f"owner's photo (owner photo {number}{said})"
         image = Image(label=name + caption, key=photo.file)
         try:
             check_readable(image)

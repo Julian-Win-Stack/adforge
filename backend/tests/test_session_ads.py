@@ -422,9 +422,13 @@ def test_one_message_carries_note_files_for_scenes_of_two_ads(
         (2, 2),
     ]
     name = "photo" if field == "photos" else "video"
+
+    def chat(number: int) -> str:
+        return f" (chat picture {number})" if field == "photos" else ""
+
     assert (
-        f"owner {name} 1, sent with the Ad 1, Scene 1 note; "
-        f"owner {name} 2, sent with the Ad 2, Scene 2 note"
+        f"owner {name} 1{chat(1)}, sent with the Ad 1, Scene 1 note; "
+        f"owner {name} 2{chat(2)}, sent with the Ad 2, Scene 2 note"
     ) in _owner_words_read(fake_model)
 
 
@@ -524,6 +528,6 @@ def test_a_reply_to_selected_text_and_note_photos_on_two_ads_go_as_one_message(
     )
     assert read.index("Show the box too.") < read.index("Use my photos in both ads.")
     assert read.endswith(
-        "[Attached 2 pictures: owner photo 1, sent with the Ad 1, Scene 2 note; "
-        "owner photo 2, sent with the Ad 2, Scene 1 note]"
+        "[Attached 2 pictures: owner photo 1 (chat picture 1), sent with the Ad 1, Scene 2 note; "
+        "owner photo 2 (chat picture 2), sent with the Ad 2, Scene 1 note]"
     )

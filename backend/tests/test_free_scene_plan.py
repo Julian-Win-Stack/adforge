@@ -503,6 +503,7 @@ def test_a_saved_presenter_from_an_earlier_plan_still_films_and_joins_with_capti
             {
                 "scene": 1,
                 "real_size": "The whole mug, about a palm high.",
+                "product_words": "none in view",
                 "description": "Hands hold the product by the window.",
             },
         ),

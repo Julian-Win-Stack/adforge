@@ -57,6 +57,7 @@ def scene_call(scene: int, why: str) -> tuple[str, dict[str, Any]]:
         {
             "scene": scene,
             "real_size": "The whole mug, about a palm high.",
+            "product_words": "none in view",
             "description": why,
             "why": why,
         },
