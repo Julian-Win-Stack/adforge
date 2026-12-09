@@ -64,10 +64,29 @@ from .traced import _langfuse, traces  # noqa: F401 (fixtures)
 celery_app.conf.update(task_always_eager=True, task_eager_propagates=True)
 
 
+class _FinishedStream:
+    def __init__(self, reply: object) -> None:
+        self.reply = reply
+
+    def __enter__(self) -> _FinishedStream:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def get_final_message(self) -> object:
+        return self.reply
+
+
 @pytest.fixture
 def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Iterator[MagicMock]:
     client = MagicMock()
     client.with_options.return_value = client
+    # A summary is streamed. Tests script its whole reply on `beta.messages.create`, and
+    # the stream asks that for the reply when it opens, as a real stream fails there too.
+    client.beta.messages.stream.side_effect = lambda **kwargs: _FinishedStream(
+        client.beta.messages.create(**kwargs)
+    )
     settings.CLAUDE_API_KEY = "test-key"
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
     gateway._anthropic.cache_clear()

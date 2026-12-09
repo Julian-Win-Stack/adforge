@@ -1069,3 +1069,83 @@ def test_a_summary_uploads_stale_pictures_again_and_retries_once(
     assert upload.call_count == 3
     assert turn.on_file_rejected is not None
     cast(MagicMock, turn.on_file_rejected).assert_called_once_with()
+
+
+def compaction_stream(block: dict[str, Any]) -> bytes:
+    """A summary request's stream: the compaction block arrives whole at its start."""
+
+    def event(name: str, **fields: Any) -> str:
+        return f"event: {name}\ndata: {json.dumps({'type': name, **fields})}\n\n"
+
+    message = answer("").model_dump(mode="json")
+    message.update(content=[], stop_reason=None)
+    iteration = {
+        "type": "compaction",
+        "input_tokens": 345,
+        "cache_read_input_tokens": 535_455,
+        "cache_creation_input_tokens": 12,
+        "output_tokens": 500,
+    }
+    return (
+        event("message_start", message=message)
+        + event("ping")
+        + event("content_block_start", index=0, content_block=block)
+        + event("content_block_stop", index=0)
+        + event(
+            "message_delta",
+            delta={"stop_reason": "compaction"},
+            usage={"output_tokens": 500, "iterations": [iteration]},
+        )
+        + event("message_stop")
+    ).encode()
+
+
+def test_a_summary_is_streamed_so_a_long_read_keeps_its_connection(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    # Imported here: test_producer_summary imports this module.
+    from .test_producer_summary import _BLOCK
+
+    sent: list[dict[str, Any]] = []
+
+    def send(request: httpx2.Request) -> httpx2.Response:
+        sent.append(json.loads(request.content))
+        return httpx2.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=compaction_stream(_BLOCK)
+        )
+
+    install_transport(monkeypatch, settings, send)
+
+    reply = AnthropicProvider().summarize(
+        request([Said(by="user", text="Keep working.")]), "Summarize"
+    )
+
+    [body] = sent
+    assert body["stream"] is True
+    assert body["compaction"] == {"type": "summarize", "instructions": "Summarize"}
+    assert reply.block == _BLOCK
+    assert (reply.fresh, reply.read, reply.written, reply.output_tokens) == (
+        345,
+        535_455,
+        12,
+        500,
+    )
+
+
+def test_a_summary_stream_that_drops_is_a_passing_outage_and_is_not_sent_again(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    sent = []
+
+    def send(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        return httpx2.Response(
+            200, headers={"Content-Type": "text/event-stream"}, stream=InterruptedStream()
+        )
+
+    install_transport(monkeypatch, settings, send)
+
+    with pytest.raises(OutsideServiceDown, match="connection dropped"):
+        AnthropicProvider().summarize(request([Said(by="user", text="Keep working.")]), "Summarize")
+
+    assert len(sent) == 1

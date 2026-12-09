@@ -127,11 +127,14 @@ def before_turn(
         return PreparedTurn(rendered)
 
     def may_save(locked: Session) -> bool:
+        # The summary replaces only the old part of an append-only conversation, so a message
+        # the owner sent meanwhile, plain or with Send now, leaves it right: keep it, and the
+        # message is answered after it. Without it the next request stays over the limit.
         return (
             locked.producer_copy == producer_copy
-            and locked.cut_stamp == stamp
             and locked.producer_gathered_at == gathered_at
-            and not loop.owner_messages_since(locked, gathered_at).exists()
+            and locked.paused_at is None
+            and (locked.cut_stamp == stamp or locked.cut_by == Session.CutBy.SEND_NOW)
         )
 
     summarized = make_summary(attempt, rendered, _SAFETY_KEEP, may_save)

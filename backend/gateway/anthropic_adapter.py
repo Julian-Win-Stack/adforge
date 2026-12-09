@@ -65,6 +65,7 @@ _TRANSIENT_API_ERRORS = (
     anthropic.RateLimitError,
     anthropic.InternalServerError,
 )
+_TRANSIENT_ERROR_TYPES = ("overloaded_error", "api_error", "rate_limit_error")
 
 
 @dataclass(frozen=True)
@@ -122,7 +123,9 @@ class AnthropicProvider:
         betas: list[AnthropicBetaParam] = [_THINKING_BETA, _COMPACTION_BETA]
 
         def ask(messages: list[dict[str, Any]]) -> BetaMessage:
-            return client.beta.messages.create(
+            # Streamed: Claude reads the whole chat before it writes, and a silent request
+            # that long is cut by the gateway in front of the API (a 504 after about 80 s).
+            with client.beta.messages.stream(
                 model=request.model,
                 max_tokens=_SUMMARY_MAX_OUTPUT_TOKENS,
                 system=_marked_instructions(request.instructions),
@@ -132,7 +135,8 @@ class AnthropicProvider:
                 output_config=output_config,
                 betas=betas,
                 compaction=compaction,
-            )
+            ) as stream:
+                return stream.get_final_message()
 
         try:
             reply, _ = _with_recovery(
@@ -142,9 +146,12 @@ class AnthropicProvider:
                 retrying="Claude refused replayed thinking in a summary request; "
                 "asking for the summary again without it.",
             )
-        except _TRANSIENT_API_ERRORS as error:
+        except (httpx2.TransportError, *_TRANSIENT_API_ERRORS) as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
+            # The HTTP status may be 200 when the API reports an error as a stream event.
+            if _error_body(error).get("type") in _TRANSIENT_ERROR_TYPES:
+                raise OutsideServiceDown(str(error)) from error
             raise ModelRequestFailed(str(error)) from error
 
         usage = tuple(reply.usage.iterations) if reply.usage.iterations else (reply.usage,)
@@ -266,11 +273,7 @@ def _ask_once(
             raise OutsideServiceDown(str(error), retry_after(stream.response.headers)) from error
         except anthropic.APIError as error:
             # The HTTP status may be 200 when the API reports an error as a stream event.
-            if _error_body(error).get("type") in (
-                "overloaded_error",
-                "api_error",
-                "rate_limit_error",
-            ):
+            if _error_body(error).get("type") in _TRANSIENT_ERROR_TYPES:
                 raise OutsideServiceDown(
                     str(error), retry_after(stream.response.headers)
                 ) from error
