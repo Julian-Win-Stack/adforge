@@ -1163,6 +1163,7 @@ def _fail(
         filmed = AgentFixTry.objects.filter(tool_call=step.tool_call).first()
         if filmed is not None:
             step.result += one_agent_filming.retry_notes(step, filmed, finding=True)
+        step.result += one_agent_filming.scene_now_line(step.scene, finishing=step)
     if step.kind in one_agent_scenes.MAKING_STEPS and (run := step.tool_call.scene_run) is not None:
         step.result += one_agent_changes.result(run, step)
     if step.kind == HISTORICAL_SCENE_WORK:
