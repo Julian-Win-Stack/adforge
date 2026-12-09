@@ -173,7 +173,11 @@ def test_the_producer_takes_a_turn_when_the_last_step_of_a_different_ad_finishes
 
     seen = handoffs("produce")
     assert len(seen) == 2
-    told = [entry["text"] for entry in seen[-1]["conversation"] if entry["kind"] == "step_finished"]
+    told = [
+        entry["text"]
+        for entry in seen[-1]["conversation"]
+        if entry["kind"] == "step_finished" and not entry.get("passive")
+    ]
     assert len(told) == 1
     assert "ad 2, scene 1" in told[0].lower() and result in told[0]
     first.refresh_from_db()
@@ -198,7 +202,9 @@ def test_finishing_the_first_ad_does_not_hide_the_second_ads_unmade_scene(
     turns = handoffs("produce")
     assert len(turns) == 2
     [left] = [
-        entry["text"] for entry in turns[-1]["conversation"] if entry["kind"] == "step_finished"
+        entry["text"]
+        for entry in turns[-1]["conversation"]
+        if entry["kind"] == "step_finished" and not entry.get("passive")
     ]
     assert "ad 2, scene 1" in left.lower() and "clip" in left.lower()
 
@@ -250,7 +256,9 @@ def test_only_shared_barriers_hold_the_idle_ad(
         return
     assert len(given) == 2
     [left] = [
-        entry["text"] for entry in given[-1]["conversation"] if entry["kind"] == "step_finished"
+        entry["text"]
+        for entry in given[-1]["conversation"]
+        if entry["kind"] == "step_finished" and not entry.get("passive")
     ]
     assert "ad 2, scene 1" in left.lower() and "ad 1" not in left.lower()
 
@@ -272,7 +280,11 @@ def test_the_producer_gets_explicit_ad_context_without_changing_the_owners_words
     assert sent.status_code == 201, sent.json()
     conversation = handoffs("produce")[-1]["conversation"]
     assert [each["text"] for each in conversation if each.get("by") == "user"] == [words]
-    scoped = [each["text"] for each in conversation if each["kind"] == "step_finished"]
+    scoped = [
+        each["text"]
+        for each in conversation
+        if each["kind"] == "step_finished" and not each.get("passive")
+    ]
     if ads == 2:
         assert len(scoped) == 1 and "ad 2" in scoped[0].lower()
     else:
@@ -294,7 +306,9 @@ def test_a_failed_step_in_the_second_ad_wakes_the_producer_with_its_ad_and_scene
 
     [turn_taken] = handoffs("produce")
     [failure] = [
-        entry["text"] for entry in turn_taken["conversation"] if entry["kind"] == "step_finished"
+        entry["text"]
+        for entry in turn_taken["conversation"]
+        if entry["kind"] == "step_finished" and not entry.get("passive")
     ]
     assert "background step failed" in failure.lower()
     assert "ad 2, scene 1" in failure.lower()

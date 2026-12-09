@@ -63,7 +63,7 @@ def ad_as_it_stands(session: Session, read_up_to: int) -> str:
             shared.append(screen)
     breakdowns = _reference_ad_breakdowns(session, read_up_to, plans)
     numbers = {picture.file: number for number, picture in chat_files.items()}
-    waiting = _ads_waiting_after_filter(session, jobs, read_up_to)
+    waiting = ads_waiting_after_filter(session, jobs, read_up_to)
     notes = []
     for job, scenes in plans:
         pending = (
@@ -111,7 +111,7 @@ def ads_after_summary(session: Session, read_up_to: int, *, summarized: Collecti
     chat_files = chat_pictures(session, through=read_up_to)
     numbers = {picture.file: number for number, picture in chat_files.items()}
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
-    waiting = _ads_waiting_after_filter(session, jobs, read_up_to)
+    waiting = ads_waiting_after_filter(session, jobs, read_up_to)
     ads = []
     for job, scenes in plans:
         note = one_agent_note.for_ad(
@@ -157,7 +157,7 @@ def _notes_for_later(
     return "\n".join([NOTES_FOR_LATER, *lines]) if lines else ""
 
 
-def _ads_waiting_after_filter(session: Session, jobs: list[Job], read_up_to: int) -> set[int]:
+def ads_waiting_after_filter(session: Session, jobs: list[Job], read_up_to: int) -> set[int]:
     """Use the same owner-message cutoff as the ad tools, looking up that message once."""
     stops = [
         (job.number, datetime.fromisoformat(warning["at"]))

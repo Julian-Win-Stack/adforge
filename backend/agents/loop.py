@@ -456,7 +456,9 @@ def _turns(
                 if (
                     locked is not None
                     and agent.name == "producer"
+                    # Both run: each adds its own note when the conversation lacks it.
                     and _give_page_once(locked, conversation)
+                    | _tell_changing_facts(locked, conversation, read_up_to)
                 ):
                     conversation, read_up_to, steps, notes = _conversation(
                         agent, session, freeze_legacy_folds=True
@@ -1265,7 +1267,7 @@ def _only_withdrawn(
 ) -> bool:
     """A message may have woken this worker and then disappeared before it took a turn."""
     if any(step.producer_read_at is None for step in steps) or any(
-        note.read_at is None for note in notes
+        note.read_at is None and note.kind not in _PASSIVE_NOTES for note in notes
     ):
         return False
     pending = session.messages.filter(seq__gt=session.producer_read_up_to)
@@ -1276,12 +1278,21 @@ def _only_withdrawn(
         return False
     given = last_turn_given(session, agent.purpose)
     conversation = _shown_with_last_summary(session, given, conversation)
+    # Passive notes join a later turn but never start one (as in _only_gained_its_answer).
+    active = [
+        each for each in conversation if not (isinstance(each, StepFinished) and each.passive)
+    ]
+    given_active = (
+        [each for each in given if not (isinstance(each, StepFinished) and each.passive)]
+        if given is not None
+        else None
+    )
     return (
-        not conversation
+        not active
         or _only_gained_its_answer(agent, given, conversation)
-        or given is not None
-        and len(conversation) == len(given)
-        and all(_the_same(now, before) for now, before in zip(conversation, given, strict=True))
+        or given_active is not None
+        and len(active) == len(given_active)
+        and all(_the_same(now, before) for now, before in zip(active, given_active, strict=True))
     )
 
 
@@ -1681,8 +1692,18 @@ def _give_page_once(locked: Session, conversation: list[Happened]) -> bool:
     return give_page_once(locked, conversation)
 
 
+def _tell_changing_facts(locked: Session, conversation: list[Happened], read_up_to: int) -> bool:
+    from .changing_facts import tell_changes
+
+    return tell_changes(locked, conversation, read_up_to)
+
+
 # Notes of evidence that join the Producer's next turn but never start one.
-_PASSIVE_NOTES = (SystemNote.Kind.PAGE_VIDEOS, SystemNote.Kind.PAGE_WORDS)
+_PASSIVE_NOTES = (
+    SystemNote.Kind.PAGE_VIDEOS,
+    SystemNote.Kind.PAGE_WORDS,
+    SystemNote.Kind.CHANGING_FACT,
+)
 
 
 def _note_the_hold(locked: Session) -> None:

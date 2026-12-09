@@ -35,6 +35,7 @@ from .conftest import (
     producer_turns,
     recorded,
     results_of,
+    without_passive_notes,
 )
 
 pytestmark = [
@@ -214,7 +215,7 @@ def test_a_turn_paid_for_when_the_worker_stopped_is_taken_again_without_paying(
     # The turn paid for before the worker stopped, and the one after it: paid for as usual.
     assert producer_turns() == 2
     assert times_paid_for("check_page") == 1
-    given = given_to_the_producer(2)[-1]
+    given = without_passive_notes(given_to_the_producer(2))[-1]
     assert (given["kind"], given["tool"]) == ("tool_use", "read_page")
     assert ToolCall.objects.get().tool == "read_page"
     assert chat(api, session_id) == [

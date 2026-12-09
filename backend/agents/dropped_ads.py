@@ -42,15 +42,23 @@ def dropped(session: Session) -> QuerySet[Job]:
     return Job.with_dropped.filter(session=session, dropped_at__isnull=False).order_by("number")
 
 
+# How the line naming the dropped ads begins.
+DROPPED_AT = "Dropped at the shop owner's word:"
+
+
 def dropped_line(session: Session) -> str:
-    """The every-turn state's line naming the dropped ads, or nothing."""
+    """The line naming the dropped ads, or nothing."""
     ads = ", ".join(f"ad {number}" for number in dropped(session).values_list("number", flat=True))
     if not ads:
         return ""
     return (
-        f"Dropped at the shop owner's word: {ads}. Every tool refuses them; call bring_back_ad "
+        f"{DROPPED_AT} {ads}. Every tool refuses them; call bring_back_ad "
         "if the owner asks for one again."
     )
+
+
+# Said once when no ad is dropped any more.
+NONE_DROPPED = "No ad is dropped now."
 
 
 def header(session: Session) -> str:
@@ -169,7 +177,8 @@ class DropAd(Tool):
                 )
                 + "."
             )
-        said.append("Every tool now refuses them.")
+        # Its exact line, so the Producer isn't told the drop again in a note (#1423).
+        said.append(dropped_line(session))
         said.append(
             f"Ads left in the chat: {_ads(left)}." if left else "No ad is left in the chat."
         )
@@ -216,7 +225,8 @@ class BringBackAd(Tool):
             )
         return (
             f"Ad {job.number} is back as it was. Nothing the drop cancelled was started again: "
-            "call again what the ad still needs."
+            "call again what the ad still needs. " + (dropped_line(session) or NONE_DROPPED)
+            # Its exact line, so the Producer isn't told it again in a note (#1423).
         )
 
 

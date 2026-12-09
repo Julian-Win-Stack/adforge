@@ -31,6 +31,7 @@ from .conftest import (
     given_to_the_producer,
     owners_back,
     producer_turns,
+    without_fact_notes,
 )
 from .test_pause import pause, scene_call
 from .test_scene_pictures import PICTURE_PASSES
@@ -52,7 +53,8 @@ def as_read(given: list[dict[str, Any]]) -> list[tuple[str, str]]:
     tool), the mid-work line, the pause note, or another note from the app (by its first
     words)."""
     shown: list[tuple[str, str]] = []
-    for each in given:
+    # The changing facts told once (#1423) are left out: they never start a turn.
+    for each in without_fact_notes(given):
         if each["kind"] == "said":
             shown.append((each["by"], each["text"]))
         elif each["kind"] == "tool_use":

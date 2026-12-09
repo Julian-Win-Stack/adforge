@@ -28,6 +28,7 @@ from .conftest import (
     given_to_the_producer,
     owners_back,
     producer_turns,
+    without_passive_notes,
 )
 
 # Each request commits on its own, as on the real server, and so does the producer's work.
@@ -66,7 +67,8 @@ def test_an_interrupt_is_taken_and_read_by_the_producer_already_working(
     assert producer_turns() == 2
     read_page = ToolCall.objects.get(tool="read_page")
     assert [
-        (each["kind"], each.get("text") or each.get("call_id")) for each in given_to_the_producer(2)
+        (each["kind"], each.get("text") or each.get("call_id"))
+        for each in without_passive_notes(given_to_the_producer(2))
     ] == [
         ("said", f"Make an ad for {product_page_url}"),
         ("tool_use", read_page.call_id),

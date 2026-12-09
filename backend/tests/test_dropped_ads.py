@@ -127,7 +127,7 @@ def test_the_owner_drops_two_unwanted_ads_and_the_producer_works_on_only_the_one
     )
 
     assert results_of("drop_ad")[-1].startswith("Dropped ads 2 and 3.")
-    assert "Every tool now refuses them" in results_of("drop_ad")[-1]
+    assert "Every tool refuses them" in results_of("drop_ad")[-1]
     assert "Ads left in the chat: ad 1." in results_of("drop_ad")[-1]
     assert (
         notices_shown(api, session_id).count(
@@ -333,7 +333,8 @@ def test_a_drop_cancels_waiting_steps_and_saves_a_taken_one_silently(
 
     producer.told("How is it going?", "Ad 2 is waiting for its plan.")
     given = given_to_the_producer(producer_turns())
-    assert not [each for each in given if each.get("kind") == "step_finished"]
+    # Only the app's notes of changing facts (#1423), which never wake it.
+    assert all(each.get("passive") for each in given if each.get("kind") == "step_finished")
 
     # Brought back, the result that finished while it was dropped doesn't wake it: it is in
     # its history as read, and the every-turn state shows it from the rows.

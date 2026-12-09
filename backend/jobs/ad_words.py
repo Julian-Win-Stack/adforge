@@ -124,11 +124,29 @@ def _logo(product: Product) -> tuple[str, str] | None:
     return None
 
 
-def screen_pictures(product: Product) -> str:
-    """Which library pictures may be shown on screen as themselves, by their exact words-page
-    names, which failed the on-screen check and why, and which are not checked yet (#1232).
-    Cast portraits are left out: they are drawn from, never shown as they are."""
-    passed, failed, unchecked = [], [], []
+# What `screen_states` says of each picture: its state, as screen_pictures' sentences name it.
+MAY_BE_SHOWN = "may be shown"
+FAILED = "failed the on-screen check"
+NOT_CHECKED = "not checked yet"
+
+
+@dataclass(frozen=True)
+class ScreenPicture:
+    name: str
+    state: str
+    # The failed check's first words, or "".
+    reason: str = ""
+
+    @property
+    def named(self) -> str:
+        return f"{self.name} ({self.reason})" if self.reason else self.name
+
+
+def screen_states(product: Product) -> tuple[list[ScreenPicture], str]:
+    """Each library picture that may go on screen with its on-screen state, by its exact
+    words-page name, and the shop logo's name (or ""). Cast portraits are left out: they are
+    drawn from, never shown as they are."""
+    pictures = []
     for item in product.library.order_by("number"):
         name = _picture_name(f"picture-{item.number}", item.file)
         if name is None or cast.is_portrait_label(item.label):
@@ -137,16 +155,29 @@ def screen_pictures(product: Product) -> str:
         if item.option:
             name += f" (shows {item.option})"
         if item.on_screen == on_screen_check.PASSES:
-            passed.append(name)
+            pictures.append(ScreenPicture(name, MAY_BE_SHOWN))
         elif item.on_screen == on_screen_check.FAILS:
             words = item.on_screen_note.split()
             reason = " ".join(words[:_REASON_WORDS]).rstrip(".")
             more = "…" if len(words) > _REASON_WORDS else ""
-            failed.append(f"{name} ({reason}{more})" if reason else name)
+            pictures.append(ScreenPicture(name, FAILED, f"{reason}{more}" if reason else ""))
         else:
-            unchecked.append(name)
-    if not (passed or failed or unchecked):
+            pictures.append(ScreenPicture(name, NOT_CHECKED))
+    logo = _logo(product)
+    return pictures, logo[0] if logo else ""
+
+
+def screen_pictures(product: Product) -> str:
+    """Which library pictures may be shown on screen as themselves, by their exact words-page
+    names, which failed the on-screen check and why, and which are not checked yet (#1232)."""
+    pictures, logo = screen_states(product)
+    if not pictures:
         return ""
+
+    def named(state: str) -> list[str]:
+        return [picture.named for picture in pictures if picture.state == state]
+
+    passed, failed, unchecked = named(MAY_BE_SHOWN), named(FAILED), named(NOT_CHECKED)
     lines = [
         "From the app, library pictures by their exact words-page names (picture-N is library "
         f"item N): may be shown: {', '.join(passed) or 'none yet'}."
@@ -155,9 +186,8 @@ def screen_pictures(product: Product) -> str:
         lines.append(f"Failed the on-screen check: {', '.join(failed)}.")
     if unchecked:
         lines.append(f"Not checked yet: {', '.join(unchecked)}.")
-    if logo := _logo(product):
-        name, _ = logo
-        lines.append(f"Shop logo: {name}.")
+    if logo:
+        lines.append(f"Shop logo: {logo}.")
     return " ".join(lines)
 
 

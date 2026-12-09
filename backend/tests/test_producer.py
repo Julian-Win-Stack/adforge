@@ -17,6 +17,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import playbooks
+from agents.loop import SYSTEM_NOTE
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
 from agents.producer import PASTE_IN_THE_PANEL, PRODUCTION_AMOUNTS_RULE
@@ -44,6 +45,7 @@ from .conftest import (
     openai_turn,
     picture,
     recorded,
+    without_passive_notes,
 )
 from .test_write_plan import free_plan_from
 
@@ -101,7 +103,7 @@ def test_the_producer_reads_the_page_its_given_and_tells_the_user_what_it_found(
     # labelling each for the library the same on gpt-6.2-sol, $0.003 a call.
     assert checkpoint.cost_usd() == Decimal("0.0126")
     # The producer's second turn was given what the tool produced.
-    assert given_to_the_producer(2)[-1] == {
+    assert without_passive_notes(given_to_the_producer(2))[-1] == {
         "kind": "tool_use",
         "call_id": checkpoint.call_id,
         "tool": "read_page",
@@ -149,7 +151,7 @@ def test_the_producer_is_told_every_photo_the_page_had_that_was_skipped_and_why(
 
     say(f"Make an ad for {page_url}")
 
-    result = given_to_the_producer(2)[-1]["result"]
+    result = without_passive_notes(given_to_the_producer(2))[-1]["result"]
     assert f"Skipped 2 photos:\n- {gone_url}: {gone_url} answered 404 NOT FOUND" in result
     assert f"- {heic_url}: It came back as image/heic, not a PNG, JPEG, WebP or GIF image." in (
         result
@@ -189,7 +191,7 @@ def test_a_photo_in_a_format_models_cant_read_but_pillow_can_is_kept_as_a_png(
 
     say(f"Make an ad for {page_url}")
 
-    assert "Kept 2 product photos." in given_to_the_producer(2)[-1]["result"]
+    assert "Kept 2 product photos." in without_passive_notes(given_to_the_producer(2))[-1]["result"]
     kept = Job.objects.get().product.photos.get(source_url=avif_url)
     assert kept.file.endswith(".png")
     content = file_store.read(kept.file)
@@ -304,10 +306,13 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     ]
     assert first["model"] == "gpt-6.2-sol"
     assert PRODUCTION_AMOUNTS_RULE in first["instructions"]
-    assert first["input"] == [
-        {"role": "user", "content": f"Make me a 15 second ad for {product_page_url}"},
-        {"role": "developer", "content": ANY},
-    ]
+    # The owner's message, the changing facts told once (#1423), then the status note.
+    owner, *facts, _ = first["input"]
+    assert owner == {"role": "user", "content": f"Make me a 15 second ad for {product_page_url}"}
+    assert all(
+        each["role"] == "developer" and each["content"].startswith(SYSTEM_NOTE) for each in facts
+    )
+    assert first["input"][-1]["role"] == "developer"
     today = timezone.localdate().isoformat()
     assert today in first["input"][-1]["content"]
     tools = {tool["name"]: tool for tool in first["tools"]}
@@ -363,7 +368,10 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     # Its second turn is given its first: what it said, the tool it called, and the result.
     checkpoint = ToolCall.objects.get()
     assert (checkpoint.call_id, checkpoint.arguments) == ("call_a1", arguments)
-    assert second["input"][1:] == [
+    *given, status_note = second["input"][1:]
+    # Without the changing facts told once (#1423), which come as the app's notes.
+    given = [each for each in given if each.get("role") != "developer"]
+    assert [*given, status_note] == [
         {"role": "assistant", "content": "I'll read your product page first."},
         {
             "type": "function_call",
@@ -379,7 +387,7 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     assert "Words on screen: not written." in guidance
     assert playbooks.read("planning") not in guidance
     # The tool's words, then its sheet of two product photos (ADR 0018).
-    output = second["input"][3]["output"]
+    [output] = [each["output"] for each in second["input"] if "output" in each]
     assert output[0] == {"type": "input_text", "text": checkpoint.result}
     assert checkpoint.result.count(playbooks.read("planning")) == 1
     assert [part["type"] for part in output[1:]].count("input_image") == 1

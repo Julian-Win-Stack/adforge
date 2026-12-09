@@ -35,6 +35,7 @@ from .conftest import (
     recorded,
     results_of,
     told_by_the_tool,
+    without_passive_notes,
 )
 from .test_write_plan import free_plan_from
 
@@ -338,7 +339,7 @@ def what_happened(given: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
         ("said", each["by"], each["text"])
         if each["kind"] == "said"
         else ("tool_use", each["tool"], each["call_id"])
-        for each in given
+        for each in without_passive_notes(given)
     ]
 
 
@@ -950,7 +951,7 @@ def test_the_producer_is_given_the_result_of_the_tool_the_stopped_worker_left(
 
     # The producer's first turn after the restart, which it can only take once the tool it
     # was waiting on has handed a result back.
-    given = given_to_the_producer(1)[-1]
+    given = without_passive_notes(given_to_the_producer(1))[-1]
     assert (given["kind"], given["call_id"], given["tool"]) == (
         "tool_use",
         "call_the_worker_stopped_on",

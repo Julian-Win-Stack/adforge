@@ -12,7 +12,13 @@ from gateway.fake import FakeModel, turn
 from gateway.types import ToolUse
 from jobs.models import Job, ProducedItem
 
-from .conftest import REVIEW_FIRST_AD, ScriptedProducer, given_to_the_producer, producer_turns
+from .conftest import (
+    REVIEW_FIRST_AD,
+    ScriptedProducer,
+    given_to_the_producer,
+    producer_turns,
+    without_fact_notes,
+)
 from .test_free_scene_plan import free_plan, free_scene
 from .test_write_plan import write_through_chat
 
@@ -160,7 +166,9 @@ def test_a_legacy_hidden_background_picture_can_be_read_again(
     say("Show the first watch again.")
 
     before_recovery = given_to_the_producer(producer_turns() - 1)
-    previous, *recent = [each for each in before_recovery if each.get("passive")]
+    previous, *recent = [
+        each for each in without_fact_notes(before_recovery) if each.get("passive")
+    ]
     assert old.text in previous["text"]
     assert note_id in previous["text"]
     assert "pictures" not in previous
