@@ -25,7 +25,7 @@ from jobs.models import (
     SceneStep,
 )
 
-from .media import _frames, judge_words, sent_list_words
+from .media import judge_words, new_clip_frames, sent_list_words
 
 TURNS = "take_turn"
 
@@ -160,6 +160,11 @@ def _done(step: SceneStep) -> None:
     step.save(update_fields=["finished_at"])
 
 
+NEW_CLIP_FRAMES_LINE = (
+    'Its frames are one a second; see with what="clip" shows the clip at five a second.'
+)
+
+
 def owner_asked(window: SceneAgentRun) -> bool:
     """Whether the run's change came from the shop owner: the producer marked its note so."""
     return any(quote.get("owner_asked") for quote in window.quotes)
@@ -183,10 +188,12 @@ def _told(
     assert row.clip is not None
     label = f"Try {row.number}"
     pictures = [
-        Image(label=each.label, key=each.key) for each in _frames(row.clip, f"{label}, new clip")
+        Image(label=each.label, key=each.key)
+        for each in new_clip_frames(row.clip, f"{label}, new clip")
     ]
     words = [
         f"{label}.",
+        NEW_CLIP_FRAMES_LINE,
         *([f"Changed: {', '.join(changed) or 'only the prompts'}."] if changed is not None else []),
         *(
             [sent_list_words(library.SentList.model_validate(row.sent), whose=f"{label}'s clip")]
