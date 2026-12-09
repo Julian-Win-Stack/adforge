@@ -1,5 +1,6 @@
 """Write the Producer's HTML words page over the joined ad."""
 
+import hashlib
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -57,7 +58,8 @@ else fits. It can still be a reference for a picture you make.\n
 class WriteWordsPage(AdTool):
     """Save the words and graphics as HTML with inline CSS over the ad. Speech captions
     are separate and automatic.
-    Inspect the returned timeline and pictures before joining. Replaces this ad's page
+    Inspect the returned timeline and pictures before joining. A preview that has not changed
+    since it was last shown is not sent again. Replaces this ad's page
     without filming anything. Leave the end-card length out to use the default; a length
     outside the allowed range is set to the nearest allowed one.
     """
@@ -151,16 +153,15 @@ class WriteWordsPage(AdTool):
                         "review": review,
                     }
                     pictures = [
-                        Image(
-                            f"Words page at {second:g} seconds",
-                            file_store.save("words-page.png", frame),
-                        )
-                        for second, frame in draft.frames.items()
+                        Image(label, _stored_preview(current, frame))
+                        for label, frame in [
+                            *(
+                                (f"Words page at {second:g} seconds", frame)
+                                for second, frame in draft.frames.items()
+                            ),
+                            *extra_pictures,
+                        ]
                     ]
-                    pictures.extend(
-                        Image(label, file_store.save("words-preview.png", frame))
-                        for label, frame in extra_pictures
-                    )
                     reply = ["Stored the words page. The ad needs a new join.", *code_changed]
                     if failed_note:
                         reply.append(failed_note)
@@ -204,6 +205,30 @@ class WriteWordsPage(AdTool):
             detail = "The words page drawing could not be saved."
             notices.post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, detail, Message.Level.PROBLEM)
             raise Failed(detail) from error
+
+
+# A preview that is one frame of the ad reaches the Producer this wide, in the ad's shape.
+PREVIEW_WIDTH = 720
+
+
+def _stored_preview(job: Job, picture: bytes) -> str:
+    """Store a preview for the Producer under a key named by this ad and its bytes, so a
+    preview the ad already showed comes back under the key it has and the conversation sends
+    it once (`loop.first_pictures`). A preview the size of one frame of the ad is made
+    PREVIEW_WIDTH wide first; any other picture, such as the end-card strip, is kept."""
+    with Picture.open(BytesIO(picture)) as opened:
+        if opened.size == (assembly.FRAME_WIDTH, assembly.FRAME_HEIGHT):
+            height = PREVIEW_WIDTH * assembly.FRAME_HEIGHT // assembly.FRAME_WIDTH
+            smaller = opened.resize((PREVIEW_WIDTH, height), Picture.Resampling.LANCZOS)
+            with BytesIO() as saved:
+                smaller.save(saved, format="PNG")
+                picture = saved.getvalue()
+    digest = hashlib.sha256(picture).hexdigest()[:32]
+    return file_store.save_once(
+        f"words-preview-ad-{job.pk}-{digest}.png",
+        lambda: picture,
+        whole=lambda kept: kept == picture,
+    )
 
 
 def _source_windows(timeline: work.AdTimeline) -> list[tuple[int | None, float, float]]:
