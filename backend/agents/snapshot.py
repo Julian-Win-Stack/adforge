@@ -245,9 +245,12 @@ def _edit_pending(
 
 def scene_in_full(scene: Scene, *, with_purpose: bool = False) -> str:
     """Everything kept of a scene: its plan, each version, and each clip's whole sent list."""
-    lines = [f"Scene {scene.number} ({scene.status}). {_planned(scene, with_purpose=with_purpose)}"]
+    lines = [
+        f"Scene {scene.number} ({scene.status}). {_planned(scene, with_purpose=with_purpose)}",
+        f"Now: {one_agent_note.scene_now(scene)}",
+    ]
     if scene.kind == Scene.Kind.TEXT:
-        return lines[0]
+        return "\n".join(lines)
     found = work.versions(scene)
     if not found:
         lines.append("No version made yet.")
