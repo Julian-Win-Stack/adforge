@@ -183,10 +183,11 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
     assert "Scene 2: 0.8 to 1.4 s" in answer["result"]
     assert "End card: 1.4 to 3.9 s" in answer["result"]
     assert "These frames carry no sound." in answer["result"]
-    first, next_, *_, last = answer["pictures"]
-    assert "Frames at 0 s, 0.2 s, 0.4 s, 0.6 s" in first["label"]
-    assert "0.8 s" in next_["label"]
-    assert "3.88 s" in last["label"]
+    assert FINISHED_AD_FRAMES_LINE in answer["result"]
+    first, last = answer["pictures"]
+    # One a second, with the first frame of each cut and the last frame.
+    assert "Frames at 0 s, 0.8 s, 1 s, 1.4 s" in first["label"]
+    assert "Frames at 2 s, 3 s, 3.88 s" in last["label"]
     with PIL.Image.open(io.BytesIO(file_store.read(first["key"]))) as sheet:
         assert _rgb(sheet, 100, 285)[1] > 230
         assert (
