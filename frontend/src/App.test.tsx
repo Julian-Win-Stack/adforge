@@ -592,6 +592,56 @@ test("sends an attached video as a video", async () => {
   expect(revoke).toHaveBeenCalledWith("blob:1");
 });
 
+test("sends videos and photos dropped on the message box", async () => {
+  const backend = fakeBackend();
+  previewUrls();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await renderApp();
+
+  await user.type(screen.getByLabelText("Message"), "Here is how the lid goes on");
+  const box = screen.getByRole("form", { name: "Message box" });
+  fireEvent.dragEnter(box, { dataTransfer: { types: ["Files"] } });
+  expect(box.classList.contains("drop-target")).toBe(true);
+  fireEvent.drop(box, {
+    dataTransfer: {
+      files: [
+        new File(["lid"], "lid.mov", { type: "video/quicktime" }),
+        new File(["front"], "front.png", { type: "image/png" }),
+      ],
+    },
+  });
+  expect(box.classList.contains("drop-target")).toBe(false);
+  expect(screen.getByRole("img", { name: "lid.mov" })).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "Send" }));
+
+  await waitFor(() =>
+    expect(backend.sent).toEqual([
+      { text: "Here is how the lid goes on", photos: ["front.png"], videos: ["lid.mov"] },
+    ]),
+  );
+});
+
+test("leaves out a dropped file that is neither a photo nor a video, and says so", async () => {
+  fakeBackend();
+  previewUrls();
+  await renderApp();
+
+  fireEvent.drop(screen.getByRole("form", { name: "Message box" }), {
+    dataTransfer: {
+      files: [
+        new File(["notes"], "notes.pdf", { type: "application/pdf" }),
+        new File(["lid"], "lid.webm", { type: "video/webm" }),
+      ],
+    },
+  });
+
+  expect(screen.getByRole("img", { name: "lid.webm" })).toBeDefined();
+  expect(screen.queryByRole("img", { name: "notes.pdf" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "notes.pdf isn't a photo or video the app can use (JPG, PNG, WebP, GIF, MP4, MOV or WebM).",
+  );
+});
+
 test("renames a chat from its menu", async () => {
   const backend = fakeBackend();
   backend.existing("Make me an ad for my mug", [["user", "Make me an ad for my mug"]]);

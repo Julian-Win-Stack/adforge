@@ -3,6 +3,7 @@ import {
   useId,
   useRef,
   useState,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -12,7 +13,13 @@ import { ApiError, isVideoFile, type SendAs } from "./api";
 import { noteWhere, notesMessage } from "./scenes";
 import { noteFiles, type NoteList, type SceneNote } from "./sceneWork";
 import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } from "./Passages";
-import { ATTACHMENT_TYPES, AttachmentPreview, pastedPhotos } from "./photos";
+import {
+  ATTACHMENT_TYPES,
+  AttachmentPreview,
+  dragsFiles,
+  droppedAttachments,
+  pastedPhotos,
+} from "./photos";
 import { ArrowUpIcon, ChatIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
 
 /** The keys that send with Send now while the agent works, as this computer names them. */
@@ -55,6 +62,7 @@ export function Composer({
   const [sending, setSending] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const photoInput = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
@@ -155,13 +163,37 @@ export function Composer({
     setPhotos((have) => [...have, ...files]);
   }
 
+  /** Photos and videos dropped anywhere on the box are added as if picked. */
+  function onDrop(event: DragEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setDragging(false);
+    if (sending) return;
+    const { usable, leftOut } = droppedAttachments(event.dataTransfer.files);
+    addPhotos(usable);
+    setError(leftOut);
+  }
+
   function dropPhoto(id: number) {
     setPhotos((have) => have.filter((photo) => photo.id !== id));
     if (photoInput.current) photoInput.current.value = "";
   }
 
   return (
-    <form className="composer" onSubmit={submit}>
+    <form
+      className={`composer${dragging ? " drop-target" : ""}`}
+      aria-label="Message box"
+      onSubmit={submit}
+      onDragEnter={(event) => {
+        if (dragsFiles(event)) setDragging(true);
+      }}
+      // Without this the browser opens a dropped file in place of the app.
+      onDragOver={(event) => event.preventDefault()}
+      onDragLeave={(event) => {
+        // Leaving the box for one of its own parts is still over the box.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={onDrop}
+    >
       <ReplyToSelection
         thread={thread}
         canPick={!sending && replies.replies.length < MAX_PASSAGES}
