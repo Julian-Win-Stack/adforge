@@ -76,6 +76,7 @@ def test_a_shop_line_too_short_to_film_is_refused(tmp_path: Path) -> None:
 LIMIT_WORDS = [
     ("spell or write", ["word", "text", "spell", "writ", "letter"]),
     ("tiny print", ["print", "label", "letter"]),
+    ("film a clasp", ["clasp", "fasten"]),
     ("Captions", ["caption style", "caption font", "caption timing"]),
     ("Logos", ["remote logo", "external logo", "speak spanish", "speak french"]),
     ("Exact length", ["seconds long", "length of the ad", "shorter ad", "longer ad"]),

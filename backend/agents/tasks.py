@@ -22,7 +22,14 @@ from chat import messages, owner_waiting, picture_progress
 from chat.models import Message, Session
 from gateway.gateway import asking_again, charged_to, checked_before_paid_work
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, ClipFailed, Image, Shown, UnusableReply
+from gateway.types import (
+    BlockedBySafetyFilter,
+    ChatTooLong,
+    ClipFailed,
+    Image,
+    Shown,
+    UnusableReply,
+)
 from jobs import notices, product_card, step_lines
 from jobs.models import (
     HISTORICAL_SCENE_WORK,
@@ -122,6 +129,13 @@ def run_producer(session_id: str) -> None:
         why = f"the safety filter stopped its turn every time it was taken ({error})"
         told = FILTER_KEPT_STOPPING
         kind = notices.AD_BLOCKED_BY_FILTER
+    except ChatTooLong as error:
+        why = (
+            f"the chat is over Claude's input limit ({error.tokens:,} tokens, limit "
+            f"{error.limit:,}, {error.tokens - error.limit:,} over)"
+        )
+        told = loop.CHAT_FULL
+        kind = notices.CHAT_FULL
     except UnusableReply as error:
         why = f"its AI model's answer couldn't be used ({error})"
     except OutsideServiceDown as error:

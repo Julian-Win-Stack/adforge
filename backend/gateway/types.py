@@ -185,6 +185,16 @@ class ModelRequestFailed(Exception):
     """A provider API rejected a model request outside the usual retry or filter cases."""
 
 
+class ChatTooLong(ModelRequestFailed):
+    """Claude refused a turn because its request is over the model's input limit, as Claude
+    counted it: the conversation is full, and asking again sends more, not less."""
+
+    def __init__(self, message: str, *, tokens: int, limit: int) -> None:
+        super().__init__(message)
+        self.tokens = tokens
+        self.limit = limit
+
+
 class ModelProvider(Protocol):
     """Talks to one model provider. Raises OutsideServiceDown for errors worth retrying,
     and UnusableReply for an answer that was billed but can't be used."""
