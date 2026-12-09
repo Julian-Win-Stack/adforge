@@ -15,7 +15,7 @@ from celery.app.task import Task
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from agents import playbooks, producer_summary, producer_tips
+from agents import playbooks, producer_summary, producer_tips, snapshot
 from agents.loop import SHOWN_EARLIER, SYSTEM_NOTE
 from agents.models import ProducerSummary, ToolCall
 from chat import messages, session_copy
@@ -592,3 +592,52 @@ def test_the_first_turn_after_a_summary_does_not_raise_a_warm_cache_miss(
         assert not recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name)
         take("One more change.")
     assert len(recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name)) == 1
+
+
+def test_the_recovery_note_gives_the_ads_state_once(
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    advance: Callable[[int], None],
+    anthropic_client: MagicMock,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    first, second = Job.start(session), Job.start(session)
+    first.idea = "A tired runner finds the bottle still cold after the race."
+    first.save(update_fields=["idea"])
+    second.idea = "A gift opened at breakfast."
+    second.save(update_fields=["idea"])
+    first.scenes.create(number=1, shows="the runner lifts the bottle", purpose="the hook")
+    second.scenes.create(number=1, shows="hands untie the ribbon", purpose="the reveal")
+
+    def noted(note: str) -> tuple[str, dict[str, Any]]:
+        return ("read_earlier_call", {"call_id": "not-a-real-call", "not_asked": note})
+
+    fake_model.INPUT_TOKENS = 300_000
+    _work(fake_model, noted("Old note A."), noted("Old note B."), noted("Kept note C."), _READ)
+    say("Use this photo.", ("owner.png", photo(52)))
+    anthropic_client.beta.messages.create.return_value = _summary_reply(_BLOCK)
+    advance(240)
+    _check(session)
+
+    fake_model.respond("produce", turn(calls=[_READ]))
+    fake_model.respond("produce", turn(says="I'll carry on."))
+    say("Carry on.")
+    after, next_turn = (each.handoff.conversation for each in fake_model.turns_taken[-2:])
+    [note] = [item for item in after if isinstance(item, StepFinished)]
+    text = note.text
+    ads = text[text.index(snapshot.ADS_AFTER_SUMMARY) :]
+    assert "Ad 1\n" in ads and f"IDEA: {first.idea}" in ads
+    assert "Ad 2\n" in ads and f"IDEA: {second.idea}" in ads
+    assert "1 (purpose: the hook): the runner lifts the bottle." in ads
+    assert "1 (purpose: the reveal): hands untie the ribbon." in ads
+    assert "NOW:" not in text
+    notes = ads[ads.index("Notes you left for later steps") :]
+    assert notes.index("Old note A.") < notes.index("Old note B.")
+    assert "Kept note C." not in text
+    assert "Chat picture 1: owner photo 1" in ads
+
+    assert next_turn[: len(after)] == after
+    later = next_turn[len(after) :]
+    assert not any(snapshot.ADS_AFTER_SUMMARY in getattr(item, "text", "") for item in later)
+    assert sum(snapshot.ADS_AFTER_SUMMARY in getattr(i, "text", "") for i in next_turn) == 1
