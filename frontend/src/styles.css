@@ -2351,6 +2351,20 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   }
 }
 
+/* How long the owner's wait takes, above the Step line (spec #1475). */
+.working-text {
+  display: block;
+  min-width: 0;
+}
+
+.working-head {
+  display: block;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+  line-height: 22px;
+}
+
 .working-place {
   display: block;
   color: var(--text-3);

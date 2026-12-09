@@ -27,6 +27,7 @@ import { MarkFixPanel, type MarkFixSource } from "./MarkFixPanel";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
 import { Working } from "./Working";
+import type { OwnerWait } from "./ownerWait";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { nextFollowing } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
@@ -111,6 +112,7 @@ export function Chat({
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
+  const [ownerWait, setOwnerWait] = useState<OwnerWait | null>(null);
   const [pictureActivity, setPictureActivity] = useState(initialPictureActivity);
   const pictureKeys = useRef<readonly string[]>([]);
   const [taken, setTaken] = useState<readonly number[]>([]);
@@ -269,6 +271,9 @@ export function Chat({
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
+        setOwnerWait((before) =>
+          before?.for === polled.ownerWait?.for ? before : polled.ownerWait,
+        );
         pictureKeys.current = polled.pictureProgress.active.map(({ key }) => key);
         const observedAt = performance.now();
         setPictureActivity((previous) =>
@@ -799,7 +804,9 @@ export function Chat({
                   )}
                 </div>
               )}
-              {agentWorking && <Working cards={cards} since={turnStarted} stepLine={stepLine} />}
+              {agentWorking && (
+                <Working cards={cards} since={turnStarted} stepLine={stepLine} wait={ownerWait} />
+              )}
             </div>
           </div>
 
