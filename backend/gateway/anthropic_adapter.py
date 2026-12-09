@@ -35,6 +35,7 @@ from adforge.retry import OutsideServiceDown, retry_after
 from .catalog import CLAUDE_MAX_OUTPUT_TOKENS
 from .claude_files import file_ids_for
 from .types import (
+    ChatTooLong,
     Happened,
     ModelRequestFailed,
     Said,
@@ -103,6 +104,9 @@ class AnthropicProvider:
         except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
+            if (too_long := _over_the_input_limit(error)) is not None:
+                tokens, limit = too_long
+                raise ChatTooLong(str(error), tokens=tokens, limit=limit) from error
             raise ModelRequestFailed(str(error)) from error
         logger.info("Claude turn on %s reported %d thinking mismatches", request.model, mismatches)
         return _read_turn(request, reply, mismatches, cache_end)
@@ -298,6 +302,20 @@ def _error_body(error: anthropic.APIError) -> dict[str, Any]:
             return detail
         return body
     return {}
+
+
+# Claude's 400 for a request over the model's input limit, e.g.
+# "prompt is too long: 1012345 tokens > 1000000 maximum".
+_OVER_THE_INPUT_LIMIT = re.compile(r"prompt is too long: (\d+) tokens > (\d+) maximum")
+
+
+def _over_the_input_limit(error: anthropic.APIError) -> tuple[int, int] | None:
+    """The request's tokens and the model's limit, when Claude refused it as too long."""
+    if not isinstance(error, anthropic.BadRequestError):
+        return None
+    detail = str(_error_body(error).get("message", error.message))
+    found = _OVER_THE_INPUT_LIMIT.search(detail)
+    return (int(found[1]), int(found[2])) if found else None
 
 
 def _refused_thinking(error: anthropic.BadRequestError) -> bool:

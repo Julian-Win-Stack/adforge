@@ -1360,8 +1360,15 @@ def _the_same(now: Happened, then: Happened) -> bool:
 
 
 # What the shop owner is told when the producer stopped and a message restarts it (spec #272):
-# plain words, never "start a new session"; why goes to the developer record.
+# plain words; why goes to the developer record. Never "start a new chat", except for a chat
+# that is full: Julian, Dec 8 2026 (spec #1419), chats are kept going as long as possible, and
+# one Claude refuses as over its input limit tells the owner, as CHAT_FULL, to start a new one.
 STOPPED = "I had to stop for a moment. Send me any message and I'll pick it up."
+CHAT_FULL = (
+    "This chat is full, so I can't keep working in it. The ads made here stay here for you to "
+    "watch and download. To carry on, start a new chat with your product's link. The new chat "
+    "starts fresh and won't know what we said here."
+)
 FILTER_STOPPED = (
     "The AI service's safety filter wrongly flagged this product, so I can't make this ad. "
     "It isn't your fault. Please try another product."
