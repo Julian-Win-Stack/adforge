@@ -1,5 +1,6 @@
 """The Producer's plan, shared by the tools that write and edit an ad."""
 
+import json
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -157,21 +158,56 @@ CLOSE_VIEW_FACT = (
 )
 
 
+REAL_PRODUCT_FACT = (
+    "A drawn product is close to the real one and never the same, and shop owners notice; "
+    "a shop photo is the real product."
+)
+
+type PhotoShowingShot = int | Literal["none"]
+
+
+def pack_photo_choice(photo_showing_shot: PhotoShowingShot | None, draw_reason: str) -> str:
+    """Prototype: keep both boxes in the scene's existing text column, so no migration."""
+    if photo_showing_shot is None and not draw_reason:
+        return ""
+    return json.dumps({"photo_showing_shot": photo_showing_shot, "draw_reason": draw_reason})
+
+
+def unpack_photo_choice(saved: str) -> dict[str, Any]:
+    """The two boxes from the scene's text column; an older plain reason reads as blank."""
+    try:
+        boxes = json.loads(saved) if saved.startswith("{") else {}
+    except ValueError:
+        boxes = {}
+    return {
+        "photo_showing_shot": boxes.get("photo_showing_shot"),
+        "draw_reason": boxes.get("draw_reason") or "",
+    }
+
+
 class ProductShotChoices(BaseModel):
     product_setting: str = Field(
         default="",
-        description="For a product shot, where it happens, what surface the product sits on, "
-        "where its light comes from and what is nearer and farther away.",
+        description="For a drawn product shot, where it happens, what surface the product sits "
+        "on, where its light comes from and what is nearer and farther away. Leave blank when "
+        "the shot starts from a shop photo.",
     )
     distance: ShotDistance | None = Field(
         default=None,
         description="For a product shot, wide shows it in its setting, close fills the frame with "
         "the product, and detail fills the frame with one part. " + CLOSE_VIEW_FACT,
     )
-    plain_photo_reason: str = Field(
+    photo_showing_shot: PhotoShowingShot | None = Field(
+        default=None,
+        description="For a product shot with no person: the library number of the shop photo "
+        'that already shows this shot, or "none" when no shop photo shows it. '
+        + REAL_PRODUCT_FACT
+        + " So when a photo shows the shot, start_photo is that photo and nothing is drawn.",
+    )
+    draw_reason: str = Field(
         default="",
-        description="Why the shot needs a plain shop photo: the studio look is the idea, "
-        "the original pixels preserve fine detail or lettering, or buyers must see it as shipped.",
+        description="Only when photo_showing_shot names a photo and start_photo is still null: "
+        "why this shot is drawn anyway.",
     )
 
 
@@ -268,7 +304,8 @@ class FreeScenePlan(ProductShotChoices):
             sound=sound,
             product_setting=self.product_setting,
             distance=self.distance,
-            plain_photo_reason=self.plain_photo_reason,
+            photo_showing_shot=self.photo_showing_shot,
+            draw_reason=self.draw_reason,
             owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,
             product_motion=None if self.text_only else self.product_motion,

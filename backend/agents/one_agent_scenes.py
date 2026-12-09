@@ -32,7 +32,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.picture_rules import OPEN_RULE, PACKAGING_FACT, SIDE_RULE
-from jobs.plan_form import CastName
+from jobs.plan_form import REAL_PRODUCT_FACT, CastName
 from jobs.scene_paths import can_redraw_shop_model
 
 from . import execution_boundary, hard_list, one_agent_changes, reusable_media, scene_agent
@@ -387,7 +387,7 @@ class DrawScenePicture(AdTool):
         "references. The picture model takes at most 16 references, counting the product "
         f"photos, portraits and place code adds. {WEARER_PICK_GUIDANCE} Give the picture in your "
         f"own words, including what's visible at the start. {SIDE_RULE} {OPEN_RULE} "
-        f"{PACKAGING_FACT}"
+        f"{PACKAGING_FACT} {REAL_PRODUCT_FACT}"
     )
 
     name = DRAW_PURPOSE

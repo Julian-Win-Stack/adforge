@@ -12,7 +12,14 @@ from jobs.key_moment import replaying_archived_clip
 from jobs.library import LibraryEntry, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.pace import h3_clip_seconds
-from jobs.plan_checks import CheckedPlan, advice, check_plan, new_scene, product_shot_problems
+from jobs.plan_checks import (
+    CheckedPlan,
+    advice,
+    check_plan,
+    new_scene,
+    product_shot_problems,
+    real_photo_problems,
+)
 from jobs.plan_form import (
     AD_TARGET_LIMIT,
     EARLIER_PRESENTER,
@@ -29,6 +36,7 @@ from jobs.plan_form import (
     ScenePlan,
     SceneWithPurpose,
     restoring_archived_plan,
+    unpack_photo_choice,
 )
 
 from . import page_video_watch
@@ -270,16 +278,15 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 )
             }
             if not (restoring_archived_plan() or replaying_archived_clip()):
+                planned = [
+                    plan_edits.scene_plan(kept[number]) if number in kept else scene
+                    for number, scene in enumerate(self.scenes, 1)
+                ]
                 checked.warnings.extend(
-                    product_shot_problems(
-                        [
-                            plan_edits.scene_plan(kept[number]) if number in kept else scene
-                            for number, scene in enumerate(self.scenes, 1)
-                        ],
-                        library,
-                        checking=new,
-                        reused=reused_views,
-                    )
+                    product_shot_problems(planned, library, checking=new, reused=reused_views)
+                )
+                checked.problems.extend(
+                    real_photo_problems(planned, checking=new, reused=reused_views)
                 )
             if own_length_advice:
                 checked.warnings.append(own_length_advice)
@@ -986,7 +993,7 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "product_motion": previous.product_motion or None,
             "product_setting": previous.product_setting,
             "distance": previous.distance or None,
-            "plain_photo_reason": previous.plain_photo_reason,
+            **unpack_photo_choice(previous.plain_photo_reason),
         }
     return choices
 

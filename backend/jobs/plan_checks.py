@@ -29,6 +29,7 @@ from .plan_form import (
     SceneWithPurpose,
     ShotDistance,
     ShotPermission,
+    pack_photo_choice,
 )
 from .scene_paths import ScenePath, free_scene_path
 
@@ -72,6 +73,10 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
         fields.pop("purpose", None)
     if "distance" in fields:
         fields["distance"] = fields["distance"] or ""
+    if "photo_showing_shot" in fields:
+        fields["plain_photo_reason"] = pack_photo_choice(
+            fields.pop("photo_showing_shot"), fields.pop("draw_reason", "")
+        )
     return {
         **fields,
         "line": scene.line or "",
@@ -105,6 +110,38 @@ def new_scene(
     )
 
 
+def real_photo_problems(
+    scenes: Sequence[ScenePlan], *, checking: Collection[int], reused: Collection[int] = ()
+) -> list[str]:
+    """Prototype: a drawn product-alone shot names the shop photo that shows it, or none.
+    Only a blank box is sent back; what is written is never judged."""
+    problems = []
+    for number, scene in enumerate(scenes, 1):
+        if (
+            not isinstance(scene, SceneWithPurpose)
+            or scene.on_screen != "product"
+            or scene.saved_person_in_shot
+            or number in reused
+            or number not in checking
+            or scene.start_photo is not None
+            or ShotPermission(scene.owner_shot_permissions) & ShotPermission.SETTING
+        ):
+            continue
+        shown_by = scene.photo_showing_shot
+        if shown_by is None:
+            problems.append(
+                f"Scene {number}: Fill photo_showing_shot with the library number of "
+                'the shop photo that already shows this shot, or "none" when no photo '
+                "shows it."
+            )
+        elif shown_by != "none" and not scene.draw_reason:
+            problems.append(
+                f"Scene {number}: Shop photo {shown_by} shows this shot. Start from it "
+                "(start_photo), or fill draw_reason with why it is drawn anyway."
+            )
+    return problems
+
+
 def product_shot_problems(
     scenes: Sequence[ScenePlan],
     library: Sequence[LibraryEntry],
@@ -113,7 +150,6 @@ def product_shot_problems(
     reused: Collection[int] = (),
 ) -> list[str]:
     """Check new product shots and repeated views involving a changed scene."""
-    photos = {photo.number: photo for photo in library}
     views: dict[tuple[int, ShotDistance], int] = {}
     problems = []
     for number, scene in enumerate(scenes, 1):
@@ -128,18 +164,12 @@ def product_shot_problems(
         if number in checking and not permission & ShotPermission.SETTING:
             if scene.distance is None:
                 problems.append(f"Scene {number}: Choose a distance: wide, close or detail.")
-            photo = photos.get(scene.start_photo) if scene.start_photo is not None else None
-            if photo is not None and photo.alone == "yes" and not scene.plain_photo_reason:
-                problems.append(
-                    f"Scene {number} starts from a plain shop photo. Choose another shop photo "
-                    "showing the product in a place, draw the shot and fill product_setting, "
-                    "or keep the plain photo and fill plain_photo_reason with what this shot needs."
-                )
-            if not scene.product_setting:
-                problems.append(
-                    f"Scene {number}: Fill product_setting with the place, surface, light "
-                    "and depth."
-                )
+            if scene.start_photo is None:
+                if not scene.product_setting:
+                    problems.append(
+                        f"Scene {number}: Fill product_setting with the place, surface, light "
+                        "and depth."
+                    )
         if (
             scene.start_photo is not None
             and scene.distance is not None
