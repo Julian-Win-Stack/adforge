@@ -849,7 +849,8 @@ def test_the_words_page_uses_named_assets_and_records_visible_text(
     written = ToolCall.objects.get(tool="write_words_page")
     assert all(asset in written.result for asset in ("picture-1.png", "shop-logo.png", "#64C480"))
     with PIL.Image.open(BytesIO(file_store.read(written.pictures[0]["key"]))) as frame:
-        assert frame.convert("RGB").getpixel((90, 90)) == (100, 196, 128)
+        assert frame.size == (720, 1280)
+        assert frame.convert("RGB").getpixel((60, 60)) == (100, 196, 128)
     assert results_of("run_planning_checks")[-1].startswith("The checks passed.")
     assert all(request.purpose != "fact_check" for request in fake_model.asked)
     job.refresh_from_db()

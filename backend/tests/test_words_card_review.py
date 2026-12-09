@@ -266,14 +266,15 @@ def test_the_editing_answer_supplies_a_drawable_card_and_words_previews(
         (tmp_path / path).write_bytes(previews[label])
     with Image.open(BytesIO(previews["End card held"])) as held:
         rgb = held.convert("RGB")
-        assert rgb.getpixel((495, 310)) == rgb.getpixel((10, 10))
+        assert held.size == (720, 1280)
+        assert rgb.getpixel((330, 206)) == rgb.getpixel((10, 10))
     scene_previews = [data for label, data in previews.items() if label.startswith("Scene 1 words")]
     assert len(scene_previews) == 2 and scene_previews[0] != scene_previews[1]
     for number, data in enumerate(scene_previews, 1):
         (tmp_path / f"scene-text-{number}.png").write_bytes(data)
         with Image.open(BytesIO(data)) as preview:
             r, g, b, a = cast(
-                tuple[int, int, int, int], preview.convert("RGBA").getpixel((55, 500))
+                tuple[int, int, int, int], preview.convert("RGBA").getpixel((36, 333))
             )
         assert b > 200 and max(r, g) < 30 and a == 255
 
