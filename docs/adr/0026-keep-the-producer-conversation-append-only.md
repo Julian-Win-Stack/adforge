@@ -28,6 +28,16 @@ rejects replayed thinking, the retry omits it for that request and records a not
 request does the same: refused thinking is left out of a second summary request, with the same
 notice, so a refusal can't stop a chat from shrinking.
 
+A deploy that changes the Producer's instructions or tool wording makes Claude refuse the
+thinking a chat wrote before it. When a Producer turn is retried for that, the chat remembers
+the last tool call of the refused request (`Session.producer_thinking_left_through`): every
+later turn and summary request leaves out the thinking of that call and earlier ones and keeps
+the thinking written after it. The retried turn was taken with none of that thinking, so each
+later request still starts word for word with what Claude saw before. A later refusal (a second
+deploy) moves the mark forward; a summary's own retry doesn't move it. Measured Dec 9, 2026
+before this: a chat that saw one deploy was refused on all 53 turns until its next summary,
+each sent twice and without any thinking.
+
 Claude's signed summary is the only way the conversation shrinks. After delivery, a check
 runs after 240 seconds of inactivity and considers conversations of at least 200,000 input
 tokens. Before a turn, the safety trigger checks for at least 800,000 input tokens on the
