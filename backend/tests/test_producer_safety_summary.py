@@ -13,11 +13,12 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ProducerSummary, RefusedPicture, SystemNote, ToolCall
+from agents.producer_summary import SUMMARIZING_LINE
 from agents.tasks import restart_dead_producers
-from chat.models import Session
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, ModelRequestFailed, Summary, ToolUse
+from gateway.types import BlockedBySafetyFilter, ModelRequestFailed, Said, Summary, ToolUse
 from jobs import notices
 
 from .conftest import chat, recorded
@@ -372,6 +373,66 @@ def test_a_pause_during_a_safety_summary_discards_it_without_starting_the_turn(
     assert attempt.outcome == ProducerSummary.Outcome.DISCARDED
     assert len(fake_model.turns_taken) == 1
     assert len(recorded(api, session_id, kind=notices.TURN_CUT.name)) == 1
+
+
+@pytest.mark.parametrize("send_now", [False, True], ids=["message", "send_now"])
+def test_a_safety_summary_that_finishes_after_the_owner_wrote_is_kept(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    anthropic_client: MagicMock,
+    settings: Settings,
+    send_now: bool,
+) -> None:
+    settings.CUT_POLL_SECONDS = 60
+    session = Session.objects.get(pk=session_id)
+    _saved_tool_turns(session)
+    fake_model.INPUT_TOKENS = 800_000
+    fake_model.respond("produce", turn(says="The plans are ready."))
+    say("Tell me where we are.")
+    create = anthropic_client.beta.messages.create
+
+    def summarize(**_: object) -> object:
+        for text in ("Are you still working on it?", "Hello?"):
+            sent = api.post(f"/api/sessions/{session_id}/messages/", {"text": text}, format="json")
+            assert sent.status_code == 201, sent.json()
+        if send_now:
+            seq = sent.json()["message"]["seq"]
+            pressed = api.post(
+                f"/api/sessions/{session_id}/messages/{seq}/send-now/", {}, format="json"
+            )
+            assert pressed.status_code == 200, pressed.json()
+        return _summary_reply(_BLOCK)
+
+    create.side_effect = summarize
+    fake_model.INPUT_TOKENS = 1_000
+    fake_model.respond("produce", turn(says="I can make that change."))
+    fake_model.respond("produce", turn(says="Yes, I'm on it."))
+    say("Make the headline shorter.")
+
+    create.assert_called_once()
+    attempt = ProducerSummary.objects.get(session=session)
+    assert attempt.outcome == ProducerSummary.Outcome.SAVED
+    history = fake_model.turns_taken[-1].handoff.conversation
+    assert isinstance(history[0], Summary) and history[0].block == _BLOCK
+    said = [item.text for item in history if isinstance(item, Said) and item.by == "user"]
+    assert any("Are you still working on it?" in text for text in said)
+    assert not recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)
+    # The owner is told once why this reply is slow, after the first message they sent.
+    lines = Message.objects.filter(session_id=session_id, text=SUMMARIZING_LINE)
+    assert lines.count() == 1
+    first_sent = Message.objects.get(session_id=session_id, text="Are you still working on it?")
+    assert lines.get().seq > first_sent.seq
+
+
+def test_a_message_while_no_summary_runs_gets_no_summarizing_line(
+    session_id: str, fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn(says="The plans are ready."))
+    say("Tell me where we are.")
+
+    assert not Message.objects.filter(session_id=session_id, text=SUMMARIZING_LINE).exists()
 
 
 def test_a_replacement_worker_asks_again_for_an_abandoned_safety_summary(

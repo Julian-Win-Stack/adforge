@@ -62,6 +62,8 @@ PAGE_UNREADABLE = _owner("page_unreadable", asks=True, product_wide=True)
 NO_PRODUCT_PHOTO = _owner("no_product_photo", asks=True, product_wide=True)
 PASTE_REFUSED = _owner("paste_refused", asks=True, product_wide=True)
 PASTE_KEPT = _owner("paste_kept", failure=False, product_wide=True)
+# The owner wrote while the Producer summarized its long chat: their reply waits on it.
+SUMMARIZING_LONG_CHAT = _owner("summarizing_long_chat", failure=False)
 # A pasted page kept with too few photos: the panel stays open for more.
 PASTE_WANTS_PHOTOS = _owner("paste_wants_photos", failure=False, asks=True, product_wide=True)
 # The shop owner chose a product option on the plan card that no product photo shows (#780).

@@ -54,6 +54,7 @@ FOR_THE_OWNER = {
     "reply",
     "producer_stopped",
     "chat_full",
+    "summarizing_long_chat",
     "ad_blocked_by_filter",
     "ad_waiting_after_filter",
     "face_swap_failed",

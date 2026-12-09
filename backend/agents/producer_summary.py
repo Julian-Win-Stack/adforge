@@ -28,6 +28,10 @@ _AFTER_DELIVERY_KEEP = 3
 _SAFETY_KEEP = 12
 RECOVERY_WITH_PHOTOS = "The photos in use follow."
 RECOVERY_WITHOUT_PHOTOS = "No shop or owner photos need to be shown again."
+SUMMARIZING_LINE = (
+    "This chat has gotten long, so I'm tidying up my notes first. "
+    "This reply will take a little longer than usual, just this once."
+)
 
 
 @dataclass(frozen=True)
@@ -127,11 +131,14 @@ def before_turn(
         return PreparedTurn(rendered)
 
     def may_save(locked: Session) -> bool:
+        # The summary replaces only the old part of an append-only conversation, so a message
+        # the owner sent meanwhile, plain or with Send now, leaves it right: keep it, and the
+        # message is answered after it. Without it the next request stays over the limit.
         return (
             locked.producer_copy == producer_copy
-            and locked.cut_stamp == stamp
             and locked.producer_gathered_at == gathered_at
-            and not loop.owner_messages_since(locked, gathered_at).exists()
+            and locked.paused_at is None
+            and (locked.cut_stamp == stamp or locked.cut_by == Session.CutBy.SEND_NOW)
         )
 
     summarized = make_summary(attempt, rendered, _SAFETY_KEEP, may_save)
@@ -173,6 +180,27 @@ def _try_again(attempt: ProducerSummary, gathered_at: datetime, fields: dict[str
     if claimed:
         attempt.refresh_from_db()
     return bool(claimed)
+
+
+def tell_owner_if_summarizing(session: Session) -> None:
+    """Tell the owner, once per safety summary, that the reply to the message they just
+    sent waits on it. Called under the session's lock as their message is kept."""
+    attempt = (
+        session.producer_summaries.filter(
+            reason=ProducerSummary.Reason.SAFETY_LINE, outcome=ProducerSummary.Outcome.PENDING
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if attempt is None:
+        return
+    told = any(
+        warning.get("kind") == notices.SUMMARIZING_LONG_CHAT.name
+        and datetime.fromisoformat(warning["at"]) >= attempt.created_at
+        for warning in notices.warnings_for(session)
+    )
+    if not told:
+        notices.record(session, notices.SUMMARIZING_LONG_CHAT, SUMMARIZING_LINE, Message.Level.INFO)
 
 
 def report_remaining_input(session: Session, gathered_at: datetime) -> None:
