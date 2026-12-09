@@ -5,6 +5,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from celery import shared_task
 from django.conf import settings
@@ -99,11 +100,12 @@ def before_turn(
             or loop.owner_messages_since(locked, gathered_at).exists()
         ):
             return PreparedTurn(rendered)
+        fields = {"input_tokens_before": input_tokens, "worker_copy": locked.producer_copy}
         attempt, claimed = ProducerSummary.objects.get_or_create(
             session=session,
             after_turn=last,
             reason=ProducerSummary.Reason.SAFETY_LINE,
-            defaults={"input_tokens_before": input_tokens, "worker_copy": locked.producer_copy},
+            defaults=fields,
         )
         producer_copy, stamp = locked.producer_copy, locked.cut_stamp
         abandoned = (
@@ -112,6 +114,8 @@ def before_turn(
             and attempt.worker_copy != producer_copy
             and _finish(attempt, ProducerSummary.Outcome.FAILED)
         )
+        if not claimed:
+            claimed = _try_again(attempt, gathered_at, fields)
     if abandoned:
         notices.record(
             session,
@@ -150,6 +154,25 @@ def before_turn(
             Message.Level.PROBLEM,
         )
     return PreparedTurn(rendered, summarized=summarized)
+
+
+def _try_again(attempt: ProducerSummary, gathered_at: datetime, fields: dict[str, Any]) -> bool:
+    """Claim again a safety summary that failed or was discarded before this turn started:
+    without it the next request stays over Claude's limit and the chat can never go on.
+    Claiming stamps the attempt with this turn, so one turn start asks for it once."""
+    claimed = ProducerSummary.objects.filter(
+        pk=attempt.pk,
+        outcome__in=(ProducerSummary.Outcome.FAILED, ProducerSummary.Outcome.DISCARDED),
+        created_at__lt=gathered_at,
+    ).update(
+        outcome=ProducerSummary.Outcome.PENDING,
+        model_call=None,
+        created_at=timezone.now(),
+        **fields,
+    )
+    if claimed:
+        attempt.refresh_from_db()
+    return bool(claimed)
 
 
 def report_remaining_input(session: Session, gathered_at: datetime) -> None:
