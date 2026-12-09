@@ -30,8 +30,10 @@ def for_ad(
     chat_pictures: Mapping[str, int],
     editing: bool,
     waits_after_filter: bool,
+    reminders: bool = True,
 ) -> str:
-    """Give the Producer one short, current note for this ad."""
+    """Give the Producer one short, current note for this ad. Without `reminders` it is the
+    ad's state alone, with no `NOW:` block."""
     name = product_card.card_of(job).name
     option = job.product_option or (job.chosen_plan or {}).get("product_option")
     product = ", ".join(
@@ -88,11 +90,11 @@ def for_ad(
         f"Words on screen: {'saved' if job.words_page else 'not written'}. "
         f"Joined ad: {f'version {joined.version}' if joined else 'none'}."
     )
-    reminders = _reminder_steps(job, scenes, unmade, editing=editing and ready)
-    if reminders:
-        lines.extend(("", f"NOW: {', '.join(reminders)}"))
-        for step, book in reminders.items():
-            if len(reminders) > 1:
+    steps = _reminder_steps(job, scenes, unmade, editing=editing and ready) if reminders else {}
+    if steps:
+        lines.extend(("", f"NOW: {', '.join(steps)}"))
+        for step, book in steps.items():
+            if len(steps) > 1:
                 lines.append(f"{step.capitalize()}:")
             lines.extend(f"- {line}" for line in playbooks.reminders(book))
     return "\n".join(lines)

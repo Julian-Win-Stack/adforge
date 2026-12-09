@@ -34,7 +34,11 @@ last successful turn or more than 500 pictures in the request being prepared. Th
 keep the latest three or twelve assistant messages, respectively. A summary in progress after
 delivery is discarded if the shop owner writes. A safety summary that failed, was discarded
 or was left unfinished is asked for again at the next turn start, once per turn start. A saved summary carries a new note with the
-shop's photos and any tip pages the current step needs, placed after the kept turns.
+shop's photos and any tip pages the current step needs, placed after the kept turns. The
+same note gives, once, the ads as they stood when the summary was saved: each ad's state
+without the `NOW:` reminders, the Producer's notes for later and the reference-video
+breakdowns whose calls were summarized away, and the chat pictures with their numbers. It is
+saved once and never rebuilt.
 
 The summary prompt asks Claude to quote every owner instruction verbatim. Four prototype
 summaries kept all 15 requests from the test conversation. This decision covers the
