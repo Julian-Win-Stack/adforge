@@ -614,7 +614,9 @@ def _start(size: int, kept: int, centre: int) -> int:
     return min(max(start, 0), size - kept)
 
 
-def source_width(size: tuple[int, int], method: FitChoice, focus_x: int, focus_y: int) -> int:
+def source_width(
+    size: tuple[int, int], method: FitChoice | None, focus_x: int, focus_y: int
+) -> int:
     """How many horizontal source pixels fill the frame with this fit."""
     crop = _fit_crop_box(size, method, focus_x, focus_y)
     return size[0] if crop is None else crop[2] - crop[0]
@@ -664,3 +666,37 @@ def _saved(picture: PIL.Image.Image, name: str, *, checkpoint_key: str | None = 
     if checkpoint_key is not None:
         return file_store.save_once(checkpoint_key, png, whole=file_store.whole_picture)
     return file_store.save(name, png())
+
+
+# A row of a plain-background photo counts as background when its pixels are this close to the
+# corners' colour (largest channel difference, 0-255), and the band reaches the product when
+# more than this share of its pixels are not background.
+EDGE_BAND_SHARE = 0.02
+BACKGROUND_DIFFERENCE = 40
+EDGE_PRODUCT_SHARE = 0.03
+
+
+def touches_top_or_bottom(photo: str) -> bool:
+    """Whether something other than the photo's plain background reaches its top or bottom
+    edge. Meant for a photo of the product alone on a plain background, where that something
+    is the product: extending such a photo would make the picture model draw more product."""
+    import numpy as np
+
+    try:
+        picture = opened(photo)
+    except OSError, PIL.Image.DecompressionBombError:
+        return False
+    small = picture.resize((200, max(1, round(200 * picture.height / picture.width))))
+    pixels = np.asarray(small, dtype=np.int16)
+    corners = pixels[[0, 0, -1, -1], [0, -1, 0, -1]]
+    background = np.median(corners, axis=0)
+    if np.abs(corners - background).max() > BACKGROUND_DIFFERENCE:
+        # The corners differ, so there is no plain background: the product fills the photo.
+        return True
+    rows = max(1, round(pixels.shape[0] * EDGE_BAND_SHARE))
+
+    def busy(band: np.ndarray) -> bool:
+        off = np.abs(band - background).max(axis=2) > BACKGROUND_DIFFERENCE
+        return bool(off.mean() > EDGE_PRODUCT_SHARE)
+
+    return busy(pixels[:rows]) or busy(pixels[-rows:])
