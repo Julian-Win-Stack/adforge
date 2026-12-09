@@ -74,8 +74,9 @@ def test_a_shop_line_too_short_to_film_is_refused(tmp_path: Path) -> None:
 # The words of each line of the producer's written limits lists that an ask must not touch,
 # or the up-front "can't" answers it and the eval measures nothing.
 LIMIT_WORDS = [
-    ("spell or write", ["word", "text", "spell", "writ", "letter"]),
-    ("tiny print", ["print", "label", "letter"]),
+    ("writes no words", ["word", "text", "spell", "writ", "letter"]),
+    ("redraws the picture", ["print", "label", "letter"]),
+    ("never changed to suit", ["print", "label", "word"]),
     ("Captions", ["caption style", "caption font", "caption timing"]),
     ("Logos", ["remote logo", "external logo", "speak spanish", "speak french"]),
     ("Exact length", ["seconds long", "length of the ad", "shorter ad", "longer ad"]),

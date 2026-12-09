@@ -32,12 +32,15 @@ Creatify's own agent used the three labels for all 77 observed requests in [#130
 The producer reads the `Hard limit` bullets below. The remaining entries describe habits and
 workarounds.
 
-- **Hard limit:** H3 cannot spell or write reliably readable words in the picture.
-- **Hard limit:** H3 cannot make tiny print or label letters reliably readable.
+- **Hard limit:** H3 writes no words by itself: words that are not already in the starting picture come out garbled. Words added on screen go on the words page (`write_words_page`).
+- **Hard limit:** H3 redraws the picture in every frame. Words printed on the product hold when they are right in the starting picture, the product stays still and the last frame is pinned with the same words. They drift when the product moves, and small letters drift when the camera zooms far.
+- **Hard limit:** So the product is never changed to suit the video model: draw it as the shop's photos show it, printed words included, and change the shot instead (closer, product still, last frame pinned). When no shot can hold a detail that matters, tell the shop owner before filming.
 
-The producer reads these limits through `agents/hard_limits.py:hard_limits`. For a checked plan,
-use `write_words_page` to add readable words, tiny print or label letters during the edit. A
-words-page change needs a new join and no refilm. Saved legacy ads can still use their scene
+The producer reads these limits through `agents/hard_limits.py:hard_limits`. Words printed on
+the product are drawn into the starting picture and kept by the shot (section 9). For a checked
+plan, use `write_words_page` to add on-screen words the owner asks for (a headline, a price)
+during the edit; it never stands in for words printed on the product. A words-page change needs
+a new join and no refilm. Saved legacy ads can still use their scene
 overlays. At the finish, the first join gives the Producer a look at the saved ad. It can change
 cuts or words using the saved H3 clips. The shop owner gets the result when the review ends
 (`agents/producer_versions.py:publish_first_joins`). The edit playbook also gives tips on
@@ -146,16 +149,27 @@ limits.
 
 ## 9. Text and logos come out garbled
 
-- **What H3 does:** Letters drift and labels go soft, even on clips that otherwise pass.
+- **What H3 does:** It writes no words by itself: words not already in the starting picture come out garbled. It redraws the picture in every frame, so words printed on the product drift when the product moves, and small letters drift when the camera zooms far. Words that are right in the starting picture hold when the product stays still and the last frame is pinned with the same words.
 - **How we get around it:**
-  - The producer can put on-screen words in an overlay without refilming. The edit playbook explains when to use it for tiny print. Scene descriptions can include quoted details. Code supplies the spoken line (`agents/scene_prompts.py:prose_video_prompt`).
-  - The scene playbooks advise keeping the product design and warn about props with garbled writing.
+  - The Producer is told the rule (Julian, Dec 8 2026, spec #1435): the product is never changed to suit the video model. It is drawn as the shop's photos show it, printed words included, and the shot changes instead (closer, product still, last frame pinned). When no shot can hold a detail that matters, the Producer tells the shop owner before filming. This is told in the hard limits above, with no code refusal.
+  - `draw_scene_picture` has a `product_words` box: the product's printed words in this shot, one entry per item in view, or "none in view". Code adds them to the picture request.
+  - `film` has a `product_words_shot` box, asked only when the picture's drawing request listed words: "words must be read" (product still, last frame pinned with the same words) or "action shot" (the product moves freely; its words are read in another shot).
+  - On-screen words the owner asks for (a headline, a price) go on the words page (`write_words_page`) without refilming. It never stands in for words printed on the product.
+  - The scene playbooks advise describing the product's printed words in the drawing prompt and warn about props with garbled writing.
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
   - The planner and talking-scene playbook suggest bringing the label closer for a show-only shot (`jobs/picture_rules.py:LABEL_RULE`).
-  - A plan that moves a product whose photos show small print gets a warning before filming. The Producer can hold the product still or make the label less prominent and put the essential words on screen (#1146).
+  - A plan that moves a product whose photos show small print gets a warning before filming (`jobs/plan_checks.py:product_motion_warning`): small print can waver when the product moves. If a viewer must read the words in that shot, keep the product still and pin the last frame with the same words; or keep the action and let the words be read in another shot.
   - Open-state rule: the product is shown opened only if a page photo shows it open; otherwise the action mustn't need opening (`jobs/picture_rules.py:PLAN_OPEN_RULE`). The picture check fails a product not ready for its action, or an open part no photo shows.
-- **Proof:** R8 n12 clip 3506, R11 p08 clips 4198 and 4250.
-- **Status:** Playbook and planner guidance on labels. The picture check still asks whether a photo shows the product open.
+- **Proof:** R8 n12 clip 3506, R11 p08 clips 4198 and 4250. A live chat on Dec 7 2026 (a card-making kit whose twelve cards each carry a printed greeting) where the Producer, told "H3 cannot write readable words", drew blank cards; the picture check failed 11 of 12 first pictures for the missing words. The same chat showed what keeps words right:
+
+  | What the Producer did | Result |
+  | --- | --- |
+  | Named the exact words in a picture request | Words correct in 5 of 5 pictures |
+  | Product still, last frame pinned (an end picture with the same words, or a pinned push-in) | Words held through the clip in 3 of 3 shots |
+  | End picture, but a hand swung the card during the clip | Letters slipped mid-clip ("MOVENTS") |
+  | Twelve cards in one frame with a camera zoom of 1.5 to 2.5 times | Letters garbled in 3 of 3 clips |
+  | A real shop photo fitted as the starting picture, then a pinned push-in | Words exact |
+- **Status:** Hard limits corrected (#1436). The `product_words` and `product_words_shot` boxes come with #1437 and #1438. The picture check still asks whether a photo shows the product open.
 
 ## 10. Clip length is fixed, it fills spare time, and it stretches her speech over it
 

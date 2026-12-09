@@ -56,9 +56,14 @@ def test_only_moving_a_product_with_small_print_on_a_usable_photo_warns(
     checked = check_plan(form, library, listed_options=["Small", "Large"])
 
     assert not checked.problems
-    assert (
-        any("small print can waver" in warning.casefold() for warning in checked.warnings) == warns
-    )
+    warnings = [warning.casefold() for warning in checked.warnings]
+    assert any("small print can waver" in warning for warning in warnings) == warns
+    for warning in warnings:
+        if "small print can waver" in warning:
+            assert "pin the last frame with the same words" in warning
+            assert "read in another shot" in warning
+            assert "turned away" not in warning
+            assert "on screen in the edit" not in warning
 
 
 def test_colours_come_from_the_list_and_a_real_photo_keeps_its_colour() -> None:

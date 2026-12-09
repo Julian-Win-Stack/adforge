@@ -162,9 +162,9 @@ def product_motion_warning(scene: ScenePlan, option_photos: Sequence[LibraryEntr
         return ""
     return (
         "Small print can waver when the product moves because the video model redraws "
-        "the label in every frame. Keep the product still and let the camera or nearby "
-        "hands move. Or keep the action, show the product smaller with the label partly "
-        "turned away, and put the words on screen in the edit."
+        "the label in every frame. If a viewer must read the words in this shot, keep the "
+        "product still and pin the last frame with the same words; the camera or nearby "
+        "hands can move. Or keep the action and let the words be read in another shot."
     )
 
 
