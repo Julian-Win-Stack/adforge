@@ -1,7 +1,7 @@
 """The Producer's tool for saving a checked plan."""
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from django.db import transaction
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
@@ -156,6 +156,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
     scenes: Sequence[ReplannedScene] = Field(description="The scenes, in the order they play.")
     _own_length: int | None = PrivateAttr(default=None)
     _story: str = PrivateAttr(default="")
+    # Whether the plan says a container holds the product, so the answer carries its advice.
+    _container_advice: bool = PrivateAttr(default=False)
     # What code changed in the call before saving, one short line each, for the answer.
     _changed: list[str] = PrivateAttr(default_factory=list)
 
@@ -637,6 +639,8 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 + "When ready, start the music and any cast photos still needed. When a picture "
                 "needs a cast photo, start it once that photo is ready."
             )
+        if self._container_advice:
+            result += CONTAINER_ADVICE
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
         # The saved plan and the reply belong to the same checkpoint, even if the
@@ -649,6 +653,19 @@ class _SavedPlan(_PlanTarget, PlanForm):
 
 PER_SHOT_PLACE = "per shot:"
 _PLAN_DETAIL_BOXES = ("story", "message", "place", "riskiest_shot", "clip_look")
+_CONTAINER_BOX = "product_container"
+CONTAINER_ADVICE = (
+    "\n\nThis plan says a container holds or hides the product, so two facts about the "
+    "models matter for it:\n"
+    "- Size: the picture model knows no sizes, so a container drawn without one often comes "
+    "out too small or too big for the product inside. Work out a size that fits the product's "
+    "real size, and give it in the real_size box of every draw_scene_picture call whose "
+    "picture shows the container, compared with the person holding it.\n"
+    "- Starting picture: the video model makes up whatever the starting picture doesn't "
+    "show, so a container that first comes into view in the middle of a clip gets a size and "
+    "look nobody chose. Start every shot that shows the container with it already in the "
+    "starting picture."
+)
 _SCENE_DETAIL_BOXES = ("hands", "words_on_screen", "carries")
 
 
@@ -682,6 +699,13 @@ class _PlanMessage(BaseModel):
         default="",
         description="The scene the picture or video model is most likely to get wrong, why, "
         'and what is filmed instead if it fails twice. "none" when no shot is risky.',
+    )
+    product_container: Literal["yes", "no"] | None = Field(
+        default=None,
+        description="yes when a gift box, bag, wrapping or other container holds or hides the "
+        "product in any shot of this ad, also when it is the product's own bag or case used "
+        "that way; no otherwise. A yes adds what the picture and video models need to draw "
+        "the container to this tool's answer.",
     )
     look: AdLook | None = Field(
         default=None,
@@ -794,6 +818,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         for box, words in detail.items():
             if box not in {"story", "clip_look"} and not words:
                 raise Refused(f"the {box} box is blank.")
+        if self.product_container is None:
+            raise Refused(f"the {_CONTAINER_BOX} box is blank.")
+        detail[_CONTAINER_BOX] = self.product_container
         previous = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
         clip_look = detail.pop("clip_look") or previous.get("clip_look")
         if clip_look:
@@ -851,12 +878,14 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
                     "key_moment_action",
                     "key_moment_face",
                     *_PLAN_DETAIL_BOXES,
+                    _CONTAINER_BOX,
                 }
             )
             | {"scenes": scenes, "look": look}
         )
         normalized._changed = changed
         normalized._story = self.story.strip()
+        normalized._container_advice = self.product_container == "yes"
         return normalized.save_plan(
             call,
             job,

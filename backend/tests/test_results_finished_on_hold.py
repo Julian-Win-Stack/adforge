@@ -12,7 +12,8 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from agents.resume_tool import KEPT_ON_HOLD, SHOWN_ON_HOLD
-from chat.models import Session
+from chat import messages
+from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
 from jobs import notices
 from jobs.models import Job, ProducedItem, SceneStep
@@ -97,7 +98,14 @@ def test_a_picture_finished_on_hold_is_shown_once_when_the_work_carries_on_uncha
     assert shown < started
     [resumed] = results_of("resume")
     assert SHOWN_ON_HOLD in resumed
-    assert "scene 1's starting picture" in resumed
+    # Its result was saved before it was posted, so resume says its chat picture number.
+    posted = Attachment.objects.filter(message__role="agent", scene=1).get()
+    number = next(
+        number
+        for number, picture in messages.chat_pictures(posted.message.session).items()
+        if picture.pk == posted.pk
+    )
+    assert f"scene 1's starting picture (chat picture {number})" in resumed
 
     # Looked at once: a later Pause and resume never shows it again.
     api.post(f"/api/sessions/{session_id}/pause/", {}, format="json")

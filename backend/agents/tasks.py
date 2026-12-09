@@ -989,6 +989,9 @@ def _finish(
                 {"label": picture.label, "key": picture.key}
                 for picture in work.pictures(step, made)
             ]
+        # A picture it just posted says its chat picture number (#1424). One held finishes
+        # unposted: resume's answer says its number once it is posted.
+        step.pictures = messages.with_chat_picture_numbers(session, step.pictures)
         if held:
             step.result = f"{FINISHED_ON_HOLD} {step.result}"
             # Looked at when the producer resumes the work (show_held_results).
@@ -1003,11 +1006,11 @@ def _finish(
 
 def _post_made(
     step: SceneStep, work: StepWork, made: ProducedItem | None, session: Session
-) -> bool:
-    """Show in the chat what the step made, if the chat shows it; whether it posted."""
+) -> Message | None:
+    """Show in the chat what the step made, if the chat shows it: the message that did."""
     shown = work.shown(step, made)
     if not shown:
-        return False
+        return None
     posted = messages.add(
         session,
         role=Message.Role.AGENT,
@@ -1016,7 +1019,7 @@ def _post_made(
     )
     if made is not None and made.kind == ProducedItem.Kind.STARTING_PICTURE:
         picture_progress.land(step.tool_call, posted)
-    return True
+    return posted
 
 
 class HeldResults(NamedTuple):
@@ -1057,9 +1060,13 @@ def show_held_results(session: Session) -> HeldResults:
             )
         else:
             step.held_result = SceneStep.HeldResult.CARRIED_ON
-            looked.shown.append(name)
             work = STEP_WORK.get(step.kind, RETIRED_STEP)
-            if not _post_made(step, work, made, session):
+            posted = _post_made(step, work, made, session)
+            # Its result was saved before it was posted, and may have been given already, so
+            # its number is said here (#1424).
+            numbers = messages.chat_picture_numbers(posted) if posted is not None else {}
+            looked.shown.append(name + messages.as_chat_pictures(list(numbers.values())))
+            if posted is None:
                 # A clip or end picture: the chat shows nothing, but its card is told.
                 step_signals.say_made(step)
         step.save(update_fields=["held_result"])

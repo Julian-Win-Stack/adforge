@@ -361,6 +361,7 @@ class ReadPage(Tool):
                     self.link,
                     on_usable=partial(reply, job) if reply is not None else None,
                     compared_page=kept_page(call.session, self.link),
+                    filter_early=True,
                 )
         except page.PageUnreadable as error:
             post_notice(
@@ -386,7 +387,7 @@ class ReadPage(Tool):
             )
         product_card.start(job, product_page.text)
         with step_lines.showing(call.session, step_lines.READING_AND_PICKING):
-            filtered, picked = filter_and_pick(job, read, product_page)
+            filtered, picked = filter_and_pick(job, read, product_page, checked.filtering)
         for notice, level in picked.notices:
             post_notice(job, notices.PHOTO_PICKER, notice, level)
         # The product's colour list, before any photo is labelled from it (#273 point 2).

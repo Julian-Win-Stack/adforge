@@ -83,7 +83,7 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
         if isinstance(each, ToolUse) and each.tool == "show_close_frame"
     ]
     assert recent_results(fake_model)[-1].pictures == [start]
-    assert f"Whole starting picture {fitted.pk} {SHOWN_EARLIER}" in preview.result
+    assert f"Whole starting picture {fitted.pk} (chat picture 1) {SHOWN_EARLIER}" in preview.result
     [close] = preview.pictures
     assert close.key != start.key
     assert "1200 real pixels" in preview.result and "768 pixels wide" in preview.result
