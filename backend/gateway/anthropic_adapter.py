@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from time import sleep
 from typing import Any, cast
@@ -35,6 +35,7 @@ from adforge.retry import OutsideServiceDown, retry_after
 from .catalog import CLAUDE_MAX_OUTPUT_TOKENS
 from .claude_files import file_ids_for
 from .types import (
+    ChatTooLong,
     Happened,
     ModelRequestFailed,
     Said,
@@ -103,6 +104,9 @@ class AnthropicProvider:
         except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
+            if (too_long := _over_the_input_limit(error)) is not None:
+                tokens, limit = too_long
+                raise ChatTooLong(str(error), tokens=tokens, limit=limit) from error
             raise ModelRequestFailed(str(error)) from error
         logger.info("Claude turn on %s reported %d thinking mismatches", request.model, mismatches)
         return _read_turn(request, reply, mismatches, cache_end)
@@ -117,8 +121,7 @@ class AnthropicProvider:
         compaction: BetaCompactionConfigParam = {"type": "summarize", "instructions": instructions}
         betas: list[AnthropicBetaParam] = [_THINKING_BETA, _COMPACTION_BETA]
 
-        def ask(file_ids: dict[str, str]) -> BetaMessage:
-            messages, _ = _conversation(request, file_ids)
+        def ask(messages: list[dict[str, Any]]) -> BetaMessage:
             return client.beta.messages.create(
                 model=request.model,
                 max_tokens=_SUMMARY_MAX_OUTPUT_TOKENS,
@@ -132,13 +135,13 @@ class AnthropicProvider:
             )
 
         try:
-            file_ids = file_ids_for(client, request)
-            try:
-                reply = ask(file_ids)
-            except anthropic.APIError as error:
-                if not _rejected_file_ids(error, file_ids.values()):
-                    raise
-                reply = ask(_replace_every_file(client, request, file_ids))
+            reply, _ = _with_recovery(
+                client,
+                request,
+                ask,
+                retrying="Claude refused replayed thinking in a summary request; "
+                "asking for the summary again without it.",
+            )
         except _TRANSIENT_API_ERRORS as error:
             raise OutsideServiceDown(str(error)) from error
         except anthropic.APIError as error:
@@ -170,14 +173,31 @@ class AnthropicProvider:
 def _take_with_recovery(
     client: anthropic.Anthropic, request: TurnRequest
 ) -> tuple[Message, int, str]:
+    (reply, mismatches), cache_end = _with_recovery(
+        client,
+        request,
+        lambda messages: _ask(client, request, messages),
+        retrying="Claude refused replayed thinking; taking the turn again without it.",
+    )
+    return reply, mismatches, cache_end
+
+
+def _with_recovery[Reply](
+    client: anthropic.Anthropic,
+    request: TurnRequest,
+    ask: Callable[[list[dict[str, Any]]], Reply],
+    *,
+    retrying: str,
+) -> tuple[Reply, str]:
+    """Ask once, again with every picture uploaded afresh when Claude lost one, and again
+    without the replayed thinking when Claude refuses it (`retrying` says so)."""
     file_ids = file_ids_for(client, request)
     with_thinking = True
     replaced_file = False
     messages, cache_end = _conversation(request, file_ids)
     while True:
         try:
-            reply, mismatches = _ask(client, request, messages)
-            return reply, mismatches, cache_end
+            return ask(messages), cache_end
         except anthropic.APIError as error:
             if not replaced_file and _rejected_file_ids(error, file_ids.values()):
                 file_ids = _replace_every_file(client, request, file_ids)
@@ -193,10 +213,9 @@ def _take_with_recovery(
             without_thinking, cache_end = _conversation(request, file_ids, with_thinking=False)
             if messages == without_thinking:
                 raise
-            detail = "Claude refused replayed thinking; taking the turn again without it."
-            logger.warning("%s", detail)
+            logger.warning("%s", retrying)
             if request.on_reasoning_dropped is not None:
-                request.on_reasoning_dropped(detail)
+                request.on_reasoning_dropped(retrying)
             with_thinking = False
             messages = without_thinking
 
@@ -298,6 +317,20 @@ def _error_body(error: anthropic.APIError) -> dict[str, Any]:
             return detail
         return body
     return {}
+
+
+# Claude's 400 for a request over the model's input limit, e.g.
+# "prompt is too long: 1012345 tokens > 1000000 maximum".
+_OVER_THE_INPUT_LIMIT = re.compile(r"prompt is too long: (\d+) tokens > (\d+) maximum")
+
+
+def _over_the_input_limit(error: anthropic.APIError) -> tuple[int, int] | None:
+    """The request's tokens and the model's limit, when Claude refused it as too long."""
+    if not isinstance(error, anthropic.BadRequestError):
+        return None
+    detail = str(_error_body(error).get("message", error.message))
+    found = _OVER_THE_INPUT_LIMIT.search(detail)
+    return (int(found[1]), int(found[2])) if found else None
 
 
 def _refused_thinking(error: anthropic.BadRequestError) -> bool:

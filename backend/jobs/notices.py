@@ -85,6 +85,8 @@ REPLY = _owner("reply", failure=False)
 OWNER_LINE_CHANGED = _owner("owner_line_changed", failure=False)
 # Its why is the developer's: PRODUCER_GAVE_UP.
 PRODUCER_STOPPED = _owner("producer_stopped", failure=False)
+# The chat is over Claude's input limit; its details are PRODUCER_GAVE_UP's.
+CHAT_FULL = _owner("chat_full", failure=False)
 # The service's filter exhausted required work; its details are PRODUCER_GAVE_UP's.
 AD_BLOCKED_BY_FILTER = _owner("ad_blocked_by_filter", failure=False)
 # A required step in one of several ads is waiting for the owner's next message.

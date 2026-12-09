@@ -17,7 +17,7 @@ from agents.tasks import restart_dead_producers
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import BlockedBySafetyFilter, Summary, ToolUse
+from gateway.types import BlockedBySafetyFilter, ModelRequestFailed, Summary, ToolUse
 from jobs import notices
 
 from .conftest import chat, recorded
@@ -139,7 +139,7 @@ def test_the_next_turn_compacts_only_when_the_picture_count_exceeds_500(
         assert len(request.images) == 500
 
 
-def test_a_failed_safety_summary_keeps_the_history_and_is_not_retried(
+def test_a_failed_safety_summary_keeps_the_history_and_is_asked_once_per_turn_start(
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
@@ -165,12 +165,49 @@ def test_a_failed_safety_summary_keeps_the_history_and_is_not_retried(
     )
     say("Make the headline shorter.")
 
-    create.assert_called_once()
+    # The filter's retry starts the turn afresh, so the failed summary is asked for again.
+    assert create.call_count == 2
     [attempt] = ProducerSummary.objects.all()
     assert attempt.outcome == ProducerSummary.Outcome.FAILED
-    assert len(recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)) == 1
+    assert len(recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)) == 2
     for request in fake_model.turns_taken[-2:]:
         assert request.handoff.conversation[: len(original)] == original
+
+
+def test_a_failed_safety_summary_is_tried_again_on_the_next_turn(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    anthropic_client: MagicMock,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    _saved_tool_turns(session)
+    fake_model.INPUT_TOKENS = 800_000
+    fake_model.respond("produce", turn(says="The plans are ready."))
+    say("Tell me where we are.")
+    create = anthropic_client.beta.messages.create
+    create.return_value = _summary_reply()
+    # Claude refuses the over-long request, so the chat has no newer successful turn.
+    fake_model.respond("produce", ModelRequestFailed("prompt is too long: 1000123 tokens"))
+    say("Make the headline shorter.")
+    [attempt] = ProducerSummary.objects.all()
+    assert attempt.outcome == ProducerSummary.Outcome.FAILED
+    failed_call = attempt.model_call
+
+    create.return_value = _summary_reply(_BLOCK)
+    fake_model.INPUT_TOKENS = 1_000
+    fake_model.respond("produce", turn(says="I can make that change."))
+    say("Are you still there?")
+
+    assert create.call_count == 2
+    attempt.refresh_from_db()
+    assert attempt.outcome == ProducerSummary.Outcome.SAVED
+    assert attempt.model_call is not None and attempt.model_call != failed_call
+    assert failed_call is not None and failed_call.decision == ProducerSummary.Outcome.FAILED
+    history = fake_model.turns_taken[-1].handoff.conversation
+    assert isinstance(history[0], Summary) and history[0].block == _BLOCK
+    assert chat(api, session_id)[-1] == ("agent", "I can make that change.")
 
 
 def test_a_safety_summary_notices_when_the_kept_history_still_has_too_many_pictures(
@@ -337,7 +374,7 @@ def test_a_pause_during_a_safety_summary_discards_it_without_starting_the_turn(
     assert len(recorded(api, session_id, kind=notices.TURN_CUT.name)) == 1
 
 
-def test_a_replacement_worker_marks_an_abandoned_safety_summary_failed(
+def test_a_replacement_worker_asks_again_for_an_abandoned_safety_summary(
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
@@ -349,7 +386,6 @@ def test_a_replacement_worker_marks_an_abandoned_safety_summary_failed(
     fake_model.INPUT_TOKENS = 800_000
     fake_model.respond("produce", turn(says="The plans are ready."))
     say("Tell me where we are.")
-    original = fake_model.turns_taken[-1].handoff.conversation
     create = anthropic_client.beta.messages.create
     create.side_effect = WorkerStopped
     with pytest.raises(WorkerStopped):
@@ -358,14 +394,18 @@ def test_a_replacement_worker_marks_an_abandoned_safety_summary_failed(
     assert attempt.outcome == ProducerSummary.Outcome.PENDING
     the_producer_died(session_id)
 
+    create.side_effect = None
+    create.return_value = _summary_reply(_BLOCK)
     fake_model.INPUT_TOKENS = 1_000
     fake_model.respond("produce", turn(says="I can make that change."))
     restart_dead_producers()
 
-    create.assert_called_once()
+    # The replacement worker asks for the abandoned summary again before its turn.
+    assert create.call_count == 2
     attempt.refresh_from_db()
-    assert attempt.outcome == ProducerSummary.Outcome.FAILED
-    assert fake_model.turns_taken[-1].handoff.conversation[: len(original)] == original
+    assert attempt.outcome == ProducerSummary.Outcome.SAVED
+    history = fake_model.turns_taken[-1].handoff.conversation
+    assert isinstance(history[0], Summary) and history[0].block == _BLOCK
     [notice] = recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)
     assert "previous worker" in notice[1]
 

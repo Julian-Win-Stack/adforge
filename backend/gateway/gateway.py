@@ -332,12 +332,9 @@ def take_turn(
     reasoning_dropped = False
 
     def drop_reasoning(detail: str) -> None:
-        from chat.models import Message
-        from jobs import notices
-
         nonlocal reasoning_dropped
         reasoning_dropped = True
-        notices.record(session, notices.REASONING_DROPPED, detail, Message.Level.PROBLEM)
+        _reasoning_dropped(session, detail)
 
     model = catalog.MODEL_FOR_PURPOSE[purpose]
     provider = _agents(model)
@@ -464,6 +461,13 @@ def _record_claude_failure(
     notices.record(session, kind, str(error), Message.Level.PROBLEM)
 
 
+def _reasoning_dropped(session: Session, detail: str) -> None:
+    from chat.models import Message
+    from jobs import notices
+
+    notices.record(session, notices.REASONING_DROPPED, detail, Message.Level.PROBLEM)
+
+
 def _file_rejected(session: Session) -> None:
     from chat.models import Message
     from jobs import notices
@@ -496,6 +500,7 @@ def summarize_producer(
         handoff,
         tuple(tools),
         tuple(shown),
+        on_reasoning_dropped=partial(_reasoning_dropped, session),
         on_file_rejected=partial(_file_rejected, session),
         load_image=_load,
     )

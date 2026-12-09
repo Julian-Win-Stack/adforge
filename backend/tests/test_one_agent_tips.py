@@ -91,6 +91,18 @@ def test_the_page_delivers_the_relationship_tip_without_discouraging_hand_action
     assert page.count(people) == 1
 
 
+def test_the_product_shot_tips_on_the_page_give_no_clasp_as_a_hand_action_to_film(
+    producer: ScriptedProducer, product_page_url: str
+) -> None:
+    _card_shown(producer, product_page_url)
+
+    page = ToolCall.objects.get(tool="read_page").result
+    assert playbooks.read("product-shot") in page
+    [hand_row] = [line for line in page.splitlines() if "Hands doing one small thing" in line]
+    assert "clasp" not in hand_row
+    assert "The model invents any side or part no photo shows (a back, an inside, a clasp" in page
+
+
 @pytest.mark.parametrize(
     ("who", "spoken_lines", "show_face"),
     [

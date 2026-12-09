@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 
+import anthropic
 import pytest
 from anthropic.types.beta import BetaMessage
 from celery.app.task import Task
@@ -29,7 +30,7 @@ from jobs import notices
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from .conftest import photo, recorded, without_fact_notes
-from .test_anthropic_provider import answer
+from .test_anthropic_provider import answer, status_error
 from .test_producer_see import _library_picture, _see
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -597,3 +598,58 @@ def test_the_first_turn_after_a_summary_does_not_raise_a_warm_cache_miss(
         assert not recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name)
         take("One more change.")
     assert len(recorded(api, session_id, kind=notices.CLAUDE_CACHE_MISS.name)) == 1
+
+
+_REFUSED_THINKING = (
+    "messages.1.content.0: Invalid signature in thinking block: the system prompt, "
+    "tools list and earlier messages differ from when it was written."
+)
+
+
+@pytest.mark.parametrize("refusal", [_REFUSED_THINKING, "messages: too many images."])
+def test_a_summary_refused_over_its_thinking_is_asked_again_without_it(
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    advance: Callable[[int], None],
+    anthropic_client: MagicMock,
+    api: APIClient,
+    refusal: str,
+) -> None:
+    session = Session.objects.get(pk=session_id)
+    fake_model.INPUT_TOKENS = 300_000
+    _work(fake_model, _READ, _READ, _READ, _READ)
+    say("I want the ad to be red.")
+    advance(240)
+    create = anthropic_client.beta.messages.create
+    create.side_effect = [
+        status_error(400, anthropic.BadRequestError, refusal),
+        _summary_reply(_BLOCK),
+    ]
+
+    _check(session)
+
+    sent = [
+        [block["type"] for message in call.kwargs["messages"] for block in message["content"]]
+        for call in create.call_args_list
+    ]
+    assert "thinking" in sent[0]
+    attempt = session.producer_summaries.get()
+    if refusal != _REFUSED_THINKING:
+        # Any other refusal fails as before, with no second request.
+        assert len(sent) == 1
+        assert attempt.outcome == ProducerSummary.Outcome.FAILED
+        assert recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)
+        assert not recorded(api, session_id, kind=notices.REASONING_DROPPED.name)
+        return
+    assert len(sent) == 2 and "thinking" not in sent[1]
+    assert sent[1] == [kind for kind in sent[0] if kind != "thinking"]
+    assert attempt.outcome == ProducerSummary.Outcome.SAVED and attempt.block == _BLOCK
+    [(_, detail)] = recorded(api, session_id, kind=notices.REASONING_DROPPED.name)
+    assert "summary" in detail
+    assert not recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)
+
+    fake_model.respond("produce", turn(says="I'll make that change."))
+    say("Add the price at the end.")
+    compacted = fake_model.turns_taken[-1].handoff.conversation
+    assert isinstance(compacted[0], Summary) and compacted[0].block == _BLOCK
