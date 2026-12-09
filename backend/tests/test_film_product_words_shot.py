@@ -117,6 +117,21 @@ def test_a_words_shot_comes_back_with_the_listed_words_and_the_next_step(
     assert "never blank" in back
 
 
+def test_a_words_shot_from_another_scenes_picture_comes_back_with_its_words(
+    planned: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    first = drawn(planned, product_words=MUG_WORDS)
+    planned.told(
+        "Film scene 2 from it.",
+        film(2, picture=first.pk, product_words_shot=WORDS_SHOT),
+        "Filming.",
+    )
+    planned.steps.run_next()
+
+    back = recent_results(fake_model)[-1].text
+    assert LISTED in back and "camera still" in back
+
+
 def test_an_action_shot_comes_back_without_the_words_part(
     planned: ScriptedProducer, fake_model: FakeModel
 ) -> None:

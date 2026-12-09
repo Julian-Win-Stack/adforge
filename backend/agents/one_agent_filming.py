@@ -136,8 +136,9 @@ FILM_END_PICTURE_HELP = (
     "this exact picture, so everything that moves must end as shown without undoing itself. "
     "To hold the product's look, preview a crop with show_close_frame and use a pinned move."
 )
-WORDS_SHOT = "words must be read"
-ACTION_SHOT = "action shot"
+WordsShot = Literal["words must be read", "action shot"]
+WORDS_SHOT: WordsShot = "words must be read"
+ACTION_SHOT: WordsShot = "action shot"
 FILM_WORDS_SHOT_HELP = (
     "Asked when this starting picture was drawn with product words listed. Can a viewer read "
     "those words on a phone in the starting picture, and is this shot there to show them? "
@@ -334,9 +335,7 @@ class FilmScene(AdTool):
         description="Close frame number from show_close_frame when moving to or from a crop.",
     )
     owner_asked: bool = Field(default=False, description="True when filming for an owner's change.")
-    product_words_shot: Literal["words must be read", "action shot"] | None = Field(
-        default=None, description=FILM_WORDS_SHOT_HELP
-    )
+    product_words_shot: WordsShot | None = Field(default=None, description=FILM_WORDS_SHOT_HELP)
 
     _saved_before_words_shot: bool = PrivateAttr(default=False)
 
