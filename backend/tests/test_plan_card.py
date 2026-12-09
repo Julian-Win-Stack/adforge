@@ -685,9 +685,8 @@ def test_the_card_refuses_a_negative_shot_and_the_owner_can_approve_a_short_posi
             {"ideas": _first_idea(shots=[{**shots_for(15)[0], "shows": " "}])},
             "needs at least one shot with what it shows",
         ),
-        ({"option_named": "Invisible"}, "'Invisible' is not one of the page's product options."),
     ],
-    ids=["no ideas", "no usable shots", "unknown option"],
+    ids=["no ideas", "no usable shots"],
 )
 def test_a_card_that_cannot_show_is_still_refused(
     change: dict[str, Any],
@@ -1900,7 +1899,7 @@ def test_fixing_option_questions_keeps_the_first_and_drops_blank_choices_with_th
     assert _the_card(api, session_id)["state"] == "open"
 
 
-def test_trimming_blank_choices_does_not_hide_a_broken_option_mapping(
+def test_an_option_list_that_does_not_match_the_choices_is_dropped_and_the_card_shows(
     producer: ScriptedProducer,
     labelled_page: str,  # noqa: F811 (the fixture)
     api: APIClient,
@@ -1916,23 +1915,136 @@ def test_trimming_blank_choices_does_not_hide_a_broken_option_mapping(
         producer,
         labelled_page,
         ["Jade", "Rose quartz"],
-        (
-            "show_plan_card",
-            {
-                **CARD,
-                "questions": [
-                    {"asks": " ", "choices": ["Yes", "No"], "pick": 1, "product_options": None},
-                    question,
-                ],
-            },
+        turn(
+            calls=[
+                (
+                    "show_plan_card",
+                    {
+                        **CARD,
+                        "questions": [
+                            {
+                                "asks": " ",
+                                "choices": ["Yes", "No"],
+                                "pick": 1,
+                                "product_options": None,
+                            },
+                            question,
+                        ],
+                    },
+                )
+            ]
         ),
-        "I'll fix which choice names each stone.",
     )
 
-    [refused] = results_of("show_plan_card")
-    assert "question 2 needs one of the page's product options or all for each choice." in refused
-    assert len(recorded(api, session_id, kind="plan_card_invalid")) == 1
-    assert not _cards(api, session_id)
+    [shown] = results_of("show_plan_card")
+    assert "Code changed:" in shown and "The Ideas card is shown." in shown
+    assert (
+        "question 2 gave 2 product options for 3 choices, so its option list was dropped and "
+        "it asks in plain choices; every product photo stays usable for its choices"
+    ) in shown
+    assert not recorded(api, session_id, kind="plan_card_invalid")
+    assert len(recorded(api, session_id, kind="plan_card_adjusted")) == 1
+    saved = PlanCard.objects.get(session_id=session_id).card
+    [stone] = [q for q in saved["questions"] if q["asks"] == "Which stone?"]
+    assert stone["choices"] == ["Jade", "Rose quartz"] and "product_options" not in stone
+
+
+def test_an_option_named_that_the_page_does_not_sell_is_dropped_and_the_card_shows(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811 (the fixture)
+) -> None:
+    from jobs import library_items
+
+    written = 'Jade pendant 18"'
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        turn(calls=[("show_plan_card", {**_option_card(None, written), "why": "Read."})]),
+    )
+
+    [shown] = results_of("show_plan_card")
+    assert "The Ideas card is shown." in shown
+    assert (
+        f"option_named was {written!r}, which is not one of the page's product options "
+        "(Jade; Rose quartz), so the card decides no option and every product photo stays usable"
+    ) in shown
+    assert not recorded(api, session_id, kind="plan_card_invalid")
+    assert len(recorded(api, session_id, kind="plan_card_adjusted")) == 1
+    card = _the_card(api, session_id)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    assert _answer(api, session_id, card["id"], use_picks=True).status_code == 201
+
+    job = Job.objects.get()
+    assert not _chosen().get("product_option")
+    assert not job.product_option
+    assert len(library_items.originals(job)) == 3
+
+
+def test_default_title_on_a_page_with_no_options_shows_the_card_in_one_call(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url, card={**CARD, "option_named": "Default Title"})
+
+    [shown] = results_of("show_plan_card")
+    assert "The Ideas card is shown." in shown
+    assert (
+        "option_named was 'Default Title', which is not one of the page's product options "
+        "(the page sells no options), so the card decides no option and every product photo "
+        "stays usable"
+    ) in shown
+    assert not recorded(api, session_id, kind="plan_card_invalid")
+    assert len(recorded(api, session_id, kind="plan_card_adjusted")) == 1
+    saved = PlanCard.objects.get(session_id=session_id).card
+    assert saved["option_named"] == ""
+
+
+@pytest.mark.parametrize(("picked", "narrowed"), [(0, "Jade"), (1, "")], ids=["page", "not"])
+def test_a_choice_whose_option_the_page_does_not_sell_narrows_nothing(
+    picked: int,
+    narrowed: str,
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811 (the fixture)
+    api: APIClient,
+    session_id: str,  # noqa: F811 (the fixture)
+) -> None:
+    from jobs import library_items
+
+    question = {
+        "asks": "Which stone?",
+        "choices": ["Jade", "Rose quartz 18 inch"],
+        "product_options": ["Jade", "Rose quartz 18 inch"],
+        "pick": 1,
+    }
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        turn(calls=[("show_plan_card", {**_option_card(question), "why": "Read."})]),
+    )
+
+    [shown] = results_of("show_plan_card")
+    assert "The Ideas card is shown." in shown
+    assert (
+        "question 1's product option 'Rose quartz 18 inch' is not one of the page's product "
+        "options (Jade; Rose quartz), so that choice uses 'all' and every product photo stays "
+        "usable for it"
+    ) in shown
+    assert not recorded(api, session_id, kind="plan_card_invalid")
+    card = _the_card(api, session_id)
+    assert card["questions"][2]["choices"] == ["Jade", "Rose quartz 18 inch"]
+    producer.fake_model.respond("produce", turn(says="On it."))
+
+    answered = _answer(api, session_id, card["id"], choices={"question_1": picked, "plan": 0})
+
+    assert answered.status_code == 201, answered.json()
+    job = Job.objects.get()
+    assert product_options.chosen(job) == narrowed
+    originals = _numbers(library_items.originals(job))
+    assert ("The rose quartz pendant from the back." in originals) == (not narrowed)
+    assert len(originals) == (2 if narrowed else 3)
 
 
 def test_all_of_the_options_narrows_nothing(
