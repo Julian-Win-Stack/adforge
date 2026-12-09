@@ -21,7 +21,16 @@ from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
 from accounts.auth import signed_in
 from adforge import file_store
-from agents import card_picks, dropped_ads, one_agent_scenes, page_panel, pause, plan_card, send_now
+from agents import (
+    card_picks,
+    dropped_ads,
+    one_agent_scenes,
+    page_panel,
+    pause,
+    plan_card,
+    producer_summary,
+    send_now,
+)
 from agents.models import REPLAN_GO, ToolCall
 from agents.tasks import (
     another_session_is_busy,
@@ -1278,6 +1287,7 @@ def _send(session: Session, sending: SendSerializer) -> Response:
             send_now.send_now(session, message)
         # Whatever they sent, their message ends the pause: the producer reads it first.
         pause.clear(session, message)
+        producer_summary.tell_owner_if_summarizing(session)
         # Only once the message is saved: a producer about to stop either finds it, or has
         # already stopped, and one is started here.
         wake_producer(str(session.pk))

@@ -1149,3 +1149,22 @@ def test_a_summary_stream_that_drops_is_a_passing_outage_and_is_not_sent_again(
         AnthropicProvider().summarize(request([Said(by="user", text="Keep working.")]), "Summarize")
 
     assert len(sent) == 1
+
+
+def test_a_summary_stream_that_reports_overload_is_a_passing_outage(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings
+) -> None:
+    sent = []
+
+    def send(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        return httpx2.Response(
+            200, headers={"Content-Type": "text/event-stream"}, content=stream_reply(error=True)
+        )
+
+    install_transport(monkeypatch, settings, send)
+
+    with pytest.raises(OutsideServiceDown, match="Busy"):
+        AnthropicProvider().summarize(request([Said(by="user", text="Keep working.")]), "Summarize")
+
+    assert len(sent) == 1

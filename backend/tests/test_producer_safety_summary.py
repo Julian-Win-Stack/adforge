@@ -13,8 +13,9 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ProducerSummary, RefusedPicture, SystemNote, ToolCall
+from agents.producer_summary import SUMMARIZING_LINE
 from agents.tasks import restart_dead_producers
-from chat.models import Session
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, ModelRequestFailed, Said, Summary, ToolUse
@@ -393,12 +394,9 @@ def test_a_safety_summary_that_finishes_after_the_owner_wrote_is_kept(
     create = anthropic_client.beta.messages.create
 
     def summarize(**_: object) -> object:
-        sent = api.post(
-            f"/api/sessions/{session_id}/messages/",
-            {"text": "Are you still working on it?"},
-            format="json",
-        )
-        assert sent.status_code == 201, sent.json()
+        for text in ("Are you still working on it?", "Hello?"):
+            sent = api.post(f"/api/sessions/{session_id}/messages/", {"text": text}, format="json")
+            assert sent.status_code == 201, sent.json()
         if send_now:
             seq = sent.json()["message"]["seq"]
             pressed = api.post(
@@ -421,6 +419,20 @@ def test_a_safety_summary_that_finishes_after_the_owner_wrote_is_kept(
     said = [item.text for item in history if isinstance(item, Said) and item.by == "user"]
     assert any("Are you still working on it?" in text for text in said)
     assert not recorded(api, session_id, kind=notices.CLAUDE_SUMMARY_FAILED.name)
+    # The owner is told once why this reply is slow, after the first message they sent.
+    lines = Message.objects.filter(session_id=session_id, text=SUMMARIZING_LINE)
+    assert lines.count() == 1
+    first_sent = Message.objects.get(session_id=session_id, text="Are you still working on it?")
+    assert lines.get().seq > first_sent.seq
+
+
+def test_a_message_while_no_summary_runs_gets_no_summarizing_line(
+    session_id: str, fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn(says="The plans are ready."))
+    say("Tell me where we are.")
+
+    assert not Message.objects.filter(session_id=session_id, text=SUMMARIZING_LINE).exists()
 
 
 def test_a_replacement_worker_asks_again_for_an_abandoned_safety_summary(

@@ -28,6 +28,10 @@ _AFTER_DELIVERY_KEEP = 3
 _SAFETY_KEEP = 12
 RECOVERY_WITH_PHOTOS = "The photos in use follow."
 RECOVERY_WITHOUT_PHOTOS = "No shop or owner photos need to be shown again."
+SUMMARIZING_LINE = (
+    "This chat has gotten long, so I'm tidying up my notes first. "
+    "This reply will take a little longer than usual, just this once."
+)
 
 
 @dataclass(frozen=True)
@@ -176,6 +180,27 @@ def _try_again(attempt: ProducerSummary, gathered_at: datetime, fields: dict[str
     if claimed:
         attempt.refresh_from_db()
     return bool(claimed)
+
+
+def tell_owner_if_summarizing(session: Session) -> None:
+    """Tell the owner, once per safety summary, that the reply to the message they just
+    sent waits on it. Called under the session's lock as their message is kept."""
+    attempt = (
+        session.producer_summaries.filter(
+            reason=ProducerSummary.Reason.SAFETY_LINE, outcome=ProducerSummary.Outcome.PENDING
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if attempt is None:
+        return
+    told = any(
+        warning.get("kind") == notices.SUMMARIZING_LONG_CHAT.name
+        and datetime.fromisoformat(warning["at"]) >= attempt.created_at
+        for warning in notices.warnings_for(session)
+    )
+    if not told:
+        notices.record(session, notices.SUMMARIZING_LONG_CHAT, SUMMARIZING_LINE, Message.Level.INFO)
 
 
 def report_remaining_input(session: Session, gathered_at: datetime) -> None:
