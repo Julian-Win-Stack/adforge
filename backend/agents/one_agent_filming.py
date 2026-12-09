@@ -759,10 +759,16 @@ def finished(step: SceneStep, clip: ProducedItem | None) -> ToolResult:
     )
     notes = retry_notes(step, row, finding=has_finding)
     filed = one_agent_changes.result(run, step)
+    now = scene_now_line(step.scene, finishing=step)
     return ToolResult(
-        f"Scene {step.scene.number}. {result.text}{words}{notes}{filed}",
+        f"Scene {step.scene.number}. {result.text}{words}{notes}{filed}{now}",
         result.pictures,
     )
+
+
+def scene_now_line(scene: Scene, *, finishing: SceneStep | None = None) -> str:
+    """The scene's state after a try, a kept clip or a reused one, as its own line."""
+    return f"\nScene {scene.number} now: {one_agent_note.scene_now(scene, finishing=finishing)}"
 
 
 def retry_notes(step: SceneStep, row: AgentFixTry, *, finding: bool) -> str:
@@ -930,8 +936,13 @@ class ReuseSceneClip(AdTool):
                 else:
                     work.finish_with_clip(scene, reused)
         caution = reusable_media.failed_picture_notes([reused.picture] if reused.picture else [])
+        assert reused.scene_id is not None
         answer = f"Kept clip {reused.pk} for scene {self.scene}, reusing clip {self.clip}."
-        return answer + (f" {caution}" if caution else "")
+        return (
+            answer
+            + (f" {caution}" if caution else "")
+            + scene_now_line(Scene.objects.get(pk=reused.scene_id))
+        )
 
 
 class _SeenFirst(BaseModel):
@@ -1067,7 +1078,8 @@ class KeepSceneClip(AdTool, KeepClip, _SeenFirst):
                 call,
                 run,
                 f"Kept {label} for scene {scene.number}.\n{note}{action_note}{shortfall}"
-                + (f"\n{mark_note}" if mark_note else ""),
+                + (f"\n{mark_note}" if mark_note else "")
+                + scene_now_line(Scene.objects.get(pk=scene.pk)),
             )
 
     def _action_cut(

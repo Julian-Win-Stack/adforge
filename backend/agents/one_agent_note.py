@@ -143,7 +143,25 @@ def scene_settled(scene: Scene) -> bool:
     return bool(run is not None and run.finished_at is not None and _give_up(scene, run))
 
 
-def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str], _SceneWork]:
+def scene_now(scene: Scene, *, finishing: SceneStep | None = None) -> str:
+    """The scene's state as the note's scene line gives it: what is kept or being made, the
+    latest try, and the tries used with what the next try is. `finishing` is a step whose end
+    is being written now, so it no longer counts as running."""
+    saved: list[ProducedItem] = []
+    if scene.job.session_id is not None:
+        saved = list(
+            reusable_media.pictures(scene.job.session_id)
+            .filter(job=scene.job, scene=scene)
+            .only("kind", "scene_id")
+            .order_by("pk")
+        )
+    states, _ = _scene_state(scene, saved, finishing=finishing)
+    return " ".join(states)
+
+
+def _scene_state(
+    scene: Scene, saved: Sequence[ProducedItem], *, finishing: SceneStep | None = None
+) -> tuple[list[str], _SceneWork]:
     run = latest_run(scene)
     given_up = _give_up(scene, run) if run is not None and run.finished_at is not None else ""
     if scene.kind == Scene.Kind.TEXT:
@@ -161,13 +179,7 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
             if scene.pk == scene.job.key_moment_id
             else None
         )
-        milliseconds = (clip.seconds or 0.0) * 1000
-        # Round down so a window as long as the clip reads as fitting inside it.
-        duration = (
-            f"{floor(milliseconds) / 1000:g} s long."
-            if isfinite(milliseconds) and milliseconds > 0
-            else ""
-        )
+        duration = _length(clip)
         return [
             selected,
             *([f"Key moment at clip seconds {marked[0]:g} to {marked[1]:g}."] if marked else []),
@@ -183,9 +195,12 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
         states.append(f"Picture {picture.pk}.")
         if status := (picture.ruling or {}).get("status"):
             states.append(f"Picture check: {status}.")
-    running = scene.steps.filter(
+    in_work = scene.steps.filter(
         kind__in=_MAKING, status=SceneStep.Status.RUNNING, **SceneStep.made_for(scene)
-    ).first()
+    )
+    if finishing is not None:
+        in_work = in_work.exclude(pk=finishing.pk)
+    running = in_work.first()
     if running is not None:
         making = "Filming" if running.kind == SceneStep.Kind.FILM_SCENE else "Making the picture"
         states.append(f"{making}.")
@@ -208,6 +223,9 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
         ):
             if attempt.clip is not None:
                 states.append(f"Try {attempt.number}: {_clip_finding(attempt.clip)}.")
+                states.append(f"Clip {attempt.clip.pk}.")
+                if duration := _length(attempt.clip):
+                    states.append(duration)
             elif attempt.step is not None and attempt.step.reason:
                 states.append(
                     f"Try {attempt.number} failed: {_short(attempt.step.reason, words=12)}."
@@ -231,6 +249,14 @@ def _scene_state(scene: Scene, saved: Sequence[ProducedItem]) -> tuple[list[str]
     used = run.clips if run is not None else 0
     states.append(_tries_left(used, running=running is not None))
     return states, _SceneWork.MAKING
+
+
+def _length(clip: ProducedItem) -> str:
+    milliseconds = (clip.seconds or 0.0) * 1000
+    # Round down so a window as long as the clip reads as fitting inside it.
+    if isfinite(milliseconds) and milliseconds > 0:
+        return f"{floor(milliseconds) / 1000:g} s long."
+    return ""
 
 
 def _kept_try(scene: Scene, clip: ProducedItem) -> int | None:
