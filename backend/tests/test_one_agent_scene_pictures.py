@@ -653,6 +653,7 @@ def test_a_blank_real_size_is_refused_before_any_work(
     [refused] = results_of("draw_scene_picture")
     assert refused.startswith("Refused:")
     assert "real_size" in refused and "size" in refused.casefold()
+    assert "holds or wraps the product" in refused
     assert not steps.held
     assert not SceneStep.objects.exists()
     assert not handoffs("draw_scene_picture")
@@ -675,6 +676,34 @@ def test_the_draw_form_asks_for_the_real_size_before_the_description(
     fields = list(schema["properties"])
     assert fields.index("real_size") < fields.index("description")
     assert schema["properties"]["real_size"]["description"] == REAL_SIZE_BOX
+    box = REAL_SIZE_BOX.casefold()
+    assert "gift box, bag, wrapping or case" in box
+    assert "worked out from the product's real size" in box
+    assert "person holding or receiving it" in box
+    assert "hidden inside" in box
+    assert "neither the product nor anything holding it is in this picture" in box
+    assert "when the product is not in this picture, say so" not in box
+
+
+def test_a_gift_box_hiding_the_product_gets_its_size_drawn_and_repeated(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    gift_box = (
+        "The product is hidden inside a wrapped gift box, worked out from the product's real "
+        "size: about 30 x 12 x 10 cm, as long as her forearm and held easily in both hands."
+    )
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw(real_size=gift_box)]))
+    say("Draw the gift scene.")
+    steps.run_next()
+
+    [drawn] = handoffs("draw_scene_picture")
+    assert REAL_SIZE_LINE.format(size=gift_box) in drawn["prompt"]
+    [finished] = recent_results(fake_model)
+    assert gift_box in finished.text
+    assert "Compare the sizes in the picture with it before filming" in finished.text
+    assert "product's size" not in finished.text
 
 
 def test_a_draw_saved_before_the_real_size_box_still_draws(

@@ -56,7 +56,9 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    shop photo when selected for fit, and product photos for design. The Producer calls
    `draw_scene_picture`
    with the scene, the product's real size in this picture (its whole size, against what is
-   beside it, and where it sits in the frame), its own description and any specific references.
+   beside it, and where it sits in the frame) and the size of whatever holds or wraps it (a gift
+   box, bag or wrapping, worked out from the product's size and compared with the person holding
+   it, also when the product is hidden inside), its own description and any specific references.
    The picture model knows no sizes, so code hands the size words to it beside the description
    and repeats them when the picture comes back; only a blank size box is refused. The tool adds saved
    product references and every visible cast member's saved picture, then reports the picture
