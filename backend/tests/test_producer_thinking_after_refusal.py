@@ -14,21 +14,16 @@ from rest_framework.test import APIClient
 from agents import loop, producer_summary
 from agents.models import ProducerSummary
 from agents.producer import PRODUCER
+from chat import session_copy
 from chat.models import Session
 from gateway.models import ModelCall
 from jobs import notices
 
 from .conftest import recorded
 from .test_anthropic_provider import answer, status_error
-from .test_producer_summary import _BLOCK, _summary_reply
+from .test_producer_summary import _BLOCK, _REFUSED_THINKING, _summary_reply
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-# The wording Claude gave on the live app; `_refused_thinking` matches it.
-REFUSED = (
-    "messages.3.content.0: Invalid signature in thinking block: the system prompt, "
-    "tools list and earlier messages differ from when it was written."
-)
 
 
 def thinking(name: str) -> dict[str, Any]:
@@ -51,7 +46,7 @@ def calls(name: str) -> Any:
 
 
 def refused() -> anthropic.APIStatusError:
-    return status_error(400, anthropic.BadRequestError, REFUSED)
+    return status_error(400, anthropic.BadRequestError, _REFUSED_THINKING)
 
 
 @pytest.fixture
@@ -209,3 +204,26 @@ def test_a_summary_leaves_out_the_thinking_before_the_mark(
 
     [summary_request] = create.call_args_list
     assert thoughts(summary_request.kwargs["messages"]) == ["after"]
+
+
+def test_a_copied_chat_keeps_leaving_out_the_refused_thinking(
+    api: APIClient,
+    session_id: str,
+    say: Callable[..., None],
+    sent: list[list[dict[str, Any]]],
+    replies: Callable[..., None],
+) -> None:
+    replies(calls("before"), answer("Read it."))
+    say("Look at the page.")
+    replies(refused(), calls("after"), answer("Done."))
+    say("Make it red.")
+
+    copy = session_copy.copy(Session.objects.get(pk=session_id))
+    mark = len(sent)
+    replies(answer("Copied."))
+    posted = api.post(f"/api/sessions/{copy.pk}/messages/", {"text": "Go on."}, format="json")
+    assert posted.status_code == 201, posted.json()
+
+    assert [thoughts(each) for each in sent[mark:]] == [["after"]]
+    # Only the original's notice, copied with the chat.
+    assert len(recorded(api, str(copy.pk), kind=notices.REASONING_DROPPED.name)) == 1
