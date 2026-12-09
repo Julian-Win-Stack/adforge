@@ -6,10 +6,10 @@ from jobs import library_items, photo_quality, real_photo, scene_references
 from jobs.library import LibraryEntry
 from jobs.models import Scene
 
-from . import asked_changes, one_agent_note
+from . import asked_changes
 from .models import ToolCall
 
-MIN_REAL_PIXELS = 600
+MIN_REAL_PIXELS = 400
 
 _PHOTO_NUMBER = r"(?:library (?:item |photo )?|photo(?: number)? )#?\s*(\d+)\b"
 _AD_NUMBER = r"ad (?:number )?#?\s*(\d+)\b"
@@ -28,16 +28,6 @@ _USE_AS_SHOT = re.compile(
     rf"|start (?:the scene|the shot|{_SCENE_NUMBER}){_SCOPE} with {_PICTURE}){_SCOPE}"
     r"(?:, please)?[.!?]?"
 )
-
-
-def allowed_by_plan(scene: Scene, item: LibraryEntry) -> bool:
-    """A new product shot can use a plain shop photo it already planned to start from."""
-    return not (
-        item.alone == "yes"
-        and item.number != scene.start_photo
-        and (scene.distance or scene.product_setting or scene.owner_shot_permissions)
-        and one_agent_note.shows_product_only(scene)
-    )
 
 
 def real_pixels(
@@ -67,7 +57,6 @@ def alternative(
             item.number in excluded
             or not library_items.is_original_shop_photo(item)
             or (selected.option and item.option not in ("", selected.option))
-            or not allowed_by_plan(scene, item)
         ):
             continue
         candidate = photo_quality.measure_file(scene.job, item.file)
