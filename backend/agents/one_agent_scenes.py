@@ -318,6 +318,11 @@ PRODUCT_WORDS_BLANK = (
     f'"{NONE_IN_VIEW}" when this shot shows no words on the product.'
 )
 PRODUCT_WORDS_LINE = "Words printed on the product, to draw exactly as written:"
+PRODUCT_WORDS_REMINDER = (
+    "The words you listed as printed on the product:\n{words}\nCompare them with the picture "
+    "before filming. When they differ, fix the picture first: an edit_scene_picture that names "
+    "the exact words, or the real shop photo fitted with use_shop_photo. "
+)
 
 
 class ProductWords(BaseModel):
@@ -334,7 +339,7 @@ def listed_words(product_words: Any) -> str:
     if not isinstance(product_words, list):
         return ""
     return "\n".join(
-        f'- {entry["item"].strip()}: "{entry["words"].strip()}"'
+        f"- {entry['item'].strip()}: \u201c{entry['words'].strip()}\u201d"
         for entry in product_words
         if isinstance(entry, dict)
     )
@@ -383,8 +388,6 @@ class DrawScenePicture(AdTool):
         words = filled.get("product_words")
         if words is None or (isinstance(words, str) and not words.strip()):
             filled["product_words"] = []
-        elif isinstance(words, str) and words.strip().casefold() == NONE_IN_VIEW:
-            filled["product_words"] = NONE_IN_VIEW
         tool = handler(filled)
         if (info.context or {}).get("restarted"):
             tool._saved_before = missing
@@ -621,12 +624,7 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
         else ""
     )
     if words := listed_words(step.tool_call.arguments.get("product_words")):
-        reminder += (
-            f"The words you listed as printed on the product:\n{words}\nCompare them with the "
-            "picture before filming. When they differ, fix the picture first: an "
-            "edit_scene_picture that names the exact words, or the real shop photo fitted with "
-            "use_shop_photo. "
-        )
+        reminder += PRODUCT_WORDS_REMINDER.format(words=words)
     return f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
 
 

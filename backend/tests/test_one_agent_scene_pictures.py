@@ -14,6 +14,7 @@ from agents.one_agent_scenes import (
     NONE_IN_VIEW,
     PRODUCT_WORDS_BOX,
     PRODUCT_WORDS_LINE,
+    PRODUCT_WORDS_REMINDER,
     REAL_SIZE_BOX,
     REAL_SIZE_LINE,
 )
@@ -740,10 +741,11 @@ def test_the_product_words_reach_the_picture_model_and_come_back_with_the_pictur
     [drawn] = handoffs("draw_scene_picture")
     assert FIRST_DESCRIPTION in drawn["prompt"]
     assert PRODUCT_WORDS_LINE in drawn["prompt"]
-    assert 'the mug: "GOOD MORNING, SUNSHINE"' in drawn["prompt"]
+    assert "the mug: \u201cGOOD MORNING, SUNSHINE\u201d" in drawn["prompt"]
     [finished] = recent_results(fake_model)
-    assert "GOOD MORNING, SUNSHINE" in finished.text
-    assert "edit_scene_picture" in finished.text and "use_shop_photo" in finished.text
+    assert PRODUCT_WORDS_REMINDER.format(words="- the mug: \u201cGOOD MORNING, SUNSHINE\u201d") in (
+        finished.text
+    )
 
 
 def test_every_listed_item_reaches_the_picture_model(
@@ -760,8 +762,8 @@ def test_every_listed_item_reaches_the_picture_model(
     steps.run_next()
 
     [drawn] = handoffs("draw_scene_picture")
-    assert 'the left card: "THANK YOU"' in drawn["prompt"]
-    assert 'the right card: "HAPPY BIRTHDAY"' in drawn["prompt"]
+    assert "the left card: \u201cTHANK YOU\u201d" in drawn["prompt"]
+    assert "the right card: \u201cHAPPY BIRTHDAY\u201d" in drawn["prompt"]
     [finished] = recent_results(fake_model)
     assert "THANK YOU" in finished.text and "HAPPY BIRTHDAY" in finished.text
 
@@ -780,7 +782,7 @@ def test_none_in_view_draws_with_no_words_line(
     assert PRODUCT_WORDS_LINE not in drawn["prompt"]
     [finished] = recent_results(fake_model)
     assert finished.pictures
-    assert "words you listed" not in finished.text
+    assert PRODUCT_WORDS_REMINDER.split("{words}")[0] not in finished.text
 
 
 @pytest.mark.parametrize(
