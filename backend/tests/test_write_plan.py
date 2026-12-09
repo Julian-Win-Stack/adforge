@@ -152,6 +152,7 @@ def with_plan_detail(arguments: Mapping[str, Any]) -> dict[str, Any]:
         "message": "The product makes the morning feel familiar.",
         "place": "per shot:",
         "riskiest_shot": "none",
+        "product_container": "no",
     } | dict(arguments)
     supplied["scenes"] = [scene_detail | scene for scene in supplied["scenes"]]
     return supplied
@@ -528,6 +529,9 @@ def test_restart_finishes_the_same_write_checkpoint_without_saving_new_scenes(
     detail_before.pop("story", None)
     detail_before.update(added="Show the handle in close-up.", cut="Nothing.")
     job.save(update_fields=["chosen_plan"])
+    # ... and before the product container box existed.
+    del checkpoint.arguments["product_container"]
+    checkpoint.save(update_fields=["arguments"])
 
     fake_model.respond("produce", turn(says="The plan is ready."))
     loop.run(PRODUCER, session)

@@ -319,6 +319,7 @@ class Chat:
                     {
                         "scene": n,
                         "real_size": "The whole mug, about a palm high.",
+                        "product_words": "none in view",
                         "description": scenes[n].shows,
                     },
                 )
@@ -899,6 +900,7 @@ def prepare_several_ads(chat: Chat, state: str) -> None:
                     "ad": ad,
                     "scene": 1,
                     "real_size": "The whole mug, about a palm high.",
+                    "product_words": "none in view",
                     "description": scene.shows,
                 },
             ),

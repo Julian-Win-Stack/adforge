@@ -280,7 +280,10 @@ def edit_picture(step: SceneStep) -> ProducedItem:
     recover_picture(step, "draw_scene_picture")
     tool = EditScenePicture.model_validate(step.tool_call.arguments)
     picks, _, _ = one_agent_scenes.DrawScenePicture(
-        scene=tool.scene, real_size="", description=tool.change
+        scene=tool.scene,
+        real_size="",
+        product_words=one_agent_scenes.NONE_IN_VIEW,
+        description=tool.change,
     ).references(step.scene)
     return draw_starting_picture(
         step.tool_call, tool.edit(), picks, editing=step.picture, step=step
@@ -374,7 +377,8 @@ def previewed_frame(call: ToolCall, picture: ProducedItem, number: int) -> str:
     ).first()
     if preview is not None and len(preview.pictures) == 2:
         whole, close = preview.pictures
-        if whole == {"label": f"Whole starting picture {picture.pk}", "key": picture.file} and (
+        # By its key: its label may say its chat picture number after it (#1424).
+        if whole["key"] == picture.file and (
             ModelCall.objects.filter(
                 session=call.session,
                 purpose="produce",

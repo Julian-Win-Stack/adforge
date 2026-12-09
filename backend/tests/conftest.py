@@ -890,14 +890,14 @@ class FakeFirecrawl:
 
     def asked(self, call: FirecrawlCall) -> list[dict[str, Any]]:
         """What every request for `call` asked for, oldest first."""
-        return [asked for asked in self.requests if _which_call(asked) == call]
+        return [asked for asked in self.requests if which_firecrawl_call(asked) == call]
 
     def _answer(self, request: Request) -> Response:
         if request.headers.get("Authorization") != "Bearer fc-test":
             return Response(json.dumps({"success": False, "error": "Unauthorized"}), status=401)
         asked = request.get_json()
         self.requests.append(asked)
-        call = _which_call(asked)
+        call = which_firecrawl_call(asked)
         if call is not None and call in self.before_answer:
             self.before_answer[call]()
         if call == "page":
@@ -919,7 +919,7 @@ class FakeFirecrawl:
         )
 
 
-def _which_call(asked: dict[str, Any]) -> FirecrawlCall | None:
+def which_firecrawl_call(asked: dict[str, Any]) -> FirecrawlCall | None:
     if "actions" in asked:
         return "marked"
     if asked["formats"] == ["product"]:

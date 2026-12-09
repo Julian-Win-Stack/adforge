@@ -535,8 +535,9 @@ class ReadAd(AdTool):
     """Read a part of the ad in full, as it stands now: one scene, with its plan, each of its
     versions, what each clip was sent (every picture with its tier, every piece of a page
     video, what was left out, the recolours and the prompt); or, with
-    no scene, the whole plan and every scene so. The ad as it stands, given to you last on
-    every turn, is the short form of it."""
+    no scene, the whole plan and every scene so. Each scene's "Now:" line says where it
+    stands: the clip kept and its check, the latest try, the tries used and what the next try
+    is. The ad as it stands, given to you last on every turn, is the short form of it."""
 
     name = "read_ad"
     # Reads what is kept; spends nothing.

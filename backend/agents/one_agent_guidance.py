@@ -66,7 +66,8 @@ TOOLS = {
     ),
     "write_words_page": (
         WORDS_PAGE_RULES
-        + "Use the page for readable label letters and other print the owner requests. "
+        + "Use the page for on-screen words the owner requests. It never stands in for "
+        "words printed on the product, which are drawn into the starting picture. "
         "Keep that request for editing if its clips are still being made."
     ),
     "write_plan": (

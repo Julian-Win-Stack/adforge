@@ -228,7 +228,7 @@ def test_round_4_short_speech_survives_write_plan_and_films_the_saved_take(
             product_photos=[1],
         )
     )
-    for box in ("message", "place", "riskiest_shot"):
+    for box in ("message", "place", "riskiest_shot", "product_container"):
         del submitted[box]
     fake_model.respond("check_page", READABLE)
     fake_model.respond(
