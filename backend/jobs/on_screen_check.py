@@ -55,17 +55,17 @@ is no unless it is slight. When unsure, no.
 - reason: one short sentence a video maker reads, naming what decides it.
 
 Judge only how the picture looks. Whether it shows the colour, size or variant the product's \
-name says is checked elsewhere: a clean photo of another colour of the same product is yes. A \
-picture covered by text, badges or a chart, or made as an information card, is no: the ad adds \
-its own words."""
+name says is checked elsewhere: a clean photo of another colour of the same product is yes. \
+Words, a logo, a title or marks printed over a photo of the product, and a tight or awkward \
+crop, are not problems here: the video maker sees the picture and decides. A picture that is \
+not a photo of the product (a chart, a screenshot, or a card made only of text or information) \
+is no."""
 
 Problem = Literal[
     "dim or harsh light",
     "blurry or grainy",
     "product small or hard to see",
     "messy or distracting background",
-    "awkward crop",
-    "text, stickers or marks over the photo",
     "screenshot, chart or text card",
 ]
 
