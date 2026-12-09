@@ -1,8 +1,13 @@
 """Conversation and media readers, including historical clip records."""
 
+import hashlib
 import json
+import math
+import tempfile
+from pathlib import Path
 from typing import Any
 
+from adforge import file_store
 from agents.loop import Refused
 from chat.models import Message
 from gateway.types import (
@@ -387,12 +392,60 @@ def _product_faults(ruling: dict[str, Any]) -> list[str]:
 
 
 def _frames(clip: ProducedItem, label: str) -> list[Shown]:
-    """The clip's frames as the judge saw them for movement, 5 a second, joined 4 to a
-    picture so a turn stays under MOST_PICTURES."""
+    """The clip's frames as the judge saw them for movement, FRAMES_PER_SECOND a second,
+    joined 4 to a picture so a turn stays under MOST_PICTURES."""
     kept = ((clip.ruling or {}).get("pictures") or {}).get("frames")
     if not kept:
         kept = clip_judge.cut_pictures(clip.file, beside=0, sets=("frames",))["frames"]
     return _four_to_a_picture(kept, label)
+
+
+# Julian, Dec 8 2026: "how about we just do 1 frames a second ?" (was the judge's 5): a new
+# clip's frames were about a quarter of a full chat. `see` with what="clip" still shows 5.
+NEW_CLIP_FRAMES_PER_SECOND = 1
+
+
+def new_clip_frames(clip: ProducedItem, label: str) -> list[Shown]:
+    """The frame nearest each whole second of a new clip, from its first frame, joined 4 to
+    a picture: taken from the judge's kept frames when each is one frame, else cut now."""
+    kept = ((clip.ruling or {}).get("pictures") or {}).get("frames")
+    if kept and all(len(each["times"]) == 1 for each in kept):
+        chosen = _each_second(kept)
+    else:
+        chosen = _cut_each_second(clip.file)
+    return _four_to_a_picture(chosen, label)
+
+
+def _each_second(kept: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Of single frames in order, the one nearest each whole second up to the last."""
+    last = kept[-1]["times"][0]
+    step = 1 / NEW_CLIP_FRAMES_PER_SECOND
+    chosen: list[dict[str, Any]] = []
+    for index in range(math.floor(last / step + 1e-6) + 1):
+        nearest = min(kept, key=lambda each: abs(each["times"][0] - index * step))
+        if not chosen or chosen[-1] is not nearest:
+            chosen.append(nearest)
+    return chosen
+
+
+def _cut_each_second(clip: str) -> list[dict[str, Any]]:
+    """The clip's frame nearest each whole second, cut now and kept in the file store under a
+    name made from the clip and the time, so cutting it again gives the same keys."""
+    with tempfile.TemporaryDirectory() as folder:
+        video = Path(folder) / "clip.mp4"
+        video.write_bytes(file_store.read(clip))
+        frames = clip_judge.cut_frames(video, Path(folder) / "frames", NEW_CLIP_FRAMES_PER_SECOND)
+        return [
+            {
+                "times": [time],
+                "key": file_store.save_once(
+                    f"new_clip_frame_{hashlib.sha256(f'{clip}@{time:g}'.encode()).hexdigest()[:32]}.jpg",
+                    path.read_bytes,
+                    whole=file_store.whole_picture,
+                ),
+            }
+            for path, time in frames
+        ]
 
 
 def _four_to_a_picture(kept: list[dict[str, Any]], label: str) -> list[Shown]:

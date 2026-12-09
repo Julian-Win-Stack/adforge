@@ -285,22 +285,31 @@ class CastPick(BaseModel):
 
 
 REAL_SIZE_BOX = (
-    "The product's real size in this picture. The picture model knows no sizes: it draws only "
-    "what your words and the picked photos show, so a product beside a hand, a body or "
-    "furniture often comes out too small, too big or with part of it missing. Give the "
-    "product's whole real size, every measured part and not only the part this shot is about, "
-    "from the Product card and the option this ad shows; when the page gives no size, estimate "
-    "it from the photos and say it is an estimate. Say that size against what is beside the "
-    "product in this picture, in plain comparison words as well as the number (for example, a "
-    "bag about as wide as the person's shoulders). Say where the whole product is in this "
-    "frame: which parts show, and what hangs, trails, lies behind something or runs out of "
-    "view. When the product is not in this picture, say so here. Code gives these words to the "
-    "picture model with your description."
+    "The real size of the product, and of whatever holds or wraps it, in this picture. The "
+    "picture model knows no sizes: it draws only what your words and the picked photos show, "
+    "so a product beside a hand, a body or furniture often comes out too small, too big or "
+    "with part of it missing. Give the product's whole real size, every measured part and not "
+    "only the part this shot is about, from the Product card and the option this ad shows; "
+    "when the page gives no size, estimate it from the photos and say it is an estimate. Say "
+    "that size against what is beside the product in this picture, in plain comparison words "
+    "as well as the number (for example, a bag about as wide as the person's shoulders). Say "
+    "where the whole product is in this frame: which parts show, and what hangs, trails, lies "
+    "behind something or runs out of view. A gift box, bag, wrapping or case that holds the "
+    "product gets no size from the model either, so it often comes out too small or too big "
+    "for the product inside, also when the product is hidden inside it. It has to fit the "
+    "product, so give its size worked out from the product's real size (the product's size "
+    "plus what the container adds, and say it is worked out; when the Product card already "
+    "gives a packed or boxed size, that is the container's size), and say it against the person "
+    "holding or receiving it (hands, forearm, lap, shoulders), or against what is beside it "
+    "when no one holds it. Say that the product is not in this picture only when neither the "
+    "product nor anything holding it is in this picture. Code gives these words to the picture "
+    "model with your description."
 )
 REAL_SIZE_BLANK = (
-    "real_size is empty. It holds the product's whole real size in this picture, compared "
-    "with what is beside it, and where the whole product is in the frame (or that the product "
-    "is not in this picture)."
+    "real_size is empty. It holds the product's whole real size in this picture, and the size "
+    "of whatever holds or wraps the product, compared with what is beside it, and where the "
+    "whole product is in the frame (or that neither the product nor anything holding it is in "
+    "this picture)."
 )
 REAL_SIZE_LINE = "Real size in this picture: {size}"
 
@@ -346,6 +355,29 @@ def listed_words(product_words: Any) -> str:
         for entry in product_words
         if isinstance(entry, dict)
     )
+
+
+def drawn_words(picture: ProducedItem) -> str:
+    """The product words listed when this picture was first drawn, one item a line: back
+    through a reuse in another scene and through an edit to the draw that made it. Nothing
+    for a fitted shop photo, "none in view" or a draw saved before the box existed."""
+    seen: set[int] = set()
+    current: ProducedItem | None = picture
+    while current is not None and current.pk not in seen:
+        seen.add(current.pk)
+        if (reused := (current.sent or {}).get("reused_from")) is not None:
+            current = ProducedItem.objects.filter(pk=reused).first()
+            continue
+        step = current.step
+        if step is None:
+            return ""
+        if step.tool_call.tool == "edit_scene_picture":
+            current = step.picture
+            continue
+        if step.tool_call.tool == DRAW_PURPOSE:
+            return listed_words(step.tool_call.arguments.get("product_words"))
+        return ""
+    return ""
 
 
 class DrawScenePicture(AdTool):
@@ -621,8 +653,8 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     assert made is not None
     size = str(step.tool_call.arguments.get("real_size") or "").strip()
     reminder = (
-        f'The real size you gave for this picture: "{size}". Compare the product\'s size in '
-        "the picture with it before filming. "
+        f'The real size you gave for this picture: "{size}". Compare the sizes in the '
+        "picture with it before filming. "
         if size
         else ""
     )

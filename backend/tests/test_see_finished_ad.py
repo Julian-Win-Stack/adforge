@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents.models import ToolCall
+from agents.see import FINISHED_AD_FRAMES_LINE
 from chat.models import Session
 from jobs import assembly, clip_judge, frame_sheets
 from jobs.models import Job, ProducedItem
@@ -182,10 +183,11 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
     assert "Scene 2: 0.8 to 1.4 s" in answer["result"]
     assert "End card: 1.4 to 3.9 s" in answer["result"]
     assert "These frames carry no sound." in answer["result"]
-    first, next_, *_, last = answer["pictures"]
-    assert "Frames at 0 s, 0.2 s, 0.4 s, 0.6 s" in first["label"]
-    assert "0.8 s" in next_["label"]
-    assert "3.88 s" in last["label"]
+    assert FINISHED_AD_FRAMES_LINE in answer["result"]
+    first, last = answer["pictures"]
+    # One a second, with the first frame of each cut and the last frame.
+    assert "Frames at 0 s, 0.8 s, 1 s, 1.4 s" in first["label"]
+    assert "Frames at 2 s, 3 s, 3.88 s" in last["label"]
     with PIL.Image.open(io.BytesIO(file_store.read(first["key"]))) as sheet:
         assert _rgb(sheet, 100, 285)[1] > 230
         assert (
@@ -241,7 +243,9 @@ def test_finished_ad_sheets_keep_each_cut_in_a_long_edit(
 
     [answer] = _answers()
     labels = [sheet["label"] for sheet in answer["pictures"]]
-    assert len(labels) == MOST_SEE_PICTURES
+    # One frame a second (0 to 23 s) beside the first frame of each cut and the last frame.
+    assert len(labels) == 7 < MOST_SEE_PICTURES
+    assert FINISHED_AD_FRAMES_LINE in answer["result"]
     assert "0 s" in labels[0]
     assert any("10 s" in label for label in labels)
     assert all("10.04 s" not in label for label in labels)
@@ -279,13 +283,12 @@ def test_finished_ad_review_shows_the_only_frame_of_a_text_cut_and_the_final_fra
     producer.told("Look at the finished ad.", _see(1), "I looked at the edit.")
 
     [answer] = _answers()
-    first, last = answer["pictures"]
+    [first] = answer["pictures"]
     assert "Scene 2: 0.26 to 0.3 s" in answer["result"]
-    assert "Frames at 0 s, 0.2 s, 0.28 s, 0.32 s" in first["label"]
-    assert "0.56 s" in last["label"]
+    assert "Frames at 0 s, 0.28 s, 0.32 s, 0.56 s" in first["label"]
     with PIL.Image.open(io.BytesIO(file_store.read(first["key"]))) as sheet:
         width = sheet.width // frame_sheets.FRAMES_PER_SHEET
-        assert _rgb(sheet, width + 20, 20)[0] > 220
-        assert max(_rgb(sheet, width * 2 + 20, 20)) < 15
-        assert _rgb(sheet, width * 3 + 20, 20)[2] > 220
+        assert _rgb(sheet, 20, 20)[0] > 220
+        assert max(_rgb(sheet, width + 20, 20)) < 15
+        assert _rgb(sheet, width * 2 + 20, 20)[2] > 220
     assert paid_for() == []

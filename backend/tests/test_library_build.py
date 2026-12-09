@@ -436,14 +436,14 @@ def test_an_unlabelled_owner_photo_shares_the_page_photo_concurrency_limit(
     fake_model: FakeModel,
 ) -> None:
     job = Job.objects.create(product=Product.objects.create(product_url="https://shop.example/p"))
-    for position in range(1, 6):
+    for position in range(1, 15):
         ProductPhoto.objects.create(
             product=job.product,
             position=position,
             source_url="" if position == 1 else f"https://shop.example/{position}.png",
             file=file_store.save(f"jobs/{job.pk}/photos/{position}.png", photo(position)),
         )
-    start = threading.Barrier(3, timeout=15)
+    start = threading.Barrier(12, timeout=15)
     owner_started = threading.Event()
     lock = threading.Lock()
     started = active = peak = 0
@@ -452,7 +452,7 @@ def test_an_unlabelled_owner_photo_shares_the_page_photo_concurrency_limit(
         nonlocal started, active, peak
         with lock:
             started += 1
-            first_batch = started <= 3
+            first_batch = started <= 12
             active += 1
             peak = max(peak, active)
         if not request.handoff.model_dump()["photo"].startswith("https://"):
@@ -468,13 +468,10 @@ def test_an_unlabelled_owner_photo_shares_the_page_photo_concurrency_limit(
     fake_model.answer_unscripted("label_photo", label)
     entries = add_kept_photos(job)
 
-    assert peak == 3
+    assert peak == 12
     assert [(item.number, item.source.came_from) for item in entries] == [
         (1, "owner_photo"),
-        (2, "page_photo"),
-        (3, "page_photo"),
-        (4, "page_photo"),
-        (5, "page_photo"),
+        *((number, "page_photo") for number in range(2, 15)),
     ]
 
 
