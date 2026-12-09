@@ -469,12 +469,19 @@ class _SavedPlan(_PlanTarget, PlanForm):
             if requested.on_screen != "text" and product_changed:
                 changed.append("the ad's product choices")
             if changed:
+                # A kept clip plays its kept stretch whatever the planned seconds (ADR 0028).
+                length = (
+                    " To change how long a kept clip plays, keep the scene and choose its "
+                    "part with set_cut_windows."
+                    if "the scene length" in changed
+                    else ""
+                )
                 self._cannot_keep(
                     checked,
                     requested,
                     number,
                     f"It is different from earlier scene {same_as} in {', '.join(changed)}. "
-                    "Leave same_as empty to make it as a new scene.",
+                    f"Leave same_as empty to make it as a new scene.{length}",
                 )
                 continue
             kept[number] = previous
