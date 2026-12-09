@@ -1432,13 +1432,25 @@ def _typed_lines(card: PlanCard) -> list[str]:
 
 def _draft_ads(session: Session, *, any_direction: bool = False) -> QuerySet[Job]:
     """Find page-read drafts that have made nothing and never had an accepted idea, or, with
-    `any_direction`, whatever direction they keep."""
+    `any_direction`, whatever direction they keep. A draft that holds only the owner's typed
+    words, or a product option no photo shows, has a null idea and is still free: the next
+    card answer reuses it, so no empty ad is left behind (#1463). While the Producer is still
+    writing a plan, a draft with words is left to that plan, which may be built from them."""
+    free = Q(chosen_plan__isnull=True) | Q(chosen_plan__idea=None)
+    if not any_direction and _writing_a_plan(session):
+        free = Q(chosen_plan__isnull=True) | Q(chosen_plan__has_key=NO_PHOTO)
     return session.jobs.filter(
-        Q() if any_direction else Q(chosen_plan__isnull=True) | Q(chosen_plan__has_key=NO_PHOTO),
+        Q() if any_direction else free,
         ~Exists(Scene.with_removed.filter(job_id=OuterRef("pk"))),
         ~Exists(ProducedItem.objects.filter(job_id=OuterRef("pk"))),
         status=Job.Status.PAGE_READ,
     ).order_by("number")
+
+
+def _writing_a_plan(session: Session) -> bool:
+    return ToolCall.objects.filter(
+        session=session, tool="write_plan", finished_at__isnull=True
+    ).exists()
 
 
 def _typed_draft(session: Session, call: ToolCall, number: int | None) -> tuple[Job | None, str]:
