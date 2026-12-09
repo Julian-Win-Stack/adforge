@@ -3,6 +3,7 @@ import {
   useId,
   useRef,
   useState,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -12,7 +13,13 @@ import { ApiError, isVideoFile, type SendAs } from "./api";
 import { noteWhere, notesMessage } from "./scenes";
 import { noteFiles, type NoteList, type SceneNote } from "./sceneWork";
 import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } from "./Passages";
-import { ATTACHMENT_TYPES, AttachmentPreview, pastedPhotos } from "./photos";
+import {
+  ATTACHMENT_TYPES,
+  AttachmentPreview,
+  dragsFiles,
+  droppedAttachments,
+  pastedPhotos,
+} from "./photos";
 import { ArrowUpIcon, ChatIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
 
 /** The keys that send with Send now while the agent works, as this computer names them. */
@@ -55,6 +62,9 @@ export function Composer({
   const [sending, setSending] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  // A drag enters and leaves each part of the box; it is over the box until it has left all.
+  const dragDepth = useRef(0);
   const photoInput = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
@@ -155,13 +165,45 @@ export function Composer({
     setPhotos((have) => [...have, ...files]);
   }
 
+  /** Photos and videos dropped anywhere on the box are added as if picked. */
+  /** Text or a link dragged in is left to the box, which writes it in. */
+  function onDrop(event: DragEvent<HTMLFormElement>) {
+    dragDepth.current = 0;
+    setDragging(false);
+    if (!dragsFiles(event)) return;
+    event.preventDefault();
+    if (sending) return;
+    const { usable, leftOut } = droppedAttachments(event.dataTransfer.files);
+    addPhotos(usable);
+    if (leftOut) setError(leftOut);
+  }
+
   function dropPhoto(id: number) {
     setPhotos((have) => have.filter((photo) => photo.id !== id));
     if (photoInput.current) photoInput.current.value = "";
   }
 
   return (
-    <form className="composer" onSubmit={submit}>
+    <form
+      className={`composer${dragging ? " drop-target" : ""}`}
+      aria-label="Message box"
+      onSubmit={submit}
+      onDragEnter={(event) => {
+        if (!dragsFiles(event)) return;
+        dragDepth.current += 1;
+        setDragging(true);
+      }}
+      // Without this the browser opens a dropped file in place of the app.
+      onDragOver={(event) => {
+        if (dragsFiles(event)) event.preventDefault();
+      }}
+      onDragLeave={(event) => {
+        if (!dragsFiles(event)) return;
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+      }}
+      onDrop={onDrop}
+    >
       <ReplyToSelection
         thread={thread}
         canPick={!sending && replies.replies.length < MAX_PASSAGES}
