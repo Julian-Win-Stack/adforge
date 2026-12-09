@@ -43,6 +43,25 @@ def test_the_one_agents_chat_turn_has_short_system_instructions(
     assert "pass_note" not in references.description
 
 
+def test_the_producer_is_told_from_its_first_turn_that_a_clasp_is_filmed_just_fastened(
+    api: APIClient, fake_model: FakeModel, session_id: str
+) -> None:
+    fake_model.respond("produce", turn(says="Send the product page when you're ready."))
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "I'd like an ad."})
+    assert response.status_code == 201, response.json()
+
+    (request,) = fake_model.turns_taken
+    [limit] = [
+        line
+        for line in request.instructions.splitlines()
+        if line.startswith("- **Hard limit:**") and "clasp" in line
+    ]
+    for words in ("cannot film a clasp being fastened", "just after", "letting go"):
+        assert words in limit
+    assert "never" not in limit.lower()
+    assert "always" not in limit.lower()
+
+
 def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     api: APIClient, fake_model: FakeModel, session_id: str
 ) -> None:
