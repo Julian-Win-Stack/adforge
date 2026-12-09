@@ -77,7 +77,12 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned
-   ending or crop, or with example pictures. A watched moment of a video the owner sent goes with the examples; the shop's page videos are for watching only and never reach filming.
+   ending or crop, or with example pictures. When the starting picture was first drawn with
+   product words listed (through edits and reuse in another scene), `film` needs
+   `product_words_shot`: "words must be read" (product still, last frame pinned with the same
+   words) or "action shot" (product moves freely, no end picture for the words). Only a blank is
+   refused; a words shot's clip answer repeats the listed words and says to go closer or hold
+   the camera still if letters slipped. A watched moment of a video the owner sent goes with the examples; the shop's page videos are for watching only and never reach filming.
    Code builds every H3 request in three labeled parts. The shot starts with `[Shot 1]`
    and gives the starting description, camera term and framing when supplied, the
    continuous-shot instruction, actions, speech, and what must stay the same. The ad's

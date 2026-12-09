@@ -345,6 +345,29 @@ def listed_words(product_words: Any) -> str:
     )
 
 
+def drawn_words(picture: ProducedItem) -> str:
+    """The product words listed when this picture was first drawn, one item a line: back
+    through a reuse in another scene and through an edit to the draw that made it. Nothing
+    for a fitted shop photo, "none in view" or a draw saved before the box existed."""
+    seen: set[int] = set()
+    current: ProducedItem | None = picture
+    while current is not None and current.pk not in seen:
+        seen.add(current.pk)
+        if (reused := (current.sent or {}).get("reused_from")) is not None:
+            current = ProducedItem.objects.filter(pk=reused).first()
+            continue
+        step = current.step
+        if step is None:
+            return ""
+        if step.tool_call.tool == "edit_scene_picture":
+            current = step.picture
+            continue
+        if step.tool_call.tool == DRAW_PURPOSE:
+            return listed_words(step.tool_call.arguments.get("product_words"))
+        return ""
+    return ""
+
+
 class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
