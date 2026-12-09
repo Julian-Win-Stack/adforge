@@ -356,8 +356,8 @@ class ShowPlanCard(Tool):
         job = call.session.jobs.first()
         if job is None or not page_read(job):
             raise Refused("the product page hasn't been read yet, and the ideas are made from it.")
-        card_tool, changed, question_numbers = self._tidied()
-        if problem := card_tool._problem(job, question_numbers):
+        card_tool, changed = self._tidied(job)
+        if problem := card_tool._problem(job):
             notices.record(
                 call.session,
                 notices.PLAN_CARD_INVALID,
@@ -409,7 +409,7 @@ class ShowPlanCard(Tool):
                 notices.record(session, notices.PLAN_CARD_ADJUSTED, result, Message.Level.INFO)
         return result
 
-    def _tidied(self) -> tuple[Self, list[str], list[int]]:
+    def _tidied(self, job: Job) -> tuple[Self, list[str]]:
         """The card with harmless slips fixed, and what was changed, in plain words."""
         changed: list[str] = []
         ideas = [self._tidied_idea(n, idea, changed) for n, idea in enumerate(self.ideas, 1)]
@@ -426,7 +426,7 @@ class ShowPlanCard(Tool):
             if not said.strip():
                 blank_lines[name] = ""
                 changed.append(f"{name} was blank, so the card shows no such line")
-        questions, option_named = self._tidied_questions(changed)
+        questions, option_named = self._tidied_questions(job, changed)
         tidy = self.model_copy(
             update={
                 **blank_lines,
@@ -436,26 +436,25 @@ class ShowPlanCard(Tool):
                 "option_named": option_named,
             }
         )
-        return tidy, changed, [number for number, _ in questions]
+        return tidy, changed
 
-    def _tidied_questions(self, changed: list[str]) -> tuple[list[tuple[int, Question]], str]:
+    def _tidied_questions(
+        self, job: Job, changed: list[str]
+    ) -> tuple[list[tuple[int, Question]], str]:
         option_named = self.option_named
         prepared: list[tuple[int, Question]] = []
         for number, question in enumerate(self.questions, start=1):
             choices = list(question.choices)
-            options = question.product_options
             question_pick = question.pick
             kept = [index for index, choice in enumerate(choices) if choice.strip()]
             if len(kept) != len(choices):
                 changed.append(f"question {number}'s blank choices were dropped")
-                if options is not None:
-                    # Keep an invalid mapping invalid even if trimming makes the counts match.
-                    options = (
-                        [options[index] for index in kept] if len(options) == len(choices) else []
-                    )
             if not question.asks.strip() or not kept:
                 changed.append(f"question {number} had no wording or no choices and was dropped")
                 continue
+            options = _known_options(job, number, choices, question.product_options, changed)
+            if options is not None:
+                options = [options[index] for index in kept]
             if not 1 <= question_pick <= len(choices):
                 changed.append(f"question {number}'s pick was {question_pick}, so choice 1 is it")
             question_pick = kept.index(question_pick - 1) + 1 if question_pick - 1 in kept else 1
@@ -481,6 +480,13 @@ class ShowPlanCard(Tool):
                 "sets it; option_named was cleared and other questions keep their choices "
                 "as plain words"
             )
+        if option_named.strip() and not _option(job, option_named):
+            changed.append(
+                f"option_named was {option_named!r}, which is not one of the page's product "
+                f"options ({_page_options(job)}), so the card decides no option and every "
+                "product photo stays usable"
+            )
+            option_named = ""
         questions = []
         for number, question in prepared:
             options = question.product_options if question is first else None
@@ -500,24 +506,18 @@ class ShowPlanCard(Tool):
     def _tidied_idea(self, number: int, idea: Idea, changed: list[str]) -> Idea:
         return _tidied_base_idea(number, idea, changed)
 
-    def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
+    def _problem(self, job: Job) -> str | None:
         if not self.ideas:
             return "it has no ideas."
         for box in ("special", "buyers", "buy_reasons"):
             if not getattr(self, box).strip():
                 return f"the {box} box is blank."
+        # _tidied left only page options or 'all' in the option boxes.
         named = _option(job, self.option_named)
-        if self.option_named.strip() and not named:
-            return f"{self.option_named!r} is not one of the page's product options."
         options = [named] if named else []
-        for number, question in zip(question_numbers, self.questions, strict=True):
+        for question in self.questions:
             if question.product_options is not None:
                 options = [_option(job, option) for option in question.product_options]
-                if len(options) != len(question.choices) or not all(options):
-                    return (
-                        f"question {number} needs one of the page's product options "
-                        "or all for each choice."
-                    )
         if options and product_options.any_labelled(job):
             for option in options:
                 if option != product_options.ALL and not product_options.shown_in(job, option):
@@ -562,6 +562,40 @@ class ShowPlanCard(Tool):
             "questions": questions,
             "option_named": self.option_named,
         }
+
+
+def _page_options(job: Job) -> str:
+    sold = job.product.product_options
+    return "; ".join(sold) if sold else "the page sells no options"
+
+
+def _known_options(
+    job: Job,
+    number: int,
+    choices: list[str],
+    options: list[str] | None,
+    changed: list[str],
+) -> list[str] | None:
+    """A question's option names, each a page option or 'all': one that is neither becomes
+    'all', and a list that does not match the choices is dropped. The owner reads only the
+    choices' words; the names only narrow the ad's photos, which a page option alone does."""
+    if options is None:
+        return None
+    if len(options) != len(choices):
+        changed.append(
+            f"question {number} gave {len(options)} product options for {len(choices)} choices, "
+            "so its option list was dropped and it asks in plain choices that set no option"
+        )
+        return None
+    unknown = [option for option in options if not _option(job, option)]
+    if unknown:
+        names = ", ".join(repr(option) for option in unknown)
+        changed.append(
+            f"question {number}'s product option names {names} are not the page's product "
+            f"options ({_page_options(job)}), so a choice with such a name uses 'all' and "
+            "every product photo stays usable for it"
+        )
+    return [option if option not in unknown else product_options.ALL for option in options]
 
 
 def _tidied_base_idea(number: int, idea: Idea, changed: list[str]) -> Idea:
@@ -609,8 +643,8 @@ class OneAgentShowPlanCard(ShowPlanCard):
         description="Your questions, each with your pick. The card asks about length itself."
     )
 
-    def _problem(self, job: Job, question_numbers: list[int]) -> str | None:
-        if problem := super()._problem(job, question_numbers):
+    def _problem(self, job: Job) -> str | None:
+        if problem := super()._problem(job):
             return problem
         return _ideas_problem(list(enumerate(self.ideas, start=1)), _page_length(job))
 
