@@ -16,7 +16,7 @@ Left out, told elsewhere at the moment it changes: the hold (the shop owner's Pa
 A chat picture whose number no text in the conversation gives (posted by a tool that does not
 hand it over, or arrived before #1424) is named once with its number. A chat begun while the
 Producer was given the status note (removed by #1426) is told once, on its first turn without
-it, each ad's scene state (`after_the_status_note`)."""
+it, each ad's scene state (`tell_the_ads_once_after_the_status_note`)."""
 
 import re
 from collections.abc import Collection, Sequence
@@ -76,7 +76,7 @@ def tell_changes(session: Session, conversation: Sequence[Happened], read_up_to:
             )
             added = True
     added = _tell_unsaid_chat_pictures(session, shown, read_up_to) or added
-    return after_the_status_note(session, read_up_to, notes.values()) or added
+    return tell_the_ads_once_after_the_status_note(session, read_up_to, notes.values()) or added
 
 
 # The saved fact of the note naming chat pictures no text in the conversation numbers.
@@ -109,11 +109,13 @@ STATUS_NOTE_GONE = "status_note_gone"
 _CHAT_PICTURES = re.compile(r"chat pictures? (\d+(?:(?:, | and )\d+)*)", re.IGNORECASE)
 
 
-def after_the_status_note(session: Session, read_up_to: int, notes: Collection[SystemNote]) -> bool:
+def tell_the_ads_once_after_the_status_note(
+    session: Session, read_up_to: int, notes: Collection[SystemNote]
+) -> bool:
     """On the first turn without the status note of a chat whose last turn was given one, add
     a note, once, with each ad's scene state, which only the status note said there when its
     answers came before #1422. Says whether one was added."""
-    from .snapshot import after_the_status_note as what_only_it_said
+    from .snapshot import ads_once_after_the_status_note
 
     if any((note.fact or {}).get("key") == STATUS_NOTE_GONE for note in notes):
         return False
@@ -122,13 +124,14 @@ def after_the_status_note(session: Session, read_up_to: int, notes: Collection[S
             session=session, purpose="produce", outcome=ModelCall.Outcome.SUCCEEDED
         )
         .order_by("-id")
-        .values_list("handoff", flat=True)
+        .values_list("pk", flat=True)
         .first()
     )
-    if not (last or {}).get("snapshot"):
+    # Only whether it had one: the handoff holds the whole conversation.
+    if last is None or not ModelCall.objects.filter(pk=last, handoff__has_key="snapshot").exists():
         return False
     # Asked again only until a turn without the status note succeeds.
-    if not (text := what_only_it_said(session, read_up_to)):
+    if not (text := ads_once_after_the_status_note(session, read_up_to)):
         return False
     SystemNote.objects.create(
         session=session,

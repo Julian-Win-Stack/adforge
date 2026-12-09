@@ -186,7 +186,7 @@ without handing it over, or a picture from before pictures said their numbers) i
 with the number `make_picture` takes. A chat begun while the status note was sent is told
 once, on its first turn without it, each ad's scene state and the notes left on calls an old
 fold shows as one line, as the note was their only source there
-(`changing_facts.py:after_the_status_note`).
+(`changing_facts.py:tell_the_ads_once_after_the_status_note`).
 [Note](../backend/agents/one_agent_note.py) · [Snapshot](../backend/agents/snapshot.py) · [Changing facts](../backend/agents/changing_facts.py)
 
 ## Accounts

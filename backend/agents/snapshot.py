@@ -34,7 +34,7 @@ def ads_after_summary(session: Session, read_up_to: int, *, summarized: Collecti
     `summarized` calls, and the chat pictures with their numbers: what the summary may have
     left out, saved once beside it (#1425)."""
     jobs = list(session.jobs.select_related("product").order_by("number"))
-    multi = len(jobs) > 1 or dropped_ads.dropped(session).exists()
+    multi = _many_ads(session, jobs)
     chat_files = chat_pictures(session, through=read_up_to)
     plans = [(job, list(job.scenes.order_by("number"))) for job in jobs]
     ads = _ads(session, plans, chat_files, read_up_to, multi=multi)
@@ -48,18 +48,18 @@ def ads_after_summary(session: Session, read_up_to: int, *, summarized: Collecti
 
 
 # How the note begins that a chat begun before #1426 is given once.
-STATUS_NOTE_GONE = (
+ADS_ONCE = (
     "Told once: the ads as they stand now. Tool answers and step notes say each "
     "change from here on, and read_ad gives any part of an ad in full."
 )
 
 
-def after_the_status_note(session: Session, read_up_to: int) -> str:
+def ads_once_after_the_status_note(session: Session, read_up_to: int) -> str:
     """For a chat begun while the Producer was given the status note (#1426): each ad that has
     scenes, with their state, and the notes for later of calls an old fold shows as one line,
     whose notes only the status note gave. Nothing when there is neither."""
     jobs = list(session.jobs.select_related("product").order_by("number"))
-    multi = len(jobs) > 1 or dropped_ads.dropped(session).exists()
+    multi = _many_ads(session, jobs)
     chat_files = chat_pictures(session, through=read_up_to)
     plans = [(job, scenes) for job in jobs if (scenes := list(job.scenes.order_by("number")))]
     folded = (
@@ -78,7 +78,7 @@ def after_the_status_note(session: Session, read_up_to: int) -> str:
     ]
     if not any(sections):
         return ""
-    return "\n\n".join([STATUS_NOTE_GONE, *(section for section in sections if section)])
+    return "\n\n".join([ADS_ONCE, *(section for section in sections if section)])
 
 
 def unsaid_chat_pictures(session: Session, read_up_to: int, *, said: Collection[int]) -> str:
@@ -88,8 +88,13 @@ def unsaid_chat_pictures(session: Session, read_up_to: int, *, said: Collection[
     unsaid = {number: file for number, file in chat_files.items() if number not in said}
     if not unsaid:
         return ""
-    multi = session.jobs.count() > 1 or dropped_ads.dropped(session).exists()
+    multi = _many_ads(session, list(session.jobs.all()))
     return _chat_picture_list(unsaid, multi=multi)
+
+
+def _many_ads(session: Session, jobs: Sequence[Job]) -> bool:
+    """Ads are named by number while the chat has had more than one, dropped ones too."""
+    return len(jobs) > 1 or dropped_ads.dropped(session).exists()
 
 
 def _ads(

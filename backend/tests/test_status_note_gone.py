@@ -9,13 +9,13 @@ from collections.abc import Callable
 
 import pytest
 
-from agents.changing_facts import CHAT_PICTURES, STATUS_NOTE_GONE
+from agents.changing_facts import CHAT_PICTURES, STATUS_NOTE_GONE, chat_pictures_said
 from agents.models import SystemNote
-from agents.snapshot import STATUS_NOTE_GONE as STATUS_NOTE_GONE_WORDS
+from agents.snapshot import ADS_ONCE
 from chat.models import Message
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from gateway.types import StepFinished, TurnHandoff
+from gateway.types import Happened, Said, Shown, StepFinished, TurnHandoff
 
 from .conftest import photo
 from .test_one_agent_scene_pictures import saved_plan  # noqa: F401 (a fixture)
@@ -97,7 +97,7 @@ def test_a_planned_ad_of_a_chat_begun_with_the_note_is_told_its_scene_state_once
     say("And now?")
 
     [note] = notes_told(fake_model, STATUS_NOTE_GONE)
-    assert STATUS_NOTE_GONE_WORDS in note.text
+    assert ADS_ONCE in note.text
     assert "Tries: 0/4. Next: the scene as written, try 1 of 2." in note.text
 
     fake_model.respond("produce", turn(says="Still scene 1."))
@@ -123,3 +123,15 @@ def test_a_turn_recorded_with_the_status_note_still_loads() -> None:
 
     assert handoff.snapshot == "The ad as it stood."
     assert handoff.model_dump(mode="json")["snapshot"] == "The ad as it stood."
+
+
+def test_chat_picture_numbers_said_are_read_from_every_wording_but_the_producers() -> None:
+    conversation: list[Happened] = [
+        Said(by="user", text="Use chat pictures 3, 4 and 5, and chat picture 9."),
+        StepFinished(
+            text="Portraits ready.",
+            pictures=[Shown(label="Host portrait (chat picture 12)", key="portrait.png")],
+        ),
+        Said(by="agent", text="I will use chat picture 7."),
+    ]
+    assert chat_pictures_said(conversation) == {3, 4, 5, 9, 12}
