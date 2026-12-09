@@ -11,8 +11,9 @@ import math
 import mimetypes
 import re
 import tempfile
+import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait
 from copy import copy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -226,6 +227,8 @@ class CheckedRead:
     read: PageRead
     product_page: page.ProductPage
     check: PageCheck
+    # The page text's filter, when it was started while the read waited on the screenshot.
+    filtering: Future[page_text.FilteredPage] | None = None
 
 
 @dataclass(frozen=True)
@@ -243,11 +246,14 @@ def read_and_check_page(
     *,
     on_usable: Callable[[page.ProductPage], None] | None = None,
     compared_page: str | None = None,
+    filter_early: bool = False,
 ) -> CheckedRead:
     """Read and check a product page. Check a saved comparison answer while the other calls run.
 
     The screenshot and shop record are saved as they finish, even if the page cannot be used.
     When Firecrawl is configured, a page that failed its check is read fresh and checked again.
+    With `filter_early`, the page text's filter starts once the page passed its check and the
+    shop record's call has answered, while the screenshot is still being taken.
     """
     with_retries(lambda: page.check_where_it_points(link))
     if not settings.FIRECRAWL_API_KEY and page_source.current_source() is None:
@@ -259,38 +265,112 @@ def read_and_check_page(
             on_usable(product_page)
         return CheckedRead(PageRead(download), product_page, check)
 
-    if on_usable is None and compared_page is None:
+    early = _EarlyFilter(job.pk) if filter_early else None
+    if on_usable is None and compared_page is None and early is None:
         answers = _firecrawl_answers(job, link)
         checked = _check_firecrawl_page(job, link, answers["page"])
     else:
-        with ThreadPoolExecutor(max_workers=1) as checks:
-            started: Future[_CheckedDownload] | None = None
+        try:
+            with ThreadPoolExecutor(max_workers=1) as checks:
+                started: Future[_CheckedDownload] | None = None
 
-            def page_ready(answer: _Answer | Exception) -> None:
-                nonlocal started
-                started = checks.submit(
-                    contextvars.copy_context().run,
-                    _closing_its_connection,
-                    _check_page_while_others_arrive,
-                    job.pk,
+                def page_ready(answer: _Answer | Exception) -> None:
+                    nonlocal started
+                    started = checks.submit(
+                        contextvars.copy_context().run,
+                        _closing_its_connection,
+                        _check_page_while_others_arrive,
+                        job.pk,
+                        link,
+                        answer,
+                        on_usable,
+                        early,
+                    )
+
+                answers = _firecrawl_answers(
+                    job,
                     link,
-                    answer,
-                    on_usable,
+                    page_ready=page_ready,
+                    record_ready=early.record_in if early is not None else None,
+                    compared_page=compared_page,
                 )
-
-            answers = _firecrawl_answers(
-                job, link, page_ready=page_ready, compared_page=compared_page
-            )
-            assert started is not None
-            checked = started.result()
+                assert started is not None
+                checked = started.result()
+        except BaseException:
+            if early is not None:
+                # No filter is left running after its read failed; a read run again is
+                # given its saved answer.
+                early.wait()
+            raise
     _keep_checked_download(job, link, checked)
     marked, record = answers["marked"], answers["product"]
     read = PageRead(
         checked.download,
         marked=_failed(marked) if isinstance(marked, Exception) else _as_marked(job, marked),
-        record=_failed(record) if isinstance(record, Exception) else firecrawl.record_in(record),
+        record=_as_record(record),
     )
-    return CheckedRead(read, checked.product_page, checked.check)
+    filtering = early.filtering if early is not None else None
+    return CheckedRead(read, checked.product_page, checked.check, filtering)
+
+
+def _as_record(answer: _Answer | Exception) -> dict[str, Any] | firecrawl.FirecrawlFailed | None:
+    return _failed(answer) if isinstance(answer, Exception) else firecrawl.record_in(answer)
+
+
+class _EarlyFilter:
+    """Filters a read's page text as soon as both are in: the page that passed its check,
+    and the shop record's answer (or its failure)."""
+
+    def __init__(self, job_id: UUID) -> None:
+        self._job_id = job_id
+        self._lock = threading.Lock()
+        self._checked: _CheckedDownload | None = None
+        self._record: _Answer | Exception | None = None
+        self._has_record = False
+        self.filtering: Future[page_text.FilteredPage] | None = None
+
+    def page_checked(self, checked: _CheckedDownload) -> None:
+        with self._lock:
+            self._checked = checked
+            self._start()
+
+    def record_in(self, answer: _Answer | Exception) -> None:
+        with self._lock:
+            self._record, self._has_record = answer, True
+            self._start()
+
+    def wait(self) -> None:
+        if self.filtering is not None:
+            wait([self.filtering])
+
+    def _start(self) -> None:
+        checked = self._checked
+        if checked is None or not self._has_record or self.filtering is not None:
+            return
+        assert self._record is not None
+        pool = ThreadPoolExecutor(max_workers=1)
+        self.filtering = pool.submit(
+            contextvars.copy_context().run,
+            _closing_its_connection,
+            _filtered_text,
+            self._job_id,
+            checked.download,
+            checked.product_page,
+            _as_record(self._record),
+        )
+        # The one filter runs on; its result is read through the future.
+        pool.shutdown(wait=False)
+
+
+def _filtered_text(
+    job_id: UUID,
+    download: page.Download,
+    product_page: page.ProductPage,
+    record: dict[str, Any] | firecrawl.FirecrawlFailed | None,
+) -> page_text.FilteredPage:
+    # Its own Job, as the page check's thread; the read's job posts the result's notices.
+    job = Job.with_dropped.select_related("product", "session").get(pk=job_id)
+    return _filter_page(job, download, product_page, record)
 
 
 def _check_page_while_others_arrive(
@@ -298,13 +378,17 @@ def _check_page_while_others_arrive(
     link: str,
     answer: _Answer | Exception,
     on_usable: Callable[[page.ProductPage], None] | None,
+    early: _EarlyFilter | None = None,
 ) -> _CheckedDownload:
     # The collector alone writes the saved Firecrawl responses. This thread has its own
     # Job and only returns what should be done with the full-page response after the check.
     job = Job.with_dropped.select_related("product", "session").get(pk=job_id)
     checked = _check_firecrawl_page(job, link, answer)
-    if checked.check.decision == "readable" and on_usable is not None:
-        on_usable(checked.product_page)
+    if checked.check.decision == "readable":
+        if early is not None:
+            early.page_checked(checked)
+        if on_usable is not None:
+            on_usable(checked.product_page)
     return checked
 
 
@@ -395,9 +479,21 @@ type _Answer = dict[str, Any]
 type _FirecrawlCall = Literal["page", "marked", "product"]
 
 
-def _firecrawl_answer(job: Job, ask: Callable[[], Any]) -> Any:
+# A fresh read asks for the slowest answer, the marked screenshot, first.
+_FIRECRAWL_ORDER: tuple[_FirecrawlCall, ...] = ("marked", "page", "product")
+
+
+def _firecrawl_answer(
+    job: Job,
+    ask: Callable[[], Any],
+    after: threading.Event | None,
+    admitted: threading.Event,
+) -> Any:
     try:
-        with service_limits.for_job(job):
+        with (
+            service_limits.for_job(job),
+            service_limits.in_turn("firecrawl", after, admitted),
+        ):
             return ask()
     finally:
         # These pool threads now use Postgres to take their shared service slots.
@@ -409,12 +505,15 @@ def _firecrawl_answers(
     link: str,
     *,
     page_ready: Callable[[_Answer | Exception], None] | None = None,
+    record_ready: Callable[[_Answer | Exception], None] | None = None,
     compared_page: str | None = None,
 ) -> dict[_FirecrawlCall, _Answer | Exception]:
     """Firecrawl's three answers for `link`: the ones this job saved for it, if it read the
     link before, so a read run again is given the same page and pays for nothing twice; else
-    new ones, asked for at the same time and each saved as soon as it arrives. A call that
-    failed gives its error, which isn't saved: a read run again asks again."""
+    new ones, asked for at the same time, admitted to the shared Firecrawl line in the order
+    marked screenshot, page, product record, and each saved as soon as it arrives. A call that
+    failed gives its error, which isn't saved: a read run again asks again. `page_ready` and
+    `record_ready` are told the page's and the record's answer as soon as each is in."""
     saved: dict[str, str] = (
         job.product.firecrawl.get("files", {}) if job.product.firecrawl.get("url") == link else {}
     )
@@ -431,9 +530,7 @@ def _firecrawl_answers(
         saved["page"] = compared_page
         job.product.save(update_fields=["firecrawl"])
     answers: dict[_FirecrawlCall, _Answer | Exception] = {
-        call: json.loads(file_store.read(saved[call]))
-        for call in ("page", "marked", "product")
-        if call in saved
+        call: json.loads(file_store.read(saved[call])) for call in _FIRECRAWL_ORDER if call in saved
     }
     source = page_source.current_source() or firecrawl
     asks: dict[_FirecrawlCall, Callable[[], Any]] = {
@@ -441,16 +538,26 @@ def _firecrawl_answers(
         "marked": lambda: source.marked_screenshot(link),
         "product": lambda: source.product_record(link),
     }
+    told = {"page": page_ready, "product": record_ready}
     # The calls only wait on Firecrawl; the answers are saved here, by this thread.
     unexpected = None
     with ThreadPoolExecutor(max_workers=3) as pool:
+        to_ask = [call for call in _FIRECRAWL_ORDER if call not in answers]
+        turns = [threading.Event() for _ in to_ask]
         asked = {
-            pool.submit(contextvars.copy_context().run, _firecrawl_answer, job, ask): call
-            for call, ask in asks.items()
-            if call not in answers
+            pool.submit(
+                contextvars.copy_context().run,
+                _firecrawl_answer,
+                job,
+                asks[call],
+                turns[number - 1] if number else None,
+                turns[number],
+            ): call
+            for number, call in enumerate(to_ask)
         }
-        if page_ready is not None and "page" in answers:
-            page_ready(answers["page"])
+        for call, tell in told.items():
+            if tell is not None and call in answers:
+                tell(answers[call])
         for done in as_completed(asked):
             call = asked[done]
             try:
@@ -460,8 +567,8 @@ def _firecrawl_answers(
                     error, (firecrawl.FirecrawlFailed, OutsideServiceDown, page.PageUnreadable)
                 ):
                     answers[call] = error
-                    if call == "page" and page_ready is not None:
-                        page_ready(error)
+                    if (tell := told.get(call)) is not None:
+                        tell(error)
                 elif unexpected is None:
                     # Keep other completed work before propagating programming errors.
                     unexpected = error
@@ -479,8 +586,8 @@ def _firecrawl_answers(
                 json.dumps(answer, ensure_ascii=False).encode(),
             )
             job.product.save(update_fields=["firecrawl"])
-            if call == "page" and page_ready is not None:
-                page_ready(answer)
+            if (tell := told.get(call)) is not None:
+                tell(answer)
     if unexpected is not None:
         raise unexpected
     return answers
@@ -506,9 +613,22 @@ def filter_page_text(
     record: dict[str, Any] | firecrawl.FirecrawlFailed | None,
 ) -> page_text.FilteredPage:
     """Keep the page text and reviews, and record any fallback or review limit."""
-    result = page_text.filter_page(
+    return tell_filtered(job, _filter_page(job, download, product_page, record))
+
+
+def _filter_page(
+    job: Job,
+    download: page.Download,
+    product_page: page.ProductPage,
+    record: dict[str, Any] | firecrawl.FirecrawlFailed | None,
+) -> page_text.FilteredPage:
+    return page_text.filter_page(
         download, product_page, job=job, record=record if isinstance(record, dict) else None
     )
+
+
+def tell_filtered(job: Job, result: page_text.FilteredPage) -> page_text.FilteredPage:
+    """Record the filter's fallback or review limit, if any."""
     if result.fallback:
         post_notice(job, notices.PAGE_TEXT_FILTER_FAILED, result.fallback, Message.Level.PROBLEM)
     if result.review_limit_notice:
@@ -561,13 +681,21 @@ PAGE_BLOCKED = (
 
 
 def filter_and_pick(
-    job: Job, read: PageRead, product_page: page.ProductPage
+    job: Job,
+    read: PageRead,
+    product_page: page.ProductPage,
+    filtering: Future[page_text.FilteredPage] | None = None,
 ) -> tuple[page_text.FilteredPage, Picked]:
-    """Filter the page's text and pick its photos at the same time."""
+    """Filter the page's text and pick its photos at the same time. A filter the read
+    already started is waited for instead."""
     context = contextvars.copy_context()
     with ThreadPoolExecutor(max_workers=1) as pool:
         picking = pool.submit(context.run, _closing_its_connection, pick_photos, job, read)
-        text = filter_page_text(job, read.download, product_page, read.record)
+        text = (
+            filter_page_text(job, read.download, product_page, read.record)
+            if filtering is None
+            else tell_filtered(job, filtering.result())
+        )
     return text, picking.result()
 
 

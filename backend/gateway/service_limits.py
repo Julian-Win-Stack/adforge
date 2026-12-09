@@ -4,6 +4,7 @@ Postgres holds the pace and arbitrates admission. Concurrency slots are session 
 locks: closing a worker's connection, including on process death, returns its slots.
 """
 
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,6 +32,10 @@ _KEYS: dict[Service, int] = {
     "video_watcher": 61904,
 }
 _job: ContextVar[Job | None] = ContextVar("outside_call_job", default=None)
+# A call's place in an ordered group: the turn it waits for, and the one it gives.
+_turn: ContextVar[tuple[Service, threading.Event | None, threading.Event] | None] = ContextVar(
+    "outside_call_turn", default=None
+)
 
 
 @contextmanager
@@ -41,6 +46,21 @@ def for_job(job: Job) -> Iterator[None]:
         yield
     finally:
         _job.reset(token)
+
+
+@contextmanager
+def in_turn(
+    service: Service, after: threading.Event | None, admitted: threading.Event
+) -> Iterator[None]:
+    """Enter `service`'s line only once `after` is set, and set `admitted` once in, so a
+    group of calls starts in the order the caller chains them. `admitted` is set on leaving
+    too, so a call that ends before it entered holds up no one."""
+    token = _turn.set((service, after, admitted))
+    try:
+        yield
+    finally:
+        _turn.reset(token)
+        admitted.set()
 
 
 @contextmanager
@@ -63,16 +83,23 @@ def slot(service: Service, *, job: Job | None = None) -> Iterator[None]:
     if (rate is not None and rate <= 0) or (concurrency is not None and concurrency <= 0):
         raise ValueError(f"{service} limits must be positive")
 
+    turn = _turn.get()
+    after, admitted = (
+        (turn[1], turn[2]) if turn is not None and turn[0] == service else (None, None)
+    )
     started = time.monotonic()
     notified = False
     while True:
         if not notified and time.monotonic() - started >= settings.SERVICE_LIMIT_NOTICE_SECONDS:
             _say_waiting(service, job or _job.get(), time.monotonic() - started)
             notified = True
-        held = _admit(service, rate, concurrency)
-        if held is not None:
-            break
+        if after is None or after.is_set():
+            held = _admit(service, rate, concurrency)
+            if held is not None:
+                break
         time.sleep(0.05)
+    if admitted is not None:
+        admitted.set()
     try:
         yield
     finally:
