@@ -602,8 +602,12 @@ test("sends videos and photos dropped on the message box", async () => {
   const box = screen.getByRole("form", { name: "Message box" });
   fireEvent.dragEnter(box, { dataTransfer: { types: ["Files"] } });
   expect(box.classList.contains("drop-target")).toBe(true);
+  fireEvent.dragEnter(screen.getByLabelText("Message"), { dataTransfer: { types: ["Files"] } });
+  fireEvent.dragLeave(box, { dataTransfer: { types: ["Files"] } });
+  expect(box.classList.contains("drop-target")).toBe(true);
   fireEvent.drop(box, {
     dataTransfer: {
+      types: ["Files"],
       files: [
         new File(["lid"], "lid.mov", { type: "video/quicktime" }),
         new File(["front"], "front.png", { type: "image/png" }),
@@ -628,6 +632,7 @@ test("leaves out a dropped file that is neither a photo nor a video, and says so
 
   fireEvent.drop(screen.getByRole("form", { name: "Message box" }), {
     dataTransfer: {
+      types: ["Files"],
       files: [
         new File(["notes"], "notes.pdf", { type: "application/pdf" }),
         new File(["lid"], "lid.webm", { type: "video/webm" }),
@@ -640,6 +645,19 @@ test("leaves out a dropped file that is neither a photo nor a video, and says so
   expect(screen.getByRole("alert").textContent).toBe(
     "notes.pdf isn't a photo or video the app can use (JPG, PNG, WebP, GIF, MP4, MOV or WebM).",
   );
+});
+
+test("leaves dragged text to the message box to write in", async () => {
+  fakeBackend();
+  await renderApp();
+
+  const box = screen.getByRole("form", { name: "Message box" });
+  const text = { dataTransfer: { types: ["text/plain"] } };
+  fireEvent.dragEnter(box, text);
+  expect(box.classList.contains("drop-target")).toBe(false);
+  // Not prevented, so the browser drops the words into the box as it always has.
+  expect(fireEvent.dragOver(box, text)).toBe(true);
+  expect(fireEvent.drop(box, text)).toBe(true);
 });
 
 test("renames a chat from its menu", async () => {

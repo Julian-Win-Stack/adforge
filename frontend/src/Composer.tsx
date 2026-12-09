@@ -63,6 +63,8 @@ export function Composer({
   const [pausing, setPausing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // A drag enters and leaves each part of the box; it is over the box until it has left all.
+  const dragDepth = useRef(0);
   const photoInput = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
@@ -164,13 +166,16 @@ export function Composer({
   }
 
   /** Photos and videos dropped anywhere on the box are added as if picked. */
+  /** Text or a link dragged in is left to the box, which writes it in. */
   function onDrop(event: DragEvent<HTMLFormElement>) {
-    event.preventDefault();
+    dragDepth.current = 0;
     setDragging(false);
+    if (!dragsFiles(event)) return;
+    event.preventDefault();
     if (sending) return;
     const { usable, leftOut } = droppedAttachments(event.dataTransfer.files);
     addPhotos(usable);
-    setError(leftOut);
+    if (leftOut) setError(leftOut);
   }
 
   function dropPhoto(id: number) {
@@ -184,13 +189,18 @@ export function Composer({
       aria-label="Message box"
       onSubmit={submit}
       onDragEnter={(event) => {
-        if (dragsFiles(event)) setDragging(true);
+        if (!dragsFiles(event)) return;
+        dragDepth.current += 1;
+        setDragging(true);
       }}
       // Without this the browser opens a dropped file in place of the app.
-      onDragOver={(event) => event.preventDefault()}
+      onDragOver={(event) => {
+        if (dragsFiles(event)) event.preventDefault();
+      }}
       onDragLeave={(event) => {
-        // Leaving the box for one of its own parts is still over the box.
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+        if (!dragsFiles(event)) return;
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
       }}
       onDrop={onDrop}
     >
