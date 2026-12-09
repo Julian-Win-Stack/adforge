@@ -306,15 +306,15 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     ]
     assert first["model"] == "gpt-6.2-sol"
     assert PRODUCTION_AMOUNTS_RULE in first["instructions"]
-    # The owner's message, the changing facts told once (#1423), then the status note.
-    owner, *facts, _ = first["input"]
+    # The owner's message, then the changing facts told once (#1423); no status note (#1426).
+    owner, *facts = first["input"]
     assert owner == {"role": "user", "content": f"Make me a 15 second ad for {product_page_url}"}
+    assert facts
     assert all(
         each["role"] == "developer" and each["content"].startswith(SYSTEM_NOTE) for each in facts
     )
-    assert first["input"][-1]["role"] == "developer"
     today = timezone.localdate().isoformat()
-    assert today in first["input"][-1]["content"]
+    assert any(today in each["content"] for each in facts)
     tools = {tool["name"]: tool for tool in first["tools"]}
     assert {
         "read_page",
@@ -368,10 +368,9 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
     # Its second turn is given its first: what it said, the tool it called, and the result.
     checkpoint = ToolCall.objects.get()
     assert (checkpoint.call_id, checkpoint.arguments) == ("call_a1", arguments)
-    *given, status_note = second["input"][1:]
     # Without the changing facts told once (#1423), which come as the app's notes.
-    given = [each for each in given if each.get("role") != "developer"]
-    assert [*given, status_note] == [
+    given = [each for each in second["input"][1:] if each.get("role") != "developer"]
+    assert given == [
         {"role": "assistant", "content": "I'll read your product page first."},
         {
             "type": "function_call",
@@ -380,11 +379,8 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
             "arguments": json.dumps(sent),
         },
         {"type": "function_call_output", "call_id": "call_a1", "output": ANY},
-        {"role": "developer", "content": ANY},
     ]
-    guidance = second["input"][-1]["content"]
-    assert today in guidance
-    assert "Words on screen: not written." in guidance
+    guidance = "\n".join(each.get("content", "") for each in second["input"])
     assert playbooks.read("planning") not in guidance
     # The tool's words, then its sheet of two product photos (ADR 0018).
     [output] = [each["output"] for each in second["input"] if "output" in each]
@@ -543,7 +539,9 @@ def test_the_producer_takes_a_brief_to_a_checked_plan_that_is_ready_to_render(
         (file_store.url(portrait.file), None),
     ]
     # The producer learns the person was shown from its tool, not from that message.
-    person_made = given_to_the_producer(4)[-1]
+    [person_made] = [
+        each for each in given_to_the_producer(4) if each.get("tool") == "create_person"
+    ]
     assert (person_made["kind"], person_made.get("tool")) == ("tool_use", "create_person")
     assert f'Showed the portrait of "{name}" in the chat' in person_made["result"]
     # Each tool's model calls are recorded against its checkpoint.
