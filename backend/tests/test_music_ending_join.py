@@ -97,13 +97,9 @@ def test_a_music_only_ad_keeps_one_stretch_of_music_and_fades_under_its_card(
     end = ad.seconds
     assert end is not None
     rendered = file_store.read(ad.file)
-    knocks = _heard(rendered, tmp_path, "highpass=f=3000:p=2,highpass=f=3000:p=2")
-    assert ad.music_beat_cuts == [1, 2, 3]
-    for cut in ad.cuts:
-        assert (
-            knocks[round((cut["end"] - 0.04) * RATE) : round((cut["end"] + 0.04) * RATE)].max()
-            > 0.01
-        )
+    # Each whole clip plays: the music never moves a cut.
+    assert ad.music_beat_cuts == []
+    assert [cut["end"] for cut in ad.cuts] == [5, 10, 15]
 
     tone = f"bandpass=f={FakeModel.FINAL_HIT_HERTZ}:width_type=h:width=80"
     assert _heard(rendered, tmp_path, ",".join([tone] * 3)).max() < 0.02
