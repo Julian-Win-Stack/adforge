@@ -10,8 +10,10 @@ from django.db import connection
 
 from gateway.gateway import text_step
 
-# Photo model calls share the vision deployment. Keep each page's burst small.
-PAGE_PHOTO_CONCURRENCY = 3
+# A page's Face-note and label calls, this many at once: a page of 12 photos or fewer is asked
+# about in one go. Both run on the vision deployment, whose tokens-a-minute limit
+# (docs/rate-limits.md) is far above a page's burst.
+PAGE_PHOTO_CONCURRENCY = 12
 
 
 def closing_its_connection[Out](work: Callable[..., Out], *args: Any) -> Out:
