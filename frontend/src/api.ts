@@ -1,5 +1,5 @@
-import { type OwnerWait, ownerWaitOf } from "./ownerWait";
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
+import { type OwnerWait, ownerWaitOf } from "./ownerWait";
 
 /** A file a message carries: a photo the user attached, or something the agent made. A
  * scene's starting picture or clip carries the scene's number; every other file, null. */

@@ -26,8 +26,8 @@ PICKED = (
 def for_poll(session: Session) -> dict[str, Any] | None:
     """What `session`'s owner waits for, as the header carries it, or None."""
     if (
-        ToolCall.objects.filter(session=session, tool__in=_READS).exists()
-        and not PlanCard.objects.filter(session=session).exists()
+        not PlanCard.objects.filter(session=session).exists()
+        and ToolCall.objects.filter(session=session, tool__in=_READS).exists()
         and not Job.with_dropped.filter(PICKED, session=session).exists()
     ):
         return {"for": "ideas"}
