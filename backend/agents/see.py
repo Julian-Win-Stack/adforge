@@ -460,11 +460,19 @@ def _finished_ad_shown(job: Job) -> ToolResult:
             [
                 f"{title}. {seconds:g} seconds.",
                 "These frames carry no sound.",
+                FINISHED_AD_FRAMES_LINE,
                 *(f"{name}: {start:g} to {end:g} s" for name, start, end in marks),
             ]
         ),
         [sheet.image(f"{title}, ") for sheet in sheets],
     )
+
+
+# Julian, Dec 8 2026: "how about we just do 1 frames a second ?" (was 5, the clip judge's
+# rate): a look at the finished ad was about 80 frames, 15% of a full chat. Every clip was
+# checked before the join, so this look only needs the order, the words and the end card.
+FINISHED_AD_FRAMES_PER_SECOND = 1
+FINISHED_AD_FRAMES_LINE = "The frames are one a second, plus the first frame of each cut."
 
 
 def _cut_marks(ad: ProducedItem) -> list[tuple[str, float, float]]:
@@ -494,7 +502,7 @@ def _review_frames(
     landmarks = {0, last, *(min(last, frame_at(second)) for second in cut_starts)}
     if len(landmarks) >= limit:
         return _evenly(sorted(landmarks), limit)
-    stride = assembly.FRAME_RATE // clip_judge.FRAMES_PER_SECOND
+    stride = assembly.FRAME_RATE // FINISHED_AD_FRAMES_PER_SECOND
     ordinary = [frame for frame in range(0, last, stride) if frame not in landmarks]
     return sorted(landmarks.union(_evenly(ordinary, limit - len(landmarks))))
 
