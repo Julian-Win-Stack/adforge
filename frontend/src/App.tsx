@@ -213,9 +213,28 @@ function Workspace({
   const heading = open ? sessionTitleParts(open) : null;
   const openWaiting = open?.waiting === true;
 
+  // Ads of the open chat that finished while the tab was hidden; coming back clears them.
+  const [ready, setReady] = useState<{ session: string; ads: number[] } | null>(null);
+  const readyAds = ready !== null && ready.session === openId ? ready.ads.length : 0;
+
   useEffect(() => {
-    document.title = openWaiting ? WAITING_TITLE : APP_TITLE;
-  }, [openWaiting]);
+    const back = () => {
+      if (document.visibilityState === "visible") setReady(null);
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, []);
+
+  useEffect(() => {
+    document.title =
+      readyAds > 1
+        ? ADS_READY_TITLE
+        : readyAds === 1
+          ? AD_READY_TITLE
+          : openWaiting
+            ? WAITING_TITLE
+            : APP_TITLE;
+  }, [openWaiting, readyAds]);
 
   /** On a phone the sidebar covers the chat, so picking a session puts it away. */
   function go(sessionId: string | null) {
@@ -337,15 +356,25 @@ function Workspace({
               : all,
           );
         }}
+        onAdsReady={(id, ads) => {
+          setReady((before) => {
+            const kept = before !== null && before.session === id ? before.ads : [];
+            const all = [...new Set([...kept, ...ads])];
+            return all.length === kept.length ? before : { session: id, ads: all };
+          });
+        }}
         copiedFrom={copied !== null && copied.id === openId ? copied.from : null}
       />
     </div>
   );
 }
 
-/** The tab's title: the page's own, or a call to the owner while the open chat waits. */
+/** The tab's title: the page's own, a call to the owner while the open chat waits, or, while
+ * the tab is hidden, word that ads of the open chat finished (this wins over waiting). */
 const APP_TITLE = "AdForge";
 const WAITING_TITLE = "Waiting for you · AdForge";
+const AD_READY_TITLE = "Your ad is ready · AdForge";
+const ADS_READY_TITLE = "Your ads are ready · AdForge";
 
 /** A phone-sized window, where the sidebar can't sit beside the chat. */
 function isNarrow() {
