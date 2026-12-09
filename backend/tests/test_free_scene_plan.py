@@ -88,7 +88,7 @@ def test_a_moving_product_with_small_print_warns_without_refusing_the_plan(
     assert answer.startswith("Saved 1 scene")
     assert answer.casefold().count("small print can waver") == 1
     assert "Scene 1:" in answer and "findings are advice" in answer
-    assert "keep the product still" in answer.casefold() and "put the words on screen" in answer
+    assert "keep the product still" in answer.casefold() and "read in another shot" in answer
     assert Job.objects.get().scenes.get().product_motion == "moved"
 
 

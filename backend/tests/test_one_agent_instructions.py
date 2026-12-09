@@ -60,6 +60,28 @@ def test_the_producer_is_told_from_its_first_turn_that_a_clasp_is_filmed_just_fa
     assert "just after" in limit
 
 
+def test_the_producer_is_told_to_keep_printed_words_and_change_the_shot(
+    api: APIClient, fake_model: FakeModel, session_id: str
+) -> None:
+    fake_model.respond("produce", turn(says="Send the product page when you're ready."))
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "I'd like an ad."})
+    assert response.status_code == 201, response.json()
+
+    (request,) = fake_model.turns_taken
+    told = " ".join(request.instructions.split()).casefold()
+    assert "cannot spell or write reliably readable words" not in told
+    assert "cannot make tiny print or label letters reliably readable" not in told
+    assert "writes no words by itself" in told
+    assert "product stays still and the last frame is pinned" in told
+    assert "never changed to suit the video model" in told
+    assert "change the shot instead" in told
+    assert "tell the shop owner before filming" in told
+    words_page = next(tool for tool in request.tools if tool.name == "write_words_page")
+    guidance = " ".join(words_page.description.split()).casefold()
+    assert "readable label letters" not in guidance
+    assert "never stands in for words printed on the product" in guidance
+
+
 def test_every_call_tells_each_instruction_where_the_producer_uses_it(
     api: APIClient, fake_model: FakeModel, session_id: str
 ) -> None:
