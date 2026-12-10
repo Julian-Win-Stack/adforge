@@ -1,6 +1,7 @@
-"""The emails the app sends: confirm your email and reset your password (ticket #1493), and
-a shop's ask for more ads to staff (spec #1535). They go through Resend's SMTP when
-RESEND_API_KEY is set (adforge/settings.py), and are printed otherwise."""
+"""The emails the app sends: confirm your email and reset your password (ticket #1493), a
+shop's ask for more ads to staff (spec #1535), and a shop's payment emails (spec #1544). They
+go through Resend's SMTP when RESEND_API_KEY is set (adforge/settings.py), and are printed
+otherwise."""
 
 import logging
 from html import escape
@@ -110,6 +111,21 @@ def send_to_staff(*, subject: str, lines: list[str]) -> None:
             send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
         except Exception:
             logger.exception("Couldn't send the staff email %r", subject)
+
+
+def send_to_shop(to: str, *, subject: str, body: str) -> None:
+    """Sends a shop an email about its payment: a receipt or a failed charge. Outside the
+    limits above, which must never hold one back; counted against DAILY_LIMIT, so the
+    confirm emails stay under Resend's daily cap. A failure is logged, not raised."""
+    html = "".join(f"<p>{escape(line)}</p>" for line in body.split("\n") if line.strip())
+    try:
+        send_mail(subject, body + "\n", settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
+    except Exception:
+        logger.exception("Couldn't send %s the email %r", to, subject)
+        return
+    day = f"accounts:mailed-on:{timezone.now():%Y-%m-%d}"
+    cache.add(day, 0, _A_DAY_AND_MORE)
+    cache.incr(day)
 
 
 def _send(

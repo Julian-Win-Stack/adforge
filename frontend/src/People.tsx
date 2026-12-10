@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { addThreeAds, ApiError, listPeople, type Person } from "./api";
+import {
+  addThreeAds,
+  ApiError,
+  cardTotals,
+  listPeople,
+  removeCard,
+  type CardTotals,
+  type PaymentCard,
+  type Person,
+} from "./api";
 import { CloseIcon } from "./icons";
 
 /** How long ago an ask was made, as the row says it: "Asked 2 h ago". */
@@ -18,12 +27,41 @@ function counts(person: Person): string {
   return parts.join(" · ");
 }
 
+function day(at: string): string {
+  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** A row's founding offer card in a few words (spec #1544). */
+export function cardLine(card: PaymentCard): string {
+  const brand = card.brand ? card.brand[0].toUpperCase() + card.brand.slice(1) : "Card";
+  if (card.state === "on_file") return `Card on file · ${brand} ${card.last4} · ${day(card.at)}`;
+  if (card.state === "paid") return `Paid · ${day(card.at)}`;
+  if (card.state === "failed")
+    return card.reason ? `Payment failed · ${card.reason}` : "Payment failed";
+  return "Card removed";
+}
+
+/** The top of People while the offer is on. */
+export function totalsLine(totals: CardTotals): string {
+  return [
+    `${totals.on_file} card${totals.on_file === 1 ? "" : "s"} on file`,
+    `${totals.taken} of ${totals.spots} spots`,
+    `${totals.paid} paid`,
+    `${totals.failed} failed`,
+    `$${totals.paid_usd} paid in`,
+  ].join(" · ");
+}
+
 /** Staff only (spec #1535): every account that is not staff, those that asked for more ads
  * first, with what each has made and cost, and a button that adds 3 ads. */
 export function PeopleDialog({ onClose }: { onClose: () => void }) {
   const [people, setPeople] = useState<Person[] | null>(null);
   const [adding, setAdding] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [totals, setTotals] = useState<CardTotals | null>(null);
+  // The row whose Remove card waits for its confirm.
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const [notes, setNotes] = useState<Record<number, string>>({});
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -39,10 +77,34 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
       .catch((e: unknown) => {
         if (!stale) setError(e instanceof ApiError ? e.message : "Couldn't load People.");
       });
+    cardTotals()
+      .then((found) => {
+        if (!stale) setTotals(found);
+      })
+      .catch(() => {
+        // The rows still show; the totals are a summary.
+      });
     return () => {
       stale = true;
     };
   }, []);
+
+  async function takeCardOff(person: Person) {
+    if (adding !== null) return;
+    setAdding(person.id);
+    setError(null);
+    try {
+      const row = await removeCard(person.id);
+      setPeople((all) => all?.map((one) => (one.id === row.id ? row : one)) ?? all);
+      setConfirming(null);
+      if (row.detail) setNotes((all) => ({ ...all, [row.id]: row.detail as string }));
+      setTotals(await cardTotals().catch(() => null));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "That didn't go through. Try again.");
+    } finally {
+      setAdding(null);
+    }
+  }
 
   async function add(person: Person) {
     if (adding !== null) return;
@@ -79,6 +141,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
             <CloseIcon size={14} />
           </button>
         </div>
+        {totals && <p className="people-totals">{totalsLine(totals)}</p>}
         {people === null && !error && (
           <p className="invite-dialog-text" role="status">
             Getting the accounts...
@@ -101,15 +164,58 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                   {person.asked_at && (
                     <span className="people-asked">{askedAgo(person.asked_at)}</span>
                   )}
+                  {person.card && (
+                    <span className={`people-card people-card-${person.card.state}`}>
+                      {cardLine(person.card)}
+                    </span>
+                  )}
+                  {notes[person.id] && <span className="people-numbers">{notes[person.id]}</span>}
                 </div>
-                <button
-                  type="button"
-                  className="text-button"
-                  disabled={adding !== null}
-                  onClick={() => void add(person)}
+                <div
+                  className={`people-row-actions${confirming === person.id ? " people-row-confirm" : ""}`}
                 >
-                  Add 3 ads
-                </button>
+                  {confirming === person.id ? (
+                    <>
+                      <span className="people-confirm">Remove this card? It won't be charged.</span>
+                      <button
+                        type="button"
+                        className="text-button primary"
+                        disabled={adding !== null}
+                        onClick={() => void takeCardOff(person)}
+                      >
+                        Remove
+                      </button>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => setConfirming(null)}
+                      >
+                        Keep
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {(person.card?.state === "on_file" || person.card?.state === "failed") && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={adding !== null}
+                          onClick={() => setConfirming(person.id)}
+                        >
+                          Remove card
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={adding !== null}
+                        onClick={() => void add(person)}
+                      >
+                        Add 3 ads
+                      </button>
+                    </>
+                  )}
+                </div>
               </li>
             ))}
           </ul>

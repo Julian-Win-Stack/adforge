@@ -82,14 +82,27 @@ class ChatLimit:
     paused: bool
     # The ads staff added to the account, in any chat.
     added: int = 0
+    # What is left of the account's month of the founding offer (spec #1544).
+    month_left: int = 0
+    # The month and the offer as the page reads them; sent only while the offer is on.
+    month: dict[str, Any] | None = None
+    offer: dict[str, Any] | None = None
+    offer_on: bool = False
 
     def as_json(self) -> dict[str, Any]:
-        return asdict(self)
+        shown = asdict(self)
+        for kept_here in ("month_left", "month", "offer", "offer_on"):
+            del shown[kept_here]
+        if self.offer_on:
+            shown |= {"month": self.month, "offer": self.offer}
+        return shown
 
     def sentence(self) -> str:
         """What the shop owner is told when no ad can start here."""
         if self.paused:
             return "You've reached the limit for your free ads. Want to keep going?"
+        if self.month is not None:
+            return "You've used all your ads this month."
         if self.added > 0:
             return "You've used all your ads. Want to make more?"
         if not self.first_product:
@@ -139,11 +152,16 @@ class LimitReached(Exception):
 @dataclass(frozen=True)
 class _Account:
     since: datetime
-    # The chats of counted ads, oldest count first.
+    # The chats of counted ads that used free or added ads, oldest count first.
     counted_chats: list[Any]
     added: int
     # When the account's open ask for more ads was made, or None when it has none.
     asked_at: datetime | None
+    # The account's month of the founding offer now, and its ads left.
+    month: Any = None
+    month_left: int = 0
+    # Ads counted against months, which the free and added arithmetic leaves out.
+    month_ads: int = 0
 
 
 def _added(user: User) -> int:
@@ -153,8 +171,11 @@ def _added(user: User) -> int:
 def _account(user: User, since: datetime) -> _Account:
     from jobs.models import Job
 
+    from . import founding_offer
+
+    counted = Job.with_dropped.filter(session__owner=user, counted_at__gte=since)
     chats = list(
-        Job.with_dropped.filter(session__owner=user, counted_at__gte=since)
+        counted.filter(month_ad=False)
         .order_by("counted_at", "pk")
         .values_list("session_id", flat=True)
     )
@@ -163,7 +184,22 @@ def _account(user: User, since: datetime) -> _Account:
         .values_list("asked_at", flat=True)
         .first()
     )
-    return _Account(since=since, counted_chats=chats, added=_added(user), asked_at=asked_at)
+    month = founding_offer.month(user)
+    month_left = 0
+    if month is not None:
+        used = counted.filter(
+            month_ad=True, counted_at__gte=month.starts_at, counted_at__lt=month.ends_at
+        ).count()
+        month_left = max(0, month.of - used)
+    return _Account(
+        since=since,
+        counted_chats=chats,
+        added=_added(user),
+        asked_at=asked_at,
+        month=month,
+        month_left=month_left,
+        month_ads=counted.filter(month_ad=True).count(),
+    )
 
 
 def _left(account: _Account, chat_id: Any) -> tuple[int, int, bool]:
@@ -195,8 +231,11 @@ def spent(user: User) -> Decimal:
 
 
 def ceiling(user: User) -> Decimal:
-    """What the account may cost before it is paused: DOLLARS_PER_AD per ad it is allowed."""
-    return DOLLARS_PER_AD * (FREE_ADS + _added(user))
+    """What the account may cost before it is paused: DOLLARS_PER_AD per ad it is allowed,
+    the ads of every month of the founding offer it has begun included."""
+    from . import founding_offer
+
+    return DOLLARS_PER_AD * (FREE_ADS + _added(user) + founding_offer.ads_begun(user))
 
 
 def paused(user: User) -> bool:
@@ -205,21 +244,36 @@ def paused(user: User) -> bool:
 
 
 def _state(user: User, chat_id: Any, since: datetime, memo: dict[Any, Any] | None) -> ChatLimit:
+    from . import founding_offer
+
     key = (user.pk, since)
     if memo is not None and key in memo:
-        account, is_paused = memo[key]
+        account, is_paused, offer = memo[key]
     else:
         account, is_paused = _account(user, since), spent(user) >= ceiling(user)
+        offer = founding_offer.offer_for(user)
         if memo is not None:
-            memo[key] = (account, is_paused)
+            memo[key] = (account, is_paused, offer)
     left, free_left, first_product = _left(account, chat_id)
+    month = account.month
     return ChatLimit(
-        left=left,
+        left=account.month_left + left,
         free_left=free_left,
         first_product=first_product,
         asked=account.asked_at is not None,
         paused=is_paused,
         added=account.added,
+        month_left=account.month_left,
+        month=None
+        if month is None
+        else {
+            "kind": month.kind,
+            "left": account.month_left,
+            "of": month.of,
+            "ends_at": month.ends_at.isoformat().replace("+00:00", "Z"),
+        },
+        offer=offer,
+        offer_on=founding_offer.is_on(),
     )
 
 
@@ -269,7 +323,11 @@ def count(job: Job) -> None:
     if limit.left <= 0:
         raise LimitReached(limit, limit.sentence())
     job.counted_at = timezone.now()
-    type(job).with_dropped.filter(pk=job.pk).update(counted_at=job.counted_at)
+    # The account's month is used before its free and added ads.
+    job.month_ad = limit.month_left > 0
+    type(job).with_dropped.filter(pk=job.pk).update(
+        counted_at=job.counted_at, month_ad=job.month_ad
+    )
 
 
 def refuse_if_paused(session: Session, actor: User) -> None:
@@ -323,7 +381,10 @@ def _claim_money_stop_mail(call: Any) -> None:
 def ads_started(user: User) -> int:
     """The account's ads counted since the limit was turned on, dropped ones too."""
     since = limit_from()
-    return 0 if since is None else len(_account(user, since).counted_chats)
+    if since is None:
+        return 0
+    account = _account(user, since)
+    return len(account.counted_chats) + account.month_ads
 
 
 def mail_staff(owner: User) -> None:
@@ -380,6 +441,8 @@ class Person:
     ceiling: Decimal
     paused: bool
     asked_at: datetime | None
+    # The account's card for the founding offer (accounts/founding_offer.py:card_state).
+    card: dict[str, Any] | None = None
 
 
 # Before any limit: what People counts from while the limit is off (nothing is counted then).
@@ -391,15 +454,18 @@ def person(user: User) -> Person:
     first = account.counted_chats[0] if account.counted_chats else None
     left, _, _ = _left(account, first)
     cost, ceiling_usd = spent(user), ceiling(user)
+    from . import founding_offer
+
     return Person(
         user=user,
-        ads_started=len(account.counted_chats),
-        ads_left=left,
+        ads_started=len(account.counted_chats) + account.month_ads,
+        ads_left=account.month_left + left,
         added=account.added,
         spent=cost,
         ceiling=ceiling_usd,
         paused=limited(user) and cost >= ceiling_usd,
         asked_at=account.asked_at,
+        card=founding_offer.card_state(user),
     )
 
 

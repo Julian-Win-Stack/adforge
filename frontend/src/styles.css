@@ -6618,3 +6618,63 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
     padding: 32px 16px 56px;
   }
 }
+
+/* The founding offer in a stop box (spec #1544): the offer box stands on its own, so the
+   grey ground around it goes. */
+.limit-stop.limit-stop-offer {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  background: none;
+}
+
+/* Once a card is saved: one line, shown once, above the count line by the message box. */
+.card-saved-line {
+  width: min(680px, 100%);
+  margin: 0 auto 6px;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  text-align: end;
+}
+
+/* People with the founding offer on: the totals at the top, each row's card, and its
+   buttons side by side (Remove card asks once before it goes). */
+.people-totals {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.people-card {
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+}
+
+.people-card-failed {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.people-row-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.people-confirm {
+  color: var(--text);
+  font-size: var(--font-size-13);
+}
+
+/* Remove card's confirm takes its own line under the row, so the row's words keep room. */
+.people-row:has(.people-row-confirm) {
+  flex-wrap: wrap;
+}
+
+.people-row-actions.people-row-confirm {
+  flex-basis: 100%;
+  justify-content: flex-start;
+}

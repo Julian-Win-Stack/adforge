@@ -1,6 +1,6 @@
 """Signing in and out, invites, the emailed confirm and reset links (spec #1211
-behaviour 6-11, ticket #1493), and asking for more ads and the staff People page (spec
-#1535)."""
+behaviour 6-11, ticket #1493), asking for more ads and the staff People page (spec #1535),
+and the founding offer: its Offer and Terms pages and a shop's card (spec #1544)."""
 
 from contextlib import suppress
 
@@ -27,7 +27,7 @@ from rest_framework.views import APIView
 
 from chat.models import Session
 
-from . import ad_limit, emails, founding_offer
+from . import ad_limit, emails, founding_offer, payments
 from .auth import signed_in
 from .emails import COULD_NOT_SEND, CouldNotSend
 from .models import CONFIRM_LIFETIME, Invite, PendingSignUp, SignUp, SignUpLink
@@ -447,6 +447,8 @@ class MoreAds(APIView):
 
 
 def _person_row(row: ad_limit.Person) -> dict[str, object]:
+    # "card" only for an account that ever had one, so People is as before without them.
+    card = {} if row.card is None else {"card": row.card}
     return {
         "id": row.user.pk,
         "email": row.user.email or row.user.username,
@@ -458,6 +460,7 @@ def _person_row(row: ad_limit.Person) -> dict[str, object]:
         "ceiling_usd": f"{row.ceiling:.2f}",
         "paused": row.paused,
         "asked_at": row.asked_at,
+        **card,
     }
 
 
@@ -511,3 +514,107 @@ class Terms(APIView):
 
     def get(self, request: Request) -> Response:
         return Response(founding_offer.public_terms())
+
+
+def _offer_is_on() -> None:
+    """The card endpoints are not there while the founding offer is off."""
+    if not founding_offer.is_on():
+        raise Http404
+
+
+class SessionSerializer(serializers.Serializer[None]):
+    session = serializers.UUIDField()
+
+
+class CardPage(APIView):
+    """A shop taps the offer's button in one of its chats: answers the Stripe card page to
+    send its browser to, which comes back to that chat. Refused when the account isn't
+    offered a card now: it has one, no spot is free, or it is staff."""
+
+    def post(self, request: Request) -> Response:
+        _offer_is_on()
+        user = signed_in(request)
+        given = SessionSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        chat = get_object_or_404(Session, pk=given.validated_data["session"], owner=user)
+        if not ad_limit.limited(user):
+            detail = "This account has no limit on its ads."
+            return Response({"detail": detail}, status=status.HTTP_403_FORBIDDEN)
+        site = settings.PUBLIC_APP_URL or _site(request)
+        try:
+            url = founding_offer.open_card_page(user, chat, site)
+        except founding_offer.NotOffered as refused:
+            return Response({"detail": str(refused)}, status=status.HTTP_409_CONFLICT)
+        except payments.StripeFailed:
+            detail = "Couldn't open the card page. Try again in a minute."
+            return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({"url": url}, status=status.HTTP_201_CREATED)
+
+
+class CardCheck(APIView):
+    """The page's check when a shop lands back from the Stripe card page: keeps a card it
+    saved, and answers the saved line (null when no card is on file) and, given a chat, its
+    limit."""
+
+    def post(self, request: Request) -> Response:
+        _offer_is_on()
+        user = signed_in(request)
+        saved_line = founding_offer.check_on_return(user)
+        limit = None
+        chat_id = request.data.get("session") if isinstance(request.data, dict) else None
+        if chat_id:
+            given = SessionSerializer(data={"session": chat_id})
+            given.is_valid(raise_exception=True)
+            chat = get_object_or_404(Session, pk=given.validated_data["session"], owner=user)
+            limit = ad_limit.state(chat)
+        return Response(
+            {"saved_line": saved_line, "ad_limit": None if limit is None else limit.as_json()}
+        )
+
+
+class StripeWebhook(APIView):
+    """Stripe tells the app a card page finished. Open to anyone, with no sign-in and no
+    CSRF: Stripe's signature, checked with STRIPE_WEBHOOK_SECRET, is what lets it in."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes: list[type] = []
+
+    def post(self, request: Request) -> Response:
+        _offer_is_on()
+        signature = request.headers.get("Stripe-Signature", "")
+        try:
+            page_id = payments.finished_page(request.body, signature)
+        except payments.BadSignature:
+            return Response({"detail": "Bad signature."}, status=status.HTTP_400_BAD_REQUEST)
+        if page_id is not None:
+            # Stripe sends it again later on any error answer.
+            founding_offer.record(page_id)
+        return Response({"received": True})
+
+
+class RemoveCard(APIView):
+    """Staff remove an account's card: it is never charged, its month ends and its spot is
+    free. Always done here; when Stripe fails to take it off, the answer says so."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request, pk: int) -> Response:
+        user = get_object_or_404(User, pk=pk, is_staff=False)
+        stripe_took_it_off = founding_offer.remove_card(user, signed_in(request))
+        row = _person_row(ad_limit.person(user))
+        if stripe_took_it_off is False:
+            row["detail"] = (
+                "Removed here, so it will never be charged. Stripe didn't answer: remove the "
+                "card in Stripe's dashboard too."
+            )
+        return Response(row)
+
+
+class CardTotals(APIView):
+    """The top of People while the offer is on: cards on file, spots, paid and failed."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        _offer_is_on()
+        return Response(founding_offer.totals())

@@ -103,6 +103,11 @@ PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
 # SMTP with the API key as the password. Without a key the emails are printed instead.
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "AdForge <hello@adforge.media>")
+# Payments (spec #1544): the founding offer is on only with a Stripe secret key set and the
+# free ad limit on (accounts/founding_offer.py:is_on). The webhook secret checks Stripe's
+# calls to /api/auth/stripe-webhook/ (accounts/payments.py).
+STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 MAILERS = {
     "default": (
         {

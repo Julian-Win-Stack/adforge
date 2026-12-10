@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.http import HttpRequest
 
-from .models import AdAllowance, MoreAdsAsk, OfferSettings, TermsVersion
+from .models import AdAllowance, Card, CardPage, MoreAdsAsk, OfferSettings, TermsVersion
 
 
 @admin.register(AdAllowance)
@@ -49,3 +49,19 @@ class TermsVersionAdmin(admin.ModelAdmin[TermsVersion]):
 
     def has_delete_permission(self, request: HttpRequest, obj: TermsVersion | None = None) -> bool:
         return False
+
+
+@admin.register(Card)
+class CardAdmin(admin.ModelAdmin[Card]):
+    """Cards on file for the founding offer (spec #1544). Staff remove a card on People,
+    which also takes it off Stripe; this is for looking."""
+
+    list_display = ["user", "brand", "last4", "saved_at", "paid_at", "failed_at", "removed_at"]
+    readonly_fields = ["terms_version", "price", "ads_a_month", "page"]
+
+
+@admin.register(CardPage)
+class CardPageAdmin(admin.ModelAdmin[CardPage]):
+    """Stripe card pages opened for shops, and what each agreed to when it tapped."""
+
+    list_display = ["user", "stripe_id", "opened_at", "recorded_at"]

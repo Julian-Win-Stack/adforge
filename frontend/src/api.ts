@@ -342,6 +342,29 @@ export type FreeAdsLimit = {
   paused: boolean;
   /** The ads staff added to the account, for any chat; older servers send none. */
   added?: number;
+  /** The account's month of the founding offer (spec #1544), or null when it has none.
+   * Absent while the offer is off. */
+  month?: OfferMonth | null;
+  /** The founding offer the stop box shows in place of "Ask for more ads", or null. */
+  offer?: ShopOffer | null;
+};
+
+/** A month of the founding offer: its ads left and when it ends. */
+export type OfferMonth = {
+  kind: "free_until_launch" | "paid";
+  left: number;
+  of: number;
+  ends_at: string;
+};
+
+/** The founding offer as a shop is shown it: every word filled on the server, except
+ * {terms} in the small print, which the box turns into a link. */
+export type ShopOffer = {
+  kind: "card" | "pay" | "retry";
+  lines: string[];
+  button: string;
+  small_print: string;
+  terms_url: string;
 };
 
 /** A named folder the owner files sessions into in the sidebar. */
@@ -592,6 +615,50 @@ export async function askForMoreAds(sessionId: string): Promise<FreeAdsLimit | n
   return freeAdsLimitOf((await readJson<{ ad_limit: unknown }>(response)).ad_limit);
 }
 
+/** A limited account taps the founding offer's button in this chat (spec #1544): answers
+ * the Stripe card page to send the browser to. It comes back to the chat. */
+export async function startCardPage(sessionId: string): Promise<string> {
+  const response = await apiFetch("/api/auth/card/", jsonRequest("POST", { session: sessionId }));
+  return (await readJson<{ url: string }>(response)).url;
+}
+
+/** Back from the Stripe card page: the server keeps a card it saved, and answers the line
+ * to show once (null when no card is on file) and the chat's limit. */
+export async function checkCard(
+  sessionId: string,
+): Promise<{ savedLine: string | null; limit: FreeAdsLimit | null }> {
+  const response = await apiFetch(
+    "/api/auth/card/check/",
+    jsonRequest("POST", { session: sessionId }),
+  );
+  const body = await readJson<{ saved_line: unknown; ad_limit: unknown }>(response);
+  return {
+    savedLine: typeof body.saved_line === "string" ? body.saved_line : null,
+    limit: freeAdsLimitOf(body.ad_limit),
+  };
+}
+
+/** An account's card for the founding offer, as staff see it on People. */
+export type PaymentCard = {
+  state: "on_file" | "paid" | "failed" | "removed";
+  brand: string;
+  last4: string;
+  /** When it got this state: saved, paid, failed or removed. */
+  at: string;
+  /** Stripe's reason, for a failed payment. */
+  reason: string;
+};
+
+/** The top of People while the founding offer is on. */
+export type CardTotals = {
+  on_file: number;
+  spots: number;
+  taken: number;
+  paid: number;
+  failed: number;
+  paid_usd: number;
+};
+
 /** One account as staff see it on People (spec #1535). */
 export type Person = {
   id: number;
@@ -606,11 +673,28 @@ export type Person = {
   paused: boolean;
   /** When its open ask for more ads was made, or null when it has none. */
   asked_at: string | null;
+  /** Its founding offer card; absent for an account that never had one. */
+  card?: PaymentCard | null;
+  /** A note on the last action, such as a removal Stripe didn't answer. */
+  detail?: string;
 };
 
 /** Staff only: every account that is not staff, open asks first. */
 export async function listPeople(): Promise<Person[]> {
   return readJson<Person[]>(await apiFetch("/api/auth/people/"));
+}
+
+/** Staff only: the card totals for the top of People, or null while the offer is off. */
+export async function cardTotals(): Promise<CardTotals | null> {
+  const response = await apiFetch("/api/auth/people/cards/");
+  if (response.status === 404) return null;
+  return readJson<CardTotals>(response);
+}
+
+/** Staff only: removes an account's card; it is never charged. Answers its new row. */
+export async function removeCard(id: number): Promise<Person> {
+  const response = await apiFetch(`/api/auth/people/${id}/remove-card/`, jsonRequest("POST", {}));
+  return readJson<Person>(response);
 }
 
 /** Staff only: adds 3 ads to an account and closes its ask; answers its new row. */
@@ -998,13 +1082,58 @@ export function freeAdsLimitOf(value: unknown): FreeAdsLimit | null {
     typeof limit.paused !== "boolean"
   )
     return null;
-  return {
+  const read: FreeAdsLimit = {
     left: limit.left as number,
     free_left: limit.free_left as number,
     first_product: limit.first_product,
     asked: limit.asked,
     paused: limit.paused,
     added: Number.isSafeInteger(limit.added) ? (limit.added as number) : 0,
+  };
+  // Sent only while the founding offer is on: then both keys come, each maybe null.
+  if ("month" in limit || "offer" in limit) {
+    read.month = offerMonthOf(limit.month);
+    read.offer = shopOfferOf(limit.offer);
+  }
+  return read;
+}
+
+function offerMonthOf(value: unknown): OfferMonth | null {
+  if (typeof value !== "object" || value === null) return null;
+  const month = value as Record<string, unknown>;
+  if (
+    (month.kind !== "free_until_launch" && month.kind !== "paid") ||
+    !Number.isSafeInteger(month.left) ||
+    !Number.isSafeInteger(month.of) ||
+    typeof month.ends_at !== "string"
+  )
+    return null;
+  return {
+    kind: month.kind,
+    left: month.left as number,
+    of: month.of as number,
+    ends_at: month.ends_at,
+  };
+}
+
+function shopOfferOf(value: unknown): ShopOffer | null {
+  if (typeof value !== "object" || value === null) return null;
+  const offer = value as Record<string, unknown>;
+  if (
+    (offer.kind !== "card" && offer.kind !== "pay" && offer.kind !== "retry") ||
+    !Array.isArray(offer.lines) ||
+    !offer.lines.every((line) => typeof line === "string") ||
+    typeof offer.button !== "string" ||
+    typeof offer.small_print !== "string" ||
+    typeof offer.terms_url !== "string"
+  )
+    return null;
+  return {
+    kind: offer.kind,
+    lines: offer.lines as string[],
+    button: offer.button,
+    small_print: offer.small_print,
+    terms_url: offer.terms_url,
   };
 }
 

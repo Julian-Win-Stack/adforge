@@ -25,6 +25,7 @@ dependencies = [
     "redis>=8.1.0",
     "scipy>=1.18.1",
     "sentry-sdk>=2.0",
+    "stripe>=17.1.0",
     "tinycss2>=1.4.0",
     # Runs the sharpening model on CPU (jobs/sharpen.py); Linux takes the CPU-only build.
     "torch>=2.15.0",
