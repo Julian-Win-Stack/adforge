@@ -168,13 +168,14 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
         return cut(*arguments, **keywords)
 
     monkeypatch.setattr(clip_judge, "cut_frames", while_looking)
+    answers = [{"scene": scene, "answer": "the words are off the product"} for scene in (1, 2, 3)]
     producer.told(
         "Put the words on ad 2, inspect it and fix its opening words.",
         ("write_words_page", {"ad": 2, "html": page, "end_card_seconds": 2.5}),
-        ("assemble_ad", {"ad": 2}),
+        ("assemble_ad", {"ad": 2, "words_and_product": answers}),
         _see(2),
         ("write_words_page", {"ad": 2, "html": revised, "end_card_seconds": 2.5}),
-        ("assemble_ad", {"ad": 2}),
+        ("assemble_ad", {"ad": 2, "words_and_product": answers}),
         "Here is the revised edit.",
     )
 

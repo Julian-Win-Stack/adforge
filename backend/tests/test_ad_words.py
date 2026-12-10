@@ -264,9 +264,7 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     job.save(update_fields=["words_page"])
 
     # Words sit over the filmed shots, so each join answers for them.
-    answers = [
-        {"scene": scene, "answer": "the words are off the product"} for scene in (1, 2, 3)
-    ]
+    answers = [{"scene": scene, "answer": "the words are off the product"} for scene in (1, 2, 3)]
     producer.told(
         "Join the video.",
         ("assemble_ad", {"ad": 1, "words_and_product": answers}),
@@ -657,7 +655,10 @@ def test_the_direct_producer_joins_three_silent_shots_with_words_on_only_one(
     producer.told(
         "Make the ad with just the first line.",
         ("write_words_page", {"ad": 1, "html": html}),
-        ("assemble_ad", {"ad": 1}),
+        (
+            "assemble_ad",
+            {"ad": 1, "words_and_product": [{"scene": 1, "answer": "the product fills the frame"}]},
+        ),
         "Here is the ad.",
     )
 
@@ -968,7 +969,13 @@ def test_a_short_track_repeats_through_the_words_page_end_card(
         ("write_words_page", {"html": "<p>See the mug</p>"}),
     )
     assert results_of("write_words_page")[-1].startswith("Stored the words page")
-    producer.told("Join the ad.", ("assemble_ad", {}), REVIEW_FIRST_AD, "Here is the ad.")
+    answers = [{"scene": scene, "answer": "the words are off the product"} for scene in (1, 2, 3)]
+    producer.told(
+        "Join the ad.",
+        ("assemble_ad", {"words_and_product": answers}),
+        REVIEW_FIRST_AD,
+        "Here is the ad.",
+    )
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert ad.made_from_id == saved.pk

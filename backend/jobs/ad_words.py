@@ -350,6 +350,17 @@ def measure_saved(job: Job, timeline: AdTimeline) -> None:
         _measured(job, timeline, saved)
 
 
+def review_for_join(job: Job, timeline: AdTimeline) -> words_page.ReviewRecord | None:
+    """The review of the page drawn for this timeline, drawn first when none is saved yet."""
+    page = job.words_page
+    if page is None:
+        return None
+    saved = _rendered_for(page, timeline)
+    if saved is None:
+        raise _RedrawNeeded(job, timeline)
+    return _measured(job, timeline, saved)
+
+
 def layer_for(job: Job, timeline: AdTimeline, path: Path) -> Path:
     page = job.words_page
     assert page is not None

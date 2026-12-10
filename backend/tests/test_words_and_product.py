@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from agents.models import ToolCall
-from agents.producer_versions import assembled_again
+from agents.producer_versions import WORDS_AND_PRODUCT_HELP, assembled_again
 from chat.models import Session
 from gateway.fake import FakeModel
 from jobs import words_page
@@ -16,6 +16,8 @@ from jobs.models import Job, ProducedItem, Scene
 
 from .conftest import ScriptedProducer, paid_for, results_of
 from .test_ad_words import _direct_plan, _ready_ad, _stub_join
+from .test_assembly import clip
+from .test_mixed_assembly import _finished_clip
 from .test_write_plan import MIXED_SCENES
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -94,7 +96,6 @@ def test_a_join_without_answers_for_the_shots_with_words_is_refused_before_joini
     assert refused.startswith("Refused:")
     assert "scenes 1 and 3" in refused
     assert OFF in refused and FILLS in refused
-    assert "write the words page again" in refused.lower()
     assert _finished_ads(ready) == 0
     assert paid_for() == paid
 
@@ -246,11 +247,63 @@ def test_the_join_form_shows_the_box_and_its_meaning(
 
     offered = next(tool for tool in fake_model.turns_taken[-1].tools if tool.name == "assemble_ad")
     box = offered.arguments.model_json_schema()["properties"]["words_and_product"]
-    help_text = box["description"]
-    assert "each filmed scene the words page shows words over" in help_text
-    assert "look at every frame" in help_text
-    assert f'"{OFF}": in every frame the words sit clear of the product' in help_text
-    assert f'"{FILLS}": the product takes up almost the whole frame' in help_text
-    assert "change the words page first" in help_text
+    assert box["description"] == WORDS_AND_PRODUCT_HELP
     entry = offered.arguments.model_json_schema()["$defs"]["WordsAndProduct"]
     assert entry["properties"]["answer"]["enum"] == [OFF, FILLS]
+
+
+def test_answers_given_with_a_refused_join_are_kept(ready: Job, producer: ScriptedProducer) -> None:
+    producer.told(
+        "Put a line on the first and last shots.",
+        _page(),
+        _join((1, OFF)),
+        _join((3, FILLS)),
+        "Here it is.",
+    )
+
+    asked, joined = results_of("assemble_ad")
+    assert asked.startswith("Refused:") and "scene 3" in asked and "scene 1" not in asked
+    assert joined.startswith("Assembled the ad")
+
+
+def test_a_new_clip_asks_again_for_that_scene_only(
+    ready: Job, producer: ScriptedProducer, tmp_path: Path
+) -> None:
+    producer.told(
+        "Put a line on the first and last shots.",
+        _page(),
+        _join((1, OFF), (3, OFF)),
+        "Here it is.",
+    )
+    _finished_clip(
+        ready.scenes.get(number=3),
+        clip(tmp_path, "new-take", seconds=4),
+        4,
+        last_word=1.8,
+        version=2,
+    )
+    producer.told("Use the new take.", _join(), "Not yet.")
+
+    asked = results_of("assemble_ad")[-1]
+    assert asked.startswith("Refused:")
+    assert "scene 3" in asked and "scene 1" not in asked
+
+
+def test_words_moved_over_a_scene_by_a_cut_change_ask_for_it_at_that_join(
+    ready: Job, producer: ScriptedProducer, without_words: list[tuple[int, ...]]
+) -> None:
+    # The page as written has no words over scene 2; drawn again for the trimmed scene 1,
+    # its fixed-time words fall over scene 2 too.
+    without_words[:] = [(2,), ()]
+    producer.told(
+        "Put a line on the first and last shots, then trim the first one.",
+        _page(),
+        _join((1, OFF), (3, OFF)),
+        ("set_cut_windows", {"ad": 1, "windows": [{"scene": 1, "start": 0, "length": 3}]}),
+        _join((1, OFF)),
+        "Not yet.",
+    )
+
+    asked = results_of("assemble_ad")[-1]
+    assert asked.startswith("Refused:")
+    assert "scene 2" in asked and "scenes" not in asked

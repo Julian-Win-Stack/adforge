@@ -379,10 +379,12 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
     job, example = _case_ad(producer, fake_model, product_page_url, tmp_path)
+    off = [{"scene": 1, "answer": "the words are off the product"}]
+    join = ("assemble_ad", {"words_and_product": off})
     producer.told(
         "Save those words and the card.",
         ("write_words_page", {"html": example + OFF_MIDDLE}),
-        ("assemble_ad", {}),
+        join,
     )
     written = results_of("write_words_page")[-1]
     _, _, findings = written.partition("Findings to fix before joining:")
@@ -403,7 +405,7 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     # An old page is measured at its next join, even one that reuses the earlier render,
     # and the answer ends by saying so once.
     written_before_the_measurement()
-    producer.told("Join the ad again.", ("assemble_ad", {}), ("assemble_ad", {}))
+    producer.told("Join the ad again.", join, join)
     first, second = results_of("assemble_ad")[-2:]
     assert "nothing was made again" in first
     assert first.splitlines()[-1].startswith(MEASURED_AT_JOIN), first
@@ -413,6 +415,6 @@ def test_off_middle_words_are_told_when_written_and_once_at_an_old_pages_next_jo
     # An old page drawn again for a moved timeline is measured on the new drawing.
     written_before_the_measurement(timings=[[1, 0.0, 0.5]])
     job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).delete()
-    producer.told("Join the ad again.", ("assemble_ad", {}))
+    producer.told("Join the ad again.", join)
     redrawn = results_of("assemble_ad")[-1]
     assert redrawn.splitlines()[-1].startswith(MEASURED_AT_JOIN), redrawn
