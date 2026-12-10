@@ -1162,18 +1162,32 @@ def paid_for(*, including_card: bool = True) -> list[str]:
     """The purpose of every model call the tools made, oldest first: the agents' own turns,
     the producer's, aside. A clip judge's asks are made all at once, so the
     ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first.
-    Exclude the Product card when asserting the order of the other steps of a page read.
+    Exclude the Product card and the look line, both written in the background beside the
+    page read, when asserting the order of the other steps of a page read.
     The on-screen checks run in the background whenever a picture joins the library, so they
     are left out too."""
     calls = ModelCall.objects.exclude(purpose__in=("produce", "check_on_screen"))
     if not including_card:
-        calls = calls.exclude(purpose=product_card.PURPOSE)
+        calls = calls.exclude(
+            purpose__in=(product_card.PURPOSE, product_look.MEASURE_PURPOSE, product_look.PURPOSE)
+        )
     paid = list(calls.order_by("created_at", "id").values_list("purpose", flat=True))
     listed: list[str] = []
     for judging, together in groupby(paid, key=lambda purpose: purpose.startswith("check_clip_")):
         run = list(together)
         listed += sorted(run, key=_JUDGE_ORDER.index) if judging else run
     return listed
+
+
+def look_line_settled() -> None:
+    """Wait for the look line, written in the background after a page read, to be ready or
+    failed, so a test can count what was paid after it."""
+    from jobs.models import Product
+
+    deadline = time.monotonic() + 15
+    while Product.objects.filter(product_look_status=product_look.PENDING).exists():
+        assert time.monotonic() < deadline, "The look line never settled"
+        time.sleep(0.02)
 
 
 def before_picture_file() -> str:
@@ -1626,11 +1640,19 @@ class OpenAIText(FakeModel):
         super().__init__()
         self._openai = OpenAIProvider()
         self.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
+        self.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
+        self.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
 
     def complete[Out: BaseModel](
         self, request: ModelRequest[Out], *, on_openai: bool = False
     ) -> ModelReply[Out]:
-        if request.purpose == product_card.PURPOSE:
+        # The background page work (the Product card and the look line) stays faked, so the
+        # stand-in server's replies go to the calls a test scripts, in order.
+        if request.purpose in (
+            product_card.PURPOSE,
+            product_look.MEASURE_PURPOSE,
+            product_look.PURPOSE,
+        ):
             return super().complete(request, on_openai=on_openai)
         return self._openai.complete(request, on_openai=on_openai)
 

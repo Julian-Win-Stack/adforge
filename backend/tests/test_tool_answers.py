@@ -33,6 +33,7 @@ from .conftest import (
     READABLE,
     chat,
     given_to_the_producer,
+    look_line_settled,
     paid_for,
     recorded,
 )
@@ -324,6 +325,7 @@ def test_a_page_that_names_the_ads_page_as_its_own_is_the_same_product(
         turn(calls=[("read_page", {"link": listed, "target_seconds": None})]),
         turn(says="I already have that page."),
     )
+    look_line_settled()
     paid_before = paid_for()
 
     say(f"Here it is: {listed}")
