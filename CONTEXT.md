@@ -372,6 +372,10 @@ The shop's offers in its own words, including bundles of the product, guarantees
 **Product card**:
 The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
 
+**Real photo** (of the product, in a drawing):
+A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, a face-swapped copy, a picture the app drew or a how-to photo. Only real photos go to the picture model as the product.
+_Avoid_: Reference (for these), source photo
+
 **Product photo**:
 A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.
 _Avoid_: Image, picture (for these), asset
