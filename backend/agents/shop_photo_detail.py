@@ -8,6 +8,7 @@ from jobs.models import Scene
 
 from . import asked_changes
 from .models import ToolCall
+from .scene_agent import new_place_photo
 
 MIN_REAL_PIXELS = 400
 
@@ -50,15 +51,20 @@ def alternative(
     scene: Scene,
     selected: LibraryEntry,
     measurement: photo_quality.PhotoMeasure,
-    method: real_photo.FitChoice,
+    method: real_photo.FitChoice | None,
     x: int,
     y: int,
 ) -> str:
-    other: real_photo.FitChoice = "extend" if method == "crop" else "crop"
-    if fit_used(selected, other) == other and real_pixels(measurement, other, x, y) >= (
-        MIN_REAL_PIXELS
-    ):
-        return f" This photo has enough detail with the {other} fit."
+    """Another way to start the scene from a shop photo with enough detail: the selected photo
+    with its other fit, or another photo. `method` None: the selected photo is put in a new
+    place, which has no other fit. A plain photo another photo would be is counted at the full
+    width of the frame, as a new place lays it by default."""
+    if method is not None:
+        other: real_photo.FitChoice = "extend" if method == "crop" else "crop"
+        if fit_used(selected, other) == other and real_pixels(measurement, other, x, y) >= (
+            MIN_REAL_PIXELS
+        ):
+            return f" This photo has enough detail with the {other} fit."
 
     excluded = scene_references.excluded(scene) | {selected.number}
     for item in library_items.originals(scene.job):
@@ -71,7 +77,14 @@ def alternative(
         candidate = photo_quality.measure_file(scene.job, item.file)
         if candidate is None:
             continue
-        for fit in (method, other):
+        if new_place_photo.is_new_place(item, scene):
+            if new_place_photo.own_detail(candidate) >= MIN_REAL_PIXELS:
+                return f" Library photo {item.number} has enough detail in a new place."
+            continue
+        fits: tuple[real_photo.FitChoice, ...] = ("crop", "extend")
+        if method == "extend":
+            fits = ("extend", "crop")
+        for fit in fits:
             if fit_used(item, fit) == fit and real_pixels(candidate, fit, x, y) >= MIN_REAL_PIXELS:
                 return f" Library photo {item.number} has enough detail with the {fit} fit."
     return ""

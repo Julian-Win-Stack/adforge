@@ -56,6 +56,8 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **The words page runs offline.** It uses HTML and inline CSS, shipped fonts, library pictures, and retained shop branding. Its end card plays over music alone. Ads without a words page use scene overlays and the end card from parts.
 - **An empty brand isn't checked against the page.** A page whose text never writes its brand, such as Krave Beauty's cleanser page with "KraveBeauty" only in its link, plans with no brand, and its last line needn't say one. Code can't tell that page from one whose text does write the brand, so a plan that leaves the brand empty for such a page isn't sent back, and its ad may never say the brand. (#423, 2026-11-06.)
 
+- **A plain shop photo's new place keeps the photo's view.** The product appears only in the view a shop photo has, so a shop with few photos gets few different product views. Product areas the same colour as the photo's background (a white label on white) are not pasted and stay the picture model's copy there. Words or a logo the shop printed over the photo's background may be pasted back as if they were product. Only the first frame and a pinned last frame are real pixels; the video model draws the product in between. (#1506, #1510, 2026-12-10.)
+
 - **A checked take can still have findings.** The Producer can keep an imperfect clip and
   report the finding with the clean seconds. Each direct run has six starting pictures,
   six end pictures and up to four filmed tries. [H3 limits](h3-limits.md)

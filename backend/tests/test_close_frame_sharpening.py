@@ -44,15 +44,21 @@ SHARPENED_COLOUR = (200, 30, 30)
 
 
 def _shop_photo_in_chat(
-    producer: ScriptedProducer, fake_model: FakeModel, link: str, content: bytes
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    link: str,
+    content: bytes,
+    *,
+    alone: str = "no",
 ) -> None:
-    """A chat whose plan is written and whose library photo 2 is `content`, a plain photo."""
+    """A chat whose plan is written and whose library photo 2 is `content`, labelled `alone`:
+    by default not a plain photo, so it is cropped or extended rather than put in a new place."""
     write_through_chat(producer, fake_model, link, product_plan())
     job = Job.objects.get()
     source = next(item.source for item in library.library_of(job) if item.number == 2)
     assert isinstance(source, library.PagePhoto)
     photo = file_store.save("shop-photo.png", content)
-    job.product.library.filter(number=2).update(file=photo, alone="yes")
+    job.product.library.filter(number=2).update(file=photo, alone=alone)
     job.product.photos.filter(position=source.photo).update(file=photo)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
@@ -317,7 +323,9 @@ def _reaching_top_and_bottom(size: int) -> bytes:
 def test_a_plain_photo_whose_product_reaches_its_top_or_bottom_is_cut_instead_of_extended(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    _shop_photo_in_chat(producer, fake_model, product_page_url, _reaching_top_and_bottom(1800))
+    _shop_photo_in_chat(
+        producer, fake_model, product_page_url, _reaching_top_and_bottom(1800), alone="yes"
+    )
 
     producer.told(
         "Use the shop photo for the scene.",
@@ -338,7 +346,9 @@ def test_a_plain_photo_cut_instead_of_extended_is_counted_as_cut(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     # Extended it would keep 600 own pixels across; cut it keeps under 400.
-    _shop_photo_in_chat(producer, fake_model, product_page_url, _reaching_top_and_bottom(600))
+    _shop_photo_in_chat(
+        producer, fake_model, product_page_url, _reaching_top_and_bottom(600), alone="yes"
+    )
 
     producer.told(
         "Use the shop photo for the scene.",

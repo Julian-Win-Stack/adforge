@@ -365,3 +365,20 @@ def test_a_photo_without_a_plain_background_counts_as_reaching_its_edges() -> No
     PIL.ImageDraw.Draw(photo).rectangle((0, 0, 40, 40), fill=(20, 120, 40))
 
     assert real_photo.touches_top_or_bottom(saved(photo)) is True
+
+
+@pytest.mark.parametrize(
+    ("product", "touches"),
+    [
+        ((150, 150, 450, 450), False),
+        # Reaches only the top and bottom edges.
+        ((250, 0, 350, 599), False),
+        # Reaches the left, or the right.
+        ((0, 250, 300, 350), True),
+        ((300, 250, 599, 350), True),
+    ],
+)
+def test_a_plain_photo_tells_whether_its_product_reaches_the_left_or_right(
+    product: tuple[int, int, int, int], touches: bool
+) -> None:
+    assert real_photo.touches_left_or_right(saved(_on_white(product))) is touches
