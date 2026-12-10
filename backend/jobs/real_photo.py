@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+import numpy as np
 import PIL.Image
 import PIL.ImageChops
 import PIL.ImageFilter
@@ -614,7 +615,9 @@ def _start(size: int, kept: int, centre: int) -> int:
     return min(max(start, 0), size - kept)
 
 
-def source_width(size: tuple[int, int], method: FitChoice, focus_x: int, focus_y: int) -> int:
+def source_width(
+    size: tuple[int, int], method: FitChoice | None, focus_x: int, focus_y: int
+) -> int:
     """How many horizontal source pixels fill the frame with this fit."""
     crop = _fit_crop_box(size, method, focus_x, focus_y)
     return size[0] if crop is None else crop[2] - crop[0]
@@ -664,3 +667,46 @@ def _saved(picture: PIL.Image.Image, name: str, *, checkpoint_key: str | None = 
     if checkpoint_key is not None:
         return file_store.save_once(checkpoint_key, png, whole=file_store.whole_picture)
     return file_store.save(name, png())
+
+
+# The photo's four corners give its plain background colour. A band this share of the photo's
+# height at its top or bottom reaches the product when more than `EDGE_PRODUCT_SHARE` of its
+# pixels differ from that colour by over `BACKGROUND_DIFFERENCE` in some channel (0-255).
+EDGE_BAND_SHARE = 0.02
+BACKGROUND_DIFFERENCE = 40
+EDGE_PRODUCT_SHARE = 0.03
+# The photo is read at this width to judge its edges.
+EDGE_READ_WIDTH = 200
+
+
+def touches_top_or_bottom(photo: str) -> bool:
+    """Whether something other than a plain background reaches the photo's top or bottom edge.
+    For a photo of the product alone on a plain background that something is the product, and
+    extending the photo would make the picture model draw more of it. Corners that differ from
+    each other mean there is no plain background, so the photo counts as reaching its edges."""
+    try:
+        picture = opened(photo)
+    except OSError, PIL.Image.DecompressionBombError:
+        # Let fit give the reason for a photo it cannot open.
+        return False
+    small = picture.resize(
+        (EDGE_READ_WIDTH, max(1, round(EDGE_READ_WIDTH * picture.height / picture.width)))
+    )
+    pixels = np.asarray(small, dtype=np.int16)
+    corners = pixels[[0, 0, -1, -1], [0, -1, 0, -1]]
+    background = np.median(corners, axis=0)
+    if np.abs(corners - background).max() > BACKGROUND_DIFFERENCE:
+        return True
+    rows = max(1, round(pixels.shape[0] * EDGE_BAND_SHARE))
+
+    def reached(band: np.ndarray) -> bool:
+        unlike = np.abs(band - background).max(axis=2) > BACKGROUND_DIFFERENCE
+        return bool(unlike.mean() > EDGE_PRODUCT_SHARE)
+
+    return reached(pixels[:rows]) or reached(pixels[-rows:])
+
+
+def cut_instead_of_extended(photo: str, alone: str, method: FitChoice | None) -> bool:
+    """Whether code cuts a plain photo the call asks to extend, because its product reaches
+    the photo's top or bottom edge."""
+    return method == "extend" and alone == "yes" and touches_top_or_bottom(photo)

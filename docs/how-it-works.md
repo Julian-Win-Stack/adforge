@@ -80,12 +80,19 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    and age.
    A scene's second failed starting picture lists shop photos no other scene starts from and
    explains why a close view keeps small details better as a crop of a real shop photo.
-   `use_shop_photo` fits original shop pixels. A shop photo needs at least 600 real pixels
-   across the fitted frame to start a scene, unless the owner asks for that photo as the shot.
+   `use_shop_photo` fits original shop pixels. A shop photo needs at least 400 real pixels
+   across the fitted frame to start a scene, counted on the original photo before any
+   sharpening, unless the owner asks for that photo as the shot. A plain photo (the product
+   alone on a plain background) whose product reaches its top or bottom edge is cut instead of
+   extended, and counted as cut. When the fitted frame holds fewer of the photo's own pixels
+   across than the clip is wide (768), the fit is made in the background from a copy enlarged
+   twice by a sharpening model (Real-ESRGAN x2plus, BSD 3-Clause) and the answer says sharpening
+   can lose some of the product's details; its `sharpen` box (on by default) turns that off.
    Photos below the line can still be drawing references. `edit_scene_picture`,
    `make_end_picture` and `show_close_frame` handle a single change, an exact ending and a
-   previewed crop. A small shop photo is enlarged twice by a sharpening model (Real-ESRGAN
-   x2plus, BSD 3-Clause) before a close crop is cut from it. References
+   previewed crop. A close crop of a small shop photo is cut from the same sharpened copy, and
+   is kept at the closest closeness that holds 400 of the photo's own pixels across; when none
+   does, no close frame is shown. References
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
 4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned

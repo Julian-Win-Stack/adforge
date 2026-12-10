@@ -331,3 +331,37 @@ def test_a_plain_photo_has_nothing_to_line_up_and_is_not_said(
     fitted = real_photo.fit(None, saved(PIL.Image.new("RGB", (1200, 1200), (236, 229, 206))))  # type: ignore[arg-type]
 
     assert fitted.how == "extended" and fitted.unaligned == ()
+
+
+def _on_white(product: tuple[int, int, int, int], size: int = 600) -> PIL.Image.Image:
+    """A product drawn as a dark box at `product` on a plain white photo."""
+    photo = PIL.Image.new("RGB", (size, size), (250, 250, 250))
+    PIL.ImageDraw.Draw(photo).rectangle(product, fill=(60, 40, 30))
+    return photo
+
+
+@pytest.mark.parametrize(
+    ("product", "touches"),
+    [
+        # Clear of every edge.
+        ((150, 150, 450, 450), False),
+        # Reaches only the left and right edges: extending still draws only background.
+        ((0, 200, 599, 400), False),
+        # Reaches the top, or the bottom.
+        ((250, 0, 350, 300), True),
+        ((250, 300, 350, 599), True),
+        # A thin strand under 3% of the band's width is not the product reaching the edge.
+        ((298, 0, 300, 300), False),
+    ],
+)
+def test_a_plain_photo_tells_whether_its_product_reaches_the_top_or_bottom(
+    product: tuple[int, int, int, int], touches: bool
+) -> None:
+    assert real_photo.touches_top_or_bottom(saved(_on_white(product))) is touches
+
+
+def test_a_photo_without_a_plain_background_counts_as_reaching_its_edges() -> None:
+    photo = _on_white((150, 150, 450, 450))
+    PIL.ImageDraw.Draw(photo).rectangle((0, 0, 40, 40), fill=(20, 120, 40))
+
+    assert real_photo.touches_top_or_bottom(saved(photo)) is True

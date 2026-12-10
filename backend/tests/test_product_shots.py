@@ -575,6 +575,8 @@ def test_a_real_photo_whose_drawn_background_cant_be_lined_up_under_it_is_record
         detailed_photo(top_half_only=top_half_only), content_type="image/png"
     )
     planned_product_shots(producer, fake_model, product_page_url, [REAL_PHOTO_SCENE])
+    # A busy photo, not the product alone on a plain background, so it is extended (#1508).
+    Job.objects.get().product.library.filter(number=2).update(alone="no")
     fit_photo(producer)
 
     assert paid_for().count("extend_real_photo") == 1

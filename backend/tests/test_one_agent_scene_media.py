@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents import tasks
 from agents.loop import SHOWN_EARLIER
+from agents.one_agent_pictures import ShowSceneCloseFrame, UseShopPhoto
 from agents.scene_prompts import (
     PINNED_CAMERA_PACE,
     PRODUCT_STAYS_STILL,
@@ -60,7 +61,7 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
         },
     )
     producer.told("Use the shop photo for the scene.", fit, "The photo is being fitted.")
-    assert "Code fitted plain library photo 2" in results_of("use_shop_photo")[-1]
+    assert "Code fitted plain library photo" not in results_of("use_shop_photo")[-1]
     assert len(producer.steps.held) == 1
     producer.steps.run_next()
     [start] = recent_results(fake_model)[-1].pictures
@@ -272,9 +273,11 @@ def test_a_crop_that_needs_no_service_returns_with_its_tool_answer(
     write_shop_photo_plan(producer, fake_model, product_page_url)
     content = picture(5000, 1332, (143, 170, 140)) if capped else _png(_detailed_photo(2000))
     replace_front_photo(content)
+    # Unsharpened: a photo sharpened first is fitted in the background.
+    crop = {"scene": 1, "library_item": 1, "method": "crop", "sharpen": False}
     producer.told(
         "Crop the shop photo.",
-        ("use_shop_photo", {"scene": 1, "library_item": 1, "method": "crop"}),
+        ("use_shop_photo", crop),
         "Here is the crop.",
     )
     assert not producer.steps.held
@@ -364,7 +367,7 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     settings.QUALITY_CHECKS = False
     write_shop_photo_plan(producer, fake_model, product_page_url)
     fake_model.answer_unscripted("produce", lambda _: turn())
-    small = replace_front_photo(picture(500, 500, (143, 170, 140)))
+    small = replace_front_photo(picture(380, 380, (143, 170, 140)))
     job = Job.objects.get()
     job.product.product_options = ["Matte", "Gloss"]
     job.product.save(update_fields=["product_options"])
@@ -383,9 +386,11 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     )
 
     answer = results_of("use_shop_photo")[-1]
-    assert "281 real pixels" in answer and "600" in answer and "draw_scene_picture" in answer
-    assert f"Library photo {eligible.number}" in answer and "Library photo 2" not in answer
-    assert f"Library photo {unplanned.number}" not in answer
+    assert "214 real pixels" in answer and "needs 400" in answer
+    assert "draw_scene_picture" in answer and "Library photo 2" not in answer
+    # A plain photo is offered as readily as any other (#1508).
+    assert f"Library photo {unplanned.number}" in answer
+    assert f"Library photo {eligible.number}" not in answer
     assert not producer.steps.held
     assert not Job.objects.get().scenes.get(number=1).steps.exists()
     assert not SceneAgentRun.objects.filter(starting_pictures__gt=0).exists()
@@ -393,7 +398,7 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     ((_, text),) = recorded(
         api, producer.session_id, kind=notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name
     )
-    assert "Scene 1" in text and "library photo 1" in text and "281 real pixels" in text
+    assert "Scene 1" in text and "library photo 1" in text and "214 real pixels" in text
     assert any(
         broken.file in text
         for _, text in recorded(api, producer.session_id, kind=notices.PHOTO_NOT_MEASURED.name)
@@ -422,9 +427,11 @@ def test_enlarged_shop_photo_can_pass_as_an_extension_when_its_crop_cannot(
     settings.QUALITY_CHECKS = False
     write_shop_photo_plan(producer, fake_model, product_page_url)
     fake_model.answer_unscripted("produce", lambda _: turn())
-    enlarged = _png(_detailed_photo(480).resize((2400, 2400), Image.Resampling.BICUBIC))
+    enlarged = _png(_detailed_photo(300).resize((2400, 2400), Image.Resampling.BICUBIC))
     replace_front_photo(enlarged)
-    assert photo_quality.measure(enlarged).enlargement == pytest.approx(2.3, abs=0.1)
+    assert photo_quality.measure(enlarged).enlargement == pytest.approx(3.8, abs=0.1)
+    # A busy photo, not the product alone on a plain background, so it can be extended.
+    Job.objects.get().product.library.filter(number=1).update(alone="no")
 
     producer.told(
         "Try using the shop photo.",
@@ -462,7 +469,7 @@ def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
 ) -> None:
     settings.QUALITY_CHECKS = False
     write_shop_photo_plan(producer, fake_model, product_page_url)
-    replace_front_photo(picture(500, 500, (143, 170, 140)))
+    replace_front_photo(picture(380, 380, (143, 170, 140)))
     quote = "Use library photo 1 as the first frame of scene 1."
     use_photo = (
         "use_shop_photo",
@@ -492,9 +499,11 @@ def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
     requested = "Make library photo 1 the first frame for scene 1."
     owner_requested = use_photo[0], use_photo[1] | {"owner_photo_quote": requested}
     producer.told(requested, owner_requested, "Here is the fitted shot.")
+    # Under the clip's width, so it is sharpened first, in the background.
+    producer.steps.run_next()
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
     ((_, text),) = recorded(api, producer.session_id, kind=override)
-    assert "Scene 1" in text and "library photo 1" in text and "281 real pixels" in text
+    assert "Scene 1" in text and "library photo 1" in text and "214 real pixels" in text
 
 
 def test_an_unreadable_shop_photo_keeps_both_failure_notices(
@@ -550,3 +559,18 @@ def test_the_worker_recovers_a_shop_photo_and_its_paid_check_without_paying_agai
     assert len(handoffs("extend_real_photo")) == 1
     assert len(handoffs("check_scene_picture")) == 1
     assert recent_results(fake_model)[-1].pictures
+
+
+def test_the_fit_tools_say_the_400_line_and_the_four_ways_out_of_sharpening() -> None:
+    told = UseShopPhoto.model_json_schema()
+    sharpen_box = told["properties"]["sharpen"]
+    close_sharpen_box = ShowSceneCloseFrame.model_json_schema()["properties"]["sharpen"]
+
+    assert "400" in told["description"] and "600" not in told["description"]
+    assert "better as a reference" not in told["description"]
+    assert sharpen_box["default"] is True and close_sharpen_box["default"] is True
+    for box in (sharpen_box, close_sharpen_box):
+        ways = box["description"]
+        assert "Sharpening can make the product lose some of its details." in ways
+        assert "unsharpened" in ways and "wider" in ways
+        assert "draw_scene_picture" in ways and "bigger photo" in ways
