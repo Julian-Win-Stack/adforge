@@ -189,7 +189,8 @@ function fakeBackend() {
           const detail = "Button after launch has {pirce}, which isn't a placeholder here.";
           return Response.json({ detail, field: wrong[0] }, { status: 400 });
         }
-        const { terms_version: _, ...changes } = sent;
+        const changes: Partial<OfferSettings> = { ...sent };
+        delete (changes as { terms_version?: number }).terms_version;
         if (changes.terms !== undefined && changes.terms !== offer.settings.terms)
           offer.terms_version += 1;
         offer.settings = { ...offer.settings, ...changes };
