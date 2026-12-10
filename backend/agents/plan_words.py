@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from bs4 import BeautifulSoup, ParserRejectedMarkup, Tag
 from bs4.element import NavigableString
 
+from jobs import assembly, words_page
 from jobs.models import Job
 from jobs.words_page import RenderedText, TimedText, TimelineCut, resolve_time
 
@@ -16,16 +17,75 @@ WORDS_ADVICE = (
     "action explains itself, a scene needs none."
 )
 _NO_WORDS = {"", "none", "no", "nothing", "-", "no words"}
+_OVER_FOOTAGE = "The words are drawn over the finished footage and cannot move the product"
+WORDS_NEED_ROOM = (
+    f"{_OVER_FOOTAGE}, so a shot that carries words needs an empty area for them in its picture."
+)
+
+
+def _percent(pixels: int, of: int) -> str:
+    return f"{round(100 * pixels / of)}%"
+
+
+_APP_STRIPS = (
+    f"the top {_percent(words_page.SAFE_TOP, assembly.FRAME_HEIGHT)}, "
+    f"the bottom {_percent(assembly.FRAME_HEIGHT - assembly.SAFE_BOTTOM, assembly.FRAME_HEIGHT)} "
+    f"and the right {_percent(assembly.SAFE_RIGHT, assembly.FRAME_WIDTH)} of the frame"
+)
+
+
+def _line(words: object) -> str:
+    line = str(words or "").strip()
+    return "" if line.lower().rstrip(".") in _NO_WORDS else line
 
 
 def planned_words(job: Job) -> list[str]:
     """Read the words in saved plan order, including scenes with no words."""
     detail = (job.chosen_plan or {}).get(PLAN_DETAIL) or {}
-    words: list[str] = []
-    for scene in detail.get("scenes") or []:
-        line = str(scene.get("words_on_screen") or "").strip()
-        words.append("" if line.lower().rstrip(".") in _NO_WORDS else line)
-    return words
+    return [_line(scene.get("words_on_screen")) for scene in detail.get("scenes") or []]
+
+
+ROOM_FOR_WORDS = (
+    f"{_OVER_FOOTAGE}, so a shot framed with the product in the middle leaves them no clear "
+    "place. When you draw each of these shots, place the product so an empty area is left "
+    "for its line, and say where in the picture request. Keep that area out of the strips the "
+    f"apps cover: {_APP_STRIPS}."
+)
+ROOM_CHECK = (
+    'This scene carries the planned words "{line}". Check that the picture leaves an empty '
+    "area for them, clear of the product and faces: a picture is cheaper to change now than "
+    "after the clip is filmed. "
+)
+WHERE_WORDS_SIT = (
+    "Put each line in the clear area of each shot, off the product and faces. It may sit on "
+    "the product only when the product fills almost the whole frame, since there is no other "
+    "place and a smaller product would be hidden. When the product or camera moves, use a "
+    "place the product never reaches while the line is on, or show the line when that place "
+    "is clear. "
+)
+
+
+def room_for_words(scenes: Sequence[object]) -> str:
+    """Tell the plan step which shots carry words and that their pictures need room."""
+    words = [_line(line) for line in scenes]
+    if not any(words):
+        return ""
+    lines = [
+        "\n\nThis plan puts on-screen words over these scenes:",
+        *(f'- Scene {number}: "{line}"' for number, line in enumerate(words, 1) if line),
+        ROOM_FOR_WORDS,
+    ]
+    return "\n".join(lines)
+
+
+def room_check(job: Job, scene: int) -> str:
+    """Repeat a shot's planned words when its starting picture comes back."""
+    words = planned_words(job)
+    # Scene edits renumber the scenes without the plan's words, so a count that no longer
+    # matches can't say which line belongs to this scene.
+    if len(words) != job.scenes.count() or not 0 < scene <= len(words) or not words[scene - 1]:
+        return ""
+    return ROOM_CHECK.format(line=words[scene - 1])
 
 
 def planned_lines(job: Job) -> str:

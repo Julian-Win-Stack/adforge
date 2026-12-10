@@ -31,7 +31,7 @@ from jobs.plan_form import (
     restoring_archived_plan,
 )
 
-from . import page_video_watch
+from . import page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
@@ -75,7 +75,7 @@ class OneAgentReplannedScene(FreeScenePlan):
         description='The words shown on screen during this scene, or "none". The words page '
         "shows them over this scene. Words say what the picture cannot, such as who it is "
         "for or what it means; when the action explains itself, it needs none. Blank on a "
-        "kept scene keeps what it said.",
+        f"kept scene keeps what it said. {plan_words.WORDS_NEED_ROOM}",
     )
     carries: str = Field(
         default="",
@@ -158,6 +158,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
     _story: str = PrivateAttr(default="")
     # Whether the plan says a container holds the product, so the answer carries its advice.
     _container_advice: bool = PrivateAttr(default=False)
+    _words_advice: str = PrivateAttr(default="")
     # What code changed in the call before saving, one short line each, for the answer.
     _changed: list[str] = PrivateAttr(default_factory=list)
 
@@ -648,6 +649,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
             )
         if self._container_advice:
             result += CONTAINER_ADVICE
+        result += self._words_advice
         if old:
             result += whole_ad_reminder(call, job, saving_replan=True)
         # The saved plan and the reply belong to the same checkpoint, even if the
@@ -815,7 +817,9 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             earlier = _earlier_choices(job)
             detail = None if restoring_archived_plan() else self._plan_detail(job, earlier)
             look = self.look if detail is None else _look_with_place(self.look or "", self.place)
-            answer = self._save_plan(call, job, earlier, needs_watch=needs_watch, look=look)
+            answer = self._save_plan(
+                call, job, earlier, needs_watch=needs_watch, look=look, detail=detail
+            )
             if detail is not None and call.answer == "made":
                 job.refresh_from_db(fields=["chosen_plan"])
                 job.chosen_plan = (job.chosen_plan or {}) | {PLAN_DETAIL: detail}
@@ -862,6 +866,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         *,
         needs_watch: bool,
         look: str | None,
+        detail: dict[str, Any] | None,
     ) -> str:
         changed: list[str] = []
         scenes: list[_StoredReplannedScene] = []
@@ -895,6 +900,10 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         normalized._changed = changed
         normalized._story = self.story.strip()
         normalized._container_advice = self.product_container == "yes"
+        if detail is not None:
+            normalized._words_advice = plan_words.room_for_words(
+                [scene["words_on_screen"] for scene in detail["scenes"]]
+            )
         return normalized.save_plan(
             call,
             job,

@@ -35,7 +35,14 @@ from jobs.picture_rules import OPEN_RULE, PACKAGING_FACT, SIDE_RULE
 from jobs.plan_form import CastName
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import execution_boundary, hard_list, one_agent_changes, reusable_media, scene_agent
+from . import (
+    execution_boundary,
+    hard_list,
+    one_agent_changes,
+    plan_words,
+    reusable_media,
+    scene_agent,
+)
 from .loop import Refused
 from .models import AskedChangeFiling, ToolCall
 from .producer_common import AdTool, _a_checked_scene, _a_planned_scene
@@ -660,6 +667,7 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     )
     if words := listed_words(step.tool_call.arguments.get("product_words")):
         reminder += PRODUCT_WORDS_REMINDER.format(words=words)
+    reminder += plan_words.room_check(step.scene.job, step.scene.number)
     return f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
 
 
