@@ -168,16 +168,16 @@ def _live_sign_up_link(made_by: User | None) -> SignUpLink:
     try:
         with transaction.atomic():
             live, _ = SignUpLink.objects.get_or_create(
-                turned_off_at=None, defaults={"made_by": made_by}
+                turned_off_at=None, one_use=False, defaults={"made_by": made_by}
             )
     except IntegrityError:  # Two staff opened the dialog at once: the other one made it.
-        live = SignUpLink.objects.get(turned_off_at=None)
+        live = SignUpLink.objects.get(turned_off_at=None, one_use=False)
     return live
 
 
 class SignUpLinkView(APIView):
     """Staff read the one shared sign-up link, or make a new one, which turns the old one
-    off (spec #1491 behaviour 2)."""
+    off (spec #1491 behaviour 2). One-person links are left as they are."""
 
     permission_classes = [permissions.IsAdminUser]
 
@@ -188,22 +188,35 @@ class SignUpLinkView(APIView):
     def post(self, request: Request) -> Response:
         with transaction.atomic():
             # Lock the live row so two staff replacing at once queue up.
-            list(SignUpLink.objects.select_for_update().filter(turned_off_at=None))
-            SignUpLink.objects.filter(turned_off_at=None).update(turned_off_at=timezone.now())
+            shared = SignUpLink.objects.filter(turned_off_at=None, one_use=False)
+            list(shared.select_for_update())
+            shared.update(turned_off_at=timezone.now())
             live = SignUpLink.objects.create(made_by=signed_in(request))
         link = invite_link(request.build_absolute_uri("/"), live)
         return Response({"link": link}, status=status.HTTP_201_CREATED)
 
 
+class OnePersonLinks(APIView):
+    """Staff make a new one-person sign-up link: it works for one account, within 14 days
+    (ticket #1518)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request) -> Response:
+        made = SignUpLink.objects.create(one_use=True, made_by=signed_in(request))
+        link = invite_link(request.build_absolute_uri("/"), made)
+        return Response({"link": link}, status=status.HTTP_201_CREATED)
+
+
 def _open_invite(token: str, *, lock: bool = False) -> Invite | SignUpLink:
-    """An emailed invite that is still open, or the live shared link; 404 otherwise."""
+    """An emailed invite that is still open, or a live sign-up link; 404 otherwise."""
     emailed = Invite.objects.select_for_update() if lock else Invite.objects.all()
     invite = emailed.filter(token=token).first()
     if invite is not None:
         if not invite.is_open():
             raise Http404
         return invite
-    return get_object_or_404(SignUpLink, token=token, turned_off_at=None)
+    return get_object_or_404(SignUpLink.objects.live(), token=token)
 
 
 def _refused(field: str, messages: list[str]) -> Response:
@@ -262,9 +275,7 @@ class InviteByToken(ThrottlePostsOnly, APIView):
             return _refused("password", list(refused.messages))
         # No account until the emailed link is clicked: only this waiting sign-up.
         with transaction.atomic():
-            link = get_object_or_404(
-                SignUpLink.objects.select_for_update(), token=token, turned_off_at=None
-            )
+            link = get_object_or_404(SignUpLink.objects.live().select_for_update(), token=token)
             PendingSignUp.objects.filter(made_at__lte=timezone.now() - CONFIRM_LIFETIME).delete()
             pending = PendingSignUp.objects.create(
                 email=email, password=make_password(password), link=link
@@ -279,8 +290,9 @@ class InviteByToken(ThrottlePostsOnly, APIView):
 class ConfirmEmail(APIView):
     """Opened from the confirm link: the sign-up becomes the account, with the password
     typed then, and the person is signed in. Every other waiting sign-up for that email is
-    dropped. A link that is mangled, older than 3 days, from a replaced sign-up link, or
-    whose email already has an account is 404."""
+    dropped, and a one-person sign-up link is used up. A link that is mangled, older than 3
+    days, from a replaced or used-up sign-up link, or whose email already has an account
+    is 404."""
 
     permission_classes = [permissions.AllowAny]
 
@@ -294,8 +306,15 @@ class ConfirmEmail(APIView):
         user.password = pending.password
         try:
             with transaction.atomic():
+                # Lock the sign-up link so two sign-ups can't both use up a one-person link.
+                link = SignUpLink.objects.select_for_update().get(pk=pending.link_id)
+                if link.turned_off_at is not None:
+                    raise Http404
                 if users.filter(username__iexact=pending.email).exists():
                     raise IntegrityError("That email has an account already.")
+                if link.one_use:
+                    link.turned_off_at = timezone.now()
+                    link.save(update_fields=["turned_off_at"])
                 user.save()
                 SignUp.objects.create(user=user, link=pending.link)
                 PendingSignUp.objects.filter(email=pending.email).delete()

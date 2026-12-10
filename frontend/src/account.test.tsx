@@ -20,6 +20,7 @@ function fakeBackend() {
   // stays live until staff make a new one.
   const invites = new Map<string, { email: string | null; used: boolean }>();
   let sharedLinks = 0;
+  let onePersonLinks = 0;
   // What the server mailed, by kind and address; the links in them are these tokens.
   const mailed: { kind: "confirm" | "reset"; to: string }[] = [];
   const confirmLinks = new Map<string, string>();
@@ -136,6 +137,13 @@ function fakeBackend() {
       }
       const link = `https://app.example/invite/shared-${sharedLinks}`;
       return Response.json({ link }, { status: method === "POST" ? 201 : 200 });
+    }
+    if (path === "/api/auth/one-person-links/" && method === "POST") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      onePersonLinks += 1;
+      invites.set(`one-${onePersonLinks}`, { email: null, used: false });
+      const link = `https://app.example/invite/one-${onePersonLinks}`;
+      return Response.json({ link }, { status: 201 });
     }
     if (path === "/api/auth/invites/" && method === "POST") {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
@@ -400,6 +408,24 @@ test("staff can invite someone and see other owners' chats under their email", a
     ),
   );
   expect(dialog.getByRole("button", { name: "Copy" })).toBeTruthy();
+
+  // A link for one person: a new one each click, beside the shared link.
+  expect(dialog.getByText("Works for one person, once, for 14 days.")).toBeTruthy();
+  expect(dialog.queryByLabelText("One-person link")).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "Make link" }));
+  const one = await dialog.findByLabelText("One-person link");
+  expect((one as HTMLInputElement).value).toBe("https://app.example/invite/one-1");
+  await user.click(dialog.getAllByRole("button", { name: "Copy" })[1]);
+  expect(await navigator.clipboard.readText()).toBe("https://app.example/invite/one-1");
+  await user.click(dialog.getByRole("button", { name: "Make link" }));
+  await waitFor(() =>
+    expect((dialog.getByLabelText("One-person link") as HTMLInputElement).value).toBe(
+      "https://app.example/invite/one-2",
+    ),
+  );
+  expect((dialog.getByLabelText("Sign-up link") as HTMLInputElement).value).toBe(
+    "https://app.example/invite/shared-2",
+  );
 
   // A one-use reset link for a typed email, as before.
   await user.type(dialog.getByLabelText("Email"), "new@shop.example");

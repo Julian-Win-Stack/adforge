@@ -9,6 +9,7 @@ urlpatterns = [
     path("check/", api.Check.as_view()),
     path("invites/", api.Invites.as_view()),
     path("sign-up-link/", api.SignUpLinkView.as_view()),
+    path("one-person-links/", api.OnePersonLinks.as_view()),
     path("invites/<str:token>/", api.InviteByToken.as_view()),
     path("confirm/resend/", api.ResendConfirm.as_view()),
     path("confirm/<str:token>/", api.ConfirmEmail.as_view()),
