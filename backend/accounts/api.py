@@ -27,7 +27,7 @@ from rest_framework.views import APIView
 
 from chat.models import Session
 
-from . import ad_limit, emails
+from . import ad_limit, emails, founding_offer
 from .auth import signed_in
 from .emails import COULD_NOT_SEND, CouldNotSend
 from .models import CONFIRM_LIFETIME, Invite, PendingSignUp, SignUp, SignUpLink
@@ -479,3 +479,35 @@ class AddAds(APIView):
         user = get_object_or_404(User, pk=pk, is_staff=False)
         ad_limit.add_ads(user)
         return Response(_person_row(ad_limit.person(user)))
+
+
+class Offer(APIView):
+    """Staff read and save the founding offer's numbers, words and Terms (spec #1544); a
+    save is live on the next request. A refused save answers the field and a sentence."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response(founding_offer.as_json(founding_offer.current()))
+
+    def put(self, request: Request) -> Response:
+        if not isinstance(request.data, dict):
+            return Response({"detail": "Send the offer's fields."}, status=400)
+        try:
+            offer = founding_offer.save(request.data, signed_in(request))
+        except founding_offer.Refused as refused:
+            return Response(
+                {"detail": refused.sentence, "field": refused.field},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(founding_offer.as_json(offer))
+
+
+class Terms(APIView):
+    """The Terms anyone can read, signed in or not: the newest version, filled."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes: list[type] = []
+
+    def get(self, request: Request) -> Response:
+        return Response(founding_offer.public_terms())

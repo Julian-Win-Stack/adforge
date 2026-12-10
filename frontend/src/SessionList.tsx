@@ -48,6 +48,7 @@ export function SessionList({
   onSignOut,
   onInvite,
   onPeople,
+  onOffer,
   sessions,
   copiedAfter = {},
   folders,
@@ -67,6 +68,8 @@ export function SessionList({
   onInvite?: () => void;
   /** Staff only: opens People, every account with its ads and asks. */
   onPeople?: () => void;
+  /** Staff only: opens the Offer page, the founding offer's words and the Terms. */
+  onOffer?: () => void;
   sessions: Session[];
   /** Copies made from the list stay below their source, including in its day group. */
   copiedAfter?: Record<string, string>;
@@ -434,6 +437,7 @@ export function SessionList({
       return [
         ...(onInvite ? [{ kind: "item" as const, label: "Invite someone", onPick: onInvite }] : []),
         ...(onPeople ? [{ kind: "item" as const, label: "People", onPick: onPeople }] : []),
+        ...(onOffer ? [{ kind: "item" as const, label: "Offer", onPick: onOffer }] : []),
         { kind: "item", label: "Sign out", onPick: onSignOut },
       ];
     }

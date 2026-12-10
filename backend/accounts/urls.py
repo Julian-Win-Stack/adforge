@@ -18,4 +18,6 @@ urlpatterns = [
     path("more-ads/", api.MoreAds.as_view()),
     path("people/", api.People.as_view()),
     path("people/<int:pk>/add-ads/", api.AddAds.as_view()),
+    path("offer/", api.Offer.as_view()),
+    path("terms/", api.Terms.as_view()),
 ]
