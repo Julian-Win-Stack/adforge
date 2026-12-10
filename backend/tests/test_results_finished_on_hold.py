@@ -11,6 +11,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents.models import PLAN_DETAIL
 from agents.resume_tool import KEPT_ON_HOLD, SHOWN_ON_HOLD
 from chat import messages
 from chat.models import Attachment, Session
@@ -174,6 +175,30 @@ def test_a_picture_finished_on_hold_is_never_shown_when_the_plan_changed(
     assert SceneStep.objects.get(pk=held.pk).status == "finished"
     [(_, kept)] = recorded(api, session_id, kind=notices.HELD_RESULT_KEPT.name)
     assert why in kept
+
+
+def test_a_picture_finished_on_hold_is_shown_after_another_scene_got_words(
+    api: APIClient,
+    fake_model: FakeModel,
+    scene_1_finished_on_hold: None,
+    session_id: str,
+    say: Callable[..., None],
+) -> None:
+    held = step_of(1)
+    assert (held.scene.job.chosen_plan or {}).get(PLAN_DETAIL, {}).get("scenes")
+    fake_model.respond(
+        "produce",
+        turn(calls=[("edit_scene", {"scene": 2, "overlay": "Made for slow mornings"})]),
+        turn(says="Scene 2 has its words. Shall I carry on?"),
+    )
+    say("Put words on scene 2")
+    assert results_of("edit_scene")[-1].startswith("Changed the plan")
+
+    fake_model.respond("produce", turn(calls=[resume("yes, carry on")]), turn(says="Carrying on."))
+    say("yes, carry on")
+
+    assert len(scene_1_pictures_shown(api, session_id)) == 1
+    assert SHOWN_ON_HOLD in results_of("resume")[-1]
 
 
 def clips_made_on_the_card(api: APIClient, session_id: str) -> int:

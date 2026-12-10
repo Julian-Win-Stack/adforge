@@ -1175,16 +1175,25 @@ class Scene(models.Model):
 
     def plan_print(self) -> str:
         """A fingerprint of the scene's plan and its ad's chosen plan: every field of the
-        scene but those in NOT_THE_SCENES_PLAN. Equal prints mean nothing planned changed. A
-        field left out of that list counts as plan, so a new field can only keep a result
-        that finished on hold unshown, never show one wrongly."""
+        scene but those in NOT_THE_SCENES_PLAN, and of the plan's per-scene boxes only its
+        own. Equal prints mean nothing planned changed. A field left out of that list counts
+        as plan, so a new field can only keep a result that finished on hold unshown, never
+        show one wrongly."""
         planned = {
             field.name: field.value_from_object(self)
             for field in Scene._meta.concrete_fields
             if field.name not in NOT_THE_SCENES_PLAN
         }
+        from agents.models import PLAN_DETAIL
+
         chosen = Job.with_dropped.filter(pk=self.job_id).values_list("chosen_plan", flat=True)
-        both = {"scene": planned, "chosen_plan": chosen.first()}
+        plan = chosen.first() or {}
+        detail = plan.get(PLAN_DETAIL)
+        if isinstance(detail, dict) and isinstance(boxes := detail.get("scenes"), list):
+            # Scene edits move each scene's boxes with it, so only this scene's own count.
+            own = boxes[self.number - 1] if 0 < self.number <= len(boxes) else None
+            plan = plan | {PLAN_DETAIL: {**detail, "scenes": own}}
+        both = {"scene": planned, "chosen_plan": plan}
         return hashlib.sha256(json.dumps(both, sort_keys=True, default=str).encode()).hexdigest()
 
     def current_picture(self) -> ProducedItem | None:

@@ -78,11 +78,25 @@ def room_for_words(scenes: Sequence[object]) -> str:
     return "\n".join(lines)
 
 
+def room_for_scene(scene: int, words: str | None) -> str:
+    """Tell an edit's answer that a scene now carries words and its picture needs room."""
+    line = _line(words)
+    if not line:
+        return ""
+    return "\n".join(
+        [
+            "\n\nThis plan puts on-screen words over this scene:",
+            f'- Scene {scene}: "{line}"',
+            ROOM_FOR_WORDS,
+        ]
+    )
+
+
 def room_check(job: Job, scene: int) -> str:
     """Repeat a shot's planned words when its starting picture comes back."""
     words = planned_words(job)
-    # Scene edits renumber the scenes without the plan's words, so a count that no longer
-    # matches can't say which line belongs to this scene.
+    # Scene edits move the plan's words with their scenes (`jobs.plan_edits`), but an ad
+    # edited before they did may not match, and then no line can be tied to this scene.
     if len(words) != job.scenes.count() or not 0 < scene <= len(words) or not words[scene - 1]:
         return ""
     return ROOM_CHECK.format(line=words[scene - 1])

@@ -476,9 +476,13 @@ def test_the_last_needed_scene_is_resolved_by_a_plan_change(
     producer.told(request, (change, args), "The plan is ready to edit.")
     answer = results_of(change)[-1]
     assert_ends_with_books(answer, *EDIT)
-    # The last write_plan still describes the original scene order after an edit or removal.
-    assert '- Scene 1: "The opening line." with data-start="cut:1:start"' in answer
-    assert '- Scene 2: "The second line." with data-start="cut:2:start"' in answer
+    # Each planned line stays with its scene: a removed scene takes its line with it.
+    if change == "edit_scene":
+        assert '- Scene 1: "The opening line." with data-start="cut:1:start"' in answer
+        assert '- Scene 2: "The second line." with data-start="cut:2:start"' in answer
+    else:
+        assert '- Scene 1: "The second line." with data-start="cut:1:start"' in answer
+        assert "The opening line." not in answer
 
 
 @pytest.mark.parametrize(
