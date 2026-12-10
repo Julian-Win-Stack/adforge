@@ -32,8 +32,11 @@ PROMPT = (
 )
 # A pixel is the product when its largest channel differs from the background colour by more.
 BACKGROUND_DIFFERENCE = 28
+# Neighbouring pixels this close (per channel) are one smooth stretch of background or shadow.
+FLOOD_STEP = 3
 # Pieces of the cut-out smaller than this share of its largest piece are specks.
 SPECK_SHARE = 0.03
+SMALL_HOLE_SHARE = 0.002
 # Lining up: sizes tried, how far the copy may have slid (share of the frame's width), and how
 # much smaller the coarse search runs.
 SIZES = np.arange(0.80, 1.41, 0.02)
@@ -101,6 +104,19 @@ def product_mask(photo: np.ndarray) -> np.ndarray:
     product encloses stays background."""
     background = background_colour(photo)
     off = np.abs(photo.astype(np.float32) - background).max(axis=2) > BACKGROUND_DIFFERENCE
+    # The photo's own soft cast shadow fades smoothly out of the background; the product's
+    # edge is sharp. Everything reached from the photo's border by small steps is background.
+    height, width = photo.shape[:2]
+    reached = np.zeros((height + 2, width + 2), np.uint8)
+    blurred = cv2.GaussianBlur(photo, (0, 0), 1.0)
+    step = (FLOOD_STEP,) * 3
+    for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
+        if not reached[y + 1, x + 1]:
+            cv2.floodFill(
+                blurred, reached, (x, y), (0, 0, 0), step, step,
+                4 | cv2.FLOODFILL_MASK_ONLY | (255 << 8),
+            )
+    off &= reached[1:-1, 1:-1] == 0
     mask = off.astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     count, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8))
@@ -110,6 +126,16 @@ def product_mask(photo: np.ndarray) -> np.ndarray:
     keep = np.zeros_like(mask)
     for label in range(1, count):
         if stats[label, cv2.CC_STAT_AREA] > SPECK_SHARE * biggest:
+            keep[labels == label] = 255
+    # Small background-coloured spots inside the product (a white panel's speckle) are product;
+    # a big enclosed opening (the inside of a ring) stays background.
+    holes = (keep == 0).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
+    small = SMALL_HOLE_SHARE * keep.size
+    for label in range(1, count):
+        x, y, w, h, area = stats[label]
+        touches = x == 0 or y == 0 or x + w == keep.shape[1] or y + h == keep.shape[0]
+        if not touches and area < small:
             keep[labels == label] = 255
     return keep
 
