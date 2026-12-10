@@ -2,8 +2,8 @@
 through these functions; tests replace them with a fake, so no test ever calls Stripe.
 
 Cards are saved with Stripe Checkout in setup mode: Stripe checks the card and keeps it on a
-Stripe Customer for a later charge without the shop present; nothing is charged. Amounts are
-US dollars.
+Stripe Customer for a later charge without the shop present; nothing is charged. After launch
+a shop pays on a Checkout page in payment mode instead. Amounts are US dollars.
 """
 
 from dataclasses import dataclass
@@ -96,6 +96,70 @@ def saved_card(page_id: str) -> SavedCard | None:
         brand=card.brand if card else "",
         last4=card.last4 if card else "",
     )
+
+
+@dataclass(frozen=True)
+class Payment:
+    """A payment a finished pay page took."""
+
+    customer_id: str
+    payment_id: str
+
+
+def open_pay_page(
+    *,
+    email: str,
+    customer_id: str | None,
+    amount_dollars: int,
+    success_url: str,
+    cancel_url: str,
+) -> Page:
+    """A Stripe pay page for the account: one payment of `amount_dollars` US dollars, for a
+    new Stripe Customer for `email` unless `customer_id` names its one already."""
+    client = _client()
+    try:
+        if customer_id is None:
+            customer_id = client.v1.customers.create(params={"email": email}).id
+        params: SessionCreateParams = {
+            "mode": "payment",
+            "allowed_payment_method_types": ["card"],
+            "customer": customer_id,
+            "line_items": [
+                {
+                    "quantity": 1,
+                    "price_data": {
+                        "currency": "usd",
+                        "unit_amount": amount_dollars * 100,
+                        "product_data": {"name": "AdForge, first month"},
+                    },
+                }
+            ],
+            "payment_intent_data": {"metadata": {"for": "founding offer"}},
+            "success_url": success_url,
+            "cancel_url": cancel_url,
+        }
+        page = client.v1.checkout.sessions.create(params=params)
+    except stripe.StripeError as failed:
+        raise StripeFailed(str(failed)) from failed
+    if not page.url:
+        raise StripeFailed("Stripe gave no page address.")
+    return Page(id=page.id, url=page.url, customer_id=customer_id)
+
+
+def payment(page_id: str) -> Payment | None:
+    """The payment a pay page took, or None while it isn't paid (or was left)."""
+    try:
+        page = _client().v1.checkout.sessions.retrieve(page_id)
+    except stripe.StripeError as failed:
+        raise StripeFailed(str(failed)) from failed
+    if page.status != "complete" or page.payment_status != "paid":
+        return None
+    found, intent = page.customer, page.payment_intent
+    customer = found.id if isinstance(found, stripe.Customer) else found
+    payment_id = intent.id if isinstance(intent, stripe.PaymentIntent) else intent
+    if not customer or not payment_id:
+        return None
+    return Payment(customer_id=customer, payment_id=payment_id)
 
 
 def remove_card(payment_method_id: str) -> None:

@@ -551,10 +551,35 @@ class CardPage(APIView):
         return Response({"url": url}, status=status.HTTP_201_CREATED)
 
 
+class PayPage(APIView):
+    """A shop taps Pay in one of its chats, after launch or after a failed charge: answers
+    the Stripe pay page to send its browser to, which comes back to that chat. Refused when
+    the account isn't offered paying now."""
+
+    def post(self, request: Request) -> Response:
+        _offer_is_on()
+        user = signed_in(request)
+        given = SessionSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        chat = get_object_or_404(Session, pk=given.validated_data["session"], owner=user)
+        if not ad_limit.limited(user):
+            detail = "This account has no limit on its ads."
+            return Response({"detail": detail}, status=status.HTTP_403_FORBIDDEN)
+        site = settings.PUBLIC_APP_URL or _site(request)
+        try:
+            url = founding_offer.open_pay_page(user, chat, site)
+        except founding_offer.NotOffered as refused:
+            return Response({"detail": str(refused)}, status=status.HTTP_409_CONFLICT)
+        except payments.StripeFailed:
+            detail = "Couldn't open the pay page. Try again in a minute."
+            return Response({"detail": detail}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({"url": url}, status=status.HTTP_201_CREATED)
+
+
 class CardCheck(APIView):
-    """The page's check when a shop lands back from the Stripe card page: keeps a card it
-    saved, and answers the saved line (null when no card is on file) and, given a chat, its
-    limit."""
+    """The page's check when a shop lands back from a Stripe card or pay page: keeps a card
+    it saved or a payment it took, and answers the saved line (null when no unpaid card is on
+    file) and, given a chat, its limit."""
 
     def post(self, request: Request) -> Response:
         _offer_is_on()
@@ -573,7 +598,7 @@ class CardCheck(APIView):
 
 
 class StripeWebhook(APIView):
-    """Stripe tells the app a card page finished. Open to anyone, with no sign-in and no
+    """Stripe tells the app a card or pay page finished. Open to anyone, with no sign-in and no
     CSRF: Stripe's signature, checked with STRIPE_WEBHOOK_SECRET, is what lets it in."""
 
     permission_classes = [permissions.AllowAny]

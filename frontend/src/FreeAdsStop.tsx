@@ -1,15 +1,18 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 
-import type { FreeAdsLimit } from "./api";
+import type { FreeAdsLimit, ShopOffer } from "./api";
 import { OfferBox } from "./OfferBox";
 
 /** Asks staff for more ads from the open chat; the chat provides it. Every stop box shows
  * the Ask button when it is there. */
 export const AskForMoreAds = createContext<(() => Promise<void>) | null>(null);
 
-/** Sends the browser to Stripe's card page for the open chat (spec #1544); the chat provides
- * it to the shop owner only. */
-export const AddCard = createContext<(() => Promise<void>) | null>(null);
+/** Sends the browser to Stripe's page for the offer's button in the open chat (spec #1544):
+ * the card page for `card`, the pay page for `pay` and `retry`. The chat provides it to the
+ * shop owner only. */
+export const OpenOfferPage = createContext<((kind: ShopOffer["kind"]) => Promise<void>) | null>(
+  null,
+);
 
 /** How many free ads a limited account gets for its first product (spec #1535). */
 export const FREE_ADS = 3;
@@ -54,17 +57,17 @@ export function stopped(limit: FreeAdsLimit | null | undefined): limit is FreeAd
  * offer takes the place of both. */
 export function LimitStop({ limit, children }: { limit: FreeAdsLimit; children?: ReactNode }) {
   const ask = useContext(AskForMoreAds);
-  const addCard = useContext(AddCard);
+  const openOfferPage = useContext(OpenOfferPage);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  async function addCardNow() {
-    if (!addCard || asking) return;
+  async function openOfferNow(kind: ShopOffer["kind"]) {
+    if (!openOfferPage || asking) return;
     setAsking(true);
     setProblem(null);
     try {
       // On success the browser leaves for Stripe, so the button stays busy.
-      await addCard();
+      await openOfferPage(kind);
     } catch {
       setProblem("That didn't go through. Try again.");
       setAsking(false);
@@ -80,7 +83,7 @@ export function LimitStop({ limit, children }: { limit: FreeAdsLimit; children?:
           button={offer.button}
           smallPrint={offer.small_print}
           termsUrl={offer.terms_url}
-          onPress={offer.kind === "card" && addCard ? () => void addCardNow() : undefined}
+          onPress={openOfferPage ? () => void openOfferNow(offer.kind) : undefined}
           busy={asking}
         />
         {children}

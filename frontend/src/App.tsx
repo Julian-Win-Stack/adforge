@@ -55,10 +55,11 @@ function chatInPath(): string | null {
   return chat ? decoded(chat[1]) : null;
 }
 
-/** The chat Stripe's card page sent the shop back to, `/chats/<id>?card=saved` (spec
- * #1544), or null. */
+/** The chat Stripe's card or pay page sent the shop back to, `/chats/<id>?card=saved` or
+ * `?card=paid` (spec #1544), or null. */
 function backFromCardPage(): string | null {
-  return new URLSearchParams(window.location.search).get("card") === "saved" ? chatInPath() : null;
+  const back = new URLSearchParams(window.location.search).get("card");
+  return back === "saved" || back === "paid" ? chatInPath() : null;
 }
 
 /** Whether the page was opened from a `/people` link: staff's People list opens at once. */

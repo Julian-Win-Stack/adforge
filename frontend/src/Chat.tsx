@@ -8,6 +8,7 @@ import {
   changePlanCard,
   checkCard,
   startCardPage,
+  startPayPage,
   getMessagesSince,
   revisionOf,
   sameScenePlan,
@@ -25,6 +26,7 @@ import {
   type Sent,
   type StepLine,
   type AdsWait,
+  type ShopOffer,
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
@@ -42,7 +44,7 @@ import { AttachmentView, attachmentFix, attachmentLabel } from "./ChatAttachment
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
-import { AddCard, AskForMoreAds, LimitStop, countLine } from "./FreeAdsStop";
+import { AskForMoreAds, LimitStop, OpenOfferPage, countLine } from "./FreeAdsStop";
 import { goTo } from "./goTo";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
@@ -436,7 +438,8 @@ export function Chat({
   }
 
   const cardChecked = useEffectEvent(() => onCardChecked?.());
-  // Back from Stripe's card page: the card is kept now, even before Stripe's own call.
+  // Back from Stripe's card or pay page: the card or payment is kept now, even before
+  // Stripe's own call.
   useEffect(() => {
     if (!backFromCard || !sessionId || someoneElses) return;
     let stale = false;
@@ -455,9 +458,11 @@ export function Chat({
     };
   }, [backFromCard, sessionId, someoneElses]);
 
-  /** Sends the browser to Stripe's card page; it comes back to this chat. */
-  async function addCard() {
-    goTo(await startCardPage(sessionId as string));
+  /** Sends the browser to Stripe's card page, or its pay page after launch or a failed
+   * charge; it comes back to this chat. */
+  async function openOfferPage(kind: ShopOffer["kind"]) {
+    const start = kind === "card" ? startCardPage : startPayPage;
+    goTo(await start(sessionId as string));
   }
 
   /** Asks staff for more ads from this chat; the stop boxes then say it was asked. */
@@ -984,7 +989,7 @@ export function Chat({
   );
   return (
     <AskForMoreAds.Provider value={sessionId && !someoneElses ? askMoreAds : null}>
-      <AddCard.Provider value={sessionId && !someoneElses ? addCard : null}>
+      <OpenOfferPage.Provider value={sessionId && !someoneElses ? openOfferPage : null}>
         <RepliesProvider messages={messages}>
           {chat}
           {markFix && (
@@ -996,7 +1001,7 @@ export function Chat({
             />
           )}
         </RepliesProvider>
-      </AddCard.Provider>
+      </OpenOfferPage.Provider>
     </AskForMoreAds.Provider>
   );
 }

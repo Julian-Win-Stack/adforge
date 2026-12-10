@@ -1192,6 +1192,20 @@ test("back from Stripe's card page the chat it came from checks for the card", a
   expect(window.location.pathname).toBe("/");
 });
 
+test("back from Stripe's pay page the chat it came from checks for the payment", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "password1", false);
+  backend.session("Aryi's pearls", "aryi@shop.example");
+  backend.signIn("aryi@shop.example");
+  window.history.replaceState(null, "", "/chats/session-1?card=paid");
+  render(<App />);
+
+  await waitFor(() =>
+    expect(backend.requests.some((r) => r.url === "/api/auth/card/check/")).toBe(true),
+  );
+  expect(window.location.pathname).toBe("/");
+});
+
 test("a removal Stripe didn't answer still removes the card and says so", async () => {
   const backend = fakeBackend();
   backend.account("julian@adforge.example", "staff-password", true);
