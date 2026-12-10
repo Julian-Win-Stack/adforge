@@ -44,6 +44,7 @@ from . import (
     dropped_ads,
     hard_list,
     loop,
+    plan_words,
     snapshot,
     step_signals,
 )
@@ -265,7 +266,9 @@ class OneAgentEditScene(_FreeSceneChanges):
                 one_agent_scenes.record_run_edit(record, before, current)
             return edited
 
-        return _run_form_edit(call, scene.job, edit, owner_asked=self.owner_asked)
+        return _run_form_edit(
+            call, scene.job, edit, owner_asked=self.owner_asked, overlay=self.overlay
+        )
 
 
 def _run_form_edit(
@@ -274,8 +277,10 @@ def _run_form_edit(
     edit: Callable[[], plan_edits.Edited],
     *,
     owner_asked: bool = False,
+    overlay: str | None = None,
 ) -> str:
-    """Keep a completed form edit and its answer together for checkpoint recovery."""
+    """Keep a completed form edit and its answer together for checkpoint recovery. A scene
+    given on-screen words in `overlay` is told its picture needs room for them."""
     try:
         with transaction.atomic():
             changed = edit()
@@ -288,6 +293,8 @@ def _run_form_edit(
             )
             if changed.code_changes:
                 result += "\nCode changed: " + " ".join(changed.code_changes)
+            if changed.changed and overlay:
+                result += plan_words.room_for_scene(next(iter(changed.changed)), overlay)
             result += advice(changed.warnings)
             call.result = result
             call.answer = "made"
@@ -326,6 +333,7 @@ class OneAgentAddScene(_FreeSceneChanges):
                 through=call.read_up_to,
             ),
             owner_asked=self.owner_asked,
+            overlay=self.overlay,
         )
 
 
