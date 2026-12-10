@@ -292,7 +292,8 @@ class ConfirmEmail(APIView):
     typed then, and the person is signed in. Every other waiting sign-up for that email is
     dropped, and a one-person sign-up link is used up. A link that is mangled, older than 3
     days, from a replaced or used-up sign-up link, or whose email already has an account
-    is 404."""
+    is 404. A sign-up made through a one-person link within its 14 days can be confirmed
+    after them."""
 
     permission_classes = [permissions.AllowAny]
 
@@ -316,7 +317,7 @@ class ConfirmEmail(APIView):
                     link.turned_off_at = timezone.now()
                     link.save(update_fields=["turned_off_at"])
                 user.save()
-                SignUp.objects.create(user=user, link=pending.link)
+                SignUp.objects.create(user=user, link=link)
                 PendingSignUp.objects.filter(email=pending.email).delete()
         except IntegrityError:  # Made a moment ago, by another link or staff.
             PendingSignUp.objects.filter(email=pending.email).delete()
