@@ -384,6 +384,7 @@ function Workspace({
       <Chat
         key={openId ?? "new"}
         sessionId={openId}
+        someoneElses={Boolean(open?.owner_email)}
         title={heading?.main ?? null}
         titleSite={heading?.site}
         sidebarOpen={sidebarOpen}

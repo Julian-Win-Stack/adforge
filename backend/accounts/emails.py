@@ -129,10 +129,12 @@ def _send(
         raise CouldNotSend from failed
 
 
-def send_more_ads_email(base: str, ask: MoreAdsAsk, row: ad_limit.Person) -> None:
+def send_more_ads_email(base: str, ask: MoreAdsAsk, row: ad_limit.Person, chat_left: int) -> None:
     """Tells every active staff account with an email, one email each, that a shop asked
     for more ads, with Reply-To the shop. Not held to the daily limits: an account has one
-    open ask at a time, and staff must hear of every one. Raises CouldNotSend when any
+    open ask at a time, and staff must hear of every one; each is still counted against
+    DAILY_LIMIT, so the confirm emails stay under Resend's daily cap. `chat_left` is what
+    the shop can still start in the chat it asked from. Raises CouldNotSend when any
     could not be sent."""
     to = list(
         User.objects.filter(is_staff=True, is_active=True)
@@ -155,7 +157,7 @@ def send_more_ads_email(base: str, ask: MoreAdsAsk, row: ad_limit.Person) -> Non
         f"{asker} asked for more ads.",
         "",
         f"Ads started: {row.ads_started}",
-        f"Ads left: {row.ads_left}",
+        f"Ads left in this chat: {chat_left}",
         f"Spent: ${row.spent:.2f} of ${row.ceiling:.2f}",
         "",
         chat_line,
@@ -180,5 +182,9 @@ def send_more_ads_email(base: str, ask: MoreAdsAsk, row: ad_limit.Person) -> Non
         except Exception:
             logger.exception("Couldn't send %s the ask for more ads from %s", address, asker)
             failed = True
+            continue
+        day = f"accounts:mailed-on:{timezone.now():%Y-%m-%d}"
+        cache.add(day, 0, _A_DAY_AND_MORE)
+        cache.incr(day)
     if failed:
         raise CouldNotSend

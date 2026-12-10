@@ -321,3 +321,30 @@ def test_a_typo_in_the_switch_stops_the_app_from_starting(typo: str, settings: S
 
     with pytest.raises(ImproperlyConfigured, match="AD_LIMIT_FROM"):
         apps.get_app_config("accounts").ready()
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_two_asks_at_once_make_one_open_ask() -> None:
+    from accounts.models import MoreAdsAsk
+
+    owner = shop_owner()
+    chat = Session.objects.create(owner=owner)
+    ready = threading.Barrier(2)
+    made: list[bool] = []
+
+    def tap() -> None:
+        try:
+            ready.wait(5)
+            made.append(ad_limit.ask(owner, chat)[1])
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=tap) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    close_old_connections()
+
+    assert sorted(made) == [False, True]
+    assert MoreAdsAsk.objects.filter(user=owner, answered_at=None).count() == 1

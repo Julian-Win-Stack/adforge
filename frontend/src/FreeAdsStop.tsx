@@ -27,7 +27,7 @@ export function usesLine(limit: FreeAdsLimit, ticked: number): string {
 /** The stop box's sentence: why no ad can start in this chat. */
 export function stopSentence(limit: FreeAdsLimit): string {
   if (limit.paused) return "You've reached the limit for your free ads. Want to keep going?";
-  if ((limit.added ?? 0) > 0) return "You've used all your ads. Want to make more?";
+  if (limit.added) return "You've used all your ads. Want to make more?";
   if (!limit.first_product)
     return `Your ${FREE_ADS} free ads were for your first product. Want to make ads for this one too?`;
   return `You've used your ${FREE_ADS} free ads. Want to make more?`;

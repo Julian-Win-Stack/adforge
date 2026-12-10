@@ -433,12 +433,13 @@ class MoreAds(APIView):
             detail = "This account has no limit on its ads."
             return Response({"detail": detail}, status=status.HTTP_403_FORBIDDEN)
         ask, made = ad_limit.ask(user, chat)
+        limit = ad_limit.state(chat)
         if made:
             base = settings.PUBLIC_APP_URL or _site(request)
+            left = 0 if limit is None else limit.left
             # A failed send is logged for Sentry; the ask is saved and shows on People.
             with suppress(CouldNotSend):
-                emails.send_more_ads_email(base, ask, ad_limit.person(user))
-        limit = ad_limit.state(chat)
+                emails.send_more_ads_email(base, ask, ad_limit.person(user), left)
         return Response(
             {"ad_limit": None if limit is None else limit.as_json()},
             status=status.HTTP_201_CREATED if made else status.HTTP_200_OK,

@@ -123,8 +123,8 @@ class _Account:
     # The chats of counted ads, oldest count first.
     counted_chats: list[Any]
     added: int
-    # Whether the account has an open ask for more ads.
-    asked: bool
+    # When the account's open ask for more ads was made, or None when it has none.
+    asked_at: datetime | None
 
 
 def _added(user: User) -> int:
@@ -139,8 +139,12 @@ def _account(user: User, since: datetime) -> _Account:
         .order_by("counted_at", "pk")
         .values_list("session_id", flat=True)
     )
-    asked = MoreAdsAsk.objects.filter(user=user, answered_at=None).exists()
-    return _Account(since=since, counted_chats=chats, added=_added(user), asked=asked)
+    asked_at = (
+        MoreAdsAsk.objects.filter(user=user, answered_at=None)
+        .values_list("asked_at", flat=True)
+        .first()
+    )
+    return _Account(since=since, counted_chats=chats, added=_added(user), asked_at=asked_at)
 
 
 def _left(account: _Account, chat_id: Any) -> tuple[int, int, bool]:
@@ -194,7 +198,7 @@ def _state(user: User, chat_id: Any, since: datetime, memo: dict[Any, Any] | Non
         left=left,
         free_left=free_left,
         first_product=first_product,
-        asked=account.asked,
+        asked=account.asked_at is not None,
         paused=is_paused,
         added=account.added,
     )
@@ -211,13 +215,18 @@ def state(session: Session, *, memo: dict[Any, Any] | None = None) -> ChatLimit 
     return _state(owner, session.pk, since, memo)
 
 
+def _lock(user: User) -> None:
+    """Locks the account's row until the caller's transaction ends."""
+    User.objects.select_for_update().filter(pk=user.pk).first()
+
+
 def _locked_state(session: Session) -> ChatLimit | None:
     """state(), with the owner's account row locked until the caller's transaction ends, so
     two chats can't both take the last ad."""
     owner = session.owner
     if owner is None or not limited(owner):
         return None
-    User.objects.select_for_update().filter(pk=owner.pk).first()
+    _lock(owner)
     return state(session)
 
 
@@ -249,7 +258,7 @@ def ask(user: User, session: Session) -> tuple[MoreAdsAsk, bool]:
     whether it was made now."""
     with transaction.atomic():
         # Lock the account so two taps at once make one ask.
-        User.objects.select_for_update().filter(pk=user.pk).first()
+        _lock(user)
         open_ask = MoreAdsAsk.objects.filter(user=user, answered_at=None).first()
         if open_ask is not None:
             return open_ask, False
@@ -259,7 +268,7 @@ def ask(user: User, session: Session) -> tuple[MoreAdsAsk, bool]:
 def add_ads(user: User) -> None:
     """Staff give the account ADDED_AT_ONCE more ads, for any chat, and answer its open ask."""
     with transaction.atomic():
-        User.objects.select_for_update().filter(pk=user.pk).first()
+        _lock(user)
         allowance, _ = AdAllowance.objects.get_or_create(user=user)
         allowance.added = F("added") + ADDED_AT_ONCE
         allowance.save(update_fields=["added"])
@@ -290,17 +299,16 @@ def person(user: User) -> Person:
     account = _account(user, limit_from() or _EVER)
     first = account.counted_chats[0] if account.counted_chats else None
     left, _, _ = _left(account, first)
-    cost, most = spent(user), ceiling(user)
-    open_ask = MoreAdsAsk.objects.filter(user=user, answered_at=None).first()
+    cost, ceiling_usd = spent(user), ceiling(user)
     return Person(
         user=user,
         ads_started=len(account.counted_chats),
         ads_left=left,
         added=account.added,
         spent=cost,
-        ceiling=most,
-        paused=limited(user) and cost >= most,
-        asked_at=None if open_ask is None else open_ask.asked_at,
+        ceiling=ceiling_usd,
+        paused=limited(user) and cost >= ceiling_usd,
+        asked_at=account.asked_at,
     )
 
 

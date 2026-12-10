@@ -939,7 +939,7 @@ def test_a_shop_out_of_ads_asks_once_and_each_staff_account_gets_one_email() -> 
     for said in (
         "aryi@shop.test",
         "Ads started: 3",
-        "Ads left: 0",
+        "Ads left in this chat: 0",
         "Spent: $0.00 of $60.00",
         "Copper bracelet",
         f"http://testserver/chats/{chat.pk}",
@@ -992,13 +992,19 @@ def test_an_ask_whose_email_fails_is_still_saved_and_shows_on_people(
 
 
 @pytest.mark.usefixtures("limit_on")
-def test_the_daily_limit_per_address_does_not_stop_asks_reaching_staff() -> None:
-    account("julian@adforge.test", staff=True)
-    with mock.patch("accounts.emails.DAILY_LIMIT_PER_ADDRESS", 0):
+def test_the_daily_limits_never_stop_asks_reaching_staff_but_still_count_them() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    with (
+        mock.patch("accounts.emails.DAILY_LIMIT_PER_ADDRESS", 0),
+        mock.patch("accounts.emails.DAILY_LIMIT", 2),
+    ):
         for n in range(2):
             shop = account(f"shop{n}@shop.test")
             assert ask_more(signed_in_client(shop), used_up_chat(shop)).status_code == 201
+        # The asks used up the day's emails, so a confirm email is refused.
+        _, status_code, _ = sign_up(token_of(shared_link(staff)), "hilla@shop.test")
     assert len(mails_to("julian@adforge.test")) == 2
+    assert status_code == 503
 
 
 @pytest.mark.usefixtures("limit_on")

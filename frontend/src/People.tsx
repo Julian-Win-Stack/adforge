@@ -104,7 +104,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                 </div>
                 <button
                   type="button"
-                  className={person.asked_at ? "text-button primary" : "text-button"}
+                  className="text-button"
                   disabled={adding !== null}
                   onClick={() => void add(person)}
                 >

@@ -904,3 +904,21 @@ test("a shop owner has no People in the menu", async () => {
   expect(screen.queryByRole("menuitem", { name: "People" })).toBeNull();
   expect(screen.queryByRole("dialog", { name: "People" })).toBeNull();
 });
+
+test("an Add 3 ads that fails says so and leaves the row as it was", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person({ ...ARYI });
+  backend.signIn("julian@adforge.example");
+  backend.answerOnce("POST /api/auth/people/4/add-ads/", 400, { detail: "No such account." });
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+
+  await user.click(aryi.getByRole("button", { name: "Add 3 ads" }));
+
+  expect(await dialog.findByRole("alert")).toHaveProperty("textContent", "No such account.");
+  expect(aryi.getByText("Asked 2 h ago")).toBeTruthy();
+});

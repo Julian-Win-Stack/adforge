@@ -66,6 +66,7 @@ export function Chat({
   onWaitingChanged,
   onAdsReady,
   copiedFrom = null,
+  someoneElses = false,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -82,6 +83,8 @@ export function Chat({
   onAdsReady?: (sessionId: string, ads: number[]) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
+  /** Staff reading a shop's chat: only its owner can ask for more ads, so no Ask button. */
+  someoneElses?: boolean;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -913,7 +916,7 @@ export function Chat({
     </section>
   );
   return (
-    <AskForMoreAds.Provider value={sessionId ? askMoreAds : null}>
+    <AskForMoreAds.Provider value={sessionId && !someoneElses ? askMoreAds : null}>
       <RepliesProvider messages={messages}>
         {chat}
         {markFix && (

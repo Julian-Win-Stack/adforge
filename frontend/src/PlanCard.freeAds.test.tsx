@@ -65,7 +65,11 @@ const LIMIT: FreeAdsLimit = {
 
 /** Opens a chat whose server holds an Ideas card and says `limit` on each poll; an answer is
  * refused with `refusal` when one is given. */
-async function chatWith(limit: FreeAdsLimit | null, refusal?: Record<string, unknown>) {
+async function chatWith(
+  limit: FreeAdsLimit | null,
+  refusal?: Record<string, unknown>,
+  { someoneElses = false, askFails = false } = {},
+) {
   const messages = [
     said("user", "Make an ad for https://shop.example/mug", { seq: 1 }),
     said("agent", "", { seq: 2, plan_card: IDEAS }),
@@ -75,6 +79,7 @@ async function chatWith(limit: FreeAdsLimit | null, refusal?: Record<string, unk
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url === "/api/auth/more-ads/") {
       posted.push({ asked: JSON.parse(String(init?.body)) });
+      if (askFails) return Response.json({ detail: "Down." }, { status: 502 });
       shown = { ...(shown as FreeAdsLimit), asked: true };
       return Response.json({ ad_limit: shown }, { status: 201 });
     }
@@ -100,6 +105,7 @@ async function chatWith(limit: FreeAdsLimit | null, refusal?: Record<string, unk
       sessionId="session-1"
       title="Mug"
       sidebarOpen
+      someoneElses={someoneElses}
       onShowSidebar={() => {}}
       onSent={() => {}}
     />,
@@ -210,4 +216,20 @@ test("once added ads are used up the stop box says all ads are used", async () =
   await chatWith({ ...LIMIT, left: 0, free_left: 0, first_product: false, added: 3 });
 
   expect(await screen.findByText("You've used all your ads. Want to make more?")).toBeTruthy();
+});
+
+test("an ask that fails says so and keeps the button", async () => {
+  await chatWith({ ...LIMIT, left: 0, free_left: 0 }, undefined, { askFails: true });
+
+  await userEvent.click(await screen.findByRole("button", { name: "Ask for more ads" }));
+
+  expect(await screen.findByText("That didn't go through. Try again.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Ask for more ads" })).toBeTruthy();
+});
+
+test("staff reading a shop's stopped chat see why, with no Ask button", async () => {
+  await chatWith({ ...LIMIT, left: 0, free_left: 0 }, undefined, { someoneElses: true });
+
+  expect(await screen.findByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ask for more ads" })).toBeNull();
 });
