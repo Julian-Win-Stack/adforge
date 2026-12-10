@@ -206,6 +206,8 @@ def test_a_drawing_asked_while_the_look_line_is_written_waits_and_carries_it(
         return LOOK_WRITTEN
 
     fake_model.answer_unscripted(product_look.PURPOSE, slow_writer)
+    pool = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(product_look, "_writing", pool)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
     product_look.start(Job.objects.get())
@@ -234,6 +236,7 @@ def test_a_drawing_asked_while_the_look_line_is_written_waits_and_carries_it(
     finally:
         release.set()
         releaser.join()
+        pool.shutdown(wait=True)
     assert asked.is_set()
 
     assert drawing_line() in drawn_prompt()

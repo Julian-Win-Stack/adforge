@@ -107,6 +107,8 @@ def test_a_messages_work_is_one_trace_of_turns_the_tools_they_asked_for_and_mode
               note_face (generation)
               label_photo (generation)
               label_photo (generation)
+              pick_measuring_photo (generation)
+              write_product_look (generation)
           producer turn (agent)
             produce (generation)"""
     )

@@ -6,9 +6,10 @@ import re
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from itertools import groupby
@@ -830,14 +831,24 @@ def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:
 @contextmanager
 def _product_card_workers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Join the reads before the fake model exits and Django clears the test database."""
-    with (
-        monkeypatch.context() as patch,
-        ThreadPoolExecutor(max_workers=1) as pool,
-        ThreadPoolExecutor(max_workers=1) as looks,
-    ):
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
         patch.setattr(product_card, "_reading", pool)
-        patch.setattr(product_look, "_writing", looks)
+        # The look line is written in its own thread but finished before the page read
+        # carries on, so no test races it; a test of the wait gives it a real pool.
+        patch.setattr(product_look, "_writing", WrittenAtOnce())
+        patch.setattr(product_look, "CARD_WAIT_SECONDS", 2)
         yield
+
+
+class WrittenAtOnce:
+    """An executor that runs each task in a thread of its own and waits for it."""
+
+    def submit(self, work: Callable[..., Any], *args: Any) -> Future[Any]:
+        done: Future[Any] = Future()
+        thread = threading.Thread(target=lambda: done.set_result(work(*args)))
+        thread.start()
+        thread.join()
+        return done
 
 
 @pytest.fixture
@@ -1162,15 +1173,20 @@ def paid_for(*, including_card: bool = True) -> list[str]:
     """The purpose of every model call the tools made, oldest first: the agents' own turns,
     the producer's, aside. A clip judge's asks are made all at once, so the
     ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first.
-    Exclude the Product card and the look line, both written in the background beside the
-    page read, when asserting the order of the other steps of a page read.
-    The on-screen checks run in the background whenever a picture joins the library, so they
-    are left out too."""
-    calls = ModelCall.objects.exclude(purpose__in=("produce", "check_on_screen"))
-    if not including_card:
-        calls = calls.exclude(
-            purpose__in=(product_card.PURPOSE, product_look.MEASURE_PURPOSE, product_look.PURPOSE)
+    Exclude the Product card when asserting the order of the other steps of a page read.
+    The on-screen checks run in the background whenever a picture joins the library, and the
+    look line once a page is read (tests/test_product_look.py counts its calls), so they are
+    left out too."""
+    calls = ModelCall.objects.exclude(
+        purpose__in=(
+            "produce",
+            "check_on_screen",
+            product_look.MEASURE_PURPOSE,
+            product_look.PURPOSE,
         )
+    )
+    if not including_card:
+        calls = calls.exclude(purpose=product_card.PURPOSE)
     paid = list(calls.order_by("created_at", "id").values_list("purpose", flat=True))
     listed: list[str] = []
     for judging, together in groupby(paid, key=lambda purpose: purpose.startswith("check_clip_")):
