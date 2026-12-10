@@ -16,6 +16,7 @@ from jobs.models import ProducedItem, SceneStep
 
 from .conftest import ScriptedProducer, handoffs, results_of
 from .test_one_agent_film import film, product_plan, write_through_chat
+from .test_one_agent_scene_pictures import saved_plan  # noqa: F401 (a fixture)
 from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = [
@@ -73,3 +74,34 @@ def test_pictures_only_run(
     else:
         assert all(answer.startswith("Started") for answer in answers)
         assert SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).count() == 2
+
+
+@pytest.mark.usefixtures("saved_plan")
+def test_whole_path_look_step_then_pictures_then_switch(
+    api: Any,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Any,
+    steps: Any,
+    settings: Settings,
+) -> None:
+    """Part A's free run (look line tested, rewritten once, product shots drawn with it), then
+    the Producer's film calls answered by the switch."""
+    from .test_prototype_look_line_free_run import (
+        test_the_look_line_is_tested_rewritten_once_and_reaches_a_product_shot as part_a,
+    )
+
+    settings.STOP_BEFORE_FILMING = True
+    part_a(api, session_id, fake_model, say, steps)
+    before = ModelCall.objects.count()
+    fake_model.respond("produce", turn(calls=[film(), film(2)]), turn(says="Pictures are ready."))
+    say("Film both scenes.")
+    steps.run_held()
+    answers = results_of("film")
+    print("\n=== FILM ANSWERS", answers)
+    assert answers == [STOPPED_BEFORE_FILMING, STOPPED_BEFORE_FILMING]
+    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
+    assert not handoffs("make_broll_clip")
+    new = ModelCall.objects.order_by("pk")[before:]
+    print("=== CALLS AFTER FILM", [call.purpose for call in new])
+    assert {call.purpose for call in new} <= {"produce"}
