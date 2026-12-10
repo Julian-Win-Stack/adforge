@@ -219,7 +219,8 @@ def test_staff_get_one_email_per_ceiling_crossed(session_id: str, staff: User) -
     [sent] = _paused_mails()
     assert sent.to == ["julian@adforge.test"]
     assert sent.subject == "owner@shop.test reached the money limit"
-    assert "$60.00" in sent.body  # spent and ceiling
+    assert "Spent: $60.00" in sent.body
+    assert "Limit: $60.00" in sent.body
     assert "Ads started: 0" in sent.body
     assert "/people" in sent.body
 
@@ -233,3 +234,38 @@ def test_staff_get_one_email_per_ceiling_crossed(session_id: str, staff: User) -
     _cost(session_id, "10")
     assert len(_paused_mails()) == 2
     assert "$120.00" in _paused_mails()[1].body
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_a_failed_email_never_fails_the_model_call_and_other_staff_still_get_theirs(
+    session_id: str, staff: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    User.objects.create_user("second@adforge.test", "second@adforge.test", "pw", is_staff=True)
+    from django.core.mail import send_mail as real
+
+    from accounts import emails
+
+    def flaky(subject: str, text: str, sender: str, to: list[str], **more: Any) -> int:
+        if to == ["julian@adforge.test"]:
+            raise OSError("The mail server is down.")
+        return real(subject, text, sender, to, **more)
+
+    monkeypatch.setattr(emails, "send_mail", flaky)
+
+    _cost(session_id, "60")
+
+    assert ModelCall.objects.filter(session_id=session_id).count() == 1
+    assert [sent.to for sent in _paused_mails()] == [["second@adforge.test"]]
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_clearing_the_gift_box_still_works_while_paused(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _card_shown(producer, product_page_url)
+    card = _the_card(api, session_id)["id"]
+    _cost(session_id, "60")
+
+    cleared = api.delete(f"/api/sessions/{session_id}/plan-cards/{card}/gift-box/")
+
+    assert cleared.status_code == 200, cleared.content

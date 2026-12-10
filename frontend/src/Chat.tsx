@@ -440,7 +440,13 @@ export function Chat({
   /** Sends the owner's notes on named ideas, and shows their message at once. */
   async function changeCard(card: number, changes: PlanCardChanges) {
     ownerSent();
-    const sent = await changePlanCard(sessionId as string, card, changes);
+    let sent;
+    try {
+      sent = await changePlanCard(sessionId as string, card, changes);
+    } catch (error) {
+      if (error instanceof LimitReachedError) setFreeAds(error.limit);
+      throw error;
+    }
     setPaused(sent.session.paused ?? false);
     setSentSeq(sent.message.seq);
     show([sent.message], false);
