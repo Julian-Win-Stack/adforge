@@ -1,4 +1,5 @@
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
+import { type OwnerWait, ownerWaitOf } from "./ownerWait";
 
 /** A file a message carries: a photo the user attached, or something the agent made. A
  * scene's starting picture or clip carries the scene's number; every other file, null. */
@@ -398,29 +399,55 @@ export async function signOut(): Promise<void> {
   if (!response.ok && response.status !== 401) await refused(response);
 }
 
-/** The email an invite link is for, or null when the link is unknown, used or expired. */
-export async function readInvite(token: string): Promise<string | null> {
+/** What an invite link opens: an emailed link for one person, the shared sign-up link
+ * where the person types their own email, or a link that is unknown, used, expired or
+ * replaced. */
+export type InviteLink =
+  { kind: "emailed"; email: string } | { kind: "sign-up" } | { kind: "dead" };
+
+export async function readInvite(token: string): Promise<InviteLink> {
   const response = await fetch(`/api/auth/invites/${encodeURIComponent(token)}/`);
-  if (response.status === 404) return null;
-  return (await readJson<{ email: string }>(response)).email;
+  if (response.status === 404) return { kind: "dead" };
+  const { email } = await readJson<{ email: string | null }>(response);
+  return email === null ? { kind: "sign-up" } : { kind: "emailed", email };
 }
 
 /** The invite link ran out between opening it and choosing a password. */
 export class InviteExpired extends Error {}
 
-/** Chooses a password through an invite link; the person is then signed in. */
-export async function acceptInvite(token: string, password: string): Promise<Account> {
+/** Chooses a password through an invite link; the person is then signed in. On the shared
+ * sign-up link `email` is the person's own, and their account is made for it. */
+export async function acceptInvite(
+  token: string,
+  password: string,
+  email?: string,
+): Promise<Account> {
   const response = await apiFetch(
     `/api/auth/invites/${encodeURIComponent(token)}/`,
-    jsonRequest("POST", { password }),
+    jsonRequest("POST", email === undefined ? { password } : { email, password }),
   );
   if (response.status === 404) throw new InviteExpired();
+  if (response.status === 429) {
+    throw new ApiError("Too many tries. Wait a minute, then try again.");
+  }
   return readJson<Account>(response);
 }
 
-/** Staff only: a link that lets `email` choose a password and sign in. */
+/** Staff only: a one-use link that lets `email` choose a (new) password and sign in. */
 export async function makeInvite(email: string): Promise<string> {
   const response = await apiFetch("/api/auth/invites/", jsonRequest("POST", { email }));
+  return (await readJson<{ link: string }>(response)).link;
+}
+
+/** Staff only: the one shared sign-up link anyone can make an account with. */
+export async function readSignUpLink(): Promise<string> {
+  const response = await apiFetch("/api/auth/sign-up-link/");
+  return (await readJson<{ link: string }>(response)).link;
+}
+
+/** Staff only: makes a new shared sign-up link; the old one stops working. */
+export async function newSignUpLink(): Promise<string> {
+  const response = await apiFetch("/api/auth/sign-up-link/", jsonRequest("POST", {}));
   return (await readJson<{ link: string }>(response)).link;
 }
 
@@ -540,6 +567,58 @@ export async function removeFolder(folderId: string, withSessions = false): Prom
 /** The current action and its ad or scene, when it has one. */
 export type StepLine = { place: string; action: string };
 
+/** Where the round of picked ads is, as the server works it out (spec #1475). */
+export type AdsStage = "writing" | "pictures" | "filming" | "joining";
+
+/** What the owner waits for while the ads they picked are made for the first time: how many
+ * ads, since the pick, the stage and, past writing, how far it is. */
+export type AdsWait = {
+  for: "ads";
+  since: string;
+  ads: number;
+  stage: AdsStage;
+  done: number | null;
+  of: number | null;
+};
+
+const ADS_STAGES: readonly string[] = ["writing", "pictures", "filming", "joining"];
+
+/** The poll's X-Owner-Wait header for the ads wait. No header, another wait or a value this
+ * page can't read means no wait for ads. */
+export function adsWaitOf(header: string | null): AdsWait | null {
+  if (!header) return null;
+  let wait: unknown;
+  try {
+    wait = JSON.parse(header);
+  } catch {
+    return null;
+  }
+  if (typeof wait !== "object" || wait === null) return null;
+  const sent = wait as Record<string, unknown>;
+  const count = (value: unknown) =>
+    Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
+  const ads = count(sent.ads);
+  if (
+    sent.for !== "ads" ||
+    typeof sent.since !== "string" ||
+    Number.isNaN(Date.parse(sent.since)) ||
+    ads === null ||
+    ads < 1 ||
+    typeof sent.stage !== "string" ||
+    !ADS_STAGES.includes(sent.stage)
+  ) {
+    return null;
+  }
+  return {
+    for: "ads",
+    since: sent.since,
+    ads,
+    stage: sent.stage as AdsStage,
+    done: count(sent.done),
+    of: count(sent.of),
+  };
+}
+
 /** New messages and the current pause, read mark, pending pages, and Step line. */
 export type Polled = {
   messages: Message[];
@@ -554,6 +633,10 @@ export type Polled = {
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
   stepLine: StepLine | null;
+  /** The wait for the ads the owner picked, while they are made for the first time. */
+  adsWait: AdsWait | null;
+  /** What the owner waits for, from X-Owner-Wait; null with no header (spec #1475). */
+  ownerWait: OwnerWait | null;
   pictureProgress: PictureProgressReport;
   change: number | null;
   removed: readonly number[];
@@ -642,6 +725,9 @@ export async function getMessagesSince(
     removed: numbersIn(response, "X-Removed-Messages"),
     taken: numbersIn(response, "X-Taken-Messages"),
     stepLine: typeof line === "string" ? { place: "", action: line } : line,
+    // Older servers send no header: then there is no wait for ads.
+    adsWait: adsWaitOf(response.headers.get("X-Owner-Wait")),
+    ownerWait: ownerWaitOf(response.headers.get("X-Owner-Wait")),
     pictureProgress: pictureProgressOf(response),
     scenePlan: scenePlanOf(response),
   };

@@ -57,7 +57,7 @@ This playbook gives advice. A line that code checks says so.
 - End when the action lands, before it drifts. Slide the trim window to keep the key moment on screen before moving a cut or refilming.
 - Use at least 2 clean seconds per shot, or 1.5 seconds for the opening hook.
 - Hold each shot long enough to read its text once.
-- With music, move the cut within the clean time to land on a beat.
+- The join keeps each music-only cut where you kept it and does not move it to a beat. To land a cut on a beat, choose its window yourself within the clean time.
 - Keep each shot in one continuous piece. Several quick cuts within the same view look broken.
 - When a clip's clean part is shorter than planned, work in this order.
   1. Play the shot shorter and let a neighbour with spare clean footage play longer. Use this when the short shot still has 2 clean seconds and enough time to read its text once.

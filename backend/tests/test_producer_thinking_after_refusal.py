@@ -5,7 +5,7 @@ keeps sending the thinking written after it."""
 from collections.abc import Callable, Iterator
 from copy import deepcopy
 from typing import Any
-from unittest.mock import DEFAULT, MagicMock
+from unittest.mock import MagicMock
 
 import anthropic
 import pytest
@@ -54,9 +54,12 @@ def sent(anthropic_client: MagicMock) -> Iterator[list[list[dict[str, Any]]]]:
     """The messages of every Producer request, as sent."""
     requests: list[list[dict[str, Any]]] = []
 
+    # Keep the fake's refusal of a request that does not end with a user message.
+    refuse_prefill = anthropic_client.messages.stream.side_effect
+
     def record(**kwargs: Any) -> Any:
         requests.append(deepcopy(kwargs["messages"]))
-        return DEFAULT
+        return refuse_prefill(**kwargs)
 
     anthropic_client.messages.stream.side_effect = record
     yield requests

@@ -365,7 +365,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         if (
             not answer.get("owner_idea")
             and isinstance(idea, dict)
-            and face_kind(idea) not in (None, "face_shows_feeling")
+            and face_kind(idea) not in (None, "face_in_view")
         ):
             if face is not None:
                 self._changed.append(FACE_LEFT_OUT)
@@ -476,12 +476,19 @@ class _SavedPlan(_PlanTarget, PlanForm):
             if requested.on_screen != "text" and product_changed:
                 changed.append("the ad's product choices")
             if changed:
+                # A kept clip plays its kept stretch whatever the planned seconds (ADR 0028).
+                length = (
+                    " To change how long a kept clip plays, keep the scene and choose its "
+                    "part with set_cut_windows."
+                    if changed == ["the scene length"] and previous.on_screen != "text"
+                    else ""
+                )
                 self._cannot_keep(
                     checked,
                     requested,
                     number,
                     f"It is different from earlier scene {same_as} in {', '.join(changed)}. "
-                    "Leave same_as empty to make it as a new scene.",
+                    f"Leave same_as empty to make it as a new scene.{length}",
                 )
                 continue
             kept[number] = previous
@@ -749,14 +756,16 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     key_moment_action: PlanWords | None = Field(
         default=None,
         description="What happens on screen in that scene when the feeling lands, and who "
-        "does it. Leave it null to keep the saved words or use the chosen idea's key moment "
+        "does it. Shown emotion is where the video model looks most fake, so the plan shows it "
+        "as little as the story needs, usually here and small, unless the owner asked for "
+        "more. Leave it null to keep the saved words or use the chosen idea's key moment "
         "when none has been saved.",
     )
     key_moment_face: CastName | None = Field(
         default=None,
         description="When a person carries the feeling at the key moment, whose face stays in "
         "view then. Name a cast member listed in that scene's people. Usually given when the "
-        "chosen idea's face_on_screen box says face_shows_feeling. Leave it null for "
+        "chosen idea's face_on_screen box says face_in_view. Leave it null for "
         "people_without_face or no_one, or when the owner asks to hide faces. On a replan, "
         "null keeps the saved name if the same scene still lists that person.",
     )

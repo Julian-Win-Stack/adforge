@@ -39,9 +39,9 @@ workarounds.
 
 The producer reads these limits through `agents/hard_limits.py:hard_limits`. Words printed on
 the product are drawn into the starting picture and kept by the shot (section 9). For a checked
-plan, use `write_words_page` to add on-screen words the owner asks for (a headline, a price)
-during the edit; it never stands in for words printed on the product. A words-page change needs
-a new join and no refilm. Saved legacy ads can still use their scene
+plan, use `write_words_page` to add on-screen words the Producer plans or the owner asks for
+(a headline, a price) during the edit; it never stands in for words printed on the product. A
+words-page change needs a new join and no refilm. Saved legacy ads can still use their scene
 overlays. At the finish, the first join gives the Producer a look at the saved ad. It can change
 cuts or words using the saved H3 clips. The shop owner gets the result when the review ends
 (`agents/producer_versions.py:publish_first_joins`). The edit playbook also gives tips on
@@ -155,7 +155,7 @@ limits.
   - The Producer is told the rule (Julian, Dec 8 2026, spec #1435): the product is never changed to suit the video model. It is drawn as the shop's photos show it, printed words included, and the shot changes instead (closer, product still, last frame pinned). When no shot can hold a detail that matters, the Producer tells the shop owner before filming. This is told in the hard limits above, with no code refusal.
   - `draw_scene_picture` gets a `product_words` box (coming with #1437): the product's printed words in this shot, one entry per item in view, or "none in view". Code adds them to the picture request.
   - `film` gets a `product_words_shot` box (coming with #1438), asked only when the picture's drawing request listed words: "words must be read" (product still, last frame pinned with the same words) or "action shot" (the product moves freely; its words are read in another shot).
-  - On-screen words the owner asks for (a headline, a price) go on the words page (`write_words_page`) without refilming. It never stands in for words printed on the product.
+  - On-screen words the Producer plans or the owner asks for (a headline, a price) go on the words page (`write_words_page`) without refilming. It never stands in for words printed on the product.
   - Scene descriptions can include quoted details. Code supplies the spoken line (`agents/scene_prompts.py:prose_video_prompt`).
   - The scene playbooks advise describing the product's printed words in the drawing prompt and warn about props with garbled writing.
   - A new start picture can have a hand cover a badly placed logo (R9 n10 clip 3943).
@@ -179,7 +179,7 @@ limits.
 - **How we get around it:**
   - Lines are planned at 2.8 words a second wherever length is counted (`jobs/pace.py:FIXED_WORDS_PER_SECOND`).
   - Length is words ÷ 2.8 + 0.6 s, rounded up, 5 to 15 s (`jobs/pace.py:h3_clip_seconds`). A line over 14 s is refused before filming, never cut (`agents/one_agent_filming.py:FilmScene.clip_seconds`).
-  - H3 accepted 3- and 4-second requests on Dec 6 2026 and returned clips of exactly 3.0 and 4.0 s. Requests for 2 s are untested. A silent clip is asked at the smallest whole number at least 0.5 s longer than its planned shot, within 3 to 15 s (`jobs/pace.py:h3_planned_clip_seconds`). Clips with a spoken line still have a 5-second minimum.
+  - H3 accepted 3- and 4-second requests on Dec 6 2026 and returned clips of exactly 3.0 and 4.0 s. Requests for 2 s are untested. A silent clip is asked at the smallest whole number at least 0.5 s longer than its planned shot, within 3 to 15 s (`jobs/pace.py:h3_planned_clip_seconds`). The action fills the whole clip, so the join plays that extra time: the clip runs to the end the Producer kept, not to the planned seconds (ADR 0028). Clips with a spoken line still have a 5-second minimum.
   - A kept clip can end 0.5 s after its action ends, within the stretch kept. When the clip carries the scene's spoken line, the action cut is skipped so the words can play (`agents/one_agent_filming.py:KeepSceneClip`). Assembly mutes clips for music-only scenes (`jobs/work.py:assemble_ad`).
   - Planning checks report short lines and plans over the owner's target. They leave the words and scene order alone. A checked exact line from the owner can stay short and film at the same 5-second minimum (`jobs/owner_direction.py:keeps_exact_line`, `jobs/work.py:run_checks`, #550). This exception is covered by mocked chat tests.
   - Voice words never ask for a slow pace (`jobs/planning.py:NEVER_SLOW`).
@@ -295,6 +295,13 @@ limits.
 - **How we get around it:** A `Hard limit` bullet above tells the Producer, from its first turn, to start the shot just after it is fastened: the piece already on, the hands letting go, the piece settling (`agents/hard_limits.py:hard_limits`). The product-shot playbook no longer gives a clasp as a small hand action to film. If the owner asks for the fastening, the Producer advises and the owner's answer decides.
 - **Proof:** Julian's report, Dec 8 2026: "we cannot show exactly how the clasping happen because video gen api cannot make it". In the 9 saved Opus test ads of Dec 6, 5 shots showed a clasp being fastened (`runs/cleanup-proto-dec5/` round 5: bird 1 s3, bird 3 s2, pearl 1 s3, pearl 3 s1; round-7-three-models: opus ad 1 s4), and all 5 passed the clip check and were kept on the first try (#1427).
 - **Status:** Told to the Producer as a hard limit; no check, no refusal; no graded round yet.
+
+## 24. It plays face and feeling words bigger than they are written
+
+- **What H3 does:** A face or feeling word in the clip request comes out bigger than written: a written smile becomes a wide grin, "her eyes fill" becomes crying. Shown emotion (an acted face, or a gesture only there to show feeling: a hug, tears, a hand to the chest, a stroked cheek, a big smile) is where its people look most fake, and an ad that asks for it in several shots looks staged.
+- **How we get around it:** The `actions` box of the `film` form tells the Producer this fact with its reason: where a person shows emotion, ask for one small move and a relaxed face; where people are just doing something with the product, say what the hands and body do and leave face words out; the shop owner's words decide when they ask for a bigger reaction or a specific gesture (`agents/one_agent_filming.py:FILM_ACTIONS_HELP`). `film` is the only tool that sends a film request with a what-happens box. A request that still asks for big acting is sent as written, with no notice. The talking-scene playbook keeps its own tip on small hook cues (limit 17).
+- **Proof:** Julian's grades of emotional ads (gift and story ads with people), Dec 6 to 8 2026: 11 notes over 8 chats, such as "looks so ai like", "hand on his hand, kinda cingy" and "man's expression is cringy"; an outside viewer on one gift ad, Dec 9: "we're dipping into the uncanny valley in terms of facial expressions". On the live app's chats of Dec 6 to 8 (word counts, some noise), about 1 in 6 of 325 film requests with a person asked for big acting in words ("eyes widen", "tear slides down her cheek; her chin trembles", "eyes glisten", "beaming"). Refilms that asked for "small, relaxed smile" and "calm, natural, small movements and a relaxed face" drew no note. Correcting it by words failed both ways: asked for "more warm", the Producer wrote a cheek stroke and glistening eyes; told "don't hug", it removed the hug and the owner then said "this doesn't give us any emotion". In the same chats about 1 in 4 of 84 ideas with people had a hug, tears or a hand to the chest. The reference gift ad Julian named as the bar shows an acted face in one shot; ours asked a face to act in at least two shots of each ad (spec #1484).
+- **Status:** Told to the Producer in the film form; no check, no refusal; no graded round yet.
 
 ## How to fix a failed clip (Julian, R11)
 

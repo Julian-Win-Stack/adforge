@@ -42,6 +42,9 @@ The product's or ad's warnings, with failures grouped in Sentry by kind.
 **Step line**:
 The short line in the waiting bubble that describes the newest operation still running. It names the scene for scene work. Page-reading lines belong to the chat and appear before there are scenes. A Step line is shown only while the operation runs.
 
+**Wait box**:
+The box that takes the waiting bubble's place while the ads the owner picked are made for the first time. It says how long the ads usually take, shows the four stages (writing the scenes, pictures, filming, joining) with where the round is, and tells the owner they can close the tab. Its clock counts from the pick. Later work, such as a fix, shows the waiting bubble.
+
 **Nudge**:
 A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message. None is given while the work is **On hold**.
 
@@ -184,7 +187,7 @@ _Avoid_: Option, concept
 The Producer's way to save the ad after the owner's go. It keeps the idea, look, cast, music and product choices. The ordered scenes say what each needs to show, who appears and speaks, where its first picture comes from and how long it plays.
 
 **Key moment**:
-The scene where the ad's feeling lands, or the scene a product idea is about. The Producer describes what happens on screen and who does it, first in each Ideas card idea and then in the plan for the chosen scene. Each idea also names who is in view then, with a face shown, with people but no face shown, or with only the product. When a person carries the feeling, the plan can name the cast member whose face stays in view. The shop owner can ask for hands only, a hidden face or no people. The note marks the scene, action and any named face. The key scene's starting-picture request carries that action too. For a kept clip, the Producer marks the source seconds where the planned action is visible. The cut must show at least one second of that mark, or all of it when the mark is shorter.
+The scene where the ad's feeling lands, or the scene a product idea is about. The Producer describes what happens on screen and who does it, first in each Ideas card idea and then in the plan for the chosen scene. It is also where an ad's shown emotion (a face acting a feeling, or a gesture only there to show it, such as a hug) usually sits: the video model looks most fake there, so the forms tell the Producer to show emotion as little as the story needs, small, and to let people in the other shots just do something with the product. Nothing counts or refuses it, and the owner's words win. Each idea also names who is in view then (`face_on_screen`): with a face shown (`face_in_view`; older ads saved `face_shows_feeling`, read the same), with people but no face shown, or with only the product. When a person carries the feeling, the plan can name the cast member whose face stays in view. The shop owner can ask for hands only, a hidden face or no people. The note marks the scene, action and any named face. The key scene's starting-picture request carries that action too. For a kept clip, the Producer marks the source seconds where the planned action is visible. The cut must show at least one second of that mark, or all of it when the mark is shorter.
 
 **Saved person**:
 A named cast member whose looks and voice words are kept for the ad. The plan says who appears in a scene and which one person speaks. A speaker outside the scene's visible people is heard off camera.

@@ -822,3 +822,19 @@ def test_same_as_without_a_scene_to_keep_asks_for_what_a_new_scene_needs(
     assert "Scene 3: earlier scene 7 can't be kept as it was" in answer
     assert "give its seconds" in answer and "choose product_motion" not in answer
     assert list(job.scenes.values_list("pk", flat=True)) == before
+
+
+def test_a_kept_scene_given_fewer_seconds_points_to_the_cut_window(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, _plan(), target_seconds=21)
+    job = Job.objects.get()
+    _film_every_scene(job)
+    planned = job.scenes.get(number=3).seconds
+    assert planned is not None
+    shorter = planned - 1
+
+    answer = _replan(producer, [_kept(1), NEW_MIDDLE, _kept(3, seconds=shorter)])
+
+    assert "It is different from earlier scene 3 in the scene length." in answer
+    assert "set_cut_windows" in answer

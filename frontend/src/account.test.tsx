@@ -16,7 +16,10 @@ type Stored = Session & { owner: string };
 function fakeBackend() {
   const accounts: Account[] = [];
   const sessions: Stored[] = [];
-  const invites = new Map<string, { email: string; used: boolean }>();
+  // An emailed invite has an email and is used once; the shared sign-up link has none and
+  // stays live until staff make a new one.
+  const invites = new Map<string, { email: string | null; used: boolean }>();
+  let sharedLinks = 0;
   const requests: { method: string; url: string; headers: Record<string, string> }[] = [];
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
@@ -61,11 +64,35 @@ function fakeBackend() {
       const found = invites.get(invite[1]);
       if (!found || found.used) return Response.json({ detail: "Not found." }, { status: 404 });
       if (method === "GET") return Response.json({ email: found.email });
-      const account = { email: found.email, password: json(init).password, is_staff: false };
+      const sent = json(init);
+      if (found.email === null) {
+        const email = String(sent.email ?? "").toLowerCase();
+        if (accounts.some((one) => one.email === email)) {
+          const taken = "That email already has an account. Sign in instead.";
+          return Response.json({ email: [taken] }, { status: 400 });
+        }
+        const account = { email, password: sent.password, is_staff: false };
+        accounts.push(account);
+        signedIn = account;
+        return Response.json(me(account));
+      }
+      const account = { email: found.email, password: sent.password, is_staff: false };
       accounts.push(account);
       found.used = true;
       signedIn = account;
       return Response.json(me(account));
+    }
+    if (path === "/api/auth/sign-up-link/") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      if (method === "POST" || sharedLinks === 0) {
+        invites.forEach((one) => {
+          if (one.email === null) one.used = true;
+        });
+        sharedLinks += 1;
+        invites.set(`shared-${sharedLinks}`, { email: null, used: false });
+      }
+      const link = `https://app.example/invite/shared-${sharedLinks}`;
+      return Response.json({ link }, { status: method === "POST" ? 201 : 200 });
     }
     if (path === "/api/auth/invites/" && method === "POST") {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
@@ -119,7 +146,7 @@ function fakeBackend() {
     endSession() {
       signedIn = null;
     },
-    invite(token: string, email: string, used = false) {
+    invite(token: string, email: string | null, used = false) {
       invites.set(token, { email, used });
     },
     session(name: string, owner: string) {
@@ -300,13 +327,78 @@ test("staff can invite someone and see other owners' chats under their email", a
   await user.click(sidebar().getByRole("button", { name: "Account options" }));
   await user.click(screen.getByRole("menuitem", { name: "Invite someone" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Invite someone" }));
-  await user.type(dialog.getByLabelText("Email"), "new@shop.example");
-  await user.click(dialog.getByRole("button", { name: "Make link" }));
-  const link = await dialog.findByLabelText("Invite link");
-  expect((link as HTMLInputElement).value).toBe("https://app.example/invite/new-token");
-  await user.click(dialog.getByRole("button", { name: "Copy" }));
-  expect(await navigator.clipboard.readText()).toBe("https://app.example/invite/new-token");
+
+  // The shared sign-up link shows at once, to copy.
+  const shared = await dialog.findByLabelText("Sign-up link");
+  expect((shared as HTMLInputElement).value).toBe("https://app.example/invite/shared-1");
+  expect(dialog.getByText("Anyone with this link can make an account.")).toBeTruthy();
+  await user.click(dialog.getAllByRole("button", { name: "Copy" })[0]);
+  expect(await navigator.clipboard.readText()).toBe("https://app.example/invite/shared-1");
   expect(await dialog.findByRole("button", { name: "Copied" })).toBeTruthy();
+
+  // A new link replaces it; the old one stops working.
+  expect(dialog.getByText("The old link stops working.")).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Make a new link" }));
+  await waitFor(() =>
+    expect((dialog.getByLabelText("Sign-up link") as HTMLInputElement).value).toBe(
+      "https://app.example/invite/shared-2",
+    ),
+  );
+  expect(dialog.getByRole("button", { name: "Copy" })).toBeTruthy();
+
+  // A one-use reset link for a typed email, as before.
+  await user.type(dialog.getByLabelText("Email"), "new@shop.example");
+  await user.click(dialog.getByRole("button", { name: "Make reset link" }));
+  const reset = await dialog.findByLabelText("Reset link");
+  expect((reset as HTMLInputElement).value).toBe("https://app.example/invite/new-token");
+  expect(
+    dialog.getByText("Works once, for 14 days. Send it to new@shop.example yourself."),
+  ).toBeTruthy();
+  const posted = backend.requests.find(
+    (r) => r.method === "POST" && r.url === "/api/auth/invites/",
+  );
+  expect(posted).toBeTruthy();
+});
+
+test("the shared sign-up link lets a person type their email and password", async () => {
+  const backend = fakeBackend();
+  backend.invite("shared", null);
+  window.history.replaceState(null, "", "/invite/shared");
+  const user = setup();
+  render(<App />);
+
+  expect(await screen.findByText("Create your account.")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Welcome to AdForge" })).toBeTruthy();
+  const email = screen.getByLabelText("Email") as HTMLInputElement;
+  const password = screen.getByLabelText("Password") as HTMLInputElement;
+  expect(email.autocomplete).toBe("username");
+  expect(password.autocomplete).toBe("new-password");
+  await user.type(email, "Hilla@Shop.example");
+  await user.type(password, "a long password");
+  await user.click(screen.getByRole("button", { name: "Create account" }));
+
+  expect(await screen.findByText("hilla@shop.example")).toBeTruthy();
+  const sent = backend.requests.find(
+    (r) => r.method === "POST" && r.url === "/api/auth/invites/shared/",
+  );
+  expect(sent).toBeTruthy();
+});
+
+test("the shared sign-up link shows the server's words for an email in use", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "her-password", false);
+  backend.invite("shared", null);
+  window.history.replaceState(null, "", "/invite/shared");
+  const user = setup();
+  render(<App />);
+
+  await user.type(await screen.findByLabelText("Email"), "aryi@shop.example");
+  await user.type(screen.getByLabelText("Password"), "a long password");
+  await user.click(screen.getByRole("button", { name: "Create account" }));
+  expect(
+    await screen.findByText("That email already has an account. Sign in instead."),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Create account" })).toBeTruthy();
 });
 
 test("a shop owner sees neither Invite someone nor anyone else's chats", async () => {

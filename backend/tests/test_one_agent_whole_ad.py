@@ -93,7 +93,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
         "opens": scenes[0]["shows"],
         "who_is_on_screen": "The host offers the mug to the guest. Each says one line.",
         "key_moment": "",
-        "face_on_screen": "face_shows_feeling",
+        "face_on_screen": "face_in_view",
         "spoken_lines": 2,
         "feeling": "Sharing a familiar mug makes the morning feel a little warmer.",
     }
@@ -104,7 +104,7 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
             (
                 (
                     "A commuter checks the fit, without speaking.",
-                    "face_shows_feeling",
+                    "face_in_view",
                     "Their commute feels easier.",
                 ),
                 (

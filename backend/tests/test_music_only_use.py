@@ -139,12 +139,12 @@ def test_a_person_can_wear_the_product_in_a_music_only_scene(
     assert reference_picture is not None and reference_picture.file in drawing["pictures"]
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [(0.0, 6.5)]
+    assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [(0.0, 7.0)]
     assert ad.captions == []
-    assert ad.seconds == 9.9
+    assert ad.seconds == 10.4
     movie = read(ad.file)
     during_scene = (1.0, 6.0)
-    during_end_card = (7.0, 8.5)
+    during_end_card = (7.5, 9.0)
     assert loudness(movie, "music", between=during_scene) > -40
     # Music leaks a little into the voice band. Its end-card fade lowers that noise floor.
     source_voice = loudness(fake_model.clips["video-1"], "voice", between=during_scene)

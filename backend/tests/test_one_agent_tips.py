@@ -1,5 +1,6 @@
 """One-agent chats receive each playbook at the tool boundary where it applies."""
 
+import re
 from typing import Any
 
 import pytest
@@ -101,6 +102,33 @@ def test_the_product_shot_tips_on_the_page_give_no_clasp_as_a_hand_action_to_fil
     [hand_row] = [line for line in page.splitlines() if "Hands doing one small thing" in line]
     assert "clasp" not in hand_row
     assert "The model invents any side or part no photo shows (a back, an inside, a clasp" in page
+
+
+def test_the_scene_and_people_tips_on_the_page_give_small_acting_examples(
+    producer: ScriptedProducer, product_page_url: str
+) -> None:
+    _card_shown(producer, product_page_url)
+
+    page = ToolCall.objects.get(tool="read_page").result
+    assert playbooks.read("setting-the-scene") in page
+    assert playbooks.read("people") in page
+    tips = (playbooks.read("setting-the-scene") + playbooks.read("people")).lower()
+    assert not re.search(r"\bhugs?\b", tips)
+    for big in (
+        "hand to the chest",
+        "lively prompt",
+        "strong action",
+        "hand over hand",
+        "where the reaction peaks",
+    ):
+        assert big not in tips
+    for fact in (
+        "people filmed between two fixed frames go stiff",
+        "the model plays the beats in order and can leave the one that matters too late",
+        "touching is fine",
+        "name whose hand touches what",
+    ):
+        assert fact in tips
 
 
 @pytest.mark.parametrize(
@@ -459,6 +487,7 @@ def test_the_last_needed_scene_is_resolved_by_a_plan_change(
         ("A person holds the mug.", "no_one", ()),
         ("Only the mug, close up.", "people_without_face", ("people",)),
         ("Only the mug, close up.", "face_shows_feeling", ("people",)),
+        ("Only the mug, close up.", "face_in_view", ("people",)),
         ("No one.", None, ()),
         ("A customer smiles.", None, ("people",)),
     ],

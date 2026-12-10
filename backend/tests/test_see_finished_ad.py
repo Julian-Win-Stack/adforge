@@ -140,8 +140,9 @@ def test_producer_reviews_joined_words_and_rejoins_without_filming(
         scene = Scene.objects.create(
             job=job, number=number, on_screen="product", sound="music", seconds=seconds
         )
-        footage = clip(tmp_path, f"clip-{number}", seconds=1.2, colour=colour)
-        _finished_clip(scene, footage, 1.2, last_word=0.9)
+        # A music-only clip plays whole, so each lasts as long as its scene.
+        footage = clip(tmp_path, f"clip-{number}", seconds=seconds, colour=colour)
+        _finished_clip(scene, footage, seconds, last_word=0.9)
     job.produced.create(
         kind=ProducedItem.Kind.MUSIC,
         file=file_store.save("under-the-ad.wav", music(tmp_path, seconds=4).read_bytes()),

@@ -397,6 +397,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
   vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -592,6 +593,74 @@ test("sends an attached video as a video", async () => {
   expect(revoke).toHaveBeenCalledWith("blob:1");
 });
 
+test("sends videos and photos dropped on the message box", async () => {
+  const backend = fakeBackend();
+  previewUrls();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await renderApp();
+
+  await user.type(screen.getByLabelText("Message"), "Here is how the lid goes on");
+  const box = screen.getByRole("form", { name: "Message box" });
+  fireEvent.dragEnter(box, { dataTransfer: { types: ["Files"] } });
+  expect(box.classList.contains("drop-target")).toBe(true);
+  fireEvent.dragEnter(screen.getByLabelText("Message"), { dataTransfer: { types: ["Files"] } });
+  fireEvent.dragLeave(box, { dataTransfer: { types: ["Files"] } });
+  expect(box.classList.contains("drop-target")).toBe(true);
+  fireEvent.drop(box, {
+    dataTransfer: {
+      types: ["Files"],
+      files: [
+        new File(["lid"], "lid.mov", { type: "video/quicktime" }),
+        new File(["front"], "front.png", { type: "image/png" }),
+      ],
+    },
+  });
+  expect(box.classList.contains("drop-target")).toBe(false);
+  expect(screen.getByRole("img", { name: "lid.mov" })).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "Send" }));
+
+  await waitFor(() =>
+    expect(backend.sent).toEqual([
+      { text: "Here is how the lid goes on", photos: ["front.png"], videos: ["lid.mov"] },
+    ]),
+  );
+});
+
+test("leaves out a dropped file that is neither a photo nor a video, and says so", async () => {
+  fakeBackend();
+  previewUrls();
+  await renderApp();
+
+  fireEvent.drop(screen.getByRole("form", { name: "Message box" }), {
+    dataTransfer: {
+      types: ["Files"],
+      files: [
+        new File(["notes"], "notes.pdf", { type: "application/pdf" }),
+        new File(["lid"], "lid.webm", { type: "video/webm" }),
+      ],
+    },
+  });
+
+  expect(screen.getByRole("img", { name: "lid.webm" })).toBeDefined();
+  expect(screen.queryByRole("img", { name: "notes.pdf" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "notes.pdf isn't a photo or video the app can use (JPG, PNG, WebP, GIF, MP4, MOV or WebM).",
+  );
+});
+
+test("leaves dragged text to the message box to write in", async () => {
+  fakeBackend();
+  await renderApp();
+
+  const box = screen.getByRole("form", { name: "Message box" });
+  const text = { dataTransfer: { types: ["text/plain"] } };
+  fireEvent.dragEnter(box, text);
+  expect(box.classList.contains("drop-target")).toBe(false);
+  // Not prevented, so the browser drops the words into the box as it always has.
+  expect(fireEvent.dragOver(box, text)).toBe(true);
+  expect(fireEvent.drop(box, text)).toBe(true);
+});
+
 test("renames a chat from its menu", async () => {
   const backend = fakeBackend();
   backend.existing("Make me an ad for my mug", [["user", "Make me an ad for my mug"]]);
@@ -696,6 +765,113 @@ test("says a chat waits on the owner on its page, its row and the tab, until the
   await user.click(screen.getByRole("button", { name: "Kettle ad" }));
   await findSaid("Make me an ad for my kettle");
   expect(screen.queryByText("Waiting for your answer")).toBeNull();
+  expect(document.title).toBe("AdForge");
+});
+
+/** The browser tab goes to the background (`hidden`) or comes back (`visible`). */
+function tabIs(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+/** A finished video of ad `ad`, as the agent sends it when the ad is joined. */
+function finishedVideo(ad: number): Attachment[] {
+  return [{ position: 1, kind: "video", url: `/media/ad-${ad}.mp4`, scene: null, ad }];
+}
+
+/** The agent sends ad `ad`'s finished video in `session`, which needn't be the newest. */
+function finishes(session: { messages: Message[] }, text: string, ad: number) {
+  const seq = session.messages.length + 1;
+  session.messages.push({
+    seq,
+    role: "agent",
+    level: "",
+    text,
+    created_at: NOW,
+    attachments: finishedVideo(ad),
+    step: null,
+    suggested_note: null,
+    tries: null,
+  });
+}
+
+test("the tab says the ads are ready when they finish while the owner is on another tab", async () => {
+  const backend = fakeBackend();
+  backend.existing("Mug ad", [["user", "Make me three ads for my mug"]]);
+  backend.existing("Kettle ad", [["user", "Make me an ad for my kettle"]]);
+  const mug = backend.sessionNamed("Mug ad");
+  const user = await openSession("Mug ad");
+  expect(document.title).toBe("AdForge");
+
+  tabIs("hidden");
+  finishes(mug, "Ad 1 is ready.", 1);
+  await nextPoll();
+  await findSaid("Ad 1 is ready.");
+  expect(document.title).toBe("Your ad is ready · AdForge");
+
+  // A new version of the same ad is still one ad.
+  finishes(mug, "Ad 1 again.", 1);
+  await nextPoll();
+  await findSaid("Ad 1 again.");
+  expect(document.title).toBe("Your ad is ready · AdForge");
+
+  finishes(mug, "Ad 2 is ready.", 2);
+  await nextPoll();
+  await findSaid("Ad 2 is ready.");
+  expect(document.title).toBe("Your ads are ready · AdForge");
+
+  // Back on the tab: the usual title.
+  tabIs("visible");
+  expect(document.title).toBe("AdForge");
+
+  // An ad that finishes while the owner is looking leaves the title alone.
+  finishes(mug, "Ad 3 is ready.", 3);
+  await nextPoll();
+  await findSaid("Ad 3 is ready.");
+  expect(document.title).toBe("AdForge");
+
+  // Hidden again, a fix's new version counts like any finished ad; another chat clears it.
+  tabIs("hidden");
+  finishes(mug, "Ad 2 with its fix.", 2);
+  await nextPoll();
+  await waitFor(() => expect(document.title).toBe("Your ad is ready · AdForge"));
+  await user.click(await screen.findByRole("button", { name: "Kettle ad" }));
+  await findSaid("Make me an ad for my kettle");
+  expect(document.title).toBe("AdForge");
+});
+
+test("the ready title wins over waiting while the tab is hidden, and waiting comes back on return", async () => {
+  const backend = fakeBackend();
+  const mug = backend.existing("Mug ad", [
+    ["user", "Make me an ad for my mug"],
+    ["agent", "Should I make the other two as well?"],
+  ]);
+  backend.setWaiting(mug, true);
+  await openSession("Mug ad Waiting");
+  await findSaid("Should I make the other two as well?");
+  expect(document.title).toBe("Waiting for you · AdForge");
+
+  tabIs("hidden");
+  finishes(backend.sessionNamed("Mug ad"), "Here's ad 1.", 1);
+  backend.setWaiting(mug, true);
+  await nextPoll();
+  await findSaid("Here's ad 1.");
+  expect(document.title).toBe("Your ad is ready · AdForge");
+
+  tabIs("visible");
+  expect(document.title).toBe("Waiting for you · AdForge");
+});
+
+test("a chat opened while the tab is hidden doesn't call its old finished ads ready", async () => {
+  const backend = fakeBackend();
+  backend.existing("Mug ad", [["user", "Make me an ad for my mug"]]);
+  finishes(backend.sessionNamed("Mug ad"), "Here's ad 1.", 1);
+  tabIs("hidden");
+  await openSession("Mug ad");
+  await findSaid("Here's ad 1.");
+  await nextPoll();
   expect(document.title).toBe("AdForge");
 });
 

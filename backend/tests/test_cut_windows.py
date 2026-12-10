@@ -67,7 +67,7 @@ def test_a_cut_window_joins_only_those_frames_of_a_saved_clip(
     original = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert [(cut["clip_start"], cut["clip_end"]) for cut in original.cuts] == [
         (0.0, 2.3),
-        (0, 3.5),
+        (0, 5),
         (0, 2.3),
     ]
     paid = paid_for()
@@ -179,7 +179,7 @@ def test_spoken_windows_keep_whole_words_and_captions_use_the_ad_clock(
 
 
 @pytest.mark.real_ffmpeg
-def test_music_only_windows_keep_their_starts_and_move_their_ends_to_beats(
+def test_music_only_windows_play_exactly_whatever_the_music(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
     job = _music_only_plan(producer, fake_model, product_page_url)
@@ -201,10 +201,10 @@ def test_music_only_windows_keep_their_starts_and_move_their_ends_to_beats(
     )
     answer = results_of("set_cut_windows")[-1]
     assert "Scene 1 uses clip seconds 1.2 to 3.6" in answer
-    assert "The cut ends can move to the beat" in answer
+    assert "The music does not move them" in answer
     _keep_music(job, music(tmp_path, seconds=8).read_bytes())
     producer.told("What are the cuts?", ("set_cut_windows", {}), "Here are the cuts.")
-    assert "No clear beat was found in the music" in results_of("set_cut_windows")[-1]
+    assert "beat" not in results_of("set_cut_windows")[-1].lower()
     short_track = fake_model.compose(model="fake", prompt="Upbeat guitar", seconds=4)
     job.produced.filter(kind=ProducedItem.Kind.MUSIC).update(
         file=file_store.save("short-track.wav", short_track)
@@ -221,8 +221,8 @@ def test_music_only_windows_keep_their_starts_and_move_their_ends_to_beats(
     assert "The saved music lasts 4 seconds" in answer
     assert "No beat" not in answer
     assert [cut["clip_start"] for cut in ad.cuts] == [1.2, 0.75]
-    assert [cut["end"] for cut in ad.cuts] == pytest.approx([2.25, 4.75], abs=0.04)
-    assert [cut["clip_end"] for cut in ad.cuts] == pytest.approx([3.45, 3.25], abs=0.07)
+    assert [cut["end"] for cut in ad.cuts] == [2.4, 4.8]
+    assert [cut["clip_end"] for cut in ad.cuts] == [3.6, 3.15]
     assert ad.seconds is not None
     rendered = file_store.read(ad.file)
     card_start = ad.cuts[-1]["end"]
@@ -288,9 +288,9 @@ def test_only_the_named_ad_gets_valid_windows_and_a_refilm_clears_the_window(
 
     answer = results_of("set_cut_windows")[-1]
     assert "Scene 3's previous cut window cleared because it has a new clip" in answer
-    assert "Scene 3 uses clip seconds 0 to 3.5" in answer
+    assert "Scene 3 uses clip seconds 0 to 5" in answer
     saved = second.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert (saved.cuts[2]["clip_start"], saved.cuts[2]["clip_end"]) == (0, 3.5)
+    assert (saved.cuts[2]["clip_start"], saved.cuts[2]["clip_end"]) == (0, 5)
     scene.refresh_from_db()
     assert scene.cut_window is None
 
@@ -526,7 +526,7 @@ def test_keeping_a_new_clip_expires_and_reports_its_window_before_the_ad_is_read
     job.scenes.filter(number=2).update(status=Scene.Status.FINISHED)
     producer.told("Check the timings again.", ("set_cut_windows", {}), "Here's the timeline.")
 
-    assert "Scene 3 uses clip seconds 0 to 3.5" in results_of("set_cut_windows")[-1]
+    assert "Scene 3 uses clip seconds 0 to 5" in results_of("set_cut_windows")[-1]
     scene.refresh_from_db()
     assert scene.cut_window is None
     with CaptureQueriesContext(connection) as queries:

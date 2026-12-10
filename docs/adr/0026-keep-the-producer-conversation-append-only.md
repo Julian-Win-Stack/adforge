@@ -91,3 +91,18 @@ note was sent is told once, on its first turn without it, each ad's scene state 
 on calls an old fold shows as one line. Its earlier thinking was
 written with a note after it, so Claude refuses it once more and the existing retry carries
 the turn on without it. A turn recorded with a note still loads.
+
+## Amended Dec 9, 2026: a request always ends on the app's or owner's side
+
+[Ticket #1473](https://github.com/Julian-Win-Stack/adforge/issues/1473), under spec #1419.
+Claude refuses a request whose last message is the Producer's own ("must end with a user
+message"). Without the status note, a request ended on whatever the conversation ended on.
+When the owner tapped their Ideas card picks, the app's "Ad N: I'll make…" lines came last,
+posted as the Producer's own, and the turn failed.
+
+Before a Producer turn, when the conversation as it will be sent (summaries included) ends on
+the Producer's side and a turn will be taken, the app saves one passive system note at the
+end, "Carry on from what is above." (`backend/agents/loop.py:_end_on_the_apps_side`). It is
+saved once and keeps its place on every later request, like any other note; nothing is added
+unsaved in the adapter, which would change what Claude saw before. The fake Claude in the
+tests refuses a request that does not end with a user message, for turns and summaries.

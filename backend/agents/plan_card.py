@@ -7,13 +7,15 @@ this endpoint and can be shown or answered using their original choices.
 import copy
 import math
 from collections.abc import Collection, Sequence
-from typing import Any, Literal, Self
+from datetime import datetime
+from typing import Annotated, Any, Literal, Self
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     Field,
     ModelWrapValidatorHandler,
     ValidationInfo,
@@ -124,8 +126,10 @@ class Shot(BaseModel):
         "speed, plus the time a viewer needs to take the moment in and feel it. The shot the ad "
         "is built on gets the most room. The video model fills time that has no action in it "
         "with slow motion or a held frame, so a longer shot needs more to happen in it, such as "
-        "an action and then the reaction to it. Each silent clip is asked a little longer than "
-        "its shot and trimmed. Give a positive duration. A spoken "
+        "the next step of the same action. The video model makes clips of whole seconds, "
+        "so a silent shot is filmed a little longer than the seconds written here, and it "
+        "plays to the end you keep when you keep its clip: up to about a second longer than "
+        "written. Give a positive duration. A spoken "
         f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
         "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
         f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip.",
@@ -135,26 +139,33 @@ class Shot(BaseModel):
 OWNER_LENGTH = pace.OWNER_LENGTH
 
 
-FaceOnScreen = Literal["face_shows_feeling", "people_without_face", "no_one"]
+FaceOnScreen = Literal["face_in_view", "people_without_face", "no_one"]
 # What the Producer reads about each kind with the owner's go.
 FACE_KINDS: dict[FaceOnScreen, str] = {
-    "face_shows_feeling": "a person is in view with their face shown",
+    "face_in_view": "a person is in view with their face shown",
     "people_without_face": "people appear without a face in view",
     "no_one": "no one appears, only the product",
 }
+# The face_in_view choice's name before #1485. Cards and plans saved with it, and calls copied
+# from older turns of a chat, still read as face_in_view.
+_OLD_FACE_IN_VIEW = "face_shows_feeling"
+
+
+def _face_in_view_from_old_word(value: Any) -> Any:
+    return "face_in_view" if value == _OLD_FACE_IN_VIEW else value
 
 
 def face_kind(idea: dict[str, Any]) -> FaceOnScreen | None:
     """Whether a chosen idea shows a face. Ideas saved before the box are read from their words.
     None when the idea says nothing about who is on screen."""
-    box = idea.get("face_on_screen")
+    box = _face_in_view_from_old_word(idea.get("face_on_screen"))
     for kind in FACE_KINDS:
         if box == kind:
             return kind
     who = idea.get("who_is_on_screen")
     if not isinstance(who, str) or not who.strip():
         return None
-    return "no_one" if who.strip().casefold().startswith("no one") else "face_shows_feeling"
+    return "no_one" if who.strip().casefold().startswith("no one") else "face_in_view"
 
 
 _IDEA_RESTART_FALLBACK_BOXES = ("story", "key_moment", "who_in_it", "sells")
@@ -230,10 +241,15 @@ class OneAgentIdea(Idea, _ReasonFirst):
         "idea.",
     )
     key_moment: str = Field(
-        description="What happens on screen at the moment the feeling lands, and who does it."
+        description="What happens on screen at the moment the feeling lands, and who does it. "
+        "Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a "
+        "hug, tears, a hand to the chest, a big smile), is where the video model looks most "
+        "fake. So an ad shows emotion as little as its story needs, usually here, kept small. "
+        "In the other shots people do something with the product: hold it, give it, open it, "
+        "wear it. When the owner asks for more feeling or for a gesture, their words decide."
     )
-    face_on_screen: FaceOnScreen = Field(
-        description="Who is in view at that moment. 'face_shows_feeling': a person is in view "
+    face_on_screen: Annotated[FaceOnScreen, BeforeValidator(_face_in_view_from_old_word)] = Field(
+        description="Who is in view at that moment. 'face_in_view': a person is in view "
         "with their face shown. 'people_without_face': people appear but no face is in view "
         "(hands, a neck, a body, the product worn or held in a frame below the chin). "
         "'no_one': only the product appears."
@@ -1271,6 +1287,7 @@ def answer(
         for key, words in (answers or {}).items()
         if choices is not None and words.strip()
     }
+    started_at = timezone.now()
     with transaction.atomic():
         session, card = _locked_open(card)
         modern = "buy" in card.card
@@ -1314,6 +1331,7 @@ def answer(
         if ideas and owner_idea and started.answer and "ads" in started.answer:
             picked["ads"] = started.answer["ads"]
         _save_answer(card, picked, option)
+        _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
             f"{question['asks']} {typed[question['key']]}"
             if question["key"] in typed
@@ -1627,6 +1645,13 @@ def _picks(
     return picked
 
 
+def _picked_at(ads: list[Job], at: datetime | None, *, since: datetime) -> None:
+    """Count the ads picked since `since` as picked at `at`, the owner's card answer: the
+    wait box's clock starts where the owner's wait did."""
+    if at is not None:
+        Job.objects.filter(pk__in=[ad.pk for ad in ads], picked_at__gte=since).update(picked_at=at)
+
+
 def _save_answer(card: PlanCard, picked: dict[str, Any], missing: str) -> None:
     card.answer = picked
     if missing:
@@ -1759,6 +1784,9 @@ def _keep_choice(
     if not missing:
         selection = {key: value for key, value in selection.items() if key != NO_PHOTO}
     job.chosen_plan = selection
+    if not missing and idea and job.picked_at is None:
+        job.picked_at = timezone.now()
+        fields.append("picked_at")
     job.save(update_fields=fields)
     if not missing and idea:
         waiting_messages.name_for_idea(
@@ -2056,6 +2084,7 @@ class TakeOwnersIdea(AdTool):
         return self.model_copy(update=update), fixed
 
     def _take(self, call: ToolCall, fixed: list[str]) -> str:
+        started_at = timezone.now()
         with transaction.atomic():
             session = Session.objects.select_for_update().get(pk=call.session_id)
             call = ToolCall.objects.select_for_update().get(pk=call.pk)
@@ -2169,6 +2198,8 @@ class TakeOwnersIdea(AdTool):
                     )
                 except NotAChoice as wrong:
                     raise Refused(str(wrong)) from wrong
+                if reads_answer:
+                    _picked_at(ads, card.answered_at, since=started_at)
             else:
                 missing = _keep_choice(
                     session,

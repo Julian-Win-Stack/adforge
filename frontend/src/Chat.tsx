@@ -19,6 +19,7 @@ import {
   type SendAs,
   type Sent,
   type StepLine,
+  type AdsWait,
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
@@ -26,7 +27,9 @@ import { latestVersions, onlyInBox } from "./latestVersions";
 import { MarkFixPanel, type MarkFixSource } from "./MarkFixPanel";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
+import { WaitBox, sameAdsWait } from "./WaitBox";
 import { Working } from "./Working";
+import type { OwnerWait } from "./ownerWait";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { nextFollowing } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
@@ -57,6 +60,7 @@ export function Chat({
   onTitleChanged,
   onMultipleAds,
   onWaitingChanged,
+  onAdsReady,
   copiedFrom = null,
 }: {
   sessionId: string | null;
@@ -69,6 +73,9 @@ export function Chat({
   onMultipleAds?: (sessionId: string | null) => void;
   /** Whether the open chat shows "Waiting for your answer", so its row and the tab agree. */
   onWaitingChanged?: (sessionId: string, waiting: boolean) => void;
+  /** The ads whose finished videos a poll brought while the browser tab was hidden, so the
+   * tab can call the owner back. Never the ads a chat already had when it was opened. */
+  onAdsReady?: (sessionId: string, ads: number[]) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
 }) {
@@ -107,6 +114,8 @@ export function Chat({
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
+  const [adsWait, setAdsWait] = useState<AdsWait | null>(null);
+  const [ownerWait, setOwnerWait] = useState<OwnerWait | null>(null);
   const [pictureActivity, setPictureActivity] = useState(initialPictureActivity);
   const pictureKeys = useRef<readonly string[]>([]);
   const [taken, setTaken] = useState<readonly number[]>([]);
@@ -179,6 +188,13 @@ export function Chat({
       .filter((message) => message.suggested_note || message.tries)
       .at(-1);
     const scene = asked?.suggested_note?.scene ?? asked?.tries?.scene;
+    if (
+      !opening &&
+      finished.length > 0 &&
+      sessionId !== null &&
+      document.visibilityState === "hidden"
+    )
+      onAdsReady?.(sessionId, finished);
     if (opening) {
       if (asked && scene !== undefined) {
         // The ad gets its tab and the "Your ads" button even when the panel stays shut.
@@ -258,6 +274,10 @@ export function Chat({
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
+        setAdsWait((before) => (sameAdsWait(before, polled.adsWait) ? before : polled.adsWait));
+        setOwnerWait((before) =>
+          before?.for === polled.ownerWait?.for ? before : polled.ownerWait,
+        );
         pictureKeys.current = polled.pictureProgress.active.map(({ key }) => key);
         const observedAt = performance.now();
         setPictureActivity((previous) =>
@@ -788,7 +808,15 @@ export function Chat({
                   )}
                 </div>
               )}
-              {agentWorking && <Working cards={cards} since={turnStarted} stepLine={stepLine} />}
+              {agentWorking &&
+                (adsWait !== null ? (
+                  <WaitBox
+                    wait={adsWait}
+                    otherwise={<Working cards={cards} since={turnStarted} stepLine={stepLine} />}
+                  />
+                ) : (
+                  <Working cards={cards} since={turnStarted} stepLine={stepLine} wait={ownerWait} />
+                ))}
             </div>
           </div>
 

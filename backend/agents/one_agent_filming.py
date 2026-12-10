@@ -136,6 +136,14 @@ FILM_END_PICTURE_HELP = (
     "this exact picture, so everything that moves must end as shown without undoing itself. "
     "To hold the product's look, preview a crop with show_close_frame and use a pinned move."
 )
+FILM_ACTIONS_HELP = (
+    "What happens from the first frame to the last, in time order. The video model plays face "
+    "and feeling words bigger than they are written: a written smile comes out as a wide grin, "
+    "and 'her eyes fill' comes out as crying. So where a person shows emotion, ask for one "
+    "small move and a relaxed face. Where people are just doing something with the product, "
+    "say what their hands and body do and leave face words out. When the shop owner asks for a "
+    "bigger reaction or a specific gesture, their words decide."
+)
 WordsShot = Literal["words must be read", "action shot"]
 WORDS_SHOT: WordsShot = "words must be read"
 ACTION_SHOT: WordsShot = "action shot"
@@ -293,7 +301,7 @@ class FilmScene(AdTool):
     )
     actions: str = Field(
         default="",
-        description="What happens from the first frame to the last, in time order.",
+        description=FILM_ACTIONS_HELP,
     )
     sounds: str = Field(
         description="A short list of the sounds in the scene apart from speech. Code sends "

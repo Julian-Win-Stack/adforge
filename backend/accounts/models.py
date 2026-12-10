@@ -39,3 +39,45 @@ class Invite(models.Model):
         """Not used yet and younger than INVITE_LIFETIME."""
         at = now or timezone.now()
         return self.used_at is None and at < self.made_at + INVITE_LIFETIME
+
+
+class SignUpLink(models.Model):
+    """The one shared link (spec #1491): anyone who opens it makes their own account, any
+    number of times, until staff make a new one, which turns this one off. No expiry."""
+
+    token = models.CharField(max_length=64, unique=True, default=new_token, editable=False)
+    made_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    made_at = models.DateTimeField(default=timezone.now)
+    turned_off_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["turned_off_at"],
+                condition=models.Q(turned_off_at__isnull=True),
+                name="one_live_sign_up_link",
+                nulls_distinct=False,
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"sign-up link from {self.made_at:%Y-%m-%d}"
+
+
+class SignUp(models.Model):
+    """Who made an account through which shared link, and when."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sign_up"
+    )
+    link = models.ForeignKey(SignUpLink, on_delete=models.PROTECT, related_name="sign_ups")
+    at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self) -> str:
+        return f"{self.user} via {self.link}"
