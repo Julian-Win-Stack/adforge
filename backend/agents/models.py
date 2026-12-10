@@ -6,6 +6,8 @@ from django.db.models import Sum
 # Marks a saved replan (a plan rewritten after the owner wrote). The value is kept for saved rows.
 REPLAN_GO = "replan go"
 PLAN_DETAIL = "plan_detail"
+# Each scene's planned boxes, saved under PLAN_DETAIL "scenes" in plan order.
+PLAN_SCENE_BOXES = ("hands", "words_on_screen", "carries")
 AUTOMATIC_PAGE_CALL = "call_owner_product_link_"
 COMPARE_PRODUCT_PAGES = "compare_product_pages"
 

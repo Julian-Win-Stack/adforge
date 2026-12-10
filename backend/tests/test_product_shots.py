@@ -28,6 +28,7 @@ from .conftest import (
     REVIEW_FIRST_AD,
     ScriptedProducer,
     handoffs,
+    not_plain,
     paid_for,
     recorded,
     results_of,
@@ -424,6 +425,8 @@ def fit_photo(
         if method == "extend"
         else {}
     )
+    # A photo with more than the product on plain background, so it is cropped or extended.
+    not_plain(library_item)
     producer.told(
         "Fit the original shop photo.",
         (
@@ -456,6 +459,7 @@ def test_a_real_photo_scene_can_crop_a_wide_photo_without_drawing_bands(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     planned_product_shots(producer, fake_model, product_page_url, [REAL_PHOTO_SCENE])
+    not_plain(2)
     producer.told(
         "Fit the side photo.", ("use_shop_photo", {"scene": 1, "library_item": 2}), turn()
     )
@@ -575,6 +579,8 @@ def test_a_real_photo_whose_drawn_background_cant_be_lined_up_under_it_is_record
         detailed_photo(top_half_only=top_half_only), content_type="image/png"
     )
     planned_product_shots(producer, fake_model, product_page_url, [REAL_PHOTO_SCENE])
+    # A busy photo, not the product alone on a plain background, so it is extended (#1508).
+    Job.objects.get().product.library.filter(number=2).update(alone="no")
     fit_photo(producer)
 
     assert paid_for().count("extend_real_photo") == 1
@@ -725,6 +731,7 @@ def test_the_owners_requested_small_photo_can_remain_the_real_starting_frame(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     planned_product_shots(producer, fake_model, product_page_url, [REAL_PHOTO_SCENE | {"photo": 1}])
+    not_plain(1)
     request = "Use library photo 1 as the first frame for scene 1."
     producer.told(
         request,

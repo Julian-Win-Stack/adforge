@@ -16,6 +16,7 @@ dependencies = [
     "librosa>=1.0.1,<2",
     "numpy>=2.5.5",
     "openai>=3.15.0",
+    "opencv-python-headless>=5.1.0.95",
     "pillow>=12.3.0",
     # Pinned to the Chromium build cloud sessions have installed (/opt/pw-browsers, 1194).
     "playwright==1.56.0",

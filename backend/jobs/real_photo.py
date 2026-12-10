@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+import numpy as np
 import PIL.Image
 import PIL.ImageChops
 import PIL.ImageFilter
@@ -209,10 +210,7 @@ def fit(
     """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
     (percent of its width and height) or extended with drawn bands. Old calls without a
     choice use the former width rule. `extended` reuses bands previously drawn for the call."""
-    try:
-        picture = opened(photo)
-    except (OSError, PIL.Image.DecompressionBombError) as error:
-        raise PhotoNotFitted("the photo file could not be opened") from error
+    picture = opened_or_raise(photo, PhotoNotFitted, "the photo file")
     box = _fit_crop_box(picture.size, method, focus_x, focus_y)
     if box is not None:
         return Fitted(_tall(picture.crop(box), checkpoint_key=checkpoint_key), "cropped")
@@ -256,7 +254,7 @@ def _extended(
     if key is None:
         canvas = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), (128, 128, 128))
         canvas.paste(shown, (0, top))
-        canvas_file = _saved(canvas, "real-photo-canvas.png")
+        canvas_file = save_picture(canvas, "real-photo-canvas.png")
         if before_extension is not None:
             before_extension(prompt)
         if on_drawing is not None:
@@ -268,16 +266,13 @@ def _extended(
             pictures=[canvas_file],
             keep_shape=True,
         )
-    try:
-        drawn = opened(key)
-    except (OSError, PIL.Image.DecompressionBombError) as error:
-        raise PixelsNotPasted("the extended picture could not be opened") from error
+    drawn = opened_or_raise(key, PixelsNotPasted, "the extended picture")
     if abs(drawn.width / drawn.height - TALL) > SHAPE_TOLERANCE:
         raise PixelsNotPasted(f"the extended picture came back {drawn.width}x{drawn.height}")
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
     drawn, unaligned = _lined_up(drawn, shown, top)
     drawn.paste(shown, (0, top), _feathered(shown.height))
-    return _saved(drawn, "real-photo-extended.png", checkpoint_key=checkpoint_key), unaligned
+    return save_picture(drawn, "real-photo-extended.png", checkpoint_key=checkpoint_key), unaligned
 
 
 @dataclass(frozen=True)
@@ -600,7 +595,7 @@ def _shown_height(picture: PIL.Image.Image) -> int:
 
 
 def _tall(cut: PIL.Image.Image, *, checkpoint_key: str | None = None) -> str:
-    return _saved(
+    return save_picture(
         cut.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS),
         "real-photo.png",
         checkpoint_key=checkpoint_key,
@@ -614,7 +609,9 @@ def _start(size: int, kept: int, centre: int) -> int:
     return min(max(start, 0), size - kept)
 
 
-def source_width(size: tuple[int, int], method: FitChoice, focus_x: int, focus_y: int) -> int:
+def source_width(
+    size: tuple[int, int], method: FitChoice | None, focus_x: int, focus_y: int
+) -> int:
     """How many horizontal source pixels fill the frame with this fit."""
     crop = _fit_crop_box(size, method, focus_x, focus_y)
     return size[0] if crop is None else crop[2] - crop[0]
@@ -655,7 +652,15 @@ def opened(key: str) -> PIL.Image.Image:
     return flat.convert("RGB")
 
 
-def _saved(picture: PIL.Image.Image, name: str, *, checkpoint_key: str | None = None) -> str:
+def opened_or_raise(key: str, failure: type[Exception], what: str) -> PIL.Image.Image:
+    """`opened`, raising `failure` saying `what` could not be opened."""
+    try:
+        return opened(key)
+    except (OSError, PIL.Image.DecompressionBombError) as error:
+        raise failure(f"{what} could not be opened") from error
+
+
+def save_picture(picture: PIL.Image.Image, name: str, *, checkpoint_key: str | None = None) -> str:
     def png() -> bytes:
         out = io.BytesIO()
         picture.save(out, format="PNG")
@@ -664,3 +669,64 @@ def _saved(picture: PIL.Image.Image, name: str, *, checkpoint_key: str | None = 
     if checkpoint_key is not None:
         return file_store.save_once(checkpoint_key, png, whole=file_store.whole_picture)
     return file_store.save(name, png())
+
+
+# The photo's four corners give its plain background colour. A band this share of the photo's
+# height at its top or bottom reaches the product when more than `EDGE_PRODUCT_SHARE` of its
+# pixels differ from that colour by over `BACKGROUND_DIFFERENCE` in some channel (0-255).
+EDGE_BAND_SHARE = 0.02
+BACKGROUND_DIFFERENCE = 40
+EDGE_PRODUCT_SHARE = 0.03
+# The photo is read at this width to judge its edges.
+EDGE_READ_WIDTH = 200
+
+
+def touches_top_or_bottom(photo: str) -> bool:
+    """Whether something other than a plain background reaches the photo's top or bottom edge.
+    For a photo of the product alone on a plain background that something is the product, and
+    extending the photo would make the picture model draw more of it. Corners that differ from
+    each other mean there is no plain background, so the photo counts as reaching its edges."""
+    return bool(_edges_reached(photo) & {"top", "bottom"})
+
+
+def touches_left_or_right(photo: str) -> bool:
+    """Whether something other than a plain background reaches the photo's left or right edge,
+    read as `touches_top_or_bottom` reads the top and bottom."""
+    return bool(_edges_reached(photo) & {"left", "right"})
+
+
+def _edges_reached(photo: str) -> set[str]:
+    """The photo's edges something other than its plain background reaches: all four when its
+    corners differ, none for a photo that cannot be opened (fit gives the reason)."""
+    try:
+        picture = opened(photo)
+    except OSError, PIL.Image.DecompressionBombError:
+        return set()
+    small = picture.resize(
+        (EDGE_READ_WIDTH, max(1, round(EDGE_READ_WIDTH * picture.height / picture.width)))
+    )
+    pixels = np.asarray(small, dtype=np.int16)
+    corners = pixels[[0, 0, -1, -1], [0, -1, 0, -1]]
+    background = np.median(corners, axis=0)
+    if np.abs(corners - background).max() > BACKGROUND_DIFFERENCE:
+        return {"top", "bottom", "left", "right"}
+    rows = max(1, round(pixels.shape[0] * EDGE_BAND_SHARE))
+    columns = max(1, round(pixels.shape[1] * EDGE_BAND_SHARE))
+
+    def reached(band: np.ndarray) -> bool:
+        unlike = np.abs(band - background).max(axis=2) > BACKGROUND_DIFFERENCE
+        return bool(unlike.mean() > EDGE_PRODUCT_SHARE)
+
+    bands = {
+        "top": pixels[:rows],
+        "bottom": pixels[-rows:],
+        "left": pixels[:, :columns],
+        "right": pixels[:, -columns:],
+    }
+    return {edge for edge, band in bands.items() if reached(band)}
+
+
+def cut_instead_of_extended(photo: str, alone: str, method: FitChoice | None) -> bool:
+    """Whether code cuts a plain photo the call asks to extend, because its product reaches
+    the photo's top or bottom edge."""
+    return method == "extend" and alone == "yes" and touches_top_or_bottom(photo)

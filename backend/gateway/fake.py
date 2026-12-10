@@ -188,6 +188,8 @@ class FakeModel:
         self.edits = 0
         # The purpose and the size of every picture made from other pictures, in turn.
         self.edits_asked: list[tuple[str | None, str]] = []
+        # Pictures a test draws itself from the pictures sent, by purpose (see `draws`).
+        self._drawings: dict[str, Callable[[Sequence[bytes]], bytes]] = {}
         # Where each picture was drawn, in turn: "openai", or "azure" once OpenAI refused for
         # money.
         self.pictures_drawn_on: list[str] = []
@@ -249,6 +251,11 @@ class FakeModel:
             self._unscripted[purpose] = answer
         else:
             self._provider_unscripted[provider, purpose] = answer
+
+    def draws(self, purpose: str, drawing: Callable[[Sequence[bytes]], bytes]) -> None:
+        """Make every picture for `purpose` with `drawing`, from the pictures it is sent, in
+        place of the plain picture of its own the fake makes."""
+        self._drawings[purpose] = drawing
 
     def left(self, purpose: str) -> int:
         """How many scripted outcomes for `purpose` haven't been used yet."""
@@ -372,8 +379,11 @@ class FakeModel:
         )
         self.edits += 1
         made = io.BytesIO()
-        # Each picture made is its own, as a real model's would be.
-        PIL.Image.new("RGB", (72, 128), (self.edits, 120, 90)).save(made, format="PNG")
+        if purpose in self._drawings:
+            made.write(self._drawings[purpose](pictures))
+        else:
+            # Each picture made is its own, as a real model's would be.
+            PIL.Image.new("RGB", (72, 128), (self.edits, 120, 90)).save(made, format="PNG")
         return Picture(
             data=made.getvalue(),
             input_tokens=self.INPUT_TOKENS,

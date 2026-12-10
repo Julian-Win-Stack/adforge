@@ -150,6 +150,9 @@ REAL_PHOTO_NOT_FITTED = _developer("real_photo_not_fitted")
 # The picture model's bands couldn't be lined up under the shop's photo along an edge, so a
 # seam may show there (the starting picture's check still looks at it).
 REAL_PHOTO_NOT_LINED_UP = _developer("real_photo_not_lined_up")
+# The picture model's copy of a plain photo's product, drawn in a new place, couldn't be lined up
+# with the photo, so its drawing was kept and the product in it is the model's copy (#1510).
+NEW_PLACE_NOT_LINED_UP = _developer("new_place_not_lined_up")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")

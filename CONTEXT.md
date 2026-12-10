@@ -140,7 +140,7 @@ The Producer tool that shows requested pictures or time-labelled clip frames in 
 The record of the one product a session is about. It holds the page, its photos and videos, the library, product facts, and notices shared by every ad.
 
 **On-screen check**:
-One vision answer per library picture: whether a shop would show that exact picture, as it is, on screen in a paid ad. A picture that fails (a buyer's casual snapshot, a text-covered graphic) can guide a drawing. It starts a clip only on the owner's explicit ask. The words page can draw it and tells the Producer why it failed.
+One vision answer per library picture: whether a shop would show that exact picture, as it is, on screen in a paid ad. A picture that fails (a buyer's casual snapshot, a chart or text card) can guide a drawing. Words or a logo printed over a product photo, and a tight crop, do not fail it. It starts a clip only on the owner's explicit ask. The words page can draw it and tells the Producer why it failed.
 _Avoid_: quality check, photo grade
 
 **Job**:
@@ -211,7 +211,7 @@ A scene whose sound choice is music. Its clip can start from a **real photo** or
 _Avoid_: Product shot, hero shot, B-roll
 
 **Real photo** (of a silent scene):
-The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the Producer is told why and the scene stays as planned.
+The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. A plain photo (the product alone on a plain background) is put in a **new place**: the product stays where the photo has it, the picture model draws the place and light the Producer writes around it, and code pastes the photo's own product pixels back. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the Producer is told why and the scene stays as planned.
 _Avoid_: Hero photo, original
 
 **Talking scene**:

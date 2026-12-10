@@ -6,10 +6,11 @@ from jobs import library_items, photo_quality, real_photo, scene_references
 from jobs.library import LibraryEntry
 from jobs.models import Scene
 
-from . import asked_changes, one_agent_note
+from . import asked_changes
 from .models import ToolCall
+from .scene_agent import new_place_photo
 
-MIN_REAL_PIXELS = 600
+MIN_REAL_PIXELS = 400
 
 _PHOTO_NUMBER = r"(?:library (?:item |photo )?|photo(?: number)? )#?\s*(\d+)\b"
 _AD_NUMBER = r"ad (?:number )?#?\s*(\d+)\b"
@@ -30,14 +31,11 @@ _USE_AS_SHOT = re.compile(
 )
 
 
-def allowed_by_plan(scene: Scene, item: LibraryEntry) -> bool:
-    """A new product shot can use a plain shop photo it already planned to start from."""
-    return not (
-        item.alone == "yes"
-        and item.number != scene.start_photo
-        and (scene.distance or scene.product_setting or scene.owner_shot_permissions)
-        and one_agent_note.shows_product_only(scene)
-    )
+def fit_used(item: LibraryEntry, method: real_photo.FitChoice) -> real_photo.FitChoice:
+    """The fit code really makes when asked for `method` on this photo."""
+    if real_photo.cut_instead_of_extended(item.file, item.alone, method):
+        return "crop"
+    return method
 
 
 def real_pixels(
@@ -53,13 +51,20 @@ def alternative(
     scene: Scene,
     selected: LibraryEntry,
     measurement: photo_quality.PhotoMeasure,
-    method: real_photo.FitChoice,
+    method: real_photo.FitChoice | None,
     x: int,
     y: int,
 ) -> str:
-    other: real_photo.FitChoice = "extend" if method == "crop" else "crop"
-    if real_pixels(measurement, other, x, y) >= MIN_REAL_PIXELS:
-        return f" This photo has enough detail with the {other} fit."
+    """Another way to start the scene from a shop photo with enough detail: the selected photo
+    with its other fit, or another photo. `method` None: the selected photo is put in a new
+    place, which has no other fit. A plain photo another photo would be is counted at the full
+    width of the frame, as a new place lays it by default."""
+    if method is not None:
+        other: real_photo.FitChoice = "extend" if method == "crop" else "crop"
+        if fit_used(selected, other) == other and real_pixels(measurement, other, x, y) >= (
+            MIN_REAL_PIXELS
+        ):
+            return f" This photo has enough detail with the {other} fit."
 
     excluded = scene_references.excluded(scene) | {selected.number}
     for item in library_items.originals(scene.job):
@@ -67,14 +72,20 @@ def alternative(
             item.number in excluded
             or not library_items.is_original_shop_photo(item)
             or (selected.option and item.option not in ("", selected.option))
-            or not allowed_by_plan(scene, item)
         ):
             continue
         candidate = photo_quality.measure_file(scene.job, item.file)
         if candidate is None:
             continue
-        for fit in (method, other):
-            if real_pixels(candidate, fit, x, y) >= MIN_REAL_PIXELS:
+        if new_place_photo.is_new_place(item, scene):
+            if new_place_photo.own_detail(candidate) >= MIN_REAL_PIXELS:
+                return f" Library photo {item.number} has enough detail in a new place."
+            continue
+        fits: tuple[real_photo.FitChoice, ...] = ("crop", "extend")
+        if method == "extend":
+            fits = ("extend", "crop")
+        for fit in fits:
+            if fit_used(item, fit) == fit and real_pixels(candidate, fit, x, y) >= MIN_REAL_PIXELS:
                 return f" Library photo {item.number} has enough detail with the {fit} fit."
     return ""
 

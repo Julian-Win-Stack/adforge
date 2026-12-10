@@ -54,7 +54,7 @@ from gateway.types import (
 )
 from jobs import assembly, beat_tracking, notices, on_screen_check, product_card, sharpen
 from jobs.library import SentList
-from jobs.models import Job
+from jobs.models import Job, LibraryItem
 from jobs.pace import END_CARD_SECONDS, h3_clip_seconds
 from jobs.page import DECLARED_DATA_HEADING
 
@@ -1864,3 +1864,13 @@ def without_fact_notes[T](conversation: Sequence[T]) -> list[T]:
             else isinstance(each, StepFinished) and each.source_id in ids
         )
     ]
+
+
+def not_plain(*numbers: int) -> None:
+    """Label library photos `numbers` (all when none) as not the product alone on a plain
+    background, so use_shop_photo crops or extends them rather than putting their product in a
+    new place (#1510). The page fixtures' one-colour photos are labelled plain."""
+    items = LibraryItem.objects.all()
+    if numbers:
+        items = items.filter(number__in=numbers)
+    items.update(alone="no")

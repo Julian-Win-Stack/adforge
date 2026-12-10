@@ -428,3 +428,63 @@ def test_page_photos_are_checked_in_the_background_after_the_page_read(
     assert set(job.product.library.values_list("on_screen", flat=True)) == {"yes"}
     calls = ModelCall.objects.filter(purpose="check_on_screen").count()
     assert calls == job.product.library.count()
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_words_over_a_product_photo_and_a_tight_crop_are_not_asked_about(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(on_screen_check.check_unchecked, "apply_async", lambda *_, **__: None)
+    write_shop_photo_plan(producer, fake_model, product_page_url, item=2)
+    job = Job.objects.get()
+    asked: list[dict[str, Any]] = []
+
+    def answer(**request: Any) -> on_screen_check.OnScreenAnswer:
+        asked.append(request)
+        return on_screen_check.OnScreenAnswer(
+            taken_by="shop", problems=[], on_screen="yes", reason="A clean shop photo."
+        )
+
+    monkeypatch.setattr(on_screen_check, "call_model", answer)
+    on_screen_check.check_unchecked(str(job.pk))
+
+    [request, *_] = asked
+    told = " ".join(request["instructions"].split())
+    assert (
+        "Words, a logo, a title or marks printed over a photo of the product, and a tight or "
+        "awkward crop, are not problems here" in told
+    )
+    assert "A picture that is not a photo of the product" in told and "is no." in told
+    assert "covered by text, badges or a chart" not in told
+    # The buyer-photo rule is unchanged.
+    assert "A buyer's casual photo is no" in told
+
+    schema = request["output"].model_json_schema()
+    problems = set(schema["properties"]["problems"]["items"]["enum"])
+    assert problems == {
+        "dim or harsh light",
+        "blurry or grainy",
+        "product small or hard to see",
+        "messy or distracting background",
+        "screenshot, chart or text card",
+    }
+    assert set(job.product.library.values_list("on_screen", flat=True)) == {"yes"}
+
+
+def test_an_answer_saved_with_a_retired_problem_still_loads() -> None:
+    answer = on_screen_check.OnScreenAnswer.model_validate(
+        {
+            "taken_by": "shop",
+            "problems": [
+                "awkward crop",
+                "text, stickers or marks over the photo",
+                "blurry or grainy",
+            ],
+            "on_screen": "no",
+            "reason": "Saved before the change.",
+        }
+    )
+    assert answer.problems == ["blurry or grainy"]
