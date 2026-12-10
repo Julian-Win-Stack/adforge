@@ -28,6 +28,7 @@ from .conftest import (
     NO_CHOICES,
     ScriptedProducer,
     handoffs,
+    not_plain,
     paid_for,
     results_of,
 )
@@ -278,6 +279,8 @@ def test_a_mixed_ad_films_talking_product_voice_over_and_real_photo_scenes(
     assert (AD_LOOK in results_of("read_ad")[-1]) == (look is not None)
     job = Job.objects.get()
     portrait = job.produced.get(kind=ProducedItem.Kind.PORTRAIT, cast_name="presenter")
+    # A photo with more than the product on a plain background, so it is cropped.
+    not_plain(2)
     crop = ("use_shop_photo", {"scene": 3, "library_item": 2, "method": "crop"})
     actions = [str(scene["shows"]) for scene in MIXED_SCENES]
     _work(producer, draw(1, description=actions[0]), draw(2, description=actions[1]), crop)

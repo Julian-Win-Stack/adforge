@@ -8,6 +8,7 @@ from jobs.models import Scene
 
 from . import asked_changes
 from .models import ToolCall
+from .scene_agent import new_place_photo
 
 MIN_REAL_PIXELS = 400
 
@@ -76,8 +77,8 @@ def alternative(
         candidate = photo_quality.measure_file(scene.job, item.file)
         if candidate is None:
             continue
-        if item.alone == "yes" and not real_photo.touches_top_or_bottom(item.file):
-            if candidate.measured_width / candidate.enlargement >= MIN_REAL_PIXELS:
+        if new_place_photo.is_new_place(item, scene):
+            if new_place_photo.own_detail(candidate) >= MIN_REAL_PIXELS:
                 return f" Library photo {item.number} has enough detail in a new place."
             continue
         fits: tuple[real_photo.FitChoice, ...] = ("crop", "extend")

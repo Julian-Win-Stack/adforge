@@ -28,7 +28,7 @@ from jobs import (
     step_lines,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
-from jobs.models import ProducedItem, SceneAgentRun, SceneStep
+from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
@@ -46,10 +46,23 @@ LEAST_WIDTH = 30
 MOST_WIDTH = 100
 
 
-def is_new_place(original: library.LibraryEntry) -> bool:
-    """A plain photo whose product is clear of its top and bottom edges is always put in a new
-    place. One whose product reaches them is cut, because the model would draw more product."""
+def is_new_place(original: library.LibraryEntry, scene: Scene) -> bool:
+    """A plain photo whose product is clear of its top and bottom edges, starting a shot that
+    shows the product with no person and no hand, is always put in a new place. One whose
+    product reaches those edges is cut, because the model would draw more product; a shot with
+    a person or a hand crops or extends its photo as before."""
+    return scene.on_screen == "product" and not scene.saved_person_in_shot and is_plain(original)
+
+
+def is_plain(original: library.LibraryEntry) -> bool:
+    """The product alone on a plain background, clear of the photo's top and bottom edges."""
     return original.alone == "yes" and not real_photo.touches_top_or_bottom(original.file)
+
+
+def own_detail(measurement: photo_quality.PhotoMeasure) -> float:
+    """The photo's real detail across, counted as the detail check counts it (an enlarged photo
+    holds fewer than its size)."""
+    return measurement.measured_width / measurement.enlargement
 
 
 @dataclass(frozen=True)
@@ -71,8 +84,7 @@ class Laying:
         """The photo's own pixels across the whole frame, counted as the detail check counts
         them (an enlarged photo holds fewer than its size): its real detail across, spread
         over the share of the frame's width it is laid at."""
-        detail = measurement.measured_width / measurement.enlargement
-        return round(detail * FRAME_WIDTH / self.placed.width)
+        return round(own_detail(measurement) * FRAME_WIDTH / self.placed.width)
 
     def sharpens(self, asked: bool) -> bool:
         """Whether the picture is made from the photo's sharpened copy: the box is on and the
@@ -148,8 +160,7 @@ def _drawn(
 def widest_keeping(measurement: photo_quality.PhotoMeasure, floor: int) -> int | None:
     """The widest photo_width, in whole percent, that keeps `floor` own pixels across the
     frame; None when even the narrowest does not."""
-    detail = measurement.measured_width / measurement.enlargement
-    widest = min(MOST_WIDTH, int(detail * 100 / floor))
+    widest = min(MOST_WIDTH, int(own_detail(measurement) * 100 / floor))
     return widest if widest >= LEAST_WIDTH else None
 
 
@@ -236,7 +247,8 @@ def make(
             "how": HOW,
             "place_and_light": place_and_light,
             "placed": [placed.left, placed.top, placed.width, placed.height],
-            "own_pixels": None if measurement is None else laid.own_pixels(measurement),
+            # Only a lined-up picture holds the photo's own pixels.
+            "own_pixels": (laid.own_pixels(measurement) if made.lined_up and measurement else None),
             "lined_up": made.lined_up,
             "shift": [round(made.shift_x, 1), round(made.shift_y, 1)],
             "scale": round(made.scale, 3),

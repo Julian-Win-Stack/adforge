@@ -188,7 +188,7 @@ class PhotoFit(BaseModel):
         photo is put in a new place instead (new_place_photo)."""
         scene = step.scene
         number = original.number
-        if new_place_photo.is_new_place(original):
+        if new_place_photo.is_new_place(original, scene):
             return self._in_new_place(call, window, original, step=step)
         above = " ".join((self.continues_above or "").split())
         below = " ".join((self.continues_below or "").split())

@@ -18,12 +18,13 @@ from adforge import file_store
 from agents import tasks
 from agents.models import ToolCall
 from agents.one_agent_pictures import UseShopPhoto
+from agents.scene_agent import new_place_photo
 from agents.scene_prompts import PUSH_IN
 from chat.models import PictureProgress
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Shown, ToolUse
-from jobs import library, new_place, notices
+from jobs import library, new_place, notices, sharpen
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem
 
@@ -323,8 +324,7 @@ def test_a_plain_photo_narrower_than_where_it_is_laid_is_sharpened_first(
     _, answer = made(producer, fake_model, place_and_light=PLACE)
 
     assert sharpening.enlarged == [(800, 800)]
-    assert "Code sharpened this shop photo." in answer
-    assert "Sharpening can make the product lose some of its details." in answer
+    assert sharpen.SHARPENED in answer
     form = starting_picture().sent["form"]  # type: ignore[index]
     assert form["sharpened"] is True
     # Counted on the original photo, before sharpening.
@@ -363,6 +363,8 @@ def test_a_copy_that_cannot_be_lined_up_keeps_the_drawing_and_is_told_and_record
         for _, text in recorded(api, producer.session_id, kind="new_place_not_lined_up")
     )
     assert notices.NEW_PLACE_NOT_LINED_UP.for_owner is False
+    # The picture holds none of the photo's own pixels, so its close frame counts none.
+    assert starting_picture().sent["form"]["own_pixels"] is None  # type: ignore[index]
 
 
 def _plain_picture() -> bytes:
@@ -489,8 +491,52 @@ def test_use_shop_photo_tells_the_catalogue_page_fact_and_the_one_view() -> None
     place_box = told["properties"]["place_and_light"]["description"]
 
     for text in (told["description"], place_box):
-        assert "catalogue page" in text
-        assert "the view the photo has" in text
+        assert new_place_photo.FACT in text
         assert "never" not in text.casefold()
     assert "photo_width" in told["properties"] and "photo_middle" in told["properties"]
     assert "method" not in told.get("required", [])
+
+
+def test_a_plain_photo_starting_a_shot_with_a_person_or_hand_is_fitted_as_before(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
+    Job.objects.get().scenes.filter(number=1).update(on_screen="using")
+
+    refused = used(producer, place_and_light=PLACE)
+    made(producer, fake_model, method="crop")
+
+    assert refused.startswith("Refused:")
+    assert "a person or a hand" in refused and "crop or extend" in refused
+    assert not handoffs(new_place.PURPOSE)
+    assert starting_picture().sent["form"]["how"] == "cropped"  # type: ignore[index]
+
+
+def test_out_of_range_width_and_middle_are_brought_in_and_said(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(1200))
+
+    told, _ = made(producer, fake_model, place_and_light=PLACE, photo_width=10, photo_middle=150)
+
+    assert "Code set photo_width to 30." in told
+    assert "Code set photo_middle to 100." in told
+    placed = starting_picture().sent["form"]["placed"]  # type: ignore[index]
+    assert placed[2] == 324 and placed[1] + placed[3] == FRAME_HEIGHT
+
+
+def test_no_narrower_width_is_offered_when_it_cannot_help(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    # Too small at any width, and one whose product reaches its sides is laid full width.
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo(100))
+    tiny = used(producer, place_and_light=PLACE)
+    job = Job.objects.get()
+    job.product.library.filter(number=2).update(
+        file=file_store.save("wide.png", plain_photo(300, across=True))
+    )
+    reaching = used(producer, place_and_light=PLACE)
+
+    for answer in (tiny, reaching):
+        assert answer.startswith("Refused:") and "needs 400" in answer
+        assert "photo_width" not in answer
