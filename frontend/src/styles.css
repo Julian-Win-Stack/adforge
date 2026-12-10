@@ -2351,6 +2351,20 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   }
 }
 
+/* How long the owner's wait takes, above the Step line (spec #1475). */
+.working-text {
+  display: block;
+  min-width: 0;
+}
+
+.working-head {
+  display: block;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+  line-height: 22px;
+}
+
 .working-place {
   display: block;
   color: var(--text-3);
@@ -3142,6 +3156,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 }
 
 .composer:focus-within {
+  border-color: var(--border-focus);
+}
+
+/* Photos or videos dragged over the box: it shows it takes them. */
+.composer.drop-target {
+  border-style: dashed;
   border-color: var(--border-focus);
 }
 

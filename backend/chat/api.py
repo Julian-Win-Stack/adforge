@@ -54,6 +54,7 @@ from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 from . import (
     marked_fixes,
     messages,
+    owner_wait,
     owner_waiting,
     picture_progress,
     session_copy,
@@ -97,6 +98,7 @@ WAITING_ON_OWNER_HEADER = "X-Waiting-On-Owner"
 SCENE_CARD_VERSION_HEADER = "X-Scene-Card-Version"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 STEP_LINE_HEADER = "X-Step-Line"
+OWNER_WAIT_HEADER = "X-Owner-Wait"
 STEP_LINE_FORMAT_HEADER = "X-Step-Line-Format"
 MESSAGE_CHANGE_HEADER = "X-Message-Change"
 REMOVED_MESSAGES_HEADER = "X-Removed-Messages"
@@ -933,6 +935,8 @@ def session_messages(request: Request, session_id: str) -> Response:
     }
     poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
     poll_headers[WAITING_ON_OWNER_HEADER] = "true" if owner_waiting.is_waiting(found) else "false"
+    if (wait := owner_wait.for_poll(found)) is not None:
+        poll_headers[OWNER_WAIT_HEADER] = json.dumps(wait)
     latest_card_change = (
         found.tool_calls.filter(
             agent="producer",

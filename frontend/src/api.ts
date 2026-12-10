@@ -1,4 +1,5 @@
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
+import { type OwnerWait, ownerWaitOf } from "./ownerWait";
 
 /** A file a message carries: a photo the user attached, or something the agent made. A
  * scene's starting picture or clip carries the scene's number; every other file, null. */
@@ -554,6 +555,8 @@ export type Polled = {
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
   stepLine: StepLine | null;
+  /** What the owner waits for, from X-Owner-Wait; null with no header (spec #1475). */
+  ownerWait: OwnerWait | null;
   pictureProgress: PictureProgressReport;
   change: number | null;
   removed: readonly number[];
@@ -642,6 +645,7 @@ export async function getMessagesSince(
     removed: numbersIn(response, "X-Removed-Messages"),
     taken: numbersIn(response, "X-Taken-Messages"),
     stepLine: typeof line === "string" ? { place: "", action: line } : line,
+    ownerWait: ownerWaitOf(response.headers.get("X-Owner-Wait")),
     pictureProgress: pictureProgressOf(response),
     scenePlan: scenePlanOf(response),
   };

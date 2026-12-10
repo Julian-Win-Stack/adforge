@@ -466,6 +466,15 @@ def _turns(
                     and not worked
                     and _only_withdrawn(locked, agent, conversation, steps, notes)
                 )
+                if (
+                    locked is not None
+                    and agent.name == "producer"
+                    and not withdrawn_wake
+                    and _end_on_the_apps_side(locked, agent, conversation)
+                ):
+                    conversation, read_up_to, steps, notes = _conversation(
+                        agent, session, freeze_legacy_folds=True
+                    )
                 # Message writes take the same lock, so the mark and conversation agree.
                 if locked is not None:
                     locked.producer_read_up_to = max(read_up_to, locked.producer_read_up_to)
@@ -1727,7 +1736,33 @@ _PASSIVE_NOTES = (
     SystemNote.Kind.PAGE_VIDEOS,
     SystemNote.Kind.PAGE_WORDS,
     SystemNote.Kind.CHANGING_FACT,
+    SystemNote.Kind.CARRY_ON,
 )
+
+
+# The note added when the Producer's request would end on its own words (#1473). It tells no
+# rule: SYSTEM_NOTE before it says it is the app's.
+CARRY_ON = "Carry on from what is above."
+
+
+def _end_on_the_apps_side(locked: Session, agent: Agent, conversation: list[Happened]) -> bool:
+    """When the turn about to be taken would send Claude a request that ends with the
+    Producer's own side, add a note at the end, saved, so it keeps its place on every later
+    request (ADR 0026). Claude refuses a request whose last message is not the user's. It
+    ends there when the app posts lines as the Producer's own and starts it, as the Ideas
+    card's "Ad N: I'll make…" lines (plan_card._acknowledge), or when a summary's kept part
+    ends on that side. A Producer started again after its own reply with nothing new takes no
+    turn, so it gets no note. Says whether a note was added."""
+    from gateway.anthropic_adapter import ends_with_the_user
+
+    from .producer_summary import with_summaries
+
+    if ends_with_the_user(with_summaries(locked, conversation)):
+        return False
+    if _nothing_to_answer_since_its_last_turn(agent, locked, conversation):
+        return False
+    SystemNote.objects.create(session=locked, kind=SystemNote.Kind.CARRY_ON, text=CARRY_ON)
+    return True
 
 
 def _note_the_hold(locked: Session) -> None:
