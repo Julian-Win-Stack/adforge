@@ -1460,6 +1460,9 @@ def page_read(
     )
     fake_model.respond("check_page", READABLE)
     say(f"Make an ad for {product_page_url}")
+    # The look line is written in the background after the read: let it settle so a test
+    # starts from a product that no longer changes on its own.
+    look_line_settled()
     return product_page_url
 
 
