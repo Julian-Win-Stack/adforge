@@ -603,6 +603,9 @@ class RemoveCard(APIView):
         user = get_object_or_404(User, pk=pk, is_staff=False)
         stripe_took_it_off = founding_offer.remove_card(user, signed_in(request))
         row = _person_row(ad_limit.person(user))
+        card = row.get("card")
+        if stripe_took_it_off is None and isinstance(card, dict) and card["state"] == "paid":
+            row["detail"] = "This card was already charged, so it wasn't removed."
         if stripe_took_it_off is False:
             row["detail"] = (
                 "Removed here, so it will never be charged. Stripe didn't answer: remove the "
@@ -634,8 +637,8 @@ class ChargeTheCards(APIView):
 
     def post(self, request: Request) -> Response:
         _offer_is_on()
-        if not founding_offer.charging():
+        run = founding_offer.start_run()
+        if run is not None:
             founding_offer.launch()
-            founding_offer.start_charging()
-            charge_the_cards.delay()
+            charge_the_cards.delay(run=run)
         return Response(founding_offer.charge_preview(), status=status.HTTP_202_ACCEPTED)

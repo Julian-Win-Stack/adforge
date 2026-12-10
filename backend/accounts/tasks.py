@@ -35,12 +35,12 @@ def mail_receipt(card_id: int) -> None:
 
 
 @shared_task
-def charge_the_cards(card_ids: list[int] | None = None) -> None:
-    """Charges every card on file once (staff pressed Charge the cards), or only the cards
-    named (a card saved after launch) (accounts/founding_offer.py)."""
+def charge_the_cards(run: str | None = None, card_ids: list[int] | None = None) -> None:
+    """Charges every card on file once (staff pressed Charge the cards, starting `run`), or
+    only the cards named (a card saved after launch) (accounts/founding_offer.py)."""
     from . import founding_offer
 
-    founding_offer.charge_the_cards(card_ids)
+    founding_offer.charge_the_cards(run, card_ids)
 
 
 @shared_task

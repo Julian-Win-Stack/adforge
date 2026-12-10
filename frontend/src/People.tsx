@@ -141,6 +141,13 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
     };
   }, [running]);
 
+  // The confirm names the cards as they are now, not as they were when People opened.
+  async function askToCharge() {
+    const now = await chargePreview().catch(() => preview);
+    setPreview(now);
+    if (now && !now.running && now.cards > 0) setConfirmingCharge(true);
+  }
+
   async function charge() {
     if (pressing) return;
     setPressing(true);
@@ -240,7 +247,7 @@ export function PeopleDialog({ onClose }: { onClose: () => void }) {
                 type="button"
                 className="gate-button people-charge-button"
                 disabled={running || preview.cards === 0}
-                onClick={() => setConfirmingCharge(true)}
+                onClick={() => void askToCharge()}
               >
                 {running
                   ? "Charging the cards..."

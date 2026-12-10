@@ -3,6 +3,7 @@ step, one charge per card, receipts, failed charges and their retry box, the lau
 card saved after launch, and never charging anyone twice. Stripe is faked at
 accounts/payments.py; no test calls it."""
 
+import json
 import threading
 import time
 from collections.abc import Iterator
@@ -14,6 +15,7 @@ import pytest
 import stripe as stripe_library
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.cache import cache
 from django.db import connection
 from django.utils import timezone
 from pytest_django import Settings
@@ -42,34 +44,62 @@ CHARGE = "/api/auth/people/charge/"
 @dataclass
 class ChargingStripe(FakeStripe):
     """Stripe that also charges saved cards. Like Stripe, a charge sent again with the same
-    idempotency key answers the first one and charges nothing new."""
+    idempotency key answers the first one and charges nothing new (until `forget()`, as
+    Stripe forgets a key after 24 hours), and every charge stays listed on its Customer."""
 
     charges: list[dict[str, Any]] = field(default_factory=list)
     answered: dict[str, payments.Charge] = field(default_factory=dict)
     declines: dict[str, str] = field(default_factory=dict)
     unreachable: set[str] = field(default_factory=set)
-    slow: float = 0.0
+    # Stripe charges, but its answer never reaches the app.
+    answer_lost: set[str] = field(default_factory=set)
+    # Called once Stripe has the charge in hand, before it answers.
+    while_charging: Any = None
+
+    def forget(self) -> None:
+        self.answered.clear()
 
     def charge_saved_card(
-        self, *, customer_id: str, payment_method_id: str, dollars: int, idempotency_key: str
+        self,
+        *,
+        customer_id: str,
+        payment_method_id: str,
+        dollars: int,
+        idempotency_key: str,
+        card_ref: str,
     ) -> payments.Charge:
         if payment_method_id in self.unreachable:
             raise payments.StripeFailed("Stripe is down")
         if idempotency_key in self.answered:
             return self.answered[idempotency_key]
-        time.sleep(self.slow)
-        self.charges.append(
-            {"customer": customer_id, "card": payment_method_id, "dollars": dollars}
-        )
-        number = len(self.charges)
+        if self.while_charging is not None:
+            self.while_charging()
+        number = len(self.charges) + 1
         reason = self.declines.get(payment_method_id)
         answer = (
             payments.Charge(paid=False, payment_id=f"pi_{number}", reason=reason)
             if reason
             else payments.Charge(paid=True, payment_id=f"pi_{number}")
         )
+        self.charges.append(
+            {
+                "customer": customer_id,
+                "card": payment_method_id,
+                "dollars": dollars,
+                "ref": card_ref,
+                "answer": answer,
+            }
+        )
         self.answered[idempotency_key] = answer
+        if payment_method_id in self.answer_lost:
+            raise payments.StripeFailed("Timed out")
         return answer
+
+    def paid_charge(self, *, customer_id: str, card_ref: str) -> str | None:
+        for made in self.charges:
+            if made["customer"] == customer_id and made["ref"] == card_ref and made["answer"].paid:
+                return str(made["answer"].payment_id)
+        return None
 
 
 @pytest.fixture
@@ -81,9 +111,17 @@ def stripe(monkeypatch: pytest.MonkeyPatch) -> Iterator[ChargingStripe]:
         "remove_card",
         "finished_page",
         "charge_saved_card",
+        "paid_charge",
     ):
         monkeypatch.setattr(payments, name, getattr(fake, name))
     yield fake
+
+
+@pytest.fixture(autouse=True)
+def no_run_going() -> Iterator[None]:
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture
@@ -233,39 +271,120 @@ def test_a_second_press_and_a_retried_task_charge_nobody_twice(
 
 
 @pytest.mark.usefixtures("offer_on")
-def test_two_runs_at_once_charge_each_card_once(stripe: ChargingStripe) -> None:
-    for number in range(1, 5):
-        _card_on_file(_shop(number))
-    stripe.slow = 0.2
-    stripe.answered = _ForgetfulAnswers()  # As if each run's key were new to Stripe.
-    failures: list[BaseException] = []
+def test_a_card_being_charged_is_left_alone_by_a_second_run(stripe: ChargingStripe) -> None:
+    card = _card_on_file(_shop(1))
+    stripe.answered = _ForgetfulAnswers()  # Only the app's own lock stops a second charge.
+    inside, go_on = threading.Event(), threading.Event()
+    other: list[Any] = []
 
-    def run() -> None:
+    def hold() -> None:
+        inside.set()
+        assert go_on.wait(10)
+
+    stripe.while_charging = hold
+
+    def first() -> None:
         try:
-            charge_the_cards()
-        except BaseException as failed:  # noqa: BLE001
-            failures.append(failed)
+            other.append(founding_offer.charge(card.pk))
         finally:
             connection.close()
 
-    runs = [threading.Thread(target=run) for _ in range(2)]
-    for each in runs:
-        each.start()
-    for each in runs:
-        each.join()
+    running = threading.Thread(target=first)
+    running.start()
+    assert inside.wait(10)
+    stripe.while_charging = None
 
-    assert failures == []
-    assert sorted(charge["card"] for charge in stripe.charges) == sorted(
-        f"pm_{user.pk}" for user in User.objects.filter(email__startswith="shop")
-    )
-    assert Card.objects.filter(paid_at=None).count() == 0
+    second = founding_offer.charge(card.pk)
+    go_on.set()
+    running.join()
+
+    assert second is None
+    assert [one.outcome for one in other] == ["paid"]
+    assert len(stripe.charges) == 1
 
 
 class _ForgetfulAnswers(dict[str, payments.Charge]):
-    """Stripe's idempotency turned off: only the app's own lock stops a second charge."""
+    """Stripe's idempotency turned off."""
 
     def __contains__(self, key: object) -> bool:
         return False
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_press_while_a_run_is_going_starts_no_second_run(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    _card_on_file(_shop(1))
+    run = founding_offer.start_run()
+    assert run is not None
+    api = signed_in_client(staff)
+
+    pressed = api.post(CHARGE)
+
+    assert pressed.json()["running"] is True
+    assert stripe.charges == []
+    assert _staff_summaries() == []
+    assert api.get(CHARGE).json()["running"] is True
+    charge_the_cards()
+    assert stripe.charges == []
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_charge_whose_answer_was_lost_is_never_made_again(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    card = _card_on_file(_shop(1))
+    stripe.answer_lost.add(card.payment_method_id)
+    api = signed_in_client(staff)
+    api.post(CHARGE)
+    card.refresh_from_db()
+    assert card.paid_at is None
+    stripe.answer_lost.clear()
+    stripe.forget()  # A day later Stripe no longer knows the key.
+
+    api.post(CHARGE)
+
+    card.refresh_from_db()
+    assert len(stripe.charges) == 1
+    assert card.paid_at is not None
+    assert card.payment_id == stripe.charges[0]["answer"].payment_id
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_remove_card_pressed_during_a_charge_leaves_the_paid_card_as_it_is(
+    stripe: ChargingStripe, staff: User
+) -> None:
+    user = _shop(1)
+    card = _card_on_file(user)
+    answers: list[Any] = []
+    removing: list[threading.Thread] = []
+
+    def staff_remove_it() -> None:
+        # Staff press Remove card while the charge holds the card: it waits, then sees it paid.
+        def remove() -> None:
+            try:
+                answers.append(
+                    signed_in_client(staff).post(f"/api/auth/people/{user.pk}/remove-card/")
+                )
+            finally:
+                connection.close()
+
+        removing.append(threading.Thread(target=remove))
+        removing[0].start()
+        time.sleep(0.3)
+
+    stripe.while_charging = staff_remove_it
+
+    charge_the_cards()
+    removing[0].join()
+
+    card.refresh_from_db()
+    assert card.paid_at is not None
+    assert card.removed_at is None
+    assert stripe.removed == []
+    [removed] = answers
+    assert removed.json()["card"]["state"] == "paid"
+    assert removed.json()["detail"] == "This card was already charged, so it wasn't removed."
 
 
 @pytest.mark.usefixtures("offer_on")
@@ -459,7 +578,11 @@ def test_the_payments_module_charges_off_session_once_per_key(
     )
 
     charge = payments.charge_saved_card(
-        customer_id="cus_1", payment_method_id="pm_1", dollars=20, idempotency_key="key-1"
+        customer_id="cus_1",
+        payment_method_id="pm_1",
+        dollars=20,
+        idempotency_key="key-1",
+        card_ref="7",
     )
 
     assert charge == payments.Charge(paid=True, payment_id="pi_9")
@@ -471,6 +594,7 @@ def test_the_payments_module_charges_off_session_once_per_key(
     assert sent["currency"] == "usd"
     assert (sent["customer"], sent["payment_method"]) == ("cus_1", "pm_1")
     assert (sent["off_session"], sent["confirm"]) == ("true", "true")
+    assert sent["metadata[card]"] == "7"
 
 
 def test_the_payments_module_answers_a_card_that_needs_its_holder_as_unpaid(
@@ -488,7 +612,11 @@ def test_the_payments_module_answers_a_card_that_needs_its_holder_as_unpaid(
     )
 
     charge = payments.charge_saved_card(
-        customer_id="cus_1", payment_method_id="pm_1", dollars=20, idempotency_key="key-2"
+        customer_id="cus_1",
+        payment_method_id="pm_1",
+        dollars=20,
+        idempotency_key="key-2",
+        card_ref="7",
     )
 
     assert charge.paid is False
@@ -503,5 +631,75 @@ def test_the_payments_module_says_stripe_failed_when_it_errors(
 
     with pytest.raises(payments.StripeFailed):
         payments.charge_saved_card(
-            customer_id="cus_1", payment_method_id="pm_1", dollars=20, idempotency_key="key-3"
+            customer_id="cus_1",
+            payment_method_id="pm_1",
+            dollars=20,
+            idempotency_key="key-3",
+            card_ref="7",
         )
+
+
+def _charge(**more: Any) -> payments.Charge:
+    return payments.charge_saved_card(
+        customer_id="cus_1",
+        payment_method_id="pm_1",
+        dollars=20,
+        idempotency_key="key-4",
+        card_ref="7",
+        **more,
+    )
+
+
+def test_the_payments_module_answers_a_charge_left_unfinished_as_unpaid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with_http(
+        monkeypatch,
+        ('{"id": "pi_5", "object": "payment_intent", "status": "requires_action"}', 200),
+    )
+
+    charge = _charge()
+
+    assert charge == payments.Charge(
+        paid=False, payment_id="pi_5", reason="Stripe left the charge requires_action."
+    )
+
+
+def test_the_payments_module_answers_a_card_stripe_cannot_charge_as_unpaid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with_http(
+        monkeypatch,
+        (
+            '{"error": {"type": "invalid_request_error", "code": "resource_missing",'
+            ' "message": "No such PaymentMethod: pm_1"}}',
+            400,
+        ),
+    )
+
+    charge = _charge()
+
+    assert charge.paid is False
+    assert "No such PaymentMethod" in charge.reason
+
+
+def test_the_payments_module_finds_a_charge_already_made_for_the_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intents = [
+        {"id": "pi_1", "status": "succeeded", "metadata": {"card": "8"}},
+        {"id": "pi_2", "status": "requires_payment_method", "metadata": {"card": "7"}},
+        {"id": "pi_3", "status": "succeeded", "metadata": {"card": "7"}},
+    ]
+    body = {
+        "object": "list",
+        "url": "/v1/payment_intents",
+        "has_more": False,
+        "data": [{"object": "payment_intent", **one} for one in intents],
+    }
+    http = _with_http(monkeypatch, (json.dumps(body), 200))
+
+    assert payments.paid_charge(customer_id="cus_1", card_ref="7") == "pi_3"
+    assert payments.paid_charge(customer_id="cus_1", card_ref="9") is None
+    method, url, _, _ = http.sent[0]
+    assert method == "get" and "customer=cus_1" in url
