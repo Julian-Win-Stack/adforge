@@ -15,6 +15,8 @@ ASK_BUTTON = "The shop owner was shown an Ask for more ads button."
 STILL_WORKS = "Changes to ads already started still work."
 # The owner's notice; the stop box under it says why and carries the Ask for more ads button.
 NOTICE = "I can't start another ad in this chat."
+# What the Producer is told when a tool started no ad.
+STOPPED = f"No ad was started: {NONE_LEFT}. {ASK_BUTTON} {STILL_WORKS}"
 
 
 def stop(session: Session) -> None:
@@ -31,7 +33,7 @@ def stop(session: Session) -> None:
 def stopped(session: Session) -> str:
     """Tell the owner, and give the Producer the fact: no ad was started."""
     stop(session)
-    return f"No ad was started: {NONE_LEFT}. {ASK_BUTTON} {STILL_WORKS}"
+    return STOPPED
 
 
 def not_started(session: Session, numbers: Sequence[int]) -> str:

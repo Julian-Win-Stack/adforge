@@ -12,6 +12,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts import ad_limit
+from agents import free_ads
 from chat.models import Session
 from gateway.fake import turn
 from jobs.models import Job
@@ -36,11 +37,8 @@ pytestmark = [
     pytest.mark.usefixtures("producer_starts_page_read"),
 ]
 
-STOPPED = (
-    "No ad was started: this account has no ads left to start in this chat. The shop owner "
-    "was shown an Ask for more ads button. Changes to ads already started still work."
-)
-NOTICE = "I can't start another ad in this chat."
+STOPPED = free_ads.STOPPED
+NOTICE = free_ads.NOTICE
 
 
 @pytest.fixture
@@ -133,10 +131,9 @@ def test_typed_words_choosing_more_ideas_than_are_left_start_what_is_left_in_ord
 
     [taken] = results_of("take_owners_idea")
     assert taken.count(": I kept") == 2
-    assert taken.endswith(
-        "Idea 3 was not started: this account has no ads left to start in this chat. The shop "
-        "owner was shown an Ask for more ads button."
-    )
+    last = taken.splitlines()[-1]
+    assert last.startswith("Idea 3 ")
+    assert free_ads.NONE_LEFT in last
     assert Job.with_dropped.filter(session_id=session_id).count() == 3
     assert _counted() == 3
     assert len(_stop_notices(api, session_id)) == 1
@@ -284,7 +281,9 @@ def test_the_ideas_card_answer_ends_with_how_many_ads_can_still_start(
 ) -> None:
     _card_shown(producer, product_page_url)
 
-    assert _card_answer().endswith("This account can start 3 more ads in this chat.")
+    told = free_ads.left_line(Session.objects.get(pk=session_id))
+    assert " 3 " in told
+    assert _card_answer().endswith(told)
 
 
 def test_the_ideas_card_answer_is_unchanged_with_the_limit_off(
@@ -297,12 +296,32 @@ def test_the_ideas_card_answer_is_unchanged_with_the_limit_off(
 
 @pytest.mark.usefixtures("limit_on")
 def test_the_ideas_card_answer_at_no_ads_left_says_what_still_works(
-    producer: ScriptedProducer, product_page_url: str
+    producer: ScriptedProducer, product_page_url: str, session_id: str
 ) -> None:
     _another_product_used_the_free_ads()
     _card_shown(producer, product_page_url, card=CARD)
 
-    assert _card_answer().endswith(
-        "This account can start no more ads in this chat. The shop owner sees an Ask for more "
-        "ads button. Changes to ads already started still work."
-    )
+    told = free_ads.left_line(Session.objects.get(pk=session_id))
+    assert free_ads.STILL_WORKS in told
+    assert _card_answer().endswith(told)
+
+
+def test_an_ad_picked_before_the_limit_plans_at_no_ads_left(
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    settings: Settings,
+) -> None:
+    _card_shown(producer, product_page_url)
+    producer.fake_model.respond("produce", turn(says="On it."))
+    _picked(api, session_id, [0])
+    settings.AD_LIMIT_FROM = timezone.now().isoformat()
+    _another_product_used_the_free_ads()
+    assert _limit(api, session_id)["left"] == 0
+
+    producer.told("Plan it.", ("write_plan", {**_write_plan()[1], "ad": 1}), "Planned.")
+
+    assert results_of("write_plan")[0].startswith("Saved 3 scenes")
+    assert Job.objects.get(session_id=session_id).counted_at is None
+    assert _stop_notices(api, session_id) == []

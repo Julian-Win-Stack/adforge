@@ -2165,17 +2165,6 @@ class TakeOwnersIdea(AdTool):
                 job = _the_ad(call, self.ad)
             if job is None or not page_read(job):
                 raise Refused("there is no product page to make an ad from yet.")
-            # The free ad limit (spec #1535): start as many of the chosen ideas as the owner has
-            # ads left, in the order given. The ad this take gives its first idea to may already
-            # be counted.
-            left_out: list[int] = []
-            limit = ad_limit.locked_state(session)
-            if limit is not None:
-                allowed = limit.left + (1 if job.counted_at is not None else 0)
-                if allowed <= 0:
-                    raise ad_limit.LimitReached(limit, limit.sentence())
-                if len(idea_numbers) > allowed:
-                    idea_numbers, left_out = idea_numbers[:allowed], idea_numbers[allowed:]
             selected = job.chosen_plan or {}
             if card is None and self.idea is None:
                 raise Refused("there is no Ideas card or idea of the owner's to take.")
@@ -2187,6 +2176,19 @@ class TakeOwnersIdea(AdTool):
             option = _option(job, named)
             if named.strip() and not option:
                 raise Refused(f"{named!r} is not one of the page's product options.")
+            # The free ad limit (spec #1535): start as many of the chosen ideas as the owner has
+            # ads left, in the order given. The ad this take gives its first idea to may already
+            # be counted, or picked before the limit was turned on.
+            left_out: list[int] = []
+            limit = ad_limit.locked_state(session)
+            if limit is not None:
+                allowed = limit.left + (
+                    1 if job.counted_at is not None or job.picked_at is not None else 0
+                )
+                if allowed <= 0:
+                    raise ad_limit.LimitReached(limit, limit.sentence())
+                if len(idea_numbers) > allowed:
+                    idea_numbers, left_out = idea_numbers[:allowed], idea_numbers[allowed:]
             ads = [job]
             if card is not None:
                 # The owner's latest words the Producer read, before or after the card.
@@ -2221,11 +2223,7 @@ class TakeOwnersIdea(AdTool):
                     has_option_answer |= tapped_option
                     kept[FIRST_ANSWER] = first
                 if self.changed_ideas:
-                    kept[CHANGED_IDEAS] = {
-                        index: idea
-                        for index, idea in self._changed_ideas(card, changed).items()
-                        if int(index) + 1 not in left_out
-                    }
+                    kept[CHANGED_IDEAS] = self._changed_ideas(card, changed, left_out)
                 if seconds is not None and length is not None and seconds in length["seconds"]:
                     seconds = None
                 if has_option_answer:
@@ -2301,14 +2299,19 @@ class TakeOwnersIdea(AdTool):
             call.save(update_fields=["result"])
         return result
 
-    def _changed_ideas(self, card: PlanCard, notes: list[str]) -> dict[str, dict[str, Any]]:
-        """Each changed idea, tidied and checked as an idea on the card, by its card index.
-        `_with_changes_fixed` already made each one a chosen idea, changed once."""
+    def _changed_ideas(
+        self, card: PlanCard, notes: list[str], left_out: Collection[int] = ()
+    ) -> dict[str, dict[str, Any]]:
+        """Each changed idea, tidied and checked as an idea on the card, by its card index,
+        leaving out the ideas in `left_out`, which aren't started. `_with_changes_fixed`
+        already made each one a chosen idea, changed once."""
         if not card.card.get(WHOLE_AD):
             raise Refused("this card's ideas can't be changed here. Show a new card instead.")
         given = card.card.get(LENGTH_TARGET)
         kept: dict[str, dict[str, Any]] = {}
         for change in self.changed_ideas:
+            if change.replaces in left_out:
+                continue
             idea = _tidied_one_agent_idea(
                 _tidied_base_idea(change.replaces, change, notes), change.replaces, notes
             )

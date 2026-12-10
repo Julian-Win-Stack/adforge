@@ -35,7 +35,7 @@ const USED: FreeAdsLimit = {
   paused: false,
 };
 
-async function chatWith(limit: FreeAdsLimit | null) {
+async function chatWith(limit: FreeAdsLimit | null, asked = 1) {
   const messages = [
     said("user", "Make another ad.", { seq: 1 }),
     said("notice", "I can't start another ad in this chat.", {
@@ -43,6 +43,13 @@ async function chatWith(limit: FreeAdsLimit | null) {
       level: "info",
       wants_more_ads: true,
     }),
+    ...Array.from({ length: asked - 1 }, (_, i) =>
+      said("notice", "I can't start another ad in this chat.", {
+        seq: 3 + i,
+        level: "info",
+        wants_more_ads: true,
+      }),
+    ),
   ];
   vi.stubGlobal("fetch", async (url: string) => {
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
@@ -60,7 +67,7 @@ async function chatWith(limit: FreeAdsLimit | null) {
       onSent={() => {}}
     />,
   );
-  await screen.findByText("I can't start another ad in this chat.");
+  await screen.findAllByText("I can't start another ad in this chat.");
 }
 
 test("the stop box shows under the notice when no ad is left", async () => {
@@ -84,4 +91,12 @@ test("once ads are added the notice stays but the stop box goes", async () => {
 
   await screen.findByText("3 ads left");
   expect(screen.queryByText(/Want to make more/)).toBeNull();
+});
+
+test("asked again, only the latest notice shows the stop box", async () => {
+  await chatWith(USED, 3);
+
+  await screen.findByText("You've used your 3 free ads. Want to make more?");
+  expect(screen.getAllByText("I can't start another ad in this chat.")).toHaveLength(3);
+  expect(screen.getAllByText("You've used your 3 free ads. Want to make more?")).toHaveLength(1);
 });

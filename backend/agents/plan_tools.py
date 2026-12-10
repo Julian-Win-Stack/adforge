@@ -7,6 +7,7 @@ from django.db import transaction
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from accounts import ad_limit
+from chat.models import Session
 from jobs import cast as ad_cast
 from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
 from jobs.key_moment import replaying_archived_clip
@@ -829,7 +830,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         if _first_plan(job) and job.session is not None:
             limit = ad_limit.state(job.session)
             if limit is not None and limit.left <= 0:
-                return free_ads.stopped(job.session)
+                return _stopped(call, job.session)
         needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
             job, call.created_at
         )
@@ -837,7 +838,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             return self._save_counted(call, job, needs_watch=needs_watch)
         except ad_limit.LimitReached:
             assert job.session is not None
-            return free_ads.stopped(job.session)
+            return _stopped(call, job.session)
 
     def _save_counted(self, call: ToolCall, job: Job, *, needs_watch: bool) -> str:
         """Save the plan. The first plan of an ad no Ideas card or take counted is counted
@@ -950,10 +951,26 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         )
 
 
+def _stopped(call: ToolCall, session: Session) -> str:
+    """Tell the owner and the Producer the free ad limit stopped this plan, and keep the answer
+    on the call so a retried call tells the owner once."""
+    call.refresh_from_db(fields=["result"])
+    if call.result == free_ads.STOPPED:
+        return call.result
+    result = free_ads.stopped(session)
+    ToolCall.objects.filter(pk=call.pk).update(result=result)
+    return result
+
+
 def _first_plan(job: Job) -> bool:
     """Whether saving a plan for `job` starts it: it has no scene yet, removed ones included,
-    and no Ideas card or take counted it under the free ad limit."""
-    return job.counted_at is None and not Scene.with_removed.filter(job=job).exists()
+    and was neither counted under the free ad limit nor picked (an ad picked before the limit
+    was turned on, or copied from another chat, doesn't count)."""
+    return (
+        job.counted_at is None
+        and job.picked_at is None
+        and not Scene.with_removed.filter(job=job).exists()
+    )
 
 
 def _look_with_place(look: str, place: str) -> str:
