@@ -28,11 +28,13 @@ class Chosen:
 
 def chosen(job: Job, planned: Iterable[int], *, leave_out: Set[int] = frozenset()) -> Chosen:
     """The real photos among `planned` (the scene's product photos), leaving out the numbers
-    in `leave_out`; up to MOST_UNPLANNED of the ad's real photos when none of them is real.
+    in `leave_out`; up to MOST_UNPLANNED of the ad's real photos when some are left and none
+    of them is real (none when nothing is planned, as before).
     Only the faceless ones when any is faceless. Each goes in the form `sent_as` gives."""
     real = {item.number: item for item in real_photos(job) if item.number not in leave_out}
-    photos = [real[number] for number in dict.fromkeys(planned) if number in real]
-    if not photos:
+    wanted = [number for number in dict.fromkeys(planned) if number not in leave_out]
+    photos = [real[number] for number in wanted if number in real]
+    if wanted and not photos:
         photos = list(real.values())[:MOST_UNPLANNED]
     faceless = [item for item in photos if not _has_face(job, item)]
     if faceless or not photos:
