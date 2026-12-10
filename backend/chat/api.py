@@ -52,6 +52,7 @@ from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
 from . import (
+    ads_wait,
     marked_fixes,
     messages,
     owner_wait,
@@ -98,6 +99,8 @@ WAITING_ON_OWNER_HEADER = "X-Waiting-On-Owner"
 SCENE_CARD_VERSION_HEADER = "X-Scene-Card-Version"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 STEP_LINE_HEADER = "X-Step-Line"
+# What the owner waits for, as JSON (spec #1475): {"for": "ads", "since", "ads", "stage",
+# "done", "of"} while the ads they picked are made for the first time. Absent with no wait.
 OWNER_WAIT_HEADER = "X-Owner-Wait"
 STEP_LINE_FORMAT_HEADER = "X-Step-Line-Format"
 MESSAGE_CHANGE_HEADER = "X-Message-Change"
@@ -935,7 +938,7 @@ def session_messages(request: Request, session_id: str) -> Response:
     }
     poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
     poll_headers[WAITING_ON_OWNER_HEADER] = "true" if owner_waiting.is_waiting(found) else "false"
-    if (wait := owner_wait.for_poll(found)) is not None:
+    if (wait := ads_wait.ads_wait(found) or owner_wait.for_poll(found)) is not None:
         poll_headers[OWNER_WAIT_HEADER] = json.dumps(wait)
     latest_card_change = (
         found.tool_calls.filter(

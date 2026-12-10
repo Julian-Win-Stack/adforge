@@ -66,6 +66,8 @@ const brandMarks = new Set([
   ".plan-card-gift-box-icon",
   ".plan-card-gift-box-words strong",
   '.plan-card-progress-bar[data-filled="true"]',
+  '.wait-box-stage[data-state="done"] .wait-box-bar', // the wait box's stage bars
+  '.wait-box-stage[data-state="current"] .wait-box-bar',
   ".link-chip",
   ".prose a",
   ".prose a:hover",

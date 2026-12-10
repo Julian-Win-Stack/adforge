@@ -19,6 +19,7 @@ import {
   type SendAs,
   type Sent,
   type StepLine,
+  type AdsWait,
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
@@ -26,6 +27,7 @@ import { latestVersions, onlyInBox } from "./latestVersions";
 import { MarkFixPanel, type MarkFixSource } from "./MarkFixPanel";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
+import { WaitBox, sameAdsWait } from "./WaitBox";
 import { Working } from "./Working";
 import type { OwnerWait } from "./ownerWait";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
@@ -112,6 +114,7 @@ export function Chat({
   const [producerReadUpTo, setProducerReadUpTo] = useState<number | null>(null);
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
+  const [adsWait, setAdsWait] = useState<AdsWait | null>(null);
   const [ownerWait, setOwnerWait] = useState<OwnerWait | null>(null);
   const [pictureActivity, setPictureActivity] = useState(initialPictureActivity);
   const pictureKeys = useRef<readonly string[]>([]);
@@ -271,6 +274,7 @@ export function Chat({
         setProducerReadUpTo(polled.producerReadUpTo);
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
+        setAdsWait((before) => (sameAdsWait(before, polled.adsWait) ? before : polled.adsWait));
         setOwnerWait((before) =>
           before?.for === polled.ownerWait?.for ? before : polled.ownerWait,
         );
@@ -804,9 +808,15 @@ export function Chat({
                   )}
                 </div>
               )}
-              {agentWorking && (
-                <Working cards={cards} since={turnStarted} stepLine={stepLine} wait={ownerWait} />
-              )}
+              {agentWorking &&
+                (adsWait !== null ? (
+                  <WaitBox
+                    wait={adsWait}
+                    otherwise={<Working cards={cards} since={turnStarted} stepLine={stepLine} />}
+                  />
+                ) : (
+                  <Working cards={cards} since={turnStarted} stepLine={stepLine} wait={ownerWait} />
+                ))}
             </div>
           </div>
 

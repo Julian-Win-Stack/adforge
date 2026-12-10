@@ -361,6 +361,13 @@ class Job(models.Model):
         help_text="The ad's chosen Idea, any words of the owner's own idea, and their "
         "answers, including the picked product option (agents/plan_card.py).",
     )
+    picked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the ad first got an accepted idea: the Ideas card answer that picked "
+        "it, or the Producer's take of the owner's own idea. Blank for drafts and for ads "
+        "picked before it was kept. The wait box counts its clock from it (chat/ads_wait.py).",
+    )
     made_up_person = models.BooleanField(
         default=False,
         db_default=False,

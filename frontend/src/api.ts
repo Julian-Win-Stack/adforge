@@ -541,6 +541,58 @@ export async function removeFolder(folderId: string, withSessions = false): Prom
 /** The current action and its ad or scene, when it has one. */
 export type StepLine = { place: string; action: string };
 
+/** Where the round of picked ads is, as the server works it out (spec #1475). */
+export type AdsStage = "writing" | "pictures" | "filming" | "joining";
+
+/** What the owner waits for while the ads they picked are made for the first time: how many
+ * ads, since the pick, the stage and, past writing, how far it is. */
+export type AdsWait = {
+  for: "ads";
+  since: string;
+  ads: number;
+  stage: AdsStage;
+  done: number | null;
+  of: number | null;
+};
+
+const ADS_STAGES: readonly string[] = ["writing", "pictures", "filming", "joining"];
+
+/** The poll's X-Owner-Wait header for the ads wait. No header, another wait or a value this
+ * page can't read means no wait for ads. */
+export function adsWaitOf(header: string | null): AdsWait | null {
+  if (!header) return null;
+  let wait: unknown;
+  try {
+    wait = JSON.parse(header);
+  } catch {
+    return null;
+  }
+  if (typeof wait !== "object" || wait === null) return null;
+  const sent = wait as Record<string, unknown>;
+  const count = (value: unknown) =>
+    Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
+  const ads = count(sent.ads);
+  if (
+    sent.for !== "ads" ||
+    typeof sent.since !== "string" ||
+    Number.isNaN(Date.parse(sent.since)) ||
+    ads === null ||
+    ads < 1 ||
+    typeof sent.stage !== "string" ||
+    !ADS_STAGES.includes(sent.stage)
+  ) {
+    return null;
+  }
+  return {
+    for: "ads",
+    since: sent.since,
+    ads,
+    stage: sent.stage as AdsStage,
+    done: count(sent.done),
+    of: count(sent.of),
+  };
+}
+
 /** New messages and the current pause, read mark, pending pages, and Step line. */
 export type Polled = {
   messages: Message[];
@@ -555,6 +607,8 @@ export type Polled = {
   producerReadUpTo: number | null;
   pendingPastedPages: readonly number[];
   stepLine: StepLine | null;
+  /** The wait for the ads the owner picked, while they are made for the first time. */
+  adsWait: AdsWait | null;
   /** What the owner waits for, from X-Owner-Wait; null with no header (spec #1475). */
   ownerWait: OwnerWait | null;
   pictureProgress: PictureProgressReport;
@@ -645,6 +699,8 @@ export async function getMessagesSince(
     removed: numbersIn(response, "X-Removed-Messages"),
     taken: numbersIn(response, "X-Taken-Messages"),
     stepLine: typeof line === "string" ? { place: "", action: line } : line,
+    // Older servers send no header: then there is no wait for ads.
+    adsWait: adsWaitOf(response.headers.get("X-Owner-Wait")),
     ownerWait: ownerWaitOf(response.headers.get("X-Owner-Wait")),
     pictureProgress: pictureProgressOf(response),
     scenePlan: scenePlanOf(response),

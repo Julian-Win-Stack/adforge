@@ -7,6 +7,7 @@ this endpoint and can be shown or answered using their original choices.
 import copy
 import math
 from collections.abc import Collection, Sequence
+from datetime import datetime
 from typing import Any, Literal, Self
 
 from django.db import transaction
@@ -1271,6 +1272,7 @@ def answer(
         for key, words in (answers or {}).items()
         if choices is not None and words.strip()
     }
+    started_at = timezone.now()
     with transaction.atomic():
         session, card = _locked_open(card)
         modern = "buy" in card.card
@@ -1314,6 +1316,7 @@ def answer(
         if ideas and owner_idea and started.answer and "ads" in started.answer:
             picked["ads"] = started.answer["ads"]
         _save_answer(card, picked, option)
+        _picked_at(ads, card.answered_at, since=started_at)
         said = "\n".join(
             f"{question['asks']} {typed[question['key']]}"
             if question["key"] in typed
@@ -1627,6 +1630,13 @@ def _picks(
     return picked
 
 
+def _picked_at(ads: list[Job], at: datetime | None, *, since: datetime) -> None:
+    """Count the ads picked since `since` as picked at `at`, the owner's card answer: the
+    wait box's clock starts where the owner's wait did."""
+    if at is not None:
+        Job.objects.filter(pk__in=[ad.pk for ad in ads], picked_at__gte=since).update(picked_at=at)
+
+
 def _save_answer(card: PlanCard, picked: dict[str, Any], missing: str) -> None:
     card.answer = picked
     if missing:
@@ -1759,6 +1769,9 @@ def _keep_choice(
     if not missing:
         selection = {key: value for key, value in selection.items() if key != NO_PHOTO}
     job.chosen_plan = selection
+    if not missing and idea and job.picked_at is None:
+        job.picked_at = timezone.now()
+        fields.append("picked_at")
     job.save(update_fields=fields)
     if not missing and idea:
         waiting_messages.name_for_idea(
@@ -2056,6 +2069,7 @@ class TakeOwnersIdea(AdTool):
         return self.model_copy(update=update), fixed
 
     def _take(self, call: ToolCall, fixed: list[str]) -> str:
+        started_at = timezone.now()
         with transaction.atomic():
             session = Session.objects.select_for_update().get(pk=call.session_id)
             call = ToolCall.objects.select_for_update().get(pk=call.pk)
@@ -2169,6 +2183,8 @@ class TakeOwnersIdea(AdTool):
                     )
                 except NotAChoice as wrong:
                     raise Refused(str(wrong)) from wrong
+                if reads_answer:
+                    _picked_at(ads, card.answered_at, since=started_at)
             else:
                 missing = _keep_choice(
                     session,
