@@ -55,7 +55,8 @@ def open_card_page(
             customer_id = client.v1.customers.create(params={"email": email}).id
         params: SessionCreateParams = {
             "mode": "setup",
-            "currency": "usd",
+            # Cards only: a charge on launch day needs a card, with its brand and last 4.
+            "allowed_payment_method_types": ["card"],
             "customer": customer_id,
             # Saved for a later charge made without the shop on the page.
             "setup_intent_data": {"metadata": {"for": "founding offer"}},

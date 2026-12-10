@@ -71,6 +71,7 @@ export function Chat({
   copiedFrom = null,
   someoneElses = false,
   backFromCard = false,
+  onCardChecked,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -91,6 +92,8 @@ export function Chat({
   someoneElses?: boolean;
   /** The shop owner just came back to this chat from Stripe's card page (spec #1544). */
   backFromCard?: boolean;
+  /** The check on the way back from Stripe answered. */
+  onCardChecked?: () => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -432,6 +435,7 @@ export function Chat({
     await send(text, photos, as);
   }
 
+  const cardChecked = useEffectEvent(() => onCardChecked?.());
   // Back from Stripe's card page: the card is kept now, even before Stripe's own call.
   useEffect(() => {
     if (!backFromCard || !sessionId || someoneElses) return;
@@ -441,6 +445,7 @@ export function Chat({
         if (stale) return;
         setCardSavedLine(savedLine);
         if (limit) setFreeAds(limit);
+        cardChecked();
       })
       .catch(() => {
         // The next poll still shows the card once Stripe's own call has kept it.

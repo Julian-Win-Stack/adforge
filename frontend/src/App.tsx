@@ -90,7 +90,7 @@ function AccountApp() {
   const [kept, setKept] = useState<Account | null>(null);
   const [opened, setOpened] = useState(linkPage);
   const [openId, setOpenId] = useState<string | null>(chatInPath);
-  const [backFromCard] = useState(backFromCardPage);
+  const [backFromCard, setBackFromCard] = useState(backFromCardPage);
   const [peopleLink] = useState(peopleInPath);
   const [offerLink] = useState(offerInPath);
   const [error, setError] = useState<string | null>(null);
@@ -179,6 +179,7 @@ function AccountApp() {
             peopleLink={peopleLink}
             offerLink={offerLink}
             backFromCard={backFromCard}
+            onCardChecked={() => setBackFromCard(null)}
             onSignOut={() => void leave()}
             signOutError={error}
           />
@@ -196,6 +197,7 @@ function Workspace({
   peopleLink = false,
   offerLink = false,
   backFromCard = null,
+  onCardChecked,
   onSignOut,
   signOutError,
 }: {
@@ -209,6 +211,8 @@ function Workspace({
   offerLink?: boolean;
   /** The chat Stripe's card page sent the shop back to, which checks for the card. */
   backFromCard?: string | null;
+  /** The check on the way back from Stripe has answered: its line shows only that once. */
+  onCardChecked?: () => void;
   onSignOut: () => void;
   signOutError: string | null;
 }) {
@@ -415,6 +419,7 @@ function Workspace({
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
         backFromCard={backFromCard !== null && backFromCard === openId}
+        onCardChecked={onCardChecked}
         title={heading?.main ?? null}
         titleSite={heading?.site}
         sidebarOpen={sidebarOpen}

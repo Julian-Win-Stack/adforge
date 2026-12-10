@@ -55,10 +55,13 @@ class FakeStripe:
     removed: list[str] = field(default_factory=list)
     customers: int = 0
     remove_fails: bool = False
+    open_fails: bool = False
 
     def open_card_page(
         self, *, email: str, customer_id: str | None, success_url: str, cancel_url: str
     ) -> payments.Page:
+        if self.open_fails:
+            raise payments.StripeFailed("Stripe is down")
         if customer_id is None:
             self.customers += 1
             customer_id = f"cus_{self.customers}"
@@ -464,8 +467,9 @@ def test_a_month_runs_out_is_not_carried_over_and_a_new_one_starts_30_days_on(
     assert (limit["left"], limit["month"]["left"]) == (0, 0)
     assert limit["offer"] is None
     refused = Job.start(chat)
-    with pytest.raises(ad_limit.LimitReached), transaction.atomic():
+    with pytest.raises(ad_limit.LimitReached) as stopped, transaction.atomic():
         ad_limit.count(refused)
+    assert stopped.value.detail == "You've used all your ads. Want to make more?"
 
 
 @pytest.mark.usefixtures("offer_on")
@@ -543,7 +547,8 @@ def test_people_show_each_card_state_and_the_totals(staff: User) -> None:
     _shop(5)
 
     rows = {
-        row["email"]: row.get("card") for row in signed_in_client(staff).get("/api/auth/people/").json()
+        row["email"]: row.get("card")
+        for row in signed_in_client(staff).get("/api/auth/people/").json()
     }
 
     assert rows["shop1@shop.test"]["state"] == "on_file"
@@ -626,3 +631,76 @@ def test_the_payments_module_reads_a_signed_stripe_webhook(settings: Settings) -
     assert payments.finished_page(payload, signed("whsec_ours")) == "cs_9"
     with pytest.raises(payments.BadSignature):
         payments.finished_page(payload, signed("whsec_theirs"))
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_late_webhook_never_brings_a_removed_card_back(stripe: FakeStripe, staff: User) -> None:
+    owner = shop_owner()
+    api, chat = signed_in_client(), _chat()
+    _use(chat, 3)
+    started = api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json")
+    page_id = started.json()["url"].rsplit("/", 1)[1]
+    stripe.finish(page_id)
+    # A second tab's page finished too, and neither was recorded yet.
+    Card.objects.create(
+        user=owner,
+        stripe_customer_id="cus_1",
+        payment_method_id="pm_other",
+        terms_version=founding_offer.current_terms(),
+        price=20,
+        ads_a_month=30,
+    )
+    signed_in_client(staff).post(f"/api/auth/people/{owner.pk}/remove-card/")
+
+    assert _webhook(page_id).status_code == 200
+
+    assert not Card.objects.filter(user=owner, removed_at=None).exists()
+    assert stripe.removed == ["pm_other", f"pm_{page_id}"]
+    assert _limit(api, chat)["month"] is None
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_two_finished_pages_keep_the_first_card_and_take_the_second_off_stripe(
+    stripe: FakeStripe,
+) -> None:
+    owner = shop_owner()
+    api, chat = signed_in_client(), _chat()
+    _use(chat, 3)
+    first = api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json")
+    second = api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json")
+    first_id = first.json()["url"].rsplit("/", 1)[1]
+    second_id = second.json()["url"].rsplit("/", 1)[1]
+    stripe.finish(first_id)
+    stripe.finish(second_id)
+
+    assert _webhook(first_id).status_code == 200
+    assert _webhook(second_id).status_code == 200
+
+    [card] = Card.objects.filter(user=owner)
+    assert card.payment_method_id == f"pm_{first_id}"
+    assert stripe.removed == [f"pm_{second_id}"]
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_people_count_month_ads_as_started_and_left(stripe: FakeStripe, staff: User) -> None:
+    api, chat = signed_in_client(), _chat()
+    _use(chat, 3)
+    _add_card(api, stripe, chat)
+    _use(chat, 4)
+
+    [row] = signed_in_client(staff).get("/api/auth/people/").json()
+
+    assert (row["ads_started"], row["ads_left"]) == (7, 26)
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_card_page_stripe_cannot_open_says_try_again(stripe: FakeStripe) -> None:
+    api, chat = signed_in_client(), _chat()
+    _use(chat, 3)
+    stripe.open_fails = True
+
+    refused = api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json")
+
+    assert refused.status_code == 503
+    assert refused.json()["detail"] == "Couldn't open the card page. Try again in a minute."
+    assert _limit(api, chat)["offer"] == CARD_OFFER

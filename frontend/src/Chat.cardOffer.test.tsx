@@ -104,11 +104,13 @@ async function chatWith(
     backFromCard = false,
     afterCheck = limit,
     someoneElses = false,
+    cardFails = false,
   }: {
     card?: boolean;
     backFromCard?: boolean;
     afterCheck?: FreeAdsLimit;
     someoneElses?: boolean;
+    cardFails?: boolean;
   } = {},
 ) {
   const messages = card
@@ -129,6 +131,7 @@ async function chatWith(
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") seen.push({ url, body: JSON.parse(String(init.body ?? "{}")) });
     if (url === "/api/auth/card/") {
+      if (cardFails) return Response.json({ detail: "Down." }, { status: 503 });
       return Response.json({ url: "https://checkout.stripe.test/c/pay/cs_1" }, { status: 201 });
     }
     if (url === "/api/auth/card/check/") {
@@ -241,5 +244,27 @@ test("staff reading a shop's chat see the offer but cannot open a card page", as
   await userEvent.click(await screen.findByRole("button", { name: "Add your card" }));
 
   expect(seen.some(({ url }) => url === "/api/auth/card/")).toBe(false);
+  expect(goTo).not.toHaveBeenCalled();
+});
+
+test("free ads left beside the month are counted apart from it", async () => {
+  await chatWith({ ...SAVED, left: 30, free_left: 2 }, { card: true });
+
+  expect(await screen.findByText("28 ads left this month · 2 more")).toBeTruthy();
+});
+
+test("with the month used up the stop box says all ads are used", async () => {
+  await chatWith({ ...SAVED, left: 0, month: { ...SAVED.month!, left: 0 } });
+
+  expect(await screen.findByText("You've used all your ads. Want to make more?")).toBeTruthy();
+});
+
+test("a card page that can't open says so and keeps the button", async () => {
+  await chatWith(USED, { cardFails: true });
+
+  await userEvent.click(await screen.findByRole("button", { name: "Add your card" }));
+
+  expect(await screen.findByText("That didn't go through. Try again.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add your card" })).toHaveProperty("disabled", false);
   expect(goTo).not.toHaveBeenCalled();
 });

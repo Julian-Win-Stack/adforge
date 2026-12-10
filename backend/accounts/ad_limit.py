@@ -101,9 +101,7 @@ class ChatLimit:
         """What the shop owner is told when no ad can start here."""
         if self.paused:
             return "You've reached the limit for your free ads. Want to keep going?"
-        if self.month is not None:
-            return "You've used all your ads this month."
-        if self.added > 0:
+        if self.added > 0 or self.month is not None:
             return "You've used all your ads. Want to make more?"
         if not self.first_product:
             return (

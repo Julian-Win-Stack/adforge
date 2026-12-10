@@ -39,6 +39,8 @@ function fakeBackend() {
   const offerSaves: object[] = [];
   // The card totals at the top of People, or null while the founding offer is off.
   let totals: CardTotals | null = null;
+  // Stripe doesn't answer Remove card: the card is still removed here.
+  let stripeDown = false;
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
   // a server that can't be reached.
@@ -184,6 +186,12 @@ function fakeBackend() {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
       const row = people.find((one) => one.id === Number(cardOff[1]))!;
       row.card = { ...row.card!, state: "removed", at: NOW };
+      if (stripeDown) {
+        return Response.json({
+          ...row,
+          detail: "Removed here, so it will never be charged. Stripe didn't answer.",
+        });
+      }
       if (totals) totals = { ...totals, on_file: totals.on_file - 1, taken: totals.taken - 1 };
       return Response.json(row);
     }
@@ -290,6 +298,9 @@ function fakeBackend() {
     },
     cardTotals(found: CardTotals) {
       totals = found;
+    },
+    stripeIsDown() {
+      stripeDown = true;
     },
     session(name: string, owner: string) {
       sessions.unshift({ id: `session-${sessions.length + 1}`, name, created_at: NOW, owner });
@@ -1179,4 +1190,28 @@ test("back from Stripe's card page the chat it came from checks for the card", a
   ).toBeTruthy();
   expect(backend.requests.some((r) => r.url === "/api/auth/card/check/")).toBe(true);
   expect(window.location.pathname).toBe("/");
+});
+
+test("a removal Stripe didn't answer still removes the card and says so", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person({
+    ...ARYI,
+    card: { state: "on_file", brand: "visa", last4: "4242", at: NOW, reason: "" },
+  });
+  backend.stripeIsDown();
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+
+  await user.click(aryi.getByRole("button", { name: "Remove card" }));
+  await user.click(aryi.getByRole("button", { name: "Remove" }));
+
+  expect(await aryi.findByText("Card removed")).toBeTruthy();
+  expect(
+    aryi.getByText("Removed here, so it will never be charged. Stripe didn't answer."),
+  ).toBeTruthy();
 });

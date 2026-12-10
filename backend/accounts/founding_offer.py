@@ -304,24 +304,24 @@ class NotOffered(Exception):
 def open_card_page(user: User, chat: Session, site: str) -> str:
     """Opens a Stripe card page for the account, keeping what it agrees to now, and answers
     the address to send its browser to. It comes back to `chat`."""
+    offer = offer_for(user)
+    if offer is None or offer["kind"] != "card":
+        raise NotOffered("This offer isn't open to this account now.")
+    # What the shop agrees to is what it was shown when it tapped.
+    tapped, settings_now, terms = timezone.now(), current(), current_terms()
+    known = (
+        CardPage.objects.filter(user=user).order_by("-opened_at").first()
+        or Card.objects.filter(user=user).order_by("-saved_at").first()
+    )
+    back = f"{site.rstrip('/')}/chats/{chat.pk}"
+    # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
+    page = payments.open_card_page(
+        email=user.email,
+        customer_id=None if known is None else known.stripe_customer_id,
+        success_url=f"{back}?card=saved",
+        cancel_url=back,
+    )
     with transaction.atomic():
-        # One tap at a time per account, so two taps can't both pass the checks.
-        User.objects.select_for_update().filter(pk=user.pk).first()
-        offer = offer_for(user)
-        if offer is None or offer["kind"] != "card":
-            raise NotOffered("This offer isn't open to this account now.")
-        settings_now, terms = current(), current_terms()
-        known = (
-            CardPage.objects.filter(user=user).order_by("-opened_at").first()
-            or Card.objects.filter(user=user).order_by("-saved_at").first()
-        )
-        back = f"{site.rstrip('/')}/chats/{chat.pk}"
-        page = payments.open_card_page(
-            email=user.email,
-            customer_id=None if known is None else known.stripe_customer_id,
-            success_url=f"{back}?card=saved",
-            cancel_url=back,
-        )
         CardPage.objects.create(
             stripe_id=page.id,
             user=user,
@@ -330,6 +330,7 @@ def open_card_page(user: User, chat: Session, site: str) -> str:
             terms_version=terms,
             price=settings_now.price,
             ads_a_month=settings_now.ads_a_month,
+            opened_at=tapped,
         )
     return page.url
 
@@ -352,8 +353,11 @@ def record(page_id: str) -> Card | None:
         User.objects.select_for_update().filter(pk=page.user_id).first()
         page.recorded_at = timezone.now()
         page.save(update_fields=["recorded_at"])
-        if _live_card(page.user) is not None:
-            # Two pages finished: the first card stays, and this one is taken off Stripe.
+        removed_since = Card.objects.filter(user=page.user, removed_at__gte=page.opened_at).exists()
+        if _live_card(page.user) is not None or removed_since:
+            # Two pages finished, or staff removed the card after this page opened (Stripe
+            # may resend a page's call for days): no card comes back, and this one is taken
+            # off Stripe.
             extra = saved.payment_method_id
             card = None
         else:
