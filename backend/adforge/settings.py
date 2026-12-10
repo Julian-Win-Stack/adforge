@@ -93,6 +93,30 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {"sign-in": "10/min"},
 }
 SESSION_COOKIE_AGE = 30 * 24 * 60 * 60
+# A forgot-password link works for a day (accounts/emails.py).
+PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
+
+# Email (ticket #1493): confirm-your-email and reset-password links, sent through Resend's
+# SMTP with the API key as the password. Without a key the emails are printed instead.
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "AdForge <hello@adforge.media>")
+MAILERS = {
+    "default": (
+        {
+            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+            "OPTIONS": {
+                "host": "smtp.resend.com",
+                "port": 587,
+                "use_tls": True,
+                "username": "resend",
+                "password": RESEND_API_KEY,
+                "timeout": 10,
+            },
+        }
+        if RESEND_API_KEY
+        else {"BACKEND": "django.core.mail.backends.console.EmailBackend"}
+    )
+}
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {

@@ -37,6 +37,8 @@ DJANGO_DEBUG=0
 DJANGO_ALLOWED_HOSTS=<SITE_ADDRESS names>,localhost,127.0.0.1,backend   commas only, no spaces; the first makes manage.py invite links and share links
 # PUBLIC_APP_URL=https://app.<domain>   share links name it; default https:// + DJANGO_ALLOWED_HOSTS' first entry
 ADFORGE_MACHINE_KEY=<long random>   scripts on the machine send it (python3 -c "import secrets; print(secrets.token_urlsafe(48))")
+RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails (see Email below); unset, they are only printed to the log
+# DEFAULT_FROM_EMAIL="AdForge <hello@adforge.media>"   its domain must be verified in Resend
 # WORKER_CONCURRENCY=48          how many tasks the one worker runs at once. Each scene step
 #                                holds one for its whole run, and a 3-ad chat peaks at 16-24.
 #                                An idle slot uses ~0.23 GB, a busy one up to the line below,
@@ -58,9 +60,11 @@ An empty file means no password (only if the firewall locks the machine instead)
 ## Accounts
 
 Every `/api` call needs an account, and `/media` is served only to someone signed in (Caddy
-asks `GET /api/auth/check/` first). There is no sign-up: staff make an invite link for an
-email (the app's **Invite someone**, or `manage.py invite`), the person opens it within 14
-days and chooses a password. A new link for the same email sets a new password. A shop owner
+asks `GET /api/auth/check/` first). Staff share one sign-up link (the app's **Invite
+someone**); whoever opens it types their own email and password, and gets into the app only
+after clicking the confirm link we email them. Staff can also make a one-use link for an
+email (the same dialog, or `manage.py invite`): opened within 14 days, it makes that account
+or sets a new password. Anyone can get a reset link by email from the sign-in page. A shop owner
 sees only their own chats and folders; staff see every chat, and chats from before accounts
 are staff's alone. Scripts on the machine send `Authorization: Bearer $ADFORGE_MACHINE_KEY`
 and act as the staff account `machine`; with the key unset, no script gets in.
@@ -71,6 +75,21 @@ random code opens that one file and nothing else. Django checks the code and nam
 in an `X-Shared-File` header; Caddy sends the file itself, so phones get the byte ranges they
 need to play it as it loads (`SHARED_FILES_SENT_BY_CADDY` in `cloud_settings.py`). Both
 answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask for it too.
+
+### Email
+
+The app sends two emails, confirm-your-email and reset-your-password, through Resend's free
+plan (100 a day, 3,000 a month) over SMTP. To turn it on:
+
+1. Make a Resend account at resend.com.
+2. Add the domain the emails come from (`adforge.media`) under **Domains**.
+3. Add the DNS records Resend shows (SPF, DKIM, and the MX for bounces) at the domain's
+   registrar, and wait until Resend shows the domain as verified.
+4. Make an API key with sending access and put it in `deploy/.env` as `RESEND_API_KEY`,
+   then deploy. Without it nobody who signs up through the shared link can confirm.
+
+A failed send is logged (and reaches Sentry), and the page asks the person to try again in
+a minute.
 
 ### Turning it on
 

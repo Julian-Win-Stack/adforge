@@ -7,7 +7,7 @@ import type { Session } from "./api";
 const NOW = "2026-09-20T10:00:00Z";
 const CSRF = "csrf-from-cookie";
 
-type Account = { email: string; password: string; is_staff: boolean };
+type Account = { email: string; password: string; is_staff: boolean; confirmed?: boolean };
 type Stored = Session & { owner: string };
 
 /** Stands in for Django's /api/auth/ endpoints and the sessions they guard, as the accounts
@@ -20,6 +20,10 @@ function fakeBackend() {
   // stays live until staff make a new one.
   const invites = new Map<string, { email: string | null; used: boolean }>();
   let sharedLinks = 0;
+  // What the server mailed, by kind and address; the links in them are these tokens.
+  const mailed: { kind: "confirm" | "reset"; to: string }[] = [];
+  const confirmLinks = new Map<string, string>();
+  const resetLinks = new Map<string, { email: string; used: boolean }>();
   const requests: { method: string; url: string; headers: Record<string, string> }[] = [];
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
@@ -42,6 +46,7 @@ function fakeBackend() {
     }
 
     if (path === "/api/auth/me/") {
+      document.cookie = `csrftoken=${CSRF}; path=/`; // As Django hands it out.
       return signedIn ? Response.json(me(signedIn)) : Response.json({}, { status: 401 });
     }
     if (path === "/api/auth/sign-in/" && method === "POST") {
@@ -51,6 +56,11 @@ function fakeBackend() {
       );
       if (!account) {
         return Response.json({ detail: "That email and password don't match." }, { status: 400 });
+      }
+      if (account.confirmed === false) {
+        mailed.push({ kind: "confirm", to: account.email });
+        const detail = `Confirm your email first. We sent a link to ${account.email}.`;
+        return Response.json({ detail, confirm: true }, { status: 403 });
       }
       signedIn = account;
       return Response.json(me(account));
@@ -71,14 +81,47 @@ function fakeBackend() {
           const taken = "That email already has an account. Sign in instead.";
           return Response.json({ email: [taken] }, { status: 400 });
         }
-        const account = { email, password: sent.password, is_staff: false };
-        accounts.push(account);
-        signedIn = account;
-        return Response.json(me(account));
+        accounts.push({ email, password: sent.password, is_staff: false, confirmed: false });
+        mailed.push({ kind: "confirm", to: email });
+        return Response.json({ email, confirm: true }, { status: 201 });
       }
       const account = { email: found.email, password: sent.password, is_staff: false };
       accounts.push(account);
       found.used = true;
+      signedIn = account;
+      return Response.json(me(account));
+    }
+    if (path === "/api/auth/confirm/resend/" && method === "POST") {
+      const email = String(json(init).email).toLowerCase();
+      if (accounts.some((one) => one.email === email && one.confirmed === false)) {
+        mailed.push({ kind: "confirm", to: email });
+      }
+      return new Response(null, { status: 204 });
+    }
+    const confirm = path.match(/^\/api\/auth\/confirm\/([^/]+)\/$/);
+    if (confirm && method === "POST") {
+      const account = accounts.find((one) => one.email === confirmLinks.get(confirm[1]));
+      if (!account || account.confirmed !== false) {
+        return Response.json({ detail: "Not found." }, { status: 404 });
+      }
+      account.confirmed = true;
+      signedIn = account;
+      return Response.json(me(account));
+    }
+    if (path === "/api/auth/password-reset/" && method === "POST") {
+      const email = String(json(init).email).toLowerCase();
+      if (accounts.some((one) => one.email === email)) mailed.push({ kind: "reset", to: email });
+      return new Response(null, { status: 204 });
+    }
+    const reset = path.match(/^\/api\/auth\/password-reset\/([^/]+)\/([^/]+)\/$/);
+    if (reset) {
+      const link = resetLinks.get(`${reset[1]}/${reset[2]}`);
+      if (!link || link.used) return Response.json({ detail: "Not found." }, { status: 404 });
+      if (method === "GET") return Response.json({ email: link.email });
+      const account = accounts.find((one) => one.email === link.email)!;
+      account.password = json(init).password;
+      account.confirmed = true;
+      link.used = true;
       signedIn = account;
       return Response.json(me(account));
     }
@@ -132,8 +175,20 @@ function fakeBackend() {
 
   return {
     requests,
-    account(email: string, password: string, is_staff = false) {
-      accounts.push({ email, password, is_staff });
+    mailed,
+    account(email: string, password: string, is_staff = false, confirmed = true) {
+      accounts.push({ email, password, is_staff, confirmed });
+    },
+    /** The link `/confirm/<token>` confirms `email`. */
+    confirmLink(token: string, email: string) {
+      confirmLinks.set(token, email);
+    },
+    /** The link `/reset/<key>` resets `email`'s password, once. */
+    resetLink(key: string, email: string) {
+      resetLinks.set(key, { email, used: false });
+    },
+    passwordOf(email: string) {
+      return accounts.find((one) => one.email === email)?.password;
     },
     signIn(email: string) {
       signedIn = accounts.find((one) => one.email === email)!;
@@ -202,7 +257,7 @@ test("signed out, only the sign-in page shows; the right password opens the app"
 
   expect(await screen.findByRole("heading", { name: "AdForge" })).toBeTruthy();
   expect(screen.getByText("Turn your product page into a video ad.")).toBeTruthy();
-  expect(screen.getByText("Forgot your password? Ask for a new invite link.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Forgot your password?" })).toBeTruthy();
   expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
   expect(backend.requests.some((r) => r.url === "/api/sessions/")).toBe(false);
 
@@ -317,7 +372,7 @@ test("staff can invite someone and see other owners' chats under their email", a
   render(<App />);
 
   const own = await screen.findByRole("region", { name: "Not in a folder" });
-  expect(within(own).getByRole("button", { name: "My test chat" })).toBeTruthy();
+  expect(await within(own).findByRole("button", { name: "My test chat" })).toBeTruthy();
   expect(within(own).queryByRole("button", { name: "Aryi's pearls" })).toBeNull();
   const aryi = sidebar().getByRole("region", { name: "aryi@shop.example" });
   expect(within(aryi).getByRole("button", { name: "Aryi's pearls" })).toBeTruthy();
@@ -377,11 +432,18 @@ test("the shared sign-up link lets a person type their email and password", asyn
   await user.type(password, "a long password");
   await user.click(screen.getByRole("button", { name: "Create account" }));
 
-  expect(await screen.findByText("hilla@shop.example")).toBeTruthy();
-  const sent = backend.requests.find(
-    (r) => r.method === "POST" && r.url === "/api/auth/invites/shared/",
-  );
-  expect(sent).toBeTruthy();
+  // Nothing opens until the emailed link is clicked.
+  expect(
+    await screen.findByText("Check your email. We sent a link to hilla@shop.example."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
+  expect(backend.mailed).toEqual([{ kind: "confirm", to: "hilla@shop.example" }]);
+
+  await user.click(screen.getByRole("button", { name: "Send again" }));
+  expect(await screen.findByText("Sent. It can take a minute to arrive.")).toBeTruthy();
+  expect(backend.mailed).toHaveLength(2);
+  const again = backend.requests.find((r) => r.url === "/api/auth/confirm/resend/");
+  expect(again?.headers["X-CSRFToken"]).toBe(CSRF);
 });
 
 test("the shared sign-up link shows the server's words for an email in use", async () => {
@@ -564,4 +626,114 @@ test("a failed sign-out says so, and a second try that works clears it", async (
   await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
   expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
   expect(screen.queryByText("Couldn't sign out. Try again.")).toBeNull();
+});
+
+test("signing in before confirming says so, with Send again", async () => {
+  const backend = fakeBackend();
+  backend.account("hilla@shop.example", "a long password", false, false);
+  const user = setup();
+  render(<App />);
+
+  await signInWith(user, "Hilla@shop.example", "a long password");
+
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Confirm your email first. We sent a link to hilla@shop.example.",
+  );
+  expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Send again" }));
+  expect(await screen.findByText("Sent. It can take a minute to arrive.")).toBeTruthy();
+  expect(backend.mailed).toEqual([
+    { kind: "confirm", to: "hilla@shop.example" },
+    { kind: "confirm", to: "hilla@shop.example" },
+  ]);
+});
+
+test("the emailed confirm link signs the person in and opens the app", async () => {
+  const backend = fakeBackend();
+  backend.account("hilla@shop.example", "a long password", false, false);
+  backend.session("Pearl studs", "hilla@shop.example");
+  backend.confirmLink("tok-confirm", "hilla@shop.example");
+  window.history.replaceState(null, "", "/confirm/tok-confirm");
+  // Opened straight from the email: no CSRF cookie yet.
+  document.cookie = "csrftoken=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+  render(<App />);
+
+  expect(await (await shownSidebar()).findByRole("button", { name: "Pearl studs" })).toBeTruthy();
+  expect(window.location.pathname).toBe("/");
+  const confirms = backend.requests.filter((r) => r.url === "/api/auth/confirm/tok-confirm/");
+  expect(confirms).toHaveLength(1);
+  expect(confirms[0].headers["X-CSRFToken"]).toBe(CSRF);
+});
+
+test("an old confirm link says to sign in for a new one", async () => {
+  fakeBackend();
+  window.history.replaceState(null, "", "/confirm/old");
+  render(<App />);
+
+  expect(await screen.findByText("This link has expired. Sign in to get a new one.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/");
+});
+
+test("forgot password mails a reset link and says so either way", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  const user = setup();
+  render(<App />);
+
+  await user.type(await screen.findByLabelText("Email"), "aryi@shop.example");
+  await user.click(screen.getByRole("button", { name: "Forgot your password?" }));
+  const email = screen.getByLabelText("Email") as HTMLInputElement;
+  expect(email.value).toBe("aryi@shop.example");
+  await user.click(screen.getByRole("button", { name: "Send reset link" }));
+
+  expect(
+    await screen.findByText("If that email has an account, we sent a reset link."),
+  ).toBeTruthy();
+  expect(backend.mailed).toEqual([{ kind: "reset", to: "aryi@shop.example" }]);
+  await user.click(screen.getByRole("button", { name: "Back to sign in" }));
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+});
+
+test("a mail that couldn't be sent shows the server's words", async () => {
+  const backend = fakeBackend();
+  backend.answerOnce("POST /api/auth/password-reset/", 503);
+  const user = setup();
+  render(<App />);
+
+  await user.click(await screen.findByRole("button", { name: "Forgot your password?" }));
+  await user.type(screen.getByLabelText("Email"), "aryi@shop.example");
+  await user.click(screen.getByRole("button", { name: "Send reset link" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Forced.");
+});
+
+test("the emailed reset link sets a new password and opens the app", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "old-password");
+  backend.resetLink("MQ/tok-reset", "aryi@shop.example");
+  window.history.replaceState(null, "", "/reset/MQ/tok-reset");
+  const user = setup();
+  render(<App />);
+
+  expect(await screen.findByText("Choose a new password for aryi@shop.example.")).toBeTruthy();
+  const password = screen.getByLabelText("Password") as HTMLInputElement;
+  expect(password.autocomplete).toBe("new-password");
+  await user.type(password, "short");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Use at least 8 characters.");
+
+  await user.clear(password);
+  await user.type(password, "a brand new password");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("navigation", { name: "Chats" })).toBeTruthy();
+  expect(window.location.pathname).toBe("/");
+  expect(backend.passwordOf("aryi@shop.example")).toBe("a brand new password");
+});
+
+test("a used or old reset link says to ask for a new one", async () => {
+  fakeBackend();
+  window.history.replaceState(null, "", "/reset/MQ/used");
+  render(<App />);
+
+  expect(await screen.findByText("This link has expired. Ask for a new one.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });

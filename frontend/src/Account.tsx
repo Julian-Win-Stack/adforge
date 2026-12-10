@@ -1,12 +1,19 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ApiError,
+  ConfirmFirst,
   InviteExpired,
+  LinkExpired,
   acceptInvite,
+  askPasswordReset,
+  confirmEmail,
   makeInvite,
   newSignUpLink,
   readInvite,
+  readPasswordReset,
   readSignUpLink,
+  resendConfirm,
+  resetPassword,
   signIn,
   type Account,
   type InviteLink,
@@ -14,6 +21,8 @@ import {
 import { CloseIcon, SparkIcon } from "./icons";
 
 const EXPIRED = "This invite link has expired or was already used. Ask for a new one.";
+const LINK_EXPIRED_SIGN_IN = "This link has expired. Sign in to get a new one.";
+const RESET_EXPIRED = "This link has expired. Ask for a new one.";
 const MIN_PASSWORD = 8;
 
 function said(error: unknown): string {
@@ -35,11 +44,65 @@ function Gate({ children }: { children: ReactNode }) {
   );
 }
 
-/** The only page a signed-out person sees. Accounts come by invite or the shared sign-up
- * link, never from here. */
-export function SignInPage({ onSignedIn }: { onSignedIn: (account: Account) => void }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+/** Mails `email` a fresh confirm link. The server sends at most one a minute and never
+ * says whether the account exists, so a press always reads as sent. */
+function SendAgain({ email }: { email: string }) {
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  async function send() {
+    if (sending) return;
+    setSending(true);
+    setError(null);
+    setSent(false);
+    try {
+      await resendConfirm(email);
+      setSent(true);
+    } catch (e) {
+      setError(said(e));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="gate-again">
+      <button type="button" className="text-button" disabled={sending} onClick={() => void send()}>
+        Send again
+      </button>
+      {sent && (
+        <p role="status" className="gate-hint">
+          Sent. It can take a minute to arrive.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="gate-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** After signing up through the shared link: nothing opens until the emailed link is
+ * clicked. */
+function CheckYourEmail({ email }: { email: string }) {
+  return (
+    <>
+      <p className="gate-lead" role="status">
+        Check your email. We sent a link to {email}.
+      </p>
+      <SendAgain email={email} />
+    </>
+  );
+}
+
+/** Forgot password: an Email box that mails a reset link. The answer is the same whether
+ * the email has an account or not. */
+function ForgotPassword({ typed, onBack }: { typed: string; onBack: () => void }) {
+  const [email, setEmail] = useState(typed);
+  const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
@@ -49,11 +112,87 @@ export function SignInPage({ onSignedIn }: { onSignedIn: (account: Account) => v
     setSending(true);
     setError(null);
     try {
+      await askPasswordReset(email.trim());
+      setDone(true);
+    } catch (e) {
+      setError(said(e));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <>
+      <h1 className="gate-title">Forgot your password?</h1>
+      {done ? (
+        <p className="gate-lead" role="status">
+          If that email has an account, we sent a reset link.
+        </p>
+      ) : (
+        <>
+          <p className="gate-lead">We'll email you a link to choose a new one.</p>
+          <form className="gate-form" onSubmit={submit}>
+            <label className="gate-field">
+              <span>Email</span>
+              <input
+                type="email"
+                autoComplete="username"
+                required
+                autoFocus
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </label>
+            <button type="submit" className="gate-button" disabled={sending}>
+              Send reset link
+            </button>
+            {error && (
+              <p role="alert" className="gate-error">
+                {error}
+              </p>
+            )}
+          </form>
+        </>
+      )}
+      <button type="button" className="gate-link gate-note" onClick={onBack}>
+        Back to sign in
+      </button>
+    </>
+  );
+}
+
+/** The only page a signed-out person sees. Accounts come by invite or the shared sign-up
+ * link, never from here; a forgotten password is reset by email from here. */
+export function SignInPage({ onSignedIn }: { onSignedIn: (account: Account) => void }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  // The account still to confirm, after signing in to it said so.
+  const [toConfirm, setToConfirm] = useState<string | null>(null);
+  const [forgot, setForgot] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (sending) return;
+    setSending(true);
+    setError(null);
+    setToConfirm(null);
+    try {
       onSignedIn(await signIn(email.trim(), password));
     } catch (e) {
       setError(said(e));
+      if (e instanceof ConfirmFirst) setToConfirm(e.email);
       setSending(false);
     }
+  }
+
+  if (forgot) {
+    return (
+      <Gate>
+        <ForgotPassword typed={email.trim()} onBack={() => setForgot(false)} />
+      </Gate>
+    );
   }
 
   return (
@@ -90,8 +229,11 @@ export function SignInPage({ onSignedIn }: { onSignedIn: (account: Account) => v
             {error}
           </p>
         )}
+        {toConfirm !== null && <SendAgain email={toConfirm} />}
       </form>
-      <p className="gate-note">Forgot your password? Ask for a new invite link.</p>
+      <button type="button" className="gate-link gate-note" onClick={() => setForgot(true)}>
+        Forgot your password?
+      </button>
     </Gate>
   );
 }
@@ -112,6 +254,8 @@ export function InvitePage({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // Signed up through the shared link: the email to confirm before anything opens.
+  const [checkEmail, setCheckEmail] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
@@ -140,7 +284,11 @@ export function InvitePage({
     setError(null);
     try {
       const typed = opened?.kind === "sign-up" ? email.trim() : undefined;
-      onSignedIn(await acceptInvite(token, password, typed));
+      const answer = await acceptInvite(token, password, typed);
+      if ("checkEmail" in answer) {
+        setCheckEmail(answer.checkEmail);
+        setSending(false);
+      } else onSignedIn(answer);
     } catch (e) {
       if (e instanceof InviteExpired) setOpened({ kind: "dead" });
       else setError(said(e));
@@ -174,7 +322,9 @@ export function InvitePage({
   return (
     <Gate>
       <h1 className="gate-title">Welcome to AdForge</h1>
-      {opened === undefined ? (
+      {checkEmail !== null ? (
+        <CheckYourEmail email={checkEmail} />
+      ) : opened === undefined ? (
         <p className="gate-lead" role="status">
           Opening your invite...
         </p>
@@ -229,7 +379,166 @@ export function InvitePage({
   );
 }
 
-/** A link to copy by hand: the app sends no emails. */
+// A confirm link is opened once, even when React runs the page's effect twice in
+// development: the second open would find the email already confirmed.
+const confirming = new Map<string, Promise<Account>>();
+
+/** Opened from the confirm link we email: confirms the email, signs the person in and opens
+ * the app. */
+export function ConfirmPage({
+  token,
+  onSignedIn,
+}: {
+  token: string;
+  onSignedIn: (account: Account) => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const signedIn = useRef(onSignedIn);
+  useEffect(() => {
+    signedIn.current = onSignedIn;
+  });
+
+  useEffect(() => {
+    let stale = false;
+    let opening = confirming.get(token);
+    if (opening === undefined) {
+      opening = confirmEmail(token);
+      confirming.set(token, opening);
+    }
+    opening
+      .then((account) => {
+        if (!stale) signedIn.current(account);
+      })
+      .catch((e: unknown) => {
+        if (!stale) setError(e instanceof LinkExpired ? LINK_EXPIRED_SIGN_IN : said(e));
+      });
+    return () => {
+      stale = true;
+    };
+  }, [token]);
+
+  return (
+    <Gate>
+      <h1 className="gate-title">Welcome to AdForge</h1>
+      {error === null ? (
+        <p className="gate-lead" role="status">
+          Confirming your email...
+        </p>
+      ) : (
+        <>
+          <p className="gate-lead" role="alert">
+            {error}
+          </p>
+          <a className="gate-link gate-note" href="/">
+            Sign in
+          </a>
+        </>
+      )}
+    </Gate>
+  );
+}
+
+/** Opened from the reset link we email: choose a new password, then the app opens. */
+export function ResetPage({
+  uid,
+  token,
+  onSignedIn,
+}: {
+  uid: string;
+  token: string;
+  onSignedIn: (account: Account) => void;
+}) {
+  // undefined while asking, null for a link that no longer works.
+  const [email, setEmail] = useState<string | null | undefined>(undefined);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let stale = false;
+    readPasswordReset(uid, token)
+      .then((found) => {
+        if (!stale) setEmail(found);
+      })
+      .catch((e: unknown) => {
+        if (stale) return;
+        setEmail(null);
+        setError(said(e));
+      });
+    return () => {
+      stale = true;
+    };
+  }, [uid, token]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (sending) return;
+    if (password.length < MIN_PASSWORD) {
+      setError(`Use at least ${MIN_PASSWORD} characters.`);
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      onSignedIn(await resetPassword(uid, token, password));
+    } catch (e) {
+      if (e instanceof LinkExpired) setEmail(null);
+      else setError(said(e));
+      setSending(false);
+    }
+  }
+
+  return (
+    <Gate>
+      <h1 className="gate-title">New password</h1>
+      {email === undefined ? (
+        <p className="gate-lead" role="status">
+          Opening your link...
+        </p>
+      ) : email === null ? (
+        <>
+          <p className="gate-lead" role="alert">
+            {error ?? RESET_EXPIRED}
+          </p>
+          <a className="gate-link gate-note" href="/">
+            Back to sign in
+          </a>
+        </>
+      ) : (
+        <>
+          <p className="gate-lead">Choose a new password for {email}.</p>
+          <form className="gate-form" onSubmit={submit}>
+            {/* For password managers: the account the new password is for. */}
+            <input type="email" autoComplete="username" value={email} readOnly hidden aria-hidden />
+            <label className="gate-field">
+              <span>Password</span>
+              <input
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={MIN_PASSWORD}
+                autoFocus
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </label>
+            <p className="gate-hint">At least {MIN_PASSWORD} characters.</p>
+            <button type="submit" className="gate-button" disabled={sending}>
+              Save
+            </button>
+            {error && (
+              <p role="alert" className="gate-error">
+                {error}
+              </p>
+            )}
+          </form>
+        </>
+      )}
+    </Gate>
+  );
+}
+
+/** A link to copy by hand: staff send these themselves. */
 function LinkRow({ label, link }: { label: string; link: string }) {
   const [copied, setCopied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

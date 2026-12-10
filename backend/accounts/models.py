@@ -2,6 +2,7 @@ import secrets
 from datetime import datetime, timedelta
 
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.db import models
 from django.utils import timezone
 
@@ -78,6 +79,22 @@ class SignUp(models.Model):
     )
     link = models.ForeignKey(SignUpLink, on_delete=models.PROTECT, related_name="sign_ups")
     at = models.DateTimeField(default=timezone.now)
+    confirmed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the person opened the link we emailed them (or reset their password). "
+        "Until then the account can't sign in.",
+    )
 
     def __str__(self) -> str:
         return f"{self.user} via {self.link}"
+
+
+def email_confirmed(user: User) -> bool:
+    """Only an account made through the shared sign-up link starts unconfirmed (ticket
+    #1493); staff-made accounts, and every account older than confirming, are confirmed."""
+    return not SignUp.objects.filter(user=user, confirmed_at=None).exists()
+
+
+def confirm_email(user: User) -> None:
+    SignUp.objects.filter(user=user, confirmed_at=None).update(confirmed_at=timezone.now())
