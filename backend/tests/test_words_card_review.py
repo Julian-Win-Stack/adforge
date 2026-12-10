@@ -268,15 +268,21 @@ def test_the_editing_answer_supplies_a_drawable_card_and_words_previews(
         rgb = held.convert("RGB")
         assert held.size == (720, 1280)
         assert rgb.getpixel((330, 206)) == rgb.getpixel((10, 10))
-    scene_previews = [data for label, data in previews.items() if label.startswith("Scene 1 words")]
-    assert len(scene_previews) == 2 and scene_previews[0] != scene_previews[1]
-    for number, data in enumerate(scene_previews, 1):
-        (tmp_path / f"scene-text-{number}.png").write_bytes(data)
-        with Image.open(BytesIO(data)) as preview:
+    [(label, scene_picture)] = [
+        (label, data) for label, data in previews.items() if label.startswith("Scene ")
+    ]
+    assert label.startswith("Scene 1 words at ") and label.endswith(" seconds, left to right")
+    (tmp_path / "scene-text.png").write_bytes(scene_picture)
+    with Image.open(BytesIO(scene_picture)) as preview:
+        frames = (preview.width + 8) // 408
+        assert frames >= 2 and preview.height == 711
+        for frame in range(frames):
+            # The blue clip under the words, in each frame side by side.
             r, g, b, a = cast(
-                tuple[int, int, int, int], preview.convert("RGBA").getpixel((36, 333))
+                tuple[int, int, int, int],
+                preview.convert("RGBA").getpixel((frame * 408 + 20, 185)),
             )
-        assert b > 200 and max(r, g) < 30 and a == 255
+            assert b > 200 and max(r, g) < 30 and a == 255
 
 
 LAYOUT = """<style>

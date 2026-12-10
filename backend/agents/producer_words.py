@@ -20,7 +20,7 @@ from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import words_page_failed_note
 from .plan_words import lines_over_scenes, missing_planned
-from .producer_common import AdTool, _a_planned_job
+from .producer_common import AdTool, _a_planned_job, _listed, listed_numbers
 from .producer_versions import assembly_inputs
 
 WORDS_PAGE_RULES = f"""\
@@ -58,7 +58,9 @@ else fits. It can still be a reference for a picture you make.\n
 class WriteWordsPage(AdTool):
     """Save the words and graphics as HTML with inline CSS over the ad. Speech captions
     are separate and automatic.
-    Inspect the returned timeline and pictures before joining. A preview that has not changed
+    Inspect the returned timeline and pictures before joining. Each filmed scene with words
+    over it comes back as one picture: the shot with its words when they have arrived, in the
+    middle and at the last moment they are on, left to right. A preview that has not changed
     since it was last shown is not sent again. Replaces this ad's page
     without filming anything. Leave the end-card length out to use the default; a length
     outside the allowed range is set to the nearest allowed one.
@@ -125,7 +127,9 @@ class WriteWordsPage(AdTool):
                     raise Refused(detail)
                 draft = drafted.value
                 code_changed.extend(drafted.notes)
-                extra_pictures = _preview_pictures(job, draft, clips, timeline, Path(folder))
+                extra_pictures, pictured = _preview_pictures(
+                    job, draft, clips, timeline, Path(folder)
+                )
                 with transaction.atomic():
                     current = Job.with_dropped.select_for_update().get(pk=job.pk)
                     newest_clips, newest_music = assembly_inputs(current)
@@ -181,6 +185,7 @@ class WriteWordsPage(AdTool):
                         self.html, timeline.cuts, timeline.seconds, rendered=draft.rendered_text
                     ):
                         reply.extend(["On-screen words by scene:", *lines])
+                    reply.extend(_scene_pictures_note(pictured))
                     reply.extend(missing_planned(self.html, current, rendered=draft.rendered_text))
                     reply.extend(_direct_words_advice(current, assets, draft.review))
                     if findings:
@@ -244,40 +249,95 @@ def _source_windows(timeline: work.AdTimeline) -> list[tuple[int | None, float, 
     return [(cut.clip, cut.clip_start, cut.clip_end) for cut in timeline.cuts]
 
 
+# Each frame of a scene's words picture is this wide, in the ad's shape, so three of them side by
+# side cost about what one PREVIEW_WIDTH preview does.
+SCENE_FRAME_WIDTH = 400
+_SCENE_FRAME_GAP = 8
+
+
 def _preview_pictures(
     job: Job,
     draft: words_page.Draft,
     parts: list[work.SceneCut],
     timeline: work.AdTimeline,
     folder: Path,
-) -> list[tuple[str, bytes]]:
+) -> tuple[list[tuple[str, bytes]], list[int]]:
+    """The end-card pictures, then one picture per filmed scene with words over it: its frames
+    left to right, each the clip at that second with the words over it; and those scenes."""
     previews = list(draft.card_previews)
+    scenes: list[int] = []
     cuts = {cut.scene: (cut, part.clip) for cut, part in zip(timeline.cuts, parts, strict=True)}
-    for scene, second, overlay in draft.scene_previews:
+    for scene, frames in draft.scene_previews:
         cut, clip = cuts[scene]
-        if clip is not None:
-            try:
-                source = folder / f"scene-{scene}.mp4"
-                if not source.exists():
-                    file_store.copy_to(clip.file, source)
-                still = assembly.picture_at_words_time(source, cut, second, folder / "preview.png")
-                with Picture.open(BytesIO(still)) as frame, Picture.open(BytesIO(overlay)) as words:
-                    composite = frame.convert("RGBA").resize(words.size, Picture.Resampling.LANCZOS)
-                    composite.alpha_composite(words.convert("RGBA"))
-                    with BytesIO() as saved:
-                        composite.save(saved, format="PNG", compress_level=1)
-                        overlay = saved.getvalue()
-            except (assembly.AssemblyFailed, OSError, ValueError) as failed:
-                notices.post_notice(
-                    job,
-                    notices.WORDS_PAGE_PREVIEW_FAILED,
-                    f"Scene {scene}'s clip could not be shown under the words preview "
-                    f"at {second:g}s: {failed}",
-                    Message.Level.PROBLEM,
-                    scene=scene,
+        if clip is None or not frames:
+            continue
+        shown = [_picture(overlay) for _, overlay in frames]
+        try:
+            source = folder / f"scene-{scene}.mp4"
+            if not source.exists():
+                file_store.copy_to(clip.file, source)
+            shown = [
+                _under_words(
+                    _picture(
+                        assembly.picture_at_words_time(source, cut, second, folder / "preview.png")
+                    ),
+                    words,
                 )
-        previews.append((f"Scene {scene} words at {second:g} seconds", overlay))
-    return previews
+                for (second, _), words in zip(frames, shown, strict=True)
+            ]
+        except (assembly.AssemblyFailed, OSError, ValueError) as failed:
+            notices.post_notice(
+                job,
+                notices.WORDS_PAGE_PREVIEW_FAILED,
+                f"Scene {scene}'s clip could not be shown under the words preview: {failed}",
+                Message.Level.PROBLEM,
+                scene=scene,
+            )
+        label = _scene_label(scene, [second for second, _ in frames])
+        previews.append((label, _side_by_side(shown)))
+        scenes.append(scene)
+    return previews, scenes
+
+
+def _picture(data: bytes) -> Picture.Image:
+    with Picture.open(BytesIO(data)) as opened:
+        return opened.convert("RGBA")
+
+
+def _under_words(still: Picture.Image, words: Picture.Image) -> Picture.Image:
+    composite = still.resize(words.size, Picture.Resampling.LANCZOS)
+    composite.alpha_composite(words)
+    return composite
+
+
+def _side_by_side(frames: list[Picture.Image]) -> bytes:
+    height = SCENE_FRAME_WIDTH * assembly.FRAME_HEIGHT // assembly.FRAME_WIDTH
+    width = len(frames) * SCENE_FRAME_WIDTH + (len(frames) - 1) * _SCENE_FRAME_GAP
+    strip = Picture.new("RGBA", (width, height), (0, 0, 0, 255))
+    for index, frame in enumerate(frames):
+        small = frame.resize((SCENE_FRAME_WIDTH, height), Picture.Resampling.LANCZOS)
+        strip.paste(small, (index * (SCENE_FRAME_WIDTH + _SCENE_FRAME_GAP), 0))
+    with BytesIO() as saved:
+        strip.save(saved, format="PNG")
+        return saved.getvalue()
+
+
+def _scene_label(scene: int, seconds: list[float]) -> str:
+    said = _listed([f"{round(second, 2):g}" for second in seconds])
+    return f"Scene {scene} words at {said} seconds, left to right"
+
+
+def _scene_pictures_note(scenes: list[int]) -> list[str]:
+    """Which scenes have a words picture, what its frames are, and what to check in them."""
+    if not scenes:
+        return []
+    named = f"scene{'s' if len(scenes) > 1 else ''} {listed_numbers(scenes)}"
+    return [
+        f"Words pictures for {named}: the shot with its "
+        "words when they have arrived, in the middle and at the last moment they are on, left "
+        "to right. Check the words against the product in every frame: the product or the "
+        "camera can move during the shot."
+    ]
 
 
 def _direct_words_advice(
