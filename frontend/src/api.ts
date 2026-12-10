@@ -423,10 +423,19 @@ async function mailRefused(response: Response): Promise<void> {
 
 export async function signIn(email: string, password: string): Promise<Account> {
   const response = await apiFetch("/api/auth/sign-in/", jsonRequest("POST", { email, password }));
-  await mailRefused(response);
-  if (response.status === 403) {
-    throw new ConfirmFirst(await detailOf(response), email.trim().toLowerCase());
+  if (response.status === 403 || response.status === 503) {
+    // A sign-up still to confirm (its email may not have gone: 503); any other refusal,
+    // such as a CSRF one, is said as it is.
+    const said = (await response.json().catch(() => ({}))) as {
+      detail?: unknown;
+      confirm?: unknown;
+    };
+    const detail =
+      typeof said.detail === "string" ? said.detail : `The server answered ${response.status}.`;
+    if (said.confirm === true) throw new ConfirmFirst(detail, email.trim().toLowerCase());
+    throw new ApiError(detail);
   }
+  await mailRefused(response);
   return readJson<Account>(response);
 }
 

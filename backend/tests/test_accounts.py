@@ -20,7 +20,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts.models import Invite, SignUp
+from accounts.models import Invite, PendingSignUp, SignUp
 from chat.models import Folder, Session
 from jobs.models import Job
 
@@ -533,9 +533,11 @@ def sign_in(email: str, password: str = PASSWORD) -> tuple[APIClient, Any]:
     return browser, answer
 
 
-def test_a_shared_link_sign_up_can_do_nothing_until_its_email_is_confirmed() -> None:
+def test_a_shared_link_sign_up_makes_no_account_until_its_email_is_confirmed() -> None:
     browser = signed_up_through_the_shared_link()
 
+    # Nothing is made yet but the waiting sign-up: no account, no sign-in.
+    assert not User.objects.filter(username="hilla@shop.test").exists()
     [sent] = mails_to("hilla@shop.test")
     assert sent.subject == "Confirm your email for AdForge"
     assert sent.from_email == "AdForge <hello@adforge.media>"
@@ -544,25 +546,26 @@ def test_a_shared_link_sign_up_can_do_nothing_until_its_email_is_confirmed() -> 
     assert browser.get("/api/auth/me/").status_code == 401
     assert browser.get("/api/sessions/").status_code == 401
 
-    # Signing in with the right password says to confirm first, and mails a fresh link.
+    # Signing in with the password typed says to confirm first, and mails a fresh link.
     a_minute_later()
     elsewhere, answer = sign_in("hilla@shop.test")
     assert answer.status_code == 403
     assert answer.json() == {"detail": CONFIRM_FIRST, "confirm": True}
     assert elsewhere.get("/api/auth/me/").status_code == 401
     assert len(mails_to("hilla@shop.test")) == 2
-    # A wrong password says nothing about the account and sends nothing.
+    # A wrong password says nothing about the sign-up and sends nothing.
     _, wrong = sign_in("hilla@shop.test", "not the password")
     assert wrong.json() == {"detail": "That email and password don't match."}
     assert len(mails_to("hilla@shop.test")) == 2
 
-    # Either link confirms, signs the person in and opens the app.
+    # Either link makes the account, signs the person in and opens the app.
     opened = confirm(browser, link)
     assert opened.status_code == 200
     assert opened.json() == {"email": "hilla@shop.test", "is_staff": False}
     assert browser.get("/api/auth/me/").status_code == 200
     assert browser.get("/api/sessions/").status_code == 200
-    assert SignUp.objects.get(user__username="hilla@shop.test").confirmed_at is not None
+    assert User.objects.filter(username="hilla@shop.test").count() == 1
+    assert not PendingSignUp.objects.exists()
 
     # Done: the links stop signing anyone in, and the password works.
     again = confirm(APIClient(), link_in(mails_to("hilla@shop.test")[1], "confirm"))
@@ -571,7 +574,7 @@ def test_a_shared_link_sign_up_can_do_nothing_until_its_email_is_confirmed() -> 
     assert signed.status_code == 200
 
 
-def test_an_old_or_mangled_confirm_link_is_refused() -> None:
+def test_an_old_mangled_or_replaced_confirm_link_is_refused() -> None:
     browser = signed_up_through_the_shared_link()
     link = link_in(mails_to("hilla@shop.test")[0], "confirm")
     three_days_on = time.time() + 3 * 24 * 60 * 60 + 5
@@ -579,30 +582,43 @@ def test_an_old_or_mangled_confirm_link_is_refused() -> None:
         assert confirm(browser, link).status_code == 404
     assert confirm(browser, link + "x").status_code == 404
     assert confirm(browser, "http://testserver/confirm/nonsense").status_code == 404
+    # Staff replacing the sign-up link shuts the sign-ups made through it too.
+    staff = APIClient()
+    staff.force_authenticate(User.objects.get(username="julian@adforge.test"))
+    assert staff.post("/api/auth/sign-up-link/").status_code == 201
+    assert confirm(browser, link).status_code == 404
     assert browser.get("/api/auth/me/").status_code == 401
-    assert SignUp.objects.get(user__username="hilla@shop.test").confirmed_at is None
+    assert not User.objects.filter(username="hilla@shop.test").exists()
 
 
-def test_signing_up_again_before_confirming_mails_a_fresh_link_and_keeps_the_password() -> None:
+def test_two_sign_ups_for_one_email_make_one_account_from_the_link_clicked() -> None:
+    # Someone signs up first with an email that isn't theirs; the owner signs up after.
     signed_up_through_the_shared_link()
     staff = APIClient()
     staff.force_authenticate(User.objects.get(username="julian@adforge.test"))
     token = token_of(shared_link(staff))
-    a_minute_later()
-
-    browser, status_code, body = sign_up(token, "hilla@shop.test", "another password 123")
+    browser, status_code, body = sign_up(token, "hilla@shop.test", "the owner's password")
     assert (status_code, body) == (201, CHECK_EMAIL)
-    assert len(mails_to("hilla@shop.test")) == 2
-    assert User.objects.get(username="hilla@shop.test").check_password(PASSWORD)
-    assert browser.get("/api/auth/me/").status_code == 401
+    # A fresh link goes at once, even within the minute: it is this sign-up's only way in.
+    first_link, owners_link = (link_in(m, "confirm") for m in mails_to("hilla@shop.test"))
 
-    # Once confirmed, the email is taken like any other.
     confirmed(browser, "hilla@shop.test")
+    [hilla] = User.objects.filter(username="hilla@shop.test")
+    assert hilla.check_password("the owner's password")
+    assert not hilla.check_password(PASSWORD)
+    assert SignUp.objects.get(user=hilla).link.token == token
+    # The other sign-up is gone: its link and password make nothing.
+    assert confirm(APIClient(), first_link).status_code == 404
+    _, answer = sign_in("hilla@shop.test")
+    assert answer.json() == {"detail": "That email and password don't match."}
+    assert confirm(APIClient(), owners_link).status_code == 404
+
+    # The email is taken like any other now.
     _, status_code, body = sign_up(token, "hilla@shop.test")
     assert (status_code, body) == (400, {"email": [TAKEN]})
 
 
-def test_send_again_mails_only_an_unconfirmed_account_at_most_once_a_minute() -> None:
+def test_send_again_mails_only_a_waiting_sign_up_at_most_once_a_minute() -> None:
     signed_up_through_the_shared_link()
     account("owner@shop.test")
 
@@ -632,15 +648,17 @@ def test_send_again_and_forgot_password_are_throttled() -> None:
         assert answers == [204] * 10 + [429], path
 
 
-def test_accounts_staff_made_are_confirmed() -> None:
+def test_accounts_staff_made_need_no_email_confirm() -> None:
     # Made before confirming existed, from an emailed invite, or by the invite command.
     account("before@shop.test")
     invite = Invite.objects.create(email="emailed@shop.test")
-    assert APIClient().post(f"/api/auth/invites/{invite.token}/", {"password": PASSWORD})
+    used = APIClient().post(f"/api/auth/invites/{invite.token}/", {"password": PASSWORD})
+    assert used.status_code == 200
     printed = StringIO()
     call_command("invite", "command@shop.test", site="http://testserver", stdout=printed)
-    APIClient().post(
-        f"/api/auth/invites/{token_of(printed.getvalue().strip())}/", {"password": PASSWORD}
+    command = token_of(printed.getvalue().strip())
+    assert (
+        APIClient().post(f"/api/auth/invites/{command}/", {"password": PASSWORD}).status_code == 200
     )
     for email in ["before@shop.test", "emailed@shop.test", "command@shop.test"]:
         _, answer = sign_in(email)
@@ -648,32 +666,15 @@ def test_accounts_staff_made_are_confirmed() -> None:
     assert mail.outbox == []
 
 
-def test_a_staff_reset_link_confirms_an_unconfirmed_account() -> None:
+def test_a_staff_link_made_account_wins_over_a_waiting_sign_up() -> None:
     signed_up_through_the_shared_link()
+    link = link_in(mails_to("hilla@shop.test")[0], "confirm")
     invite = Invite.objects.create(email="hilla@shop.test")
     chosen = APIClient().post(f"/api/auth/invites/{invite.token}/", {"password": "a fresh one 123"})
     assert chosen.status_code == 200
-    _, answer = sign_in("hilla@shop.test", "a fresh one 123")
-    assert answer.status_code == 200
-
-
-@pytest.mark.django_db(transaction=True)
-def test_shared_link_accounts_made_before_confirming_existed_are_confirmed() -> None:
-    from django.db import connection
-    from django.db.migrations.executor import MigrationExecutor
-
-    before = [("accounts", "0002_sign_up_link")]
-    executor = MigrationExecutor(connection)
-    try:
-        executor.migrate(before)
-        old = executor.loader.project_state(before).apps
-        user = old.get_model("auth", "User").objects.create(username="old@shop.test")
-        link = old.get_model("accounts", "SignUpLink").objects.create()
-        old.get_model("accounts", "SignUp").objects.create(user_id=user.pk, link_id=link.pk)
-    finally:
-        latest = MigrationExecutor(connection)
-        latest.migrate(latest.loader.graph.leaf_nodes())
-    assert SignUp.objects.get(user__username="old@shop.test").confirmed_at is not None
+    assert confirm(APIClient(), link).status_code == 404
+    [hilla] = User.objects.filter(username="hilla@shop.test")
+    assert hilla.check_password("a fresh one 123")
 
 
 def reset_link_for(email: str) -> str:
@@ -729,15 +730,10 @@ def test_a_reset_link_runs_out_after_a_day(settings: Settings) -> None:
         assert APIClient().get(path).status_code == 404
 
 
-def test_a_reset_confirms_an_unconfirmed_account() -> None:
+def test_forgot_password_mails_nothing_for_a_sign_up_still_waiting() -> None:
     signed_up_through_the_shared_link()
-    a_minute_later()
     APIClient().post("/api/auth/password-reset/", {"email": "hilla@shop.test"}, format="json")
-    path = reset_path(reset_link_for("hilla@shop.test"))
-    browser = APIClient()
-    assert browser.post(path, {"password": "a brand new password"}).status_code == 200
-    assert browser.get("/api/auth/me/").status_code == 200
-    assert SignUp.objects.get(user__username="hilla@shop.test").confirmed_at is not None
+    assert [m.subject for m in mails_to("hilla@shop.test")] == ["Confirm your email for AdForge"]
 
 
 def test_a_mail_that_cannot_be_sent_says_so_and_is_logged(caplog: pytest.LogCaptureFixture) -> None:
@@ -751,13 +747,56 @@ def test_a_mail_that_cannot_be_sent_says_so_and_is_logged(caplog: pytest.LogCapt
         reset = APIClient().post(
             "/api/auth/password-reset/", {"email": "aryi@shop.test"}, format="json"
         )
+        signing_in = APIClient().post(
+            "/api/auth/sign-in/", {"email": "hilla@shop.test", "password": PASSWORD}, format="json"
+        )
+        again = APIClient().post(
+            "/api/auth/confirm/resend/", {"email": "hilla@shop.test"}, format="json"
+        )
     assert (status_code, body) == (503, {"detail": COULD_NOT_SEND})
-    assert reset.status_code == 503
-    assert reset.json() == {"detail": COULD_NOT_SEND}
+    assert signing_in.status_code == 503
+    assert signing_in.json() == {"detail": COULD_NOT_SEND, "confirm": True}
+    # These never say whether the account exists, even when the mail fails.
+    assert reset.status_code == again.status_code == 204
     failures = [r for r in caplog.records if r.levelname == "ERROR" and r.exc_info]
-    assert len(failures) == 2
+    assert len(failures) == 4
 
     # The minute's limit doesn't count a mail that never went: trying again sends it.
     _, status_code, body = sign_up(token_of(shared_link(browser)), "hilla@shop.test")
     assert (status_code, body) == (201, CHECK_EMAIL)
     assert len(mails_to("hilla@shop.test")) == 1
+
+
+def test_the_app_mails_at_most_its_daily_limit(caplog: pytest.LogCaptureFixture) -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(shared_link(staff))
+    with mock.patch("accounts.emails.DAILY_LIMIT", 2):
+        answers = [sign_up(token, f"shop{n}@shop.test")[1:] for n in range(3)]
+    assert answers[:2] == [
+        (201, {"email": f"shop{n}@shop.test", "confirm": True}) for n in range(2)
+    ]
+    assert answers[2] == (503, {"detail": COULD_NOT_SEND})
+    assert len(mail.outbox) == 2
+    assert any("limit of 2 emails" in r.getMessage() for r in caplog.records)
+
+
+def test_one_address_gets_at_most_its_daily_limit_of_both_kinds() -> None:
+    account("aryi@shop.test")
+    with mock.patch("accounts.emails.DAILY_LIMIT_PER_ADDRESS", 1):
+        browser = signed_up_through_the_shared_link()
+        _, status_code, _ = sign_up(
+            token_of(
+                shared_link(signed_in_client(User.objects.get(username="julian@adforge.test")))
+            ),
+            "hilla@shop.test",
+        )
+        asked = [
+            APIClient()
+            .post("/api/auth/password-reset/", {"email": "aryi@shop.test"}, format="json")
+            .status_code
+            for _ in range(2)
+        ]
+    assert status_code == 503
+    assert asked == [204, 204]
+    assert len(mails_to("hilla@shop.test")) == len(mails_to("aryi@shop.test")) == 1
+    assert browser.get("/api/auth/me/").status_code == 401

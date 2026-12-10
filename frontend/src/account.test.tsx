@@ -28,7 +28,7 @@ function fakeBackend() {
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
   // a server that can't be reached.
-  const once = new Map<string, number | "down">();
+  const once = new Map<string, { answer: number | "down"; body?: object }>();
 
   const me = (account: Account) => ({ email: account.email, is_staff: account.is_staff });
   const json = (init?: RequestInit) => JSON.parse(String(init?.body ?? "{}"));
@@ -41,8 +41,8 @@ function fakeBackend() {
     const forced = once.get(`${method} ${path}`);
     if (forced !== undefined) {
       once.delete(`${method} ${path}`);
-      if (forced === "down") throw new TypeError("Failed to fetch");
-      return Response.json({ detail: "Forced." }, { status: forced });
+      if (forced.answer === "down") throw new TypeError("Failed to fetch");
+      return Response.json(forced.body ?? { detail: "Forced." }, { status: forced.answer });
     }
 
     if (path === "/api/auth/me/") {
@@ -195,8 +195,8 @@ function fakeBackend() {
     },
     /** The session ends on the server, as when it runs out. */
     /** The next `method path` call gets this status, or fails to reach the server. */
-    answerOnce(call: string, answer: number | "down") {
-      once.set(call, answer);
+    answerOnce(call: string, answer: number | "down", body?: object) {
+      once.set(call, { answer, body });
     },
     endSession() {
       signedIn = null;
@@ -736,4 +736,29 @@ test("a used or old reset link says to ask for a new one", async () => {
 
   expect(await screen.findByText("This link has expired. Ask for a new one.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+test("a sign-in whose confirm email couldn't go still offers Send again", async () => {
+  const backend = fakeBackend();
+  backend.account("hilla@shop.example", "a long password", false, false);
+  const couldNot = "Couldn't send the email. Try again in a minute.";
+  backend.answerOnce("POST /api/auth/sign-in/", 503, { detail: couldNot, confirm: true });
+  const user = setup();
+  render(<App />);
+
+  await signInWith(user, "hilla@shop.example", "a long password");
+  expect((await screen.findByRole("alert")).textContent).toBe(couldNot);
+  expect(screen.getByRole("button", { name: "Send again" })).toBeTruthy();
+});
+
+test("a sign-in refused for another reason doesn't ask to confirm", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "pearls-forever");
+  backend.answerOnce("POST /api/auth/sign-in/", 403);
+  const user = setup();
+  render(<App />);
+
+  await signInWith(user, "aryi@shop.example", "pearls-forever");
+  expect((await screen.findByRole("alert")).textContent).toBe("Forced.");
+  expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
 });

@@ -1,11 +1,16 @@
-"""Signing in and out, and invites (spec #1211 behaviour 6-11)."""
+"""Signing in and out, invites, and the emailed confirm and reset links (spec #1211
+behaviour 6-11, ticket #1493)."""
+
+from contextlib import suppress
 
 from django.contrib import auth
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -21,7 +26,7 @@ from rest_framework.views import APIView
 from . import emails
 from .auth import signed_in
 from .emails import COULD_NOT_SEND, CouldNotSend
-from .models import Invite, SignUp, SignUpLink, confirm_email, email_confirmed
+from .models import CONFIRM_LIFETIME, Invite, PendingSignUp, SignUp, SignUpLink
 
 WRONG_SIGN_IN = "That email and password don't match."
 EMAIL_TAKEN = "That email already has an account. Sign in instead."
@@ -45,14 +50,32 @@ def _could_not_send(**more: object) -> Response:
     return Response({"detail": COULD_NOT_SEND, **more}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
-def _confirm_first(request: Request, user: User) -> Response:
+def _open_pending(email: str) -> QuerySet[PendingSignUp]:
+    """Sign-ups for `email` still waiting for their link to be clicked, newest first: made
+    within CONFIRM_LIFETIME through a link that is still live."""
+    return PendingSignUp.objects.filter(
+        email=email,
+        made_at__gt=timezone.now() - CONFIRM_LIFETIME,
+        link__turned_off_at=None,
+    ).order_by("-made_at")
+
+
+def _confirm_first(request: Request, pending: PendingSignUp) -> Response:
     """Mails the person a fresh confirm link (at most one a minute) and says so."""
     try:
-        emails.send_confirm_email(_site(request), user)
+        emails.send_confirm_email(_site(request), pending)
     except CouldNotSend:
         return _could_not_send(confirm=True)
-    detail = f"Confirm your email first. We sent a link to {user.email}."
+    detail = f"Confirm your email first. We sent a link to {pending.email}."
     return Response({"detail": detail, "confirm": True}, status=status.HTTP_403_FORBIDDEN)
+
+
+class ThrottlePostsOnly:
+    """Only tries at a password count against the sign-in limit; reading a link is free."""
+
+    def get_throttles(self) -> list[BaseThrottle]:
+        throttles: list[BaseThrottle] = super().get_throttles()  # type: ignore[misc]
+        return throttles if self.request.method == "POST" else []  # type: ignore[attr-defined]
 
 
 def invite_link(base: str, invite: Invite | SignUpLink) -> str:
@@ -74,16 +97,15 @@ class SignIn(APIView):
         given = SignInSerializer(data=request.data)
         if not given.is_valid():
             return Response({"detail": WRONG_SIGN_IN}, status=status.HTTP_400_BAD_REQUEST)
-        user = auth.authenticate(
-            request._request,
-            username=given.validated_data["email"].lower(),
-            password=given.validated_data["password"],
-        )
+        email = given.validated_data["email"].lower()
+        password = given.validated_data["password"]
+        user = auth.authenticate(request._request, username=email, password=password)
         if user is None:
+            # Signed up but never clicked the emailed link: no account yet, so say to.
+            for pending in _open_pending(email):
+                if check_password(password, pending.password):
+                    return _confirm_first(request, pending)
             return Response({"detail": WRONG_SIGN_IN}, status=status.HTTP_400_BAD_REQUEST)
-        assert isinstance(user, User)
-        if not email_confirmed(user):
-            return _confirm_first(request, user)
         auth.login(request._request, user)
         return Response(_account(user))
 
@@ -188,7 +210,7 @@ def _refused(field: str, messages: list[str]) -> Response:
     return Response({field: messages}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class InviteByToken(APIView):
+class InviteByToken(ThrottlePostsOnly, APIView):
     """Read who an invite is for (null for the shared sign-up link), or use it: an emailed
     invite makes that account (or sets a new password) and is used up; the shared link
     makes a new account for the email typed and stays live. Either signs the person in."""
@@ -196,10 +218,6 @@ class InviteByToken(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "sign-in"
-
-    def get_throttles(self) -> list[BaseThrottle]:
-        # Only tries at a password count; reading who a link is for is free.
-        return super().get_throttles() if self.request.method == "POST" else []
 
     def get(self, request: Request, token: str) -> Response:
         invite = _open_invite(token)
@@ -227,8 +245,6 @@ class InviteByToken(APIView):
             user.save()
             invite.used_at = timezone.now()
             invite.save(update_fields=["used_at"])
-            # Staff typed this email, so it is theirs to vouch for.
-            confirm_email(user)
         auth.login(request._request, user)
         return Response(_account(user))
 
@@ -238,50 +254,54 @@ class InviteByToken(APIView):
         email = given.validated_data["email"].lower()
         password = given.validated_data["password"]
         users = get_user_model().objects
-        existing = users.filter(username__iexact=email).first()
-        if existing is not None and not email_confirmed(existing):
-            # Signed up before but never confirmed: mail the link again, password kept.
-            return self._check_your_email(request, existing)
-        if existing is not None:
+        if users.filter(username__iexact=email).exists():
             return _refused("email", [EMAIL_TAKEN])
-        user = users.model(username=email, email=email, is_staff=False)
         try:
-            validate_password(password, user)
+            validate_password(password, users.model(username=email, email=email))
         except ValidationError as refused:
             return _refused("password", list(refused.messages))
-        user.set_password(password)
+        # No account until the emailed link is clicked: only this waiting sign-up.
+        with transaction.atomic():
+            link = get_object_or_404(
+                SignUpLink.objects.select_for_update(), token=token, turned_off_at=None
+            )
+            PendingSignUp.objects.filter(made_at__lte=timezone.now() - CONFIRM_LIFETIME).delete()
+            pending = PendingSignUp.objects.create(
+                email=email, password=make_password(password), link=link
+            )
         try:
-            with transaction.atomic():
-                link = get_object_or_404(
-                    SignUpLink.objects.select_for_update(), token=token, turned_off_at=None
-                )
-                user.save()
-                SignUp.objects.create(user=user, link=link)
-        except IntegrityError:  # Someone signed up with this email a moment ago.
-            return _refused("email", [EMAIL_TAKEN])
-        # Not signed in: nothing until the email is confirmed.
-        return self._check_your_email(request, user)
-
-    def _check_your_email(self, request: Request, user: User) -> Response:
-        try:
-            emails.send_confirm_email(_site(request), user)
+            emails.send_confirm_email(_site(request), pending, new=True)
         except CouldNotSend:
             return _could_not_send()
-        return Response({"email": user.email, "confirm": True}, status=status.HTTP_201_CREATED)
+        return Response({"email": email, "confirm": True}, status=status.HTTP_201_CREATED)
 
 
 class ConfirmEmail(APIView):
-    """Opened from the confirm link: confirms the email and signs the person in. A link
-    that is mangled, older than 3 days, or for an account already confirmed is 404."""
+    """Opened from the confirm link: the sign-up becomes the account, with the password
+    typed then, and the person is signed in. Every other waiting sign-up for that email is
+    dropped. A link that is mangled, older than 3 days, from a replaced sign-up link, or
+    whose email already has an account is 404."""
 
     permission_classes = [permissions.AllowAny]
 
     def post(self, request: Request, token: str) -> Response:
         _check_csrf(request)
-        user = emails.user_of_confirm_token(token)
-        if user is None or email_confirmed(user):
+        pending = emails.pending_of_confirm_token(token)
+        if pending is None or not _open_pending(pending.email).filter(pk=pending.pk).exists():
             raise Http404
-        confirm_email(user)
+        users = get_user_model().objects
+        user = users.model(username=pending.email, email=pending.email, is_staff=False)
+        user.password = pending.password
+        try:
+            with transaction.atomic():
+                if users.filter(username__iexact=pending.email).exists():
+                    raise IntegrityError("That email has an account already.")
+                user.save()
+                SignUp.objects.create(user=user, link=pending.link)
+                PendingSignUp.objects.filter(email=pending.email).delete()
+        except IntegrityError:  # Made a moment ago, by another link or staff.
+            PendingSignUp.objects.filter(email=pending.email).delete()
+            raise Http404 from None
         auth.login(request._request, user)
         return Response(_account(user))
 
@@ -299,8 +319,8 @@ def _account_for(data: object) -> User | None:
 
 
 class ResendConfirm(APIView):
-    """Send again: mails a fresh confirm link to an unconfirmed account. Always 204, so it
-    never says whether an account exists."""
+    """Send again: mails a fresh link for the newest sign-up still waiting for one with this
+    email. Always 204, so it never says whether anyone signed up with it."""
 
     permission_classes = [permissions.AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -308,12 +328,14 @@ class ResendConfirm(APIView):
 
     def post(self, request: Request) -> Response:
         _check_csrf(request)
-        user = _account_for(request.data)
-        if user is not None and not email_confirmed(user):
-            try:
-                emails.send_confirm_email(_site(request), user)
-            except CouldNotSend:
-                return _could_not_send()
+        given = EmailSerializer(data=request.data)
+        email = given.validated_data["email"].lower() if given.is_valid() else ""
+        pending = _open_pending(email).first()
+        if pending is not None:
+            # A failed send is logged; the answer stays 204 so it never tells whether
+            # anyone signed up with this email.
+            with suppress(CouldNotSend):
+                emails.send_confirm_email(_site(request), pending)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -328,23 +350,18 @@ class PasswordReset(APIView):
         _check_csrf(request)
         user = _account_for(request.data)
         if user is not None:
-            try:
+            with suppress(CouldNotSend):  # Logged; 204 either way, as above.
                 emails.send_reset_email(_site(request), user)
-            except CouldNotSend:
-                return _could_not_send()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class PasswordResetByLink(APIView):
-    """The emailed reset link: read whose it is, or choose a new password, which also
-    confirms the email (the person opened our email) and signs them in. Works once."""
+class PasswordResetByLink(ThrottlePostsOnly, APIView):
+    """The emailed reset link: read whose it is, or choose a new password, which also signs
+    the person in. Works once."""
 
     permission_classes = [permissions.AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "sign-in"
-
-    def get_throttles(self) -> list[BaseThrottle]:
-        return super().get_throttles() if self.request.method == "POST" else []
 
     def get(self, request: Request, uid: str, token: str) -> Response:
         user = emails.user_of_reset_link(uid, token)
@@ -371,6 +388,5 @@ class PasswordResetByLink(APIView):
                 return _refused("password", list(refused.messages))
             user.set_password(password)
             user.save()
-            confirm_email(user)
         auth.login(request._request, user)
         return Response(_account(user))
