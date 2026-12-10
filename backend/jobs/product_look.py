@@ -20,8 +20,8 @@ from chat.models import Message
 from gateway.gateway import call_model, charged_to
 from gateway.types import Handoff, Image
 
-from . import job_locks, library_items, notices, page, product_card
-from .library import LibraryEntry
+from . import job_locks, library_items, notices, page, product_card, product_options
+from .library import LibraryEntry, library_of
 from .models import Job, Product
 from .threads import closing_its_connection
 
@@ -88,7 +88,9 @@ photos and the page give; never a guess written as a fact. Short sentences, no h
 When the page sells a set of different-looking pieces, describe the set once and each
 different-looking piece in its own sentence naming its library photo number. When the page
 sells colours or sizes of one product, describe the shape once; the colour comes from the
-chosen option's photo."""
+chosen option's photo. When the photos show several options (each photo line names its
+option), colour_and_material gives the material and says that each option's colour is taken
+from that option's photo; never give one option's colour as the product's colour."""
 
 # The look line's parts after its first line, in order, with the label each is joined under.
 PART_LABELS = {
@@ -163,6 +165,7 @@ class _LookHandoff(Handoff):
     page_text: str
     real_size: str
     photos: list[str]
+    options: list[str]
     measuring_photo: int
     measuring_cut: str
 
@@ -193,12 +196,13 @@ def joined(parts: LookParts) -> str:
 
 
 def real_photos(job: Job) -> list[LibraryEntry]:
-    """The product's real photos, as they came (page photos and owner photos, never a video
-    frame, a face-swapped copy or a drawn picture), how-to photos left out: the product alone
-    first, then side photos, then by library number."""
+    """The product's real photos of every option, as they came (page photos and owner photos,
+    never a video frame, a face-swapped copy or a drawn picture), how-to photos left out: the
+    product alone first, then side photos, then by library number."""
     items = [
         item
-        for item in library_items.originals(job)
+        # Every option's photos: the look line is one per product, shared by ads of any option.
+        for item in library_items.originals_in(job, library_of(job), option="")
         if library_items.is_original_shop_photo(item) and item.kind != "how-to"
     ]
     return sorted(items, key=lambda item: (item.alone != "yes", item.kind != "side", item.number))
@@ -215,6 +219,12 @@ def shows_product(job: Job, sent: Iterable[tuple[int | None, bool]]) -> bool:
     planned = set(job.product_photos)
     real = {item.number for item in real_photos(job)}
     return any(view or number in planned or number in real for number, view in sent)
+
+
+def line_for_drawing(job: Job, sent: Iterable[tuple[int | None, bool]]) -> str:
+    """The look line for a drawing that sent these pictures: "" unless it draws the product
+    (`shows_product`); otherwise written now when it isn't yet."""
+    return drawing_line(job) if shows_product(job, sent) else ""
 
 
 def drawing_line(job: Job) -> str:
@@ -240,6 +250,13 @@ def start(job: Job) -> None:
     except RuntimeError:
         # A worker shutting down leaves it pending: the first drawing of the product writes it.
         logger.exception("Job %s: the look line could not be queued", job.pk)
+        notices.post_notice(
+            product,
+            notices.PRODUCT_LOOK_FALLBACK,
+            "The look line couldn't be queued after the page read; the first drawing of the "
+            "product writes it.",
+            Message.Level.PROBLEM,
+        )
 
 
 def _write_in_background(job: Job) -> None:
@@ -259,6 +276,14 @@ def ensure(job: Job) -> str:
         if product.product_look_status in (READY, FAILED):
             return look_of(product)
         product = _after_the_card(product)
+        if product.product_card_status == product_card.PENDING:
+            notices.post_notice(
+                product,
+                notices.PRODUCT_LOOK_WITHOUT_CARD,
+                f"The Product card was still being written after {CARD_WAIT_SECONDS} s, so the "
+                "look line is written without the card's real size.",
+                Message.Level.INFO,
+            )
         photos = real_photos(job)[:MOST_PHOTOS]
         if not photos:
             _failed(product, "no real photo of the product is in the library")
@@ -285,12 +310,19 @@ def _after_the_card(product: Product) -> Product:
 
 def write(job: Job, product: Product, photos: list[LibraryEntry]) -> Written:
     """Measure, then write the look line's parts from `photos` and the measuring cut."""
-    measuring, cut = _measuring_cut(job, product, photos)
+    measuring, cut, whole = _measuring_cut(job, product, photos)
+    shown = (
+        f"Measuring photo (library photo {measuring.number}, whole, enlarged: the product "
+        "couldn't be boxed)"
+        if whole
+        else f"Measuring cut (library photo {measuring.number}, enlarged)"
+    )
     handoff = _LookHandoff(
         product_url=product.product_url,
         page_text=page.for_model(product.page_text_full or product.page_text),
         real_size=product.real_size,
         photos=[library_items.library_line(item) for item in photos],
+        options=product_options.shown_names(job),
         measuring_photo=measuring.number,
         measuring_cut=cut,
     )
@@ -302,7 +334,7 @@ def write(job: Job, product: Product, photos: list[LibraryEntry]) -> Written:
         output=WrittenLook,
         images=[
             *_photo_images(photos),
-            Image(f"Measuring cut (library photo {measuring.number}, enlarged)", cut),
+            Image(shown, cut),
         ],
         pay_once=True,
     )
@@ -311,9 +343,9 @@ def write(job: Job, product: Product, photos: list[LibraryEntry]) -> Written:
 
 def _measuring_cut(
     job: Job, product: Product, photos: list[LibraryEntry]
-) -> tuple[LibraryEntry, str]:
-    """The measuring photo and the product cut out of it, enlarged; the first real photo used
-    whole when the pick fails."""
+) -> tuple[LibraryEntry, str, bool]:
+    """The measuring photo and the product cut out of it, enlarged, and whether the pick
+    failed so the first real photo is used whole (a developer notice says why)."""
     name = f"product-looks/{product.pk}/measuring-cut.png"
     try:
         picked = call_model(
@@ -329,10 +361,17 @@ def _measuring_cut(
             pay_once=True,
         )
         measuring = next(item for item in photos if item.number == picked.photo)
-        return measuring, cut(measuring.file, picked.box, name)
+        return measuring, cut(measuring.file, picked.box, name), False
     except Exception as error:
         logger.warning("Job %s: the measuring pick failed: %s", job.pk, error)
-        return photos[0], cut(photos[0].file, WHOLE, name)
+        notices.post_notice(
+            product,
+            notices.PRODUCT_LOOK_FALLBACK,
+            "The measuring photo couldn't be picked, so the look line is measured on library "
+            f"photo {photos[0].number} whole: {error}",
+            Message.Level.PROBLEM,
+        )
+        return photos[0], cut(photos[0].file, WHOLE, name), True
 
 
 def _photo_images(photos: list[LibraryEntry]) -> list[Image]:

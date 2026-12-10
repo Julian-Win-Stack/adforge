@@ -55,12 +55,8 @@ def make_end_picture(
         prompt = str(previous.handoff["prompt"])
     else:
         # An end picture of a product shot carries the product's look line, as its start did.
-        look = (
-            product_look.drawing_line(scene.job)
-            if product_look.shows_product(
-                scene.job, ((photo.library_number, photo.page_view) for photo in photos)
-            )
-            else ""
+        look = product_look.line_for_drawing(
+            scene.job, ((photo.library_number, photo.page_view) for photo in photos)
         )
         prompt = with_ad_look(scene.job, edit_prompt(form, [photo.line for photo in sent], look))
         mark_picture_request(step, prompt)

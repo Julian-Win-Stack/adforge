@@ -32,7 +32,7 @@ NO_KNOWN_SIZE = "The Product card couldn't be written. Scenes will be drawn with
 _SCREENSHOT_LABEL = "Checked page screenshot"
 # The look line (jobs.product_look) as the Product card shows it to the Producer.
 LOOK_LINE = (
-    "Look (the app's reading of the shop's real photos; code adds it to every drawing of the "
+    "Look line (the app's reading of the shop's real photos; code adds it to every drawing of the "
     "product; the owner can correct it): {look}"
 )
 CardLine = Literal["name", "brand", "real_size", "behaviour"]

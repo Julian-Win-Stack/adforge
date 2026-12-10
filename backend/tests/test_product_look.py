@@ -3,6 +3,7 @@ the Product card, and added by code to every drawing of the product. Outside cal
 
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -32,7 +33,7 @@ from .test_scene_pictures import PICTURE_PASSES
 pytestmark = pytest.mark.django_db(transaction=True)
 
 LOOK = product_look.joined(product_look.LookParts.model_validate(LOOK_WRITTEN))
-LOOK_START = "What the product looks like in the shop's real photos: "
+LOOK_START = product_look.DRAWING_LINE.split("{", 1)[0]
 
 
 def drawn_prompt(purpose: str = "draw_scene_picture") -> str:
@@ -67,7 +68,7 @@ def test_reading_a_page_writes_the_look_line_from_its_real_photos_and_the_card_s
         product.product_look.index(label) for label in shown
     )
     # The twelfth part was empty, so it adds nothing.
-    assert "Anything else" not in product.product_look
+    assert product_look.PART_LABELS["anything_else"] not in product.product_look
     parts = product_look.saved_parts(product)
     assert parts is not None and parts.model_dump() == {
         name: LOOK_WRITTEN[name] for name in product_look.LookParts.model_fields
@@ -100,7 +101,12 @@ def catalog_model(purpose: str) -> str:
 
 @pytest.mark.usefixtures("producer_starts_page_read")
 def test_a_failed_measuring_pick_still_writes_the_look_line_from_the_first_real_photo_whole(
-    fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    product_page_url: str,
+    say: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def refuse(_: Any) -> dict[str, Any]:
         raise UnusableReply("The picker couldn't answer.", input_tokens=1, output_tokens=1)
@@ -114,7 +120,9 @@ def test_a_failed_measuring_pick_still_writes_the_look_line_from_the_first_real_
     assert product.product_look == LOOK
     [written] = ModelCall.objects.filter(purpose=product_look.PURPOSE)
     first = written.images[0]["label"].removeprefix("Library photo ")
-    assert written.images[-1]["label"] == f"Measuring cut (library photo {first}, enlarged)"
+    assert written.images[-1]["label"].startswith(f"Measuring photo (library photo {first}, whole")
+    [(_, text)] = recorded(api, session_id, kind=notices.PRODUCT_LOOK_FALLBACK.name)
+    assert "The picker couldn't answer." in text
 
 
 # --- Added to every drawing of the product -----------------------------------------------------
@@ -184,7 +192,10 @@ def test_a_scene_that_shows_no_product_gets_no_look_line(
 
 @pytest.mark.usefixtures("saved_plan")
 def test_a_drawing_asked_while_the_look_line_is_written_waits_and_carries_it(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     writing = threading.Event()
     release = threading.Event()
@@ -200,15 +211,25 @@ def test_a_drawing_asked_while_the_look_line_is_written_waits_and_carries_it(
     product_look.start(Job.objects.get())
     assert writing.wait(10)
     assert Product.objects.get().product_look_status == product_look.PENDING
+    asked = threading.Event()
+    ensure = product_look.ensure
+
+    def asked_while_writing(job: Job) -> str:
+        asked.set()
+        return ensure(job)
+
+    monkeypatch.setattr(product_look, "ensure", asked_while_writing)
     fake_model.respond("produce", turn(calls=[draw()]))
     say("Draw the first scene.")
-    timer = threading.Timer(0.5, release.set)
-    timer.start()
+    # The writer is let go only once the drawing has asked for the look line.
+    releaser = threading.Thread(target=lambda: asked.wait(20) and release.set())
+    releaser.start()
     try:
         steps.run_held()
     finally:
         release.set()
-        timer.join()
+        releaser.join()
+    assert asked.is_set()
 
     assert drawing_line() in drawn_prompt()
     assert LOOK in drawn_prompt()
@@ -313,6 +334,58 @@ def test_changing_one_saved_part_changes_only_it_and_the_next_drawing_carries_it
     assert product_look.DRAWING_LINE.format(look=after) in drawn_prompt()
 
 
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_a_product_read_before_the_look_line_gets_it_when_its_page_is_read_again(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None]
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    reading(fake_model, product_page_url)
+    say(f"Make an ad for {product_page_url}")
+    _settled()
+    Product.objects.update(product_look="", product_look_parts={}, product_look_status="")
+
+    reading(fake_model, product_page_url)
+    say("Read the same page again.")
+    assert _settled().product_look == LOOK
+    assert Product.objects.get().product_look_status == product_look.READY
+
+
+@pytest.mark.usefixtures("saved_plan")
+def test_a_card_still_written_is_waited_for_a_while_then_the_look_line_goes_without_it(
+    api: APIClient, session_id: str, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(product_look, "CARD_WAIT_SECONDS", 0.2)
+    Product.objects.update(product_card_status=product_card.PENDING, real_size="")
+    assert product_look.ensure(Job.objects.get()) == LOOK
+    [(_, text)] = recorded(api, session_id, kind=notices.PRODUCT_LOOK_WITHOUT_CARD.name)
+    assert "real size" in text
+
+
+@pytest.mark.usefixtures("saved_plan")
+def test_a_look_line_that_couldnt_be_queued_is_written_at_the_first_product_drawing(
+    api: APIClient,
+    session_id: str,
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = ThreadPoolExecutor(max_workers=1)
+    closed.shutdown()
+    monkeypatch.setattr(product_look, "_writing", closed)
+    product_look.start(Job.objects.get())
+    assert Product.objects.get().product_look_status == product_look.PENDING
+    assert recorded(api, session_id, kind=notices.PRODUCT_LOOK_FALLBACK.name)
+
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Draw the first scene.")
+    steps.run_held()
+    assert drawing_line() in drawn_prompt()
+    assert Product.objects.get().product_look_status == product_look.READY
+
+
 # --- Pure logic --------------------------------------------------------------------------------
 
 
@@ -322,16 +395,20 @@ def test_the_parts_join_in_order_under_their_labels_leaving_empty_ones_out() -> 
             **{name: f"{name} words." for name in product_look.LookParts.model_fields},
             "what_it_is": "  A thing  ",
             "printed_words": " ",
-            "anything_else": "a small dent on the back",
         }
     )
-    assert product_look.joined(parts) == (
-        "A thing. Parts: parts words. Size: size words. Proportions: proportions words. "
-        "Depth: depth words. Edges and surface: edges_and_surface words. How the parts join: "
-        "joins words. What most products of this kind have that this one doesn't: missing "
-        "words. Colour and material: colour_and_material words. Sides the photos show: sides "
-        "words. Anything else: a small dent on the back."
+    expected = " ".join(
+        ["A thing."]
+        + [
+            f"{label}: {name} words."
+            for name, label in product_look.PART_LABELS.items()
+            if name != "printed_words"
+        ]
     )
+    assert product_look.joined(parts) == expected
+    assert list(product_look.PART_LABELS) == [
+        name for name in product_look.LookParts.model_fields if name != "what_it_is"
+    ]
 
 
 def _settled() -> Product:

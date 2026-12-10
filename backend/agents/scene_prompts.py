@@ -124,8 +124,8 @@ def edit_prompt(edit: PictureEdit, picture_jobs: Sequence[str], look: str = "") 
                 f"Edit image 1. Keep {keep} exactly the same." if keep else "Edit image 1.",
                 f"Change only this: {_box(edit.change)}" if _box(edit.change) else "",
                 "Keep everything else as it is in image 1.",
-                *map(_box, picture_jobs),
                 look,
+                *map(_box, picture_jobs),
                 PRODUCT_DESIGN_LINE,
             ],
         )

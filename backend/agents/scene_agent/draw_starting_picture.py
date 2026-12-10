@@ -290,12 +290,8 @@ def draw_starting_picture(
             )
             # Code adds the product's look line, written once from its real photos, to a
             # picture that draws the product (ADR 0030); a drawing waits for it.
-            look = (
-                product_look.drawing_line(scene.job)
-                if product_look.shows_product(
-                    scene.job, ((photo.library_number, photo.page_view) for photo in evidence)
-                )
-                else ""
+            look = product_look.line_for_drawing(
+                scene.job, ((photo.library_number, photo.page_view) for photo in evidence)
             )
             prompt = (
                 edit_prompt(form, jobs, look)
