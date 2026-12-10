@@ -5,6 +5,7 @@ this endpoint and can be shown or answered using their original choices.
 """
 
 import copy
+import logging
 import math
 from collections.abc import Collection, Sequence
 from datetime import datetime
@@ -62,6 +63,8 @@ _NO_PHOTO_NEXT = (
     "Show a replacement Ideas card offering options that have usable photos. "
     "If none can be shown, wait for a usable photo."
 )
+
+logger = logging.getLogger(__name__)
 
 
 def saved_card_answer(call: ToolCall) -> str:
@@ -424,6 +427,10 @@ class ShowPlanCard(Tool):
             messages.add(session, role=Message.Role.AGENT, plan_card=card.pk)
             if changed:
                 notices.record(session, notices.PLAN_CARD_ADJUSTED, result, Message.Level.INFO)
+            first_ad = Job.objects.filter(session=session).order_by("number").first()
+            if first_ad is not None:
+                # The owner sees the look line with the first plan (#1519).
+                transaction.on_commit(lambda: _show_look(first_ad))
         return result
 
     def _tidied(self, job: Job) -> tuple[Self, list[str]]:
@@ -2374,3 +2381,18 @@ def _taken(session: Session, card: PlanCard | None, ads: list[Job], *, acknowled
 def _owner_idea(selection: dict[str, Any]) -> str:
     words = selection.get("owner_idea", selection.get("idea"))
     return words if isinstance(words, str) else ""
+
+
+def _show_look(job: Job) -> None:
+    import threading
+
+    from jobs import product_look
+    from jobs.threads import closing_its_connection
+
+    def work() -> None:
+        try:
+            closing_its_connection(product_look.show_owner, job)
+        except Exception:
+            logger.exception("Job %s: the look line wasn't shown", job.pk)
+
+    threading.Thread(target=work, daemon=True, name="show-look").start()

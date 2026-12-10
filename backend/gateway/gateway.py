@@ -967,6 +967,7 @@ def edit_picture(
     keep_shape: bool = False,
     details: dict[str, Any] | None = None,
     quality: PictureQuality | None = None,
+    size: str | None = None,
 ) -> str:
     """Have a model make a picture from `pictures`, given by their keys in the file store,
     as `prompt` says. Each is sent whole, not shrunk: they are what the new picture is made
@@ -976,13 +977,13 @@ def edit_picture(
     record for the caller."""
     before_paying(purpose)
     handoff = PictureEditHandoff(
-        prompt=prompt, pictures=list(pictures), details=details or {}, quality=quality
+        prompt=prompt, pictures=list(pictures), details=details or {}, quality=quality, size=size
     )
     model = catalog.MODEL_FOR_PURPOSE[purpose]
 
     def edit(provider: PictureProvider, on_azure: bool) -> Picture:
         given = [_upright(file_store.read(key)) for key in handoff.pictures]
-        size = EDIT_SIZE
+        size = handoff.size or EDIT_SIZE
         if keep_shape:
             with PIL.Image.open(io.BytesIO(given[0])) as first:
                 size = catalog.edit_size(*first.size)

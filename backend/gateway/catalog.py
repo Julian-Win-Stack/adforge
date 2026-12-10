@@ -44,6 +44,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # A photo the picker never saw gets the picker's fixed fields from the same model, as the
     # picker gives them for the photos it picks (spec #210 point 1).
     "label_photo": "gpt-6.2-sol",
+    # The look line: what the product really looks like, from its real photos (#1519).
+    "write_product_look": "gpt-6.2-sol",
     # Whether a library picture may be shown on screen as it is (jobs.on_screen_check): the
     # labelling call's model, which sees the same pictures.
     "check_on_screen": "gpt-6.2-sol",
@@ -123,6 +125,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "extend_real_photo": "gpt-image-2.5-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
     "new_place_real_photo": "gpt-image-2.5-sunburst",
+    # One wide picture holding an ad's product shots side by side, cut into panels (#1519).
+    "draw_product_shots": "gpt-image-2.5-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).

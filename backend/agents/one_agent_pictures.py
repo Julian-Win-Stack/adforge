@@ -352,6 +352,10 @@ def starting_picture_work(step: SceneStep) -> ProducedItem:
             raise
     if step.tool_call.tool == EditScenePicture.name:
         return edit_picture(step)
+    from . import product_shots
+
+    if step.tool_call.tool == product_shots.PANEL_TOOL:
+        return product_shots.draw_panel(step)
     return one_agent_scenes.draw(step)
 
 

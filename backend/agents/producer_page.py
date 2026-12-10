@@ -18,6 +18,7 @@ from jobs import (
     page_branding,
     photos,
     product_card,
+    product_look,
     product_options,
     step_lines,
 )
@@ -107,7 +108,9 @@ def _owner_wants_card_line_cleared(line: product_card.CardLine, quote: str) -> b
 
 class CorrectProductCard(Tool):
     """Correct one Product card line for every ad in the chat when the shop owner says it is wrong.
-    Costs nothing."""
+    Costs nothing. The look line is the app's reading of the real photos, added by code to
+    every drawing of the product: when the owner corrects how the product looks, give the
+    whole corrected look line in value (owner_quote and replaces are not checked for it)."""
 
     name = "correct_product_card"
 
@@ -129,6 +132,18 @@ class CorrectProductCard(Tool):
 
     def run(self, call: ToolCall) -> str:
         value = normalised_note(self.value)
+        if self.line == "look":
+            # No guardrail on the look line yet (#1519): any new text is kept.
+            product = Product.objects.filter(session=call.session).first()
+            if product is None or not value:
+                raise Refused("read the product page and give the whole corrected look line.")
+            product_look.correct(product, value)
+            product.refresh_from_db()
+            result = f"Corrected the look line.\n\n{product_card.for_producer(product)}".strip()
+            call.result = result
+            call.answer = "made"
+            call.save(update_fields=["result", "answer"])
+            return result
         self._check_owner_words(call, value)
         product = Product.objects.filter(session=call.session).first()
         if product is None:
@@ -310,6 +325,7 @@ class ReadPage(Tool):
             # job's library: they join it now.
             add_kept_photos(job)
             product_card.resume(job)
+            product_look.start(job)
             if page_video_watch.resume(job, retry_failed=True):
                 return (
                     f"{self.link} was already read for this ad. "
@@ -458,6 +474,8 @@ class ReadPage(Tool):
         with transaction.atomic():
             keep_page(job, download, product_page, filtered)
             page_video_watch.prepare(job, picked.videos, page_url=download.final_url)
+        # The look line is written from the real photos beside the rest (#1519).
+        transaction.on_commit(lambda: product_look.start(job))
         if messages.page_panel_wanted(call.session):
             post_notice(
                 job,

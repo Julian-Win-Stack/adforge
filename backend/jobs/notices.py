@@ -197,6 +197,12 @@ FIRST_REPLY_FAILED = _developer("first_reply_failed", product_wide=True)
 SAVED_DECLARED_DATA_UNREADABLE = _developer("saved_declared_data_unreadable", product_wide=True)
 PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_wide=True)
 PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)
+# The look line (prototype #1519): written once from the real photos; drawings go without it.
+PRODUCT_LOOK_FAILED = _developer("product_look_failed", product_wide=True)
+# The look line shown to the owner with the first plan, so they can correct it.
+PRODUCT_LOOK_SHOWN = _owner("product_look_shown", failure=False, product_wide=True)
+# A wide picture of an ad's product shots, drawn and cut into panels (prototype #1519).
+PRODUCT_SHOTS_DRAWN = _developer("product_shots_drawn", failure=False)
 SHOP_LOGO_MISSING = _developer("shop_logo_missing", failure=False, product_wide=True)
 PAGE_BRANDING_FAILED = _developer("page_branding_failed", product_wide=True)
 PAGE_BRANDING_RECOVERED = _developer("page_branding_recovered", failure=False, product_wide=True)

@@ -177,6 +177,20 @@ class Product(models.Model):
         blank=True,
         help_text="Product card lines the owner corrected, kept when the page fills other lines.",
     )
+    product_look = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="What the product really looks like, written once from the shop's real photos "
+        "(the look line). Code adds it to every drawing of the product.",
+    )
+    product_look_status = models.CharField(
+        max_length=10,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="pending, ready or failed; blank before the look line is started.",
+    )
     legacy_job_inputs = models.JSONField(
         default=dict,
         blank=True,

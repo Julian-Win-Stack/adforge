@@ -432,6 +432,8 @@ class PictureEditHandoff(Handoff):
     prompt: str = Field(min_length=1)
     pictures: list[str] = Field(min_length=1)
     quality: PictureQuality | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The size to draw at, "<width>x<height>", when not the usual tall picture (#1519).
+    size: str | None = Field(default=None, exclude_if=lambda value: value is None)
     # Caller context kept with the drawing request, never sent to the picture model.
     details: dict[str, Any] = Field(default_factory=dict, exclude_if=lambda value: not value)
 

@@ -24,6 +24,7 @@ from jobs import (
     library_items,
     notices,
     on_screen_check,
+    product_look,
     scene_references,
     side_photos,
     step_lines,
@@ -60,6 +61,8 @@ class Pick(BaseModel):
         description="True only when redrawing the shop model from the original shop photo "
         "named in this drawn using shot, to keep the person, clothes, setting and product.",
     )
+    # Code's own mark: a real photo sent as the product, as it came (#1519).
+    as_product: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class ProsePicture(BaseModel):
@@ -198,6 +201,8 @@ def draw_starting_picture(
         item = (
             original
             if pick.whole_shop_model
+            else product_look.as_sent(scene.job, original)
+            if pick.as_product
             else swapped(scene, list(originals.values()), original)
         )
         photos.append(
@@ -287,14 +292,17 @@ def draw_starting_picture(
                 if is_key_moment and scene.job.key_moment_face
                 else ""
             )
+            # Code adds the product's look, written once from its real photos (#1519).
+            look = product_look.drawing_line(scene.job) if product_look.ensure(scene.job) else ""
             prompt = (
-                edit_prompt(form, jobs)
+                "\n".join(part for part in [edit_prompt(form, jobs), look] if part)
                 if isinstance(form, PictureEdit)
                 else "\n".join(
                     part
                     for part in [
                         *jobs,
                         form.description,
+                        look,
                         action,
                         face,
                         setting,

@@ -30,8 +30,8 @@ READY = "ready"
 FAILED = "failed"
 NO_KNOWN_SIZE = "The Product card couldn't be written. Scenes will be drawn without a known size."
 _SCREENSHOT_LABEL = "Checked page screenshot"
-CardLine = Literal["name", "brand", "real_size", "behaviour"]
-_LINE_FIELDS: dict[CardLine, tuple[str, int | None]] = {
+CardLine = Literal["name", "brand", "real_size", "behaviour", "look"]
+_LINE_FIELDS: dict[str, tuple[str, int | None]] = {
     "name": ("product_name", 200),
     "brand": ("brand", 200),
     "real_size": ("real_size", 300),
@@ -96,6 +96,11 @@ def for_producer(product: Product) -> str:
         ("Physical behaviour", card.behaviour),
     )
     lines = ["Product card:", *(f"{label}: {value}" for label, value in facts if value)]
+    if look := product.product_look.strip():
+        lines.append(
+            f"Look (the app's reading of the real photos; code adds it to every drawing of the "
+            f"product; the owner can correct it): {look}"
+        )
     if failure:
         lines.append(failure)
     return "\n".join(lines)

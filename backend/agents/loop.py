@@ -1828,7 +1828,10 @@ def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
     )
     return (
         SceneStep.objects.filter(
-            tool_call__session=session, tool_call__agent=agent.name, finished_at__isnull=False
+            tool_call__session=session,
+            # A wide picture's panels are code's own calls for the Producer (#1519).
+            tool_call__agent__in=[agent.name, f"{agent.name}_panel"],
+            finished_at__isnull=False,
         )
         .exclude(status=SceneStep.Status.CANCELLED, result="")
         .exclude(Q(scene__job__dropped_at__isnull=False) & unread_at_drop)
