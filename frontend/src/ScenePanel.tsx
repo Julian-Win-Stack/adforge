@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, isVideoFile } from "./api";
-import type { CardPicture, CardStartingPicture, CardVersion } from "./api";
+import type { CardVersion } from "./api";
 import { CheckIcon, CrossIcon, DashIcon, ImageIcon } from "./icons";
 import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { ATTACHMENT_TYPES, Thumb, pastedPhotos } from "./photos";
@@ -37,11 +37,6 @@ export function SceneCardView({
   const pictures = work.pictures.get(card.scene) ?? [];
   const firstPicture = pictures[0];
   const startingPicture = card.picture?.url ?? firstPicture?.url;
-  const hasClip = versions.length > 0 || card.clips.length > 0;
-  const showPictures =
-    pictures.length > 1 ||
-    (firstPicture?.ends.length ?? 0) > 0 ||
-    (hasClip && firstPicture?.clips.length === 0);
   const onUse = (version: number) => work.putInAd(card.scene, version);
   const note = work.drafts.get(card.scene) ?? "";
   const [picked, setPicked] = useState<{ number: number | null; request?: number } | null>(null);
@@ -258,14 +253,6 @@ export function SceneCardView({
           )}
         </div>
       )}
-      {showPictures ? (
-        <KeptPictures name={name} pictures={pictures} />
-      ) : (
-        layout === "card" &&
-        firstPicture && (
-          <span className="scene-picture-label">Starting picture {firstPicture.number}</span>
-        )
-      )}
       {preview ? (
         <div className="scene-preview" role="group" aria-label={`Previewing v${preview.number}`}>
           <CheckLine key={preview.number} version={preview} />
@@ -378,38 +365,6 @@ export function SceneCardView({
         onRemoveAttachment={(index) => work.removeAttachment(card.scene, index)}
       />
     </article>
-  );
-}
-
-function KeptPictures({ name, pictures }: { name: string; pictures: CardStartingPicture[] }) {
-  return (
-    <ol className="scene-pictures" aria-label={`${name}'s pictures`}>
-      {pictures.map((start) => (
-        <li key={start.number} aria-label={`Starting picture ${start.number} and its end pictures`}>
-          <KeptPicture name={`Starting picture ${start.number}`} picture={start} />
-          {start.ends.map((end) => (
-            <KeptPicture key={end.number} name={`End picture ${end.number}`} picture={end} />
-          ))}
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function KeptPicture({ name, picture }: { name: string; picture: CardPicture }) {
-  const clips = picture.clips;
-  return (
-    <div className="scene-picture">
-      <a href={picture.url} target="_blank" rel="noreferrer">
-        <img src={picture.url} alt="" loading="lazy" />
-        <span>{name}</span>
-      </a>
-      {clips.length > 0 && (
-        <span className="scene-picture-label">
-          {clips.length === 1 ? "Clip" : "Clips"} {clips.join(", ")}
-        </span>
-      )}
-    </div>
   );
 }
 
