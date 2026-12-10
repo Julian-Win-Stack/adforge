@@ -9,6 +9,7 @@ import {
   confirmEmail,
   makeInvite,
   newSignUpLink,
+  newOnePersonLink,
   readInvite,
   readPasswordReset,
   readSignUpLink,
@@ -579,6 +580,7 @@ function LinkRow({ label, link }: { label: string; link: string }) {
  * it, and a one-use link to reset someone's password. */
 export function InviteDialog({ onClose }: { onClose: () => void }) {
   const [shared, setShared] = useState<string | null>(null);
+  const [onePerson, setOnePerson] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [reset, setReset] = useState<{ email: string; link: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -609,6 +611,19 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       setShared(await newSignUpLink());
+    } catch (e) {
+      setError(said(e));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function makeOnePerson() {
+    if (sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      setOnePerson(await newOnePersonLink());
     } catch (e) {
       setError(said(e));
     } finally {
@@ -671,6 +686,21 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
               Make a new link
             </button>
             <span className="gate-hint">The old link stops working.</span>
+          </div>
+        </div>
+        <div className="invite-dialog-part">
+          <h3>Link for one person</h3>
+          <div className="gate-form">
+            <p className="invite-dialog-text">Works for one person, once, for 14 days.</p>
+            {onePerson !== null && <LinkRow label="One-person link" link={onePerson} />}
+            <button
+              type="button"
+              className={onePerson === null ? "text-button primary" : "text-button"}
+              disabled={sending}
+              onClick={() => void makeOnePerson()}
+            >
+              Make link
+            </button>
           </div>
         </div>
         <div className="invite-dialog-part">

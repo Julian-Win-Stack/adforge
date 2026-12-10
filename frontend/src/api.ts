@@ -544,6 +544,13 @@ export async function newSignUpLink(): Promise<string> {
   return (await readJson<{ link: string }>(response)).link;
 }
 
+/** Staff only: makes a new one-person sign-up link: it works for one account, within 14
+ * days. The shared link is left as it is. */
+export async function newOnePersonLink(): Promise<string> {
+  const response = await apiFetch("/api/auth/one-person-links/", jsonRequest("POST", {}));
+  return (await readJson<{ link: string }>(response)).link;
+}
+
 function shareAddress(sessionId: string, message: number, position: number): string {
   return `/api/sessions/${sessionId}/messages/${message}/attachments/${position}/share/`;
 }

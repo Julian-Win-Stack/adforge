@@ -210,6 +210,89 @@ def test_a_new_shared_link_turns_the_old_one_off() -> None:
     assert status_code == 201
 
 
+def one_person_link(staff: APIClient) -> str:
+    made = staff.post("/api/auth/one-person-links/")
+    assert made.status_code == 201, made.json()
+    link: str = made.json()["link"]
+    return link
+
+
+def test_each_one_person_link_is_new_and_leaves_the_shared_link_alone() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    shared = shared_link(staff)
+    first, second = one_person_link(staff), one_person_link(staff)
+    assert first.startswith("http://testserver/invite/")
+    assert len({first, second, shared}) == 3
+    assert shared_link(staff) == shared
+    for link in (first, second, shared):
+        assert APIClient().get(f"/api/auth/invites/{token_of(link)}/").json() == {"email": None}
+
+
+def test_a_one_person_link_makes_one_account_and_is_then_used_up() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(one_person_link(staff))
+    other, status_code, _ = sign_up(token, "friend@shop.test")
+    assert status_code == 201
+    browser, status_code, body = sign_up(token, "Hilla@Shop.test")
+    assert (status_code, body) == (201, CHECK_EMAIL)
+    assert not User.objects.filter(username="hilla@shop.test").exists()
+
+    browser = confirmed(browser, "hilla@shop.test")
+    assert browser.get("/api/auth/me/").json() == {"email": "hilla@shop.test", "is_staff": False}
+    assert SignUp.objects.get(user__username="hilla@shop.test").link.token == token
+
+    # Used up: the link is dead, and so is every other sign-up waiting on it.
+    assert APIClient().get(f"/api/auth/invites/{token}/").status_code == 404
+    _, status_code, _ = sign_up(token, "late@shop.test")
+    assert status_code == 404
+    assert confirm(other, link_in(mails_to("friend@shop.test")[0], "confirm")).status_code == 404
+    assert not User.objects.filter(username="friend@shop.test").exists()
+    # The shared link still works.
+    _, status_code, _ = sign_up(token_of(shared_link(staff)), "aryi@shop.test")
+    assert status_code == 201
+
+
+def test_a_one_person_link_can_be_filled_in_again_to_fix_a_typo() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(one_person_link(staff))
+    _, status_code, _ = sign_up(token, "hila@shop.test")
+    assert status_code == 201
+    browser, status_code, _ = sign_up(token, "hilla@shop.test")
+    assert status_code == 201
+    confirmed(browser, "hilla@shop.test")
+    assert User.objects.filter(username="hilla@shop.test").exists()
+    assert not User.objects.filter(username="hila@shop.test").exists()
+
+
+def test_a_one_person_link_works_for_fourteen_days() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(one_person_link(staff))
+    almost = timezone.now() + timedelta(days=14) - timedelta(minutes=1)
+    with mock.patch("django.utils.timezone.now", return_value=almost):
+        assert APIClient().get(f"/api/auth/invites/{token}/").status_code == 200
+    later = timezone.now() + timedelta(days=14, minutes=1)
+    with mock.patch("django.utils.timezone.now", return_value=later):
+        assert APIClient().get(f"/api/auth/invites/{token}/").status_code == 404
+        _, status_code, _ = sign_up(token, "hilla@shop.test")
+        assert status_code == 404
+
+
+def test_a_new_shared_link_leaves_one_person_links_working() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(one_person_link(staff))
+    browser, status_code, _ = sign_up(token, "hilla@shop.test")
+    assert status_code == 201
+    assert staff.post("/api/auth/sign-up-link/").status_code == 201
+    assert APIClient().get(f"/api/auth/invites/{token}/").status_code == 200
+    confirmed(browser, "hilla@shop.test")
+
+
+def test_only_staff_make_one_person_links() -> None:
+    owner = signed_in_client(account("aryi@shop.test"))
+    assert owner.post("/api/auth/one-person-links/").status_code == 403
+    assert APIClient().post("/api/auth/one-person-links/").status_code == 401
+
+
 def test_the_shared_link_refuses_an_email_that_already_has_an_account() -> None:
     account("aryi@shop.test")
     staff = signed_in_client(account("julian@adforge.test", staff=True))

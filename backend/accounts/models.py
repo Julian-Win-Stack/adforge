@@ -41,9 +41,19 @@ class Invite(models.Model):
         return self.used_at is None and at < self.made_at + INVITE_LIFETIME
 
 
+class SignUpLinkQuerySet(models.QuerySet["SignUpLink"]):
+    def live(self) -> SignUpLinkQuerySet:
+        """Links that can still be signed up through: the shared link not replaced, and
+        one-person links not used up and younger than INVITE_LIFETIME."""
+        young = models.Q(made_at__gt=timezone.now() - INVITE_LIFETIME)
+        return self.filter(turned_off_at=None).filter(models.Q(one_use=False) | young)
+
+
 class SignUpLink(models.Model):
-    """The one shared link (spec #1491): anyone who opens it makes their own account, any
-    number of times, until staff make a new one, which turns this one off. No expiry."""
+    """A link anyone who opens it makes their own account through. The one shared link
+    (spec #1491) works any number of times, until staff make a new one, which turns this
+    one off; no expiry. A one-person link (ticket #1518) works for INVITE_LIFETIME and is
+    turned off once an account is made through it."""
 
     token = models.CharField(max_length=64, unique=True, default=new_token, editable=False)
     made_by = models.ForeignKey(
@@ -55,23 +65,29 @@ class SignUpLink(models.Model):
     )
     made_at = models.DateTimeField(default=timezone.now)
     turned_off_at = models.DateTimeField(null=True, blank=True)
+    one_use = models.BooleanField(
+        default=False, help_text="A one-person link: used up by the account made through it."
+    )
+
+    objects = SignUpLinkQuerySet.as_manager()
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=["turned_off_at"],
-                condition=models.Q(turned_off_at__isnull=True),
+                condition=models.Q(turned_off_at__isnull=True, one_use=False),
                 name="one_live_sign_up_link",
                 nulls_distinct=False,
             )
         ]
 
     def __str__(self) -> str:
-        return f"sign-up link from {self.made_at:%Y-%m-%d}"
+        kind = "one-person link" if self.one_use else "sign-up link"
+        return f"{kind} from {self.made_at:%Y-%m-%d}"
 
 
 class SignUp(models.Model):
-    """Who made an account through which shared link, and when."""
+    """Who made an account through which sign-up link, and when."""
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sign_up"
