@@ -46,6 +46,11 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "label_photo": "gpt-6.2-sol",
     # The look line: what the product really looks like, from its real photos (#1519).
     "write_product_look": "gpt-6.2-sol",
+    # The look line's test (#1551): the measuring photo and its box, the drawn product's box,
+    # and the comparer of drawn against real, all on the writer's vision model.
+    "pick_measuring_photo": "gpt-6.2-sol",
+    "find_drawn_product": "gpt-6.2-sol",
+    "compare_product_look": "gpt-6.2-sol",
     # Whether a library picture may be shown on screen as it is (jobs.on_screen_check): the
     # labelling call's model, which sees the same pictures.
     "check_on_screen": "gpt-6.2-sol",
@@ -129,6 +134,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "draw_product_shots": "gpt-image-2.5-sunburst",
     # One product shot drawn alone at full size from the real photo and its panel (#1519).
     "draw_product_shot": "gpt-image-2.5-sunburst",
+    # A test picture drawn only to test the look line, never used in an ad (#1551).
+    "draw_look_test": "gpt-image-2.5-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).

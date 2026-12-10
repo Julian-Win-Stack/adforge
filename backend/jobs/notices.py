@@ -200,6 +200,9 @@ PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)
 # The look line (prototype #1519): written once from the real photos; drawings go without it.
 PRODUCT_LOOK_FAILED = _developer("product_look_failed", product_wide=True)
 # The look line shown to the owner with the first plan, so they can correct it.
+# The look line's test (#1551): passed, or never passed / could not run (what still differs).
+PRODUCT_LOOK_TESTED = _developer("product_look_tested", failure=False, product_wide=True)
+PRODUCT_LOOK_TEST_FAILED = _developer("product_look_test_failed", product_wide=True)
 PRODUCT_LOOK_SHOWN = _owner("product_look_shown", failure=False, product_wide=True)
 # A wide picture of an ad's product shots, drawn and cut into panels (prototype #1519).
 PRODUCT_SHOTS_DRAWN = _developer("product_shots_drawn", failure=False)
