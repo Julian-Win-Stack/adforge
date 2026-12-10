@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
+import { PeopleDialog } from "./People";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { WatchPage, watchCode } from "./WatchPage";
 import {
@@ -46,6 +47,17 @@ function linkPage(): LinkPage | null {
   return null;
 }
 
+/** The chat a `/chats/<id>` link opens, as staff's ask-for-more-ads email gives it. */
+function chatInPath(): string | null {
+  const chat = window.location.pathname.match(/^\/chats\/([^/]+)\/?$/);
+  return chat ? decoded(chat[1]) : null;
+}
+
+/** Whether the page was opened from a `/people` link: staff's People list opens at once. */
+function peopleInPath(): boolean {
+  return /^\/people\/?$/.test(window.location.pathname);
+}
+
 /** A shared video's page for anyone holding its link (spec #1330), or the app. */
 export function App() {
   const [watch] = useState(watchCode);
@@ -61,7 +73,8 @@ function AccountApp() {
   // Whose app is kept: the last person signed in, until they sign out themselves.
   const [kept, setKept] = useState<Account | null>(null);
   const [opened, setOpened] = useState(linkPage);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(chatInPath);
+  const [peopleLink] = useState(peopleInPath);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,6 +96,13 @@ function AccountApp() {
       stop();
     };
   }, []);
+
+  // A link from an email has done its work once the app shows: the address goes back to /.
+  useEffect(() => {
+    if (account && (chatInPath() !== null || peopleInPath())) {
+      window.history.replaceState(null, "", "/");
+    }
+  }, [account]);
 
   function signedIn(who: Account) {
     setError(null);
@@ -138,6 +158,7 @@ function AccountApp() {
             account={workspace}
             openId={openId}
             setOpenId={setOpenId}
+            peopleLink={peopleLink}
             onSignOut={() => void leave()}
             signOutError={error}
           />
@@ -152,6 +173,7 @@ function Workspace({
   account,
   openId,
   setOpenId,
+  peopleLink = false,
   onSignOut,
   signOutError,
 }: {
@@ -159,6 +181,8 @@ function Workspace({
   /** Kept above the app, so the chat open when the session ended opens again after sign-in. */
   openId: string | null;
   setOpenId: Dispatch<SetStateAction<string | null>>;
+  /** The page was opened from a link to People: staff see it at once. */
+  peopleLink?: boolean;
   onSignOut: () => void;
   signOutError: string | null;
 }) {
@@ -166,6 +190,7 @@ function Workspace({
   const [folders, setFolders] = useState<Folder[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [inviting, setInviting] = useState(false);
+  const [seeingPeople, setSeeingPeople] = useState(() => peopleLink && account.is_staff);
   // The copy just made with Duplicate, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
   const [copiedAfter, setCopiedAfter] = useState<Record<string, string>>({});
@@ -286,10 +311,12 @@ function Workspace({
         </p>
       )}
       {inviting && <InviteDialog onClose={() => setInviting(false)} />}
+      {seeingPeople && <PeopleDialog onClose={() => setSeeingPeople(false)} />}
       <SessionList
         account={account}
         onSignOut={onSignOut}
         onInvite={account.is_staff ? () => setInviting(true) : undefined}
+        onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
         sessions={sessions}
         copiedAfter={copiedAfter}
         folders={folders}
@@ -357,6 +384,7 @@ function Workspace({
       <Chat
         key={openId ?? "new"}
         sessionId={openId}
+        someoneElses={Boolean(open?.owner_email)}
         title={heading?.main ?? null}
         titleSite={heading?.site}
         sidebarOpen={sidebarOpen}

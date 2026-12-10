@@ -16,17 +16,20 @@ from typing import TYPE_CHECKING, Any
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.exceptions import ImproperlyConfigured
+from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .models import AdAllowance
+from .models import AdAllowance, MoreAdsAsk
 
 if TYPE_CHECKING:
     from chat.models import Session
     from jobs.models import Job
 
 FREE_ADS = 3
+# How many ads staff add with one tap on People.
+ADDED_AT_ONCE = 3
 # What an account may cost in paid model calls per ad it is allowed before it is paused.
 DOLLARS_PER_AD = Decimal(20)
 
@@ -73,6 +76,8 @@ class ChatLimit:
     asked: bool
     # Whether the account has cost its ceiling (spent >= ceiling).
     paused: bool
+    # The ads staff added to the account, in any chat.
+    added: int = 0
 
     def as_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,6 +86,8 @@ class ChatLimit:
         """What the shop owner is told when no ad can start here."""
         if self.paused:
             return "You've reached the limit for your free ads. Want to keep going?"
+        if self.added > 0:
+            return "You've used all your ads. Want to make more?"
         if not self.first_product:
             return (
                 f"Your {FREE_ADS} free ads were for your first product. "
@@ -116,6 +123,8 @@ class _Account:
     # The chats of counted ads, oldest count first.
     counted_chats: list[Any]
     added: int
+    # When the account's open ask for more ads was made, or None when it has none.
+    asked_at: datetime | None
 
 
 def _added(user: User) -> int:
@@ -130,7 +139,12 @@ def _account(user: User, since: datetime) -> _Account:
         .order_by("counted_at", "pk")
         .values_list("session_id", flat=True)
     )
-    return _Account(since=since, counted_chats=chats, added=_added(user))
+    asked_at = (
+        MoreAdsAsk.objects.filter(user=user, answered_at=None)
+        .values_list("asked_at", flat=True)
+        .first()
+    )
+    return _Account(since=since, counted_chats=chats, added=_added(user), asked_at=asked_at)
 
 
 def _left(account: _Account, chat_id: Any) -> tuple[int, int, bool]:
@@ -184,8 +198,9 @@ def _state(user: User, chat_id: Any, since: datetime, memo: dict[Any, Any] | Non
         left=left,
         free_left=free_left,
         first_product=first_product,
-        asked=False,
+        asked=account.asked_at is not None,
         paused=is_paused,
+        added=account.added,
     )
 
 
@@ -200,13 +215,18 @@ def state(session: Session, *, memo: dict[Any, Any] | None = None) -> ChatLimit 
     return _state(owner, session.pk, since, memo)
 
 
+def _lock(user: User) -> None:
+    """Locks the account's row until the caller's transaction ends."""
+    User.objects.select_for_update().filter(pk=user.pk).first()
+
+
 def _locked_state(session: Session) -> ChatLimit | None:
     """state(), with the owner's account row locked until the caller's transaction ends, so
     two chats can't both take the last ad."""
     owner = session.owner
     if owner is None or not limited(owner):
         return None
-    User.objects.select_for_update().filter(pk=owner.pk).first()
+    _lock(owner)
     return state(session)
 
 
@@ -231,3 +251,70 @@ def count(job: Job) -> None:
         raise LimitReached(limit, limit.sentence())
     job.counted_at = timezone.now()
     type(job).with_dropped.filter(pk=job.pk).update(counted_at=job.counted_at)
+
+
+def ask(user: User, session: Session) -> tuple[MoreAdsAsk, bool]:
+    """The account's open ask for more ads, made now from `session` when it has none; and
+    whether it was made now."""
+    with transaction.atomic():
+        # Lock the account so two taps at once make one ask.
+        _lock(user)
+        open_ask = MoreAdsAsk.objects.filter(user=user, answered_at=None).first()
+        if open_ask is not None:
+            return open_ask, False
+        return MoreAdsAsk.objects.create(user=user, session=session), True
+
+
+def add_ads(user: User) -> None:
+    """Staff give the account ADDED_AT_ONCE more ads, for any chat, and answer its open ask."""
+    with transaction.atomic():
+        _lock(user)
+        allowance, _ = AdAllowance.objects.get_or_create(user=user)
+        allowance.added = F("added") + ADDED_AT_ONCE
+        allowance.save(update_fields=["added"])
+        MoreAdsAsk.objects.filter(user=user, answered_at=None).update(answered_at=timezone.now())
+
+
+@dataclass(frozen=True)
+class Person:
+    """One account as staff see it on People."""
+
+    user: User
+    ads_started: int
+    # What the account can still start in the chat it would start in next: its first
+    # product chat's free ads, and any added ones left.
+    ads_left: int
+    added: int
+    spent: Decimal
+    ceiling: Decimal
+    paused: bool
+    asked_at: datetime | None
+
+
+# Before any limit: what People counts from while the limit is off (nothing is counted then).
+_EVER = datetime(2000, 1, 1, tzinfo=UTC)
+
+
+def person(user: User) -> Person:
+    account = _account(user, limit_from() or _EVER)
+    first = account.counted_chats[0] if account.counted_chats else None
+    left, _, _ = _left(account, first)
+    cost, ceiling_usd = spent(user), ceiling(user)
+    return Person(
+        user=user,
+        ads_started=len(account.counted_chats),
+        ads_left=left,
+        added=account.added,
+        spent=cost,
+        ceiling=ceiling_usd,
+        paused=limited(user) and cost >= ceiling_usd,
+        asked_at=account.asked_at,
+    )
+
+
+def people() -> list[Person]:
+    """Every account that is not staff: those with an open ask first (newest ask first),
+    then the newest accounts."""
+    rows = [person(user) for user in User.objects.filter(is_staff=False).order_by("-date_joined")]
+    asked = sorted((row for row in rows if row.asked_at), key=lambda row: row.asked_at or _EVER)
+    return [*reversed(asked), *(row for row in rows if row.asked_at is None)]

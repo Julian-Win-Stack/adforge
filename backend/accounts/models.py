@@ -131,3 +131,36 @@ class AdAllowance(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user}: {self.added} added"
+
+
+class MoreAdsAsk(models.Model):
+    """A shop's tap on "Ask for more ads" (spec #1535). It is open until staff add ads to the
+    account; an account has at most one open ask."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="more_ads_asks"
+    )
+    session = models.ForeignKey(
+        "chat.Session",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The chat it was asked from.",
+    )
+    asked_at = models.DateTimeField(default=timezone.now)
+    answered_at = models.DateTimeField(
+        null=True, blank=True, help_text="When staff added ads to the account, closing it."
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(answered_at__isnull=True),
+                name="one_open_more_ads_ask",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user} asked {self.asked_at:%Y-%m-%d %H:%M}"

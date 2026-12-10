@@ -47,6 +47,7 @@ export function SessionList({
   account,
   onSignOut,
   onInvite,
+  onPeople,
   sessions,
   copiedAfter = {},
   folders,
@@ -64,6 +65,8 @@ export function SessionList({
   onSignOut: () => void;
   /** Staff only: opens the invite dialog. */
   onInvite?: () => void;
+  /** Staff only: opens People, every account with its ads and asks. */
+  onPeople?: () => void;
   sessions: Session[];
   /** Copies made from the list stay below their source, including in its day group. */
   copiedAfter?: Record<string, string>;
@@ -430,6 +433,7 @@ export function SessionList({
     if (key === ACCOUNT_MENU) {
       return [
         ...(onInvite ? [{ kind: "item" as const, label: "Invite someone", onPick: onInvite }] : []),
+        ...(onPeople ? [{ kind: "item" as const, label: "People", onPick: onPeople }] : []),
         { kind: "item", label: "Sign out", onPick: onSignOut },
       ];
     }

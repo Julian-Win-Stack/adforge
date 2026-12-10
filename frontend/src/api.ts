@@ -337,6 +337,8 @@ export type FreeAdsLimit = {
   asked: boolean;
   /** Whether the account has reached the limit for what its ads may cost. */
   paused: boolean;
+  /** The ads staff added to the account, for any chat; older servers send none. */
+  added?: number;
 };
 
 /** A named folder the owner files sessions into in the sidebar. */
@@ -575,6 +577,43 @@ export async function newSignUpLink(): Promise<string> {
 export async function newOnePersonLink(): Promise<string> {
   const response = await apiFetch("/api/auth/one-person-links/", jsonRequest("POST", {}));
   return (await readJson<{ link: string }>(response)).link;
+}
+
+/** A limited account asks staff for more ads from this chat (spec #1535): answers the chat's
+ * limit, now marked as asked. Asking again while an ask is open sends nothing new. */
+export async function askForMoreAds(sessionId: string): Promise<FreeAdsLimit | null> {
+  const response = await apiFetch(
+    "/api/auth/more-ads/",
+    jsonRequest("POST", { session: sessionId }),
+  );
+  return freeAdsLimitOf((await readJson<{ ad_limit: unknown }>(response)).ad_limit);
+}
+
+/** One account as staff see it on People (spec #1535). */
+export type Person = {
+  id: number;
+  email: string;
+  joined_at: string;
+  ads_started: number;
+  ads_left: number;
+  added: number;
+  /** Dollars, as "12.40". */
+  spent_usd: string;
+  ceiling_usd: string;
+  paused: boolean;
+  /** When its open ask for more ads was made, or null when it has none. */
+  asked_at: string | null;
+};
+
+/** Staff only: every account that is not staff, open asks first. */
+export async function listPeople(): Promise<Person[]> {
+  return readJson<Person[]>(await apiFetch("/api/auth/people/"));
+}
+
+/** Staff only: adds 3 ads to an account and closes its ask; answers its new row. */
+export async function addThreeAds(id: number): Promise<Person> {
+  const response = await apiFetch(`/api/auth/people/${id}/add-ads/`, jsonRequest("POST", {}));
+  return readJson<Person>(response);
 }
 
 function shareAddress(sessionId: string, message: number, position: number): string {
@@ -892,6 +931,7 @@ export function freeAdsLimitOf(value: unknown): FreeAdsLimit | null {
     first_product: limit.first_product,
     asked: limit.asked,
     paused: limit.paused,
+    added: Number.isSafeInteger(limit.added) ? (limit.added as number) : 0,
   };
 }
 
