@@ -209,10 +209,7 @@ def fit(
     """The photo at `photo` fitted to the tall frame: cropped around `focus_x`, `focus_y`
     (percent of its width and height) or extended with drawn bands. Old calls without a
     choice use the former width rule. `extended` reuses bands previously drawn for the call."""
-    try:
-        picture = opened(photo)
-    except (OSError, PIL.Image.DecompressionBombError) as error:
-        raise PhotoNotFitted("the photo file could not be opened") from error
+    picture = opened_or_raise(photo, PhotoNotFitted, "the photo file")
     box = _fit_crop_box(picture.size, method, focus_x, focus_y)
     if box is not None:
         return Fitted(_tall(picture.crop(box), checkpoint_key=checkpoint_key), "cropped")
@@ -256,7 +253,7 @@ def _extended(
     if key is None:
         canvas = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), (128, 128, 128))
         canvas.paste(shown, (0, top))
-        canvas_file = _saved(canvas, "real-photo-canvas.png")
+        canvas_file = save_picture(canvas, "real-photo-canvas.png")
         if before_extension is not None:
             before_extension(prompt)
         if on_drawing is not None:
@@ -268,16 +265,13 @@ def _extended(
             pictures=[canvas_file],
             keep_shape=True,
         )
-    try:
-        drawn = opened(key)
-    except (OSError, PIL.Image.DecompressionBombError) as error:
-        raise PixelsNotPasted("the extended picture could not be opened") from error
+    drawn = opened_or_raise(key, PixelsNotPasted, "the extended picture")
     if abs(drawn.width / drawn.height - TALL) > SHAPE_TOLERANCE:
         raise PixelsNotPasted(f"the extended picture came back {drawn.width}x{drawn.height}")
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
     drawn, unaligned = _lined_up(drawn, shown, top)
     drawn.paste(shown, (0, top), _feathered(shown.height))
-    return _saved(drawn, "real-photo-extended.png", checkpoint_key=checkpoint_key), unaligned
+    return save_picture(drawn, "real-photo-extended.png", checkpoint_key=checkpoint_key), unaligned
 
 
 @dataclass(frozen=True)
@@ -600,7 +594,7 @@ def _shown_height(picture: PIL.Image.Image) -> int:
 
 
 def _tall(cut: PIL.Image.Image, *, checkpoint_key: str | None = None) -> str:
-    return _saved(
+    return save_picture(
         cut.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS),
         "real-photo.png",
         checkpoint_key=checkpoint_key,
@@ -655,7 +649,15 @@ def opened(key: str) -> PIL.Image.Image:
     return flat.convert("RGB")
 
 
-def _saved(picture: PIL.Image.Image, name: str, *, checkpoint_key: str | None = None) -> str:
+def opened_or_raise(key: str, failure: type[Exception], what: str) -> PIL.Image.Image:
+    """`opened`, raising `failure` saying `what` could not be opened."""
+    try:
+        return opened(key)
+    except (OSError, PIL.Image.DecompressionBombError) as error:
+        raise failure(f"{what} could not be opened") from error
+
+
+def save_picture(picture: PIL.Image.Image, name: str, *, checkpoint_key: str | None = None) -> str:
     def png() -> bytes:
         out = io.BytesIO()
         picture.save(out, format="PNG")
