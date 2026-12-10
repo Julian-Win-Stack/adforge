@@ -1,11 +1,20 @@
 """Make music, assemble the ad, and restore or report on earlier versions."""
 
-from typing import Any, Literal
+from collections.abc import Mapping
+from typing import Any, Literal, get_args
 from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
-from pydantic import Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    ValidationInfo,
+    model_validator,
+)
 
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -70,6 +79,27 @@ JOIN_KEY_MOMENT = (
 )
 
 type MusicMixChoice = MusicMix | Literal["reset"] | None
+
+WordsAnswerText = Literal["the words are off the product", "the product fills the frame"]
+WORDS_OFF_PRODUCT, PRODUCT_FILLS_FRAME = get_args(WordsAnswerText)
+_WORDS_ANSWERS_MEAN = (
+    f'"{WORDS_OFF_PRODUCT}": in every frame the words sit clear of the product. '
+    f'"{PRODUCT_FILLS_FRAME}": the product takes up almost the whole frame, so there is no '
+    "other place for the words."
+)
+WORDS_AND_PRODUCT_HELP = (
+    "Asked for each filmed scene the words page shows words over. Look at that scene's words "
+    "picture from write_words_page: its frames show where the product is while the words are "
+    "on. The product or the camera can move during the shot, so look at every frame. "
+    f"{_WORDS_ANSWERS_MEAN} When neither is true, change the words page first."
+)
+
+
+class WordsAndProduct(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scene: int = Field(description="The scene number.")
+    answer: WordsAnswerText
 
 
 class CreateMusic(AdTool):
@@ -163,14 +193,44 @@ class AssembleAd(AdTool):
         description="Choose how loud the music plays under speech, on its own, or at specific "
         "moments. Leave out to keep this ad's mix. Use 'reset' to restore the starting levels.",
     )
+    words_and_product: list[WordsAndProduct] = Field(
+        default_factory=list, description=WORDS_AND_PRODUCT_HELP
+    )
+
+    _saved_before_the_box: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _saved_without_the_box(
+        cls, data: Any, handler: ModelWrapValidatorHandler[AssembleAd], info: ValidationInfo
+    ) -> AssembleAd:
+        """A call saved before the box existed lacks it. Run again after a restart, it still
+        joins; a new call is refused a missing answer in `run`."""
+        tool = handler(data)
+        if (info.context or {}).get("restarted") and isinstance(data, dict):
+            tool._saved_before_the_box = "words_and_product" not in data
+        return tool
 
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
         if job is None or (not job.planned_video_scene_count and not job.scenes.exists()):
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
-        ad, again, timeline = assemble_the_ad(
-            call.session, job, defer_first_delivery=True, music_mix=self.music_mix
+        answers = (
+            None
+            if self._saved_before_the_box
+            else {entry.scene: entry.answer for entry in self.words_and_product}
         )
+        try:
+            ad, again, timeline = assemble_the_ad(
+                call.session,
+                job,
+                defer_first_delivery=True,
+                music_mix=self.music_mix,
+                words_and_product=answers,
+            )
+        except _WordsAnswersMissing as missing:
+            _save_words_answers(job, missing.page, missing.kept)
+            raise Refused(_words_and_product_needed(missing.scenes)) from missing
         shown = _last_shown_file(call.session, job) == ad.file
         review = ""
         if (
@@ -236,6 +296,83 @@ class AssembleAd(AdTool):
             + review
             + closing
         )
+
+
+class _WordsAnswersMissing(Exception):
+    """A join the Producer asked for lacks an answer for these scenes. The answers it did give
+    are kept for the next join."""
+
+    def __init__(
+        self, scenes: list[int], page: ad_words.Page, kept: dict[str, ad_words.WordsAnswer]
+    ) -> None:
+        self.scenes = scenes
+        self.page = page
+        self.kept = kept
+
+
+def _answer_words_and_product(
+    job: Job, scenes: list[work.SceneCut], timeline: work.AdTimeline, answers: Mapping[int, str]
+) -> None:
+    """Save the Producer's answer for each filmed scene the words page, drawn for this
+    timeline, shows words over, or stop the join when one is missing. An answer stays good
+    while the page's drawing, the scene's clip and its cut window are unchanged. Answers are
+    never judged, and one for a scene that needs none is ignored."""
+    review = ad_words.review_for_join(job, timeline)
+    page = job.words_page
+    if page is None or review is None:
+        return
+    bare = set(review["scenes_without_text"])
+    needed: dict[int, ad_words.WordsAnswer] = {
+        part.scene.number: {
+            "answer": answers.get(part.scene.number, ""),
+            "layer": page["layer"],
+            "clip": part.clip.pk,
+            "window": part.scene.cut_window,
+        }
+        for part in scenes
+        if part.clip is not None and part.scene.number not in bare
+    }
+    saved = page.get("words_and_product", {})
+    missing = [
+        number
+        for number, wanted in needed.items()
+        if not wanted["answer"]
+        and ((earlier := saved.get(str(number))) is None or {**earlier, "answer": ""} != wanted)
+    ]
+    kept = {
+        **saved,
+        **{str(number): wanted for number, wanted in needed.items() if wanted["answer"]},
+    }
+    if missing:
+        raise _WordsAnswersMissing(sorted(missing), page, kept)
+    if kept != saved:
+        updated = page.copy()
+        updated["words_and_product"] = kept
+        job.words_page = updated
+        job.save(update_fields=["words_page"])
+
+
+def _save_words_answers(
+    job: Job, page: ad_words.Page, kept: dict[str, ad_words.WordsAnswer]
+) -> None:
+    """Keep the answers a refused join was given, unless the page changed meanwhile."""
+    if kept == page.get("words_and_product", {}):
+        return
+    updated = page.copy()
+    updated["words_and_product"] = kept
+    Job.with_dropped.filter(pk=job.pk, words_page=page).update(words_page=updated)
+
+
+def _words_and_product_needed(scenes: list[int]) -> str:
+    them = "it" if len(scenes) == 1 else "each"
+    return (
+        f"the words page shows words over {_scenes(scenes)}, so give words_and_product for "
+        f"{them} before joining. Look at the scene's words picture from write_words_page, every "
+        "frame, since the product or the camera can move during the shot. "
+        f"{_WORDS_ANSWERS_MEAN} When neither is true, write the words page again with the "
+        "words in another place, at another time in the shot, or shorter. When a scene's clip "
+        "or cut changed since its words picture was shown, writing the words page again shows it."
+    )
 
 
 def _beat_report(ad: ProducedItem) -> str:
@@ -550,8 +687,11 @@ def assemble_the_ad(
     *,
     defer_first_delivery: bool = False,
     music_mix: MusicMixChoice = None,
+    words_and_product: Mapping[int, str] | None = None,
 ) -> tuple[ProducedItem, bool, work.AdTimeline]:
     """Assemble the finished ad and show it unless the Producer is reviewing the first delivery.
+    The Producer's own join gives its `words_and_product` answers by scene; a join made by
+    code gives none and is never asked.
     An earlier matching render can be kept as the ad again without rendering it again.
     Gives the ad, whether it was already assembled, and its timeline. Refuses until every
     scene is finished and the music is made. A fix
@@ -559,7 +699,9 @@ def assemble_the_ad(
     try:
         with step_lines.showing(job, step_lines.JOINING_AD):
             return ad_words.with_current_drawing(
-                lambda: _assemble_current(session, job, made_for, defer_first_delivery, music_mix)
+                lambda: _assemble_current(
+                    session, job, made_for, defer_first_delivery, music_mix, words_and_product
+                )
             )
     except ad_words.DrawingFailed as failed:
         post_notice(job, notices.WORDS_PAGE_DRAW_FAILED, str(failed), Message.Level.PROBLEM)
@@ -583,6 +725,7 @@ def _assemble_current(
     made_for: str,
     defer_first_delivery: bool,
     music_mix: MusicMixChoice,
+    words_and_product: Mapping[int, str] | None,
 ) -> tuple[ProducedItem, bool, work.AdTimeline]:
     try:
         with transaction.atomic():
@@ -595,6 +738,8 @@ def _assemble_current(
             timeline = work.ad_timeline(scenes, music, job=job)
             if problem := work.key_moment_cut_problem(job, scenes, timeline):
                 raise Refused(problem)
+            if words_and_product is not None:
+                _answer_words_and_product(job, scenes, timeline, words_and_product)
             mix, mix_fits = _mix_for_join(job, timeline.seconds, music_mix)
             if mix_fits:
                 timeline.adjustments.extend(mix_fits)
