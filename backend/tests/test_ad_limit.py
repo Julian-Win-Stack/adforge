@@ -61,7 +61,14 @@ def _counted(user: User | None = None) -> int:
     ).count()
 
 
-LIMIT_3 = {"left": 3, "free_left": 3, "first_product": True, "asked": False, "paused": False}
+LIMIT_3 = {
+    "left": 3,
+    "free_left": 3,
+    "first_product": True,
+    "asked": False,
+    "paused": False,
+    "added": 0,
+}
 
 
 def test_with_the_limit_off_nothing_is_counted_and_the_chat_has_no_limit(
@@ -93,7 +100,8 @@ def test_picks_use_free_ads_and_the_rest_start_later_in_the_same_chat(
     assert answered.status_code == 201, answered.json()
     assert answered.json()["session"]["ad_limit"] == {**LIMIT_3, "left": 1, "free_left": 1}
     assert _polled_limit(api, session_id) == (
-        '{"left": 1, "free_left": 1, "first_product": true, "asked": false, "paused": false}'
+        '{"left": 1, "free_left": 1, "first_product": true, "asked": false, "paused": false, '
+        '"added": 0}'
     )
     session = Session.objects.get(pk=session_id)
     later = _another_card(session, _shown_card(session_id))
@@ -148,13 +156,13 @@ def test_a_second_chat_gets_no_free_ads_until_staff_add_some(
     AdAllowance.objects.create(user=shop_owner(), added=3)
     assert _limit(api, str(second.pk))["left"] == 3
     # The first chat keeps its free ads; the added ones come after them.
-    assert _limit(api, session_id) == {**LIMIT_3, "left": 5, "free_left": 2}
+    assert _limit(api, session_id) == {**LIMIT_3, "left": 5, "free_left": 2, "added": 3}
     producer.fake_model.respond("produce", turn(says="On it."))
 
     assert _answer(api, str(second.pk), card, ideas=[1, 2]).status_code == 201
 
     assert _limit(api, str(second.pk))["left"] == 1
-    assert _limit(api, session_id) == {**LIMIT_3, "left": 3, "free_left": 2}
+    assert _limit(api, session_id) == {**LIMIT_3, "left": 3, "free_left": 2, "added": 3}
 
 
 @pytest.mark.usefixtures("limit_on")

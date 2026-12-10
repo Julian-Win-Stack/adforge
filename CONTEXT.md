@@ -37,6 +37,9 @@ Ads staff add to an account by hand beyond its free ads. They work in any chat, 
 **First product chat**:
 The session that holds an account's earliest counted ad. Its free ads belong to it; every other session of the account has no free ads.
 
+**Ask for more ads**:
+A shop's one tap, at 0 ads left, that emails staff. It stays open until staff add ads to the account on People; an account has at most one open.
+
 **Message**:
 One turn in a session, from the user or the producer, or a notice. The only way the user and AdForge communicate.
 _Avoid_: Comment, note, activity entry

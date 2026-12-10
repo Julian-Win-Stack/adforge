@@ -5,6 +5,7 @@ import re
 import time
 from collections.abc import Iterator
 from datetime import timedelta
+from decimal import Decimal
 from io import StringIO
 from smtplib import SMTPException
 from typing import Any
@@ -16,6 +17,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.core.management import call_command
+from django.db import transaction
 from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
@@ -883,3 +885,212 @@ def test_one_address_gets_at_most_its_daily_limit_of_both_kinds() -> None:
     assert asked == [204, 204]
     assert len(mails_to("hilla@shop.test")) == len(mails_to("aryi@shop.test")) == 1
     assert browser.get("/api/auth/me/").status_code == 401
+
+
+# Ask for more ads and the staff People page (spec #1535, ticket #1538).
+
+
+@pytest.fixture
+def limit_on(settings: Settings) -> None:
+    settings.AD_LIMIT_FROM = (timezone.now() - timedelta(hours=1)).isoformat()
+
+
+def used_up_chat(owner: User, *, name: str = "Copper bracelet", ads: int = 3) -> Session:
+    """A chat of `owner`'s whose ads all count under the free ad limit."""
+    chat = Session.objects.create(owner=owner, name=name)
+    for _ in range(ads):
+        Job.objects.filter(pk=Job.start(chat).pk).update(counted_at=timezone.now())
+    return chat
+
+
+def ask_more(client: APIClient, chat: Session) -> Any:
+    return client.post("/api/auth/more-ads/", {"session": str(chat.pk)}, format="json")
+
+
+def people(client: APIClient) -> Any:
+    return client.get("/api/auth/people/")
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_a_shop_out_of_ads_asks_once_and_each_staff_account_gets_one_email() -> None:
+    account("julian@adforge.test", staff=True)
+    account("helper@adforge.test", staff=True)
+    User.objects.create(
+        username="old@adforge.test", email="old@x.test", is_staff=True, is_active=False
+    )
+    User.objects.create(username="noemail", email="", is_staff=True)
+    shop = account("aryi@shop.test")
+    chat = used_up_chat(shop)
+    client = signed_in_client(shop)
+
+    asked = ask_more(client, chat)
+
+    assert asked.status_code == 201, asked.json()
+    assert asked.json()["ad_limit"]["asked"] is True
+    assert asked.json()["ad_limit"]["left"] == 0
+    assert sorted(sent.to[0] for sent in mail.outbox) == [
+        "helper@adforge.test",
+        "julian@adforge.test",
+    ]
+    sent = mail.outbox[0]
+    assert sent.reply_to == ["aryi@shop.test"]
+    assert sent.subject == "aryi@shop.test asked for more ads"
+    body = str(sent.body)
+    for said in (
+        "aryi@shop.test",
+        "Ads started: 3",
+        "Ads left: 0",
+        "Spent: $0.00 of $60.00",
+        "Copper bracelet",
+        f"http://testserver/chats/{chat.pk}",
+        "http://testserver/people",
+    ):
+        assert said in body, body
+    assert client.get(f"/api/sessions/{chat.pk}/").json()["ad_limit"]["asked"] is True
+
+    again = ask_more(client, chat)
+
+    assert again.status_code == 200
+    assert again.json()["ad_limit"]["asked"] is True
+    assert len(mail.outbox) == 2
+
+
+def test_an_account_that_is_not_limited_cannot_ask(settings: Settings) -> None:
+    account("julian@adforge.test", staff=True)
+    shop = account("aryi@shop.test")
+    chat = used_up_chat(shop)
+    assert ask_more(signed_in_client(shop), chat).status_code == 403
+
+    settings.AD_LIMIT_FROM = (timezone.now() - timedelta(hours=1)).isoformat()
+    staff = account("helper@adforge.test", staff=True)
+    assert ask_more(signed_in_client(staff), used_up_chat(staff)).status_code == 403
+    # Someone else's chat is not theirs to ask from.
+    other = account("hilla@shop.test")
+    assert ask_more(signed_in_client(other), chat).status_code == 404
+    assert ask_more(APIClient(), chat).status_code in (401, 403)
+    assert mail.outbox == []
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_an_ask_whose_email_fails_is_still_saved_and_shows_on_people(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    shop = account("aryi@shop.test")
+    with mock.patch(
+        "django.core.mail.backends.locmem.EmailBackend.send_messages",
+        side_effect=SMTPException("Resend is down"),
+    ):
+        asked = ask_more(signed_in_client(shop), used_up_chat(shop))
+
+    assert asked.status_code == 201
+    assert asked.json()["ad_limit"]["asked"] is True
+    assert [r for r in caplog.records if r.levelname == "ERROR" and r.exc_info]
+    row = people(staff).json()[0]
+    assert row["email"] == "aryi@shop.test"
+    assert row["asked_at"] is not None
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_the_daily_limit_per_address_does_not_stop_asks_reaching_staff() -> None:
+    account("julian@adforge.test", staff=True)
+    with mock.patch("accounts.emails.DAILY_LIMIT_PER_ADDRESS", 0):
+        for n in range(2):
+            shop = account(f"shop{n}@shop.test")
+            assert ask_more(signed_in_client(shop), used_up_chat(shop)).status_code == 201
+    assert len(mails_to("julian@adforge.test")) == 2
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_people_is_for_staff_and_lists_open_asks_first_with_the_limit_numbers() -> None:
+    from gateway.models import ModelCall
+
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    asker = account("aryi@shop.test")
+    User.objects.filter(pk=asker.pk).update(date_joined=timezone.now() - timedelta(days=3))
+    chat = used_up_chat(asker, ads=2)
+    ModelCall.objects.create(
+        session=chat,
+        cost_usd=Decimal("12.40"),
+        purpose="produce",
+        handoff={},
+        attempt=1,
+        duration_ms=1,
+    )
+    account("hilla@shop.test")
+    assert ask_more(signed_in_client(asker), chat).status_code == 201
+
+    assert people(signed_in_client(asker)).status_code == 403
+    assert signed_in_client(asker).post(f"/api/auth/people/{asker.pk}/add-ads/").status_code == 403
+    listed = people(staff)
+
+    assert listed.status_code == 200
+    rows = listed.json()
+    assert [row["email"] for row in rows] == ["aryi@shop.test", "hilla@shop.test"]
+    first = rows[0]
+    assert first["asked_at"] is not None
+    assert {key: first[key] for key in first if key not in ("joined_at", "asked_at")} == {
+        "id": asker.pk,
+        "email": "aryi@shop.test",
+        "ads_started": 2,
+        "ads_left": 1,
+        "added": 0,
+        "spent_usd": "12.40",
+        "ceiling_usd": "60.00",
+        "paused": False,
+    }
+    assert rows[1]["asked_at"] is None
+    assert rows[1]["ads_left"] == 3
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_adding_3_ads_closes_the_ask_and_lets_a_second_chat_start_an_ad() -> None:
+    from accounts import ad_limit
+
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    shop = account("aryi@shop.test")
+    client = signed_in_client(shop)
+    used_up_chat(shop)
+    second = Session.objects.create(owner=shop, name="Cross necklace")
+    assert client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]["left"] == 0
+    assert ask_more(client, second).status_code == 201
+
+    added = staff.post(f"/api/auth/people/{shop.pk}/add-ads/")
+
+    assert added.status_code == 200, added.json()
+    assert added.json()["added"] == 3
+    assert added.json()["ads_left"] == 3
+    assert added.json()["asked_at"] is None
+    assert added.json()["ceiling_usd"] == "120.00"
+    limit = client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]
+    assert limit["left"] == 3
+    assert limit["asked"] is False
+    with transaction.atomic():
+        ad_limit.count(Job.start(second))
+    assert client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]["left"] == 2
+    # Asking again after an answer is a new ask, and emails again.
+    before = len(mail.outbox)
+    assert ask_more(client, second).status_code == 201
+    assert len(mail.outbox) == before + 1
+    assert staff.post("/api/auth/people/999999/add-ads/").status_code == 404
+
+
+@pytest.mark.usefixtures("limit_on")
+def test_once_added_ads_are_used_up_the_stop_says_so() -> None:
+    from accounts.models import AdAllowance
+
+    shop = account("aryi@shop.test")
+    used_up_chat(shop)
+    AdAllowance.objects.create(user=shop, added=3)
+    second = used_up_chat(shop, name="Cross necklace")
+    client = signed_in_client(shop)
+
+    limit = client.get(f"/api/sessions/{second.pk}/").json()["ad_limit"]
+
+    assert limit["left"] == 0
+    assert limit["added"] == 3
+    from accounts import ad_limit
+
+    state = ad_limit.state(second)
+    assert state is not None
+    assert state.sentence() == "You've used all your ads. Want to make more?"

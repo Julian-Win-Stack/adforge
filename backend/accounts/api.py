@@ -1,8 +1,10 @@
-"""Signing in and out, invites, and the emailed confirm and reset links (spec #1211
-behaviour 6-11, ticket #1493)."""
+"""Signing in and out, invites, the emailed confirm and reset links (spec #1211
+behaviour 6-11, ticket #1493), and asking for more ads and the staff People page (spec
+#1535)."""
 
 from contextlib import suppress
 
+from django.conf import settings
 from django.contrib import auth
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password, make_password
@@ -23,7 +25,9 @@ from rest_framework.response import Response
 from rest_framework.throttling import BaseThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
-from . import emails
+from chat.models import Session
+
+from . import ad_limit, emails
 from .auth import signed_in
 from .emails import COULD_NOT_SEND, CouldNotSend
 from .models import CONFIRM_LIFETIME, Invite, PendingSignUp, SignUp, SignUpLink
@@ -410,3 +414,67 @@ class PasswordResetByLink(ThrottlePostsOnly, APIView):
             user.save()
         auth.login(request._request, user)
         return Response(_account(user))
+
+
+class MoreAdsSerializer(serializers.Serializer[None]):
+    session = serializers.UUIDField()
+
+
+class MoreAds(APIView):
+    """A limited account asks for more ads from one of its chats: one open ask per account,
+    and staff are emailed once for it. Answers the chat's limit, now with `asked`."""
+
+    def post(self, request: Request) -> Response:
+        user = signed_in(request)
+        given = MoreAdsSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        chat = get_object_or_404(Session, pk=given.validated_data["session"], owner=user)
+        if not ad_limit.limited(user):
+            detail = "This account has no limit on its ads."
+            return Response({"detail": detail}, status=status.HTTP_403_FORBIDDEN)
+        ask, made = ad_limit.ask(user, chat)
+        if made:
+            base = settings.PUBLIC_APP_URL or _site(request)
+            # A failed send is logged for Sentry; the ask is saved and shows on People.
+            with suppress(CouldNotSend):
+                emails.send_more_ads_email(base, ask, ad_limit.person(user))
+        limit = ad_limit.state(chat)
+        return Response(
+            {"ad_limit": None if limit is None else limit.as_json()},
+            status=status.HTTP_201_CREATED if made else status.HTTP_200_OK,
+        )
+
+
+def _person_row(row: ad_limit.Person) -> dict[str, object]:
+    return {
+        "id": row.user.pk,
+        "email": row.user.email or row.user.username,
+        "joined_at": row.user.date_joined,
+        "ads_started": row.ads_started,
+        "ads_left": row.ads_left,
+        "added": row.added,
+        "spent_usd": f"{row.spent:.2f}",
+        "ceiling_usd": f"{row.ceiling:.2f}",
+        "paused": row.paused,
+        "asked_at": row.asked_at,
+    }
+
+
+class People(APIView):
+    """Staff see every account that is not staff, open asks for more ads first."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        return Response([_person_row(row) for row in ad_limit.people()])
+
+
+class AddAds(APIView):
+    """Staff add ADDED_AT_ONCE ads to an account, closing its open ask; answers its row."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request: Request, pk: int) -> Response:
+        user = get_object_or_404(User, pk=pk, is_staff=False)
+        ad_limit.add_ads(user)
+        return Response(_person_row(ad_limit.person(user)))

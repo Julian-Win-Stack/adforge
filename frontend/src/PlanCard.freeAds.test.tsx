@@ -73,6 +73,11 @@ async function chatWith(limit: FreeAdsLimit | null, refusal?: Record<string, unk
   const posted: unknown[] = [];
   let shown = limit;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/api/auth/more-ads/") {
+      posted.push({ asked: JSON.parse(String(init?.body)) });
+      shown = { ...(shown as FreeAdsLimit), asked: true };
+      return Response.json({ ad_limit: shown }, { status: 201 });
+    }
     if (init?.method === "POST") {
       posted.push(JSON.parse(String(init.body)));
       if (refusal) {
@@ -182,4 +187,27 @@ test("a pick the server refuses at the limit shows the stop box, not an error li
   );
   expect(screen.queryByRole("alert")).toBeNull();
   expect(card().className).toContain("plan-card-stopped");
+});
+
+test("the stop box asks for more ads once, then says it asked", async () => {
+  const posted = await chatWith({ ...LIMIT, left: 0, free_left: 0 });
+
+  await userEvent.click(await screen.findByRole("button", { name: "Ask for more ads" }));
+
+  expect(await screen.findByText("Asked. We'll email you.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ask for more ads" })).toBeNull();
+  expect(posted).toEqual([{ asked: { session: "session-1" } }]);
+});
+
+test("an account that already asked sees that it asked, not the button", async () => {
+  await chatWith({ ...LIMIT, left: 0, free_left: 0, first_product: false, asked: true });
+
+  expect(await screen.findByText("Asked. We'll email you.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ask for more ads" })).toBeNull();
+});
+
+test("once added ads are used up the stop box says all ads are used", async () => {
+  await chatWith({ ...LIMIT, left: 0, free_left: 0, first_product: false, added: 3 });
+
+  expect(await screen.findByText("You've used all your ads. Want to make more?")).toBeTruthy();
 });

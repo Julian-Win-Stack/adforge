@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
-import type { Session } from "./api";
+import type { Person, Session } from "./api";
 
 const NOW = "2026-09-20T10:00:00Z";
 const CSRF = "csrf-from-cookie";
@@ -26,6 +26,8 @@ function fakeBackend() {
   const confirmLinks = new Map<string, string>();
   const resetLinks = new Map<string, { email: string; used: boolean }>();
   const requests: { method: string; url: string; headers: Record<string, string> }[] = [];
+  // The accounts staff see on People (spec #1535), open asks first.
+  const people: Person[] = [];
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
   // a server that can't be reached.
@@ -145,6 +147,23 @@ function fakeBackend() {
       const link = `https://app.example/invite/one-${onePersonLinks}`;
       return Response.json({ link }, { status: 201 });
     }
+    if (path === "/api/auth/people/" && method === "GET") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      return Response.json(people);
+    }
+    const addAds = path.match(/^\/api\/auth\/people\/(\d+)\/add-ads\/$/);
+    if (addAds && method === "POST") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      const row = people.find((one) => one.id === Number(addAds[1]))!;
+      Object.assign(row, {
+        added: row.added + 3,
+        ads_left: row.ads_left + 3,
+        ceiling_usd: (Number(row.ceiling_usd) + 60).toFixed(2),
+        paused: false,
+        asked_at: null,
+      });
+      return Response.json(row);
+    }
     if (path === "/api/auth/invites/" && method === "POST") {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
       invites.set("new-token", { email: json(init).email, used: false });
@@ -211,6 +230,9 @@ function fakeBackend() {
     },
     invite(token: string, email: string | null, used = false) {
       invites.set(token, { email, used });
+    },
+    person(row: Person) {
+      people.push(row);
     },
     session(name: string, owner: string) {
       sessions.unshift({ id: `session-${sessions.length + 1}`, name, created_at: NOW, owner });
@@ -787,4 +809,98 @@ test("a sign-in refused for another reason doesn't ask to confirm", async () => 
   await signInWith(user, "aryi@shop.example", "pearls-forever");
   expect((await screen.findByRole("alert")).textContent).toBe("Forced.");
   expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+});
+
+const ARYI: Person = {
+  id: 4,
+  email: "aryi@shop.example",
+  joined_at: "2026-09-18T10:00:00Z",
+  ads_started: 3,
+  ads_left: 0,
+  added: 0,
+  spent_usd: "21.40",
+  ceiling_usd: "60.00",
+  paused: false,
+  asked_at: "2026-09-20T08:00:00Z",
+};
+
+const HILLA: Person = {
+  ...ARYI,
+  id: 5,
+  email: "hilla@shop.example",
+  ads_started: 1,
+  ads_left: 2,
+  spent_usd: "6.10",
+  asked_at: null,
+};
+
+test("staff open People, see who asked, and add 3 ads to an account", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person({ ...ARYI });
+  backend.person({ ...HILLA });
+  backend.signIn("julian@adforge.example");
+  const user = setup();
+  render(<App />);
+
+  await user.click((await shownSidebar()).getByRole("button", { name: "Account options" }));
+  await user.click(screen.getByRole("menuitem", { name: "People" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+
+  const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+  expect(aryi.getByText("Asked 2 h ago")).toBeTruthy();
+  expect(aryi.getByText("3 started · 0 left")).toBeTruthy();
+  expect(aryi.getByText("$21.40 of $60.00")).toBeTruthy();
+  const hilla = within(dialog.getByRole("listitem", { name: "hilla@shop.example" }));
+  expect(hilla.queryByText(/Asked/)).toBeNull();
+  expect(dialog.getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toEqual([
+    "aryi@shop.example",
+    "hilla@shop.example",
+  ]);
+
+  await user.click(aryi.getByRole("button", { name: "Add 3 ads" }));
+
+  expect(await aryi.findByText("3 started · 3 left · 3 added")).toBeTruthy();
+  expect(aryi.queryByText(/Asked/)).toBeNull();
+  expect(aryi.getByText("$21.40 of $120.00")).toBeTruthy();
+  expect(
+    backend.requests.some((r) => r.method === "POST" && r.url === "/api/auth/people/4/add-ads/"),
+  ).toBe(true);
+});
+
+test("the People link in an ask email opens People for staff", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person({ ...ARYI });
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  render(<App />);
+
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  expect(await dialog.findByRole("listitem", { name: "aryi@shop.example" })).toBeTruthy();
+});
+
+test("the chat link in an ask email opens that chat", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.session("Aryi's pearls", "aryi@shop.example");
+  backend.session("Hilla's ring", "hilla@shop.example");
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/chats/session-1");
+  render(<App />);
+
+  await waitFor(() => expect(chatTitle()).toBe("Aryi's pearls"));
+});
+
+test("a shop owner has no People in the menu", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "password1", false);
+  backend.signIn("aryi@shop.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+
+  await user.click((await shownSidebar()).getByRole("button", { name: "Account options" }));
+  expect(screen.queryByRole("menuitem", { name: "People" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "People" })).toBeNull();
 });
