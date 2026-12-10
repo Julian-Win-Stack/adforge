@@ -44,31 +44,39 @@ def _client() -> stripe.StripeClient:
     return stripe.StripeClient(settings.STRIPE_SECRET_KEY)
 
 
-def open_card_page(
-    *, email: str, customer_id: str | None, success_url: str, cancel_url: str
-) -> Page:
-    """A Stripe card page for the account: a new Stripe Customer for `email` unless
-    `customer_id` names its one already. `success_url` may hold {CHECKOUT_SESSION_ID}."""
+def _open_page(email: str, customer_id: str | None, params: SessionCreateParams) -> Page:
+    """Opens a Checkout page with `params` for a new Stripe Customer for `email`, unless
+    `customer_id` names its one already."""
     client = _client()
     try:
         if customer_id is None:
             customer_id = client.v1.customers.create(params={"email": email}).id
-        params: SessionCreateParams = {
-            "mode": "setup",
-            # Cards only: a charge on launch day needs a card, with its brand and last 4.
-            "allowed_payment_method_types": ["card"],
-            "customer": customer_id,
-            # Saved for a later charge made without the shop on the page.
-            "setup_intent_data": {"metadata": {"for": "founding offer"}},
-            "success_url": success_url,
-            "cancel_url": cancel_url,
-        }
-        page = client.v1.checkout.sessions.create(params=params)
+        page = client.v1.checkout.sessions.create(params={**params, "customer": customer_id})
     except stripe.StripeError as failed:
         raise StripeFailed(str(failed)) from failed
     if not page.url:
         raise StripeFailed("Stripe gave no page address.")
     return Page(id=page.id, url=page.url, customer_id=customer_id)
+
+
+def open_card_page(
+    *, email: str, customer_id: str | None, success_url: str, cancel_url: str
+) -> Page:
+    """A Stripe card page for the account: a new Stripe Customer for `email` unless
+    `customer_id` names its one already. `success_url` may hold {CHECKOUT_SESSION_ID}."""
+    return _open_page(
+        email,
+        customer_id,
+        {
+            "mode": "setup",
+            # Cards only: a charge on launch day needs a card, with its brand and last 4.
+            "allowed_payment_method_types": ["card"],
+            # Saved for a later charge made without the shop on the page.
+            "setup_intent_data": {"metadata": {"for": "founding offer"}},
+            "success_url": success_url,
+            "cancel_url": cancel_url,
+        },
+    )
 
 
 def saved_card(page_id: str) -> SavedCard | None:
@@ -116,14 +124,12 @@ def open_pay_page(
 ) -> Page:
     """A Stripe pay page for the account: one payment of `amount_dollars` US dollars, for a
     new Stripe Customer for `email` unless `customer_id` names its one already."""
-    client = _client()
-    try:
-        if customer_id is None:
-            customer_id = client.v1.customers.create(params={"email": email}).id
-        params: SessionCreateParams = {
+    return _open_page(
+        email,
+        customer_id,
+        {
             "mode": "payment",
             "allowed_payment_method_types": ["card"],
-            "customer": customer_id,
             "line_items": [
                 {
                     "quantity": 1,
@@ -137,13 +143,17 @@ def open_pay_page(
             "payment_intent_data": {"metadata": {"for": "founding offer"}},
             "success_url": success_url,
             "cancel_url": cancel_url,
-        }
-        page = client.v1.checkout.sessions.create(params=params)
+        },
+    )
+
+
+def close_page(page_id: str) -> None:
+    """Expires an open Checkout page, so it can no longer take a payment. Raises
+    StripeFailed when Stripe refuses, as it does for a page already finished."""
+    try:
+        _client().v1.checkout.sessions.expire(page_id)
     except stripe.StripeError as failed:
         raise StripeFailed(str(failed)) from failed
-    if not page.url:
-        raise StripeFailed("Stripe gave no page address.")
-    return Page(id=page.id, url=page.url, customer_id=customer_id)
 
 
 def payment(page_id: str) -> Payment | None:

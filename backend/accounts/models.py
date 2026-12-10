@@ -323,6 +323,11 @@ class CardPage(models.Model):
     def __str__(self) -> str:
         return f"Card page {self.stripe_id} for {self.user}"
 
+    @property
+    def takes_payment(self) -> bool:
+        """A pay page: it takes the payment at once instead of saving a card."""
+        return self.kind == self.PAY
+
 
 class Card(models.Model):
     """A shop's card on file for the founding offer (spec #1544), and what became of it:

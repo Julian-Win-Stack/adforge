@@ -241,7 +241,7 @@ def ads_begun(user: User, now: datetime | None = None) -> int:
         ends = [at for at in (card.removed_at, card.failed_at, card.paid_at, now) if at]
         end = min(ends)
         # A card first kept by paying on a pay page never had a month before launch.
-        paid_on_page = card.page is not None and card.page.kind == CardPage.PAY
+        paid_on_page = card.page is not None and card.page.takes_payment
         if end >= card.saved_at and not paid_on_page:
             total += card.ads_a_month * ((end - card.saved_at) // MONTH + 1)
         if card.paid_at is not None:
@@ -303,6 +303,16 @@ class NotOffered(Exception):
     """The account can't open a card page now; says why in a plain sentence."""
 
 
+def _known_customer(user: User) -> str | None:
+    """The account's Stripe Customer from its newest Stripe page or card, so one shop stays
+    one Customer at Stripe."""
+    known = (
+        CardPage.objects.filter(user=user).order_by("-opened_at").first()
+        or Card.objects.filter(user=user).order_by("-saved_at").first()
+    )
+    return None if known is None else known.stripe_customer_id
+
+
 def open_card_page(user: User, chat: Session, site: str) -> str:
     """Opens a Stripe card page for the account, keeping what it agrees to now, and answers
     the address to send its browser to. It comes back to `chat`."""
@@ -311,15 +321,11 @@ def open_card_page(user: User, chat: Session, site: str) -> str:
         raise NotOffered("This offer isn't open to this account now.")
     # What the shop agrees to is what it was shown when it tapped.
     tapped, settings_now, terms = timezone.now(), current(), current_terms()
-    known = (
-        CardPage.objects.filter(user=user).order_by("-opened_at").first()
-        or Card.objects.filter(user=user).order_by("-saved_at").first()
-    )
     back = f"{site.rstrip('/')}/chats/{chat.pk}"
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
     page = payments.open_card_page(
         email=user.email,
-        customer_id=None if known is None else known.stripe_customer_id,
+        customer_id=_known_customer(user),
         success_url=f"{back}?card=saved",
         cancel_url=back,
     )
@@ -346,10 +352,10 @@ def record(page_id: str) -> Card | None:
         found = CardPage.objects.filter(stripe_id=page_id).first()
         if found is None:
             return None
-        if found.kind == CardPage.PAY:
+        if found.takes_payment:
             return Card.objects.filter(user=found.user).order_by("-saved_at", "-pk").first()
         return Card.objects.filter(page=found).first()
-    if open_page.kind == CardPage.PAY:
+    if open_page.takes_payment:
         return _record_payment(page_id)
     saved = payments.saved_card(page_id)
     if saved is None:
@@ -407,10 +413,7 @@ def open_pay_page(user: User, chat: Session, site: str) -> str:
         # What the shop agrees to is what it was shown when it tapped.
         settings_now = current()
         terms, price, ads = current_terms(), settings_now.price, settings_now.ads_a_month
-        known = Card.objects.filter(user=user).order_by("-saved_at").first() or (
-            CardPage.objects.filter(user=user).order_by("-opened_at").first()
-        )
-        customer_id = None if known is None else known.stripe_customer_id
+        customer_id = _known_customer(user)
     tapped = timezone.now()
     back = f"{site.rstrip('/')}/chats/{chat.pk}"
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
@@ -437,11 +440,13 @@ def open_pay_page(user: User, chat: Session, site: str) -> str:
 
 def _record_payment(page_id: str) -> Card | None:
     """Keeps the payment a finished pay page took, once: a failed charge's card is paid; a
-    new shop gets a card that is paid, which takes its spot. Answers the card, or None while
-    the page isn't paid."""
+    new shop gets a card that is paid, which takes its spot. The account's other open pay
+    pages are closed at Stripe, so it can't pay twice. Answers the card, or None while the
+    page isn't paid."""
     paid = payments.payment(page_id)
     if paid is None:
         return None
+    paid_twice = None
     with transaction.atomic():
         page = CardPage.objects.select_for_update().get(stripe_id=page_id)
         User.objects.select_for_update().filter(pk=page.user_id).first()
@@ -451,16 +456,10 @@ def _record_payment(page_id: str) -> Card | None:
         page.save(update_fields=["recorded_at"])
         card = _live_card(page.user)
         if card is not None and card.paid_at is not None:
-            # Paid twice (the launch-day charge went through meanwhile): the first payment
-            # stands, and staff refund this one in Stripe's dashboard.
-            logger.error(
-                "%s paid on pay page %s but had already paid (%s)",
-                page.user.email,
-                page_id,
-                card.payment_id,
-            )
-            return card
-        if card is None:
+            # Paid twice (another pay page, or the launch-day charge, went through first):
+            # the first payment stands, and staff refund this one in Stripe's dashboard.
+            paid_twice = card
+        elif card is None:
             card = Card.objects.create(
                 user=page.user,
                 page=page,
@@ -469,8 +468,44 @@ def _record_payment(page_id: str) -> Card | None:
                 price=page.price,
                 ads_a_month=page.ads_a_month,
             )
-        has_paid(card, payment_id=paid.payment_id)
+        elif card.failed_at is None:
+            # A card page finished after this pay page opened: the shop agreed to what this
+            # page showed, and paid it.
+            card.terms_version = page.terms_version
+            card.price = page.price
+            card.ads_a_month = page.ads_a_month
+            card.save(update_fields=["terms_version", "price", "ads_a_month"])
+        if paid_twice is None:
+            has_paid(card, payment_id=paid.payment_id)
+        others = list(
+            CardPage.objects.filter(user=page.user, kind=CardPage.PAY, recorded_at=None)
+            .exclude(pk=page.pk)
+            .values_list("stripe_id", flat=True)
+        )
+    for other in others:
+        try:
+            payments.close_page(other)
+        except payments.StripeFailed:
+            # Stripe refuses a page that already finished: recording it tells staff.
+            logger.warning("Couldn't close pay page %s at Stripe", other)
+    if paid_twice is not None:
+        _mail_staff_paid_twice(paid_twice, paid.payment_id)
+        return paid_twice
     return Card.objects.get(pk=card.pk)
+
+
+def _mail_staff_paid_twice(card: Card, second: str) -> None:
+    from .emails import send_to_staff
+
+    logger.error("%s paid twice: %s, then %s", card.user.email, card.payment_id, second)
+    send_to_staff(
+        subject=f"{card.user.email} paid twice",
+        lines=[
+            f"{card.user.email} paid ${card.price} again after already paying.",
+            f"First payment: {card.payment_id}. Second payment: {second}.",
+            "Refund the second payment in Stripe's dashboard.",
+        ],
+    )
 
 
 def check_on_return(user: User) -> str | None:
