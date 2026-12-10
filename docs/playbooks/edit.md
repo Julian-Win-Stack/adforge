@@ -20,7 +20,9 @@ This playbook gives advice. A line that code checks says so.
 - Give each text one idea in 3 to 8 words. Let it play for 2.5 to 4 seconds, long enough to read aloud once. Give viewers one thing to read at a time.
 - Say less than the picture. Use a line for the feeling or what the picture cannot say. The facts and price can wait for the end card.
 - Use page facts where they help the ad's reason to buy. For social proof, quote a real review word for word and include the reviewer's name and rating as the page gives them. For quality, use material or warranty facts. For an offer, show the price and deadline.
-- Place words near the top where they clear faces and the product.
+- Look at where the product and faces are in this shot and put the words in its clear area. There is no fixed place: near the top is the face in a portrait shot, and the middle is often the product.
+- Let words sit on the product only when it fills almost the whole frame and there is no other place. On a smaller product they hide what the ad sells.
+- The product or the camera can move during a shot. Use a place the product never reaches while the words are on, or show the line at a time in the shot when that place is clear.
 - Animate each entrance with CSS for about 0.3 to 0.5 seconds. Land on a beat when there is music and stagger the words or lines within a text. Keep the text still after it lands so it is easy to read.
 
 | Text | Entrance | In (s) | Hold (s) | Out (s) |

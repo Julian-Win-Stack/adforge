@@ -5,6 +5,7 @@ import pytest
 from django.conf import settings
 from rest_framework.test import APIClient
 
+from agents import playbooks
 from agents.current_limits import current_limits
 from agents.first_reply import INSTRUCTIONS as FIRST_REPLY_INSTRUCTIONS
 from agents.first_reply import QUESTION_RULES
@@ -473,3 +474,27 @@ def test_the_words_step_says_centered_layouts_sit_on_the_frames_middle(
     assert "middle is 540 pixels across and 960 pixels down" in told
     assert "only need to stay free of words; they do not move the middle" in told
     assert "at most 864 pixels wide (108 to 972)" in told
+
+
+def test_the_producer_is_told_where_words_may_sit_where_it_writes_them(
+    api: APIClient, fake_model: FakeModel, session_id: str
+) -> None:
+    fake_model.respond("produce", turn())
+    response = api.post(f"/api/sessions/{session_id}/messages/", {"text": "I'd like an ad."})
+    assert response.status_code == 201, response.json()
+
+    (request,) = fake_model.turns_taken
+    words = next(spec for spec in request.tools if spec.name == "write_words_page")
+    told = " ".join(words.description.split())
+    assert "clear area of each shot" in told
+    assert "only when it fills almost the whole frame" in told
+    assert "a place the product never reaches" in told
+
+    edit = playbooks.read("edit")
+    assert "Place words near the top" not in edit
+    assert "- Keep words clear of faces, the product and app controls." in edit
+    assert "- Use a soft dark gradient or a pill behind text over busy footage." in edit
+    assert "Keep placement consistent across shots." in edit
+    assert "where the product and faces are in this shot" in edit
+    assert "fills almost the whole frame" in edit
+    assert "never reaches while the words are on" in edit

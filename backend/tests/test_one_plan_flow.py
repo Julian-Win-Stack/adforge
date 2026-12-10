@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 
 from agents import playbooks
 from agents.models import ToolCall
+from agents.plan_tools import OneAgentReplannedScene
 from agents.producer import PRODUCER
 from gateway.fake import FakeModel, turn
 from gateway.openai_adapter import _tool
@@ -461,3 +462,49 @@ def test_the_shared_plan_fixture_uses_the_producers_form(planned: None) -> None:
     assert answer.startswith("Saved 3 scenes")
     assert not ToolCall.objects.filter(tool="plan_ad").exists()
     assert "plan_ad" not in paid_for()
+
+
+ROOM_FOR_WORDS_FACTS = (
+    "drawn over the finished footage and cannot move the product",
+    "product in the middle",
+    "place the product so an empty area is left for its line",
+    "say where in the picture request",
+    "strips the apps cover",
+)
+
+
+def test_a_plan_with_on_screen_words_says_which_shots_need_room_for_them(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
+) -> None:
+    fake_model.respond("check_page", READABLE)
+    producer.told(
+        product_page_url,
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        turn(calls=[("show_plan_card", CARD)]),
+    )
+    card = _the_card(api, producer.session_id)
+    fake_model.respond("produce", turn(says="I will plan your choice."))
+    assert _answer(api, producer.session_id, card["id"], use_picks=True).status_code == 201
+    three = [MIXED_SCENES[2]] * 3
+    worded = free_plan_from(plan(person=None, voice=None, scenes=three))
+    worded["scenes"][0]["words_on_screen"] = "Made for slow mornings"
+    worded["scenes"][1]["words_on_screen"] = "none"
+    worded["scenes"][2]["words_on_screen"] = "Yours every day"
+    plain = free_plan_from(plan(person=None, voice=None, scenes=three))
+    producer.told("Plan that choice.", ("write_plan", worded), "The plan is ready.")
+    producer.told("Now without words.", ("write_plan", plain), "Replanned.")
+
+    with_words, without_words = results_of("write_plan")
+    assert all(fact in with_words for fact in ROOM_FOR_WORDS_FACTS)
+    assert '- Scene 1: "Made for slow mornings"' in with_words
+    assert '- Scene 3: "Yours every day"' in with_words
+    assert '- Scene 2: "' not in with_words
+    assert "the top 15%, the bottom 20% and the right 10%" in with_words
+    assert not any(fact in without_words for fact in ROOM_FOR_WORDS_FACTS)
+
+
+def test_the_plan_words_box_says_a_shot_with_words_needs_room_in_its_picture() -> None:
+    box = OneAgentReplannedScene.model_fields["words_on_screen"].description
+    told = " ".join((box or "").split())
+    assert "drawn over the finished footage and cannot move the product" in told
+    assert "needs an empty area for them in its picture" in told

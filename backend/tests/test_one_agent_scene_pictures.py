@@ -909,3 +909,37 @@ def test_a_draw_saved_with_the_size_but_before_the_words_box_draws_after_a_resta
     [drawn] = handoffs("draw_scene_picture")
     assert REAL_SIZE_LINE.format(size=REAL_SIZE) in drawn["prompt"]
     assert PRODUCT_WORDS_LINE not in drawn["prompt"]
+
+
+def test_a_shot_with_planned_words_comes_back_with_a_check_for_their_room(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    job = Job.objects.get()
+    job.chosen_plan = {
+        "plan_detail": {
+            "scenes": [
+                {"words_on_screen": "Made for slow mornings"},
+                {"words_on_screen": "none"},
+            ]
+        }
+    }
+    job.save(update_fields=["chosen_plan"])
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond(
+        "produce", turn(calls=[draw(), draw(scene=2, description=SECOND_DESCRIPTION)])
+    )
+    say("Draw both scenes.")
+    steps.run_next()
+    steps.run_next()
+
+    worded, plain = sorted(recent_results(fake_model), key=lambda each: each.text)
+    assert worded.text.startswith("Scene 1's starting picture is ready.")
+    assert '"Made for slow mornings"' in worded.text
+    assert "empty area for them, clear of the product and faces" in worded.text
+    assert "cheaper to change now than after the clip is filmed" in worded.text
+    assert plain.text.startswith("Scene 2's starting picture is ready.")
+    assert "empty area" not in plain.text
+    [drawn, _] = handoffs("draw_scene_picture")
+    assert "Made for slow mornings" not in drawn["prompt"]
