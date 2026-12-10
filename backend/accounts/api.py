@@ -31,6 +31,7 @@ from . import ad_limit, emails, founding_offer, payments
 from .auth import signed_in
 from .emails import COULD_NOT_SEND, CouldNotSend
 from .models import CONFIRM_LIFETIME, Invite, PendingSignUp, SignUp, SignUpLink
+from .tasks import charge_the_cards
 
 WRONG_SIGN_IN = "That email and password don't match."
 EMAIL_TAKEN = "That email already has an account. Sign in instead."
@@ -602,6 +603,9 @@ class RemoveCard(APIView):
         user = get_object_or_404(User, pk=pk, is_staff=False)
         stripe_took_it_off = founding_offer.remove_card(user, signed_in(request))
         row = _person_row(ad_limit.person(user))
+        card = row.get("card")
+        if stripe_took_it_off is None and isinstance(card, dict) and card["state"] == "paid":
+            row["detail"] = "This card was already charged, so it wasn't removed."
         if stripe_took_it_off is False:
             row["detail"] = (
                 "Removed here, so it will never be charged. Stripe didn't answer: remove the "
@@ -618,3 +622,23 @@ class CardTotals(APIView):
     def get(self, request: Request) -> Response:
         _offer_is_on()
         return Response(founding_offer.totals())
+
+
+class ChargeTheCards(APIView):
+    """Launch day: staff read what a press charges (the confirm step), and press it. The
+    first press records launch; each press charges, in a worker, every card on file that
+    hasn't paid, once."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        _offer_is_on()
+        return Response(founding_offer.charge_preview())
+
+    def post(self, request: Request) -> Response:
+        _offer_is_on()
+        run = founding_offer.start_run()
+        if run is not None:
+            founding_offer.launch()
+            charge_the_cards.delay(run=run)
+        return Response(founding_offer.charge_preview(), status=status.HTTP_202_ACCEPTED)
