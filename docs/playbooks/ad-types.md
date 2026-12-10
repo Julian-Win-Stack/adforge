@@ -57,5 +57,3 @@ No music means no music.
 
 Lists of usual instruments gave us quiet tracks that sounded alike, and Julian liked
 the tracks made from a timed script for the ad.
-
-The app measures the rendered track's beat for cutting.

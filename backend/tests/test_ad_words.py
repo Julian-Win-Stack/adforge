@@ -463,11 +463,11 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
 
     answer = results_of("write_words_page")[-1]
     assert answer.startswith("Stored the words page")
-    assert "End card starts at 8.1" in answer
-    assert "The ad is 11.5 seconds long" in answer
+    assert "End card starts at 8.6" in answer
+    assert "The ad is 12 seconds long" in answer
     assert ToolCall.objects.get(tool="write_words_page").pictures
     [(given, options)] = drawn
-    assert given == html and options["seconds"] == 11.5
+    assert given == html and options["seconds"] == 12
     [args] = commands
     assert any("overlay=" in arg and "subtitles=" in arg for arg in args)
     assert not any(arg.endswith("end-card.png") for arg in args)
@@ -475,7 +475,7 @@ def test_the_producer_stores_words_and_joins_them_above_saved_clips(
     assert "Old end card" not in captions[0]
     assert "Dialogue:" in captions[0]
     made = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert made.seconds == 11.5
+    assert made.seconds == 12
     assert made.end_card is not None
     assert made.end_card["end"] - made.end_card["start"] == pytest.approx(3.4)
     assert "Every spoken line fits its clip." in results_of("run_planning_checks")[-1]

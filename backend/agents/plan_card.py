@@ -125,8 +125,10 @@ class Shot(BaseModel):
         "speed, plus the time a viewer needs to take the moment in and feel it. The shot the ad "
         "is built on gets the most room. The video model fills time that has no action in it "
         "with slow motion or a held frame, so a longer shot needs more to happen in it, such as "
-        "an action and then the reaction to it. Each silent clip is asked a little longer than "
-        "its shot and trimmed. Give a positive duration. A spoken "
+        "an action and then the reaction to it. The video model makes clips of whole seconds, "
+        "so a silent shot is filmed a little longer than the seconds written here, and it "
+        "plays to the end you keep when you keep its clip: up to about a second longer than "
+        "written. Give a positive duration. A spoken "
         f"line needs its words at about {pace.FIXED_WORDS_PER_SECOND:g} a second, and a moment "
         "after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most "
         f"{pace.LONGEST_CLIP_SECONDS}, the video model's longest clip.",

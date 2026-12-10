@@ -128,7 +128,7 @@ def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
     assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [
         (0.0, 2.3),
         (0, 2.5),
-        (0, 3.5),
+        (0, 4),
     ]
     assert [cut["sounded"] for cut in ad.cuts] == [True, True, False]
     talking = [caption for caption in ad.captions if caption["start"] < 2.3]
@@ -137,26 +137,24 @@ def test_a_mixed_ad_keeps_only_the_shots_planned_to_speak_audible(
     assert " ".join(caption["text"] for caption in voice_over) == written["scenes"][1]["line"]
     assert (talking[0]["start"], talking[-1]["end"]) == (0.6, 1.8)
     assert (voice_over[0]["start"], voice_over[-1]["end"]) == (2.9, 4.3)
-    assert ad.seconds == 11.7
+    assert ad.seconds == 12.2
     sent = api.get(f"/api/sessions/{producer.session_id}/messages/").json()
     assert any(
         attachment["kind"] == "video" for message in sent for attachment in message["attachments"]
     )
     rendered = file_store.read(ad.file)
-    assert video(rendered)[2] == pytest.approx(11.7, abs=0.09)
+    assert video(rendered)[2] == pytest.approx(12.2, abs=0.09)
     alone = loudness(rendered, "music", between=(5.35, 6.35))
     for span in ((0.85, 1.35), (3.25, 3.75)):
         assert loudness(rendered, "voice", between=span) > -40
         assert loudness(rendered, "music", between=span) == pytest.approx(alone - 13, abs=1)
     assert loudness(rendered, "voice", between=(5.35, 6.35)) < -45
-    assert any(
-        "No clear beat" in text
-        for _, text in recorded(api, producer.session_id, kind=BEATS_NOT_FOUND.name)
-    )
+    # The music never moves a cut, so finding no beat in it is not a failure.
+    assert not recorded(api, producer.session_id, kind=BEATS_NOT_FOUND.name)
 
 
 @pytest.mark.real_ffmpeg
-def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
+def test_music_starts_at_the_first_sound_under_one_spoken_line_and_whole_shots(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, tmp_path: Path
 ) -> None:
     spoken = MIXED_SCENES[0]
@@ -186,7 +184,8 @@ def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     voice, first_shot, second_shot = ad.cuts
     assert (voice["clip_start"], voice["clip_end"], voice["end"]) == (0.0, 2.3, 2.3)
-    assert [first_shot["end"], second_shot["end"]] == pytest.approx([5.25, 9.75], abs=0.035)
+    # The music-only shots play their whole clips; the music never moves their cuts.
+    assert [first_shot["end"], second_shot["end"]] == [7.3, 12.3]
     assert " ".join(caption["text"] for caption in ad.captions) == spoken["line"]
     rendered = file_store.read(ad.file)
     assert loudness(rendered, "voice", between=(0.9, 1.23)) > -40
@@ -241,12 +240,14 @@ def test_music_starts_at_the_first_sound_and_fits_cuts_around_one_spoken_line(
     frames = np.fromfile(pictures_file, dtype="uint8").reshape(-1, 3)
     blue = (frames[:, 0] < 40) & (frames[:, 1] < 40) & (frames[:, 2] > 210)
     cuts = (np.flatnonzero(blue[1:] != blue[:-1]) + 1) / frame_rate
-    assert list(cuts) == pytest.approx(heard, abs=0.08)
+    # The track plays from its first sound: its knocks fall on its own 0.75 s grid.
+    assert heard == pytest.approx([5.25, 9.75], abs=0.08)
+    assert list(cuts) == pytest.approx([7.3, 12.3], abs=0.08)
     answer = results_of("assemble_ad")[-1]
-    assert "whole words" in answer and "Scenes 2 and 3 end on beats" in answer
+    assert "whole words" in answer and "Scenes 2 and 3 play the whole kept stretch" in answer
 
 
-def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
+def test_music_for_a_written_plan_uses_its_mood_and_covers_its_filmed_length(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, plan(music_mood="Evening jazz trio"))
@@ -256,10 +257,11 @@ def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
 
     (asked,) = handoffs("make_music")
     assert asked["prompt"] == "Evening jazz trio"
-    assert asked["seconds"] == 18  # 6 + 5 + 3.5 + 3 s, rounded up for the music service.
+    # 6 + 5 s spoken, a 3.5 s silent shot filmed at 4 s, a 3.4 s end card, rounded up.
+    assert asked["seconds"] == 19
     track = Job.objects.get().produced.get(kind=ProducedItem.Kind.MUSIC)
     assert file_store.read(track.file) == fake_model.music[0]
-    assert track.seconds == 18
+    assert track.seconds == 19
 
 
 def _two_product_views(close_seconds: float, detail_seconds: float) -> list[dict[str, Any]]:
@@ -287,14 +289,14 @@ def _music_only_plan(
     return job
 
 
-def test_music_only_plan_requests_enough_music_to_cut_on_beats(
+def test_music_only_plan_requests_music_past_its_planned_seconds(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     _music_only_plan(producer, fake_model, product_page_url)
 
     producer.told("Make the music", ("create_music", {}), "The music is ready.")
 
-    # The nearest beats can put the cut past the planned total of 8 seconds.
+    # Whole kept clips can play past the planned total of 8 seconds.
     (asked,) = handoffs("make_music")
     assert asked["seconds"] >= 12
 
@@ -352,13 +354,14 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
     for scene, seconds in zip(job.scenes.order_by("number"), (4, 5), strict=True):
         source = clip(tmp_path, f"made-{scene.number}", seconds=seconds)
         _finished_clip(scene, source, seconds, last_word=0.9)
-    # The saved track is kept for the plan's 12 seconds of music, but its file plays only 11.
+    # The saved track is kept for the ad's 13 seconds of music (two clips filmed at 4 and 5 s
+    # and the end card), but its file plays only 11.
     track = fake_model.compose(model="fake", prompt="Evening jazz trio", seconds=11)
     job.produced.create(
         kind=ProducedItem.Kind.MUSIC,
         version=1,
         file=file_store.save("previous-music.wav", track),
-        seconds=12,
+        seconds=13,
         text=music_prompt(job.music_mood),
     )
 
@@ -366,12 +369,12 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
     producer.told("Put it together", ("assemble_ad", {}), "Here's your ad.")
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert [cut["end"] for cut in ad.cuts] == pytest.approx([3.75, 8.25], abs=0.04)
-    assert ad.seconds == pytest.approx(11.65, abs=0.04)
+    assert [cut["end"] for cut in ad.cuts] == [4, 9]
+    assert ad.seconds == pytest.approx(12.4, abs=0.04)
     rendered = file_store.read(ad.file)
-    playing = loudness(rendered, "music", between=(7.5, 8.0))
-    assert loudness(rendered, "music", between=(9.5, 9.75)) < playing - 3
-    assert loudness(rendered, "music", between=(11.55, 11.65)) < playing - 18
+    playing = loudness(rendered, "music", between=(8.25, 8.75))
+    assert loudness(rendered, "music", between=(10.25, 10.5)) < playing - 3
+    assert loudness(rendered, "music", between=(12.3, 12.4)) < playing - 18
     job.refresh_from_db()
     assert any(warning["kind"] == "music_repeated_for_ad" for warning in warnings_for_ad(job))
     assert not handoffs("make_music")
