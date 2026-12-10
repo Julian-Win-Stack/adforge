@@ -6204,6 +6204,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   background: var(--surface-2);
 }
 
+/* The stop box by the message box while the account is paused (no Ideas card open). */
+.paused-stop {
+  width: min(680px, 100%);
+  margin: 0 auto 8px;
+}
+
 .limit-stop-text {
   margin: 0;
   color: var(--text-2);

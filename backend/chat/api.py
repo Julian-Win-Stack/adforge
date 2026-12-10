@@ -460,6 +460,17 @@ def sessions(request: Request) -> Response:
     return Response(SessionSerializer(visible, many=True, context=context).data)
 
 
+def _paused_refusal(request: Request, session: Session) -> Response | None:
+    """The 409 for an owner action that can lead to a new model call while the chat's owner
+    is paused by the money stop (accounts/ad_limit.py), or None to go ahead. Work already
+    running is never stopped here; only new owner actions are."""
+    try:
+        ad_limit.refuse_if_paused(session, signed_in(request))
+    except ad_limit.AccountPaused as stopped:
+        return Response(stopped.response_body(), status=status.HTTP_409_CONFLICT)
+    return None
+
+
 def _session_for_view(request: Request, session_id: str, *, lock: bool = False) -> Session:
     """The session, or 404 when it was hidden or belongs to someone else."""
     visible = sessions_visible_to(signed_in(request))
@@ -905,7 +916,7 @@ def session_messages(request: Request, session_id: str) -> Response:
     the last number it has seen, so a poll only gets what it hasn't shown yet."""
     found = _session_for_view(request, session_id)
     if request.method == "POST":
-        return _send(found, SendSerializer(data=request.data))
+        return _paused_refusal(request, found) or _send(found, SendSerializer(data=request.data))
     poll = PollSerializer(data=request.query_params)
     poll.is_valid(raise_exception=True)
     revisions = _scene_plan_revisions(found)
@@ -1077,6 +1088,8 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
     """Send the owner's notes on named ideas of an open Ideas card as their message. The
     Producer rewrites only those ideas; nothing is made. A closed card is refused."""
     found = _session_for_view(request, session_id)
+    if (refused := _paused_refusal(request, found)) is not None:
+        return refused
     card = get_object_or_404(PlanCard, pk=card_id, session=found)
     changing = PlanCardChangesSerializer(data=request.data)
     changing.is_valid(raise_exception=True)
@@ -1191,6 +1204,8 @@ def send_message_now(request: Request, session_id: str, seq: int) -> Response:
     with transaction.atomic():
         hold_one_at_a_time_lock()
         locked = _session_for_view(request, session_id, lock=True)
+        if (refused := _paused_refusal(request, locked)) is not None:
+            return refused
         message = get_object_or_404(locked.messages, role=Message.Role.USER, seq=seq)
         if not send_now.is_waiting(message, locked):
             return Response(
@@ -1659,6 +1674,8 @@ def use_version(request: Request, session_id: str, scene: int) -> Response:
     (agents/card_picks.py). Gives the scene's clips as they stand now. Refused, saying why, as
     the swap can't be done, and while another session works, as a message is."""
     found = _session_for_view(request, session_id)
+    if (refused := _paused_refusal(request, found)) is not None:
+        return refused
     using = UseVersionSerializer(data=request.data)
     using.is_valid(raise_exception=True)
     ad = _ad_number(request)
@@ -1706,6 +1723,8 @@ class CheckClipSerializer(serializers.Serializer[None]):
 def check_clip(request: Request, session_id: str, scene: int) -> Response:
     """Record an optional owner check; a wrong clip goes through the ordinary producer note."""
     session = _session_for_view(request, session_id)
+    if (refused := _paused_refusal(request, session)) is not None:
+        return refused
     checking = CheckClipSerializer(data=request.data)
     checking.is_valid(raise_exception=True)
     data = checking.validated_data
@@ -1801,6 +1820,9 @@ def plan_card_gift_box(request: Request, session_id: str, card_id: int) -> Respo
     from jobs.library_items import add_owner_photo
 
     found = _session_for_view(request, session_id)
+    # Reading the photo is a paid model call; clearing the link is not.
+    if request.method == "POST" and (refused := _paused_refusal(request, found)) is not None:
+        return refused
     card = get_object_or_404(PlanCard, pk=card_id, session=found)
     if card.answered_at or card.replaced_at:
         return Response({"detail": "This card is closed."}, status=status.HTTP_409_CONFLICT)
@@ -1849,6 +1871,8 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
     saying what was chosen, and starts the producer on it. A card answered or replaced
     already is refused."""
     found = _session_for_view(request, session_id)
+    if (refused := _paused_refusal(request, found)) is not None:
+        return refused
     card = get_object_or_404(PlanCard, pk=card_id, session=found)
     answering = PlanCardAnswerSerializer(data=request.data)
     answering.is_valid(raise_exception=True)

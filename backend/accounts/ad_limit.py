@@ -16,11 +16,12 @@ from typing import TYPE_CHECKING, Any
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.exceptions import ImproperlyConfigured
+from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .models import AdAllowance
+from .models import AdAllowance, MoneyStopMail
 
 if TYPE_CHECKING:
     from chat.models import Session
@@ -96,6 +97,21 @@ class ChatLimit:
             f"You have {_ads(self.left, free=self.left == self.free_left)} left, "
             f"so pick up to {self.left}, not {wanted}."
         )
+
+
+class AccountPaused(Exception):
+    """The chat's owner has cost their ceiling: nothing new that costs money starts for them."""
+
+    def __init__(self, state: ChatLimit) -> None:
+        super().__init__(state.sentence())
+        self.state = state
+
+    def response_body(self) -> dict[str, Any]:
+        return {
+            "detail": self.state.sentence(),
+            "code": "account_paused",
+            "ad_limit": self.state.as_json(),
+        }
 
 
 class LimitReached(Exception):
@@ -231,3 +247,64 @@ def count(job: Job) -> None:
         raise LimitReached(limit, limit.sentence())
     job.counted_at = timezone.now()
     type(job).with_dropped.filter(pk=job.pk).update(counted_at=job.counted_at)
+
+
+def refuse_if_paused(session: Session, actor: User) -> None:
+    """Refuse an owner action that can lead to a new model call while the chat's owner is
+    paused (AccountPaused). Staff, who are never limited, may still act in any chat."""
+    if actor.is_staff:
+        return
+    limit = state(session)
+    if limit is not None and limit.paused:
+        raise AccountPaused(limit)
+
+
+def after_model_call(sender: Any, instance: Any, **_: Any) -> None:
+    """Hooked to every saved ModelCall: the first time the chat owner's spending reaches the
+    ceiling, every active staff account with an email gets one email. The ceiling it was sent
+    for is kept (MoneyStopMail), so no second email goes until staff add ads and
+    the new ceiling is reached too."""
+    if not instance.cost_usd or instance.session_id is None or limit_from() is None:
+        return
+    from chat.models import Session
+
+    chat = Session.objects.select_related("owner").filter(pk=instance.session_id).first()
+    owner = None if chat is None else chat.owner
+    if owner is None or not paused(owner):
+        return
+    added = _added(owner)
+    with transaction.atomic():
+        mail, made = MoneyStopMail.objects.select_for_update().get_or_create(
+            user=owner, defaults={"for_added": added}
+        )
+        claimed = made or mail.for_added != added
+        if not made and claimed:
+            mail.for_added = added
+            mail.save(update_fields=["for_added", "sent_at"])
+    if claimed:
+        transaction.on_commit(lambda: _mail_staff(owner))
+
+
+def _mail_staff(owner: User) -> None:
+    from jobs.models import Job
+
+    from .emails import send_to_staff
+
+    since = limit_from()
+    started = (
+        0
+        if since is None
+        else Job.with_dropped.filter(session__owner=owner, counted_at__gte=since).count()
+    )
+    people = f"{settings.PUBLIC_APP_URL.rstrip('/')}/people"
+    send_to_staff(
+        subject=f"{owner.email} reached the money limit",
+        lines=[
+            f"{owner.email} has reached the money limit and is paused: nothing new that costs "
+            "money starts for them until you add ads.",
+            f"Spent: ${spent(owner):.2f}",
+            f"Limit: ${ceiling(owner):.2f}",
+            f"Ads started: {started}",
+            f"Add ads on the People page: {people}",
+        ],
+    )

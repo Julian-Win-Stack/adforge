@@ -131,3 +131,18 @@ class AdAllowance(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user}: {self.added} added"
+
+
+class MoneyStopMail(models.Model):
+    """That staff were emailed when the account reached its money ceiling (spec #1535): one
+    email per ceiling, so another goes only once staff add ads and the new one is reached."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="money_stop_mail"
+    )
+    # The account's added ads (AdAllowance.added) when the email went: its ceiling then.
+    for_added = models.PositiveIntegerField()
+    sent_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"{self.user}: emailed at {self.for_added} added"

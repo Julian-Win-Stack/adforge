@@ -9,7 +9,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ApiError, isVideoFile, type SendAs } from "./api";
+import { ApiError, LimitReachedError, isVideoFile, type SendAs } from "./api";
+import { stopped } from "./FreeAdsStop";
 import { noteWhere, notesMessage } from "./scenes";
 import { noteFiles, type NoteList, type SceneNote } from "./sceneWork";
 import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } from "./Passages";
@@ -131,6 +132,8 @@ export function Composer({
       setPhotos([]);
       if (photoInput.current) photoInput.current.value = "";
     } catch (e) {
+      // A refusal at the free ad limit or the money stop shows the stop box instead.
+      if (e instanceof LimitReachedError && stopped(e.limit)) return;
       setError(e instanceof ApiError ? e.message : "Couldn't reach the server. Try again.");
     } finally {
       setSending(false);
