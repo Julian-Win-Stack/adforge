@@ -1,6 +1,7 @@
 """The Producer's guidance for the tools it can call."""
 
 from .first_reply import QUESTION_RULES
+from .plan_words import WHERE_WORDS_SIT
 from .producer_words import WORDS_PAGE_RULES
 
 # The card's boxes already ask for only what's missing, a pick and exact option names: the
@@ -69,11 +70,8 @@ TOOLS = {
         + "Use the page for the ad's on-screen words: the lines you planned and any the "
         "owner asks for. It never stands in for words printed on the product, which are "
         "drawn into the starting picture. "
-        "Put each line in the clear area of each shot, off the product and faces; it may sit "
-        "on the product only when it fills almost the whole frame, and when the product or "
-        "camera moves, use a place the product never reaches while the line is on, or show "
-        "the line when that place is clear. "
-        "Keep the words for editing if the clips are still being made."
+        + WHERE_WORDS_SIT
+        + "Keep the words for editing if the clips are still being made."
     ),
     "write_plan": (
         "Imagine each shot from the approved idea. Check the existing library for the shot "

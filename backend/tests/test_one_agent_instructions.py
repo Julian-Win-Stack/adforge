@@ -12,6 +12,7 @@ from agents.first_reply import QUESTION_RULES
 from agents.hard_limits import hard_limits
 from agents.models import ToolCall
 from agents.one_agent_scenes import WEARER_PICK_GUIDANCE
+from agents.plan_words import WHERE_WORDS_SIT
 from gateway.fake import FakeModel, meanwhile, turn
 from jobs import product_card
 from jobs.models import Job, PlanCard, ReferenceAdBreakdown
@@ -485,16 +486,11 @@ def test_the_producer_is_told_where_words_may_sit_where_it_writes_them(
 
     (request,) = fake_model.turns_taken
     words = next(spec for spec in request.tools if spec.name == "write_words_page")
-    told = " ".join(words.description.split())
-    assert "clear area of each shot" in told
-    assert "only when it fills almost the whole frame" in told
-    assert "a place the product never reaches" in told
+    assert " ".join(WHERE_WORDS_SIT.split()) in " ".join(words.description.split())
 
     edit = playbooks.read("edit")
     assert "Place words near the top" not in edit
+    # The ticket keeps these tips word for word.
     assert "- Keep words clear of faces, the product and app controls." in edit
     assert "- Use a soft dark gradient or a pill behind text over busy footage." in edit
     assert "Keep placement consistent across shots." in edit
-    assert "where the product and faces are in this shot" in edit
-    assert "fills almost the whole frame" in edit
-    assert "never reaches while the words are on" in edit

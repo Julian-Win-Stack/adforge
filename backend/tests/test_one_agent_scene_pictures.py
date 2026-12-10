@@ -18,6 +18,7 @@ from agents.one_agent_scenes import (
     REAL_SIZE_BOX,
     REAL_SIZE_LINE,
 )
+from agents.plan_words import ROOM_CHECK
 from agents.scene_agent import draw_starting_picture
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
@@ -936,10 +937,33 @@ def test_a_shot_with_planned_words_comes_back_with_a_check_for_their_room(
 
     worded, plain = sorted(recent_results(fake_model), key=lambda each: each.text)
     assert worded.text.startswith("Scene 1's starting picture is ready.")
-    assert '"Made for slow mornings"' in worded.text
-    assert "empty area for them, clear of the product and faces" in worded.text
-    assert "cheaper to change now than after the clip is filmed" in worded.text
+    assert ROOM_CHECK.format(line="Made for slow mornings") in worded.text
     assert plain.text.startswith("Scene 2's starting picture is ready.")
-    assert "empty area" not in plain.text
+    assert ROOM_CHECK.split("{line}")[-1] not in plain.text
     [drawn, _] = handoffs("draw_scene_picture")
     assert "Made for slow mornings" not in drawn["prompt"]
+
+
+def test_planned_words_that_no_longer_match_the_scenes_are_not_repeated(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    job = Job.objects.get()
+    job.chosen_plan = {
+        "plan_detail": {
+            "scenes": [
+                {"words_on_screen": "Made for slow mornings"},
+                {"words_on_screen": "none"},
+                {"words_on_screen": "Yours every day"},
+            ]
+        }
+    }
+    job.save(update_fields=["chosen_plan"])
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Draw the first scene.")
+    steps.run_next()
+
+    [finished] = recent_results(fake_model)
+    assert finished.pictures
+    assert "Made for slow mornings" not in finished.text

@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 from agents import playbooks
 from agents.models import ToolCall
 from agents.plan_tools import OneAgentReplannedScene
+from agents.plan_words import ROOM_FOR_WORDS, WORDS_NEED_ROOM, room_for_words
 from agents.producer import PRODUCER
 from gateway.fake import FakeModel, turn
 from gateway.openai_adapter import _tool
@@ -464,15 +465,6 @@ def test_the_shared_plan_fixture_uses_the_producers_form(planned: None) -> None:
     assert "plan_ad" not in paid_for()
 
 
-ROOM_FOR_WORDS_FACTS = (
-    "drawn over the finished footage and cannot move the product",
-    "product in the middle",
-    "place the product so an empty area is left for its line",
-    "say where in the picture request",
-    "strips the apps cover",
-)
-
-
 def test_a_plan_with_on_screen_words_says_which_shots_need_room_for_them(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, api: APIClient
 ) -> None:
@@ -495,16 +487,13 @@ def test_a_plan_with_on_screen_words_says_which_shots_need_room_for_them(
     producer.told("Now without words.", ("write_plan", plain), "Replanned.")
 
     with_words, without_words = results_of("write_plan")
-    assert all(fact in with_words for fact in ROOM_FOR_WORDS_FACTS)
+    assert room_for_words(["Made for slow mornings", "none", "Yours every day"]) in with_words
     assert '- Scene 1: "Made for slow mornings"' in with_words
     assert '- Scene 3: "Yours every day"' in with_words
     assert '- Scene 2: "' not in with_words
-    assert "the top 15%, the bottom 20% and the right 10%" in with_words
-    assert not any(fact in without_words for fact in ROOM_FOR_WORDS_FACTS)
+    assert ROOM_FOR_WORDS not in without_words
 
 
 def test_the_plan_words_box_says_a_shot_with_words_needs_room_in_its_picture() -> None:
     box = OneAgentReplannedScene.model_fields["words_on_screen"].description
-    told = " ".join((box or "").split())
-    assert "drawn over the finished footage and cannot move the product" in told
-    assert "needs an empty area for them in its picture" in told
+    assert box and WORDS_NEED_ROOM in box
