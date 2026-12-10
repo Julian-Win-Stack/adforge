@@ -1,6 +1,7 @@
 """Preview the exact free crop a pinned product shot will use."""
 
 import io
+import math
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -18,7 +19,7 @@ from gateway.types import Image
 from jobs import notices, photo_quality, real_photo, sharpen
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
-from . import lifecycle
+from . import lifecycle, new_place_photo
 from .photos import SelectedPhoto, evidence_photos
 from .silent import LOSES_DETAIL, SHARPEN_CHOICE
 from .still_shot import (
@@ -93,6 +94,8 @@ def close_frame_images(
     out follows the starting picture's fit."""
     whole = Image(label=f"Whole starting picture {picture.pk}", key=picture.file)
     form = (picture.sent or {}).get("form") or {}
+    if form.get("how") == new_place_photo.HOW:
+        return _new_place_close_frame(picture, form, whole, x, y, closeness)
     if sharpen is None:
         sharpen = form.get("sharpen") is not False
     photo = _shop_photo(scene, form, evidence_photos(picture))
@@ -133,6 +136,55 @@ def close_frame_images(
     )
     images = [whole, Image(label=_label(picture, x, y, closeness), key=cut.file)]
     return CloseFrame(images, _pixel_advice(cut, sharpened_from) + lowered)
+
+
+def _new_place_close_frame(
+    picture: ProducedItem,
+    form: dict[str, object],
+    whole: Image,
+    x: int,
+    y: int,
+    closeness: float,
+) -> CloseFrame:
+    """A plain crop of a new-place picture, so the drawn place stays in it; it is not cut
+    again from the shop photo and not sharpened again. The photo's own pixels across the crop
+    are its own pixels across the frame, as the picture's form saved them, divided by the
+    closeness, and kept at `MIN_REAL_PIXELS` or more."""
+    own = form.get("own_pixels")
+    number = form.get("real_photo")
+    lowered = ""
+    if isinstance(own, int) and own > 0:
+        if own / MIN_CLOSENESS < MIN_REAL_PIXELS:
+            return CloseFrame(
+                [whole],
+                f"No close frame: even {MIN_CLOSENESS:g} times closer keeps "
+                f"{round(own / MIN_CLOSENESS)} of library photo {number}'s own pixels across, "
+                f"under the {MIN_REAL_PIXELS} line. Film this shot from the starting picture "
+                "alone.",
+                has_close_frame=False,
+            )
+        closest = math.floor(own * 100 / MIN_REAL_PIXELS) / 100
+        if closeness > closest:
+            lowered = (
+                f" Code lowered the closeness from {closeness:g} to {closest:g}, the closest "
+                f"that keeps {MIN_REAL_PIXELS} of library photo {number}'s own pixels across. "
+                "Use this frame's number in film."
+            )
+            closeness = closest
+    cut = crop_with_pixels(
+        picture.file, x, y, closeness=closeness, minimum_width=PORTRAIT_CLIP_WIDTH
+    )
+    images = [whole, Image(label=_label(picture, x, y, closeness), key=cut.file)]
+    if not (isinstance(own, int) and own > 0):
+        return CloseFrame(images, _pixel_advice(cut, None))
+    across = round(own / closeness)
+    advice = (
+        f"The crop holds {across} of library photo {number}'s own pixels across. The clip is "
+        f"{PORTRAIT_CLIP_WIDTH} pixels wide."
+    )
+    if across < PORTRAIT_CLIP_WIDTH:
+        advice += " Small print and fine detail may be soft at that end of the move."
+    return CloseFrame(images, advice + lowered)
 
 
 def _closest_keeping_own_pixels(

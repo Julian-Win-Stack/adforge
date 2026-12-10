@@ -27,13 +27,14 @@ from jobs import (
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
+from . import new_place_photo
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
 from .picture_check import check
 
-LOSES_DETAIL = "Sharpening can make the product lose some of its details."
-SHARPENED = f"Code sharpened this shop photo. {LOSES_DETAIL}"
+LOSES_DETAIL = sharpen.LOSES_DETAIL
+SHARPENED = sharpen.SHARPENED
 SHARPEN_CHOICE = (
     f"On (the default): a shop photo that holds fewer than {PORTRAIT_CLIP_WIDTH} of its own "
     f"pixels across the frame is sharpened first, and the answer says so. {LOSES_DETAIL} "
@@ -65,8 +66,9 @@ class PhotoFit(BaseModel):
 
     method: real_photo.FitChoice | None = Field(
         default=None,
-        description="Choose crop if it preserves the product and everything the shot needs. "
-        "Choose extend if they would be cut off and the background can continue cleanly.",
+        description="For a photo that is not plain: choose crop if it preserves the product and "
+        "everything the shot needs, extend if they would be cut off and the background can "
+        "continue cleanly. Does not apply to a plain photo.",
     )
     focus_x: int = Field(
         default=50, description="Crop centre as a percent (0-100) of the width from the left."
@@ -81,6 +83,25 @@ class PhotoFit(BaseModel):
         default=None, description="For extend, one short line on what continues below the photo."
     )
     sharpen: bool = Field(default=True, description=SHARPEN_CHOICE)
+    place_and_light: str | None = Field(
+        default=None,
+        description="For a plain photo: the place and light drawn around the real product, in "
+        "your own words: the surface it sits on, what is around it, where the light comes from. "
+        f"Blank uses the scene's product_setting. {new_place_photo.FACT}",
+    )
+    photo_width: int | None = Field(
+        default=None,
+        description=f"For a plain photo: how much of the frame's width the photo takes, in "
+        f"percent ({new_place_photo.LEAST_WIDTH}-{new_place_photo.MOST_WIDTH}, default "
+        f"{new_place_photo.MOST_WIDTH}). Narrower leaves more room for the place around the "
+        "product and holds more of the photo's own pixels across the frame. A photo whose "
+        "product reaches its left or right edge takes the full width.",
+    )
+    photo_middle: int | None = Field(
+        default=None,
+        description="For a plain photo: where the photo's middle sits, in percent of the "
+        "frame's height from the top (default 50).",
+    )
 
     def focus(self) -> tuple[int, int]:
         """The crop centre, moved inside 0-100."""
@@ -95,8 +116,11 @@ class PhotoFit(BaseModel):
 
     def fit_used(self, original: library.LibraryEntry) -> real_photo.FitChoice | None:
         """The fit code really makes: a plain photo whose product reaches its top or bottom
-        edge is cut instead of extended, because extending would draw more product."""
-        if real_photo.cut_instead_of_extended(original.file, original.alone, self.method):
+        edge is cut, because extending would draw more product (and it can't take a new
+        place). None for a photo that needs the call's crop or extend and has none."""
+        if self.method == "crop":
+            return "crop"
+        if original.alone == "yes" and real_photo.touches_top_or_bottom(original.file):
             return "crop"
         return self.method
 
@@ -104,10 +128,30 @@ class PhotoFit(BaseModel):
         """What code changed in the fit (empty when nothing)."""
         if self.fit_used(original) == self.method:
             return ""
+        instead = " instead of extending it" if self.method == "extend" else ""
         return (
-            f"Code cut library photo {original.number} instead of extending it, because the "
-            "product reaches its top or bottom edge and extending would draw more product."
+            f"Code cut library photo {original.number}{instead}, because the product reaches "
+            "its top or bottom edge and extending would draw more product."
         )
+
+    def ignored_note(self, original: library.LibraryEntry) -> str:
+        """The boxes a plain photo's new place leaves aside, when the call filled them."""
+        filled = [
+            name
+            for name in ("method", "focus_x", "focus_y", "continues_above", "continues_below")
+            if name in self.model_fields_set and getattr(self, name) is not None
+        ]
+        if not filled:
+            return ""
+        return (
+            f"Code ignored {', '.join(filled)}: library photo {original.number} is a plain "
+            "photo, so code keeps the product where the photo has it and draws the place and "
+            "light around it."
+        )
+
+    def place(self, fallback: str) -> str:
+        """The place and light to draw: the call's, else the scene's product setting."""
+        return " ".join((self.place_and_light or "").split()) or " ".join(fallback.split())
 
     def sharpens(self, job: Job, original: library.LibraryEntry) -> bool:
         """Whether the fit is made from the photo's sharpened copy: the box is on and the
@@ -140,9 +184,12 @@ class PhotoFit(BaseModel):
         *,
         step: SceneStep,
     ) -> ProducedItem:
-        """Fit and check the selected photo, preserving its inputs and crop metadata."""
+        """Fit and check the selected photo, preserving its inputs and crop metadata. A plain
+        photo is put in a new place instead (new_place_photo)."""
         scene = step.scene
         number = original.number
+        if new_place_photo.is_new_place(original):
+            return self._in_new_place(call, window, original, step=step)
         above = " ".join((self.continues_above or "").split())
         below = " ".join((self.continues_below or "").split())
         x, y = self.focus()
@@ -261,3 +308,32 @@ class PhotoFit(BaseModel):
             step=step,
             code_changes=(SHARPENED,) if sharpened else (),
         )
+
+    def _in_new_place(
+        self,
+        call: ToolCall,
+        window: SceneAgentRun,
+        original: library.LibraryEntry,
+        *,
+        step: SceneStep,
+    ) -> ProducedItem:
+        """The plain photo's real product in the place and light the call writes."""
+        scene = step.scene
+        number = original.number
+        laid = new_place_photo.laying(original, self.photo_width, self.photo_middle)
+        try:
+            if laid is None:
+                raise real_photo.PixelsNotPasted("the photo file could not be opened")
+            return new_place_photo.make(
+                call,
+                window,
+                original,
+                self.place(scene.product_setting),
+                laid,
+                asked_sharpen=self.sharpen,
+                step=step,
+            )
+        except real_photo.PixelsNotPasted as error:
+            raise PhotoFitRefused(
+                scene, f"Library item {number} can't start the scene because {error}."
+            ) from error

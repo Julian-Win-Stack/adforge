@@ -83,8 +83,17 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    `use_shop_photo` fits original shop pixels. A shop photo needs at least 400 real pixels
    across the fitted frame to start a scene, counted on the original photo before any
    sharpening, unless the owner asks for that photo as the shot. A plain photo (the product
-   alone on a plain background) whose product reaches its top or bottom edge is cut instead of
-   extended, and counted as cut. When the fitted frame holds fewer of the photo's own pixels
+   alone on a plain background) is always put in a new place: it is laid in the tall frame
+   (`photo_width` 30-100% of the width, full width when its product reaches its left or right
+   edge; `photo_middle`), the picture model draws the `place_and_light` the Producer writes
+   (blank: the scene's `product_setting`) around it, and code pastes the photo's own product
+   pixels back with the room's light (`backend/jobs/new_place.py`,
+   `backend/agents/scene_agent/new_place_photo.py`). It counts the photo's own pixels across
+   the frame at that width, runs in the background as a paid picture, and is checked beside the
+   shop photo. When the picture model's copy can't be lined up, its drawing is kept and the
+   Producer is told the product is the model's copy. Its close frame is a plain crop of the
+   picture. A plain photo whose product reaches its top or bottom edge is cut instead, and
+   counted as cut. Any other photo needs crop or extend in `method`. When the fitted frame holds fewer of the photo's own pixels
    across than the clip is wide (768), the fit is made in the background from a copy enlarged
    twice by a sharpening model (Real-ESRGAN x2plus, BSD 3-Clause) and the answer says sharpening
    can lose some of the product's details; its `sharpen` box (on by default) turns that off.

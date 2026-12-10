@@ -6,7 +6,7 @@ product, cuts the real product out of the photo and pastes its own pixels over t
 shifted toward the copy's light so the room's warmth and soft shadows stay on it (#1506).
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -120,9 +120,14 @@ def make(
     centre_y: int,
     *,
     drawn_before: str | None = None,
+    before_drawing: Callable[[str], None] | None = None,
+    on_drawing: Callable[[], None] | None = None,
+    checkpoint_key: str | None = None,
 ) -> NewPlace:
     """The plain photo at `photo` in a drawn `place_and_light`, laid as `placement` says.
-    `drawn_before` reuses a picture the model drew for this call before."""
+    `drawn_before` reuses a picture the model drew for this call before. `before_drawing` is
+    given the request just before the paid call and `on_drawing` called as it starts; the
+    result is saved once under `checkpoint_key` when one is given."""
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
     placed = placement(picture.size, share, centre_y)
     prompt = PROMPT + " ".join(place_and_light.split())
@@ -133,18 +138,23 @@ def make(
             picture.resize((placed.width, placed.height), PIL.Image.Resampling.LANCZOS),
             (placed.left, placed.top),
         )
+        canvas_file = save_picture(canvas, "new-place-canvas.png")
+        if before_drawing is not None:
+            before_drawing(prompt)
+        if on_drawing is not None:
+            on_drawing()
         key = edit_picture(
             job=job,
             purpose=PURPOSE,
             prompt=prompt,
-            pictures=[save_picture(canvas, "new-place-canvas.png")],
+            pictures=[canvas_file],
             keep_shape=True,
         )
     drawn = opened_or_raise(key, PixelsNotPasted, "the drawn picture")
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
 
     def as_drawn(note: str, error: float | None = None, points: int = 0) -> NewPlace:
-        file = save_picture(drawn, "new-place-drawn.png")
+        file = save_picture(drawn, "new-place-drawn.png", checkpoint_key=checkpoint_key)
         return NewPlace(file, prompt, placed, False, error=error, points=points, note=note)
 
     own = _bgr(picture)
@@ -165,7 +175,9 @@ def make(
         return as_drawn(f"line-up error {found.error:.1f} px", found.error, found.points)
     pasted, drawn_share = _pasted(own, mask, scene, found.matrix)
     file = save_picture(
-        PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])), "new-place.png"
+        PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
+        "new-place.png",
+        checkpoint_key=checkpoint_key,
     )
     middle = _floats([own.shape[1] / 2, own.shape[0] / 2])
     shift = _at(found.matrix, middle) - _at(start, middle)

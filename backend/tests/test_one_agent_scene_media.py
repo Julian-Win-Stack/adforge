@@ -23,7 +23,15 @@ from gateway.types import ToolUse
 from jobs import library, notices, photo_quality
 from jobs.models import Job, ProducedItem, ProductVideo, SceneAgentRun
 
-from .conftest import ScriptedProducer, a_video, handoffs, picture, recorded, results_of
+from .conftest import (
+    ScriptedProducer,
+    a_video,
+    handoffs,
+    not_plain,
+    picture,
+    recorded,
+    results_of,
+)
 from .conftest import WorkerStopped as UnrecordedStepStopped
 from .test_one_agent_film import MOVEMENT, film, keep, product_plan, write_through_chat
 from .test_one_agent_scene_pictures import draw, recent_results
@@ -49,7 +57,7 @@ def test_the_producer_extends_a_shop_photo_and_films_into_the_previewed_crop(
     job.product.photos.filter(position=source.photo).update(file=native)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    Job.objects.get().product.library.filter(number=2).update(alone="yes")
+    not_plain(2)
     fit = (
         "use_shop_photo",
         {
@@ -338,6 +346,7 @@ def write_shop_photo_plan(
     planned["scenes"][0]["start_photo"] = item
     planned["product_photos"] = [item]
     write_through_chat(producer, fake_model, product_page_url, planned)
+    not_plain()
 
 
 def add_shop_photo(
@@ -386,10 +395,11 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     )
 
     answer = results_of("use_shop_photo")[-1]
-    assert "214 real pixels" in answer and "needs 400" in answer
+    # A plain photo, put in a new place across the frame's whole width.
+    assert "380 real pixels" in answer and "needs 400" in answer
     assert "draw_scene_picture" in answer and "Library photo 2" not in answer
     # A plain photo is offered as readily as any other (#1508).
-    assert f"Library photo {unplanned.number}" in answer
+    assert f"Library photo {unplanned.number} has enough detail in a new place" in answer
     assert f"Library photo {eligible.number}" not in answer
     assert not producer.steps.held
     assert not Job.objects.get().scenes.get(number=1).steps.exists()
@@ -398,7 +408,7 @@ def test_a_small_shop_photo_can_guide_the_drawing_of_a_scene_it_cannot_start(
     ((_, text),) = recorded(
         api, producer.session_id, kind=notices.SHOP_PHOTO_TOO_LITTLE_DETAIL.name
     )
-    assert "Scene 1" in text and "library photo 1" in text and "214 real pixels" in text
+    assert "Scene 1" in text and "library photo 1" in text and "380 real pixels" in text
     assert any(
         broken.file in text
         for _, text in recorded(api, producer.session_id, kind=notices.PHOTO_NOT_MEASURED.name)

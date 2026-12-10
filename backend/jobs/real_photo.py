@@ -686,11 +686,22 @@ def touches_top_or_bottom(photo: str) -> bool:
     For a photo of the product alone on a plain background that something is the product, and
     extending the photo would make the picture model draw more of it. Corners that differ from
     each other mean there is no plain background, so the photo counts as reaching its edges."""
+    return bool(_edges_reached(photo) & {"top", "bottom"})
+
+
+def touches_left_or_right(photo: str) -> bool:
+    """Whether something other than a plain background reaches the photo's left or right edge,
+    read as `touches_top_or_bottom` reads the top and bottom."""
+    return bool(_edges_reached(photo) & {"left", "right"})
+
+
+def _edges_reached(photo: str) -> set[str]:
+    """The photo's edges something other than its plain background reaches: all four when its
+    corners differ, none for a photo that cannot be opened (fit gives the reason)."""
     try:
         picture = opened(photo)
     except OSError, PIL.Image.DecompressionBombError:
-        # Let fit give the reason for a photo it cannot open.
-        return False
+        return set()
     small = picture.resize(
         (EDGE_READ_WIDTH, max(1, round(EDGE_READ_WIDTH * picture.height / picture.width)))
     )
@@ -698,14 +709,21 @@ def touches_top_or_bottom(photo: str) -> bool:
     corners = pixels[[0, 0, -1, -1], [0, -1, 0, -1]]
     background = np.median(corners, axis=0)
     if np.abs(corners - background).max() > BACKGROUND_DIFFERENCE:
-        return True
+        return {"top", "bottom", "left", "right"}
     rows = max(1, round(pixels.shape[0] * EDGE_BAND_SHARE))
+    columns = max(1, round(pixels.shape[1] * EDGE_BAND_SHARE))
 
     def reached(band: np.ndarray) -> bool:
         unlike = np.abs(band - background).max(axis=2) > BACKGROUND_DIFFERENCE
         return bool(unlike.mean() > EDGE_PRODUCT_SHARE)
 
-    return reached(pixels[:rows]) or reached(pixels[-rows:])
+    bands = {
+        "top": pixels[:rows],
+        "bottom": pixels[-rows:],
+        "left": pixels[:, :columns],
+        "right": pixels[:, -columns:],
+    }
+    return {edge for edge, band in bands.items() if reached(band)}
 
 
 def cut_instead_of_extended(photo: str, alone: str, method: FitChoice | None) -> bool:

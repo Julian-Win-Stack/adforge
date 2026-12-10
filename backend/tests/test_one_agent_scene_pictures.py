@@ -35,6 +35,7 @@ from .conftest import (
     WorkerStopped,
     chat,
     handoffs,
+    not_plain,
     recorded,
     results_of,
 )
@@ -209,6 +210,8 @@ def test_the_second_failed_start_lists_the_unclaimed_shop_photos(
         PICTURE_FAILS if second_fails else PICTURE_PASSES,
         PICTURE_PASSES,
     )
+    # Photos with more than the product on a plain background, so they are cropped.
+    not_plain()
     for number in (first_fit.number, 2):
         fake_model.respond(
             "produce",

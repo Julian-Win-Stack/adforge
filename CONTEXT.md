@@ -211,7 +211,7 @@ A scene whose sound choice is music. Its clip can start from a **real photo** or
 _Avoid_: Product shot, hero shot, B-roll
 
 **Real photo** (of a silent scene):
-The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the Producer is told why and the scene stays as planned.
+The shop's own product photo used as the scene's starting picture, its pixels kept: code crops it to the tall frame, or the picture model extends its background and code pastes the photo back over it. A plain photo (the product alone on a plain background) is put in a **new place**: the product stays where the photo has it, the picture model draws the place and light the Producer writes around it, and code pastes the photo's own product pixels back. The opposite is an **AI scene**, a starting picture drawn from the photos. If a photo can't be fitted or fails its check, the Producer is told why and the scene stays as planned.
 _Avoid_: Hero photo, original
 
 **Talking scene**:

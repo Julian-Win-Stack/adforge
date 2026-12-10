@@ -33,6 +33,9 @@ TILE_PAD = 16
 # A photo bigger than this many pixels is not enlarged: on the CPU threads it gets it would take
 # minutes. Shop photos that need it (under 1920 pixels wide) are mostly far smaller.
 MOST_PIXELS = 2_100_000
+# What the Producer is told whenever code sharpened a shop photo for it.
+LOSES_DETAIL = "Sharpening can make the product lose some of its details."
+SHARPENED = f"Code sharpened this shop photo. {LOSES_DETAIL}"
 
 _running = threading.Lock()
 
