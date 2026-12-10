@@ -263,13 +263,24 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     job.words_page["review"] = legacy_review
     job.save(update_fields=["words_page"])
 
-    producer.told("Join the video.", ("assemble_ad", {"ad": 1}), "Here it is.")
+    # Words sit over the filmed shots, so each join answers for them.
+    answers = [
+        {"scene": scene, "answer": "the words are off the product"} for scene in (1, 2, 3)
+    ]
+    producer.told(
+        "Join the video.",
+        ("assemble_ad", {"ad": 1, "words_and_product": answers}),
+        "Here it is.",
+    )
     assert job.produced.filter(kind=ProducedItem.Kind.FINISHED_AD).count() == 1
     (notice,) = notices_of_findings()
     assert all(finding in notice for finding in findings)
     assert "has no text over its filmed shot" not in notice
     job.refresh_from_db()
-    assert job.words_page == original
+    assert job.words_page is not None
+    answered = job.words_page.copy()
+    assert answered.pop("words_and_product")
+    assert answered == original
     assert any(
         warning["kind"] == "words_page_findings" and warning["text"] == notice
         for warning in warnings_for_ad(job)
@@ -278,7 +289,7 @@ def test_words_page_findings_are_visible_before_join_and_recorded_only_if_still_
     producer.told(
         "Use the corrected design.",
         ("write_words_page", {"ad": 1, "html": fixed}),
-        ("assemble_ad", {"ad": 1}),
+        ("assemble_ad", {"ad": 1, "words_and_product": answers}),
         "Here is the revised video.",
     )
     assert "Findings" not in results_of("write_words_page")[-1]

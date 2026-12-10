@@ -11,7 +11,7 @@ from io import BytesIO
 from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.db.models import Q
 from PIL import Image
@@ -43,6 +43,15 @@ class RenderedPage(TypedDict):
     review: NotRequired[words_page.ReviewRecord | None]
 
 
+class WordsAnswer(TypedDict):
+    """The Producer's answer at a join for one scene with words, and what it was given for."""
+
+    answer: str
+    layer: str
+    clip: int
+    window: dict[str, Any] | None
+
+
 class Page(RenderedPage):
     html: str
     end_card_seconds: float
@@ -53,6 +62,9 @@ class Page(RenderedPage):
     # False once a page written before layout findings existed is first measured at a join,
     # until that join's answer tells the Producer; True from then on.
     layout_told: NotRequired[bool]
+    # Scene number (as text) to the Producer's words-and-product answer at a join. A new page
+    # starts without any.
+    words_and_product: NotRequired[dict[str, WordsAnswer]]
 
 
 class DrawingFailed(Exception):

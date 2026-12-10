@@ -5,7 +5,15 @@ from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Q, QuerySet
-from pydantic import Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    PrivateAttr,
+    ValidationInfo,
+    model_validator,
+)
 
 from chat import messages
 from chat.models import Attachment, Message, Session
@@ -70,6 +78,24 @@ JOIN_KEY_MOMENT = (
 )
 
 type MusicMixChoice = MusicMix | Literal["reset"] | None
+
+WORDS_OFF_PRODUCT = "the words are off the product"
+PRODUCT_FILLS_FRAME = "the product fills the frame"
+WORDS_AND_PRODUCT_HELP = (
+    "Asked for each filmed scene the words page shows words over. Look at that scene's words "
+    "picture from write_words_page: its frames show where the product is while the words are "
+    "on. The product or the camera can move during the shot, so look at every frame. "
+    f'"{WORDS_OFF_PRODUCT}": in every frame the words sit clear of the product. '
+    f'"{PRODUCT_FILLS_FRAME}": the product takes up almost the whole frame, so there is no '
+    "other place for the words. When neither is true, change the words page first."
+)
+
+
+class WordsAndProduct(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scene: int = Field(description="The scene number.")
+    answer: Literal["the words are off the product", "the product fills the frame"]
 
 
 class CreateMusic(AdTool):
@@ -163,11 +189,30 @@ class AssembleAd(AdTool):
         description="Choose how loud the music plays under speech, on its own, or at specific "
         "moments. Leave out to keep this ad's mix. Use 'reset' to restore the starting levels.",
     )
+    words_and_product: list[WordsAndProduct] = Field(
+        default_factory=list, description=WORDS_AND_PRODUCT_HELP
+    )
+
+    _saved_before_the_box: bool = PrivateAttr(default=False)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _saved_without_the_box(
+        cls, data: Any, handler: ModelWrapValidatorHandler[AssembleAd], info: ValidationInfo
+    ) -> AssembleAd:
+        """A call saved before the box existed lacks it. Run again after a restart, it still
+        joins; a new call is refused a missing answer in `run`."""
+        tool = handler(data)
+        if (info.context or {}).get("restarted") and isinstance(data, dict):
+            tool._saved_before_the_box = "words_and_product" not in data
+        return tool
 
     def run(self, call: ToolCall) -> str:
         job = _the_ad(call, self.ad)
         if job is None or (not job.planned_video_scene_count and not job.scenes.exists()):
             raise Refused("the ad hasn't been planned yet, and it is assembled from its scenes.")
+        if not self._saved_before_the_box:
+            _keep_words_and_product(job, self.words_and_product)
         ad, again, timeline = assemble_the_ad(
             call.session, job, defer_first_delivery=True, music_mix=self.music_mix
         )
@@ -236,6 +281,64 @@ class AssembleAd(AdTool):
             + review
             + closing
         )
+
+
+def _keep_words_and_product(job: Job, given: list[WordsAndProduct]) -> None:
+    """Save the Producer's answer for each filmed scene the words page shows words over, or
+    refuse the join when one is missing. An answer stays good while the page's drawing, the
+    scene's clip and its cut window are unchanged. Answers are never judged, and one for a
+    scene that needs none is ignored."""
+    answers = {entry.scene: entry.answer for entry in given}
+    with transaction.atomic():
+        job = Job.with_dropped.select_for_update().get(pk=job.pk)
+        page = job.words_page
+        review = page.get("review") if page is not None else None
+        if page is None or review is None:
+            return
+        bare = set(review["scenes_without_text"])
+        scenes, _ = assembly_inputs(job)
+        needed: dict[int, ad_words.WordsAnswer] = {
+            part.scene.number: {
+                "answer": answers.get(part.scene.number, ""),
+                "layer": page["layer"],
+                "clip": part.clip.pk,
+                "window": part.scene.cut_window,
+            }
+            for part in scenes
+            if part.clip is not None and part.scene.number not in bare
+        }
+        saved = page.get("words_and_product", {})
+        missing = [
+            number
+            for number, wanted in needed.items()
+            if not wanted["answer"]
+            and ((earlier := saved.get(str(number))) is None or {**earlier, "answer": ""} != wanted)
+        ]
+        if missing:
+            raise Refused(_words_and_product_needed(sorted(missing)))
+        kept = {
+            **saved,
+            **{str(number): wanted for number, wanted in needed.items() if wanted["answer"]},
+        }
+        if kept != saved:
+            updated = page.copy()
+            updated["words_and_product"] = kept
+            job.words_page = updated
+            job.save(update_fields=["words_page"])
+
+
+def _words_and_product_needed(scenes: list[int]) -> str:
+    them = "it" if len(scenes) == 1 else "each"
+    return (
+        f"the words page shows words over {_scenes(scenes)}, so give words_and_product for "
+        f"{them} before joining. Look at the scene's words picture from write_words_page, every "
+        "frame, since the product or the camera can move during the shot. "
+        f'"{WORDS_OFF_PRODUCT}": in every frame the words sit clear of the product. '
+        f'"{PRODUCT_FILLS_FRAME}": the product takes up almost the whole frame, so there is no '
+        "other place for the words. When neither is true, write the words page again with the "
+        "words in another place, at another time in the shot, or shorter. When a scene's clip "
+        "or cut changed since its words picture was shown, writing the words page again shows it."
+    )
 
 
 def _beat_report(ad: ProducedItem) -> str:
