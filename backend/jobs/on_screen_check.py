@@ -12,12 +12,12 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
-from typing import Literal
+from typing import Literal, get_args
 
 from celery import shared_task
 from django.db import transaction
 from kombu.exceptions import OperationalError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from adforge.retry import OutsideServiceDown
 from chat.models import Message
@@ -87,6 +87,14 @@ class OnScreenAnswer(BaseModel):
         "or on the closing card of a paid video ad. Else no."
     )
     reason: str = Field(description="One short sentence in plain words: why.")
+
+    @field_validator("problems", mode="before")
+    @classmethod
+    def _drop_retired_problems(cls, problems: object) -> object:
+        # An answer saved before a problem was retired is replayed by `pay_once`; it still loads.
+        if isinstance(problems, list):
+            return [problem for problem in problems if problem in get_args(Problem)]
+        return problems
 
 
 @dataclass(frozen=True)

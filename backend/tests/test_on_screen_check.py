@@ -472,3 +472,19 @@ def test_words_over_a_product_photo_and_a_tight_crop_are_not_asked_about(
         "screenshot, chart or text card",
     }
     assert set(job.product.library.values_list("on_screen", flat=True)) == {"yes"}
+
+
+def test_an_answer_saved_with_a_retired_problem_still_loads() -> None:
+    answer = on_screen_check.OnScreenAnswer.model_validate(
+        {
+            "taken_by": "shop",
+            "problems": [
+                "awkward crop",
+                "text, stickers or marks over the photo",
+                "blurry or grainy",
+            ],
+            "on_screen": "no",
+            "reason": "Saved before the change.",
+        }
+    )
+    assert answer.problems == ["blurry or grainy"]
