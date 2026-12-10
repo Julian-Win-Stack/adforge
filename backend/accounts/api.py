@@ -114,7 +114,8 @@ class PasswordSerializer(serializers.Serializer[None]):
 
 
 class SignUpSerializer(PasswordSerializer):
-    email = serializers.EmailField()
+    # The email becomes the username, which holds at most 150 characters.
+    email = serializers.EmailField(max_length=150)
 
 
 def _live_sign_up_link(made_by: User | None) -> SignUpLink:

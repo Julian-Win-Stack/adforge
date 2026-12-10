@@ -190,7 +190,7 @@ def test_the_shared_link_refuses_an_email_that_already_has_an_account() -> None:
     assert (status_code, body) == (400, {"email": [TAKEN]})
 
 
-@pytest.mark.parametrize("email", [None, "", "not an email"])
+@pytest.mark.parametrize("email", [None, "", "not an email", f"{'a' * 150}@shop.test"])
 def test_the_shared_link_needs_a_real_email(email: str | None) -> None:
     staff = signed_in_client(account("julian@adforge.test", staff=True))
     token = token_of(shared_link(staff))
