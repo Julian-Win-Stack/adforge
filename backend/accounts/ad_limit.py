@@ -1,0 +1,222 @@
+"""The free ad limit (spec #1535): the one place that knows its numbers and arithmetic.
+
+Every account that is not staff gets FREE_ADS free ads, for its first product chat only. Staff
+add more by hand (AdAllowance), and those work in any chat. An ad is counted once, by stamping
+`Job.counted_at`, and stays counted when dropped. The limit is off unless AD_LIMIT_FROM is set;
+then only ads counted and model calls made at or after it count.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.core.exceptions import ImproperlyConfigured
+from django.db.models import F, Sum
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from .models import AdAllowance
+
+if TYPE_CHECKING:
+    from chat.models import Session
+    from jobs.models import Job
+
+FREE_ADS = 3
+# What an account may cost in paid model calls per ad it is allowed before it is paused.
+DOLLARS_PER_AD = Decimal(20)
+
+
+def _ads(count: int, *, free: bool = False) -> str:
+    return f"{count} {'free ' if free else ''}ad{'' if count == 1 else 's'}"
+
+
+def limit_from() -> datetime | None:
+    """When the limit was turned on, or None while it is off."""
+    raw = settings.AD_LIMIT_FROM.strip()
+    if not raw:
+        return None
+    at = parse_datetime(raw)
+    if at is None:
+        raise ImproperlyConfigured(f"AD_LIMIT_FROM isn't an ISO-8601 time: {raw!r}")
+    return at if timezone.is_aware(at) else at.replace(tzinfo=UTC)
+
+
+def limited(user: User | None) -> bool:
+    """Whether `user` is held to the limit: it is on, and they are an account that is not
+    staff. The machine-key user is staff (accounts/auth.py:machine_user)."""
+    return user is not None and not user.is_staff and limit_from() is not None
+
+
+@dataclass(frozen=True)
+class ChatLimit:
+    """What a limited account may still start in one chat."""
+
+    left: int
+    free_left: int
+    # False only when the account's free ads belong to another chat.
+    first_product: bool
+    # Whether the account has an open ask for more ads.
+    asked: bool
+    # Whether the account has cost its ceiling (spent >= ceiling).
+    paused: bool
+
+    def as_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def sentence(self) -> str:
+        """What the shop owner is told when no ad can start here."""
+        if self.paused:
+            return "You've reached the limit for your free ads. Want to keep going?"
+        if not self.first_product:
+            return (
+                f"Your {FREE_ADS} free ads were for your first product. "
+                "Want to make ads for this one too?"
+            )
+        return f"You've used your {FREE_ADS} free ads. Want to make more?"
+
+    def too_many(self, wanted: int) -> str:
+        """What the shop owner is told when they asked for `wanted` ads and fewer are left."""
+        if self.left == 0:
+            return self.sentence()
+        return (
+            f"You have {_ads(self.left, free=self.left == self.free_left)} left, "
+            f"so pick up to {self.left}, not {wanted}."
+        )
+
+
+class LimitReached(Exception):
+    """The chat's owner can't start that many ads here."""
+
+    def __init__(self, state: ChatLimit, detail: str) -> None:
+        super().__init__(detail)
+        self.state = state
+        self.detail = detail
+
+    def response_body(self) -> dict[str, Any]:
+        return {"detail": self.detail, "code": "ad_limit", "ad_limit": self.state.as_json()}
+
+
+@dataclass(frozen=True)
+class _Account:
+    since: datetime
+    # The chats of counted ads, oldest count first.
+    counted_chats: list[Any]
+    added: int
+
+
+def _account(user: User, since: datetime) -> _Account:
+    from jobs.models import Job
+
+    chats = list(
+        Job.with_dropped.filter(session__owner=user, counted_at__gte=since)
+        .order_by("counted_at", "pk")
+        .values_list("session_id", flat=True)
+    )
+    added = AdAllowance.objects.filter(user=user).values_list("added", flat=True).first() or 0
+    return _Account(since=since, counted_chats=chats, added=added)
+
+
+def _left(account: _Account, chat_id: Any) -> tuple[int, int, bool]:
+    """(left, free_left, first_product) in the chat `chat_id`."""
+    first = account.counted_chats[0] if account.counted_chats else None
+    free_used = min(FREE_ADS, sum(1 for chat in account.counted_chats if chat == first))
+    added_used = len(account.counted_chats) - free_used
+    first_product = first is None or first == chat_id
+    free_left = FREE_ADS - free_used if first_product else 0
+    added_left = max(0, account.added - added_used)
+    return free_left + added_left, free_left, first_product
+
+
+def spent(user: User) -> Decimal:
+    """What the account's paid model calls have cost since the limit was turned on. A copied
+    chat's calls keep their old times, before the copy was made, so they aren't counted
+    twice."""
+    from gateway.models import ModelCall
+
+    since = limit_from()
+    if since is None:
+        return Decimal(0)
+    total: Decimal | None = (
+        ModelCall.objects.filter(session__owner=user, created_at__gte=since)
+        .filter(created_at__gte=F("session__created_at"))
+        .aggregate(cost=Sum("cost_usd"))["cost"]
+    )
+    return total or Decimal(0)
+
+
+def ceiling(user: User) -> Decimal:
+    """What the account may cost before it is paused: DOLLARS_PER_AD per ad it is allowed."""
+    added = AdAllowance.objects.filter(user=user).values_list("added", flat=True).first() or 0
+    return DOLLARS_PER_AD * (FREE_ADS + added)
+
+
+def paused(user: User) -> bool:
+    """Whether a limited account has cost its ceiling."""
+    return limited(user) and spent(user) >= ceiling(user)
+
+
+def _state(user: User, chat_id: Any, since: datetime, memo: dict[Any, Any] | None) -> ChatLimit:
+    key = (user.pk, since)
+    if memo is not None and key in memo:
+        account, is_paused = memo[key]
+    else:
+        account, is_paused = _account(user, since), spent(user) >= ceiling(user)
+        if memo is not None:
+            memo[key] = (account, is_paused)
+    left, free_left, first_product = _left(account, chat_id)
+    return ChatLimit(
+        left=left,
+        free_left=free_left,
+        first_product=first_product,
+        asked=False,
+        paused=is_paused,
+    )
+
+
+def state(session: Session, *, memo: dict[Any, Any] | None = None) -> ChatLimit | None:
+    """What the chat's owner may still start in it, or None when the chat isn't limited (the
+    limit is off, the owner is staff, or nobody owns it). The owner's, not the viewer's. A
+    list of chats passes one `memo` so each account is read once."""
+    owner = session.owner
+    since = limit_from()
+    if owner is None or since is None or not limited(owner):
+        return None
+    return _state(owner, session.pk, since, memo)
+
+
+def _locked_state(session: Session) -> ChatLimit | None:
+    """state(), with the owner's account row locked until the caller's transaction ends, so
+    two chats can't both take the last ad."""
+    owner = session.owner
+    if owner is None or not limited(owner):
+        return None
+    User.objects.select_for_update().filter(pk=owner.pk).first()
+    return state(session)
+
+
+def check(session: Session, wanted: int) -> None:
+    """Refuse, before anything is made, when the chat's owner can't start `wanted` more ads
+    in it. Call inside a transaction: the account stays locked until it ends."""
+    limit = _locked_state(session)
+    if limit is not None and wanted > limit.left:
+        raise LimitReached(limit, limit.too_many(wanted))
+
+
+def count(job: Job) -> None:
+    """Count `job` against its chat's owner, or refuse when they have no ad left to start in
+    that chat. An ad already counted always passes; nothing is counted while the chat isn't
+    limited. Call inside a transaction."""
+    if job.counted_at is not None:
+        return
+    limit = None if job.session is None else _locked_state(job.session)
+    if limit is None:
+        return
+    if limit.left <= 0:
+        raise LimitReached(limit, limit.sentence())
+    job.counted_at = timezone.now()
+    type(job).with_dropped.filter(pk=job.pk).update(counted_at=job.counted_at)

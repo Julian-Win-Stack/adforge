@@ -368,6 +368,13 @@ class Job(models.Model):
         "it, or the Producer's take of the owner's own idea. Blank for drafts and for ads "
         "picked before it was kept. The wait box counts its clock from it (chat/ads_wait.py).",
     )
+    counted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the ad used one of its owner's ads under the free ad limit "
+        "(accounts/ad_limit.py). Kept when the ad is dropped; blank on copies, on ads of "
+        "accounts that are not limited and on ads made while the limit was off.",
+    )
     made_up_person = models.BooleanField(
         default=False,
         db_default=False,

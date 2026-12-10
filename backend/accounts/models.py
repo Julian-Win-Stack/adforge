@@ -118,3 +118,16 @@ class PendingSignUp(models.Model):
 
     def __str__(self) -> str:
         return f"{self.email} (not confirmed)"
+
+
+class AdAllowance(models.Model):
+    """The ads staff added to an account beyond its free ones (spec #1535): they work in any
+    chat. An account with no row has none added."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="ad_allowance"
+    )
+    added = models.PositiveIntegerField(default=0)
+
+    def __str__(self) -> str:
+        return f"{self.user}: {self.added} added"

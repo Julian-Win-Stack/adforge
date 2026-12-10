@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   INITIAL_SCENE_PLAN,
+  LimitReachedError,
+  type FreeAdsLimit,
   answerPlanCard,
   changePlanCard,
   getMessagesSince,
@@ -37,6 +39,7 @@ import { AttachmentView, attachmentFix, attachmentLabel } from "./ChatAttachment
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
+import { countLine } from "./FreeAdsStop";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
@@ -98,6 +101,9 @@ export function Chat({
   // Whether the owner's pause holds, as the server last said: each poll, the pause button's
   // answer and each message sent say it.
   const [paused, setPaused] = useState(false);
+  // What the chat's owner may still start in it under the free ad limit, as the server last
+  // said, or null while the chat isn't limited.
+  const [freeAds, setFreeAds] = useState<FreeAdsLimit | null>(null);
   // The ads the owner said not to make: they have no tab in the Your ads panel.
   const [dropped, setDropped] = useState<readonly number[]>([]);
   const [producerWorking, setProducerWorking] = useState(false);
@@ -267,6 +273,7 @@ export function Chat({
           seen === 0,
         );
         setPaused(polled.paused);
+        setFreeAds((before) => (sameLimit(before, polled.freeAds) ? before : polled.freeAds));
         setDropped((before) => (sameNumbers(before, polled.dropped) ? before : polled.dropped));
         setProducerWorking(polled.producerWorking);
         setServerWaiting(polled.waitingOnOwner && sends.current === sendsBefore);
@@ -409,8 +416,15 @@ export function Chat({
   /** Answers a plan card, and shows the owner's message saying what was chosen at once. */
   async function answerCard(card: number, answer: PlanCardAnswer) {
     ownerSent();
-    const sent = await answerPlanCard(sessionId as string, card, answer);
+    let sent;
+    try {
+      sent = await answerPlanCard(sessionId as string, card, answer);
+    } catch (error) {
+      if (error instanceof LimitReachedError) setFreeAds(error.limit);
+      throw error;
+    }
     setPaused(sent.session.paused ?? false);
+    setFreeAds(sent.session.ad_limit ?? null);
     setSentSeq(sent.message.seq);
     show([sent.message], false);
     pollNow.current();
@@ -691,6 +705,7 @@ export function Chat({
           else show([], false, [message.seq]);
         }}
         onRefresh={() => pollNow.current()}
+        freeAds={freeAds}
       />
     );
   };
@@ -846,6 +861,7 @@ export function Chat({
                 onGoAhead={() => send("Go ahead with this photo.", [])}
               />
             )}
+            {freeAds && !freeAds.paused && <p className="free-count-line">{countLine(freeAds)}</p>}
             <Composer
               thread={thread}
               text={draft}
@@ -935,6 +951,10 @@ export function shown(message: Message): boolean {
     message.attachments.length === 0 &&
     !message.tries
   );
+}
+
+function sameLimit(a: FreeAdsLimit | null, b: FreeAdsLimit | null) {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function sameNumbers(a: readonly number[], b: readonly number[]) {

@@ -321,6 +321,22 @@ export type Session = {
   /** Whether the chat waits on the owner's answer (spec #1377). The list marks only chats
    * with a message in the last day; the open chat follows its poll's X-Waiting-On-Owner. */
   waiting?: boolean;
+  /** What the chat's owner may still start in it under the free ad limit, or null (or absent)
+   * when the chat isn't limited. */
+  ad_limit?: FreeAdsLimit | null;
+};
+
+/** What a limited account may still start in one chat (spec #1535). */
+export type FreeAdsLimit = {
+  /** Ads that can still start here: free ones and any staff added. */
+  left: number;
+  free_left: number;
+  /** False only when the account's free ads belong to another chat. */
+  first_product: boolean;
+  /** Whether the account has asked for more ads and not been answered yet. */
+  asked: boolean;
+  /** Whether the account has reached the limit for what its ads may cost. */
+  paused: boolean;
 };
 
 /** A named folder the owner files sessions into in the sidebar. */
@@ -332,6 +348,16 @@ export type Sent = { session: Session; message: Message };
 
 /** A request the server refused. The message is the server's reason, ready to show. */
 export class ApiError extends Error {}
+
+/** A request refused because the chat's owner has no ads left to start, or is paused. */
+export class LimitReachedError extends ApiError {
+  constructor(
+    message: string,
+    readonly limit: FreeAdsLimit | null,
+  ) {
+    super(message);
+  }
+}
 
 /** Methods that change something, so Django wants the CSRF token with them. */
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -603,6 +629,10 @@ async function refused(response: Response): Promise<never> {
     throw new ApiError(serverSaid);
   }
   if (typeof body !== "object" || body === null) throw new ApiError(serverSaid);
+  if ("code" in body && (body.code === "ad_limit" || body.code === "account_paused")) {
+    const detail = "detail" in body && typeof body.detail === "string" ? body.detail : serverSaid;
+    throw new LimitReachedError(detail, "ad_limit" in body ? freeAdsLimitOf(body.ad_limit) : null);
+  }
   // Every reason the server gave, whichever field it was about: the text, the photos or
   // a session's name.
   const reasons = Object.values(body)
@@ -724,6 +754,8 @@ export type Polled = {
   messages: Message[];
   sessionName: string | null;
   paused: boolean;
+  /** What the chat's owner may still start in it, or null when the chat isn't limited. */
+  freeAds: FreeAdsLimit | null;
   /** The ads the owner said not to make, kept out of the Your ads panel. */
   dropped: readonly number[];
   producerWorking: boolean;
@@ -814,6 +846,7 @@ export async function getMessagesSince(
     messages,
     sessionName: name === null ? null : decodeURIComponent(name),
     paused: response.headers.get("X-Session-Paused") === "true",
+    freeAds: freeAdsLimitOf(parsedHeader(response, "X-Ad-Limit")),
     // Older servers send no header: then no ad is dropped.
     dropped: numbersIn(response, "X-Dropped-Ads"),
     producerWorking: response.headers.get("X-Producer-Working") === "true",
@@ -830,6 +863,35 @@ export async function getMessagesSince(
     ownerWait: ownerWaitOf(response.headers.get("X-Owner-Wait")),
     pictureProgress: pictureProgressOf(response),
     scenePlan: scenePlanOf(response),
+  };
+}
+
+function parsedHeader(response: Response, header: string): unknown {
+  try {
+    return JSON.parse(response.headers.get(header) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+/** The limit the server sent, or null for none or a shape this page can't read. */
+export function freeAdsLimitOf(value: unknown): FreeAdsLimit | null {
+  if (typeof value !== "object" || value === null) return null;
+  const limit = value as Record<string, unknown>;
+  if (
+    !Number.isSafeInteger(limit.left) ||
+    !Number.isSafeInteger(limit.free_left) ||
+    typeof limit.first_product !== "boolean" ||
+    typeof limit.asked !== "boolean" ||
+    typeof limit.paused !== "boolean"
+  )
+    return null;
+  return {
+    left: limit.left as number,
+    free_left: limit.free_left as number,
+    first_product: limit.first_product,
+    asked: limit.asked,
+    paused: limit.paused,
   };
 }
 
