@@ -10,3 +10,25 @@ def mail_money_stop(user_id: int) -> None:
     owner = User.objects.filter(pk=user_id).first()
     if owner is not None:
         ad_limit.mail_staff(owner)
+
+
+@shared_task
+def mail_card_added(card_id: int) -> None:
+    """Tells staff a shop added a card (accounts/founding_offer.py)."""
+    from . import founding_offer
+    from .models import Card
+
+    card = Card.objects.select_related("user").filter(pk=card_id).first()
+    if card is not None:
+        founding_offer.mail_staff_card_added(card)
+
+
+@shared_task
+def mail_receipt(card_id: int) -> None:
+    """Sends the shop its receipt for a charge (accounts/founding_offer.py)."""
+    from . import founding_offer
+    from .models import Card
+
+    card = Card.objects.select_related("user").filter(pk=card_id).first()
+    if card is not None:
+        founding_offer.mail_receipt(card)

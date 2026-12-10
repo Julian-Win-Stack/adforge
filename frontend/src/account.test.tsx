@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
-import type { Offer, OfferSettings, Person, Session } from "./api";
+import type { CardTotals, Offer, OfferSettings, Person, Session } from "./api";
 
 const NOW = "2026-09-20T10:00:00Z";
 const CSRF = "csrf-from-cookie";
@@ -37,6 +37,10 @@ function fakeBackend() {
     free_ads: 3,
   };
   const offerSaves: object[] = [];
+  // The card totals at the top of People, or null while the founding offer is off.
+  let totals: CardTotals | null = null;
+  // Stripe doesn't answer Remove card: the card is still removed here.
+  let stripeDown = false;
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
   // a server that can't be reached.
@@ -173,6 +177,30 @@ function fakeBackend() {
       });
       return Response.json(row);
     }
+    if (path === "/api/auth/people/cards/" && method === "GET") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      return totals ? Response.json(totals) : Response.json({}, { status: 404 });
+    }
+    const cardOff = path.match(/^\/api\/auth\/people\/(\d+)\/remove-card\/$/);
+    if (cardOff && method === "POST") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      const row = people.find((one) => one.id === Number(cardOff[1]))!;
+      row.card = { ...row.card!, state: "removed", at: NOW };
+      if (stripeDown) {
+        return Response.json({
+          ...row,
+          detail: "Removed here, so it will never be charged. Stripe didn't answer.",
+        });
+      }
+      if (totals) totals = { ...totals, on_file: totals.on_file - 1, taken: totals.taken - 1 };
+      return Response.json(row);
+    }
+    if (path === "/api/auth/card/check/" && method === "POST") {
+      return Response.json({
+        saved_line: "Your card is saved. You have 30 ads a month, free until launch day.",
+        ad_limit: null,
+      });
+    }
     if (path === "/api/auth/terms/" && method === "GET") {
       const filled = offer.settings.terms.replaceAll("{price}", `$${offer.settings.price}`);
       return Response.json({ text: filled, updated_at: offer.terms_saved_at });
@@ -267,6 +295,12 @@ function fakeBackend() {
     },
     person(row: Person) {
       people.push(row);
+    },
+    cardTotals(found: CardTotals) {
+      totals = found;
+    },
+    stripeIsDown() {
+      stripeDown = true;
     },
     session(name: string, owner: string) {
       sessions.unshift({ id: `session-${sessions.length + 1}`, name, created_at: NOW, owner });
@@ -1069,4 +1103,115 @@ test("the Terms page opens signed out with its date and sections", async () => {
   expect(screen.getByText("A single payment of $20 on Launch Day.")).toBeTruthy();
   expect(screen.getByText("AdForge", { selector: "strong" })).toBeTruthy();
   expect(screen.queryByRole("textbox", { name: /email/i })).toBeNull();
+});
+
+test("staff see each account's card and the totals, and remove a card after one confirm", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  const card = { brand: "visa", last4: "4242", at: "2026-12-10T10:00:00Z", reason: "" };
+  backend.person({ ...ARYI, card: { ...card, state: "on_file" } });
+  backend.person({ ...HILLA, card: { ...card, state: "failed", reason: "Card declined." } });
+  backend.person({
+    ...HILLA,
+    id: 6,
+    email: "eddie@shop.example",
+    card: { ...card, state: "paid" },
+  });
+  backend.person({ ...HILLA, id: 7, email: "jerome@shop.example", card: null });
+  backend.cardTotals({ on_file: 1, spots: 20, taken: 3, paid: 1, failed: 1, paid_usd: 20 });
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+
+  expect(
+    await dialog.findByText("1 card on file · 3 of 20 spots · 1 paid · 1 failed · $20 paid in"),
+  ).toBeTruthy();
+  const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+  expect(aryi.getByText("Card on file · Visa 4242 · Dec 10")).toBeTruthy();
+  const hilla = within(dialog.getByRole("listitem", { name: "hilla@shop.example" }));
+  expect(hilla.getByText("Payment failed · Card declined.")).toBeTruthy();
+  expect(hilla.getByRole("button", { name: "Remove card" })).toBeTruthy();
+  const eddie = within(dialog.getByRole("listitem", { name: "eddie@shop.example" }));
+  expect(eddie.getByText("Paid · Dec 10")).toBeTruthy();
+  expect(eddie.queryByRole("button", { name: "Remove card" })).toBeNull();
+  const jerome = within(dialog.getByRole("listitem", { name: "jerome@shop.example" }));
+  expect(jerome.queryByText(/Card/)).toBeNull();
+
+  await user.click(aryi.getByRole("button", { name: "Remove card" }));
+  expect(aryi.getByText("Remove this card? It won't be charged.")).toBeTruthy();
+  expect(backend.requests.some((r) => r.url.endsWith("/remove-card/"))).toBe(false);
+  await user.click(aryi.getByRole("button", { name: "Remove" }));
+
+  expect(await aryi.findByText("Card removed")).toBeTruthy();
+  expect(aryi.queryByRole("button", { name: "Remove card" })).toBeNull();
+  expect(
+    backend.requests.some(
+      (r) => r.method === "POST" && r.url === "/api/auth/people/4/remove-card/",
+    ),
+  ).toBe(true);
+  expect(
+    await dialog.findByText("0 cards on file · 2 of 20 spots · 1 paid · 1 failed · $20 paid in"),
+  ).toBeTruthy();
+});
+
+test("Keep leaves the card on file", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person({
+    ...ARYI,
+    card: { state: "on_file", brand: "visa", last4: "4242", at: NOW, reason: "" },
+  });
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+
+  await user.click(aryi.getByRole("button", { name: "Remove card" }));
+  await user.click(aryi.getByRole("button", { name: "Keep" }));
+
+  expect(aryi.getByRole("button", { name: "Remove card" })).toBeTruthy();
+  expect(backend.requests.some((r) => r.url.endsWith("/remove-card/"))).toBe(false);
+});
+
+test("back from Stripe's card page the chat it came from checks for the card", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "password1", false);
+  backend.session("Aryi's pearls", "aryi@shop.example");
+  backend.signIn("aryi@shop.example");
+  window.history.replaceState(null, "", "/chats/session-1?card=saved");
+  render(<App />);
+
+  expect(
+    await screen.findByText("Your card is saved. You have 30 ads a month, free until launch day."),
+  ).toBeTruthy();
+  expect(backend.requests.some((r) => r.url === "/api/auth/card/check/")).toBe(true);
+  expect(window.location.pathname).toBe("/");
+});
+
+test("a removal Stripe didn't answer still removes the card and says so", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person({
+    ...ARYI,
+    card: { state: "on_file", brand: "visa", last4: "4242", at: NOW, reason: "" },
+  });
+  backend.stripeIsDown();
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+  const aryi = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+
+  await user.click(aryi.getByRole("button", { name: "Remove card" }));
+  await user.click(aryi.getByRole("button", { name: "Remove" }));
+
+  expect(await aryi.findByText("Card removed")).toBeTruthy();
+  expect(
+    aryi.getByText("Removed here, so it will never be charged. Stripe didn't answer."),
+  ).toBeTruthy();
 });

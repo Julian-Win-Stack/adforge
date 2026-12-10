@@ -55,6 +55,12 @@ function chatInPath(): string | null {
   return chat ? decoded(chat[1]) : null;
 }
 
+/** The chat Stripe's card page sent the shop back to, `/chats/<id>?card=saved` (spec
+ * #1544), or null. */
+function backFromCardPage(): string | null {
+  return new URLSearchParams(window.location.search).get("card") === "saved" ? chatInPath() : null;
+}
+
 /** Whether the page was opened from a `/people` link: staff's People list opens at once. */
 function peopleInPath(): boolean {
   return /^\/people\/?$/.test(window.location.pathname);
@@ -84,6 +90,7 @@ function AccountApp() {
   const [kept, setKept] = useState<Account | null>(null);
   const [opened, setOpened] = useState(linkPage);
   const [openId, setOpenId] = useState<string | null>(chatInPath);
+  const [backFromCard, setBackFromCard] = useState(backFromCardPage);
   const [peopleLink] = useState(peopleInPath);
   const [offerLink] = useState(offerInPath);
   const [error, setError] = useState<string | null>(null);
@@ -171,6 +178,8 @@ function AccountApp() {
             setOpenId={setOpenId}
             peopleLink={peopleLink}
             offerLink={offerLink}
+            backFromCard={backFromCard}
+            onCardChecked={() => setBackFromCard(null)}
             onSignOut={() => void leave()}
             signOutError={error}
           />
@@ -187,6 +196,8 @@ function Workspace({
   setOpenId,
   peopleLink = false,
   offerLink = false,
+  backFromCard = null,
+  onCardChecked,
   onSignOut,
   signOutError,
 }: {
@@ -198,6 +209,10 @@ function Workspace({
   peopleLink?: boolean;
   /** The page was opened at `/offer`: staff see the Offer page at once. */
   offerLink?: boolean;
+  /** The chat Stripe's card page sent the shop back to, which checks for the card. */
+  backFromCard?: string | null;
+  /** The check on the way back from Stripe has answered: its line shows only that once. */
+  onCardChecked?: () => void;
   onSignOut: () => void;
   signOutError: string | null;
 }) {
@@ -403,6 +418,8 @@ function Workspace({
         key={openId ?? "new"}
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
+        backFromCard={backFromCard !== null && backFromCard === openId}
+        onCardChecked={onCardChecked}
         title={heading?.main ?? null}
         titleSite={heading?.site}
         sidebarOpen={sidebarOpen}

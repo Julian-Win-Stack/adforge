@@ -375,6 +375,12 @@ class Job(models.Model):
         "(accounts/ad_limit.py). Kept when the ad is dropped; blank on copies, on ads of "
         "accounts that are not limited and on ads made while the limit was off.",
     )
+    month_ad = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Whether the ad was counted against its owner's month of the founding offer "
+        "(accounts/ad_limit.py) rather than their free or added ads.",
+    )
     made_up_person = models.BooleanField(
         default=False,
         db_default=False,

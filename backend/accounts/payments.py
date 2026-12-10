@@ -1,0 +1,119 @@
+"""The one place that talks to Stripe (spec #1544). Every other module, and every test, goes
+through these functions; tests replace them with a fake, so no test ever calls Stripe.
+
+Cards are saved with Stripe Checkout in setup mode: Stripe checks the card and keeps it on a
+Stripe Customer for a later charge without the shop present; nothing is charged. Amounts are
+US dollars.
+"""
+
+from dataclasses import dataclass
+
+import stripe
+from django.conf import settings
+from stripe.params.checkout import SessionCreateParams
+
+
+class StripeFailed(Exception):
+    """Stripe refused the call or couldn't be reached."""
+
+
+class BadSignature(Exception):
+    """A webhook call that Stripe didn't sign with our webhook secret."""
+
+
+@dataclass(frozen=True)
+class Page:
+    """A Stripe page opened for a shop: where to send its browser."""
+
+    id: str
+    url: str
+    customer_id: str
+
+
+@dataclass(frozen=True)
+class SavedCard:
+    """A card a finished card page saved."""
+
+    customer_id: str
+    payment_method_id: str
+    brand: str
+    last4: str
+
+
+def _client() -> stripe.StripeClient:
+    return stripe.StripeClient(settings.STRIPE_SECRET_KEY)
+
+
+def open_card_page(
+    *, email: str, customer_id: str | None, success_url: str, cancel_url: str
+) -> Page:
+    """A Stripe card page for the account: a new Stripe Customer for `email` unless
+    `customer_id` names its one already. `success_url` may hold {CHECKOUT_SESSION_ID}."""
+    client = _client()
+    try:
+        if customer_id is None:
+            customer_id = client.v1.customers.create(params={"email": email}).id
+        params: SessionCreateParams = {
+            "mode": "setup",
+            # Cards only: a charge on launch day needs a card, with its brand and last 4.
+            "allowed_payment_method_types": ["card"],
+            "customer": customer_id,
+            # Saved for a later charge made without the shop on the page.
+            "setup_intent_data": {"metadata": {"for": "founding offer"}},
+            "success_url": success_url,
+            "cancel_url": cancel_url,
+        }
+        page = client.v1.checkout.sessions.create(params=params)
+    except stripe.StripeError as failed:
+        raise StripeFailed(str(failed)) from failed
+    if not page.url:
+        raise StripeFailed("Stripe gave no page address.")
+    return Page(id=page.id, url=page.url, customer_id=customer_id)
+
+
+def saved_card(page_id: str) -> SavedCard | None:
+    """The card the page saved, or None while it isn't finished (or was left)."""
+    try:
+        page = _client().v1.checkout.sessions.retrieve(
+            page_id, params={"expand": ["setup_intent.payment_method"]}
+        )
+    except stripe.StripeError as failed:
+        raise StripeFailed(str(failed)) from failed
+    intent = page.setup_intent
+    if page.status != "complete" or not isinstance(intent, stripe.SetupIntent):
+        return None
+    method = intent.payment_method
+    if not isinstance(method, stripe.PaymentMethod):
+        return None
+    card = method.card
+    found = page.customer
+    customer = found.id if isinstance(found, stripe.Customer) else found
+    if not customer:
+        return None
+    return SavedCard(
+        customer_id=customer,
+        payment_method_id=method.id,
+        brand=card.brand if card else "",
+        last4=card.last4 if card else "",
+    )
+
+
+def remove_card(payment_method_id: str) -> None:
+    """Detaches the card from its Stripe Customer: it can never be charged again."""
+    try:
+        _client().v1.payment_methods.detach(payment_method_id)
+    except stripe.StripeError as failed:
+        raise StripeFailed(str(failed)) from failed
+
+
+def finished_page(payload: bytes, signature: str) -> str | None:
+    """The id of the Checkout page a signed Stripe webhook call says finished, or None for
+    any other event. Raises BadSignature when the call isn't Stripe's."""
+    try:
+        event = _client().construct_event(payload, signature, settings.STRIPE_WEBHOOK_SECRET)
+    except (ValueError, stripe.SignatureVerificationError) as bad:
+        raise BadSignature from bad
+    if event.type != "checkout.session.completed":
+        return None
+    page_id = getattr(event.data.object, "id", None)
+    return page_id if isinstance(page_id, str) else None

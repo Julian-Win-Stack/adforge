@@ -6,6 +6,8 @@ import {
   answerPlanCard,
   askForMoreAds,
   changePlanCard,
+  checkCard,
+  startCardPage,
   getMessagesSince,
   revisionOf,
   sameScenePlan,
@@ -40,7 +42,8 @@ import { AttachmentView, attachmentFix, attachmentLabel } from "./ChatAttachment
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
-import { AskForMoreAds, LimitStop, countLine } from "./FreeAdsStop";
+import { AddCard, AskForMoreAds, LimitStop, countLine } from "./FreeAdsStop";
+import { goTo } from "./goTo";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
@@ -67,6 +70,8 @@ export function Chat({
   onAdsReady,
   copiedFrom = null,
   someoneElses = false,
+  backFromCard = false,
+  onCardChecked,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -85,6 +90,10 @@ export function Chat({
   copiedFrom?: string | null;
   /** Staff reading a shop's chat: only its owner can ask for more ads, so no Ask button. */
   someoneElses?: boolean;
+  /** The shop owner just came back to this chat from Stripe's card page (spec #1544). */
+  backFromCard?: boolean;
+  /** The check on the way back from Stripe answered. */
+  onCardChecked?: () => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -108,6 +117,8 @@ export function Chat({
   // What the chat's owner may still start in it under the free ad limit, as the server last
   // said, or null while the chat isn't limited.
   const [freeAds, setFreeAds] = useState<FreeAdsLimit | null>(null);
+  // The server's line once a card is saved, shown once, on the way back from Stripe.
+  const [cardSavedLine, setCardSavedLine] = useState<string | null>(null);
   // The ads the owner said not to make: they have no tab in the Your ads panel.
   const [dropped, setDropped] = useState<readonly number[]>([]);
   const [producerWorking, setProducerWorking] = useState(false);
@@ -422,6 +433,31 @@ export function Chat({
       }
     }
     await send(text, photos, as);
+  }
+
+  const cardChecked = useEffectEvent(() => onCardChecked?.());
+  // Back from Stripe's card page: the card is kept now, even before Stripe's own call.
+  useEffect(() => {
+    if (!backFromCard || !sessionId || someoneElses) return;
+    let stale = false;
+    checkCard(sessionId)
+      .then(({ savedLine, limit }) => {
+        if (stale) return;
+        setCardSavedLine(savedLine);
+        if (limit) setFreeAds(limit);
+        cardChecked();
+      })
+      .catch(() => {
+        // The next poll still shows the card once Stripe's own call has kept it.
+      });
+    return () => {
+      stale = true;
+    };
+  }, [backFromCard, sessionId, someoneElses]);
+
+  /** Sends the browser to Stripe's card page; it comes back to this chat. */
+  async function addCard() {
+    goTo(await startCardPage(sessionId as string));
   }
 
   /** Asks staff for more ads from this chat; the stop boxes then say it was asked. */
@@ -891,6 +927,11 @@ export function Chat({
                 onGoAhead={() => send("Go ahead with this photo.", [])}
               />
             )}
+            {cardSavedLine && (
+              <p className="card-saved-line" role="status">
+                {cardSavedLine}
+              </p>
+            )}
             {freeAds && !freeAds.paused && <p className="free-count-line">{countLine(freeAds)}</p>}
             {/* An open Ideas card shows its own stop box, unless it is folded on hold. */}
             {freeAds?.paused && (!openCard || cardOnHold) && (
@@ -943,17 +984,19 @@ export function Chat({
   );
   return (
     <AskForMoreAds.Provider value={sessionId && !someoneElses ? askMoreAds : null}>
-      <RepliesProvider messages={messages}>
-        {chat}
-        {markFix && (
-          <MarkFixPanel
-            source={markFix.source}
-            trigger={markFix.trigger}
-            onClose={() => setMarkFix(null)}
-            onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
-          />
-        )}
-      </RepliesProvider>
+      <AddCard.Provider value={sessionId && !someoneElses ? addCard : null}>
+        <RepliesProvider messages={messages}>
+          {chat}
+          {markFix && (
+            <MarkFixPanel
+              source={markFix.source}
+              trigger={markFix.trigger}
+              onClose={() => setMarkFix(null)}
+              onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
+            />
+          )}
+        </RepliesProvider>
+      </AddCard.Provider>
     </AskForMoreAds.Provider>
   );
 }

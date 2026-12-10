@@ -96,6 +96,23 @@ plan (100 a day, 3,000 a month) over SMTP. To turn it on:
 A failed send is logged (and reaches Sentry), and the page asks the person to try again in
 a minute.
 
+### Payments
+
+The founding offer (spec #1544) takes cards through Stripe. It is off unless `deploy/.env`
+has `STRIPE_SECRET_KEY` and the free ad limit is on (`AD_LIMIT_FROM`); off, shops see "Ask
+for more ads" as before. Keep it off on the prototype box.
+
+1. Try it on a test box first with Stripe's test-mode keys (`sk_test_...`).
+2. In Stripe's dashboard, under **Developers > Webhooks**, add an endpoint at
+   `https://<the app's address>/api/auth/stripe-webhook/` for the event
+   `checkout.session.completed`. Put its signing secret (`whsec_...`) in `deploy/.env` as
+   `STRIPE_WEBHOOK_SECRET`, and the secret key as `STRIPE_SECRET_KEY`, then deploy.
+3. The webhook is open to anyone with no sign-in: Stripe's signature is what lets it in.
+   With a password in `gate.caddy`, Stripe can't reach it; cards are still kept when the
+   shop lands back in its chat.
+
+Live keys (`sk_live_...` and the live endpoint's secret) go in only on the live box.
+
 ### Turning it on
 
 1. Set `ADFORGE_MACHINE_KEY` in `deploy/.env` (long random) before deploying.

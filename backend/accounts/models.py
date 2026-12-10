@@ -283,3 +283,84 @@ class TermsVersion(models.Model):
 
     def __str__(self) -> str:
         return f"Terms version {self.number} ({self.saved_at:%Y-%m-%d})"
+
+
+class CardPage(models.Model):
+    """A Stripe card page opened for an account (spec #1544): what the shop agreed to when it
+    tapped the button, kept until Stripe says the page finished and it becomes a Card."""
+
+    stripe_id = models.CharField(max_length=255, unique=True, help_text="Checkout session id.")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="card_pages"
+    )
+    session = models.ForeignKey(
+        "chat.Session",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The chat the button was tapped in, and that Stripe sends the shop back to.",
+    )
+    stripe_customer_id = models.CharField(max_length=255)
+    terms_version = models.ForeignKey(TermsVersion, on_delete=models.PROTECT, related_name="+")
+    price = models.PositiveIntegerField(help_text="US dollars agreed when the button was tapped.")
+    ads_a_month = models.PositiveIntegerField()
+    opened_at = models.DateTimeField(default=timezone.now)
+    recorded_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the finished page was kept as a card."
+    )
+
+    def __str__(self) -> str:
+        return f"Card page {self.stripe_id} for {self.user}"
+
+
+class Card(models.Model):
+    """A shop's card on file for the founding offer (spec #1544), and what became of it:
+    paid, failed or removed. An account has at most one card that is not removed. No card
+    number reaches the app: Stripe keeps the card, this keeps its ids, brand and last 4."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="cards"
+    )
+    page = models.OneToOneField(
+        CardPage,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="card",
+        help_text="The Stripe page it was saved on.",
+    )
+    stripe_customer_id = models.CharField(max_length=255)
+    payment_method_id = models.CharField(max_length=255, blank=True)
+    brand = models.CharField(max_length=40, blank=True)
+    last4 = models.CharField(max_length=4, blank=True)
+    saved_at = models.DateTimeField(default=timezone.now)
+    terms_version = models.ForeignKey(TermsVersion, on_delete=models.PROTECT, related_name="cards")
+    price = models.PositiveIntegerField(help_text="US dollars the shop agreed to.")
+    ads_a_month = models.PositiveIntegerField(help_text="Ads a month the shop agreed to.")
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    paid_at = models.DateTimeField(
+        null=True, blank=True, help_text="When it was charged: the paid month starts then."
+    )
+    payment_id = models.CharField(max_length=255, blank=True, help_text="Stripe's payment id.")
+    failed_at = models.DateTimeField(null=True, blank=True)
+    failed_reason = models.TextField(blank=True, help_text="Stripe's reason, as it gave it.")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(removed_at__isnull=True),
+                name="one_card_on_file",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user}: {self.brand} {self.last4}"

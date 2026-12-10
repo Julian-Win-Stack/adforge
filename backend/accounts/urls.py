@@ -18,6 +18,11 @@ urlpatterns = [
     path("more-ads/", api.MoreAds.as_view()),
     path("people/", api.People.as_view()),
     path("people/<int:pk>/add-ads/", api.AddAds.as_view()),
+    path("people/<int:pk>/remove-card/", api.RemoveCard.as_view()),
+    path("people/cards/", api.CardTotals.as_view()),
+    path("card/", api.CardPage.as_view()),
+    path("card/check/", api.CardCheck.as_view()),
+    path("stripe-webhook/", api.StripeWebhook.as_view()),
     path("offer/", api.Offer.as_view()),
     path("terms/", api.Terms.as_view()),
 ]
