@@ -52,6 +52,7 @@ from .types import (
     LoadedPiece,
     ModelReply,
     ModelRequest,
+    ModelRequestFailed,
     Picture,
     PictureQuality,
     ToolRequest,
@@ -118,6 +119,27 @@ def meanwhile(happens: Callable[[], object], then: Turn) -> Callable[[], Turn]:
         return then
 
     return taking
+
+
+# What Claude answers, with a 400, to a request whose last message is not the user's.
+PREFILL_REFUSED = (
+    "This model does not support assistant message prefill. The conversation must end with "
+    "a user message."
+)
+
+
+def ends_on_the_user_side(messages: Sequence[dict[str, Any]]) -> bool:
+    """Whether a Claude request's messages end with a user message, as Claude requires."""
+    return bool(messages) and messages[-1].get("role") == "user"
+
+
+def _refuse_prefill(request: TurnRequest) -> None:
+    """Refuse a Claude turn whose request, as the adapter would send it, does not end with a
+    user message, as Claude does."""
+    from .anthropic_adapter import ends_with_the_user
+
+    if not ends_with_the_user(request.handoff.conversation):
+        raise ModelRequestFailed(f"Error code: 400 - {PREFILL_REFUSED}")
 
 
 type Outcome = dict[str, Any] | Turn | BaseException | Callable[[], Turn | dict[str, Any]]
@@ -273,6 +295,8 @@ class FakeModel:
 
     def take_turn(self, request: TurnRequest, *, on_openai: bool = False) -> TurnReply:
         self.turns_taken.append(request)
+        if request.model.startswith("claude-"):
+            _refuse_prefill(request)
         provider = self._text_provider(on_openai)
         unscripted = self._provider_unscripted.get((provider, request.purpose))
         unscripted = unscripted or self._unscripted.get(request.purpose)
