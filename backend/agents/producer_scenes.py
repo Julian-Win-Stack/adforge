@@ -286,15 +286,18 @@ def _run_form_edit(
             changed = edit()
             if changed.changed and owner_asked:
                 plan_edits.remember_video_scene_count(job)
+            room = (
+                plan_words.room_for_scene(next(iter(changed.changed)), " ".join(overlay.split()))
+                if changed.changed and overlay
+                else ""
+            )
             result = (
-                _plan_edited(call, job, changed)
+                _plan_edited(call, job, changed, room=room)
                 if changed.changed
                 else "The plan already is as asked, so nothing changed."
             )
             if changed.code_changes:
                 result += "\nCode changed: " + " ".join(changed.code_changes)
-            if changed.changed and overlay:
-                result += plan_words.room_for_scene(next(iter(changed.changed)), overlay)
             result += advice(changed.warnings)
             call.result = result
             call.answer = "made"
@@ -375,7 +378,7 @@ class ReorderScenes(_OwnerChange):
         return _plan_edited(call, job, edited)
 
 
-def _plan_edited(call: ToolCall, job: Job, edited: plan_edits.Edited) -> str:
+def _plan_edited(call: ToolCall, job: Job, edited: plan_edits.Edited, *, room: str = "") -> str:
     """Tell the Producer what the edit changed or made stale, and show the current plan."""
     said = [
         "Changed the plan: "
@@ -391,7 +394,8 @@ def _plan_edited(call: ToolCall, job: Job, edited: plan_edits.Edited) -> str:
     said.append(
         "Make again what you decide the change needs with the scene tools, then assemble the ad."
     )
-    return "\n".join([" ".join(said), _script(job), _overlays(job)]) + whole_ad_reminder(call, job)
+    plan = "\n".join([" ".join(said), _script(job), _overlays(job)])
+    return plan + room + whole_ad_reminder(call, job)
 
 
 class SetReferences(AdTool):

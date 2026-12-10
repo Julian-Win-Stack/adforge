@@ -80,10 +80,14 @@ def test_moved_scenes_keep_their_own_words_under_their_new_numbers(
 
     assert saved_words(planned) == [THIRD, FIRST, "none"]
     assert checks(planned) == [check_for(THIRD), check_for(FIRST), ""]
-    lines = planned_lines(planned)
-    assert f'- Scene 1: "{THIRD}"' in lines
-    assert f'- Scene 2: "{FIRST}"' in lines
-    assert "- Scene 3: no words." in lines
+    lines = planned_lines(planned).splitlines()
+    assert [line for line in lines if THIRD in line] == [
+        line for line in lines if "cut:1:start" in line
+    ]
+    assert [line for line in lines if FIRST in line] == [
+        line for line in lines if "cut:2:start" in line
+    ]
+    assert not any("cut:3:" in line for line in lines)
 
 
 def test_an_added_scene_with_words_gets_their_room_check_and_note(
@@ -103,7 +107,7 @@ def test_an_added_scene_with_words_gets_their_room_check_and_note(
     added = chosen(planned)[PLAN_DETAIL]["scenes"][1]
     assert added == {"hands": "", "words_on_screen": ADDED, "carries": ""}
     answer = results_of("add_scene")[-1]
-    assert f'Scene 2: "{ADDED}"' in answer
+    assert ADDED in answer.split(ROOM_FOR_WORDS)[0]
     assert ROOM_FOR_WORDS in answer
 
 
@@ -133,8 +137,22 @@ def test_new_words_given_to_a_scene_replace_its_planned_words(
     assert saved_words(planned) == [FIRST, ADDED, THIRD]
     assert checks(planned) == [check_for(FIRST), check_for(ADDED), check_for(THIRD)]
     answer = results_of("edit_scene")[-1]
-    assert f'Scene 2: "{ADDED}"' in answer
+    assert ADDED in answer.split(ROOM_FOR_WORDS)[0]
     assert ROOM_FOR_WORDS in answer
+
+
+def test_blank_words_given_to_a_scene_clear_its_planned_words(
+    producer: ScriptedProducer, planned: Job
+) -> None:
+    producer.told(
+        "No words on the first scene.", ("edit_scene", {"scene": 1, "overlay": ""}), "Done."
+    )
+
+    assert saved_words(planned) == ["", "none", THIRD]
+    assert checks(planned) == ["", "", check_for(THIRD)]
+    answer = results_of("edit_scene")[-1]
+    assert answer.startswith("Changed the plan")
+    assert ROOM_FOR_WORDS not in answer
 
 
 Edit = tuple[str, dict[str, Any]]

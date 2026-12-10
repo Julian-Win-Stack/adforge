@@ -33,7 +33,7 @@ from jobs.plan_form import (
 
 from . import page_video_watch, plan_words
 from .loop import Refused
-from .models import PLAN_DETAIL, REPLAN_GO, ToolCall
+from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
 from .producer_common import AdTool, _with_its_page, whole_ad_reminder
 from .replan_go import owner_wrote_since_first_plan
@@ -675,7 +675,6 @@ CONTAINER_ADVICE = (
     "look nobody chose. Start every shot that shows the container with it already in the "
     "starting picture."
 )
-_SCENE_DETAIL_BOXES = ("hands", "words_on_screen", "carries")
 
 
 class _PlanMessage(BaseModel):
@@ -850,7 +849,7 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             )
             boxes = {
                 box: getattr(scene, box).strip() or (before.get(box) or "").strip()
-                for box in _SCENE_DETAIL_BOXES
+                for box in PLAN_SCENE_BOXES
             }
             for box, words in boxes.items():
                 if not words:
