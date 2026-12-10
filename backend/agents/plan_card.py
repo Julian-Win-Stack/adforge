@@ -24,6 +24,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from accounts import ad_limit
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
@@ -1293,6 +1294,8 @@ def answer(
         modern = "buy" in card.card
         if ideas is not None and not modern:
             raise NotAChoice("This plan card takes one plan.")
+        # Each ticked idea starts an ad, and so do the owner's own words (spec #1535).
+        ad_limit.check(session, len(ideas or []) + (1 if owner_idea or not ideas else 0))
         if typed and not modern:
             raise NotAChoice("This plan card takes no typed answers.")
         asked = {question["key"]: question for question in card.card["questions"]}
@@ -1324,6 +1327,7 @@ def answer(
                 first_idea=None if owner_idea else ideas[0] if ideas else None,
                 option=read.option,
                 owner_selected=bool(read.option) or _explicit_option(card, choices),
+                count=True,
             )
             if job is not None
             else ([], "")
@@ -1540,8 +1544,10 @@ def _keep_card_choices(
     direction: Idea | None = None,
     option: str = "",
     owner_selected: bool,
+    count: bool = False,
 ) -> tuple[list[Job], str]:
-    """Apply the card receipt once, creating the other ads in the saved order."""
+    """Apply the card receipt once, creating the other ads in the saved order. With `count`,
+    each ad given an idea is counted under the free ad limit (accounts/ad_limit.py)."""
     assert card.answer is not None
     plan = card.answer["plan"]
     title = chosen(card, idea_index=first_idea)["idea"]["title"] if first_idea is not None else None
@@ -1553,6 +1559,7 @@ def _keep_card_choices(
         title=title,
         more_ideas=len(plan) - 1 if isinstance(plan, list) else 0,
         owner_selected=owner_selected,
+        count=count,
     )
     ads = [job]
     if missing or "buy" not in card.card:
@@ -1565,6 +1572,7 @@ def _keep_card_choices(
                 ad,
                 _with_direction(chosen(card, idea_index=index), None, option),
                 owner_selected=owner_selected,
+                count=count,
             )
             ads.append(ad)
     if isinstance(plan, list) or session.jobs.exclude(pk=job.pk).exists():
@@ -1758,8 +1766,11 @@ def _keep_choice(
     title: str | None = None,
     more_ideas: int = 0,
     owner_selected: bool | None = None,
+    count: bool = False,
 ) -> str:
-    """Keep the owner's direction and apply known product option references for photo filtering."""
+    """Keep the owner's direction and apply known product option references for photo filtering.
+    With `count`, an ad getting its first accepted idea is counted under the free ad limit, or
+    refused (accounts/ad_limit.py:LimitReached) when its chat's owner has none left."""
     selection = _at_target_length(selection)
     option = product_options.named(job, selection.get("product_option"))
     if option:
@@ -1785,6 +1796,8 @@ def _keep_choice(
         selection = {key: value for key, value in selection.items() if key != NO_PHOTO}
     job.chosen_plan = selection
     if not missing and idea and job.picked_at is None:
+        if count:
+            ad_limit.count(job)
         job.picked_at = timezone.now()
         fields.append("picked_at")
     job.save(update_fields=fields)

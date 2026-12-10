@@ -8,6 +8,7 @@ import {
   type PlanCardAnswer,
   type PlanCardChanges,
   type PlanCardDraft,
+  type FreeAdsLimit,
 } from "./api";
 import { PlanCardView } from "./PlanCard";
 import { wordCount } from "./PagePanel";
@@ -34,6 +35,7 @@ export function ChatMessage({
   taken,
   onEdited,
   onRefresh,
+  freeAds = null,
 }: {
   message: Message;
   sessionId: string | null;
@@ -51,6 +53,8 @@ export function ChatMessage({
   taken: readonly number[];
   onEdited: (edited: Message | null) => void;
   onRefresh: () => void;
+  /** What the chat's owner may still start in it under the free ad limit, or null. */
+  freeAds?: FreeAdsLimit | null;
 }) {
   const fixes = message.role === "user" ? message.fixes : null;
   const fixPhotos = new Set(fixes?.fixes.flatMap((fix) => fix.photos));
@@ -108,6 +112,7 @@ export function ChatMessage({
                 onAnswer={(answer) => answerCard(message.plan_card!.id, answer)}
                 onChangeIdeas={(changes) => changeCard(message.plan_card!.id, changes)}
                 onDraft={(draft) => keepCardDraft?.(message.plan_card!.id, draft)}
+                limit={freeAds}
                 onGiftBox={
                   sessionId === null
                     ? undefined

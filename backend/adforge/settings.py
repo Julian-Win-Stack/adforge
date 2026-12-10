@@ -84,6 +84,9 @@ SHARED_FILES_SENT_BY_CADDY = False
 # this machine holding ADFORGE_MACHINE_KEY (accounts/auth.py). The machine-key class comes
 # first so a request with neither gets 401, not 403.
 ADFORGE_MACHINE_KEY = os.environ.get("ADFORGE_MACHINE_KEY", "")
+# The free ad limit (spec #1535): empty is off; an ISO-8601 time turns it on from that moment
+# for every account that is not staff (accounts/ad_limit.py).
+AD_LIMIT_FROM = os.environ.get("AD_LIMIT_FROM", "")
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "accounts.auth.MachineKeyAuthentication",

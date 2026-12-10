@@ -12,6 +12,7 @@ import {
 import { AgentProse } from "./AgentProse";
 import {
   ApiError,
+  LimitReachedError,
   type CardPlan,
   type CardState,
   type CardQuestion,
@@ -19,7 +20,9 @@ import {
   type PlanCardAnswer,
   type PlanCardChanges,
   type PlanCardDraft,
+  type FreeAdsLimit,
 } from "./api";
+import { LimitStop, stopped, usesLine } from "./FreeAdsStop";
 import { CheckIcon, ChevronIcon } from "./icons";
 import { PickedWords } from "./Passages";
 import { PHOTO_TYPES } from "./photos";
@@ -90,6 +93,7 @@ export function PlanCardView({
   onGiftBox,
   onHold = false,
   onDraft,
+  limit = null,
 }: {
   card: PlanCard;
   /** The enclosing chat message's latest revision from the poll. */
@@ -107,6 +111,9 @@ export function PlanCardView({
   /** Told what the owner has done on an open Ideas card whenever it changes; nothing is sent.
    * The chat keeps the newest to save before the owner's own message goes. */
   onDraft?: (draft: PlanCardDraft) => void;
+  /** What the chat's owner may still start in it under the free ad limit, or null when the
+   * chat isn't limited: an open Ideas card ticks at most that many ideas. */
+  limit?: FreeAdsLimit | null;
 }) {
   const savedGiftBoxUrl = card.gift_box?.url ?? null;
   const [giftBox, setGiftBox] = useState({
@@ -317,6 +324,12 @@ export function PlanCardView({
   // Only a card with a rewritten idea folds the others; a whole new card shows all in full.
   const folding = rewritten;
   const make = selectedIdeas.length > 1 ? `Make ${selectedIdeas.length} ads` : "Make this ad";
+  // Under the free ad limit each ticked idea uses one ad, and so do the owner's own words.
+  const counting = modern && !readOnly && limit !== null ? limit : null;
+  const atStop = stopped(counting);
+  const wanted = selectedIdeas.length + (modern && idea.trim() ? 1 : 0);
+  const full = counting !== null && wanted >= counting.left;
+  const overLimit = counting !== null && wanted > counting.left;
   // On an Ideas card the box's words go with the ticks; the agent reads whether they change
   // the ticked ideas or are a new one.
   const ownIdea = modern && idea.trim() ? { idea: idea.trim() } : {};
@@ -339,6 +352,7 @@ export function PlanCardView({
   }, [draftKey, modern, readOnly]);
 
   function chooseIdea(index: number) {
+    if (full && !selectedIdeas.includes(index)) return;
     if (!modern) setIdea("");
     setOwnTicks(true);
     setSelectedIdeas((was) =>
@@ -353,7 +367,12 @@ export function PlanCardView({
     try {
       await onAnswer(sent);
     } catch (error) {
-      setProblem(error instanceof ApiError ? error.message : "That didn't go through. Try again.");
+      // No ad left: the chat's limit changes and the stop box says so.
+      if (!(error instanceof LimitReachedError && stopped(error.limit))) {
+        setProblem(
+          error instanceof ApiError ? error.message : "That didn't go through. Try again.",
+        );
+      }
       setSending(false);
     }
   }
@@ -380,7 +399,7 @@ export function PlanCardView({
   /** What the main button does: send change notes, the next step, or on the last one, send
    * the card. */
   function goOn() {
-    if (!ready || sending) return;
+    if (!ready || sending || ((atStop || overLimit) && !noted)) return;
     if (noted) {
       void askChanges();
     } else if (!last) {
@@ -458,7 +477,7 @@ export function PlanCardView({
       )}
       <form
         id={label}
-        className="plan-card-form"
+        className={atStop ? "plan-card-form plan-card-stopped" : "plan-card-form"}
         ref={form}
         hidden={folded || (readOnly && !expanded)}
         aria-label={modern ? "Ideas card" : "Plan card"}
@@ -523,7 +542,11 @@ export function PlanCardView({
                   picked={(answered ? savedIdeas : selectedIdeas).includes(index)}
                   recommended={index === plans.pick}
                   readOnly={readOnly}
-                  disabled={sending}
+                  disabled={
+                    sending ||
+                    atStop ||
+                    (full && !(answered ? savedIdeas : selectedIdeas).includes(index))
+                  }
                   onChoose={() => chooseIdea(index)}
                   fold={
                     folding && !choice.changed
@@ -576,7 +599,7 @@ export function PlanCardView({
                 placeholder="Or describe your own idea…"
                 rows={1}
                 value={idea}
-                disabled={sending}
+                disabled={sending || atStop || (full && ownTicks && !idea.trim())}
                 onKeyDown={ideaKey}
                 onChange={(event) => {
                   const text = event.target.value;
@@ -585,6 +608,11 @@ export function PlanCardView({
                   if (text) setOwnTicks(true);
                 }}
               />
+            )}
+            {counting && !counting.paused && (
+              <p className="plan-card-uses" aria-live="polite">
+                {usesLine(counting, wanted)}
+              </p>
             )}
             {card.longer && <p className="plan-card-longer">{card.longer}</p>}
             {!readOnly && keptHidden && kept.length > 0 && (
@@ -644,13 +672,18 @@ export function PlanCardView({
               ) : (
                 onIdeas && modern && <span className="plan-card-hint">Pick one or more.</span>
               )}
-              <button type="submit" className="plan-card-go" disabled={sending || !ready}>
+              <button
+                type="submit"
+                className="plan-card-go"
+                disabled={sending || !ready || ((atStop || overLimit) && !noted)}
+              >
                 {noted ? "Update the ideas" : last ? make : "Next"}
               </button>
             </div>
           </>
         )}
       </form>
+      {stopped(counting) && !folded && <LimitStop limit={counting} />}
     </div>
   );
 }

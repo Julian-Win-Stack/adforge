@@ -28,6 +28,15 @@ A named group of sessions in the sidebar. Removing a folder keeps its sessions o
 **Hidden session**:
 A session the owner deleted from the app. Its conversation, ads, files and costs are kept. Clearing its deletion time in the admin restores it.
 
+**Free ads**:
+The 3 ads an account that is not staff may start without asking, all in its first product chat, while the free ad limit is on (`AD_LIMIT_FROM`). An ad uses one when it gets its story (an idea accepted for it), and keeps using it when dropped. Fixes and new versions of an ad that already started are free.
+
+**Added ads**:
+Ads staff add to an account by hand beyond its free ads. They work in any chat, and are used only after the free ads of the first product chat.
+
+**First product chat**:
+The session that holds an account's earliest counted ad. Its free ads belong to it; every other session of the account has no free ads.
+
 **Message**:
 One turn in a session, from the user or the producer, or a notice. The only way the user and AdForge communicate.
 _Avoid_: Comment, note, activity entry

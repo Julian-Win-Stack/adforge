@@ -19,6 +19,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
+from accounts import ad_limit
 from accounts.auth import signed_in
 from adforge import file_store
 from agents import (
@@ -96,6 +97,9 @@ READ_UP_TO_HEADER = "X-Producer-Read-Up-To"
 PRODUCER_WORKING_HEADER = "X-Producer-Working"
 # Whether the chat waits on the shop owner (spec #1377): "true" or "false".
 WAITING_ON_OWNER_HEADER = "X-Waiting-On-Owner"
+# What the chat's owner may still start in it under the free ad limit, as the chat's ad_limit
+# JSON; left out while the chat isn't limited.
+AD_LIMIT_HEADER = "X-Ad-Limit"
 SCENE_CARD_VERSION_HEADER = "X-Scene-Card-Version"
 PENDING_PASTED_PAGES_HEADER = "X-Pending-Pasted-Pages"
 STEP_LINE_HEADER = "X-Step-Line"
@@ -399,10 +403,22 @@ class SessionSerializer(serializers.ModelSerializer[Session]):
     # Whether the chat waits on the shop owner (spec #1377). The list works it out for every
     # chat at once and passes the ids as "waiting"; one session alone is asked directly.
     waiting = serializers.SerializerMethodField()
+    # What the chat's owner may still start in it under the free ad limit (spec #1535), or
+    # null when the chat isn't limited.
+    ad_limit = serializers.SerializerMethodField()
 
     class Meta:
         model = Session
-        fields = ["id", "name", "created_at", "paused", "folder", "owner_email", "waiting"]
+        fields = [
+            "id",
+            "name",
+            "created_at",
+            "paused",
+            "folder",
+            "owner_email",
+            "waiting",
+            "ad_limit",
+        ]
         read_only_fields = ["id", "created_at", "folder"]
 
     def get_paused(self, session: Session) -> bool:
@@ -413,6 +429,10 @@ class SessionSerializer(serializers.ModelSerializer[Session]):
         if listed is not None:
             return session.pk in listed
         return owner_waiting.is_waiting(session)
+
+    def get_ad_limit(self, session: Session) -> dict[str, Any] | None:
+        limit = ad_limit.state(session, memo=self.context.get("ad_limits"))
+        return None if limit is None else limit.as_json()
 
     def get_owner_email(self, session: Session) -> str | None:
         request = self.context.get("request")
@@ -432,7 +452,11 @@ def sessions(request: Request) -> Response:
             status=status.HTTP_201_CREATED,
         )
     visible = list(sessions_visible_to(signed_in(request)).select_related("owner"))
-    context = {"request": request, "waiting": owner_waiting.listed_waiting(visible)}
+    context = {
+        "request": request,
+        "waiting": owner_waiting.listed_waiting(visible),
+        "ad_limits": {},
+    }
     return Response(SessionSerializer(visible, many=True, context=context).data)
 
 
@@ -938,6 +962,8 @@ def session_messages(request: Request, session_id: str) -> Response:
     }
     poll_headers[PRODUCER_WORKING_HEADER] = "true" if found.producer_running else "false"
     poll_headers[WAITING_ON_OWNER_HEADER] = "true" if owner_waiting.is_waiting(found) else "false"
+    if (limit := ad_limit.state(found)) is not None:
+        poll_headers[AD_LIMIT_HEADER] = json.dumps(limit.as_json())
     if (wait := ads_wait.ads_wait(found) or owner_wait.for_poll(found)) is not None:
         poll_headers[OWNER_WAIT_HEADER] = json.dumps(wait)
     latest_card_change = (
@@ -1840,6 +1866,8 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
                 ideas=answering.validated_data.get("ideas"),
                 answers=answering.validated_data["answers"],
             )
+        except ad_limit.LimitReached as reached:
+            return Response(reached.response_body(), status=status.HTTP_409_CONFLICT)
         except plan_card.Replaced:
             post_notice(
                 notices.product_for(found),

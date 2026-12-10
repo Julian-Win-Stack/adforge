@@ -396,6 +396,9 @@ def _copy_of(row: models.Model, new: dict[Model, dict[Any, Any]]) -> models.Mode
             late = _late(type(row), field)
             value = _linked(field, value, new) if not late or value in new[_target(field)] else None
         setattr(made, field.attname, value)
+    if isinstance(made, Job):
+        # A copy never uses one of its owner's ads (spec #1535).
+        made.counted_at = None
     if isinstance(made, Product):
         # Pending page work belongs to the original session; the copy keeps its snapshot.
         made.page_branding_queued_at = None
