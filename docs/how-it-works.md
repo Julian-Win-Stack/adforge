@@ -78,7 +78,9 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    check. Only the shop's **real photos** go as the product: the planned product photos that are
    real, close-ups first, or up to three of the ad's real photos when none is; only the faceless
    ones when any is faceless. Photos that all show a face go cut to the product, never
-   face-swapped, and the tool answer says so. A video frame, a face-swapped copy or a drawn
+   face-swapped, and the tool answer says so. A real photo is never repainted: when some show the scene's colour, only
+   those go; when none does, they go as they are, marked to draw the product in that colour, and
+   the tool answer says so. A video frame, a face-swapped copy or a drawn
    picture never goes as the product. A cast member's saved picture is marked for the person
    only. `edit_scene_picture` adds product photos the same way. A photo the Producer picks with
    its own words goes as it did ([`as_the_product.chosen` and `sent_as`](../backend/jobs/as_the_product.py)). If the Producer leaves out a visible wearer, the draw adds their saved whole-person
