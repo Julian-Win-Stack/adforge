@@ -42,6 +42,9 @@ The product's or ad's warnings, with failures grouped in Sentry by kind.
 **Step line**:
 The short line in the waiting bubble that describes the newest operation still running. It names the scene for scene work. Page-reading lines belong to the chat and appear before there are scenes. A Step line is shown only while the operation runs.
 
+**Wait box**:
+The box that takes the waiting bubble's place while the ads the owner picked are made for the first time. It says how long the ads usually take, shows the four stages (writing the scenes, pictures, filming, joining) with where the round is, and tells the owner they can close the tab. Its clock counts from the pick. Later work, such as a fix, shows the waiting bubble.
+
 **Nudge**:
 A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message. None is given while the work is **On hold**.
 

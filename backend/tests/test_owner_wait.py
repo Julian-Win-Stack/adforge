@@ -75,7 +75,8 @@ def test_the_ideas_wait_lasts_from_the_product_link_until_the_first_ideas_card(
     newest = PlanCard.objects.filter(session_id=session_id, replaced_at=None).get()
     picked = _answer(api, session_id, newest.pk, ideas=[0])
     assert picked.status_code == 201, picked.json()
-    assert owner_wait(session_id) is None
+    # The wait is now for the picked ads (tests/test_ads_wait.py), never for ideas.
+    assert (owner_wait(session_id) or {}).get("for") == "ads"
 
 
 def test_a_first_message_without_a_product_link_has_no_wait(
@@ -119,4 +120,4 @@ def test_an_ad_started_in_the_owners_own_words_ends_the_wait_without_a_card(
     assert not PlanCard.objects.filter(session_id=session_id).exists()
     job = Job.objects.get(session_id=session_id)
     assert job.chosen_plan is not None and job.chosen_plan["idea"] is not None
-    assert owner_wait(session_id) is None
+    assert (owner_wait(session_id) or {}).get("for") == "ads"
