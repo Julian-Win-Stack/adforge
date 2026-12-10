@@ -10,7 +10,8 @@ import pytest
 from adforge import file_store
 from agents.one_agent_scenes import PERSON_ONLY
 from gateway.fake import FakeModel
-from jobs.as_the_product import ALL_FACES
+from jobs.as_the_product import ALL_FACES, NOT_IN_COLOUR
+from jobs.cut_and_send import ad_colour
 from jobs.as_the_product import LINE as PRODUCT_LINE
 from jobs.library import LookFrame, Made, OwnerPhoto, PagePhoto, TrueCrop, add_to_library
 from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto, Scene
@@ -24,7 +25,9 @@ from .test_true_crops import BOX, HIGH, WIDE
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("page_views_plan")]
 
 
-def real_photo(*, alone: str = "yes", kind: str = "side", face: bool = False) -> int:
+def real_photo(
+    *, alone: str = "yes", kind: str = "side", face: bool = False, colour: str = ""
+) -> int:
     """The job's next page photo, big, with or without a stranger's face: its library
     number."""
     job = Job.objects.get()
@@ -40,7 +43,7 @@ def real_photo(*, alone: str = "yes", kind: str = "side", face: bool = False) ->
         has_face=face,
     )
     words = "A person wears the mug." if face else "The mug from the front."
-    picture = label(kind, "front", "sage-green", words, alone=alone)
+    picture = label(kind, "front", colour or ad_colour(job), words, alone=alone)
     return add_to_library(job, file, picture, PagePhoto(photo=position)).number
 
 
@@ -262,3 +265,35 @@ def test_an_edit_sends_only_real_photos_as_the_product(producer: ScriptedProduce
     assert ProducedItem.objects.filter(kind="starting_picture").count() == 2
     assert as_the_product() == [1]
     assert not handoffs("swap_face")
+
+
+def test_a_real_photo_in_another_colour_stays_out_when_one_shows_the_ads_colour(
+    producer: ScriptedProducer,
+) -> None:
+    colour = ad_colour(Job.objects.get())
+    red = real_photo(alone="no", colour="red")
+    held = real_photo(alone="no", colour=colour)
+    planned(red, held)
+
+    draw_with_no_picks(producer)
+
+    assert as_the_product() == [held]
+    assert not handoffs("recolour_picture")
+
+
+def test_real_photos_none_in_the_ads_colour_go_unpainted_marked_with_the_colour(
+    producer: ScriptedProducer,
+) -> None:
+    colour = ad_colour(Job.objects.get())
+    red = real_photo(alone="no", colour="red")
+    planned(red)
+
+    draw_with_no_picks(producer)
+
+    [product] = [each for each in sent() if each["library_number"] == red]
+    assert product["line"].endswith(
+        f"in red. Match its design and lettering, and draw the product in {colour}."
+    )
+    assert not handoffs("recolour_picture")
+    [answer] = results_of("draw_scene_picture")
+    assert f"{NOT_IN_COLOUR} {colour}, so photos {red} went" in answer

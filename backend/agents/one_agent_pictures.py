@@ -345,9 +345,9 @@ def edit_picture(step: SceneStep) -> ProducedItem:
         picks,
         editing=step.picture,
         step=step,
-        # Of the drawing's changes only this one is about what an edit sends.
+        # Of the drawing's changes only those about the product photos concern an edit.
         code_changes=tuple(
-            change for change in changes if change.startswith(as_the_product.ALL_FACES)
+            change for change in changes if change.startswith(as_the_product.CHANGES)
         ),
     )
 

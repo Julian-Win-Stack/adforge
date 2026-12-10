@@ -20,7 +20,15 @@ from chat import messages
 from chat.models import Attachment
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
-from jobs import as_the_product, library_items, owner_parts, scene_pictures, scene_references, work
+from jobs import (
+    as_the_product,
+    cut_and_send,
+    library_items,
+    owner_parts,
+    scene_pictures,
+    scene_references,
+    work,
+)
 from jobs import cast as ad_cast
 from jobs.models import (
     PLAN_CHOICES,
@@ -558,11 +566,12 @@ class DrawScenePicture(AdTool):
                 hard_list.refuse_part_picture_elsewhere(scene, [number])
                 picks.append(Pick(item=number, take=f"Use this to show {saved.for_}."))
                 named.add(number)
-        product = as_the_product.chosen(scene.job, planned, leave_out=excluded)
-        if product.change:
-            changes.append(product.change)
+        product = as_the_product.chosen(
+            scene.job, planned, leave_out=excluded, colour=cut_and_send.planned_colour(scene)
+        )
+        changes.extend(product.changes)
         picks.extend(
-            Pick(item=item.number, take=as_the_product.LINE, as_product=True)
+            Pick(item=item.number, take=product.line(item), as_product=True)
             for item in product.photos
             if item.number not in named
         )

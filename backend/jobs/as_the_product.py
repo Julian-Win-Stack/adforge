@@ -15,31 +15,55 @@ from .models import Job
 # When none of the planned product photos is real, this many of the ad's real photos go.
 MOST_UNPLANNED = 3
 LINE = "The ad's product, a real photo of it. Match its design, colours and lettering."
-# How the change line for photos that all show a face starts.
+# How the code-change lines `chosen` gives start: photos that all show a face, and photos
+# none of which shows the scene's colour.
 ALL_FACES = "Every real photo of the product shows a face"
+NOT_IN_COLOUR = "No real photo sent as the product shows it in"
+CHANGES = (ALL_FACES, NOT_IN_COLOUR)
 
 
 @dataclass(frozen=True)
 class Chosen:
-    """The real photos that go as the product, close-ups first, and the line for the tool's
-    list of code changes when every one of them shows a face (blank otherwise)."""
+    """The real photos that go as the product, close-ups first; the colour they are drawn in
+    when none of them shows the scene's colour (blank otherwise); and the lines for the tool's
+    list of code changes."""
 
     photos: list[LibraryEntry]
-    change: str
+    changes: list[str]
+    draw_in: str = ""
+
+    def line(self, item: LibraryEntry) -> str:
+        """What the picture model is told about the real photo `item`."""
+        if not self.draw_in:
+            return LINE
+        return (
+            f"The ad's product, a real photo of it in {item.colour}. Match its design and "
+            f"lettering, and draw the product in {self.draw_in}."
+        )
 
 
-def chosen(job: Job, planned: Iterable[int], *, leave_out: Set[int] = frozenset()) -> Chosen:
+def chosen(
+    job: Job,
+    planned: Iterable[int],
+    *,
+    leave_out: Set[int] = frozenset(),
+    colour: str = "",
+) -> Chosen:
     """The real photos among `planned` (the scene's product photos), leaving out the numbers
     in `leave_out`. When some are left and none of them is real, up to MOST_UNPLANNED of the
-    ad's other real photos, faceless ones first (none when nothing is planned, as before).
-    Only the faceless ones when any is faceless. Each goes in the form `sent_as` gives."""
+    ad's other real photos, faceless ones in `colour` first (none when nothing is planned, as
+    before). Only the faceless ones when any is faceless; of those, only the ones in `colour`
+    (the scene's planned colour) or in no one colour when any is. None is ever repainted: when
+    none shows `colour`, they go as they are, marked to draw the product in `colour`. Each
+    goes in the form `sent_as` gives."""
     real = [item for item in real_photos(job) if item.number not in leave_out]
     by_number = {item.number: item for item in real}
     wanted = [number for number in dict.fromkeys(planned) if number not in leave_out]
     photos = [by_number[number] for number in wanted if number in by_number]
     if wanted and not photos:
-        faceless = [item for item in real if not has_face(job, item)]
-        photos = (faceless or real)[:MOST_UNPLANNED]
+        photos = sorted(real, key=lambda item: (has_face(job, item), not _in(item, colour)))[
+            :MOST_UNPLANNED
+        ]
         if photos:
             notices.post_once(
                 job,
@@ -48,16 +72,31 @@ def chosen(job: Job, planned: Iterable[int], *, leave_out: Set[int] = frozenset(
                 "of the product, so the ad's real photos "
                 f"{', '.join(str(item.number) for item in photos)} went as the product.",
             )
+    changes: list[str] = []
     faceless = [item for item in photos if not has_face(job, item)]
-    if faceless or not photos:
-        return Chosen(_close_ups_first(faceless), "")
-    several = len(photos) > 1
-    change = (
-        f"{ALL_FACES}, so photo{'s' if several else ''} "
-        f"{', '.join(str(item.number) for item in photos)} went as the product, each cut to "
-        "the product where a crop could be made, the face not redrawn."
+    if photos and not faceless:
+        several = len(photos) > 1
+        changes.append(
+            f"{ALL_FACES}, so photo{'s' if several else ''} "
+            f"{', '.join(str(item.number) for item in photos)} went as the product, each cut "
+            "to the product where a crop could be made, the face not redrawn."
+        )
+    else:
+        photos = faceless
+    in_colour = [item for item in photos if _in(item, colour)]
+    if in_colour or not photos:
+        return Chosen(_close_ups_first(in_colour), changes)
+    changes.append(
+        f"{NOT_IN_COLOUR} {colour}, so photos "
+        f"{', '.join(str(item.number) for item in photos)} went in their own colour, not "
+        f"repainted, each marked to draw the product in {colour}."
     )
-    return Chosen(_close_ups_first(photos), change)
+    return Chosen(_close_ups_first(photos), changes, draw_in=colour)
+
+
+def _in(item: LibraryEntry, colour: str) -> bool:
+    """Whether `item` shows the product in `colour`, or in no one colour."""
+    return not colour or item.colour in (colour, "none")
 
 
 def sent_as(job: Job, item: LibraryEntry) -> LibraryEntry:
