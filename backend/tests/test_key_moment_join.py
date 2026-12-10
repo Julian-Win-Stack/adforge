@@ -10,8 +10,7 @@ from rest_framework.test import APIClient
 from adforge import file_store
 from agents.producer_versions import JOIN_KEY_MOMENT, JOIN_STALE_CLIP
 from gateway.fake import FakeModel, turn
-from jobs import assembly, key_moment, notices, work
-from jobs.beats import Beats
+from jobs import assembly, key_moment, notices
 from jobs.models import Job, ProducedItem
 
 from .conftest import REVIEW_FIRST_AD, ScriptedProducer, recorded, results_of
@@ -220,7 +219,7 @@ def test_a_version_swap_reports_missing_footage_when_it_joins_again(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_chat_rejects_a_short_window_and_fits_to_the_next_beat(
+def test_the_chat_rejects_a_short_window_and_plays_the_chosen_one(
     planned: None,
     producer: ScriptedProducer,
     tmp_path: Path,
@@ -230,7 +229,6 @@ def test_the_chat_rejects_a_short_window_and_fits_to_the_next_beat(
     job = Job.objects.get()
     _footage(job, tmp_path, monkeypatch)
     _beat_track(job, fake_model)
-    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([2.5, 5, 7.8, 8.5]))
     producer.told(
         "Mark the moment and choose a cut.",
         ("set_cut_windows", {"windows": [{"scene": 2, "key_moment_seconds": [3, 4.5]}]}),
@@ -243,13 +241,13 @@ def test_the_chat_rejects_a_short_window_and_fits_to_the_next_beat(
 
     made = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     cut = next(cut for cut in made.cuts if cut["scene"] == 2)
-    assert (cut["clip_start"], cut["clip_end"], cut["end"]) == (1, 4.5, 8.5)
+    assert (cut["clip_start"], cut["clip_end"], cut["end"]) == (1, 4, 8)
     marked, refused, allowed = results_of("set_cut_windows")
     assert "End card starts" in marked
     assert refused.startswith("Refused") and all(
         part in refused for part in ("Scene 2", "3 to 4.5", "1 to 3.8")
     )
-    assert "Scene 2 uses clip seconds 1 to 4.5" in allowed
+    assert "Scene 2 uses clip seconds 1 to 4" in allowed
     assert "Is the key moment" not in allowed
 
     joined = results_of("assemble_ad")[-1]
@@ -296,7 +294,7 @@ def test_speech_trim_can_make_an_explicit_key_moment_window_too_short(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_beat_fitting_skips_a_nominal_second_that_only_renders_24_frames(
+def test_a_key_moment_cut_must_show_a_whole_rendered_second(
     planned: None,
     producer: ScriptedProducer,
     tmp_path: Path,
@@ -306,37 +304,7 @@ def test_beat_fitting_skips_a_nominal_second_that_only_renders_24_frames(
     job = Job.objects.get()
     _footage(job, tmp_path, monkeypatch)
     _beat_track(job, fake_model)
-    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1, 2.02, 4.02, 4.04]))
-    producer.told(
-        "Keep the last part of the action and follow the beats.",
-        (
-            "set_cut_windows",
-            {
-                "windows": [
-                    {"scene": 1, "start": 0, "length": 2.02},
-                    {"scene": 2, "start": 0, "length": 2, "key_moment_seconds": [1, 2.25]},
-                ],
-            },
-        ),
-        ("assemble_ad", {}),
-        REVIEW_FIRST_AD,
-    )
-
-    ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
     assert assembly.output_frames(3.02, 4.02) == 24
-    cut = ad.cuts[1]
-    assert (cut["start"], cut["end"], cut["clip_end"]) == (2.02, 4.04, 2.02)
-    assert assembly.output_frames(3.02, cut["end"]) == 25
-
-    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1, 2.02, 4.02]))
-    producer.told(
-        "Try the same edit with no later beat.",
-        ("set_cut_windows", {"windows": [{"scene": 2, "start": 0, "length": 2.04}]}),
-    )
-    off_beat = results_of("set_cut_windows")[-1]
-    assert "Scene 2 uses clip seconds 0 to 2.04" in off_beat and "off the beat" in off_beat
-
-    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1, 2, 4.2]))
     producer.told(
         "Try another cut that puts exactly one second of the action on screen.",
         (
@@ -399,7 +367,6 @@ def test_the_join_refuses_a_cut_saved_before_the_moment_was_marked(
     job = Job.objects.get()
     _footage(job, tmp_path, monkeypatch)
     _beat_track(job, fake_model)
-    monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats(None, "no clear beat"))
     producer.told(
         "Save an early cut, then mark the late moment and try joining.",
         ("set_cut_windows", {"windows": [{"scene": 2, "start": 0, "length": 2}]}),

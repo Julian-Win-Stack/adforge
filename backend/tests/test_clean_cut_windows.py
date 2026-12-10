@@ -7,8 +7,7 @@ from pytest_django import Settings
 
 from agents.scene_agent.keep_clip import KeepClip
 from gateway.fake import FakeModel, turn
-from jobs import assembly, work
-from jobs.beats import Beats
+from jobs import assembly
 from jobs.models import Job, ProducedItem, SceneAgentRun
 
 from .conftest import ScriptedProducer, results_of
@@ -37,7 +36,7 @@ def _fake_render(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     ("clean", "start", "planned", "played_to"),
-    [(None, 0, 4.5, 2.5), ([1, 4.5], 1, 4.5, 2.5), (None, 0, 2, 2)],
+    [(None, 0, 4.5, 2.5), ([1, 4.5], 1, 4.5, 2.5), (None, 0, 2, 2.5)],
 )
 def test_the_producer_keeps_the_action_and_a_little_spare_time(
     producer: ScriptedProducer,
@@ -77,7 +76,7 @@ def test_the_producer_keeps_the_action_and_a_little_spare_time(
     )
     kept, _ = results_of("keep_clip")
     assert f"The action is over at 2 s. The kept stretch is {start} to 2.5 s" in kept
-    if played_to == 2.5:
+    if planned > played_to:
         assert kept.index("set_cut_windows") < kept.index("add_scene")
         assert "film again" not in kept
     else:
@@ -86,15 +85,15 @@ def test_the_producer_keeps_the_action_and_a_little_spare_time(
         f"Scene 1 uses clip seconds {start} to {played_to:g}" in results_of("set_cut_windows")[-1]
     )
 
-    if clean is None and played_to == 2.5:
+    if clean is None and planned > played_to:
         job = Job.objects.get()
         _keep_music(job, fake_model.compose(model="fake", prompt="Gentle percussion", seconds=16))
-        monkeypatch.setattr(work, "music_beats", lambda *args, **kwargs: Beats([1.6, 2.4, 3.2, 4]))
         producer.told("Fit the shots to the music.", ("set_cut_windows", {}))
-        assert "Scene 1 uses clip seconds 0 to 2.4" in results_of("set_cut_windows")[-1]
+        # The music never moves the end the Producer kept.
+        assert "Scene 1 uses clip seconds 0 to 2.5" in results_of("set_cut_windows")[-1]
 
 
-def test_kept_clean_seconds_bound_the_join_and_its_beat_fit(
+def test_kept_clean_seconds_bound_the_join(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -129,14 +128,11 @@ def test_kept_clean_seconds_bound_the_join_and_its_beat_fit(
     job = Job.objects.get()
     _keep_music(job, fake_model.compose(model="fake", prompt="Gentle percussion", seconds=16))
     _fake_render(monkeypatch)
-    monkeypatch.setattr(
-        work, "music_beats", lambda *args, **kwargs: Beats([0.4, 0.8, 1, 1.2, 1.4, 4, 8, 8.5])
-    )
     producer.told("Join the saved clips.", ("assemble_ad", {}))
 
     ad = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD)
-    assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [(0, 4), (0.8, 4.8)]
-    assert ad.music_beat_cuts == [1, 2]
+    assert [(cut["clip_start"], cut["clip_end"]) for cut in ad.cuts] == [(0, 6), (0.8, 5)]
+    assert ad.music_beat_cuts == []
     assert "to stay within its clean seconds" in results_of("assemble_ad")[-1]
 
     producer.told(
@@ -154,16 +150,16 @@ def test_kept_clean_seconds_bound_the_join_and_its_beat_fit(
         "seconds 0.8 to 5."
     )
     assert beyond.startswith(fitted_to_clean)
-    assert "Scene 2 uses clip seconds 0.8 to 4.8" in beyond
+    assert "Scene 2 uses clip seconds 0.8 to 5" in beyond
     assert too_short.startswith("Refused:")
     assert "key moment is at clip seconds 3.8 to 4.8, and the cut uses 1 to 3." in too_short
     assert "Scene 1 uses clip seconds" in opening
-    assert "Scene 2 uses clip seconds 1 to 5" in inside
+    assert "Scene 2 uses clip seconds 1 to 4.8" in inside
     assert tolerance.startswith(fitted_to_clean)
     last = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD, version=2)
     assert last.cuts[0]["clip_end"] >= 1.5
     assert last.cuts[1]["window"] == [0.8, 5]
-    assert (last.cuts[1]["clip_start"], last.cuts[1]["clip_end"]) == (0.8, 4.8)
+    assert (last.cuts[1]["clip_start"], last.cuts[1]["clip_end"]) == (0.8, 5)
 
 
 def test_both_tools_keep_the_opening_and_explain_the_cut_after_its_words(

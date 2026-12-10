@@ -150,9 +150,9 @@ class AssembleAd(AdTool):
         "The words page draws over the clips and on the plain text-only and end-card stretches. "
         "The first delivery waits for your look at the assembled ad. Later owner edits are "
         "shown as soon as they are joined. Speaking and voice-over clips keep their sound and "
-        "have captions timed from the words. Music-only clips end on the closest beats they can "
-        "reach, and text-only cuts keep their planned lengths. Call once the footage and music "
-        f"are ready. {JOIN_STALE_CLIP} {JOIN_KEY_MOMENT}"
+        "have captions timed from the words. Music-only clips play their cut window, else their "
+        "clean stretch, else the whole clip, and text-only cuts keep their planned lengths. "
+        f"Call once the footage and music are ready. {JOIN_STALE_CLIP} {JOIN_KEY_MOMENT}"
     )
 
     name = "assemble_ad"
@@ -239,21 +239,25 @@ class AssembleAd(AdTool):
 
 
 def _beat_report(ad: ProducedItem) -> str:
+    # Ads joined before ADR 0028 recorded the cuts fitted to beats.
     fitted: list[int] = ad.music_beat_cuts or []
-    planned = [
+    silent = [
         cut["scene"]
         for cut in ad.cuts
         if cut["clip"] is not None and not cut["sounded"] and cut["scene"] not in fitted
     ]
     result = []
-    if (fitted or planned) and any(cut["sounded"] for cut in ad.cuts):
+    if (fitted or silent) and any(cut["sounded"] for cut in ad.cuts):
         result.append("Spoken cuts kept their whole words.")
     if fitted:
         verb = "ends" if len(fitted) == 1 else "end"
         result.append(f"{_scenes(fitted).capitalize()} {verb} on beats of the music.")
-    if planned:
-        kept = "keeps its cut length" if len(planned) == 1 else "keep their cut lengths"
-        result.append(f"{_scenes(planned).capitalize()} {kept} without a reachable beat.")
+    if silent:
+        verb = "plays" if len(silent) == 1 else "play"
+        result.append(
+            f"{_scenes(silent).capitalize()} {verb} the whole kept stretch of the clip, "
+            "or its cut window."
+        )
     if ending := work.music_ending_line(ad.music_ending):
         result.append(ending)
     return "".join(f" {sentence}" for sentence in result)
@@ -610,7 +614,7 @@ def _assemble_current(
                     kind=ProducedItem.Kind.FINISHED_AD,
                     made_from=music,
                     audio_mastering_attempted=True,
-                    music_beat_cuts=list(timeline.beat_cuts),
+                    music_beat_cuts=[],
                 )
                 .filter(_same_ending(timeline.ending_record()))
                 .order_by("-version")
