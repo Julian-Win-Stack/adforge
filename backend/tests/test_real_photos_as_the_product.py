@@ -11,8 +11,8 @@ from adforge import file_store
 from agents.one_agent_scenes import PERSON_ONLY
 from gateway.fake import FakeModel
 from jobs.as_the_product import ALL_FACES, NOT_IN_COLOUR
-from jobs.cut_and_send import ad_colour
 from jobs.as_the_product import LINE as PRODUCT_LINE
+from jobs.cut_and_send import ad_colour
 from jobs.library import LookFrame, Made, OwnerPhoto, PagePhoto, TrueCrop, add_to_library
 from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto, Scene
 
