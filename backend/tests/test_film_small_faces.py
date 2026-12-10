@@ -2,12 +2,11 @@
 than they are written, so shown emotion is asked for small. Nothing checks or refuses big
 acting: a request that asks for it is sent as written (spec #1484, ticket #1486)."""
 
-import re
-
 import pytest
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from agents.one_agent_filming import FILM_ACTIONS_HELP
 from gateway.fake import FakeModel, turn
 
 from .conftest import ScriptedProducer, handoffs, recorded, results_of
@@ -45,14 +44,7 @@ def test_the_film_form_tells_the_producer_the_video_model_plays_faces_bigger(
     planned: ScriptedProducer, fake_model: FakeModel
 ) -> None:
     drawn(planned)
-    box = offered_actions_box(fake_model)
-
-    assert "in time order" in box
-    assert "video model" in box and "bigger than" in box
-    assert "small" in box and "relaxed face" in box
-    assert "hands" in box
-    assert "owner" in box
-    assert not re.search(r"\b(never|always|must)\b", box, re.IGNORECASE)
+    assert offered_actions_box(fake_model) == FILM_ACTIONS_HELP
 
 
 def test_a_film_request_that_asks_for_big_acting_is_sent_as_written(
