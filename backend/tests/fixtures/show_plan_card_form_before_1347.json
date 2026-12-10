@@ -96,14 +96,14 @@
           "title": "Who Is On Screen"
         },
         "key_moment": {
-          "description": "What happens on screen at the moment the feeling lands, and who does it.",
+          "description": "What happens on screen at the moment the feeling lands, and who does it. Shown emotion, a face acting a feeling or a gesture whose only job is to show it (a hug, tears, a hand to the chest, a big smile), is where the video model looks most fake. So an ad shows emotion as little as its story needs, usually here, kept small. In the other shots people do something with the product: hold it, give it, open it, wear it. When the owner asks for more feeling or for a gesture, their words decide.",
           "title": "Key Moment",
           "type": "string"
         },
         "face_on_screen": {
-          "description": "Who is in view at that moment. 'face_shows_feeling': a person is in view with their face shown. 'people_without_face': people appear but no face is in view (hands, a neck, a body, the product worn or held in a frame below the chin). 'no_one': only the product appears.",
+          "description": "Who is in view at that moment. 'face_in_view': a person is in view with their face shown. 'people_without_face': people appear but no face is in view (hands, a neck, a body, the product worn or held in a frame below the chin). 'no_one': only the product appears.",
           "enum": [
-            "face_shows_feeling",
+            "face_in_view",
             "people_without_face",
             "no_one"
           ],
@@ -202,7 +202,7 @@
           "type": "integer"
         },
         "seconds": {
-          "description": "How long the shot plays, in seconds: the time its action takes at real speed, plus the time a viewer needs to take the moment in and feel it. The shot the ad is built on gets the most room. The video model fills time that has no action in it with slow motion or a held frame, so a longer shot needs more to happen in it, such as an action and then the reaction to it. Each silent clip is asked a little longer than its shot and trimmed. Give a positive duration. A spoken line needs its words at about 2.8 a second, and a moment after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most 15, the video model's longest clip.",
+          "description": "How long the shot plays, in seconds: the time its action takes at real speed, plus the time a viewer needs to take the moment in and feel it. The shot the ad is built on gets the most room. The video model fills time that has no action in it with slow motion or a held frame, so a longer shot needs more to happen in it, such as the next step of the same action. Each silent clip is asked a little longer than its shot and trimmed. Give a positive duration. A spoken line needs its words at about 2.8 a second, and a moment after. A first shot under 1.5 seconds or a later one under 2 is hard to read. At most 15, the video model's longest clip.",
           "exclusiveMinimum": 0,
           "title": "Seconds",
           "type": "number"

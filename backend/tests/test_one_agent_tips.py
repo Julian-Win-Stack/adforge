@@ -459,6 +459,7 @@ def test_the_last_needed_scene_is_resolved_by_a_plan_change(
         ("A person holds the mug.", "no_one", ()),
         ("Only the mug, close up.", "people_without_face", ("people",)),
         ("Only the mug, close up.", "face_shows_feeling", ("people",)),
+        ("Only the mug, close up.", "face_in_view", ("people",)),
         ("No one.", None, ()),
         ("A customer smiles.", None, ("people",)),
     ],

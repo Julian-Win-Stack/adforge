@@ -37,7 +37,7 @@ def _directions() -> list[dict[str, Any]]:
             "length_reason": "The idea shows one change.",
             "who_is_on_screen": people,
             "key_moment": f"The product settles into place in {title}.",
-            "face_on_screen": "no_one" if people.startswith("No one") else "face_shows_feeling",
+            "face_on_screen": "no_one" if people.startswith("No one") else "face_in_view",
             "spoken_lines": lines,
             "who_in_it": "A person",
             "sells": "what it does",

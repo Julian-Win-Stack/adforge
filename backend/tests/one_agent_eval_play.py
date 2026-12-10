@@ -101,7 +101,7 @@ IDEAS = [
             ),
             (
                 "A commuter checks the fit, without speaking.",
-                "face_shows_feeling",
+                "face_in_view",
                 "Their morning routine feels easier.",
             ),
             (
@@ -570,7 +570,7 @@ def prepare(chat: Chat, state: str, request: pytest.FixtureRequest) -> list[str]
                 else "No one. Only a hand enters the product shot."
             ),
             "key_moment": "",
-            "face_on_screen": "face_shows_feeling" if talking_idea else "no_one",
+            "face_on_screen": "face_in_view" if talking_idea else "no_one",
             "spoken_lines": 2 if talking_idea else 0,
             "feeling": "Seeing the mug in both hands makes its size feel familiar.",
         },
