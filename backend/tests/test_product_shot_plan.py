@@ -111,6 +111,21 @@ def test_a_drawn_product_shot_names_the_shop_photo_that_shows_it(
     assert isinstance(read_back, SceneWithPurpose)
     assert (read_back.photo_showing_shot, read_back.draw_reason) == (2, reason)
 
+    producer.told(
+        "Shorten it.",
+        (
+            "edit_scene",
+            {"scene": 1, "scene_plan": shown | {"photo_showing_shot": None, "seconds": 4}},
+        ),
+        ("edit_scene", {"scene": 1, "scene_plan": shown | {"photo_showing_shot": 3, "seconds": 4}}),
+        "It is shorter.",
+    )
+    retimed, renamed = results_of("edit_scene")
+    assert retimed.startswith("Changed the plan")
+    assert renamed.startswith("Refused:") and "Shop photo 3 shows this shot" in renamed
+    scene = job.scenes.get()
+    assert (scene.photo_showing_shot, scene.draw_reason, scene.seconds) == ("2", reason, 4)
+
     # A changed scene that leaves both boxes empty keeps the earlier scene's choices.
     producer.told(
         "Make it a little longer.",
@@ -157,6 +172,13 @@ def test_an_added_or_changed_product_shot_is_asked_and_a_retimed_one_is_not(
     )
     assert results_of("edit_scene")[-1].startswith("Changed the plan")
     producer.told(
+        "Keep the shot and make it a little shorter.",
+        ("write_plan", free_plan(unasked | {"same_as": 1, "seconds": 3})),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    assert job.scenes.get().seconds == 3
+    producer.told(
         "Show it in the evening instead.",
         ("edit_scene", {"scene": 1, "scene_plan": unasked | {"product_setting": "At dusk."}}),
         "I need to name the photo.",
@@ -182,7 +204,8 @@ def test_an_added_or_changed_product_shot_is_asked_and_a_retimed_one_is_not(
 def test_a_plan_call_with_the_retired_plain_photo_box_still_loads(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    # Calls saved before the box was retired, replayed after a worker restart, carry it.
+    # A call saved before the box was retired carries it. A worker restart validates a saved
+    # call through this same path, so a fresh call with the old box stands in for the replay.
     archived = product_scene(start_photo=1, plain_photo_reason="Preserve the label.")
     write_through_chat(producer, fake_model, product_page_url, free_plan(archived))
     assert results_of("write_plan")[-1].startswith("Saved 1 scene")

@@ -28,9 +28,10 @@ plain photo, and not of one whose photo already shows a real place.
 
 - The product can appear only in the views a shop photo has; a shop with few photos gets
   few product views. A hand, a person or a new view is still drawn.
-- A changed or added product-only shot in `edit_scene` and `add_scene` is asked the same;
-  an edit that keeps the shot's view (a new length, say) is not, so scenes saved before the
-  box existed stay editable.
+- A new, added or changed product-only shot is asked, in `write_plan`, `edit_scene` and
+  `add_scene`. A shot that keeps its view and its answer (a new length, say) is not asked
+  again and keeps the answer it had, so scenes saved before the box existed stay editable
+  (`backend/jobs/plan_edits.py:needs_photo_check`).
 - Calls saved with `plain_photo_reason` still load; code drops the retired box.
 - This ticket merges only after the new-place ticket is on `main`, because without it every
   plain-photo shot would be the catalogue look Julian rejected.

@@ -162,7 +162,12 @@ REAL_PRODUCT_FACT = (
     "a shop photo is the real product."
 )
 
-type PhotoShowingShot = int | Literal["none"]
+type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
+
+
+def photo_showing_shot_text(shown_by: PhotoShowingShot | None) -> str:
+    """The box's answer as the scene column keeps it."""
+    return "" if shown_by is None else str(shown_by)
 
 
 def photo_showing_shot_saved(saved: str) -> PhotoShowingShot | None:

@@ -29,6 +29,7 @@ from .plan_form import (
     SceneWithPurpose,
     ShotDistance,
     ShotPermission,
+    photo_showing_shot_text,
 )
 from .scene_paths import ScenePath, free_scene_path
 
@@ -73,8 +74,7 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
     if "distance" in fields:
         fields["distance"] = fields["distance"] or ""
     if "photo_showing_shot" in fields:
-        shown_by = fields["photo_showing_shot"]
-        fields["photo_showing_shot"] = "" if shown_by is None else str(shown_by)
+        fields["photo_showing_shot"] = photo_showing_shot_text(fields["photo_showing_shot"])
     return {
         **fields,
         "line": scene.line or "",

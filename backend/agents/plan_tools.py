@@ -286,8 +286,18 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 checked.warnings.extend(
                     product_shot_problems(planned, library, checking=new, reused=reused_views)
                 )
+                photo_asked = {
+                    number
+                    for number in new
+                    if plan_edits.needs_photo_check(
+                        _readable_plan(old[same_as], by_number)
+                        if (same_as := self.scenes[number - 1].same_as) in old
+                        else None,
+                        planned[number - 1],
+                    )
+                }
                 checked.problems.extend(
-                    real_photo_first_problems(planned, checking=new, reused=reused_views)
+                    real_photo_first_problems(planned, checking=photo_asked, reused=reused_views)
                 )
             if own_length_advice:
                 checked.warnings.append(own_length_advice)

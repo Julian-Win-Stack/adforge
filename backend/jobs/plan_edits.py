@@ -145,6 +145,20 @@ def edit_form_scene(
                         "owner_shot_permissions": old_plan.owner_shot_permissions,
                     }
                 )
+            if (
+                isinstance(old_plan, SceneWithPurpose)
+                and isinstance(replacement, SceneWithPurpose)
+                and not changed_view
+                and replacement.photo_showing_shot is None
+                and not replacement.draw_reason
+            ):
+                # The same view keeps the photo it named and why it is drawn.
+                replacement = replacement.model_copy(
+                    update={
+                        "photo_showing_shot": old_plan.photo_showing_shot,
+                        "draw_reason": old_plan.draw_reason,
+                    }
+                )
             candidate = [
                 replacement if each == scene and replacement is not None else scene_plan(each)
                 for each in scenes
@@ -160,7 +174,9 @@ def edit_form_scene(
                 person=person,
                 voice=voice,
                 product_checks=(number,) if replacement is not None else (),
-                photo_checks=(number,) if changed_view else (),
+                photo_checks=(number,)
+                if replacement is not None and needs_photo_check(old_plan, replacement)
+                else (),
                 reused=reused,
                 motion_warning_for=index + 1,
             )
@@ -295,6 +311,17 @@ def _scene_index(scenes: Sequence[Scene], number: int) -> int:
         if scene.number == number:
             return index
     raise CantEdit(f"the ad has no scene {number}: its scenes are 1 to {len(scenes)}.")
+
+
+def needs_photo_check(before: ScenePlan | None, after: ScenePlan) -> bool:
+    """A shot is asked which photo shows it when it is new, its view changed or its answer
+    changed; a shot that keeps its view and answer, such as a retime, is not asked again."""
+    if before is None or _changed_product_view(before, after):
+        return True
+    return (
+        getattr(before, "photo_showing_shot", None),
+        getattr(before, "draw_reason", ""),
+    ) != (getattr(after, "photo_showing_shot", None), getattr(after, "draw_reason", ""))
 
 
 def _changed_product_view(before: ScenePlan, after: ScenePlan) -> bool:
