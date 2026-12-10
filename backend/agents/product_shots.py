@@ -356,9 +356,7 @@ def cut_panel(wide_key: str, count: int, index: int) -> str:
     return file_store.save("wide_panel.png", out.getvalue())
 
 
-def _shot_prompt(
-    job: Job, spec: dict[str, Any], index: int, lines: list[str], panel_line: str
-) -> str:
+def _shot_prompt(job: Job, spec: dict[str, Any], index: int, lines: list[str]) -> str:
     shot = spec["shots"][index]
     words = one_agent_scenes.listed_words(shot.get("product_words"))
     piece = (
@@ -369,7 +367,6 @@ def _shot_prompt(
     change = (spec.get("changes") or {}).get(str(shot["scene"]))
     parts = [
         *lines,
-        panel_line,
         "Draw this one shot as one complete, sharp vertical phone photo.",
         f"People, place and light: {spec['people_place_light']}",
         f"This shot: {shot['description']}{piece}",
@@ -410,8 +407,8 @@ def draw_panel(step: SceneStep) -> ProducedItem:
     )
     cast = _cast_pictures(scene, panel, panel_number + 1)
     files = [photo.file for photo in photos] + [panel_key] + [picture.file for picture in cast]
-    lines = [photo.line for photo in photos] + [picture.line for picture in cast]
-    prompt = with_ad_look(scene.job, _shot_prompt(scene.job, spec, index, lines, panel_line))
+    lines = [photo.line for photo in photos] + [panel_line] + [picture.line for picture in cast]
+    prompt = with_ad_look(scene.job, _shot_prompt(scene.job, spec, index, lines))
     SceneStep.objects.filter(pk=step.pk, prompt="").update(prompt=prompt)
     key = edit_picture(
         job=scene.job,
