@@ -1,6 +1,6 @@
-"""The two emails the app sends (ticket #1493): confirm your email, and reset your password.
-They go through Resend's SMTP when RESEND_API_KEY is set (adforge/settings.py), and are
-printed otherwise."""
+"""The emails the app sends: confirm your email and reset your password (ticket #1493), and
+a shop's ask for more ads to staff (spec #1535). They go through Resend's SMTP when
+RESEND_API_KEY is set (adforge/settings.py), and are printed otherwise."""
 
 import logging
 from html import escape
@@ -10,12 +10,13 @@ from django.contrib.auth.models import User
 from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
 from django.core.cache import cache
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives, send_mail
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
-from .models import CONFIRM_LIFETIME, PendingSignUp
+from . import ad_limit
+from .models import CONFIRM_LIFETIME, MoreAdsAsk, PendingSignUp
 
 logger = logging.getLogger(__name__)
 
@@ -126,3 +127,64 @@ def _send(
         cache.delete(minute)
         logger.exception("Couldn't send the %s email", kind)
         raise CouldNotSend from failed
+
+
+def send_more_ads_email(base: str, ask: MoreAdsAsk, row: ad_limit.Person, chat_left: int) -> None:
+    """Tells every active staff account with an email, one email each, that a shop asked
+    for more ads, with Reply-To the shop. Not held to the daily limits: an account has one
+    open ask at a time, and staff must hear of every one; each is still counted against
+    DAILY_LIMIT, so the confirm emails stay under Resend's daily cap. `chat_left` is what
+    the shop can still start in the chat it asked from. Raises CouldNotSend when any
+    could not be sent."""
+    to = list(
+        User.objects.filter(is_staff=True, is_active=True)
+        .exclude(email="")
+        .order_by("pk")
+        .values_list("email", flat=True)
+    )
+    if not to:
+        logger.error("No staff account has an email; an ask for more ads went to no one")
+        return
+    asker = ask.user.email
+    site = base.rstrip("/")
+    chat = ask.session
+    chat_line = (
+        "Chat: (deleted)"
+        if chat is None
+        else f"Chat: {chat.name or 'New chat'}\n{site}/chats/{chat.pk}"
+    )
+    lines = [
+        f"{asker} asked for more ads.",
+        "",
+        f"Ads started: {row.ads_started}",
+        f"Ads left in this chat: {chat_left}",
+        f"Spent: ${row.spent:.2f} of ${row.ceiling:.2f}",
+        "",
+        chat_line,
+        "",
+        f"Add ads on People: {site}/people",
+        "Reply to this email to answer them.",
+    ]
+    text = "\n".join(lines) + "\n"
+    html = "".join(f"<p>{escape(line)}</p>" if line else "" for line in text.split("\n"))
+    failed = False
+    for address in to:
+        message = EmailMultiAlternatives(
+            f"{asker} asked for more ads",
+            text,
+            settings.DEFAULT_FROM_EMAIL,
+            [address],
+            reply_to=[asker],
+        )
+        message.attach_alternative(html, "text/html")
+        try:
+            message.send()
+        except Exception:
+            logger.exception("Couldn't send %s the ask for more ads from %s", address, asker)
+            failed = True
+            continue
+        day = f"accounts:mailed-on:{timezone.now():%Y-%m-%d}"
+        cache.add(day, 0, _A_DAY_AND_MORE)
+        cache.incr(day)
+    if failed:
+        raise CouldNotSend

@@ -15,4 +15,7 @@ urlpatterns = [
     path("confirm/<str:token>/", api.ConfirmEmail.as_view()),
     path("password-reset/", api.PasswordReset.as_view()),
     path("password-reset/<str:uid>/<str:token>/", api.PasswordResetByLink.as_view()),
+    path("more-ads/", api.MoreAds.as_view()),
+    path("people/", api.People.as_view()),
+    path("people/<int:pk>/add-ads/", api.AddAds.as_view()),
 ]

@@ -6209,3 +6209,64 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   color: var(--text-2);
   font-size: var(--font-size-14);
 }
+
+.limit-stop-asked,
+.limit-stop-problem {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+/* Staff's People list: one row per account, those that asked for more ads first. */
+.people-dialog {
+  width: min(560px, 100%);
+}
+
+.people-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(70vh, 640px);
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.people-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.people-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.people-email {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.people-numbers {
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+.people-asked {
+  color: var(--text);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.people-row .text-button {
+  flex-shrink: 0;
+}

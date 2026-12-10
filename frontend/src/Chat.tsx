@@ -4,6 +4,7 @@ import {
   LimitReachedError,
   type FreeAdsLimit,
   answerPlanCard,
+  askForMoreAds,
   changePlanCard,
   getMessagesSince,
   revisionOf,
@@ -39,7 +40,7 @@ import { AttachmentView, attachmentFix, attachmentLabel } from "./ChatAttachment
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
-import { countLine } from "./FreeAdsStop";
+import { AskForMoreAds, countLine } from "./FreeAdsStop";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
@@ -65,6 +66,7 @@ export function Chat({
   onWaitingChanged,
   onAdsReady,
   copiedFrom = null,
+  someoneElses = false,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -81,6 +83,8 @@ export function Chat({
   onAdsReady?: (sessionId: string, ads: number[]) => void;
   /** For a copy just made, the name of the session it was copied from. */
   copiedFrom?: string | null;
+  /** Staff reading a shop's chat: only its owner can ask for more ads, so no Ask button. */
+  someoneElses?: boolean;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -411,6 +415,12 @@ export function Chat({
       }
     }
     await send(text, photos, as);
+  }
+
+  /** Asks staff for more ads from this chat; the stop boxes then say it was asked. */
+  async function askMoreAds() {
+    const limit = await askForMoreAds(sessionId as string);
+    if (limit) setFreeAds(limit);
   }
 
   /** Answers a plan card, and shows the owner's message saying what was chosen at once. */
@@ -913,17 +923,19 @@ export function Chat({
     </section>
   );
   return (
-    <RepliesProvider messages={messages}>
-      {chat}
-      {markFix && (
-        <MarkFixPanel
-          source={markFix.source}
-          trigger={markFix.trigger}
-          onClose={() => setMarkFix(null)}
-          onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
-        />
-      )}
-    </RepliesProvider>
+    <AskForMoreAds.Provider value={sessionId && !someoneElses ? askMoreAds : null}>
+      <RepliesProvider messages={messages}>
+        {chat}
+        {markFix && (
+          <MarkFixPanel
+            source={markFix.source}
+            trigger={markFix.trigger}
+            onClose={() => setMarkFix(null)}
+            onSend={(fixes, photos, photoFixes) => send("", photos, { fixes, photoFixes })}
+          />
+        )}
+      </RepliesProvider>
+    </AskForMoreAds.Provider>
   );
 }
 
