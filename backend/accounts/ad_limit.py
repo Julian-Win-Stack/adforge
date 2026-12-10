@@ -35,15 +35,24 @@ def _ads(count: int, *, free: bool = False) -> str:
     return f"{count} {'free ' if free else ''}ad{'' if count == 1 else 's'}"
 
 
-def limit_from() -> datetime | None:
-    """When the limit was turned on, or None while it is off."""
-    raw = settings.AD_LIMIT_FROM.strip()
-    if not raw:
+def parsed(raw: str) -> datetime | None:
+    """`raw` as AD_LIMIT_FROM gives it: None when empty, else the time (UTC when it names no
+    zone). A value that isn't an ISO-8601 time is refused; settings.py checks it at start-up,
+    so a typo stops the app from starting rather than failing every chat page."""
+    if not raw.strip():
         return None
-    at = parse_datetime(raw)
+    try:
+        at = parse_datetime(raw.strip())
+    except ValueError:
+        at = None
     if at is None:
         raise ImproperlyConfigured(f"AD_LIMIT_FROM isn't an ISO-8601 time: {raw!r}")
     return at if timezone.is_aware(at) else at.replace(tzinfo=UTC)
+
+
+def limit_from() -> datetime | None:
+    """When the limit was turned on, or None while it is off."""
+    return parsed(settings.AD_LIMIT_FROM)
 
 
 def limited(user: User | None) -> bool:
@@ -109,6 +118,10 @@ class _Account:
     added: int
 
 
+def _added(user: User) -> int:
+    return AdAllowance.objects.filter(user=user).values_list("added", flat=True).first() or 0
+
+
 def _account(user: User, since: datetime) -> _Account:
     from jobs.models import Job
 
@@ -117,8 +130,7 @@ def _account(user: User, since: datetime) -> _Account:
         .order_by("counted_at", "pk")
         .values_list("session_id", flat=True)
     )
-    added = AdAllowance.objects.filter(user=user).values_list("added", flat=True).first() or 0
-    return _Account(since=since, counted_chats=chats, added=added)
+    return _Account(since=since, counted_chats=chats, added=_added(user))
 
 
 def _left(account: _Account, chat_id: Any) -> tuple[int, int, bool]:
@@ -151,8 +163,7 @@ def spent(user: User) -> Decimal:
 
 def ceiling(user: User) -> Decimal:
     """What the account may cost before it is paused: DOLLARS_PER_AD per ad it is allowed."""
-    added = AdAllowance.objects.filter(user=user).values_list("added", flat=True).first() or 0
-    return DOLLARS_PER_AD * (FREE_ADS + added)
+    return DOLLARS_PER_AD * (FREE_ADS + _added(user))
 
 
 def paused(user: User) -> bool:

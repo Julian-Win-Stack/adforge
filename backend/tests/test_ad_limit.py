@@ -302,3 +302,14 @@ def test_spent_counts_only_calls_since_the_limit_and_not_a_copys_old_calls(
     settings.AD_LIMIT_FROM = ""
     assert ad_limit.spent(owner) == Decimal(0)
     assert ad_limit.paused(owner) is False
+
+
+@pytest.mark.parametrize("typo", ["next monday", "2026-13-01T00:00Z"])
+def test_a_typo_in_the_switch_stops_the_app_from_starting(typo: str, settings: Settings) -> None:
+    from django.apps import apps
+    from django.core.exceptions import ImproperlyConfigured
+
+    settings.AD_LIMIT_FROM = typo
+
+    with pytest.raises(ImproperlyConfigured, match="AD_LIMIT_FROM"):
+        apps.get_app_config("accounts").ready()
