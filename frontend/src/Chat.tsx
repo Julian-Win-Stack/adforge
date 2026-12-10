@@ -40,7 +40,7 @@ import { AttachmentView, attachmentFix, attachmentLabel } from "./ChatAttachment
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
-import { AskForMoreAds, countLine } from "./FreeAdsStop";
+import { AskForMoreAds, LimitStop, countLine } from "./FreeAdsStop";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
 import { RepliesProvider } from "./Passages";
@@ -389,7 +389,14 @@ export function Chat({
   async function send(text: string, photos: File[], as: SendAs = {}) {
     const id = sessionId ?? (started.current ??= (await startSession()).id);
     ownerSent();
-    const sent = await sendMessage(id, text, photos, as);
+    let sent;
+    try {
+      sent = await sendMessage(id, text, photos, as);
+    } catch (error) {
+      // Refused by the money stop: the stop box says so, and the words stay in the box.
+      if (error instanceof LimitReachedError) setFreeAds(error.limit);
+      throw error;
+    }
     setPaused(sent.session.paused ?? false);
     if (sessionId !== null) {
       setSentSeq(sent.message.seq);
@@ -443,7 +450,13 @@ export function Chat({
   /** Sends the owner's notes on named ideas, and shows their message at once. */
   async function changeCard(card: number, changes: PlanCardChanges) {
     ownerSent();
-    const sent = await changePlanCard(sessionId as string, card, changes);
+    let sent;
+    try {
+      sent = await changePlanCard(sessionId as string, card, changes);
+    } catch (error) {
+      if (error instanceof LimitReachedError) setFreeAds(error.limit);
+      throw error;
+    }
     setPaused(sent.session.paused ?? false);
     setSentSeq(sent.message.seq);
     show([sent.message], false);
@@ -879,6 +892,12 @@ export function Chat({
               />
             )}
             {freeAds && !freeAds.paused && <p className="free-count-line">{countLine(freeAds)}</p>}
+            {/* An open Ideas card shows its own stop box, unless it is folded on hold. */}
+            {freeAds?.paused && (!openCard || cardOnHold) && (
+              <div className="paused-stop">
+                <LimitStop limit={freeAds} />
+              </div>
+            )}
             <Composer
               thread={thread}
               text={draft}

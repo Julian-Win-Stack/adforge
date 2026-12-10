@@ -93,6 +93,25 @@ def send_reset_email(base: str, user: User) -> None:
     )
 
 
+def send_to_staff(*, subject: str, lines: list[str]) -> None:
+    """Emails every active staff account that has an email. Outside the daily limits above:
+    these are rare, and the app owner must get them. A failure is logged, not raised."""
+    staff = list(
+        User.objects.filter(is_staff=True, is_active=True)
+        .exclude(email="")
+        .values_list("email", flat=True)
+    )
+    if not staff:
+        return
+    text = "\n\n".join(lines) + "\n"
+    html = "".join(f"<p>{escape(line)}</p>" for line in lines)
+    for to in staff:
+        try:
+            send_mail(subject, text, settings.DEFAULT_FROM_EMAIL, [to], html_message=html)
+        except Exception:
+            logger.exception("Couldn't send the staff email %r", subject)
+
+
 def _send(
     kind: str, to: str, *, subject: str, line: str, link: str, once_a_minute: bool = True
 ) -> None:

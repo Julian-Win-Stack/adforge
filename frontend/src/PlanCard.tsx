@@ -390,6 +390,8 @@ export function PlanCardView({
       });
       setNotes({});
     } catch (error) {
+      // A refusal by the money stop shows the stop box instead.
+      if (error instanceof LimitReachedError && stopped(error.limit)) return;
       setProblem(error instanceof ApiError ? error.message : "That didn't go through. Try again.");
     } finally {
       setSending(false);

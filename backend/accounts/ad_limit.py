@@ -8,9 +8,11 @@ then only ads counted and model calls made at or after it count.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
@@ -21,11 +23,13 @@ from django.db.models import F, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .models import AdAllowance, MoreAdsAsk
+from .models import AdAllowance, MoneyStopMail, MoreAdsAsk
 
 if TYPE_CHECKING:
     from chat.models import Session
     from jobs.models import Job
+
+logger = logging.getLogger(__name__)
 
 FREE_ADS = 3
 # How many ads staff add with one tap on People.
@@ -103,6 +107,21 @@ class ChatLimit:
             f"You have {_ads(self.left, free=self.left == self.free_left)} left, "
             f"so pick up to {self.left}, not {wanted}."
         )
+
+
+class AccountPaused(Exception):
+    """The chat's owner has cost their ceiling: nothing new that costs money starts for them."""
+
+    def __init__(self, state: ChatLimit) -> None:
+        super().__init__(state.sentence())
+        self.state = state
+
+    def response_body(self) -> dict[str, Any]:
+        return {
+            "detail": self.state.sentence(),
+            "code": "account_paused",
+            "ad_limit": self.state.as_json(),
+        }
 
 
 class LimitReached(Exception):
@@ -251,6 +270,78 @@ def count(job: Job) -> None:
         raise LimitReached(limit, limit.sentence())
     job.counted_at = timezone.now()
     type(job).with_dropped.filter(pk=job.pk).update(counted_at=job.counted_at)
+
+
+def refuse_if_paused(session: Session, actor: User) -> None:
+    """Refuse an owner action that can lead to a new model call while the chat's owner is
+    paused (AccountPaused). Staff, who are never limited, may still act in any chat."""
+    if actor.is_staff:
+        return
+    limit = state(session)
+    if limit is not None and limit.paused:
+        raise AccountPaused(limit)
+
+
+def after_model_call(sender: Any, instance: Any, **_: Any) -> None:
+    """Hooked to every saved ModelCall: the first time the chat owner's spending reaches the
+    ceiling, every active staff account with an email gets one email, sent by the worker. The
+    ceiling it was sent for is kept (MoneyStopMail), so no second email goes until staff add
+    ads and the new ceiling is reached too. The model call is already paid for, so a failure
+    here is logged and never fails its save."""
+    try:
+        _claim_money_stop_mail(instance)
+    except Exception:
+        logger.exception("Couldn't check the money stop after model call %s", instance.pk)
+
+
+def _claim_money_stop_mail(call: Any) -> None:
+    since = limit_from()
+    if not call.cost_usd or call.session_id is None or since is None:
+        return
+    from chat.models import Session
+
+    chat = Session.objects.select_related("owner").filter(pk=call.session_id).first()
+    owner = None if chat is None else chat.owner
+    if owner is None or not limited(owner) or not paused(owner):
+        return
+    added = _added(owner)
+    with transaction.atomic():
+        mail, made = MoneyStopMail.objects.select_for_update().get_or_create(
+            user=owner, defaults={"for_added": added}
+        )
+        # Again only once the ceiling was raised, or the limit turned on again later.
+        claimed = made or added > mail.for_added or mail.sent_at < since
+        if not made and claimed:
+            mail.for_added = added
+            mail.save(update_fields=["for_added", "sent_at"])
+    if claimed:
+        from .tasks import mail_money_stop
+
+        transaction.on_commit(partial(mail_money_stop.delay, owner.pk), robust=True)
+
+
+def ads_started(user: User) -> int:
+    """The account's ads counted since the limit was turned on, dropped ones too."""
+    since = limit_from()
+    return 0 if since is None else len(_account(user, since).counted_chats)
+
+
+def mail_staff(owner: User) -> None:
+    """Emails staff that `owner` reached the money limit."""
+    from .emails import send_to_staff
+
+    people = f"{settings.PUBLIC_APP_URL.rstrip('/')}/people"
+    send_to_staff(
+        subject=f"{owner.email} reached the money limit",
+        lines=[
+            f"{owner.email} has reached the money limit and is paused: nothing new that costs "
+            "money starts for them until you add ads.",
+            f"Spent: ${spent(owner):.2f}",
+            f"Limit: ${ceiling(owner):.2f}",
+            f"Ads started: {ads_started(owner)}",
+            f"Add ads on the People page: {people}",
+        ],
+    )
 
 
 def ask(user: User, session: Session) -> tuple[MoreAdsAsk, bool]:
