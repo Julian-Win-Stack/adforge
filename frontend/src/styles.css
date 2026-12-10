@@ -6678,3 +6678,27 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   flex-basis: 100%;
   justify-content: flex-start;
 }
+
+/* Charge the cards at the top of People (spec #1544): the screen's main button, and its
+   confirm step naming the cards and the total on one line with Charge and Cancel. */
+.people-charge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.people-charge-button {
+  padding: 0 22px;
+}
+
+.people-charge-confirm {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-8);
+}
+
+.people-charge-confirm .people-confirm {
+  flex: 1 1 220px;
+}

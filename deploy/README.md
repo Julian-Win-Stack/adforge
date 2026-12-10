@@ -113,6 +113,11 @@ for more ads" as before. Keep it off on the prototype box.
 
 Live keys (`sk_live_...` and the live endpoint's secret) go in only on the live box.
 
+On launch day, staff press **Charge the cards** on People. The worker charges each card on
+file once, without the shop on the page, and emails staff what came of it. A press while
+the worker is stopped waits in the queue; a card Stripe didn't answer for stays on file, so
+press again. Pressing twice never charges a card twice.
+
 ### Turning it on
 
 1. Set `ADFORGE_MACHINE_KEY` in `deploy/.env` (long random) before deploying.
