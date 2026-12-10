@@ -859,6 +859,10 @@ async function refused(response: Response): Promise<never> {
     const detail = "detail" in body && typeof body.detail === "string" ? body.detail : serverSaid;
     throw new LimitReachedError(detail, "ad_limit" in body ? freeAdsLimitOf(body.ad_limit) : null);
   }
+  // A refusal with a code (chats_at_once) says everything in its sentence.
+  if ("code" in body && "detail" in body && typeof body.detail === "string") {
+    throw new ApiError(body.detail);
+  }
   // Every reason the server gave, whichever field it was about: the text, the photos or
   // a session's name.
   const reasons = Object.values(body)

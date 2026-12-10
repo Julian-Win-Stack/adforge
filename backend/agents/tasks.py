@@ -644,34 +644,35 @@ def hold_one_at_a_time_lock() -> None:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [ONE_AT_A_TIME_LOCK])
 
 
-def another_session_is_busy(session: Session) -> bool:
-    """Whether a session other than `session` is working, so `session` mustn't start.
-    A producer marked running counts however long ago it was seen: one that died is
-    always started again, so it works or soon will. Nothing starts a scene step again, so a
-    running step only counts while its heartbeat is recent. Never, with ONE_AD_AT_A_TIME
-    off, as for a run of several ads at once."""
-    if not settings.ONE_AD_AT_A_TIME:
-        return False
-    others = Session.objects.filter(deleted_at__isnull=True).exclude(pk=session.pk)
-    if others.filter(producer_running=True).exists():
-        return True
+def working_chats(chats: QuerySet[Session]) -> QuerySet[Session]:
+    """The chats among `chats` that are working, the one definition both the one-at-a-time
+    rule and the chats-at-once limit (accounts/ad_limit.py) read. A producer marked running
+    counts however long ago it was seen: one that died is always started again, so it works
+    or soon will. Nothing starts a scene step or a page video watch again, so a running one
+    only counts while its heartbeat is recent. A deleted chat never counts, and a chat
+    waiting for its owner's answer isn't working."""
     since = _step_dead_since()
-    return (
-        SceneStep.objects.filter(
-            status=SceneStep.Status.RUNNING,
-            seen_at__gt=since,
-            tool_call__session__deleted_at__isnull=True,
-        )
-        .exclude(tool_call__session=session)
-        .exists()
-    ) or (
+    steps = SceneStep.objects.filter(status=SceneStep.Status.RUNNING, seen_at__gt=since).values(
+        "tool_call__session"
+    )
+    watches = (
         page_video_watch.accepted_watches()
         .filter(
             status=PageVideoWatch.Status.RUNNING, seen_at__gt=since, product__session__isnull=False
         )
-        .exclude(product__session=session)
-        .exists()
+        .values("product__session")
     )
+    return chats.filter(deleted_at__isnull=True).filter(
+        Q(producer_running=True) | Q(pk__in=steps) | Q(pk__in=watches)
+    )
+
+
+def another_session_is_busy(session: Session) -> bool:
+    """Whether a session other than `session` is working (working_chats), so `session`
+    mustn't start. Never, with ONE_AD_AT_A_TIME off, as for a run of several ads at once."""
+    if not settings.ONE_AD_AT_A_TIME:
+        return False
+    return working_chats(Session.objects.exclude(pk=session.pk)).exists()
 
 
 def _made_for_the_scene_before(number: int) -> str:
