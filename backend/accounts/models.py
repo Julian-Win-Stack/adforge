@@ -252,6 +252,11 @@ class OfferSettings(models.Model):
         null=True, blank=True, help_text="Set by the first press of Charge the cards."
     )
     saved_at = models.DateTimeField(auto_now=True)
+    numbers_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When ads a month, price or spots last changed: the Terms show them.",
+    )
 
     class Meta:
         verbose_name = "offer settings"

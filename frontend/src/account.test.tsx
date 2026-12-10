@@ -36,6 +36,7 @@ function fakeBackend() {
     launched_at: null,
     free_ads: 3,
   };
+  const offerSaves: object[] = [];
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
   // a server that can't be reached.
@@ -179,7 +180,8 @@ function fakeBackend() {
     if (path === "/api/auth/offer/") {
       if (!signedIn?.is_staff) return Response.json({}, { status: signedIn ? 403 : 401 });
       if (method === "PUT") {
-        const sent = json(init) as OfferSettings;
+        const sent = json(init) as Partial<OfferSettings> & { terms_version: number };
+        offerSaves.push(sent);
         const wrong = Object.entries(sent).find(
           ([, value]) => typeof value === "string" && value.includes("{pirce}"),
         );
@@ -187,8 +189,10 @@ function fakeBackend() {
           const detail = "Button after launch has {pirce}, which isn't a placeholder here.";
           return Response.json({ detail, field: wrong[0] }, { status: 400 });
         }
-        if (sent.terms !== offer.settings.terms) offer.terms_version += 1;
-        offer.settings = sent;
+        const { terms_version: _, ...changes } = sent;
+        if (changes.terms !== undefined && changes.terms !== offer.settings.terms)
+          offer.terms_version += 1;
+        offer.settings = { ...offer.settings, ...changes };
       }
       return Response.json(offer);
     }
@@ -231,6 +235,7 @@ function fakeBackend() {
   return {
     requests,
     mailed,
+    offerSaves,
     account(email: string, password: string, is_staff = false, confirmed = true) {
       accounts.push({ email, password, is_staff, confirmed });
     },
@@ -1013,8 +1018,9 @@ test("staff edit the offer, see each box change as they type, and save it", asyn
   await user.click(page.getByRole("button", { name: "Save" }));
 
   expect(await page.findByText("Saved")).toBeTruthy();
-  const sent = backend.requests.find((r) => r.method === "PUT" && r.url === "/api/auth/offer/");
-  expect(sent).toBeTruthy();
+  expect(backend.offerSaves).toEqual([
+    { price: 25, before_button: "Save my card", terms_version: 1 },
+  ]);
   expect(page.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
 });
 

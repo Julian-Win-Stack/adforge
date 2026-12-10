@@ -665,9 +665,15 @@ export async function readOffer(): Promise<Offer> {
   return readJson<Offer>(await apiFetch("/api/auth/offer/"));
 }
 
-/** Staff only: saves the offer; live for every shop at once. */
-export async function saveOffer(settings: OfferSettings): Promise<Offer> {
-  const response = await apiFetch("/api/auth/offer/", jsonRequest("PUT", settings));
+/** Staff only: saves the fields that changed; live for every shop at once. `termsVersion`
+ * is the Terms version the page opened with: the server refuses Terms saved over a newer
+ * one. */
+export async function saveOffer(
+  changes: Partial<OfferSettings>,
+  termsVersion: number,
+): Promise<Offer> {
+  const body = { ...changes, terms_version: termsVersion };
+  const response = await apiFetch("/api/auth/offer/", jsonRequest("PUT", body));
   if (response.status === 400) {
     const body = (await response.json().catch(() => ({}))) as { detail?: unknown; field?: unknown };
     throw new OfferRefused(

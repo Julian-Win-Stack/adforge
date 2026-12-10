@@ -109,7 +109,13 @@ export function OfferPage({ onClose }: { onClose: () => void }) {
     setSaving(true);
     setProblem(null);
     try {
-      const kept = await saveOffer(draft);
+      if (!offer) return;
+      const changes = Object.fromEntries(
+        (Object.keys(draft) as (keyof OfferSettings)[])
+          .filter((key) => draft[key] !== offer.settings[key])
+          .map((key) => [key, draft[key]]),
+      ) as Partial<OfferSettings>;
+      const kept = await saveOffer(changes, offer.terms_version);
       setOffer(kept);
       setDraft(kept.settings);
       setSaved(true);

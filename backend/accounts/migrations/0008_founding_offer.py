@@ -128,6 +128,14 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("saved_at", models.DateTimeField(auto_now=True)),
+                (
+                    "numbers_changed_at",
+                    models.DateTimeField(
+                        blank=True,
+                        help_text="When ads a month, price or spots last changed: the Terms show them.",
+                        null=True,
+                    ),
+                ),
             ],
             options={
                 "verbose_name": "offer settings",

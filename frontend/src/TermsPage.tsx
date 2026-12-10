@@ -17,9 +17,17 @@ export function termsBlocks(text: string): TermsBlock[] {
     .map((block) => block.trim())
     .filter(Boolean)
     .flatMap((block): TermsBlock[] => {
-      const heading = block.match(/^(#{1,6})\s+(.*)$/s);
+      const [first, ...rest] = block.split("\n");
+      const heading = first.match(/^(#{1,6})\s+(.*)$/);
+      const after = rest.join(" ").trim();
       if (!heading) return [{ kind: "paragraph", text: block.replace(/\n/g, " ") }];
-      return [{ kind: heading[1].length === 1 ? "title" : "section", text: heading[2] }];
+      const kind = heading[1].length === 1 ? "title" : "section";
+      return after
+        ? [
+            { kind, text: heading[2] },
+            { kind: "paragraph", text: after },
+          ]
+        : [{ kind, text: heading[2] }];
     });
 }
 

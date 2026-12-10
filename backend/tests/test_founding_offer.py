@@ -203,3 +203,73 @@ def test_fill_puts_in_each_number_and_leaves_other_braces_alone() -> None:
     assert founding_offer.fill(text, offer, month_end="Jan 9") == (
         "30 ads, $20, 20 spots, 3 free, Jan 9, {terms}, {x"
     )
+
+
+def test_a_terms_save_from_an_out_of_date_page_is_refused() -> None:
+    client = staff()
+    newer = STARTING_TERMS + "\n\nA newer line."
+    assert (
+        client.put(
+            "/api/auth/offer/", {"terms": newer, "terms_version": 1}, format="json"
+        ).status_code
+        == 200
+    )
+
+    stale = client.put(
+        "/api/auth/offer/", {"terms": STARTING_TERMS, "terms_version": 1}, format="json"
+    )
+
+    assert stale.status_code == 400
+    assert stale.json()["field"] == "terms"
+    assert "Reload" in stale.json()["detail"]
+    assert founding_offer.current_terms().text == newer
+    assert TermsVersion.objects.count() == 2
+
+
+def test_saving_only_some_fields_leaves_the_others_as_they_are() -> None:
+    client = staff()
+    assert client.put("/api/auth/offer/", {"spots": 12}, format="json").status_code == 200
+    assert client.put("/api/auth/offer/", {"price": 25}, format="json").status_code == 200
+
+    settings = read(client)["settings"]
+    assert (settings["spots"], settings["price"]) == (12, 25)
+
+
+def test_a_new_number_moves_the_terms_last_updated_time() -> None:
+    client = staff()
+    before = public_terms()["updated_at"]
+
+    assert client.put("/api/auth/offer/", {"price": 25}, format="json").status_code == 200
+    assert client.put("/api/auth/offer/", {"before_button": "Go"}, format="json").status_code == 200
+
+    after = public_terms()["updated_at"]
+    changed = OfferSettings.objects.get().numbers_changed_at
+    assert changed is not None
+    assert after > before
+    assert after == changed.isoformat().replace("+00:00", "Z")
+
+
+@pytest.mark.parametrize("bad", [10**12, "²"])
+def test_a_number_too_big_or_odd_is_refused_not_an_error(bad: Any) -> None:
+    refused = staff().put("/api/auth/offer/", {"spots": bad}, format="json")
+
+    assert refused.status_code == 400
+    assert "Spots" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("text", ["Pay { price }", "Pay {price", "Pay price}"])
+def test_a_stray_brace_is_refused_so_shops_never_see_one(text: str) -> None:
+    refused = staff().put("/api/auth/offer/", {"after_button": text}, format="json")
+
+    assert refused.status_code == 400
+    assert "Button after launch" in refused.json()["detail"]
+
+
+def test_a_too_long_text_and_a_body_that_is_not_fields_are_refused() -> None:
+    client = staff()
+
+    long = client.put("/api/auth/offer/", {"before_button": "x" * 201}, format="json")
+    odd = client.put("/api/auth/offer/", ["price"], format="json")
+
+    assert long.status_code == 400 and "too long" in long.json()["detail"]
+    assert odd.status_code == 400

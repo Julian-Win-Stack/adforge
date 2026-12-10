@@ -11,6 +11,7 @@ from typing import Any
 
 from django.contrib.auth.models import User
 from django.db import models, transaction
+from django.utils import timezone
 
 from . import ad_limit
 from .models import OfferSettings, TermsVersion
@@ -96,11 +97,17 @@ def as_json(offer: OfferSettings) -> dict[str, Any]:
     }
 
 
+# Far above any real offer, and inside the column.
+LARGEST_NUMBER = 1_000_000
+
+
 def _number(field: str, value: Any) -> int:
-    if isinstance(value, str) and value.strip().isdigit():
+    if isinstance(value, str) and re.fullmatch(r"\s*[0-9]+\s*", value):
         value = int(value)
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise Refused(field, f"{NUMBERS[field]} must be a whole number above 0.")
+    if value > LARGEST_NUMBER:
+        raise Refused(field, f"{NUMBERS[field]} must be {LARGEST_NUMBER:,} or less.")
     return value
 
 
@@ -116,6 +123,10 @@ def _text(field: str, value: Any) -> str:
             raise Refused(
                 field, f"{label} has {{{name}}}, which isn't a placeholder here. Use {usable}."
             )
+    if "{" in _PLACEHOLDER.sub("", text) or "}" in _PLACEHOLDER.sub("", text):
+        raise Refused(
+            field, f"{label} has a {{ or }} that isn't part of a placeholder such as {{ads}}."
+        )
     column = None if field == "terms" else OfferSettings._meta.get_field(field)
     longest = column.max_length if isinstance(column, models.Field) else None
     if longest is not None and len(text) > longest:
@@ -126,19 +137,32 @@ def _text(field: str, value: Any) -> str:
     return text.replace("\r\n", "\n")
 
 
+STALE_TERMS = (
+    "The Terms were saved somewhere else since you opened this page. Reload it to see them,"
+    " then make your change again."
+)
+
+
 def save(changes: dict[str, Any], by: User) -> OfferSettings:
     """Keeps every number and text in `changes` (others stay as they are), or none of them
-    when one is refused. A changed Terms text becomes a new version."""
+    when one is refused. A changed Terms text becomes a new version; with `terms_version`
+    sent, it is refused when that is no longer the newest, so an old page can't undo a newer
+    save."""
     numbers = {name: _number(name, changes[name]) for name in NUMBERS if name in changes}
     texts = {name: _text(name, changes[name]) for name in TEXTS if name in changes}
     terms = texts.pop("terms", None)
     with transaction.atomic():
         offer = current()
         offer = OfferSettings.objects.select_for_update().get(pk=offer.pk)
+        newest = current_terms()
+        based_on = changes.get("terms_version")
+        if terms is not None and based_on is not None and based_on != newest.number:
+            raise Refused("terms", STALE_TERMS)
+        if any(getattr(offer, name) != value for name, value in numbers.items()):
+            offer.numbers_changed_at = timezone.now()
         for name, value in (numbers | texts).items():
             setattr(offer, name, value)
         offer.save()
-        newest = current_terms()
         if terms is not None and terms != newest.text:
             TermsVersion.objects.create(number=newest.number + 1, text=terms, saved_by=by)
     return offer
@@ -146,5 +170,7 @@ def save(changes: dict[str, Any], by: User) -> OfferSettings:
 
 def public_terms() -> dict[str, Any]:
     """The Terms as anyone reads them: filled, with when they were last updated."""
-    terms = current_terms()
-    return {"text": fill(terms.text, current()), "updated_at": terms.saved_at}
+    terms, offer = current_terms(), current()
+    numbers = offer.numbers_changed_at
+    updated = max(terms.saved_at, numbers) if numbers else terms.saved_at
+    return {"text": fill(terms.text, offer), "updated_at": updated}
