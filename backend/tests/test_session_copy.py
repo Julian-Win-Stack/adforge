@@ -10,7 +10,7 @@ from django.db import models
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from accounts.models import MoreAdsAsk
+from accounts.models import Card, CardPage, MoreAdsAsk
 from agents.models import ToolCall
 from chat import messages, session_copy
 from chat.models import (
@@ -366,12 +366,15 @@ def test_every_table_that_belongs_to_a_session_is_copied() -> None:
 
     # Waiting lines and drawing progress belong to live work in the original chat. Shared
     # links stay with the original's videos: a copy shares nothing until its owner says so.
-    # An ask for more ads is the account's, and only names the chat it was asked from.
+    # An ask for more ads is the account's, and only names the chat it was asked from; so
+    # are a Stripe card page, which names the chat it returns to, and its card.
     assert set(session_copy.MODELS) == belongs - {
         StepLine,
         PictureProgress,
         SharedVideo,
         MoreAdsAsk,
+        CardPage,
+        Card,
     }
 
 
