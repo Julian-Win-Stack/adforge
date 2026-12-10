@@ -437,16 +437,16 @@ def draw_panel(step: SceneStep) -> ProducedItem:
         starting=scene,
         making="starting picture",
     )
-    guide_panel = SelectedPhoto(
-        file=panel_key, line=f"Image {panel_number}: this shot's panel of the wide guide picture."
-    )
     return keep_picture(
         call,
         key,
         prompt=prompt,
         window=window,
         ruling=ruling,
-        photos=[*photos, guide_panel, *cast],
+        # The panel is recorded in form.wide, not as a sent photo: a sent picture with no
+        # library number reads as a drawn place, and the scene's filming then calls the
+        # starting picture out of date (jobs/scene_pictures.matches).
+        photos=[*photos, *cast],
         colour=colour,
         form={
             "description": panel.description,
