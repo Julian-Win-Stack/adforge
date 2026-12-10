@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
-import type { Person, Session } from "./api";
+import type { Offer, OfferSettings, Person, Session } from "./api";
 
 const NOW = "2026-09-20T10:00:00Z";
 const CSRF = "csrf-from-cookie";
@@ -28,6 +28,15 @@ function fakeBackend() {
   const requests: { method: string; url: string; headers: Record<string, string> }[] = [];
   // The accounts staff see on People (spec #1535), open asks first.
   const people: Person[] = [];
+  // The founding offer staff edit on the Offer page (spec #1544), and its Terms.
+  const offer: Offer = {
+    settings: { ...STARTING_OFFER },
+    terms_version: 1,
+    terms_saved_at: "2026-12-10T19:00:00Z",
+    launched_at: null,
+    free_ads: 3,
+  };
+  const offerSaves: object[] = [];
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
   // a server that can't be reached.
@@ -164,6 +173,30 @@ function fakeBackend() {
       });
       return Response.json(row);
     }
+    if (path === "/api/auth/terms/" && method === "GET") {
+      const filled = offer.settings.terms.replaceAll("{price}", `$${offer.settings.price}`);
+      return Response.json({ text: filled, updated_at: offer.terms_saved_at });
+    }
+    if (path === "/api/auth/offer/") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: signedIn ? 403 : 401 });
+      if (method === "PUT") {
+        const sent = json(init) as Partial<OfferSettings> & { terms_version: number };
+        offerSaves.push(sent);
+        const wrong = Object.entries(sent).find(
+          ([, value]) => typeof value === "string" && value.includes("{pirce}"),
+        );
+        if (wrong) {
+          const detail = "Button after launch has {pirce}, which isn't a placeholder here.";
+          return Response.json({ detail, field: wrong[0] }, { status: 400 });
+        }
+        const changes: Partial<OfferSettings> = { ...sent };
+        delete (changes as { terms_version?: number }).terms_version;
+        if (changes.terms !== undefined && changes.terms !== offer.settings.terms)
+          offer.terms_version += 1;
+        offer.settings = { ...offer.settings, ...changes };
+      }
+      return Response.json(offer);
+    }
     if (path === "/api/auth/invites/" && method === "POST") {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
       invites.set("new-token", { email: json(init).email, used: false });
@@ -203,6 +236,7 @@ function fakeBackend() {
   return {
     requests,
     mailed,
+    offerSaves,
     account(email: string, password: string, is_staff = false, confirmed = true) {
       accounts.push({ email, password, is_staff, confirmed });
     },
@@ -239,6 +273,35 @@ function fakeBackend() {
     },
   };
 }
+
+const STARTING_OFFER: OfferSettings = {
+  ads_a_month: 30,
+  price: 20,
+  spots: 20,
+  before_lines: [
+    "Founding shop offer. First {spots} shops only.",
+    "{ads} video ads a month. Free until launch day.",
+    "You are not charged today. Your card is charged {price} once, on the day AdForge launches.",
+  ].join("\n"),
+  before_button: "Add your card",
+  before_small_print: "By adding your card you agree to the {terms}.",
+  after_lines: "Founding shop offer. First {spots} shops only.\n{ads} video ads a month.",
+  after_button: "Pay {price}",
+  after_small_print: "By paying you agree to the {terms}.",
+  saved_line: "Your card is saved. You have {ads} ads a month, free until launch day.",
+  failed_line: "We couldn't charge your card. Pay {price} to keep your {ads} ads a month.",
+  failed_button: "Pay {price}",
+  receipt_subject: "Your AdForge receipt",
+  receipt_body: "We charged your card {price} today.",
+  failed_subject: "We couldn't charge your card",
+  failed_body: "You can pay here: {link}",
+  terms: [
+    "# AdForge Terms of Service",
+    "These Terms are an agreement between you and **AdForge**.",
+    "## 5. Founding Shop Offer, fees and payment",
+    "A single payment of {price} on Launch Day.",
+  ].join("\n\n"),
+};
 
 function setup() {
   return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -921,4 +984,89 @@ test("an Add 3 ads that fails says so and leaves the row as it was", async () =>
 
   expect(await dialog.findByRole("alert")).toHaveProperty("textContent", "No such account.");
   expect(aryi.getByText("Asked 2 h ago")).toBeTruthy();
+});
+
+test("staff edit the offer, see each box change as they type, and save it", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.signIn("julian@adforge.example");
+  const user = setup();
+  render(<App />);
+
+  await user.click((await shownSidebar()).getByRole("button", { name: "Account options" }));
+  await user.click(screen.getByRole("menuitem", { name: "Offer" }));
+  const page = within(await screen.findByRole("main", { name: "Offer" }));
+
+  const before = within(await page.findByRole("region", { name: "Before launch preview" }));
+  expect(before.getByRole("heading", { name: "Founding shop offer. First 20 shops only." }));
+  expect(before.getByText("30 video ads a month. Free until launch day.")).toBeTruthy();
+  expect(before.getByRole("button", { name: "Add your card" })).toBeTruthy();
+  expect(before.getByRole("link", { name: "Terms" }).getAttribute("href")).toBe("/terms");
+  const after = within(page.getByRole("region", { name: "After launch preview" }));
+  expect(after.getByRole("button", { name: "Pay $20" })).toBeTruthy();
+  const failed = within(page.getByRole("region", { name: "Failed charge preview" }));
+  expect(failed.getByText(/Pay \$20 to keep your 30 ads a month/)).toBeTruthy();
+
+  const price = page.getByRole("spinbutton", { name: "Price ($)" });
+  await user.clear(price);
+  await user.type(price, "25");
+  const button = page.getByRole("textbox", { name: "Button before launch" });
+  await user.clear(button);
+  await user.type(button, "Save my card");
+
+  expect(after.getByRole("button", { name: "Pay $25" })).toBeTruthy();
+  expect(before.getByRole("button", { name: "Save my card" })).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Save" }));
+
+  expect(await page.findByText("Saved")).toBeTruthy();
+  expect(backend.offerSaves).toEqual([
+    { price: 25, before_button: "Save my card", terms_version: 1 },
+  ]);
+  expect(page.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+});
+
+test("a refused offer save says why and marks the field", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/offer");
+  const user = setup();
+  render(<App />);
+  const page = within(await screen.findByRole("main", { name: "Offer" }));
+  const button = await page.findByRole("textbox", { name: "Button after launch" });
+
+  await user.clear(button);
+  await user.type(button, "Pay {{pirce}");
+  await user.click(page.getByRole("button", { name: "Save" }));
+
+  expect((await page.findByRole("alert")).textContent).toContain("{pirce}");
+  expect(button.getAttribute("aria-invalid")).toBe("true");
+});
+
+test("a shop owner has no Offer in the menu and no Offer page", async () => {
+  const backend = fakeBackend();
+  backend.account("aryi@shop.example", "password1", false);
+  backend.signIn("aryi@shop.example");
+  window.history.replaceState(null, "", "/offer");
+  const user = setup();
+  render(<App />);
+
+  await user.click((await shownSidebar()).getByRole("button", { name: "Account options" }));
+  expect(screen.queryByRole("menuitem", { name: "Offer" })).toBeNull();
+  expect(screen.queryByRole("main", { name: "Offer" })).toBeNull();
+});
+
+test("the Terms page opens signed out with its date and sections", async () => {
+  fakeBackend();
+  window.history.replaceState(null, "", "/terms");
+  render(<App />);
+
+  expect(await screen.findByRole("heading", { level: 1, name: "AdForge Terms of Service" }));
+  expect(screen.getByText("Last updated December 10, 2026")).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { level: 2, name: "5. Founding Shop Offer, fees and payment" }),
+  );
+  expect(screen.getByText("A single payment of $20 on Launch Day.")).toBeTruthy();
+  expect(screen.getByText("AdForge", { selector: "strong" })).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: /email/i })).toBeNull();
 });

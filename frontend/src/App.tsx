@@ -1,8 +1,10 @@
 import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
+import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
+import { TermsPage, termsInPath } from "./TermsPage";
 import { WatchPage, watchCode } from "./WatchPage";
 import {
   listFolders,
@@ -58,9 +60,17 @@ function peopleInPath(): boolean {
   return /^\/people\/?$/.test(window.location.pathname);
 }
 
-/** A shared video's page for anyone holding its link (spec #1330), or the app. */
+/** Whether the page was opened at `/offer`: staff's Offer page opens at once. */
+function offerInPath(): boolean {
+  return /^\/offer\/?$/.test(window.location.pathname);
+}
+
+/** A shared video's page for anyone holding its link (spec #1330), the public Terms (spec
+ * #1544), or the app. */
 export function App() {
   const [watch] = useState(watchCode);
+  const [terms] = useState(termsInPath);
+  if (terms) return <TermsPage />;
   return watch === null ? <AccountApp /> : <WatchPage code={watch} />;
 }
 
@@ -75,6 +85,7 @@ function AccountApp() {
   const [opened, setOpened] = useState(linkPage);
   const [openId, setOpenId] = useState<string | null>(chatInPath);
   const [peopleLink] = useState(peopleInPath);
+  const [offerLink] = useState(offerInPath);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -99,7 +110,7 @@ function AccountApp() {
 
   // A link from an email has done its work once the app shows: the address goes back to /.
   useEffect(() => {
-    if (account && (chatInPath() !== null || peopleInPath())) {
+    if (account && (chatInPath() !== null || peopleInPath() || offerInPath())) {
       window.history.replaceState(null, "", "/");
     }
   }, [account]);
@@ -159,6 +170,7 @@ function AccountApp() {
             openId={openId}
             setOpenId={setOpenId}
             peopleLink={peopleLink}
+            offerLink={offerLink}
             onSignOut={() => void leave()}
             signOutError={error}
           />
@@ -174,6 +186,7 @@ function Workspace({
   openId,
   setOpenId,
   peopleLink = false,
+  offerLink = false,
   onSignOut,
   signOutError,
 }: {
@@ -183,6 +196,8 @@ function Workspace({
   setOpenId: Dispatch<SetStateAction<string | null>>;
   /** The page was opened from a link to People: staff see it at once. */
   peopleLink?: boolean;
+  /** The page was opened at `/offer`: staff see the Offer page at once. */
+  offerLink?: boolean;
   onSignOut: () => void;
   signOutError: string | null;
 }) {
@@ -191,6 +206,7 @@ function Workspace({
   const [error, setError] = useState<string | null>(null);
   const [inviting, setInviting] = useState(false);
   const [seeingPeople, setSeeingPeople] = useState(() => peopleLink && account.is_staff);
+  const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
   // The copy just made with Duplicate, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
   const [copiedAfter, setCopiedAfter] = useState<Record<string, string>>({});
@@ -312,11 +328,13 @@ function Workspace({
       )}
       {inviting && <InviteDialog onClose={() => setInviting(false)} />}
       {seeingPeople && <PeopleDialog onClose={() => setSeeingPeople(false)} />}
+      {seeingOffer && <OfferPage onClose={() => setSeeingOffer(false)} />}
       <SessionList
         account={account}
         onSignOut={onSignOut}
         onInvite={account.is_staff ? () => setInviting(true) : undefined}
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
+        onOffer={account.is_staff ? () => setSeeingOffer(true) : undefined}
         sessions={sessions}
         copiedAfter={copiedAfter}
         folders={folders}

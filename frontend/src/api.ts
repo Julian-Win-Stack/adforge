@@ -619,6 +619,76 @@ export async function addThreeAds(id: number): Promise<Person> {
   return readJson<Person>(response);
 }
 
+/** The founding offer's numbers and words as staff edit them on the Offer page (spec
+ * #1544). Texts keep their placeholders, such as {ads} and {price}. */
+export type OfferSettings = {
+  ads_a_month: number;
+  price: number;
+  spots: number;
+  before_lines: string;
+  before_button: string;
+  before_small_print: string;
+  after_lines: string;
+  after_button: string;
+  after_small_print: string;
+  saved_line: string;
+  failed_line: string;
+  failed_button: string;
+  receipt_subject: string;
+  receipt_body: string;
+  failed_subject: string;
+  failed_body: string;
+  terms: string;
+};
+
+export type Offer = {
+  settings: OfferSettings;
+  terms_version: number;
+  terms_saved_at: string;
+  launched_at: string | null;
+  /** The free ads every account gets: what {free_ads} becomes. */
+  free_ads: number;
+};
+
+/** A save the server refused: which field, and a sentence saying why. */
+export class OfferRefused extends ApiError {
+  constructor(
+    message: string,
+    readonly field: string | null,
+  ) {
+    super(message);
+  }
+}
+
+/** Staff only: the founding offer as it is now. */
+export async function readOffer(): Promise<Offer> {
+  return readJson<Offer>(await apiFetch("/api/auth/offer/"));
+}
+
+/** Staff only: saves the fields that changed; live for every shop at once. `termsVersion`
+ * is the Terms version the page opened with: the server refuses Terms saved over a newer
+ * one. */
+export async function saveOffer(
+  changes: Partial<OfferSettings>,
+  termsVersion: number,
+): Promise<Offer> {
+  const body = { ...changes, terms_version: termsVersion };
+  const response = await apiFetch("/api/auth/offer/", jsonRequest("PUT", body));
+  if (response.status === 400) {
+    const body = (await response.json().catch(() => ({}))) as { detail?: unknown; field?: unknown };
+    throw new OfferRefused(
+      typeof body.detail === "string" ? body.detail : "That didn't save. Try again.",
+      typeof body.field === "string" ? body.field : null,
+    );
+  }
+  return readJson<Offer>(response);
+}
+
+/** The Terms anyone can read, with no sign-in: filled, with when they were last updated. */
+export async function readTerms(): Promise<{ text: string; updated_at: string }> {
+  return readJson<{ text: string; updated_at: string }>(await fetch("/api/auth/terms/"));
+}
+
 function shareAddress(sessionId: string, message: number, position: number): string {
   return `/api/sessions/${sessionId}/messages/${message}/attachments/${position}/share/`;
 }

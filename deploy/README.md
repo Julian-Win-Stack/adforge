@@ -77,6 +77,10 @@ in an `X-Shared-File` header; Caddy sends the file itself, so phones get the byt
 need to play it as it loads (`SHARED_FILES_SENT_BY_CADDY` in `cloud_settings.py`). Both
 answer with `X-Robots-Tag: noindex`. With a password in `gate.caddy`, they ask for it too.
 
+The Terms page, `/terms`, and the call it reads, `GET /api/auth/terms/`, are open to anyone
+too: the founding offer links to them (spec #1544). Staff change the text on the app's
+**Offer** page. With a password in `gate.caddy`, it asks for it too.
+
 ### Email
 
 The app sends two emails, confirm-your-email and reset-your-password, through Resend's free

@@ -40,6 +40,25 @@ The session that holds an account's earliest counted ad. Its free ads belong to 
 **Ask for more ads**:
 A shop's one tap, at 0 ads left, that emails staff. It stays open until staff add ads to the account on People; an account has at most one open.
 
+**Founding offer**:
+The offer a limited account is shown when it runs out of ads (spec #1544): add a card now, get a month of ads free until launch day, pay one price once on launch day. Its numbers and every word are on the staff Offer page and live on save.
+_Avoid_: Plan, subscription, pricing tier
+
+**Card on file**:
+A card a shop saved through Stripe for the founding offer, not charged yet. Staff can remove it; a removed card is never charged.
+_Avoid_: Subscription, payment
+
+**Month**:
+30 days of founding-offer ads: back to back from the card being saved until launch, then one paid month from the payment.
+_Avoid_: Billing cycle, period
+
+**Launch day**:
+The day the app owner opens AdForge to paying customers and presses Charge the cards. Never shown to shops.
+_Avoid_: Go-live, release
+
+**Terms version**:
+One saved text of the Terms. Every changed save makes a new one; old ones stay as they were, so what a shop agreed to is kept.
+
 **Message**:
 One turn in a session, from the user or the producer, or a notice. The only way the user and AdForge communicate.
 _Avoid_: Comment, note, activity entry

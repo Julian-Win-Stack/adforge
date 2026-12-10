@@ -179,3 +179,107 @@ class MoreAdsAsk(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} asked {self.asked_at:%Y-%m-%d %H:%M}"
+
+
+# The founding offer's starting texts (spec #1544). Staff change them on the Offer page;
+# these are only what a fresh box starts with. Placeholders are filled by
+# accounts.founding_offer.fill.
+BEFORE_LINES = "\n".join(
+    [
+        "Founding shop offer. First {spots} shops only.",
+        "{ads} video ads a month. Free until launch day.",
+        "Then one payment of {price} for your first month. No subscription.",
+        "Fix it until it's right. Fixes are free and never use up your {ads}.",
+        "One video from a creator costs $150 or more. This is {ads} for {price}.",
+        "{ads} finished ads. No credits to count. Yours to keep and run anywhere.",
+        "You are not charged today. Your card is charged {price} once, on the day AdForge"
+        " launches.",
+    ]
+)
+AFTER_LINES = "\n".join(
+    [
+        "Founding shop offer. First {spots} shops only.",
+        "{ads} video ads a month.",
+        "One payment of {price} for your first month. No subscription.",
+        "Fix it until it's right. Fixes are free and never use up your {ads}.",
+        "One video from a creator costs $150 or more. This is {ads} for {price}.",
+        "{ads} finished ads. No credits to count. Yours to keep and run anywhere.",
+    ]
+)
+RECEIPT_BODY = (
+    "We charged your card {price} today for your first month of AdForge: {ads} video ads,"
+    " until {month_end}. This is a one-time payment and does not renew. Questions? Email"
+    " hello@adforge.media."
+)
+FAILED_BODY = (
+    "We tried to charge your card {price} for your first month of AdForge and it didn't go"
+    " through. You can pay here: {link}"
+)
+
+
+class OfferSettings(models.Model):
+    """The founding offer (spec #1544): its numbers and every word a shop sees of it, one
+    row, edited by staff on the Offer page and live on save. Read it through
+    accounts.founding_offer.current()."""
+
+    ads_a_month = models.PositiveIntegerField(default=30)
+    price = models.PositiveIntegerField(default=20, help_text="US dollars.")
+    spots = models.PositiveIntegerField(default=20)
+    before_lines = models.TextField(default=BEFORE_LINES, help_text="One line per line.")
+    before_button = models.CharField(max_length=200, default="Add your card")
+    before_small_print = models.CharField(
+        max_length=500, default="By adding your card you agree to the {terms}."
+    )
+    after_lines = models.TextField(default=AFTER_LINES, help_text="One line per line.")
+    after_button = models.CharField(max_length=200, default="Pay {price}")
+    after_small_print = models.CharField(
+        max_length=500, default="By paying you agree to the {terms}."
+    )
+    saved_line = models.CharField(
+        max_length=500,
+        default="Your card is saved. You have {ads} ads a month, free until launch day.",
+    )
+    failed_line = models.CharField(
+        max_length=500,
+        default="We couldn't charge your card. Pay {price} to keep your {ads} ads a month.",
+    )
+    failed_button = models.CharField(max_length=200, default="Pay {price}")
+    receipt_subject = models.CharField(max_length=200, default="Your AdForge receipt")
+    receipt_body = models.TextField(default=RECEIPT_BODY)
+    failed_subject = models.CharField(max_length=200, default="We couldn't charge your card")
+    failed_body = models.TextField(default=FAILED_BODY)
+    launched_at = models.DateTimeField(
+        null=True, blank=True, help_text="Set by the first press of Charge the cards."
+    )
+    saved_at = models.DateTimeField(auto_now=True)
+    numbers_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When ads a month, price or spots last changed: the Terms show them.",
+    )
+
+    class Meta:
+        verbose_name = "offer settings"
+        verbose_name_plural = "offer settings"
+
+    def __str__(self) -> str:
+        return f"Founding offer: {self.ads_a_month} ads a month for ${self.price}"
+
+
+class TermsVersion(models.Model):
+    """One saved text of the Terms (spec #1544). A save with a changed text makes a new
+    version; a version is never edited or deleted, so what a shop agreed to stays."""
+
+    number = models.PositiveIntegerField(unique=True)
+    text = models.TextField()
+    saved_at = models.DateTimeField(default=timezone.now)
+    saved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    def __str__(self) -> str:
+        return f"Terms version {self.number} ({self.saved_at:%Y-%m-%d})"
