@@ -3,8 +3,8 @@
 import pytest
 
 from jobs.library import LibraryEntry, Made, OwnerPhoto, PagePhoto
-from jobs.plan_checks import check_plan
-from jobs.plan_form import PlanForm
+from jobs.plan_checks import check_plan, product_shot_problems, real_photo_first_problems
+from jobs.plan_form import FreeScenePlan, PlanForm, SceneWithPurpose, ShotPermission
 
 from .test_write_plan import MIXED_SCENES, plan
 
@@ -239,3 +239,61 @@ def test_a_short_line_is_usable_and_the_h3_maximum_still_applies() -> None:
     checked = check_plan(form, [photo(1, "green"), photo(2, "cream")])
     [problem] = checked.problems
     assert problem.startswith("Scene 2: The line takes more than 14 seconds to say.")
+
+
+def _shot(**changes: object) -> SceneWithPurpose:
+    boxes: dict[str, object] = {
+        "shows": "The product sits on a table.",
+        "seconds": 4,
+        "text_only": False,
+        "product_setting": "On a table in side light.",
+        "distance": "close",
+        "product_motion": "still",
+    }
+    return FreeScenePlan.model_validate(boxes | changes).for_storage()
+
+
+def test_a_drawn_product_shot_names_the_photo_that_shows_it_or_none() -> None:
+    scenes = [
+        _shot(),
+        _shot(photo_showing_shot=2),
+        _shot(photo_showing_shot=2, draw_reason="A hand lifts it."),
+        _shot(photo_showing_shot="none"),
+        _shot(start_photo=1),
+    ]
+    problems = real_photo_first_problems(scenes, checking=range(1, 6))
+    assert len(problems) == 2
+    blank, unexplained = problems
+    assert blank.startswith("Scene 1:") and '"none"' in blank and "photo_showing_shot" in blank
+    assert unexplained.startswith("Scene 2:")
+    assert "start_photo" in unexplained and "draw_reason" in unexplained
+
+
+def test_shots_that_are_not_new_product_only_shots_are_not_asked() -> None:
+    blank = _shot()
+    scenes = [
+        _shot(people=["Mia"]),
+        FreeScenePlan.model_validate(
+            {"shows": "Words.", "seconds": 2, "text_only": True}
+        ).for_storage(),
+        blank,
+        blank,
+        blank.model_copy(update={"owner_shot_permissions": int(ShotPermission.SETTING)}),
+        blank,
+    ]
+    assert real_photo_first_problems(scenes, checking=(1, 2, 3, 5), reused=(3,)) == []
+    assert real_photo_first_problems(scenes, checking=(6,))[0].startswith("Scene 6:")
+
+
+def test_a_plain_photo_start_is_asked_for_its_place_and_a_photo_in_a_place_is_not() -> None:
+    library = [photo(1, "red"), photo(2, "red").model_copy(update={"alone": "no"})]
+    plain, placed, drawn = (
+        _shot(start_photo=1, product_setting=""),
+        _shot(start_photo=2, product_setting="", distance="wide"),
+        _shot(product_setting="", distance="detail"),
+    )
+    problems = product_shot_problems([plain, placed, drawn], library, checking=(1, 2, 3))
+    assert [problem.split(":")[0] for problem in problems] == ["Scene 1", "Scene 3"]
+    assert "place and light drawn around the real product" in problems[0]
+    assert not any("starts from a plain shop photo" in problem for problem in problems)
+    assert "place and light drawn around" not in problems[1]

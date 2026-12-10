@@ -412,6 +412,7 @@ def test_a_photo_whose_scene_was_removed_holds_nothing(
                         "shows": "A hand sets the mug down on the table.",
                         "text_only": False,
                         "product_setting": "On a table in side light, with a shelf behind.",
+                        "photo_showing_shot": "none",
                         "distance": "close",
                         "product_motion": "moved",
                     },

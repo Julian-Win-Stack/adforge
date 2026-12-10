@@ -867,7 +867,20 @@ class Scene(models.Model):
     distance = models.CharField(
         max_length=6, blank=True, help_text="Product shot framing: wide, close or detail."
     )
-    plain_photo_reason = models.TextField(blank=True)
+    photo_showing_shot = models.CharField(
+        max_length=8,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="For a product-only shot: the library number of the shop photo that already "
+        'shows it, "none" when none does, or blank when not asked.',
+    )
+    draw_reason = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Why a product-only shot a shop photo shows is drawn anyway.",
+    )
     owner_shot_quote = models.TextField(
         blank=True, help_text="Verified owner request for this shot."
     )

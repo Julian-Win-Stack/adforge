@@ -612,7 +612,8 @@ LEFT_EMPTY: dict[str, Any] = {
     "product_motion": None,
     "product_setting": "",
     "distance": None,
-    "plain_photo_reason": "",
+    "photo_showing_shot": None,
+    "draw_reason": "",
 }
 NEW_MIDDLE = {
     **MIXED_SCENES[1],

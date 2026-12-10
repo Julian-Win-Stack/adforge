@@ -72,6 +72,9 @@ def scene_fields(scene: ScenePlan, path: ScenePath) -> dict[str, Any]:
         fields.pop("purpose", None)
     if "distance" in fields:
         fields["distance"] = fields["distance"] or ""
+    if "photo_showing_shot" in fields:
+        shown_by = fields["photo_showing_shot"]
+        fields["photo_showing_shot"] = "" if shown_by is None else str(shown_by)
     return {
         **fields,
         "line": scene.line or "",
@@ -105,6 +108,44 @@ def new_scene(
     )
 
 
+def _new_product_only_shot(
+    scene: ScenePlan, number: int, checking: Collection[int], reused: Collection[int]
+) -> SceneWithPurpose | None:
+    if (
+        not isinstance(scene, SceneWithPurpose)
+        or scene.on_screen != "product"
+        or scene.saved_person_in_shot
+        or number in reused
+        or number not in checking
+        or ShotPermission(scene.owner_shot_permissions) & ShotPermission.SETTING
+    ):
+        return None
+    return scene
+
+
+def real_photo_first_problems(
+    scenes: Sequence[ScenePlan], *, checking: Collection[int], reused: Collection[int] = ()
+) -> list[str]:
+    """A new drawn product-only shot names the shop photo that shows it, or none; one a photo
+    shows says why it is drawn. Only a blank box is sent back; what is written is not judged."""
+    problems = []
+    for number, scene in enumerate(scenes, 1):
+        shot = _new_product_only_shot(scene, number, checking, reused)
+        if shot is None or shot.start_photo is not None:
+            continue
+        if shot.photo_showing_shot is None:
+            problems.append(
+                f"Scene {number}: Fill photo_showing_shot with the library number of the shop "
+                'photo that already shows this shot, or "none" when no shop photo shows it.'
+            )
+        elif shot.photo_showing_shot != "none" and not shot.draw_reason:
+            problems.append(
+                f"Scene {number}: Shop photo {shot.photo_showing_shot} shows this shot. Start "
+                "from it with start_photo, or fill draw_reason with why it is drawn anyway."
+            )
+    return problems
+
+
 def product_shot_problems(
     scenes: Sequence[ScenePlan],
     library: Sequence[LibraryEntry],
@@ -113,7 +154,7 @@ def product_shot_problems(
     reused: Collection[int] = (),
 ) -> list[str]:
     """Check new product shots and repeated views involving a changed scene."""
-    photos = {photo.number: photo for photo in library}
+    plain = {photo.number for photo in library if photo.alone == "yes"}
     views: dict[tuple[int, ShotDistance], int] = {}
     problems = []
     for number, scene in enumerate(scenes, 1):
@@ -125,20 +166,20 @@ def product_shot_problems(
         ):
             continue
         permission = ShotPermission(scene.owner_shot_permissions)
-        if number in checking and not permission & ShotPermission.SETTING:
+        if _new_product_only_shot(scene, number, checking, reused) is not None:
             if scene.distance is None:
                 problems.append(f"Scene {number}: Choose a distance: wide, close or detail.")
-            photo = photos.get(scene.start_photo) if scene.start_photo is not None else None
-            if photo is not None and photo.alone == "yes" and not scene.plain_photo_reason:
-                problems.append(
-                    f"Scene {number} starts from a plain shop photo. Choose another shop photo "
-                    "showing the product in a place, draw the shot and fill product_setting, "
-                    "or keep the plain photo and fill plain_photo_reason with what this shot needs."
-                )
-            if not scene.product_setting:
+            plain_start = scene.start_photo in plain
+            if (scene.start_photo is None or plain_start) and not scene.product_setting:
                 problems.append(
                     f"Scene {number}: Fill product_setting with the place, surface, light "
                     "and depth."
+                    + (
+                        " For a plain shop photo it is the place and light drawn around the "
+                        "real product."
+                        if plain_start
+                        else ""
+                    )
                 )
         if (
             scene.start_photo is not None

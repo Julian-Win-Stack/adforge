@@ -263,7 +263,12 @@ def test_replanning_keeps_a_face_when_the_same_scene_and_person_are_kept(
         ("write_plan", free_plan(payoff, opening, cast=[ELI], key_moment=2)),
         (
             "write_plan",
-            free_plan(dict(payoff, people=[]), opening, cast=[ELI], key_moment_face="Eli"),
+            free_plan(
+                dict(payoff, people=[], photo_showing_shot="none"),
+                opening,
+                cast=[ELI],
+                key_moment_face="Eli",
+            ),
         ),
         "I changed the key moment.",
     )

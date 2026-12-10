@@ -157,22 +157,57 @@ CLOSE_VIEW_FACT = (
 )
 
 
+REAL_PRODUCT_FACT = (
+    "A drawn product is close to the real one and never the same, and shop owners notice; "
+    "a shop photo is the real product."
+)
+
+type PhotoShowingShot = int | Literal["none"]
+
+
+def photo_showing_shot_saved(saved: str) -> PhotoShowingShot | None:
+    """The scene column's text back in the box's shape: blank when it was never asked."""
+    if not saved:
+        return None
+    return "none" if saved == "none" else int(saved)
+
+
 class ProductShotChoices(BaseModel):
     product_setting: str = Field(
         default="",
         description="For a product shot, where it happens, what surface the product sits on, "
-        "where its light comes from and what is nearer and farther away.",
+        "where its light comes from and what is nearer and farther away. A shot that starts "
+        "from a plain shop photo (the product alone on a plain background) needs it too: it is "
+        "the place and light drawn around the real product. A shot that starts from a shop "
+        "photo already showing a real place needs none.",
     )
     distance: ShotDistance | None = Field(
         default=None,
         description="For a product shot, wide shows it in its setting, close fills the frame with "
         "the product, and detail fills the frame with one part. " + CLOSE_VIEW_FACT,
     )
-    plain_photo_reason: str = Field(
-        default="",
-        description="Why the shot needs a plain shop photo: the studio look is the idea, "
-        "the original pixels preserve fine detail or lettering, or buyers must see it as shipped.",
+    photo_showing_shot: PhotoShowingShot | None = Field(
+        default=None,
+        description="For a product shot with no person and no hand: the library number of the "
+        'shop photo that already shows this shot, or "none" when no shop photo shows it. '
+        f"{REAL_PRODUCT_FACT} So a shot a photo shows starts from it (start_photo). A plain "
+        "shop photo shown as it is looks like a catalogue page, so for a plain photo code keeps "
+        "the real product exactly where the photo has it and draws the place and light of "
+        "product_setting around it. The product can only appear in the view the photo has.",
     )
+    draw_reason: str = Field(
+        default="",
+        description="Only when photo_showing_shot names a photo and start_photo is null: why "
+        "this shot is drawn anyway.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_retired_boxes(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "plain_photo_reason" in value:
+            # Calls saved before real photo first carry the retired box.
+            value = {name: box for name, box in value.items() if name != "plain_photo_reason"}
+        return value
 
 
 class SceneWithPurpose(ScenePlan, ProductShotChoices):
@@ -268,7 +303,8 @@ class FreeScenePlan(ProductShotChoices):
             sound=sound,
             product_setting=self.product_setting,
             distance=self.distance,
-            plain_photo_reason=self.plain_photo_reason,
+            photo_showing_shot=self.photo_showing_shot,
+            draw_reason=self.draw_reason,
             owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,
             product_motion=None if self.text_only else self.product_motion,

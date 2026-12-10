@@ -4,7 +4,7 @@ This playbook gives advice. A line that code checks says so.
 
 ## Reminders
 
-- Draw the product in its real setting. Start from a shop photo that shows the place or preserves a detail that matters.
+- When a shop photo already shows a product-only shot, start from it: the photo is the real product, and a drawn copy differs from it in ways shop owners notice.
 - Keep the product large enough to read its label.
 - Check the starting picture against the real product before filming.
 - Describe a visible camera move that plays through the clip.
@@ -12,7 +12,7 @@ This playbook gives advice. A line that code checks says so.
 
 ## Making a product shot
 
-- Draw the product where it is used, with the shop's photos as product references. Start from a shop photo when it already shows that place or the original pixels are the point.
+- For a plain shop photo, only the place and light you write are drawn around the real product, which stays where the photo has it, in the view the photo has. Draw only a shot no shop photo shows, such as a hand doing something or a new view, with the shop's photos as product references.
 - Start the clip with one picture so the camera, people and background can move. For a product-alone zoom, hold the product still and preview the crop for a pinned move. Give an action an end picture only when you can say why the ending must be exact. If the product drifts, frame it bigger, shorten the clip or hold it still and move the camera.
 - When pinning a zoom with `film`, look at it with `show_close_frame` first. The wide frame shows the whole product. Choose the centre and a closeness from 1.5 to 2.5. The close frame shows either the whole product with room around it, or one real detail filling the frame on purpose. If the crop catches an edge by accident, move the centre, go less close or fill the frame with the detail. Below about 1.8 times closer the shot reads as a still photo. If the whole product cannot fit at 1.8 times, land on the detail or pull back from it. The close frame uses native pixels where a larger shop photo covers it.
 - Name what moves as plain visible events. Keep any person moving naturally and the product's shape exact. Leave out restrained, faint, subtle, barely, slight, modest and minimal. Describe a camera move as slowly or smoothly when it fits. Pick the move from the situation, below.
