@@ -7,6 +7,7 @@ from dataclasses import asdict
 from typing import Any, NamedTuple, cast
 from urllib.parse import quote
 
+from django.contrib.auth.models import User
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import ProhibitNullCharactersValidator
 from django.db import IntegrityError, transaction
@@ -472,6 +473,17 @@ def _paused_refusal(request: Request, session: Session) -> Response | None:
     return None
 
 
+def _too_many_chats_refusal(session: Session, actor: User) -> Response | None:
+    """The 409 for an owner action that would start a chat while its owner already has
+    CHATS_AT_ONCE other chats working (accounts/ad_limit.py), or None to go ahead. Call under
+    hold_one_at_a_time_lock."""
+    try:
+        ad_limit.refuse_if_too_many_chats(session, actor)
+    except ad_limit.TooManyChats as refused:
+        return Response(refused.response_body(), status=status.HTTP_409_CONFLICT)
+    return None
+
+
 def _session_for_view(request: Request, session_id: str, *, lock: bool = False) -> Session:
     """The session, or 404 when it was hidden or belongs to someone else."""
     visible = sessions_visible_to(signed_in(request))
@@ -917,7 +929,9 @@ def session_messages(request: Request, session_id: str) -> Response:
     the last number it has seen, so a poll only gets what it hasn't shown yet."""
     found = _session_for_view(request, session_id)
     if request.method == "POST":
-        return _paused_refusal(request, found) or _send(found, SendSerializer(data=request.data))
+        return _paused_refusal(request, found) or _send(
+            found, SendSerializer(data=request.data), signed_in(request)
+        )
     poll = PollSerializer(data=request.query_params)
     poll.is_valid(raise_exception=True)
     revisions = _scene_plan_revisions(found)
@@ -1105,6 +1119,8 @@ def change_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         found = _session_for_view(request, session_id)
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
+        if (refused := _too_many_chats_refusal(found, signed_in(request))) is not None:
+            return refused
         try:
             message = plan_card.ask_changes(
                 card,
@@ -1207,6 +1223,8 @@ def send_message_now(request: Request, session_id: str, seq: int) -> Response:
         locked = _session_for_view(request, session_id, lock=True)
         if (refused := _paused_refusal(request, locked)) is not None:
             return refused
+        if (refused := _too_many_chats_refusal(locked, signed_in(request))) is not None:
+            return refused
         message = get_object_or_404(locked.messages, role=Message.Role.USER, seq=seq)
         if not send_now.is_waiting(message, locked):
             return Response(
@@ -1245,7 +1263,7 @@ def _scene_plan_headers(revisions: dict[int, int]) -> dict[str, str]:
     }
 
 
-def _send(session: Session, sending: SendSerializer) -> Response:
+def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
     """Take the user's message, and start the producer's worker on it unless it is already
     working. Every message is the producer's.
     An interrupt is stored and acknowledged straight away rather than refused, and the
@@ -1263,6 +1281,8 @@ def _send(session: Session, sending: SendSerializer) -> Response:
         )
         if another_session_is_busy(session):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
+        if (too_many := _too_many_chats_refusal(session, actor)) is not None:
+            return too_many
         pasted = sending.validated_data["pasted_page"]
         if pasted and (refused_paste := _refuse_paste(session, photos)) is not None:
             return Response({"detail": refused_paste}, status=status.HTTP_400_BAD_REQUEST)
@@ -1685,6 +1705,8 @@ def use_version(request: Request, session_id: str, scene: int) -> Response:
         found = _session_for_view(request, session_id)
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
+        if (refused := _too_many_chats_refusal(found, signed_in(request))) is not None:
+            return refused
         try:
             used = card_picks.use(found, scene, using.validated_data["version"], ad=ad)
         except card_versions.CantUse as refused:
@@ -1760,6 +1782,7 @@ def check_clip(request: Request, session_id: str, scene: int) -> Response:
                 response = _send(
                     session,
                     SendSerializer(data={"text": owner_checks.note(clip, data["note"]), "ad": ad}),
+                    signed_in(request),
                 )
                 if response.status_code != status.HTTP_201_CREATED:
                     return response
@@ -1883,6 +1906,8 @@ def answer_plan_card(request: Request, session_id: str, card_id: int) -> Respons
         found = _session_for_view(request, session_id)
         if another_session_is_busy(found):
             return Response({"detail": ANOTHER_SESSION_IS_BUSY}, status=status.HTTP_409_CONFLICT)
+        if (refused := _too_many_chats_refusal(found, signed_in(request))) is not None:
+            return refused
         try:
             message = plan_card.answer(
                 card,

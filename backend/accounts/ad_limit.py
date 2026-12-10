@@ -36,6 +36,9 @@ FREE_ADS = 3
 ADDED_AT_ONCE = 3
 # What an account may cost in paid model calls per ad it is allowed before it is paused.
 DOLLARS_PER_AD = Decimal(20)
+# How many of a limited account's chats may work at the same time (ticket #1561), so one shop
+# can't take most of the box.
+CHATS_AT_ONCE = 2
 
 
 def _ads(count: int, *, free: bool = False) -> str:
@@ -336,6 +339,34 @@ def refuse_if_paused(session: Session, actor: User) -> None:
     limit = state(session)
     if limit is not None and limit.paused:
         raise AccountPaused(limit)
+
+
+class TooManyChats(Exception):
+    """CHATS_AT_ONCE other chats of the chat's owner are working, so this one can't start."""
+
+    # The words are the app owner's (ticket #1561): change "Two" with CHATS_AT_ONCE.
+    detail = (
+        "Two of your chats are making ads right now. This one can start when one of them finishes."
+    )
+
+    def response_body(self) -> dict[str, Any]:
+        return {"detail": self.detail, "code": "chats_at_once"}
+
+
+def refuse_if_too_many_chats(session: Session, actor: User) -> None:
+    """Refuse an owner action that would start `session` while CHATS_AT_ONCE other chats of
+    its owner are working (TooManyChats). A chat already working goes on taking its owner's
+    actions; staff, and owners who aren't limited, are never refused. Call under
+    hold_one_at_a_time_lock, so two chats started at the same moment look one after the other."""
+    owner = session.owner
+    if actor.is_staff or not limited(owner):
+        return
+    from agents.tasks import working_chats
+    from chat.models import Session as Chat
+
+    working = set(working_chats(Chat.objects.filter(owner=owner)).values_list("pk", flat=True))
+    if session.pk not in working and len(working) >= CHATS_AT_ONCE:
+        raise TooManyChats
 
 
 def after_model_call(sender: Any, instance: Any, **_: Any) -> None:
