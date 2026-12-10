@@ -1,9 +1,11 @@
 """An optional owner check on an unsure clip, through the chat and its scene card."""
 
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from chat import messages
@@ -11,7 +13,7 @@ from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from jobs.models import Job, ProducedItem
 
-from .conftest import CLIP_PRODUCT_OK, HeldSteps, handoffs, paid_for
+from .conftest import CLIP_PRODUCT_OK, HeldSteps, handoffs, paid_for, shop_owner
 from .test_h3_scene_film import h3_agent_ready  # noqa: F401
 from .test_h3_scene_words import LINE, words_ready  # noqa: F401
 from .test_one_agent_film import film
@@ -148,3 +150,34 @@ def test_an_old_chats_ask_to_watch_a_clip_is_no_longer_shown(
     )
     assert card["versions"][-1]["verdict"] == "unsure"
     assert clip.watch_notices.count() == 1
+
+
+def test_looks_wrong_is_refused_while_two_other_chats_of_the_shop_work(
+    unsure_clip: dict[str, Any],
+    api: APIClient,
+    session_id: str,
+    steps: HeldSteps,
+    settings: Any,
+) -> None:
+    # Chats at once (ticket #1561): the note a wrong clip sends is a message like any other.
+    settings.ONE_AD_AT_A_TIME = False
+    settings.AD_LIMIT_FROM = (timezone.now() - timedelta(minutes=1)).isoformat()
+    for _ in range(2):
+        Session.objects.create(owner=shop_owner(), producer_running=True)
+    Session.objects.filter(pk=session_id).update(producer_running=False)
+    messages_before = Message.objects.filter(session_id=session_id).count()
+
+    response = api.post(
+        f"/api/sessions/{session_id}/scenes/2/check/",
+        {"clip": unsure_clip["clip"], "choice": "wrong", "note": "Wrong handle."},
+        format="json",
+    )
+
+    assert response.status_code == 409, response.json()
+    assert response.json()["code"] == "chats_at_once"
+    assert Message.objects.filter(session_id=session_id).count() == messages_before
+    assert not steps.held
+    card = next(
+        row for row in api.get(f"/api/sessions/{session_id}/scenes/").json() if row["scene"] == 2
+    )
+    assert card["versions"][-1]["owner_check"] is None

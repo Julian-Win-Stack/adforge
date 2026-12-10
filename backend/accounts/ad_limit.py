@@ -344,6 +344,7 @@ def refuse_if_paused(session: Session, actor: User) -> None:
 class TooManyChats(Exception):
     """CHATS_AT_ONCE other chats of the chat's owner are working, so this one can't start."""
 
+    # The words are the app owner's (ticket #1561): change "Two" with CHATS_AT_ONCE.
     detail = (
         "Two of your chats are making ads right now. This one can start when one of them finishes."
     )
