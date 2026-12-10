@@ -4,9 +4,12 @@ import {
   InviteExpired,
   acceptInvite,
   makeInvite,
+  newSignUpLink,
   readInvite,
+  readSignUpLink,
   signIn,
   type Account,
+  type InviteLink,
 } from "./api";
 import { CloseIcon, SparkIcon } from "./icons";
 
@@ -32,7 +35,8 @@ function Gate({ children }: { children: ReactNode }) {
   );
 }
 
-/** The only page a signed-out person sees. There is no sign-up: accounts come by invite. */
+/** The only page a signed-out person sees. Accounts come by invite or the shared sign-up
+ * link, never from here. */
 export function SignInPage({ onSignedIn }: { onSignedIn: (account: Account) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -92,8 +96,9 @@ export function SignInPage({ onSignedIn }: { onSignedIn: (account: Account) => v
   );
 }
 
-/** Opened from an invite link: the person chooses a password and is signed in. The same
- * link resets a forgotten password. */
+/** Opened from an invite link. The shared sign-up link asks for the person's own email and
+ * a password and makes their account; an emailed link lets that person choose a password,
+ * which also resets a forgotten one. Either signs the person in. */
 export function InvitePage({
   token,
   onSignedIn,
@@ -101,8 +106,9 @@ export function InvitePage({
   token: string;
   onSignedIn: (account: Account) => void;
 }) {
-  // undefined while asking, null when the link is no good.
-  const [email, setEmail] = useState<string | null | undefined>(undefined);
+  // undefined while asking.
+  const [opened, setOpened] = useState<InviteLink | undefined>(undefined);
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -111,11 +117,11 @@ export function InvitePage({
     let stale = false;
     readInvite(token)
       .then((found) => {
-        if (!stale) setEmail(found);
+        if (!stale) setOpened(found);
       })
       .catch((e: unknown) => {
         if (stale) return;
-        setEmail(null);
+        setOpened({ kind: "dead" });
         setError(said(e));
       });
     return () => {
@@ -133,52 +139,89 @@ export function InvitePage({
     setSending(true);
     setError(null);
     try {
-      onSignedIn(await acceptInvite(token, password));
+      const typed = opened?.kind === "sign-up" ? email.trim() : undefined;
+      onSignedIn(await acceptInvite(token, password, typed));
     } catch (e) {
-      if (e instanceof InviteExpired) setEmail(null);
+      if (e instanceof InviteExpired) setOpened({ kind: "dead" });
       else setError(said(e));
       setSending(false);
     }
   }
 
+  const passwordBox = (
+    <>
+      <label className="gate-field">
+        <span>Password</span>
+        <input
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={MIN_PASSWORD}
+          autoFocus={opened?.kind === "emailed"}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+      </label>
+      <p className="gate-hint">At least {MIN_PASSWORD} characters.</p>
+    </>
+  );
+  const errorLine = error && (
+    <p role="alert" className="gate-error">
+      {error}
+    </p>
+  );
+
   return (
     <Gate>
       <h1 className="gate-title">Welcome to AdForge</h1>
-      {email === undefined ? (
+      {opened === undefined ? (
         <p className="gate-lead" role="status">
           Opening your invite...
         </p>
-      ) : email === null ? (
+      ) : opened.kind === "dead" ? (
         <p className="gate-lead" role="alert">
           {error ?? EXPIRED}
         </p>
-      ) : (
+      ) : opened.kind === "sign-up" ? (
         <>
-          <p className="gate-lead">Choose a password for {email}.</p>
+          <p className="gate-lead">Create your account.</p>
           <form className="gate-form" onSubmit={submit}>
-            {/* For password managers: the account the new password is for. */}
-            <input type="email" autoComplete="username" value={email} readOnly hidden aria-hidden />
             <label className="gate-field">
-              <span>Password</span>
+              <span>Email</span>
               <input
-                type="password"
-                autoComplete="new-password"
+                type="email"
+                autoComplete="username"
                 required
-                minLength={MIN_PASSWORD}
                 autoFocus
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
               />
             </label>
-            <p className="gate-hint">At least {MIN_PASSWORD} characters.</p>
+            {passwordBox}
+            <button type="submit" className="gate-button" disabled={sending}>
+              Create account
+            </button>
+            {errorLine}
+          </form>
+        </>
+      ) : (
+        <>
+          <p className="gate-lead">Choose a password for {opened.email}.</p>
+          <form className="gate-form" onSubmit={submit}>
+            {/* For password managers: the account the new password is for. */}
+            <input
+              type="email"
+              autoComplete="username"
+              value={opened.email}
+              readOnly
+              hidden
+              aria-hidden
+            />
+            {passwordBox}
             <button type="submit" className="gate-button" disabled={sending}>
               Start
             </button>
-            {error && (
-              <p role="alert" className="gate-error">
-                {error}
-              </p>
-            )}
+            {errorLine}
           </form>
         </>
       )}
@@ -186,12 +229,49 @@ export function InvitePage({
   );
 }
 
-/** Staff only: makes an invite link for an email, to copy and send by hand. The app sends
- * no emails. */
+/** A link to copy by hand: the app sends no emails. */
+function LinkRow({ label, link }: { label: string; link: string }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(link);
+      setError(null);
+    } catch {
+      setError("Couldn't copy. Select the link and copy it yourself.");
+    }
+  }
+
+  return (
+    <>
+      <div className="invite-link-row">
+        <input
+          aria-label={label}
+          readOnly
+          value={link}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        <button type="button" className="text-button primary" onClick={() => void copy()}>
+          {copied === link ? "Copied" : "Copy"}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="gate-error">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Staff only: the shared sign-up link to copy and send to anyone, a button that replaces
+ * it, and a one-use link to reset someone's password. */
 export function InviteDialog({ onClose }: { onClose: () => void }) {
+  const [shared, setShared] = useState<string | null>(null);
   const [email, setEmail] = useState("");
-  const [link, setLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [reset, setReset] = useState<{ email: string; link: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
@@ -200,13 +280,26 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
     return () => before?.focus();
   }, []);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  useEffect(() => {
+    let stale = false;
+    readSignUpLink()
+      .then((link) => {
+        if (!stale) setShared(link);
+      })
+      .catch((e: unknown) => {
+        if (!stale) setError(said(e));
+      });
+    return () => {
+      stale = true;
+    };
+  }, []);
+
+  async function replace() {
     if (sending) return;
     setSending(true);
     setError(null);
     try {
-      setLink(await makeInvite(email.trim()));
+      setShared(await newSignUpLink());
     } catch (e) {
       setError(said(e));
     } finally {
@@ -214,13 +307,18 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  async function copy() {
-    if (link === null) return;
+  async function makeReset(event: FormEvent) {
+    event.preventDefault();
+    if (sending) return;
+    setSending(true);
+    setError(null);
     try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-    } catch {
-      setError("Couldn't copy. Select the link and copy it yourself.");
+      const typed = email.trim();
+      setReset({ email: typed, link: await makeInvite(typed) });
+    } catch (e) {
+      setError(said(e));
+    } finally {
+      setSending(false);
     }
   }
 
@@ -245,41 +343,53 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
             <CloseIcon size={14} />
           </button>
         </div>
-        {link === null ? (
-          <form className="gate-form" onSubmit={submit}>
-            <p className="invite-dialog-text">
-              They get a link to choose a password. It works once, for 14 days.
+        <div className="gate-form">
+          <p className="invite-dialog-text">Anyone with this link can make an account.</p>
+          {shared === null ? (
+            <p className="invite-dialog-text" role="status">
+              Getting the link...
             </p>
-            <label className="gate-field">
-              <span>Email</span>
-              <input
-                type="email"
-                required
-                autoFocus
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </label>
-            <button type="submit" className="gate-button" disabled={sending}>
-              Make link
+          ) : (
+            <LinkRow label="Sign-up link" link={shared} />
+          )}
+          <div className="invite-dialog-renew">
+            <button
+              type="button"
+              className="text-button"
+              disabled={sending || shared === null}
+              onClick={() => void replace()}
+            >
+              Make a new link
             </button>
-          </form>
-        ) : (
-          <div className="gate-form">
-            <p className="invite-dialog-text">Send this link to {email.trim()} yourself.</p>
-            <div className="invite-link-row">
-              <input
-                aria-label="Invite link"
-                readOnly
-                value={link}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <button type="button" className="text-button primary" onClick={() => void copy()}>
-                {copied ? "Copied" : "Copy"}
-              </button>
-            </div>
+            <span className="gate-hint">The old link stops working.</span>
           </div>
-        )}
+        </div>
+        <div className="invite-dialog-part">
+          <h3>Reset someone's password</h3>
+          {reset === null ? (
+            <form className="gate-form" onSubmit={makeReset}>
+              <label className="gate-field">
+                <span>Email</span>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </label>
+              <button type="submit" className="text-button primary" disabled={sending}>
+                Make reset link
+              </button>
+            </form>
+          ) : (
+            <div className="gate-form">
+              <p className="invite-dialog-text">
+                Works once, for 14 days. Send it to {reset.email} yourself.
+              </p>
+              <LinkRow label="Reset link" link={reset.link} />
+            </div>
+          )}
+        </div>
         {error && (
           <p role="alert" className="gate-error">
             {error}

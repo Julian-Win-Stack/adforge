@@ -5963,6 +5963,34 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   margin-top: 10px;
 }
 
+.invite-dialog-renew {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.invite-dialog-renew .gate-hint {
+  margin: 0;
+}
+
+/* The smaller part under the shared link: a one-use link to reset a password. */
+.invite-dialog-part {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.invite-dialog-part h3 {
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  font-weight: 600;
+}
+
+.invite-dialog-part .gate-form > button {
+  align-self: flex-start;
+}
+
 /* Staff see other owners' chats under each owner's email. */
 .owner-title {
   overflow: hidden;

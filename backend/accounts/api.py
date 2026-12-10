@@ -2,10 +2,10 @@
 
 from django.contrib import auth
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
+from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -15,13 +15,14 @@ from rest_framework import permissions, serializers, status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import BaseThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .auth import signed_in
-from .models import Invite
+from .models import Invite, SignUp, SignUpLink
 
 WRONG_SIGN_IN = "That email and password don't match."
+EMAIL_TAKEN = "That email already has an account. Sign in instead."
 
 
 def _account(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
@@ -34,7 +35,7 @@ def _check_csrf(request: Request) -> None:
     SessionAuthentication().enforce_csrf(request)
 
 
-def invite_link(base: str, invite: Invite) -> str:
+def invite_link(base: str, invite: Invite | SignUpLink) -> str:
     return f"{base.rstrip('/')}/invite/{invite.token}"
 
 
@@ -112,43 +113,121 @@ class PasswordSerializer(serializers.Serializer[None]):
     password = serializers.CharField(trim_whitespace=False)
 
 
-def _open_invite(token: str, *, lock: bool = False) -> Invite:
-    found = Invite.objects.select_for_update() if lock else Invite.objects.all()
-    invite = get_object_or_404(found, token=token)
-    if not invite.is_open():
-        raise Http404
-    return invite
+class SignUpSerializer(PasswordSerializer):
+    email = serializers.EmailField()
+
+
+def _live_sign_up_link(made_by: User | None) -> SignUpLink:
+    """The live shared link, made now if there is none (the unique constraint keeps one)."""
+    try:
+        with transaction.atomic():
+            live, _ = SignUpLink.objects.get_or_create(
+                turned_off_at=None, defaults={"made_by": made_by}
+            )
+    except IntegrityError:  # Two staff opened the dialog at once: the other one made it.
+        live = SignUpLink.objects.get(turned_off_at=None)
+    return live
+
+
+class SignUpLinkView(APIView):
+    """Staff read the one shared sign-up link, or make a new one, which turns the old one
+    off (spec #1491 behaviour 2)."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request: Request) -> Response:
+        live = _live_sign_up_link(signed_in(request))
+        return Response({"link": invite_link(request.build_absolute_uri("/"), live)})
+
+    def post(self, request: Request) -> Response:
+        with transaction.atomic():
+            # Lock the live row so two staff replacing at once queue up.
+            list(SignUpLink.objects.select_for_update().filter(turned_off_at=None))
+            SignUpLink.objects.filter(turned_off_at=None).update(turned_off_at=timezone.now())
+            live = SignUpLink.objects.create(made_by=signed_in(request))
+        link = invite_link(request.build_absolute_uri("/"), live)
+        return Response({"link": link}, status=status.HTTP_201_CREATED)
+
+
+def _open_invite(token: str, *, lock: bool = False) -> Invite | SignUpLink:
+    """An emailed invite that is still open, or the live shared link; 404 otherwise."""
+    emailed = Invite.objects.select_for_update() if lock else Invite.objects.all()
+    invite = emailed.filter(token=token).first()
+    if invite is not None:
+        if not invite.is_open():
+            raise Http404
+        return invite
+    return get_object_or_404(SignUpLink, token=token, turned_off_at=None)
+
+
+def _refused(field: str, messages: list[str]) -> Response:
+    return Response({field: messages}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class InviteByToken(APIView):
-    """Read the email an invite is for, or choose a password with it: that makes the
-    account (or sets a new password), uses the invite up, and signs the person in."""
+    """Read who an invite is for (null for the shared sign-up link), or use it: an emailed
+    invite makes that account (or sets a new password) and is used up; the shared link
+    makes a new account for the email typed and stays live. Either signs the person in."""
 
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "sign-in"
+
+    def get_throttles(self) -> list[BaseThrottle]:
+        # Only tries at a password count; reading who a link is for is free.
+        return super().get_throttles() if self.request.method == "POST" else []
 
     def get(self, request: Request, token: str) -> Response:
-        return Response({"email": _open_invite(token).email})
+        invite = _open_invite(token)
+        return Response({"email": invite.email if isinstance(invite, Invite) else None})
 
     def post(self, request: Request, token: str) -> Response:
         _check_csrf(request)
+        if isinstance(_open_invite(token), SignUpLink):
+            return self._sign_up(request, token)
         given = PasswordSerializer(data=request.data)
         given.is_valid(raise_exception=True)
         password = given.validated_data["password"]
         users = get_user_model().objects
         with transaction.atomic():
             invite = _open_invite(token, lock=True)
+            assert isinstance(invite, Invite)
             user = users.filter(username=invite.email).first() or users.model(
                 username=invite.email, email=invite.email, is_staff=invite.staff
             )
             try:
                 validate_password(password, user)
             except ValidationError as refused:
-                return Response(
-                    {"password": list(refused.messages)}, status=status.HTTP_400_BAD_REQUEST
-                )
+                return _refused("password", list(refused.messages))
             user.set_password(password)
             user.save()
             invite.used_at = timezone.now()
             invite.save(update_fields=["used_at"])
+        auth.login(request._request, user)
+        return Response(_account(user))
+
+    def _sign_up(self, request: Request, token: str) -> Response:
+        given = SignUpSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        email = given.validated_data["email"].lower()
+        password = given.validated_data["password"]
+        users = get_user_model().objects
+        if users.filter(username__iexact=email).exists():
+            return _refused("email", [EMAIL_TAKEN])
+        user = users.model(username=email, email=email, is_staff=False)
+        try:
+            validate_password(password, user)
+        except ValidationError as refused:
+            return _refused("password", list(refused.messages))
+        user.set_password(password)
+        try:
+            with transaction.atomic():
+                link = get_object_or_404(
+                    SignUpLink.objects.select_for_update(), token=token, turned_off_at=None
+                )
+                user.save()
+                SignUp.objects.create(user=user, link=link)
+        except IntegrityError:  # Someone signed up with this email a moment ago.
+            return _refused("email", [EMAIL_TAKEN])
         auth.login(request._request, user)
         return Response(_account(user))

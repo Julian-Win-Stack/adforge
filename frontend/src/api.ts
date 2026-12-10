@@ -399,29 +399,55 @@ export async function signOut(): Promise<void> {
   if (!response.ok && response.status !== 401) await refused(response);
 }
 
-/** The email an invite link is for, or null when the link is unknown, used or expired. */
-export async function readInvite(token: string): Promise<string | null> {
+/** What an invite link opens: an emailed link for one person, the shared sign-up link
+ * where the person types their own email, or a link that is unknown, used, expired or
+ * replaced. */
+export type InviteLink =
+  { kind: "emailed"; email: string } | { kind: "sign-up" } | { kind: "dead" };
+
+export async function readInvite(token: string): Promise<InviteLink> {
   const response = await fetch(`/api/auth/invites/${encodeURIComponent(token)}/`);
-  if (response.status === 404) return null;
-  return (await readJson<{ email: string }>(response)).email;
+  if (response.status === 404) return { kind: "dead" };
+  const { email } = await readJson<{ email: string | null }>(response);
+  return email === null ? { kind: "sign-up" } : { kind: "emailed", email };
 }
 
 /** The invite link ran out between opening it and choosing a password. */
 export class InviteExpired extends Error {}
 
-/** Chooses a password through an invite link; the person is then signed in. */
-export async function acceptInvite(token: string, password: string): Promise<Account> {
+/** Chooses a password through an invite link; the person is then signed in. On the shared
+ * sign-up link `email` is the person's own, and their account is made for it. */
+export async function acceptInvite(
+  token: string,
+  password: string,
+  email?: string,
+): Promise<Account> {
   const response = await apiFetch(
     `/api/auth/invites/${encodeURIComponent(token)}/`,
-    jsonRequest("POST", { password }),
+    jsonRequest("POST", email === undefined ? { password } : { email, password }),
   );
   if (response.status === 404) throw new InviteExpired();
+  if (response.status === 429) {
+    throw new ApiError("Too many tries. Wait a minute, then try again.");
+  }
   return readJson<Account>(response);
 }
 
-/** Staff only: a link that lets `email` choose a password and sign in. */
+/** Staff only: a one-use link that lets `email` choose a (new) password and sign in. */
 export async function makeInvite(email: string): Promise<string> {
   const response = await apiFetch("/api/auth/invites/", jsonRequest("POST", { email }));
+  return (await readJson<{ link: string }>(response)).link;
+}
+
+/** Staff only: the one shared sign-up link anyone can make an account with. */
+export async function readSignUpLink(): Promise<string> {
+  const response = await apiFetch("/api/auth/sign-up-link/");
+  return (await readJson<{ link: string }>(response)).link;
+}
+
+/** Staff only: makes a new shared sign-up link; the old one stops working. */
+export async function newSignUpLink(): Promise<string> {
+  const response = await apiFetch("/api/auth/sign-up-link/", jsonRequest("POST", {}));
   return (await readJson<{ link: string }>(response)).link;
 }
 

@@ -13,7 +13,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
-from accounts.models import Invite
+from accounts.models import Invite, SignUp
 from chat.models import Folder, Session
 from jobs.models import Job
 
@@ -107,6 +107,131 @@ def test_a_short_password_is_refused_and_the_invite_kept() -> None:
 def test_only_staff_make_invites() -> None:
     owner = signed_in_client(account("owner@shop.test"))
     assert owner.post("/api/auth/invites/", {"email": "x@shop.test"}).status_code == 403
+
+
+TAKEN = "That email already has an account. Sign in instead."
+
+
+def shared_link(staff: APIClient) -> str:
+    answer = staff.get("/api/auth/sign-up-link/")
+    assert answer.status_code == 200, answer.json()
+    link: str = answer.json()["link"]
+    return link
+
+
+def sign_up(token: str, email: str, password: str = PASSWORD) -> tuple[APIClient, int, object]:
+    browser = APIClient()
+    answer = browser.post(
+        f"/api/auth/invites/{token}/", {"email": email, "password": password}, format="json"
+    )
+    return browser, answer.status_code, answer.json()
+
+
+def test_many_people_sign_up_through_the_one_shared_link() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    link = shared_link(staff)
+    assert link.startswith("http://testserver/invite/")
+    assert shared_link(staff) == link  # Reading it again gives the same live link.
+    token = token_of(link)
+    assert len(token) >= 32
+    assert APIClient().get(f"/api/auth/invites/{token}/").json() == {"email": None}
+
+    first, status_code, body = sign_up(token, "Hilla@Shop.test")
+    assert status_code == 200, body
+    assert body == {"email": "hilla@shop.test", "is_staff": False}
+    assert first.get("/api/auth/me/").json() == {"email": "hilla@shop.test", "is_staff": False}
+
+    second, status_code, body = sign_up(token, "aryi@shop.test")
+    assert status_code == 200, body
+    assert second.get("/api/auth/me/").json() == {"email": "aryi@shop.test", "is_staff": False}
+
+    hers = new_chat(first)
+    theirs = new_chat(second)
+    assert [chat["id"] for chat in first.get("/api/sessions/").json()] == [hers]
+    assert [chat["id"] for chat in second.get("/api/sessions/").json()] == [theirs]
+
+    # The link stays live, and each account records the link that made it.
+    assert APIClient().get(f"/api/auth/invites/{token}/").json() == {"email": None}
+    made = SignUp.objects.filter(link__token=token).order_by("at")
+    assert [s.user.username for s in made] == ["hilla@shop.test", "aryi@shop.test"]
+    assert not User.objects.get(username="hilla@shop.test").is_staff
+
+
+def test_a_new_shared_link_turns_the_old_one_off() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    old = token_of(shared_link(staff))
+    made = staff.post("/api/auth/sign-up-link/")
+    assert made.status_code == 201
+    new = token_of(made.json()["link"])
+    assert new != old
+    assert token_of(shared_link(staff)) == new
+
+    assert APIClient().get(f"/api/auth/invites/{old}/").status_code == 404
+    _, status_code, _ = sign_up(old, "late@shop.test")
+    assert status_code == 404
+    assert not User.objects.filter(username="late@shop.test").exists()
+
+    _, status_code, _ = sign_up(new, "new@shop.test")
+    assert status_code == 200
+
+
+def test_the_shared_link_refuses_an_email_that_already_has_an_account() -> None:
+    account("aryi@shop.test")
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(shared_link(staff))
+
+    browser, status_code, body = sign_up(token, "ARYI@shop.test", "a takeover password")
+    assert status_code == 400
+    assert body == {"email": [TAKEN]}
+    assert browser.get("/api/auth/me/").status_code == 401
+    assert User.objects.get(username="aryi@shop.test").check_password(PASSWORD)
+    # Not even a staff account can be taken over this way.
+    _, status_code, body = sign_up(token, "julian@adforge.test", "a takeover password")
+    assert (status_code, body) == (400, {"email": [TAKEN]})
+
+
+@pytest.mark.parametrize("email", [None, "", "not an email"])
+def test_the_shared_link_needs_a_real_email(email: str | None) -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(shared_link(staff))
+    sent: dict[str, str] = {"password": PASSWORD}
+    if email is not None:
+        sent["email"] = email
+    refused = APIClient().post(f"/api/auth/invites/{token}/", sent, format="json")
+    assert refused.status_code == 400
+    assert "email" in refused.json()
+    assert User.objects.count() == 1
+
+
+def test_the_shared_link_checks_the_password() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(shared_link(staff))
+    _, status_code, body = sign_up(token, "new@shop.test", "short")
+    assert status_code == 400
+    assert "password" in body  # type: ignore[operator]
+    assert not User.objects.filter(username="new@shop.test").exists()
+
+
+def test_an_emailed_link_ignores_a_sent_email() -> None:
+    invite = Invite.objects.create(email="aryi@shop.test")
+    _, status_code, body = sign_up(invite.token, "someone@else.test")
+    assert (status_code, body) == (200, {"email": "aryi@shop.test", "is_staff": False})
+    assert not User.objects.filter(username="someone@else.test").exists()
+
+
+def test_only_staff_read_or_replace_the_shared_link() -> None:
+    owner = signed_in_client(account("owner@shop.test"))
+    assert owner.get("/api/auth/sign-up-link/").status_code == 403
+    assert owner.post("/api/auth/sign-up-link/").status_code == 403
+    assert APIClient().get("/api/auth/sign-up-link/").status_code == 401
+
+
+def test_tries_on_an_invite_link_are_limited() -> None:
+    staff = signed_in_client(account("julian@adforge.test", staff=True))
+    token = token_of(shared_link(staff))
+    answers = [sign_up(token, "x@shop.test", "short")[1] for _ in range(11)]
+    assert answers[:10] == [400] * 10
+    assert answers[10] == 429
 
 
 def test_each_shop_owner_sees_and_changes_only_their_own_chats_and_folders() -> None:
