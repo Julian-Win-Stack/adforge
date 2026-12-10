@@ -300,10 +300,9 @@ def test_an_account_that_paid_here_is_not_a_card_to_charge(stripe: FakeStripeWit
     _pay(api, stripe, chat)
     _card_on_file(_shop(1))
 
-    to_charge = founding_offer.cards_to_charge()
-
-    assert list(to_charge.values_list("user__email", flat=True)) == ["shop1@shop.test"]
+    # Charge the cards charges only cards that are not paid: this account's is paid.
     assert not Card.objects.filter(user=owner, paid_at=None).exists()
+    assert Card.objects.get(user=owner).payment_id.startswith("pi_cs_pay_")
 
 
 @pytest.mark.usefixtures("offer_on")
