@@ -1,17 +1,10 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { AdsPanel, type PanelAd } from "./AdsPanel";
 import { useSceneWork } from "./sceneWork";
 import { SessionList, sessionTitle } from "./SessionList";
-import type {
-  Attachment,
-  CardStartingPicture,
-  CardVersion,
-  Message,
-  SentList,
-  Session,
-} from "./api";
+import type { Attachment, CardVersion, Message, SentList, Session } from "./api";
 import { EMPTY_SENT_LIST, sentListFixture } from "./sentListFixture";
 
 afterEach(() => {
@@ -181,116 +174,43 @@ test("a given-up remake explains its alternative beside the retained older clip"
   expect(card.getByText("Keep the wide shot.")).toBeTruthy();
 });
 
-test("kept starting and end pictures reach their scene during a remake without a new message", async () => {
-  const first = { number: 1, url: "/p1.png", clips: [1], ends: [] };
-  let pictures: CardStartingPicture[] = [first];
-  vi.stubGlobal(
-    "fetch",
-    async () =>
-      new Response(
-        JSON.stringify([
-          {
-            scene: 1,
-            pictures,
-            versions: [
-              {
-                number: 1,
-                label: "v1 first version",
-                url: "/c1.mp4",
-                picture: "/p1.png",
-                verdict: "pass",
-                problem: "",
-                in_ad: true,
-                free: false,
-              },
-            ],
-          },
-        ]),
-      ),
-  );
-  const started: Message = {
-    ...said([]),
-    step: { scene: 1, kind: "clip", state: "started" },
-  };
-  const messages = [...SCENES, started];
-  vi.useFakeTimers();
-  try {
-    const panel = render(<Panel sessionId="one" messages={messages} />);
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    const card = within(screen.getByRole("article", { name: "Scene 1" }));
-
-    pictures = [{ number: 2, url: "/p1-remade.png", clips: [], ends: [] }, first];
-    await act(() => vi.advanceTimersByTimeAsync(2000));
-    const remake = within(
-      card.getByRole("listitem", { name: "Starting picture 2 and its end pictures" }),
-    );
-    expect(remake.getByRole("link", { name: "Starting picture 2" }).getAttribute("href")).toBe(
-      "/p1-remade.png",
-    );
-    const oldTry = within(
-      card.getByRole("listitem", { name: "Starting picture 1 and its end pictures" }),
-    );
-    expect(oldTry.getByText("Clip 1")).toBeDefined();
-
-    pictures = [
+test("no starting or end pictures are listed under the clip", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json([
       {
-        number: 2,
-        url: "/p1-remade.png",
-        clips: [],
-        ends: [{ number: 1, url: "/p1-end.png", clips: [] }],
-      },
-      first,
-    ];
-    await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(remake.getByRole("link", { name: "End picture 1" }).getAttribute("href")).toBe(
-      "/p1-end.png",
-    );
-
-    const ended: Message = { ...said([]), step: { scene: 1, kind: "clip", state: "made" } };
-    panel.rerender(<Panel sessionId="one" messages={[...messages, ended]} />);
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(card.getByLabelText("Scene 1's clip").getAttribute("poster")).toBe("/p1.png");
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("a starting picture appears beside a legacy clip filmed without one", async () => {
-  vi.stubGlobal(
-    "fetch",
-    async () =>
-      new Response(
-        JSON.stringify([
+        scene: 1,
+        pictures: [
           {
-            scene: 1,
-            pictures: [{ number: 1, url: "/new-start.png", clips: [], ends: [] }],
-            versions: [
-              {
-                number: 1,
-                label: "v1 first version",
-                url: "/legacy.mp4",
-                picture: null,
-                verdict: "not_checked",
-                problem: "",
-                in_ad: true,
-                free: false,
-              },
-            ],
+            number: 2,
+            url: "/p1-remade.png",
+            clips: [],
+            ends: [{ number: 1, url: "/p1-end.png", clips: [] }],
           },
-        ]),
-      ),
+          { number: 1, url: "/p1.png", clips: [1], ends: [] },
+        ],
+        versions: [
+          {
+            number: 1,
+            label: "v1 first version",
+            url: "/c1.mp4",
+            picture: "/p1.png",
+            verdict: "pass",
+            problem: "",
+            in_ad: true,
+            free: false,
+          },
+        ],
+      },
+    ]),
   );
-  const messages = [
-    said([file("video", "/legacy.mp4", 1, "v1")]),
-    { ...said([]), step: { scene: 1, kind: "clip", state: "started" } } satisfies Message,
-  ];
-
-  render(<Panel sessionId="one" messages={messages} />);
+  render(<Panel sessionId="one" messages={SCENES} />);
 
   const card = within(screen.getByRole("article", { name: "Scene 1" }));
-  const picture = await card.findByRole("link", { name: "Starting picture 1" });
-  expect(picture.querySelector("img")?.getAttribute("src")).toBe("/new-start.png");
-  expect(card.getByLabelText("Scene 1's clip").getAttribute("poster")).toBeNull();
+  await waitFor(() =>
+    expect(card.getByLabelText("Scene 1's clip").getAttribute("poster")).toBe("/p1.png"),
+  );
+  expect(card.queryByRole("list", { name: "Scene 1's pictures" })).toBeNull();
+  expect(card.queryByText(/Starting picture|End picture/)).toBeNull();
 });
 
 test("remake progress has its own line while the old clip and replacement picture stay visible", () => {
