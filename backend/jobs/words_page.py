@@ -896,10 +896,27 @@ class _Content(TypedDict):
     pictures: list[words_layout.Box]
 
 
-# Without a landed test to say so, a piece of words is taken to have arrived this long after it
-# first shows, and to still be fully on this long before it goes.
+# A piece of words is taken to have arrived this long after it first shows (later if the landed
+# test says its entrance is still running), and to still be fully on this long before it goes;
+# at most a third of its stretch each.
 _ENTRANCE_SECONDS = 0.6
 _EXIT_SECONDS = 0.3
+# A landed entry is "<id>:<pseudo-element or nothing>:<words>".
+_LANDED_ENTRY = re.compile(r"\d+:(?:::?[\w-]+)?:(.*)", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class _Stretch:
+    """One unbroken run of frames showing a piece of words: when it has arrived, when it is
+    last fully on, and its first and last frames."""
+
+    arrived: float
+    last: float
+    first: float
+    final: float
+
+    def covers(self, second: float) -> bool:
+        return self.first <= second <= self.final
 
 
 @dataclass
@@ -911,51 +928,57 @@ class _SceneWords:
 
     def seconds(self) -> tuple[float, ...]:
         """The frames that show this scene's words: when they have arrived, the middle of the
-        stretch they are on, and the last moment they are fully on, left to right. A piece of
+        stretch they are on, and the last moment they are fully on, left to right. A stretch of
         words that none of those shows whole adds the middle of its own stretch, and a stretch
         too short for three different frames gives fewer."""
         shown = [second for second, texts, _ in self.frames if texts]
         if not shown:
             return ()
-        windows = {
-            text: self._window(text)
-            for text in dict.fromkeys(text for _, texts, _ in self.frames for text in texts)
-        }
-        first = min(arrived for arrived, _, _ in windows.values())
-        start = max(
-            (arrived for arrived, last, on in windows.values() if on[0] <= first <= on[1]),
-            default=first,
-        )
-        if any(on[0] <= first <= on[1] and on[1] < start for _, _, on in windows.values()):
+        stretches = self._stretches()
+        first = min(stretch.arrived for stretch in stretches)
+        opening = [stretch for stretch in stretches if stretch.covers(first)]
+        start = max(stretch.arrived for stretch in opening)
+        if any(stretch.final < start for stretch in opening):
             start = first
-        final = max(last for _, last, _ in windows.values())
-        end = min(
-            (last for arrived, last, on in windows.values() if on[0] <= final <= on[1]),
-            default=final,
-        )
-        if any(on[0] <= final <= on[1] and end < arrived for arrived, _, on in windows.values()):
+        final = max(stretch.last for stretch in stretches)
+        closing = [stretch for stretch in stretches if stretch.covers(final)]
+        end = min(stretch.last for stretch in closing)
+        if any(end < stretch.first for stretch in closing):
             end = final
         end = max(end, start)
-        chosen = {start, end, self._nearest(shown, (start + end) / 2)}
-        for arrived, last, _ in windows.values():
-            if not any(arrived <= second <= last for second in chosen):
-                chosen.add(self._nearest(shown, (arrived + last) / 2))
+        chosen = {start, end, _nearest(shown, (start + end) / 2)}
+        for stretch in stretches:
+            if not any(stretch.arrived <= second <= stretch.last for second in chosen):
+                chosen.add(_nearest(shown, (stretch.arrived + stretch.last) / 2))
         return tuple(sorted(chosen))
 
-    def _window(self, text: str) -> tuple[float, float, tuple[float, float]]:
-        """When a piece of words has arrived, when it is last fully on, and the first and last
-        frames that show it at all."""
-        on = [second for second, texts, _ in self.frames if text in texts]
-        landed = [second for second, _, done in self.frames if text in done]
-        if landed:
-            return landed[0], landed[-1], (on[0], on[-1])
-        arrived = self._nearest(on, min(on[-1], on[0] + _ENTRANCE_SECONDS))
-        last = self._nearest(on, max(arrived, on[-1] - _EXIT_SECONDS))
-        return arrived, last, (on[0], on[-1])
+    def _stretches(self) -> list[_Stretch]:
+        runs: dict[str, list[list[int]]] = {}
+        for index, (_, texts, _) in enumerate(self.frames):
+            for text in texts:
+                kept = runs.setdefault(text, [])
+                if kept and kept[-1][-1] == index - 1:
+                    kept[-1].append(index)
+                else:
+                    kept.append([index])
+        stretches = []
+        for text, text_runs in runs.items():
+            for run in text_runs:
+                on = [self.frames[index][0] for index in run]
+                landed = [self.frames[index][0] for index in run if text in self.frames[index][2]]
+                # A short stretch keeps its middle third between the two.
+                third = (on[-1] - on[0]) / 3
+                wanted = on[0] + min(_ENTRANCE_SECONDS, third)
+                if landed:
+                    wanted = max(wanted, landed[0])
+                arrived = _nearest(on, min(on[-1], wanted))
+                last = _nearest(on, max(arrived, on[-1] - min(_EXIT_SECONDS, third)))
+                stretches.append(_Stretch(arrived, last, on[0], on[-1]))
+        return stretches
 
-    @staticmethod
-    def _nearest(seconds: list[float], wanted: float) -> float:
-        return min(seconds, key=lambda second: (abs(second - wanted), second))
+
+def _nearest(seconds: list[float], wanted: float) -> float:
+    return min(seconds, key=lambda second: (abs(second - wanted), second))
 
 
 @dataclass
@@ -1070,9 +1093,12 @@ class _Inspection:
         if scene is None:
             return
         texts = tuple(dict.fromkeys(content["text"]))
-        landed = frozenset(
-            text for text in texts if any(entry.endswith(f":{text}") for entry in content["landed"])
-        )
+        done = {
+            match.group(1)
+            for entry in content["landed"]
+            if (match := _LANDED_ENTRY.fullmatch(entry))
+        }
+        landed = frozenset(text for text in texts if text in done)
         self.scene_words.setdefault(scene, _SceneWords()).frames.append((second, texts, landed))
 
     def scene_seconds(self) -> tuple[tuple[int, tuple[float, ...]], ...]:

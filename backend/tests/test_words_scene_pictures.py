@@ -93,19 +93,38 @@ def test_more_than_eight_scenes_with_words_each_get_a_picture(tmp_path: Path) ->
     assert all(len(frames) == 3 for _, frames in draft.scene_previews)
 
 
-def test_two_lines_one_after_the_other_are_each_shown_whole(tmp_path: Path) -> None:
+def test_each_line_shown_one_after_another_is_whole_in_a_frame(tmp_path: Path) -> None:
+    """The green line is on only between the frames at the start, middle and end, so it adds
+    a frame of its own."""
     style = "position:absolute;left:120px;margin:0;font:700 60px Inter"
-    html = (
-        f'<p style="{style};top:400px;color:#f00" data-start="cut:1:start" '
-        f'data-end="cut:1:start+1">Red line</p>'
-        f'<p style="{style};top:1000px;color:#00f" data-start="cut:1:start+1.6" '
-        f'data-end="cut:1:start+2.2">Blue line</p>'
+    html = "".join(
+        f'<p style="{style};top:{top}px;color:{colour}" data-start="cut:1:start+{start}" '
+        f'data-end="cut:1:start+{end}">Line {colour}</p>'
+        for top, colour, start, end in (
+            (400, "#f00", 0, 0.8),
+            (700, "#0f0", 1.0, 1.3),
+            (1000, "#00f", 2.0, 3.8),
+        )
     )
     draft = _draft(tmp_path, html, _cuts((0, 4)), 6)
     [(scene, frames)] = draft.scene_previews
-    assert scene == 1 and len(frames) >= 3
-    assert any(_colour_in(frame, (255, 0, 0)) for _, frame in frames)
-    assert any(_colour_in(frame, (0, 0, 255)) for _, frame in frames)
+    assert scene == 1 and len(frames) == 4
+    for colour in ((255, 0, 0), (0, 255, 0), (0, 0, 255)):
+        assert any(_colour_in(frame, colour) for _, frame in frames), colour
+
+
+def test_words_shown_twice_in_a_shot_are_in_a_frame_each_time(tmp_path: Path) -> None:
+    style = "position:absolute;top:400px;left:120px;margin:0;color:#fff;font:700 60px Inter"
+    html = "".join(
+        f'<p style="{style}" data-start="cut:1:start+{start}" data-end="cut:1:start+{end}">'
+        "Shop now</p>"
+        for start, end in ((1, 1.5), (2.5, 3))
+    )
+    draft = _draft(tmp_path, html, _cuts((0, 4)), 6)
+    [(_, frames)] = draft.scene_previews
+    assert any(1 <= second < 1.5 for second, _ in frames)
+    assert any(2.5 <= second < 3 for second, _ in frames)
+    assert all(_colour_in(frame, (255, 255, 255)) for _, frame in frames)
 
 
 def test_words_on_too_briefly_for_three_frames_still_get_a_picture(tmp_path: Path) -> None:

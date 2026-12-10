@@ -20,7 +20,7 @@ from .loop import Failed, Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import words_page_failed_note
 from .plan_words import lines_over_scenes, missing_planned
-from .producer_common import AdTool, _a_planned_job
+from .producer_common import AdTool, _a_planned_job, _listed, listed_numbers
 from .producer_versions import assembly_inputs
 
 WORDS_PAGE_RULES = f"""\
@@ -323,8 +323,7 @@ def _side_by_side(frames: list[Picture.Image]) -> bytes:
 
 
 def _scene_label(scene: int, seconds: list[float]) -> str:
-    times = [f"{round(second, 2):g}" for second in seconds]
-    said = times[0] if len(times) == 1 else f"{', '.join(times[:-1])} and {times[-1]}"
+    said = _listed([f"{round(second, 2):g}" for second in seconds])
     return f"Scene {scene} words at {said} seconds, left to right"
 
 
@@ -332,11 +331,9 @@ def _scene_pictures_note(scenes: list[int]) -> list[str]:
     """Which scenes have a words picture, what its frames are, and what to check in them."""
     if not scenes:
         return []
-    named = (
-        ", ".join(map(str, scenes[:-1])) + (" and " if len(scenes) > 1 else "") + str(scenes[-1])
-    )
+    named = f"scene{'s' if len(scenes) > 1 else ''} {listed_numbers(scenes)}"
     return [
-        f"Words pictures for scene{'s' if len(scenes) > 1 else ''} {named}: the shot with its "
+        f"Words pictures for {named}: the shot with its "
         "words when they have arrived, in the middle and at the last moment they are on, left "
         "to right. Check the words against the product in every frame: the product or the "
         "camera can move during the shot."

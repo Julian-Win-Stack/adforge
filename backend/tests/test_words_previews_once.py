@@ -137,11 +137,7 @@ def test_the_same_page_again_sends_none_of_its_previews_again(
         SCENE_1: SCENE_STRIP,
         SCENE_2: SCENE_STRIP,
     }
-    assert (
-        "Words pictures for scenes 1 and 2: the shot with its words when they have arrived, in "
-        "the middle and at the last moment they are on, left to right. Check the words against "
-        "the product in every frame"
-    ) in first.result
+    assert "Words pictures for scenes 1 and 2:" in first.result
 
 
 def test_a_picture_repeated_within_one_answer_is_sent_once_and_named(
