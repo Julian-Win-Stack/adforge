@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("accounts", "0005_adallowance"),
+        ("accounts", "0006_more_ads_ask"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
