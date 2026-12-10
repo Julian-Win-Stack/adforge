@@ -81,3 +81,24 @@ class SignUp(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} via {self.link}"
+
+
+# How long a confirm link works.
+CONFIRM_LIFETIME = timedelta(days=3)
+
+
+class PendingSignUp(models.Model):
+    """Someone who signed up through the shared link but hasn't clicked the link we emailed
+    yet (ticket #1493). No account exists until they do: then this becomes the account, and
+    every other pending sign-up for the same email is dropped."""
+
+    email = models.EmailField(max_length=150, help_text="Lower-cased: the account's sign-in name.")
+    password = models.CharField(max_length=128, help_text="Hashed, as on an account.")
+    link = models.ForeignKey(SignUpLink, on_delete=models.CASCADE, related_name="pending")
+    made_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        indexes = [models.Index(fields=["email"])]
+
+    def __str__(self) -> str:
+        return f"{self.email} (not confirmed)"

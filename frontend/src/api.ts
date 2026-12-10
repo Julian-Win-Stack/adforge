@@ -386,11 +386,101 @@ export async function me(): Promise<Account | null> {
   return readJson<Account>(response);
 }
 
+const TOO_MANY_TRIES = "Too many tries. Wait a minute, then try again.";
+
+/** The account hasn't confirmed its email yet; the server just mailed `email` a fresh
+ * link. The message is the server's words. */
+export class ConfirmFirst extends ApiError {
+  constructor(
+    message: string,
+    readonly email: string,
+  ) {
+    super(message);
+  }
+}
+
+/** A confirm or reset link that is mangled, too old or already used. */
+export class LinkExpired extends Error {}
+
+/** The server's `detail` for a refusal that comes with one (a 403 or a mail that couldn't
+ * be sent), else its status. */
+async function detailOf(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") return body.detail;
+  } catch {
+    // No words came with it.
+  }
+  return `The server answered ${response.status}.`;
+}
+
+/** The refusals every email-sending call can get: too many tries, or a mail that couldn't
+ * be sent. */
+async function mailRefused(response: Response): Promise<void> {
+  if (response.status === 429) throw new ApiError(TOO_MANY_TRIES);
+  if (response.status === 503) throw new ApiError(await detailOf(response));
+}
+
 export async function signIn(email: string, password: string): Promise<Account> {
   const response = await apiFetch("/api/auth/sign-in/", jsonRequest("POST", { email, password }));
-  if (response.status === 429) {
-    throw new ApiError("Too many tries. Wait a minute, then try again.");
+  if (response.status === 403 || response.status === 503) {
+    // A sign-up still to confirm (its email may not have gone: 503); any other refusal,
+    // such as a CSRF one, is said as it is.
+    const said = (await response.json().catch(() => ({}))) as {
+      detail?: unknown;
+      confirm?: unknown;
+    };
+    const detail =
+      typeof said.detail === "string" ? said.detail : `The server answered ${response.status}.`;
+    if (said.confirm === true) throw new ConfirmFirst(detail, email.trim().toLowerCase());
+    throw new ApiError(detail);
   }
+  await mailRefused(response);
+  return readJson<Account>(response);
+}
+
+/** Send again: mails a fresh confirm link if `email` has an account still to confirm. */
+export async function resendConfirm(email: string): Promise<void> {
+  const response = await apiFetch("/api/auth/confirm/resend/", jsonRequest("POST", { email }));
+  await mailRefused(response);
+  if (!response.ok) await refused(response);
+}
+
+/** Opens a confirm link: the email is confirmed and the person signed in. The page opened
+ * straight from the email may not have its CSRF cookie yet, so it asks for one first. */
+export async function confirmEmail(token: string): Promise<Account> {
+  if (csrfToken() === null) await fetch("/api/auth/me/");
+  const response = await apiFetch(
+    `/api/auth/confirm/${encodeURIComponent(token)}/`,
+    jsonRequest("POST", {}),
+  );
+  if (response.status === 404) throw new LinkExpired();
+  return readJson<Account>(response);
+}
+
+/** Forgot password: mails a reset link if `email` has an account. */
+export async function askPasswordReset(email: string): Promise<void> {
+  const response = await apiFetch("/api/auth/password-reset/", jsonRequest("POST", { email }));
+  await mailRefused(response);
+  if (!response.ok) await refused(response);
+}
+
+function resetAddress(uid: string, token: string): string {
+  return `/api/auth/password-reset/${encodeURIComponent(uid)}/${encodeURIComponent(token)}/`;
+}
+
+/** Whose password an emailed reset link resets, or null when the link no longer works. */
+export async function readPasswordReset(uid: string, token: string): Promise<string | null> {
+  const response = await fetch(resetAddress(uid, token));
+  if (response.status === 404) return null;
+  return (await readJson<{ email: string }>(response)).email;
+}
+
+/** Sets a new password through an emailed reset link; the person is then signed in. */
+export async function resetPassword(uid: string, token: string, password: string) {
+  const response = await apiFetch(resetAddress(uid, token), jsonRequest("POST", { password }));
+  if (response.status === 404) throw new LinkExpired();
+  if (response.status === 429) throw new ApiError(TOO_MANY_TRIES);
   return readJson<Account>(response);
 }
 
@@ -415,22 +505,25 @@ export async function readInvite(token: string): Promise<InviteLink> {
 /** The invite link ran out between opening it and choosing a password. */
 export class InviteExpired extends Error {}
 
-/** Chooses a password through an invite link; the person is then signed in. On the shared
- * sign-up link `email` is the person's own, and their account is made for it. */
+/** What signing up through the shared link gives: an email to confirm before anything. */
+export type CheckEmail = { checkEmail: string };
+
+/** Chooses a password through an invite link. An emailed link signs the person in. On the
+ * shared sign-up link `email` is the person's own: their account is made for it, and they
+ * get in only after clicking the link we mail them. */
 export async function acceptInvite(
   token: string,
   password: string,
   email?: string,
-): Promise<Account> {
+): Promise<Account | CheckEmail> {
   const response = await apiFetch(
     `/api/auth/invites/${encodeURIComponent(token)}/`,
     jsonRequest("POST", email === undefined ? { password } : { email, password }),
   );
   if (response.status === 404) throw new InviteExpired();
-  if (response.status === 429) {
-    throw new ApiError("Too many tries. Wait a minute, then try again.");
-  }
-  return readJson<Account>(response);
+  await mailRefused(response);
+  const answer = await readJson<Account | { email: string; confirm: true }>(response);
+  return "confirm" in answer ? { checkEmail: answer.email } : answer;
 }
 
 /** Staff only: a one-use link that lets `email` choose a (new) password and sign in. */

@@ -10,4 +10,8 @@ urlpatterns = [
     path("invites/", api.Invites.as_view()),
     path("sign-up-link/", api.SignUpLinkView.as_view()),
     path("invites/<str:token>/", api.InviteByToken.as_view()),
+    path("confirm/resend/", api.ResendConfirm.as_view()),
+    path("confirm/<str:token>/", api.ConfirmEmail.as_view()),
+    path("password-reset/", api.PasswordReset.as_view()),
+    path("password-reset/<str:uid>/<str:token>/", api.PasswordResetByLink.as_view()),
 ]

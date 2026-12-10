@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
-import { InviteDialog, InvitePage, SignInPage } from "./Account";
+import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { WatchPage, watchCode } from "./WatchPage";
@@ -18,16 +18,32 @@ const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 480;
 const SIDEBAR_STEP = 16;
 
-/** The token in an invite link's address, `/invite/<token>`, or null on any other page. */
-function inviteToken(): string | null {
-  const found = window.location.pathname.match(/^\/invite\/([^/]+)\/?$/);
-  if (!found) return null;
+/** A page opened from a link: an invite (`/invite/<token>`), a confirm link we emailed
+ * (`/confirm/<token>`) or a reset link we emailed (`/reset/<uid>/<token>`); null on any
+ * other page. */
+type LinkPage =
+  | { kind: "invite"; token: string }
+  | { kind: "confirm"; token: string }
+  | { kind: "reset"; uid: string; token: string };
+
+function decoded(part: string): string {
   try {
-    return decodeURIComponent(found[1]);
+    return decodeURIComponent(part);
   } catch {
-    // A mangled link: the server answers that it isn't an invite, and the page says so.
-    return found[1];
+    // A mangled link: the server answers that it isn't one, and the page says so.
+    return part;
   }
+}
+
+function linkPage(): LinkPage | null {
+  const path = window.location.pathname;
+  const invite = path.match(/^\/invite\/([^/]+)\/?$/);
+  if (invite) return { kind: "invite", token: decoded(invite[1]) };
+  const confirm = path.match(/^\/confirm\/([^/]+)\/?$/);
+  if (confirm) return { kind: "confirm", token: decoded(confirm[1]) };
+  const reset = path.match(/^\/reset\/([^/]+)\/([^/]+)\/?$/);
+  if (reset) return { kind: "reset", uid: decoded(reset[1]), token: decoded(reset[2]) };
+  return null;
 }
 
 /** A shared video's page for anyone holding its link (spec #1330), or the app. */
@@ -44,7 +60,7 @@ function AccountApp() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   // Whose app is kept: the last person signed in, until they sign out themselves.
   const [kept, setKept] = useState<Account | null>(null);
-  const [invite, setInvite] = useState(inviteToken);
+  const [opened, setOpened] = useState(linkPage);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,7 +86,7 @@ function AccountApp() {
 
   function signedIn(who: Account) {
     setError(null);
-    setInvite(null);
+    setOpened(null);
     if (window.location.pathname !== "/") window.history.replaceState(null, "", "/");
     // Someone else signing in gets a fresh app, not the last person's open chat.
     if (kept !== null && kept.email !== who.email) setOpenId(null);
@@ -91,8 +107,16 @@ function AccountApp() {
     setAccount(null);
   }
 
-  if (invite !== null) return <InvitePage token={invite} onSignedIn={signedIn} />;
+  if (opened?.kind === "invite") return <InvitePage token={opened.token} onSignedIn={signedIn} />;
+  // Not before the server has answered who is signed in: that answer also sets the CSRF
+  // cookie, and one arriving mid-way through these pages' first POST would spoil its token.
   if (account === undefined) return null;
+  if (opened?.kind === "confirm") {
+    return <ConfirmPage token={opened.token} onSignedIn={signedIn} />;
+  }
+  if (opened?.kind === "reset") {
+    return <ResetPage uid={opened.uid} token={opened.token} onSignedIn={signedIn} />;
+  }
   // The app shown, or kept hidden under the sign-in page after the session ended.
   const workspace = account ?? kept;
   return (

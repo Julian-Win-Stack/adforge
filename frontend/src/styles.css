@@ -5852,6 +5852,31 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-size: var(--font-size-13);
 }
 
+/* "Forgot your password?", "Back to sign in": links on the sign-in card. */
+.gate-link {
+  padding: 0;
+  background: none;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.gate-link:hover {
+  color: var(--accent);
+}
+
+/* Send again, under "Check your email" or a sign-in that must confirm first. */
+.gate-again {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.gate-again .gate-hint {
+  margin: 0;
+}
+
 /* Staff's invite dialog: it floats over the app, centred. */
 .dialog-backdrop {
   position: fixed;
