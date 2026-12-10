@@ -64,7 +64,7 @@ def photo_with(
     photo[product] = printed(SIZE, SIZE)[product]
     if spots:
         for y, x in ((200, 220), (300, 300), (400, 380)):
-            photo[y : y + 4, x : x + 4] = WHITE
+            photo[y : y + 15, x : x + 15] = WHITE
     return photo, product
 
 
@@ -218,7 +218,7 @@ def test_small_background_coloured_spots_inside_the_product_are_product(
     truth = moved(laid(photo), 3, -4, 1.0)
     picture = drawing(photo, product, truth)
     # The model drew the spot wrong; the photo's own white spot goes back on.
-    x, y = (truth[:, :2] @ floats([302, 302]) + truth[:, 2]).round().astype(int)
+    x, y = (truth[:, :2] @ floats([307, 307]) + truth[:, 2]).round().astype(int)
     picture[y - 1 : y + 2, x - 1 : x + 2] = (200, 0, 0)
     drawn_by(monkeypatch, picture)
 
@@ -229,20 +229,57 @@ def test_small_background_coloured_spots_inside_the_product_are_product(
     assert min(red, green, blue) > 200
 
 
+def test_a_part_the_model_redrew_keeps_the_drawing_and_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    truth = moved(laid(photo), 4, 2, 1.0)
+    picture = drawing(photo, product, truth)
+    # The model painted over part of the product: the photo's pixels would not match the
+    # drawing's light there, so the drawing stays and the result says how much.
+    x, y = (truth[:, :2] @ floats([300, 300]) + truth[:, 2]).round().astype(int)
+    picture[y - 35 : y + 35, x - 35 : x + 35] = (200, 0, 0)
+    drawn_by(monkeypatch, picture)
+
+    result = made(photo)
+
+    assert result.lined_up
+    patch = opened(result.file)[y - 20 : y + 20, x - 20 : x + 20].astype(int)
+    assert np.abs(patch - picture[y - 20 : y + 20, x - 20 : x + 20]).max() < 3
+    assert result.drawn_share > new_place.NOTED_DRAWN_SHARE
+    assert "of the product kept the picture model's copy" in result.note
+
+
+def test_a_cleanly_pasted_product_says_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    drawn_by(monkeypatch, drawing(photo, product, moved(laid(photo), 4, 2, 1.0)))
+
+    result = made(photo)
+
+    assert result.lined_up
+    assert result.drawn_share < new_place.NOTED_DRAWN_SHARE
+    assert result.note == ""
+
+
 @pytest.mark.parametrize(
-    "background",
+    ("background", "reason"),
     [
-        pytest.param(lambda photo, product: scene(), id="no copy of the product"),
+        pytest.param(
+            lambda photo, product: scene(), "no matching points in the drawing", id="plain"
+        ),
         pytest.param(
             lambda photo, product: drawing(
                 photo, product, moved(laid(photo), 0, 0, 1.0), background=scene()
             )[:, ::-1].copy(),
+            "matching points",
             id="a mirrored copy",
         ),
     ],
 )
 def test_a_drawing_with_no_findable_copy_is_kept_as_drawn_and_said(
-    monkeypatch: pytest.MonkeyPatch, background: Callable[[np.ndarray, np.ndarray], np.ndarray]
+    monkeypatch: pytest.MonkeyPatch,
+    background: Callable[[np.ndarray, np.ndarray], np.ndarray],
+    reason: str,
 ) -> None:
     photo, product = photo_with()
     picture = background(photo, product)
@@ -251,20 +288,38 @@ def test_a_drawing_with_no_findable_copy_is_kept_as_drawn_and_said(
     result = made(photo)
 
     assert not result.lined_up
-    assert result.note
+    assert reason in result.note
     assert np.array_equal(opened(result.file), picture)
 
 
-def test_a_fit_too_loose_is_kept_as_drawn_and_said(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_photo_with_no_product_on_it_is_kept_as_drawn_and_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    drawn_by(monkeypatch, scene())
+
+    result = made(np.full((SIZE, SIZE, 3), WHITE, np.uint8))
+
+    assert not result.lined_up
+    assert result.note == "no product found in the photo"
+
+
+def test_a_copy_drawn_stretched_is_kept_as_drawn_with_its_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     photo, product = photo_with()
-    drawn_by(monkeypatch, drawing(photo, product, laid(photo)))
-    monkeypatch.setattr(new_place, "MOST_ERROR", -1.0)
+    stretched = laid(photo)
+    middle = stretched[1, 1] * SIZE / 2 + stretched[1, 2]
+    stretched[1, 1] *= 1.12  # 12% taller than wide: no single shift and size fits it
+    stretched[1, 2] = middle - stretched[1, 1] * SIZE / 2
+    picture = drawing(photo, product, stretched)
+    drawn_by(monkeypatch, picture)
 
     result = made(photo)
 
     assert not result.lined_up
-    assert "error" in result.note
-    assert result.error is not None
+    assert result.error is not None and result.error > new_place.MOST_ERROR
+    assert result.note == f"line-up error {result.error:.1f} px"
+    assert np.array_equal(opened(result.file), picture)
 
 
 def test_the_pasted_product_takes_the_drawings_warm_dim_light_and_stays_sharp(

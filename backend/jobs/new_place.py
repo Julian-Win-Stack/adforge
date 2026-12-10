@@ -6,7 +6,7 @@ product, cuts the real product out of the photo and pastes its own pixels over t
 shifted toward the copy's light so the room's warmth and soft shadows stay on it (#1506).
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -18,7 +18,7 @@ from gateway.gateway import edit_picture
 from jobs.models import Job
 
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
-from .real_photo import PixelsNotPasted, _saved, opened
+from .real_photo import PixelsNotPasted, opened_or_raise, save_picture
 
 Pixels = npt.NDArray[np.uint8]
 Floats = npt.NDArray[np.float32]
@@ -50,6 +50,10 @@ COARSE = 3
 # this many pixels.
 NEAR = 14
 FIT_THRESHOLD = 2.5
+MOST_SIFT_POINTS = 40000
+SIFT_CONTRAST = 0.015
+# A photo point and a drawing point further apart than this (SIFT descriptor distance) differ.
+MOST_DESCRIPTOR_DISTANCE = 300
 LEAST_POINTS = 12
 MOST_ERROR = 3.0
 # The room's light is carried onto the pasted pixels over this share of the frame's width.
@@ -59,6 +63,8 @@ LIGHT_STRENGTH = 0.85
 # many pixels, the drawing stays: that is the photo's leftover shadow, not product.
 AGREE_SPREAD = 6.0
 MOST_UNLIKE = 30.0
+# The result says so when the drawing was kept over more than this share of the product.
+NOTED_DRAWN_SHARE = 0.03
 
 
 @dataclass(frozen=True)
@@ -76,7 +82,9 @@ class NewPlace:
     """The starting picture and how it was made. `lined_up` False: the picture model's picture
     was kept as drawn, so the product in it is the model's copy, and `note` says why. `shift_x`,
     `shift_y` (frame pixels) and `scale` say where the copy sat against where the photo was laid;
-    `error` is the fit's median error in pixels over `points` matching points."""
+    `error` is the line-up's median error in pixels and `points` the matches it rests on.
+    `drawn_share`: the share of the product where the drawing was kept because it differed
+    widely from the photo (said in `note` when large)."""
 
     file: str
     prompt: str
@@ -87,6 +95,7 @@ class NewPlace:
     scale: float = 1.0
     error: float | None = None
     points: int = 0
+    drawn_share: float = 0.0
     note: str = ""
 
 
@@ -111,16 +120,10 @@ def make(
     centre_y: int,
     *,
     drawn_before: str | None = None,
-    before_drawing: Callable[[str], None] | None = None,
-    on_drawing: Callable[[], None] | None = None,
-    checkpoint_key: str | None = None,
 ) -> NewPlace:
     """The plain photo at `photo` in a drawn `place_and_light`, laid as `placement` says.
     `drawn_before` reuses a picture the model drew for this call before."""
-    try:
-        picture = opened(photo)
-    except (OSError, PIL.Image.DecompressionBombError) as error:
-        raise PixelsNotPasted("the photo file could not be opened") from error
+    picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
     placed = placement(picture.size, share, centre_y)
     prompt = PROMPT + " ".join(place_and_light.split())
     key = drawn_before
@@ -130,22 +133,18 @@ def make(
             picture.resize((placed.width, placed.height), PIL.Image.Resampling.LANCZOS),
             (placed.left, placed.top),
         )
-        canvas_file = _saved(canvas, "new-place-canvas.png")
-        if before_drawing is not None:
-            before_drawing(prompt)
-        if on_drawing is not None:
-            on_drawing()
         key = edit_picture(
-            job=job, purpose=PURPOSE, prompt=prompt, pictures=[canvas_file], keep_shape=True
+            job=job,
+            purpose=PURPOSE,
+            prompt=prompt,
+            pictures=[save_picture(canvas, "new-place-canvas.png")],
+            keep_shape=True,
         )
-    try:
-        drawn = opened(key)
-    except (OSError, PIL.Image.DecompressionBombError) as error:
-        raise PixelsNotPasted("the drawn picture could not be opened") from error
+    drawn = opened_or_raise(key, PixelsNotPasted, "the drawn picture")
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
 
     def as_drawn(note: str, error: float | None = None, points: int = 0) -> NewPlace:
-        file = _saved(drawn, "new-place-drawn.png", checkpoint_key=checkpoint_key)
+        file = save_picture(drawn, "new-place-drawn.png")
         return NewPlace(file, prompt, placed, False, error=error, points=points, note=note)
 
     own = _bgr(picture)
@@ -160,20 +159,19 @@ def make(
         ]
     )
     found = _line_up(own, mask, scene, start)
-    if found is None:
-        return as_drawn("too few matching points")
-    matrix, fit_error, points = found
-    if fit_error > MOST_ERROR:
-        return as_drawn(f"line-up error {fit_error:.1f} px", fit_error, points)
-    pasted = _pasted(own, mask, scene, matrix)
-    file = _saved(
-        PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
-        "new-place.png",
-        checkpoint_key=checkpoint_key,
+    if isinstance(found, str):
+        return as_drawn(found)
+    if found.error > MOST_ERROR:
+        return as_drawn(f"line-up error {found.error:.1f} px", found.error, found.points)
+    pasted, drawn_share = _pasted(own, mask, scene, found.matrix)
+    file = save_picture(
+        PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])), "new-place.png"
     )
     middle = _floats([own.shape[1] / 2, own.shape[0] / 2])
-    shift = _at(matrix, middle) - _at(start, middle)
-    scale = float(np.hypot(matrix[0, 0], matrix[1, 0]) / start[0, 0])
+    shift = _at(found.matrix, middle) - _at(start, middle)
+    note = ""
+    if drawn_share > NOTED_DRAWN_SHARE:
+        note = f"{drawn_share:.0%} of the product kept the picture model's copy"
     return NewPlace(
         file,
         prompt,
@@ -181,9 +179,11 @@ def make(
         True,
         shift_x=float(shift[0]),
         shift_y=float(shift[1]),
-        scale=scale,
-        error=fit_error,
-        points=points,
+        scale=float(np.hypot(found.matrix[0, 0], found.matrix[1, 0]) / start[0, 0]),
+        error=found.error,
+        points=found.points,
+        drawn_share=drawn_share,
+        note=note,
     )
 
 
@@ -238,39 +238,48 @@ def _background_colour(photo: Pixels) -> Floats:
     return np.asarray(np.median(corners, axis=0), np.float32)
 
 
-def _line_up(
-    photo: Pixels, mask: Pixels, scene: Pixels, start: Floats
-) -> tuple[Floats, float, int] | None:
-    """Where the drawing's copy of the product lies: a matrix from photo to frame pixels, its
-    median error in pixels and the number of points it rests on; None when it can't be found."""
+@dataclass(frozen=True)
+class _Fit:
+    """Photo pixels to frame pixels (a 2x3 matrix), the median distance in pixels between
+    where it sends each matched photo point and where that point was found in the drawing, and
+    how many matches the fit rests on."""
+
+    matrix: Floats
+    error: float
+    points: int
+
+
+def _line_up(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> _Fit | str:
+    """Where the drawing's copy of the product lies, or why it can't be found."""
     coarse = _coarse_place(photo, mask, scene, start)
     if coarse is None:
-        return None
-    sift = cv2.SIFT.create(nfeatures=40000, contrastThreshold=0.015)
+        return "no copy of the product found in the drawing"
+    sift = cv2.SIFT.create(nfeatures=MOST_SIFT_POINTS, contrastThreshold=SIFT_CONTRAST)
     photo_points, photo_descriptors = sift.detectAndCompute(
         cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY), cv2.dilate(mask, np.ones((25, 25), np.uint8))
     )
     scene_points, scene_descriptors = sift.detectAndCompute(
         cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY), None
     )
-    if photo_descriptors is None or scene_descriptors is None or not scene_points:
-        return None
+    if photo_descriptors is None or not photo_points:
+        return "no matching points on the photo's product"
+    if scene_descriptors is None or not scene_points:
+        return "no matching points in the drawing"
     where = _floats([point.pt for point in scene_points])
     sources: list[Sequence[float]] = []
     targets: list[Floats] = []
     for point, descriptor in zip(photo_points, photo_descriptors, strict=True):
-        expected = _at(coarse, _floats(point.pt))
-        near = np.flatnonzero(np.linalg.norm(where - expected, axis=1) < NEAR)
+        near = np.flatnonzero(np.linalg.norm(where - _at(coarse, _floats(point.pt)), axis=1) < NEAR)
         if len(near) == 0:
             continue
         distances = np.linalg.norm(scene_descriptors[near] - descriptor, axis=1)
         nearest = int(np.argmin(distances))
-        if distances[nearest] > 300:
+        if distances[nearest] > MOST_DESCRIPTOR_DISTANCE:
             continue
         sources.append(point.pt)
         targets.append(where[near[nearest]])
     if len(sources) < LEAST_POINTS:
-        return None
+        return f"only {len(sources)} matching points"
     source_array, target_array = _floats(sources), _floats(targets)
     matrix, inliers = cv2.estimateAffinePartial2D(
         source_array,
@@ -281,13 +290,12 @@ def _line_up(
         confidence=0.999,
     )
     if matrix is None or inliers is None or int(inliers.sum()) < LEAST_POINTS:
-        return None
-    fitted = np.asarray(matrix, np.float32)
-    kept = inliers.ravel() == 1
-    errors = np.linalg.norm(
-        source_array[kept] @ fitted[:, :2].T + fitted[:, 2] - target_array[kept], axis=1
-    )
-    return fitted, float(np.median(errors)), int(kept.sum())
+        return "the matching points fit no single shift and size"
+    fitted = _floats(matrix)
+    # Over every match, not just the fit's own points, so a copy the model drew bent or
+    # stretched shows as a large error.
+    errors = np.linalg.norm(source_array @ fitted[:, :2].T + fitted[:, 2] - target_array, axis=1)
+    return _Fit(fitted, float(np.median(errors)), int(inliers.sum()))
 
 
 def _coarse_place(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> Floats | None:
@@ -353,9 +361,9 @@ def _coarse_place(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> 
     return best
 
 
-def _pasted(photo: Pixels, mask: Pixels, scene: Pixels, matrix: Floats) -> Pixels:
+def _pasted(photo: Pixels, mask: Pixels, scene: Pixels, matrix: Floats) -> tuple[Pixels, float]:
     """The photo's product pixels laid over the drawing at `matrix`, shifted toward the
-    drawing's light underneath."""
+    drawing's light underneath; with the share of the product where the drawing was kept."""
     height, width = scene.shape[:2]
     scale = float(np.hypot(matrix[0, 0], matrix[1, 0]))
     flags = cv2.INTER_AREA if scale < 0.7 else cv2.INTER_LANCZOS4
@@ -380,6 +388,9 @@ def _pasted(photo: Pixels, mask: Pixels, scene: Pixels, matrix: Floats) -> Pixel
     agree = cv2.morphologyEx(
         (unlike < MOST_UNLIKE).astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)
     )
-    alpha = alpha * (cv2.GaussianBlur(agree, (0, 0), 2.0).astype(np.float32) / 255.0)[..., None]
+    kept = (cv2.GaussianBlur(agree, (0, 0), 2.0).astype(np.float32) / 255.0)[..., None]
+    product = alpha[..., 0] > 0.5
+    drawn_share = float((kept[..., 0][product] < 0.5).mean()) if product.any() else 0.0
+    alpha = alpha * kept
     out = lit * alpha + scene.astype(np.float32) * (1 - alpha)
-    return np.asarray(np.clip(out, 0, 255), np.uint8)
+    return np.asarray(np.clip(out, 0, 255), np.uint8), drawn_share
