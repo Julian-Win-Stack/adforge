@@ -1,5 +1,6 @@
 """One-agent chats receive each playbook at the tool boundary where it applies."""
 
+import re
 from typing import Any
 
 import pytest
@@ -111,9 +112,9 @@ def test_the_scene_and_people_tips_on_the_page_give_small_acting_examples(
     page = ToolCall.objects.get(tool="read_page").result
     assert playbooks.read("setting-the-scene") in page
     assert playbooks.read("people") in page
-    tips = page.lower()
+    tips = (playbooks.read("setting-the-scene") + playbooks.read("people")).lower()
+    assert not re.search(r"\bhugs?\b", tips)
     for big in (
-        "a hug",
         "hand to the chest",
         "lively prompt",
         "strong action",
