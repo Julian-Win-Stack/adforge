@@ -64,4 +64,4 @@ class CardAdmin(admin.ModelAdmin[Card]):
 class CardPageAdmin(admin.ModelAdmin[CardPage]):
     """Stripe card pages opened for shops, and what each agreed to when it tapped."""
 
-    list_display = ["user", "stripe_id", "opened_at", "recorded_at"]
+    list_display = ["user", "kind", "stripe_id", "opened_at", "recorded_at"]

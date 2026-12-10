@@ -23,6 +23,7 @@ urlpatterns = [
     path("people/charge/", api.ChargeTheCards.as_view()),
     path("card/", api.CardPage.as_view()),
     path("card/check/", api.CardCheck.as_view()),
+    path("pay/", api.PayPage.as_view()),
     path("stripe-webhook/", api.StripeWebhook.as_view()),
     path("offer/", api.Offer.as_view()),
     path("terms/", api.Terms.as_view()),

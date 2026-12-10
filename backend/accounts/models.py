@@ -289,7 +289,17 @@ class CardPage(models.Model):
     """A Stripe card page opened for an account (spec #1544): what the shop agreed to when it
     tapped the button, kept until Stripe says the page finished and it becomes a Card."""
 
+    CARD = "card"
+    PAY = "pay"
+
     stripe_id = models.CharField(max_length=255, unique=True, help_text="Checkout session id.")
+    kind = models.CharField(
+        max_length=8,
+        choices=[(CARD, "Saves a card"), (PAY, "Takes a payment")],
+        default=CARD,
+        help_text="A card page saves a card; a pay page (after launch, or after a failed "
+        "charge) takes the payment at once.",
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="card_pages"
     )
@@ -312,6 +322,11 @@ class CardPage(models.Model):
 
     def __str__(self) -> str:
         return f"Card page {self.stripe_id} for {self.user}"
+
+    @property
+    def takes_payment(self) -> bool:
+        """A pay page: it takes the payment at once instead of saving a card."""
+        return self.kind == self.PAY
 
 
 class Card(models.Model):

@@ -622,8 +622,16 @@ export async function startCardPage(sessionId: string): Promise<string> {
   return (await readJson<{ url: string }>(response)).url;
 }
 
-/** Back from the Stripe card page: the server keeps a card it saved, and answers the line
- * to show once (null when no card is on file) and the chat's limit. */
+/** A limited account taps Pay in this chat, after launch or after a failed charge (spec
+ * #1544): answers the Stripe pay page to send the browser to. It comes back to the chat. */
+export async function startPayPage(sessionId: string): Promise<string> {
+  const response = await apiFetch("/api/auth/pay/", jsonRequest("POST", { session: sessionId }));
+  return (await readJson<{ url: string }>(response)).url;
+}
+
+/** Back from a Stripe card or pay page: the server keeps a card it saved or a payment it
+ * took, and answers the line to show once (null unless an unpaid card is on file) and the
+ * chat's limit. */
 export async function checkCard(
   sessionId: string,
 ): Promise<{ savedLine: string | null; limit: FreeAdsLimit | null }> {

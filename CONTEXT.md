@@ -45,11 +45,11 @@ The offer a limited account is shown when it runs out of ads (spec #1544): add a
 _Avoid_: Plan, subscription, pricing tier
 
 **Card on file**:
-A card a shop saved through Stripe for the founding offer, not charged yet. Staff can remove it; a removed card is never charged.
+A card a shop saved through Stripe for the founding offer, not charged yet. Staff can remove it; a removed card is never charged. After launch a shop with no card pays on a Stripe pay page instead; that keeps a Card that is already paid, with no saved card behind it (blank brand and last 4).
 _Avoid_: Subscription, payment
 
 **Month**:
-30 days of founding-offer ads: back to back from the card being saved until launch, then one paid month from the payment.
+30 days of founding-offer ads: back to back from the card being saved until launch, then one paid month from the payment (the launch-day charge, or paying in the app). A shop that pays in the app after launch gets only the paid month.
 _Avoid_: Billing cycle, period
 
 **Launch day**:
