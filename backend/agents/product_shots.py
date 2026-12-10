@@ -1,6 +1,7 @@
-"""Draw an ad's product shots in one wide picture, side by side, and cut it into each scene's
-starting picture (prototype #1519). Shots drawn together share the product, the person and
-the room; shots drawn apart do not."""
+"""Draw an ad's product shots in one wide picture, side by side, as a guide for the people,
+room and light; then draw each shot alone at full size from the real product photo first and
+its panel second (prototype #1519). The wide picture is never filmed or cut into a starting
+picture: a panel enlarged to the frame is soft."""
 
 import io
 from typing import Any, Literal
@@ -12,7 +13,7 @@ from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field
 
 from adforge import file_store
-from gateway.gateway import edit_picture
+from gateway.gateway import EDIT_SIZE, edit_picture
 from gateway.models import ModelCall
 from jobs import cut_and_send, job_locks, library_items, product_look
 from jobs.models import Job, ProducedItem, Scene, SceneStep
@@ -29,11 +30,11 @@ from .scene_agent.picture_check import check
 from .scene_prompts import PRODUCT_DESIGN_LINE
 
 PURPOSE = "draw_product_shots"
+SHOT_PURPOSE = "draw_product_shot"
 PANEL_TOOL = "draw_product_shot_panel"
 PANEL_AGENT = "producer_panel"
 WIDE_LOCK = 18
 MOST_PANELS = 4
-PANEL_SIZE = (1152, 2048)
 # The share of a panel's width trimmed off each side, for the dividing line.
 TRIM = 0.012
 
@@ -73,15 +74,17 @@ class Redo(BaseModel):
 
 
 class DrawProductShots(AdTool):
-    """Draw an ad's product shots together in one wide picture, side by side, each in its own
-    tall panel; code cuts it into each scene's starting picture, and each is checked and
-    arrives like a drawn picture. Shots drawn together share the product, the person and the
-    room; shots drawn apart (draw_scene_picture) do not. Three or four shots are one picture;
-    five or more go as a second wide picture that gets the first as a guide. Code adds the
-    shop's real photos of the product and the look line. A shot that does not show the product
-    is drawn with draw_scene_picture. To redo shots from a wide picture, give redo instead of
-    shots: code draws the whole wide picture again with the kept one as a guide (same people,
-    room, light and product) and replaces only the listed scenes' starting pictures."""
+    """Draw an ad's product shots. Code first draws them together in one wide picture, side by
+    side, each in its own tall panel: a guide that keeps the people, clothes, room and light
+    the same from shot to shot. Code then draws each shot alone at full size from the shop's
+    real product photo first and that shot's panel second, plus the look line, because a panel
+    filmed as it is comes out soft. Each full-size picture is checked and arrives like a drawn
+    picture. Two to four shots share one wide picture; five or more go as a second wide
+    picture that gets the first as a guide. Shots in different places can be listed together,
+    each with its own place in its description. A shot that does not show the product is drawn
+    with draw_scene_picture. To redo a shot, give redo instead of shots: code draws only that
+    shot again at full size from its same panel with your change; the wide picture and the
+    other shots stay as they are."""
 
     name = "draw_product_shots"
     people_place_light: str = Field(
@@ -115,8 +118,9 @@ class DrawProductShots(AdTool):
                     self._start_panel(call, spec, index, shot)
                     started.append(shot["scene"])
             call.result = (
-                f"Started the wide picture for scenes {', '.join(map(str, started))}. Each "
-                "scene's starting picture arrives on its own, cut from it and checked."
+                f"Started scenes {', '.join(map(str, started))}. Each scene's starting picture "
+                "is drawn alone at full size from the real photo and its panel of the wide "
+                "guide picture, checked, and arrives on its own."
             )
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
@@ -168,25 +172,9 @@ class DrawProductShots(AdTool):
         )
         if spec is None:
             raise Refused("No one wide picture holds all these scenes. Redo them from one.")
-        kept = drawn_wide(spec["group"])
-        if kept is None:
+        if drawn_wide(spec["group"]) is None:
             raise Refused("That wide picture isn't drawn yet. Wait for its starting pictures.")
-        shots = []
-        for shot in spec["shots"]:
-            if shot["scene"] in wanted:
-                shot = {
-                    **shot,
-                    "description": f"{shot['description']} Change: {wanted[shot['scene']]}",
-                }
-            shots.append(shot)
-        return {
-            "group": f"{call.pk}-redo",
-            "people_place_light": spec["people_place_light"],
-            "cast": spec["cast"],
-            "shots": shots,
-            "guide_key": kept,
-            "only": sorted(wanted),
-        }
+        return {**spec, "only": sorted(wanted), "changes": {str(k): v for k, v in wanted.items()}}
 
     def _start_panel(
         self, call: ToolCall, spec: dict[str, Any], index: int, shot: dict[str, Any]
@@ -362,10 +350,41 @@ def cut_panel(wide_key: str, count: int, index: int) -> str:
     step = width / count
     trim = step * TRIM
     box = (round(step * index + trim), 0, round(step * (index + 1) - trim), height)
-    panel = picture.crop(box).resize(PANEL_SIZE, PIL.Image.Resampling.LANCZOS)
+    panel = picture.crop(box)
     out = io.BytesIO()
     panel.save(out, format="PNG")
     return file_store.save("wide_panel.png", out.getvalue())
+
+
+def _shot_prompt(
+    job: Job, spec: dict[str, Any], index: int, lines: list[str], panel_line: str
+) -> str:
+    shot = spec["shots"][index]
+    words = one_agent_scenes.listed_words(shot.get("product_words"))
+    piece = (
+        f" This shot shows the piece in library photo {shot['product_photo']}."
+        if shot.get("product_photo")
+        else ""
+    )
+    change = (spec.get("changes") or {}).get(str(shot["scene"]))
+    parts = [
+        *lines,
+        panel_line,
+        "Draw this one shot as one complete, sharp vertical phone photo.",
+        f"People, place and light: {spec['people_place_light']}",
+        f"This shot: {shot['description']}{piece}",
+        f"Real size in this shot: {shot['real_size']}",
+        f"Words printed on the product, exactly as written:\n{words}" if words else "",
+        (
+            f"Change from the guide: {change} Where this change differs from the guide, the "
+            "change wins."
+            if change
+            else ""
+        ),
+        product_look.drawing_line(job),
+        PRODUCT_DESIGN_LINE,
+    ]
+    return "\n".join(part for part in parts if part)
 
 
 def draw_panel(step: SceneStep) -> ProducedItem:
@@ -379,9 +398,35 @@ def draw_panel(step: SceneStep) -> ProducedItem:
     panel = PanelPicture.model_validate(call.arguments)
     spec = panel.wide["spec"]
     index = panel.wide["index"]
-    wide_key, prompt = wide_picture(scene, panel, spec)
-    key = cut_panel(wide_key, len(spec["shots"]), index)
+    wide_key, _ = wide_picture(scene, panel, spec)
+    panel_key = cut_panel(wide_key, len(spec["shots"]), index)
     photos, changes = _product_photos(scene, panel)
+    panel_number = len(photos) + 1
+    panel_line = (
+        f"Image {panel_number}: the guide for this shot, cut from a wide picture of this ad's "
+        "shots. Keep its people, clothes, room, light, framing and pose, and draw the shot again "
+        "as one complete, sharp photo. The product's look comes from the real photos and the "
+        "written look, not from this guide."
+    )
+    cast = _cast_pictures(scene, panel, panel_number + 1)
+    files = [photo.file for photo in photos] + [panel_key] + [picture.file for picture in cast]
+    lines = [photo.line for photo in photos] + [picture.line for picture in cast]
+    prompt = with_ad_look(scene.job, _shot_prompt(scene.job, spec, index, lines, panel_line))
+    SceneStep.objects.filter(pk=step.pk, prompt="").update(prompt=prompt)
+    key = edit_picture(
+        job=scene.job,
+        purpose=SHOT_PURPOSE,
+        prompt=prompt,
+        pictures=files,
+        size=EDIT_SIZE,
+        details={
+            "group": spec["group"],
+            "scene": panel.scene,
+            "panel_index": index,
+            "panel_key": panel_key,
+            "wide_key": wide_key,
+        },
+    )
     colour = cut_and_send.planned_colour(scene)
     ruling = check(
         scene.job,
@@ -392,13 +437,16 @@ def draw_panel(step: SceneStep) -> ProducedItem:
         starting=scene,
         making="starting picture",
     )
+    guide_panel = SelectedPhoto(
+        file=panel_key, line=f"Image {panel_number}: this shot's panel of the wide guide picture."
+    )
     return keep_picture(
         call,
         key,
         prompt=prompt,
         window=window,
         ruling=ruling,
-        photos=[*photos, *_cast_pictures(scene, panel, len(photos) + 1)],
+        photos=[*photos, guide_panel, *cast],
         colour=colour,
         form={
             "description": panel.description,
@@ -407,7 +455,9 @@ def draw_panel(step: SceneStep) -> ProducedItem:
                 "group": spec["group"],
                 "panels": len(spec["shots"]),
                 "index": index,
+                "panel_key": panel_key,
                 "size": wide_size(len(spec["shots"])),
+                "redo_change": (spec.get("changes") or {}).get(str(panel.scene)),
                 "guide": spec.get("guide_key")
                 or (drawn_wide(spec["guide_spec"]["group"]) if spec.get("guide_spec") else None),
             },

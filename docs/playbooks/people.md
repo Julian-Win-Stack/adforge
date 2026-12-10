@@ -37,7 +37,7 @@ This playbook gives advice. A line that code checks says so.
 ## Filming people
 
 - Start the person who carries the ad from a candid phone picture in the scene, with real-looking skin.
-- `draw_product_shots` draws an ad's product shots in one wide picture, side by side, and code cuts each shot's starting picture from its panel. Shots drawn together keep the same product, person, room and light; shots drawn one at a time with `draw_scene_picture` don't. A bad panel is redone with the same tool's `redo`, which draws the wide picture again from the kept one and replaces only that shot.
+- `draw_product_shots` first draws an ad's product shots together in one wide picture, a guide that keeps the people, clothes, room and light the same from shot to shot. Code then draws each shot alone at full size from the shop's real photo first and that shot's panel second, because a panel filmed as it is comes out soft. Shots in different places can be listed together, each with its place in its description. A bad shot is redone alone with the same tool's `redo`, from its same panel; the wide picture and the other shots stay.
 - Alternate product shots with people-only shots, where people move more naturally.
 - Cut people-only shots on the action. Give them a specific prompt.
 - People filmed between two fixed frames go stiff. Give them one clear movement.
