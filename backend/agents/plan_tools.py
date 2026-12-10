@@ -358,7 +358,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
         if (
             not answer.get("owner_idea")
             and isinstance(idea, dict)
-            and face_kind(idea) not in (None, "face_shows_feeling")
+            and face_kind(idea) not in (None, "face_in_view")
         ):
             if face is not None:
                 self._changed.append(FACE_LEFT_OUT)
@@ -742,14 +742,17 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
     key_moment_action: PlanWords | None = Field(
         default=None,
         description="What happens on screen in that scene when the feeling lands, and who "
-        "does it. Leave it null to keep the saved words or use the chosen idea's key moment "
+        "does it. Shown emotion is where the video model looks most fake, so this is usually "
+        "the one scene that shows it, asked small; in the other scenes people do something "
+        "with the product. The owner's words decide when they ask for more. "
+        "Leave it null to keep the saved words or use the chosen idea's key moment "
         "when none has been saved.",
     )
     key_moment_face: CastName | None = Field(
         default=None,
         description="When a person carries the feeling at the key moment, whose face stays in "
         "view then. Name a cast member listed in that scene's people. Usually given when the "
-        "chosen idea's face_on_screen box says face_shows_feeling. Leave it null for "
+        "chosen idea's face_on_screen box says face_in_view. Leave it null for "
         "people_without_face or no_one, or when the owner asks to hide faces. On a replan, "
         "null keeps the saved name if the same scene still lists that person.",
     )

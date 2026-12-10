@@ -333,3 +333,10 @@ Evidence (R11 p03, p05 clip 4301, p09 clip 4239): the same picture retried faile
 - Julian's grades: `runs/round-*/julian-grades/` and `runs/hand-rounds/` in the project files.
 - Decisions: `decisions/` in the project files.
 - In this repo: `docs/lessons.md`, `docs/creatify-ad-lessons.md` §2, `docs/adr/0011`, `docs/adr/0012`, `docs/adr/0012-legacy/`.
+
+## Plays face and feeling words bigger than written (prototype)
+
+- **What H3 does:** a written smile comes out as a wide grin, "her eyes fill" comes out as crying. In live chats of Dec 6 to 8 2026, about 1 in 6 film requests with a person asked for big acting in words, and the owner graded those ads as staged.
+- **How we get around it:** the film form's `actions` box tells the Producer the fact: one small move and a relaxed face where a person shows emotion; hands and body, no face words, elsewhere. The idea form's key-moment box says an ad shows emotion as little as its story needs.
+- **Proof:** refilms that asked for "small, relaxed smile" and "calm, natural, small movements and a relaxed face" drew no note.
+- **Status:** prototype branch only (spec #1484); no check, no refusal; no graded round yet.

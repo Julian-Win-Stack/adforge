@@ -293,7 +293,13 @@ class FilmScene(AdTool):
     )
     actions: str = Field(
         default="",
-        description="What happens from the first frame to the last, in time order.",
+        description="What happens from the first frame to the last, in time order. The "
+        "video model plays face and feeling words bigger than they are written: a written "
+        "smile comes out as a wide grin, 'her eyes fill' comes out as crying. So where a "
+        "person shows emotion, write one small move and a relaxed face; where people are just "
+        "doing something with the product, say what the hands and body do and leave face "
+        "words out. When the owner asks for a bigger reaction or a specific gesture, their "
+        "words decide.",
     )
     sounds: str = Field(
         description="A short list of the sounds in the scene apart from speech. Code sends "

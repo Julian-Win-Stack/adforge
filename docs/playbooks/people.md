@@ -39,8 +39,8 @@ This playbook gives advice. A line that code checks says so.
 - Start the person who carries the ad from a candid phone picture in the scene, with real-looking skin.
 - For worn products or several looks, make one picture with the looks side by side, with the same person and room. Film each shot from its panel.
 - Alternate product shots with people-only shots, where people move more naturally.
-- Cut people-only shots on the action. Give them a specific, lively prompt.
-- People filmed between two fixed frames go stiff. Give them a strong action.
+- Cut people-only shots on the action. Give them one specific movement.
+- People filmed between two fixed frames go stiff. Give them one clear movement.
 - Match the energy the owner asked for.
 
 ## When the product is in view
@@ -51,6 +51,6 @@ This playbook gives advice. A line that code checks says so.
 ## Two people in one picture
 
 - Give each person a different job. Extra hands, blended faces and duplicated objects can show up in a group picture, so start with two or three people at most, say what each person's hands are doing, and inspect the picture at full size before filming.
-- Touching is fine and can carry the feeling: a hand on a shoulder, hand over hand, a fingertip on the product. Name whose hand touches what.
+- Touching is fine and can carry the feeling: a hand on a shoulder, a hand passing the product, a fingertip on the product. Name whose hand touches what.
 - Viewers and the picture and video models can read two adults of about the same age as a couple when they lean on each other for a while or hold a long look. When they are friends or relatives, say who they are to each other in the starting picture and film requests, and choose their actions with that in mind.
 - When a face appears in several scenes, save one plain portrait in soft, even light, or one whole-person picture when they wear the product. Use the saved picture for every scene with that person. A fresh description alone can let the face drift from one image to the next. When the face is barely seen, keep the words for hair, clothes, place and light the same between requests.
