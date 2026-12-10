@@ -372,6 +372,22 @@ The shop's offers in its own words, including bundles of the product, guarantees
 **Product card**:
 The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
 
+**Look line**:
+The app's written description of what the product really looks like: one per product, shared by every ad of the chat. Written once by the **writer** from the product's **real photos** in fixed parts (what it is, parts, size, proportions, depth, edges and surface, how the parts join, what most products of its kind have that it doesn't, colour and material, printed words, sides the photos show, anything else), saved as those parts and joined by code. The Product card shows it to the Producer, and code adds it to every drawing of the product.
+_Avoid_: Product description, look (the ad's **Look** is something else)
+
+**Writer** (of the look line):
+The model call that writes the look line. It is not the Producer.
+
+**Real photo** (of the product, for the look line):
+A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line.
+
+**Measuring photo**:
+The one real photo the look line's proportions are measured on: the one that shows the product largest and sharpest, front on, in its true colour.
+
+**Measuring cut**:
+The product cut out of the measuring photo and enlarged, so the writer can read its proportions.
+
 **Product photo**:
 A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.
 _Avoid_: Image, picture (for these), asset

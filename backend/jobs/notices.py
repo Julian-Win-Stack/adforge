@@ -200,6 +200,8 @@ FIRST_REPLY_FAILED = _developer("first_reply_failed", product_wide=True)
 SAVED_DECLARED_DATA_UNREADABLE = _developer("saved_declared_data_unreadable", product_wide=True)
 PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_wide=True)
 PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)
+# The look line couldn't be written (jobs.product_look): drawings of the product go without it.
+PRODUCT_LOOK_FAILED = _developer("product_look_failed", product_wide=True)
 SHOP_LOGO_MISSING = _developer("shop_logo_missing", failure=False, product_wide=True)
 PAGE_BRANDING_FAILED = _developer("page_branding_failed", product_wide=True)
 PAGE_BRANDING_RECOVERED = _developer("page_branding_recovered", failure=False, product_wide=True)

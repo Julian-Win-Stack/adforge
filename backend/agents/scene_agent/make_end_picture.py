@@ -11,7 +11,7 @@ from agents.models import ToolCall
 from agents.scene_prompts import PictureEdit, edit_prompt
 from gateway.gateway import edit_picture
 from gateway.types import Image
-from jobs import cut_and_send
+from jobs import cut_and_send, product_look
 from jobs.models import ProducedItem, SceneAgentRun, SceneStep
 from jobs.scene_look import with_ad_look
 
@@ -54,7 +54,15 @@ def make_end_picture(
         key = str(previous.output["file"])
         prompt = str(previous.handoff["prompt"])
     else:
-        prompt = with_ad_look(scene.job, edit_prompt(form, [photo.line for photo in sent]))
+        # An end picture of a product shot carries the product's look line, as its start did.
+        look = (
+            product_look.drawing_line(scene.job)
+            if product_look.shows_product(
+                scene.job, ((photo.library_number, photo.page_view) for photo in photos)
+            )
+            else ""
+        )
+        prompt = with_ad_look(scene.job, edit_prompt(form, [photo.line for photo in sent], look))
         mark_picture_request(step, prompt)
         key = edit_picture(
             job=scene.job,

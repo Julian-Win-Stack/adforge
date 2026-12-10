@@ -109,8 +109,9 @@ class PictureEdit:
 NO_SILENT_VOCALS = "no speech, murmurs, or vocal sounds."
 
 
-def edit_prompt(edit: PictureEdit, picture_jobs: Sequence[str]) -> str:
-    """Image 1 is the picture being edited; reference jobs start with Image 2."""
+def edit_prompt(edit: PictureEdit, picture_jobs: Sequence[str], look: str = "") -> str:
+    """Image 1 is the picture being edited; reference jobs start with Image 2. `look` is the
+    line code adds on the product's look (jobs.product_look), after the edit's own words."""
     keep = "; ".join(
         item.strip().rstrip(".")
         for item in edit.keep
@@ -124,6 +125,7 @@ def edit_prompt(edit: PictureEdit, picture_jobs: Sequence[str]) -> str:
                 f"Change only this: {_box(edit.change)}" if _box(edit.change) else "",
                 "Keep everything else as it is in image 1.",
                 *map(_box, picture_jobs),
+                look,
                 PRODUCT_DESIGN_LINE,
             ],
         )

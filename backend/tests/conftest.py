@@ -52,7 +52,15 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, beat_tracking, notices, on_screen_check, product_card, sharpen
+from jobs import (
+    assembly,
+    beat_tracking,
+    notices,
+    on_screen_check,
+    product_card,
+    product_look,
+    sharpen,
+)
 from jobs.library import SentList
 from jobs.models import Job, LibraryItem
 from jobs.pace import END_CARD_SECONDS, h3_clip_seconds
@@ -755,6 +763,8 @@ def fake_model(
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
+    fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
+    fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
     with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
@@ -782,6 +792,27 @@ def keep_film_if_ready(request: TurnRequest, *, retry_failure: bool = False) -> 
     )
 
 
+# The look line's two calls (jobs.product_look), answered for every test that doesn't script
+# them: the measuring photo is library photo 1, the product filling its middle.
+MEASURED_FIRST_PHOTO = {"photo": 1, "box": {"left": 0.1, "top": 0.1, "right": 0.9, "bottom": 0.9}}
+LOOK_WRITTEN = {
+    "what_it_is": "A round stoneware mug with one loop handle",
+    "parts": "the cup and one handle",
+    "size": "about 10 cm tall, about the height of a hand",
+    "proportions": "about as wide as it is tall; the handle is a third of the height",
+    "depth": "a round solid body, not flat",
+    "edges_and_surface": "a rounded rim and a glossy glaze",
+    "joins": "the handle joins the side at its top and bottom",
+    "missing": "no lid and no saucer",
+    "colour_and_material": "green stoneware, not blue",
+    "printed_words": "none",
+    "sides": "front and side; no photo shows the bottom",
+    "anything_else": "",
+    "use_line": "An adult holds it by the handle and drinks from it.",
+    "measures": [{"name": "mug width / mug height", "share": 0.95}],
+}
+
+
 def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:
     words, _, declared = request.handoff.model_dump()["page_text"].partition(DECLARED_DATA_HEADING)
     details = json.loads(declared.split("\n", 1)[0]) if declared else {}
@@ -799,8 +830,13 @@ def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:
 @contextmanager
 def _product_card_workers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Join the reads before the fake model exits and Django clears the test database."""
-    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
+    with (
+        monkeypatch.context() as patch,
+        ThreadPoolExecutor(max_workers=1) as pool,
+        ThreadPoolExecutor(max_workers=1) as looks,
+    ):
         patch.setattr(product_card, "_reading", pool)
+        patch.setattr(product_look, "_writing", looks)
         yield
 
 

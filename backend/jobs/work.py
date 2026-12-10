@@ -90,6 +90,7 @@ from . import (
     photos,
     picker_grids,
     product_card,
+    product_look,
     product_options,
     reference_photos,
     side_photos,
@@ -1051,7 +1052,7 @@ def keep_page(
     *,
     pasted: bool = False,
 ) -> None:
-    """Store the accepted page and schedule its Product card and shop branding."""
+    """Store the accepted page and schedule its Product card, look line and shop branding."""
     from .tasks import queue_page_branding
 
     product = job.product
@@ -1089,6 +1090,8 @@ def keep_page(
         job.save(update_fields=["status"])
         if card_fields:
             transaction.on_commit(lambda: product_card.resume(job))
+        # The look line is written from the page's real photos, already in the library.
+        transaction.on_commit(lambda: product_look.start(job))
         queue_page_branding(job, product.page_html_key, download.charset)
 
 

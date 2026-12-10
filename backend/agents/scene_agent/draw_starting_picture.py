@@ -24,6 +24,7 @@ from jobs import (
     library_items,
     notices,
     on_screen_check,
+    product_look,
     scene_references,
     side_photos,
     step_lines,
@@ -287,14 +288,24 @@ def draw_starting_picture(
                 if is_key_moment and scene.job.key_moment_face
                 else ""
             )
+            # Code adds the product's look line, written once from its real photos, to a
+            # picture that draws the product (ADR 0030); a drawing waits for it.
+            look = (
+                product_look.drawing_line(scene.job)
+                if product_look.shows_product(
+                    scene.job, ((photo.library_number, photo.page_view) for photo in evidence)
+                )
+                else ""
+            )
             prompt = (
-                edit_prompt(form, jobs)
+                edit_prompt(form, jobs, look)
                 if isinstance(form, PictureEdit)
                 else "\n".join(
                     part
                     for part in [
                         *jobs,
                         form.description,
+                        look,
                         action,
                         face,
                         setting,

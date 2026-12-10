@@ -18,6 +18,7 @@ from jobs import (
     page_branding,
     photos,
     product_card,
+    product_look,
     product_options,
     step_lines,
 )
@@ -310,6 +311,8 @@ class ReadPage(Tool):
             # job's library: they join it now.
             add_kept_photos(job)
             product_card.resume(job)
+            # A product read before the look line existed, or left pending by a restart.
+            product_look.start(job)
             if page_video_watch.resume(job, retry_failed=True):
                 return (
                     f"{self.link} was already read for this ad. "
@@ -325,7 +328,11 @@ class ReadPage(Tool):
             product = job.product
             changed_link = product.product_url != self.link
             with page_video_watch.resetting_page(job, replace_gallery=changed_link):
-                discarded_card = product_card.clear(product) if changed_link else []
+                discarded_card = (
+                    [*product_card.clear(product), *product_look.clear(product)]
+                    if changed_link
+                    else []
+                )
                 product.product_url = self.link
                 product.page_text = ""
                 product.page_reviews = []
