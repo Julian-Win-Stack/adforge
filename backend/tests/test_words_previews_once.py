@@ -1,4 +1,5 @@
-"""The words page's previews reach the Producer once while unchanged, one frame 720 px wide."""
+"""The words page's previews reach the Producer once while unchanged: one frame 720 px wide,
+or a filmed scene's three frames 400 px wide each, side by side."""
 
 from collections.abc import Callable
 from dataclasses import replace
@@ -22,7 +23,7 @@ from gateway.types import Summary, ToolUse
 from jobs import assembly, words_page
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from .conftest import ScriptedProducer
+from .conftest import ScriptedProducer, recorded
 from .test_ad_words import _ready_ad
 from .test_assembly import clip
 from .test_mixed_assembly import _finished_clip
@@ -31,6 +32,9 @@ from .test_producer_summary import _BLOCK, _READ, _check, _summary_reply
 pytestmark = pytest.mark.django_db(transaction=True)
 
 STRIP = "End card first second, left to right"
+SCENE_1 = "Scene 1 words at 0.5, 1 and 1.5 seconds, left to right"
+SCENE_2 = "Scene 2 words at 0.5, 1 and 1.5 seconds, left to right"
+SCENE_STRIP = (3 * 400 + 2 * 8, 711)
 
 
 def _frame(colour: tuple[int, int, int, int], size: tuple[int, int] = (1080, 1920)) -> bytes:
@@ -62,7 +66,8 @@ def _drawing(monkeypatch: pytest.MonkeyPatch) -> None:
                     (STRIP, _frame((240, 230, 210, 255), (648, 384))),
                 ),
                 scene_previews=tuple(
-                    (scene, 1.0, _frame(colour)) for scene, colour in colours.items()
+                    (scene, tuple((second, _frame(colour)) for second in (0.5, 1.0, 1.5)))
+                    for scene, colour in colours.items()
                 ),
             )
         )
@@ -118,8 +123,8 @@ def test_the_same_page_again_sends_none_of_its_previews_again(
         "Words page at 3 seconds",
         "End card held",
         STRIP,
-        "Scene 1 words at 1 seconds",
-        "Scene 2 words at 1 seconds",
+        SCENE_1,
+        SCENE_2,
     ]
     assert [picture.label for picture in first.pictures] == labels
     assert not second.pictures
@@ -127,7 +132,16 @@ def test_the_same_page_again_sends_none_of_its_previews_again(
     stored = ToolCall.objects.filter(tool="write_words_page").order_by("pk")
     assert stored[0].pictures == stored[1].pictures
     sizes = {picture.label: _size(picture.key) for picture in first.pictures}
-    assert sizes == {label: (720, 1280) for label in labels} | {STRIP: (648, 384)}
+    assert sizes == {label: (720, 1280) for label in labels} | {
+        STRIP: (648, 384),
+        SCENE_1: SCENE_STRIP,
+        SCENE_2: SCENE_STRIP,
+    }
+    assert (
+        "Words pictures for scenes 1 and 2: the shot with its words when they have arrived, in "
+        "the middle and at the last moment they are on, left to right. Check the words against "
+        "the product in every frame"
+    ) in first.result
 
 
 def test_a_picture_repeated_within_one_answer_is_sent_once_and_named(
@@ -165,9 +179,9 @@ def test_only_the_changed_scene_preview_is_sent_again(
 
     first, second = _answers(fake_model)
     assert len(first.pictures) == 6
-    assert [picture.label for picture in second.pictures] == ["Scene 2 words at 1 seconds"]
+    assert [picture.label for picture in second.pictures] == [SCENE_2]
     assert second.pictures[0].key not in {picture.key for picture in first.pictures}
-    assert f"Scene 1 words at 1 seconds {SHOWN_EARLIER}" in second.result
+    assert f"{SCENE_1} {SHOWN_EARLIER}" in second.result
     assert f"End card held {SHOWN_EARLIER}" in second.result
 
 
@@ -252,4 +266,30 @@ def test_unchanged_previews_are_sent_again_once_a_summary_removed_them(
     *_, again = _answers(fake_model)
     assert [picture.key for picture in again.pictures] == [
         picture.key for picture in first.pictures
+    ]
+
+
+def test_a_clip_that_cannot_be_read_shows_the_words_alone_and_is_recorded(
+    ready: Job,
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    monkeypatch: pytest.MonkeyPatch,
+    api: Any,
+) -> None:
+    def unreadable(*_: Any) -> bytes:
+        raise assembly.AssemblyFailed("no picture")
+
+    monkeypatch.setattr(assembly, "picture_at_words_time", unreadable)
+    producer.told("Put the words on.", _write("<p>One</p><p>Two</p>"), "The words are on.")
+
+    [answer] = _answers(fake_model)
+    scene = next(picture for picture in answer.pictures if picture.label == SCENE_1)
+    with PIL.Image.open(BytesIO(file_store.read(scene.key))) as picture:
+        assert picture.size == SCENE_STRIP
+        assert picture.convert("RGBA").getpixel((20, 20)) == (255, 255, 255, 255)
+    assert [
+        text for _, text in recorded(api, producer.session_id, kind="words_page_preview_failed")
+    ] == [
+        "Scene 1's clip could not be shown under the words preview: no picture",
+        "Scene 2's clip could not be shown under the words preview: no picture",
     ]

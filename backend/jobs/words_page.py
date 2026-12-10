@@ -844,7 +844,9 @@ class Draft:
     text: tuple[str, ...]
     review: Review | None = None
     card_previews: tuple[tuple[str, bytes], ...] = ()
-    scene_previews: tuple[tuple[int, float, bytes], ...] = ()
+    # Each filmed scene with words over it, in order, and its frames left to right: the words
+    # layer at each chosen second (`_SceneWords.seconds`).
+    scene_previews: tuple[tuple[int, tuple[tuple[float, bytes], ...]], ...] = ()
     rendered_text: RenderedText | None = None
 
 
@@ -894,12 +896,76 @@ class _Content(TypedDict):
     pictures: list[words_layout.Box]
 
 
+# Without a landed test to say so, a piece of words is taken to have arrived this long after it
+# first shows, and to still be fully on this long before it goes.
+_ENTRANCE_SECONDS = 0.6
+_EXIT_SECONDS = 0.3
+
+
+@dataclass
+class _SceneWords:
+    """What the words page shows over one filmed scene, frame by frame: each frame's second,
+    its readable words, and those of them that have landed (`partLanded`)."""
+
+    frames: list[tuple[float, tuple[str, ...], frozenset[str]]] = field(default_factory=list)
+
+    def seconds(self) -> tuple[float, ...]:
+        """The frames that show this scene's words: when they have arrived, the middle of the
+        stretch they are on, and the last moment they are fully on, left to right. A piece of
+        words that none of those shows whole adds the middle of its own stretch, and a stretch
+        too short for three different frames gives fewer."""
+        shown = [second for second, texts, _ in self.frames if texts]
+        if not shown:
+            return ()
+        windows = {
+            text: self._window(text)
+            for text in dict.fromkeys(text for _, texts, _ in self.frames for text in texts)
+        }
+        first = min(arrived for arrived, _, _ in windows.values())
+        start = max(
+            (arrived for arrived, last, on in windows.values() if on[0] <= first <= on[1]),
+            default=first,
+        )
+        if any(on[0] <= first <= on[1] and on[1] < start for _, _, on in windows.values()):
+            start = first
+        final = max(last for _, last, _ in windows.values())
+        end = min(
+            (last for arrived, last, on in windows.values() if on[0] <= final <= on[1]),
+            default=final,
+        )
+        if any(on[0] <= final <= on[1] and end < arrived for arrived, _, on in windows.values()):
+            end = final
+        end = max(end, start)
+        chosen = {start, end, self._nearest(shown, (start + end) / 2)}
+        for arrived, last, _ in windows.values():
+            if not any(arrived <= second <= last for second in chosen):
+                chosen.add(self._nearest(shown, (arrived + last) / 2))
+        return tuple(sorted(chosen))
+
+    def _window(self, text: str) -> tuple[float, float, tuple[float, float]]:
+        """When a piece of words has arrived, when it is last fully on, and the first and last
+        frames that show it at all."""
+        on = [second for second, texts, _ in self.frames if text in texts]
+        landed = [second for second, _, done in self.frames if text in done]
+        if landed:
+            return landed[0], landed[-1], (on[0], on[-1])
+        arrived = self._nearest(on, min(on[-1], on[0] + _ENTRANCE_SECONDS))
+        last = self._nearest(on, max(arrived, on[-1] - _EXIT_SECONDS))
+        return arrived, last, (on[0], on[-1])
+
+    @staticmethod
+    def _nearest(seconds: list[float], wanted: float) -> float:
+        return min(seconds, key=lambda second: (abs(second - wanted), second))
+
+
 @dataclass
 class _Inspection:
     card_start: float
     last_frame: int
     silent_cuts: dict[int, tuple[float, float]]
     cut_times: tuple[tuple[int, float, float], ...]
+    # The filmed cuts (a cut with a clip): each scene's number, start and end.
+    filmed_cuts: tuple[tuple[int, float, float], ...] = ()
     preview: bool = False
     report_words: bool = False
     text: dict[str, None] = field(default_factory=dict)
@@ -910,8 +976,8 @@ class _Inspection:
     card: words_card.CardReview = field(init=False)
     strip: list[bytes] = field(default_factory=list)
     held: bytes | None = None
-    scene_frames: list[tuple[int, float, bytes]] = field(default_factory=list)
-    scene_words: set[tuple[int, str]] = field(default_factory=set)
+    scene_words: dict[int, _SceneWords] = field(default_factory=dict)
+    scene_frames: list[tuple[int, tuple[tuple[float, bytes], ...]]] = field(default_factory=list)
     # Where words and pictures sit on the held card, and each scene line where it landed.
     card_lines: list[words_layout.CenteredLine] = field(default_factory=list)
     card_extent: tuple[float, float] | None = None
@@ -984,9 +1050,7 @@ class _Inspection:
             )
         return tuple(found)
 
-    def sample(
-        self, number: int, second: float, content: _Content
-    ) -> tuple[bool, bool, int | None]:
+    def sample(self, number: int, second: float, content: _Content) -> tuple[bool, bool]:
         if second >= self.card_start:
             first = not self.card.saw_first_frame
             strip = (
@@ -994,16 +1058,30 @@ class _Inspection:
                 and len(self.strip) < 6
                 and second - self.card_start + 1e-8 >= len(self.strip) * 0.2
             )
-            return first or number == self.last_frame, strip, None
-        if not self.preview or len(self.scene_frames) >= 8:
-            return False, False, None
-        scene = next((scene for scene, start, end in self.cut_times if start <= second < end), None)
-        if scene is not None:
-            words = {(scene, text) for text in content["landed"]}
-            if words - self.scene_words:
-                self.scene_words.update(words)
-                return False, False, scene
-        return False, False, None
+            return first or number == self.last_frame, strip
+        if self.preview:
+            self._note_scene_words(second, content)
+        return False, False
+
+    def _note_scene_words(self, second: float, content: _Content) -> None:
+        scene = next(
+            (scene for scene, start, end in self.filmed_cuts if start <= second < end), None
+        )
+        if scene is None:
+            return
+        texts = tuple(dict.fromkeys(content["text"]))
+        landed = frozenset(
+            text for text in texts if any(entry.endswith(f":{text}") for entry in content["landed"])
+        )
+        self.scene_words.setdefault(scene, _SceneWords()).frames.append((second, texts, landed))
+
+    def scene_seconds(self) -> tuple[tuple[int, tuple[float, ...]], ...]:
+        """Each filmed scene with words over it and the seconds of its frames."""
+        return tuple(
+            (scene, seconds)
+            for scene, words in sorted(self.scene_words.items())
+            if (seconds := words.seconds())
+        )
 
     def capture(
         self,
@@ -1013,7 +1091,6 @@ class _Inspection:
         *,
         ground: bool,
         strip: bool,
-        scene: int | None,
     ) -> None:
         if ground:
             if not self.card.saw_first_frame:
@@ -1024,8 +1101,6 @@ class _Inspection:
                     self.held = frame
         if strip:
             self.strip.append(frame)
-        if scene is not None:
-            self.scene_frames.append((scene, second, frame))
 
     def card_previews(self) -> tuple[tuple[str, bytes], ...]:
         pictures = []
@@ -1631,7 +1706,7 @@ async def _draw(
                         return None
                     recovered_words[active.scene].update(recovery_content["words"])
                 last_recovery = active
-                ground, strip, scene = False, False, None
+                ground, strip = False, False
                 if inspection is not None:
                     on_card = second >= inspection.card_start
                     if content is None or changed or on_card != inspected_card:
@@ -1647,15 +1722,13 @@ async def _draw(
                         )
                         inspected_card = on_card
                     inspection.note(second, content)
-                    ground, strip, scene = inspection.sample(number, second, content)
+                    ground, strip = inspection.sample(number, second, content)
                     if write_frame is None and not ground:
                         continue
                 if frame is None or changed or (write_frame is None and ground):
                     frame = await screenshot()
-                if inspection is not None and (ground or strip or scene is not None):
-                    inspection.capture(
-                        number, second, frame, ground=ground, strip=strip, scene=scene
-                    )
+                if inspection is not None and (ground or strip):
+                    inspection.capture(number, second, frame, ground=ground, strip=strip)
                     if number == inspection.last_frame and content is not None:
                         photo = words_card.largest(content["photos"])
                         if photo is not None and photo["decorations"]:
@@ -1672,6 +1745,14 @@ async def _draw(
                         return _rgba_png(frame)
                 else:
                     await write_frame(number, frame)
+            if inspection is not None and inspection.preview:
+                # The clock draws any second again exactly as the walk drew it.
+                for scene, chosen in inspection.scene_seconds():
+                    shots = []
+                    for second in chosen:
+                        await page.evaluate("(second) => window.drawWordsClock(second)", second)
+                        shots.append((second, _rgba_png(await screenshot())))
+                    inspection.scene_frames.append((scene, tuple(shots)))
             if inspection is not None and (photo := inspection.card.photo) is not None:
                 if loaded_photo := loaded.get(f"{_ORIGIN}/{photo['name']}"):
                     data, _ = loaded_photo
@@ -1851,6 +1932,11 @@ def _inspection_for(
             (cut.scene, cut.start, cut.end)
             for cut in cuts
             if isinstance(cut, AssemblyCut) and cut.start < cut.end
+        ),
+        tuple(
+            (cut.scene, cut.start, cut.end)
+            for cut in cuts
+            if isinstance(cut, AssemblyCut) and cut.clip is not None and cut.start < cut.end
         ),
         preview,
         report_words,
