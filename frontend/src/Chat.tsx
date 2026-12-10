@@ -654,7 +654,12 @@ export function Chat({
   const watchNotice = (message: Message, target: NonNullable<Message["watch"]>) =>
     openAds(messageAd(message), target.scene, target.clip);
   const noticeView = (message: Message) => (
-    <NoticeRow message={message} attachmentView={attachmentView} onWatch={watchNotice} />
+    <NoticeRow
+      message={message}
+      attachmentView={attachmentView}
+      onWatch={watchNotice}
+      freeAds={freeAds}
+    />
   );
 
   const entryRow = (entry: (typeof conversation)[number]) => {

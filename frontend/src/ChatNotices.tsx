@@ -1,19 +1,24 @@
 import { useRef, useState, type ReactNode } from "react";
-import type { Attachment, Message, MessageTries, OwnerCheck, TryClip } from "./api";
+import type { Attachment, FreeAdsLimit, Message, MessageTries, OwnerCheck, TryClip } from "./api";
+import { LimitStop, stopped } from "./FreeAdsStop";
 import { clipFixName, clipFixTitle, MarkClipFix, type OpenMarkFix } from "./MarkClipFix";
 import { attachmentAd, messageAd } from "./scenes";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { usePreloadWhenNear } from "./nearScreen";
 
-/** A notice's own row: its text, which may open the clip it is about, and what it carries. */
+/** A notice's own row: its text, which may open the clip it is about, and what it carries. A
+ * notice saying the free ad limit stopped an ad shows the stop box while none can start. */
 export function NoticeRow({
   message,
   attachmentView,
   onWatch,
+  freeAds = null,
 }: {
   message: Message;
   attachmentView: (message: Message, attachment: Attachment, index: number) => ReactNode;
   onWatch: (message: Message, target: NonNullable<Message["watch"]>) => void;
+  /** What the chat's owner may still start in it under the free ad limit, or null. */
+  freeAds?: FreeAdsLimit | null;
 }) {
   const target = message.watch;
   return (
@@ -31,6 +36,7 @@ export function NoticeRow({
           )}
         </div>
       )}
+      {message.wants_more_ads && stopped(freeAds) && <LimitStop limit={freeAds} />}
     </>
   );
 }

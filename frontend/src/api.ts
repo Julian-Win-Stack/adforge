@@ -187,6 +187,9 @@ export type Message = {
   /** True on code's notice that a pasted page was kept with too few photos: the page panel
    * stays open for more photos until the shop owner answers. */
   wants_more_photos?: boolean;
+  /** True on code's notice that the free ad limit stopped an ad (spec #1535): the stop box
+   * shows under it while no ad can start in the chat. */
+  wants_more_ads?: boolean;
   /** The plan card the producer's message shows (backend agents/plan_card.py:shown), as it
    * stood when the message was read; null on any other message. */
   plan_card?: PlanCard | null;

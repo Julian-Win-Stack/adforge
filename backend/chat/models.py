@@ -396,6 +396,12 @@ class Message(models.Model):
         help_text="On code's notice that a pasted page was kept with too few photos: the page "
         "panel stays open for more photos until the shop owner answers. False otherwise.",
     )
+    wants_more_ads = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="On code's notice that the free ad limit stopped an ad (spec #1535): the chat "
+        "shows the stop box with its Ask for more ads button under it. False otherwise.",
+    )
     plan_card = models.ForeignKey(
         "jobs.PlanCard",
         on_delete=models.SET_NULL,

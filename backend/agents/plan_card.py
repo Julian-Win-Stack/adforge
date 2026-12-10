@@ -31,6 +31,7 @@ from chat.models import Message, Session
 from jobs import notices, pace, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 
+from . import free_ads
 from .loop import Refused, Tool
 from .models import ToolCall
 from .owner_duration import owner_ad_duration
@@ -418,14 +419,18 @@ class ShowPlanCard(Tool):
             session.plan_cards.filter(answered_at=None, replaced_at=None).update(
                 replaced_at=timezone.now()
             )
-            call.result = result
+            told = result
+            # Tell first (spec #1535): how many ads the owner's picks can still start here.
+            if left := free_ads.left_line(session):
+                told = f"{result}\n\n{left}"
+            call.result = told
             call.job_id = None
             call.save(update_fields=["job", "result"])
             card = PlanCard.objects.create(session=session, tool_call=call, card=card_data)
             messages.add(session, role=Message.Role.AGENT, plan_card=card.pk)
             if changed:
                 notices.record(session, notices.PLAN_CARD_ADJUSTED, result, Message.Level.INFO)
-        return result
+        return told
 
     def _tidied(self, job: Job) -> tuple[Self, list[str]]:
         """The card with harmless slips fixed, and what was changed, in plain words."""
@@ -1515,8 +1520,10 @@ def _finish(
     seconds: int | None = None,
     ideas: list[int] | None = None,
     kept: dict[str, Any] | None = None,
+    count: bool = False,
 ) -> tuple[list[Job], str]:
-    """Keep picks and direction under the session lock, with `kept` saved on the answer."""
+    """Keep picks and direction under the session lock, with `kept` saved on the answer. With
+    `count`, each ad given an idea is counted under the free ad limit."""
     picked = _picks(card, choices, idea, option=option, ideas=ideas, typed=True)
     if seconds is not None:
         picked[LENGTH_TARGET] = seconds
@@ -1530,6 +1537,7 @@ def _finish(
         direction=direction,
         option=option,
         owner_selected=bool(option) or _explicit_option(card, choices),
+        count=count,
     )
     _save_answer(card, picked, missing)
     return ads, missing
@@ -2097,6 +2105,17 @@ class TakeOwnersIdea(AdTool):
         return self.model_copy(update=update), fixed
 
     def _take(self, call: ToolCall, fixed: list[str]) -> str:
+        try:
+            return self._take_counted(call, fixed)
+        except ad_limit.LimitReached:
+            # Nothing was started: the take's transaction rolled back.
+            result = free_ads.stopped(call.session)
+            ToolCall.objects.filter(pk=call.pk).update(result=result)
+            return result
+
+    def _take_counted(self, call: ToolCall, fixed: list[str]) -> str:
+        """The take, with each ad it starts counted under the free ad limit; raises
+        ad_limit.LimitReached when it can start none."""
         started_at = timezone.now()
         with transaction.atomic():
             session = Session.objects.select_for_update().get(pk=call.session_id)
@@ -2146,6 +2165,17 @@ class TakeOwnersIdea(AdTool):
                 job = _the_ad(call, self.ad)
             if job is None or not page_read(job):
                 raise Refused("there is no product page to make an ad from yet.")
+            # The free ad limit (spec #1535): start as many of the chosen ideas as the owner has
+            # ads left, in the order given. The ad this take gives its first idea to may already
+            # be counted.
+            left_out: list[int] = []
+            limit = ad_limit.locked_state(session)
+            if limit is not None:
+                allowed = limit.left + (1 if job.counted_at is not None else 0)
+                if allowed <= 0:
+                    raise ad_limit.LimitReached(limit, limit.sentence())
+                if len(idea_numbers) > allowed:
+                    idea_numbers, left_out = idea_numbers[:allowed], idea_numbers[allowed:]
             selected = job.chosen_plan or {}
             if card is None and self.idea is None:
                 raise Refused("there is no Ideas card or idea of the owner's to take.")
@@ -2191,7 +2221,11 @@ class TakeOwnersIdea(AdTool):
                     has_option_answer |= tapped_option
                     kept[FIRST_ANSWER] = first
                 if self.changed_ideas:
-                    kept[CHANGED_IDEAS] = self._changed_ideas(card, changed)
+                    kept[CHANGED_IDEAS] = {
+                        index: idea
+                        for index, idea in self._changed_ideas(card, changed).items()
+                        if int(index) + 1 not in left_out
+                    }
                 if seconds is not None and length is not None and seconds in length["seconds"]:
                     seconds = None
                 if has_option_answer:
@@ -2208,6 +2242,7 @@ class TakeOwnersIdea(AdTool):
                         seconds=seconds,
                         ideas=([number - 1 for number in idea_numbers] if idea_numbers else None),
                         kept=kept,
+                        count=True,
                     )
                 except NotAChoice as wrong:
                     raise Refused(str(wrong)) from wrong
@@ -2219,6 +2254,7 @@ class TakeOwnersIdea(AdTool):
                     job,
                     _with_direction(selected, self.idea, option),
                     owner_selected=True if option else None,
+                    count=True,
                 )
             if missing:
                 receipt = _tell_no_photo(job, missing)
@@ -2251,6 +2287,8 @@ class TakeOwnersIdea(AdTool):
                     or LENGTH_TARGET in selected
                     and selected.get("idea") is None,
                 )
+                if left_out:
+                    result += "\n" + free_ads.not_started(session, left_out)
             changed.extend(
                 f"idea {number} was named twice, so it is made once" for number in repeats
             )

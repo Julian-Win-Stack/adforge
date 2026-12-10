@@ -231,3 +231,10 @@ def count(job: Job) -> None:
         raise LimitReached(limit, limit.sentence())
     job.counted_at = timezone.now()
     type(job).with_dropped.filter(pk=job.pk).update(counted_at=job.counted_at)
+
+
+def locked_state(session: Session) -> ChatLimit | None:
+    """state(), with the owner's account locked until the caller's transaction ends: for a
+    caller that decides how many ads to start before counting them. Call inside a
+    transaction."""
+    return _locked_state(session)
