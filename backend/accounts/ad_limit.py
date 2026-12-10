@@ -409,3 +409,10 @@ def people() -> list[Person]:
     rows = [person(user) for user in User.objects.filter(is_staff=False).order_by("-date_joined")]
     asked = sorted((row for row in rows if row.asked_at), key=lambda row: row.asked_at or _EVER)
     return [*reversed(asked), *(row for row in rows if row.asked_at is None)]
+
+
+def locked_state(session: Session) -> ChatLimit | None:
+    """state(), with the owner's account locked until the caller's transaction ends: for a
+    caller that decides how many ads to start before counting them. Call inside a
+    transaction."""
+    return _locked_state(session)

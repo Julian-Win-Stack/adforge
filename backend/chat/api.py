@@ -288,6 +288,7 @@ class MessageSerializer(serializers.ModelSerializer[Message]):
             "pasted_page_result",
             "wants_pasted_page",
             "wants_more_photos",
+            "wants_more_ads",
             "plan_card",
             "answers_plan_card",
         ]
