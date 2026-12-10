@@ -19,7 +19,6 @@ from accounts.models import Card, OfferSettings, TermsVersion
 
 from .conftest import shop_owner, signed_in_client
 from .test_card_on_file import (
-    FakeStripe,
     _card_on_file,
     _chat,
     _limit,
@@ -27,6 +26,7 @@ from .test_card_on_file import (
     _use,
     _webhook,
 )
+from .test_charge_the_cards import CHARGE, ChargingStripe
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -34,8 +34,9 @@ MONTH = timedelta(days=30)
 
 
 @dataclass
-class FakeStripeWithPay(FakeStripe):
-    """Stripe's card pages, and its pay pages that a test pays or leaves."""
+class FakeStripeWithPay(ChargingStripe):
+    """Stripe's card pages, its launch-day charges, and its pay pages that a test pays or
+    leaves."""
 
     pay_pages: dict[str, dict[str, Any]] = field(default_factory=dict)
     closed: list[str] = field(default_factory=list)
@@ -93,6 +94,8 @@ def stripe(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeStripeWithPay]:
         "open_pay_page",
         "payment",
         "close_page",
+        "charge_saved_card",
+        "paid_charge",
     ):
         monkeypatch.setattr(payments, name, getattr(fake, name))
     yield fake
@@ -292,17 +295,23 @@ def test_a_failed_charge_pays_its_agreed_price_and_is_no_longer_failed(
 
 
 @pytest.mark.usefixtures("offer_on")
-def test_an_account_that_paid_here_is_not_a_card_to_charge(stripe: FakeStripeWithPay) -> None:
-    owner = shop_owner()
+def test_accounts_that_paid_here_are_never_charged_by_charge_the_cards(
+    stripe: FakeStripeWithPay, staff: User
+) -> None:
     api, chat = signed_in_client(), _chat()
     _use(chat, 3)
     _launch()
     _pay(api, stripe, chat)
-    _card_on_file(_shop(1))
+    failed_shop = _shop(2)
+    _card_on_file(failed_shop, failed_at=timezone.now(), failed_reason="Card declined")
+    failed_api, failed_chat = signed_in_client(failed_shop), _chat(failed_shop)
+    _pay(failed_api, stripe, failed_chat)
+    on_file = _card_on_file(_shop(1))
 
-    # Charge the cards charges only cards that are not paid: this account's is paid.
-    assert not Card.objects.filter(user=owner, paid_at=None).exists()
-    assert Card.objects.get(user=owner).payment_id.startswith("pi_cs_pay_")
+    pressed = signed_in_client(staff).post(CHARGE)
+
+    assert pressed.status_code < 300, pressed.content
+    assert [made["card"] for made in stripe.charges] == [on_file.payment_method_id]
 
 
 @pytest.mark.usefixtures("offer_on")
@@ -379,25 +388,48 @@ def test_paying_closes_the_other_open_pay_pages_and_a_second_payment_tells_staff
     assert f"pi_{second}" in to_staff[0].body
 
 
-@pytest.mark.usefixtures("offer_on")
-def test_a_card_page_finished_after_pay_was_tapped_keeps_what_was_paid(
-    stripe: FakeStripeWithPay,
-) -> None:
-    owner = shop_owner()
-    api, chat = signed_in_client(), _chat()
-    _use(chat, 3)
+def _card_page_then_launch_then_pay_page(api: APIClient, chat: Any) -> tuple[str, str]:
+    """A card page opened before launch, the price changed after launch, then Pay tapped."""
     card_page = _page_id(api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json"))
     _launch()
-    founding_offer.save({"price": 25, "ads_a_month": 40, "terms": "New terms."}, owner)
-    pay_page = _page_id(_start_pay(api, chat))
+    founding_offer.save({"price": 25, "ads_a_month": 40, "terms": "New terms."}, shop_owner())
+    return card_page, _page_id(_start_pay(api, chat))
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_card_charged_at_once_after_launch_closes_the_open_pay_page(
+    stripe: FakeStripeWithPay,
+) -> None:
+    api, chat = signed_in_client(), _chat()
+    _use(chat, 3)
+    card_page, pay_page = _card_page_then_launch_then_pay_page(api, chat)
     stripe.finish(card_page)
+
+    _webhook(card_page)
+
+    card = Card.objects.get(user=shop_owner())
+    assert card.paid_at is not None
+    assert (card.price, card.ads_a_month) == (20, 30)
+    assert stripe.closed == [pay_page]
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_card_not_yet_charged_takes_the_price_its_pay_page_took(
+    stripe: FakeStripeWithPay,
+) -> None:
+    api, chat = signed_in_client(), _chat()
+    _use(chat, 3)
+    card_page, pay_page = _card_page_then_launch_then_pay_page(api, chat)
+    stripe.finish(card_page)
+    # Stripe can't be reached for the charge made at once: the card stays unpaid for now.
+    stripe.unreachable.add(f"pm_{card_page}")
     _webhook(card_page)
     stripe.pay(pay_page)
 
     _webhook(pay_page)
 
-    card = Card.objects.get(user=owner)
-    assert card.paid_at is not None
+    card = Card.objects.get(user=shop_owner())
+    assert card.payment_id == f"pi_{pay_page}"
     assert (card.price, card.ads_a_month) == (25, 40)
     assert card.terms_version == founding_offer.current_terms()
     assert stripe.pay_pages[pay_page]["amount"] == 25
