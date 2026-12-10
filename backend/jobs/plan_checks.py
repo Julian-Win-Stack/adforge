@@ -164,12 +164,20 @@ def product_shot_problems(
         if number in checking and not permission & ShotPermission.SETTING:
             if scene.distance is None:
                 problems.append(f"Scene {number}: Choose a distance: wide, close or detail.")
-            if scene.start_photo is None:
-                if not scene.product_setting:
-                    problems.append(
-                        f"Scene {number}: Fill product_setting with the place, surface, light "
-                        "and depth."
+            plain_start = scene.start_photo is not None and any(
+                item.number == scene.start_photo and item.alone == "yes" for item in library
+            )
+            if (scene.start_photo is None or plain_start) and not scene.product_setting:
+                problems.append(
+                    f"Scene {number}: Fill product_setting with the place, surface, light "
+                    "and depth."
+                    + (
+                        " It is the place and light drawn around the real product from the "
+                        "plain shop photo."
+                        if plain_start
+                        else ""
                     )
+                )
         if (
             scene.start_photo is not None
             and scene.distance is not None

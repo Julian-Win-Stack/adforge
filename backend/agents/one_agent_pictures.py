@@ -37,15 +37,19 @@ END = SceneStep.Kind.END_SCENE_PICTURE
 
 
 class UseShopPhoto(AdTool, PhotoFit):
-    """Fit an original shop photo as the scene's starting picture. Crop around a focus or
-    extend the background to fit the tall frame. A photo needs 400 real pixels across the
-    fitted frame. A photo below that line can still be a reference in draw_scene_picture."""
+    """Start the scene from an original shop photo. A plain photo (the product alone on a plain
+    background) whose product is clear of its top and bottom edges is always put in a new
+    place: write the place and light. Any other photo is cropped around a focus or its
+    background extended to fit the tall frame. A photo needs 400 real pixels across the frame.
+    A photo below that line can still be a reference in draw_scene_picture."""
 
     name = "use_shop_photo"
     scene: int
     library_item: int = Field(description="The number of an original shop photo in this ad.")
-    method: real_photo.FitChoice = Field(
-        description="Crop around the focus or extend the background."
+    method: real_photo.FitChoice | None = Field(
+        default=None,
+        description="For a photo that is not plain: crop around the focus or extend the "
+        "background. Does not apply to a plain photo.",
     )
     owner_photo_quote: str | None = Field(
         default=None,
@@ -101,7 +105,17 @@ class UseShopPhoto(AdTool, PhotoFit):
         changes = [self.focus_note()]
         one_agent_scenes.require_idle_scene(scene)
         plan = self.fit_plan(original)
-        override = self._check_detail(call, scene, original, plan.method or self.method)
+        if plan.new_place:
+            if not (self.place_and_light or "").strip() and not scene.product_setting.strip():
+                return Refused(
+                    f"Library photo {self.library_item} is a plain photo, so code draws a place "
+                    "and light around the real product. Write them in place_and_light, or fill "
+                    "the scene's product_setting."
+                )
+            changes = [plan.changed]
+        elif self.method is None and plan.method is None:
+            return Refused("Choose crop or extend for this photo.")
+        override = self._check_detail(call, scene, original, plan.method or self.method, plan)
         if isinstance(override, Refused):
             return override
         # After the detail check, so a photo too small or unreadable is refused for that.
@@ -134,6 +148,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         free = (
             not settings.QUALITY_CHECKS
             and not plan.sharpen
+            and not plan.new_place
             and not (plan.method and real_photo.needs_extension(original.file, plan.method))
         )
         step = one_agent_scenes.start_making_step(
@@ -187,7 +202,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         call: ToolCall,
         scene: Scene,
         original: library.LibraryEntry,
-        method: real_photo.FitChoice,
+        method: real_photo.FitChoice | None,
+        plan: FitPlan,
     ) -> float | Refused | None:
         """Give an override's measured detail, a refusal, or None for an ordinary fit. Counts
         the original photo's own pixels, before any sharpening."""
@@ -195,7 +211,12 @@ class UseShopPhoto(AdTool, PhotoFit):
         if measurement is None:
             return None
         x, y = self.focus()
-        detail = shop_photo_detail.real_pixels(measurement, method, x, y)
+        if plan.new_place:
+            detail = measurement.measured_width / plan.share / measurement.enlargement
+            method = "crop"
+        else:
+            assert method is not None
+            detail = shop_photo_detail.real_pixels(measurement, method, x, y)
         floor = shop_photo_detail.MIN_REAL_PIXELS
         if detail >= floor:
             return None
@@ -204,9 +225,10 @@ class UseShopPhoto(AdTool, PhotoFit):
         ):
             return detail
         alternative = shop_photo_detail.alternative(scene, original, measurement, method, x, y)
+        fit_words = "at that width" if plan.new_place else f"with the {method} fit"
         reason = (
             f"Library photo {self.library_item} would give {int(detail)} real pixels across "
-            f"the frame with the {method} fit. A starting picture needs {floor}. "
+            f"the frame {fit_words}. A starting picture needs {floor}. "
             "Use this photo as a drawing reference with draw_scene_picture." + alternative
         )
         notices.post_notice(

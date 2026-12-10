@@ -4,7 +4,7 @@ This playbook gives advice. A line that code checks says so.
 
 ## Reminders
 
-- Start a product-alone shot from the shop photo that already shows it. A drawn product is close to the real one and never the same, and shop owners notice; a shop photo is the real product. Draw only a shot no shop photo shows, such as a hand doing something or a new place.
+- Start a product-alone shot from the shop photo that already shows it. A drawn product is close to the real one and never the same, and shop owners notice; a shop photo is the real product. A plain shop photo starts the shot in a new place: code keeps the real product where the photo has it and draws only the place and light you write around it. Draw only a shot no shop photo shows, such as a hand doing something or a new view.
 - Keep the product large enough to read its label.
 - Check the starting picture against the real product before filming.
 - Describe a visible camera move that plays through the clip.
@@ -12,7 +12,7 @@ This playbook gives advice. A line that code checks says so.
 
 ## Making a product shot
 
-- When a shop photo already shows the shot, start from it and draw nothing; the close view is a crop of the same photo, the pinned end of a push-in. When no photo shows the shot, draw it with the shop's photos as product references.
+- When a shop photo already shows the shot, start from it. For a plain photo, only the place and light are drawn around the real product (write them in product_setting or place_and_light); the close view is a crop of that same picture, the pinned end of a push-in. When no photo shows the shot, draw it with the shop's photos as product references.
 - Start the clip with one picture so the camera, people and background can move. For a product-alone zoom, hold the product still and preview the crop for a pinned move. Give an action an end picture only when you can say why the ending must be exact. If the product drifts, frame it bigger, shorten the clip or hold it still and move the camera.
 - When pinning a zoom with `film`, look at it with `show_close_frame` first. The wide frame shows the whole product. Choose the centre and a closeness from 1.5 to 2.5. The close frame shows either the whole product with room around it, or one real detail filling the frame on purpose. If the crop catches an edge by accident, move the centre, go less close or fill the frame with the detail. Below about 1.8 times closer the shot reads as a still photo. If the whole product cannot fit at 1.8 times, land on the detail or pull back from it. The close frame uses native pixels where a larger shop photo covers it.
 - Name what moves as plain visible events. Keep any person moving naturally and the product's shape exact. Leave out restrained, faint, subtle, barely, slight, modest and minimal. Describe a camera move as slowly or smoothly when it fits. Pick the move from the situation, below.

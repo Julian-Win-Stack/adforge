@@ -4,7 +4,7 @@ This playbook gives advice. A line that code checks says so.
 
 ## Reminders
 
-- For a product shot with no person, name the shop photo that already shows that shot, or say none shows it. When one shows it, start from it: a drawn product is close to the real one and never the same, and shop owners notice; a shop photo is the real product.
+- For a product shot with no person, name the shop photo that already shows that shot, or say none shows it. When one shows it, start from it: a drawn product is close to the real one and never the same, and shop owners notice; a shop photo is the real product. A plain photo shown as it is looks like a catalogue page, so for a plain photo only the place and light in product_setting are drawn around the real product.
 - Have something visibly move in the first second.
 
 ## Planning the ad
@@ -26,7 +26,7 @@ This playbook gives advice. A line that code checks says so.
 ## The plan
 
 - Pick a look that suits any shop photos the ad uses.
-- Draw a product shot only when no shop photo shows it, such as a hand doing something or a new place, with the shop's photos as product references. Its close view can still be a crop of the drawn picture's real pixels.
+- Draw a product shot only when no shop photo shows it, such as a hand doing something or a new view, with the shop's photos as product references. Its close view can still be a crop of the drawn picture's real pixels.
 - An ad made only of zooms on photos reads as a slideshow, so give it a shot where something visibly happens, such as a hand lifting the product or the product opening.
 - A shot plays as long as its action takes at real speed, plus the time a viewer needs to take the moment in and feel it. The shot the ad is built on gets the most room. The video model fills time that has no action in it with slow motion or a held frame, so give a longer shot more to show, such as an action and then the reaction to it. A first shot under 1.5 seconds or a later one under 2 seconds is hard to read. The video model makes clips of whole seconds, so a silent shot is filmed a little longer than its seconds and plays to the end kept at the keep step, up to about a second longer than planned. Follow the owner's requested number of shots, photos or length.
 - A story with more to show gets more beats rather than slower shots, because a slowed shot reads as slow motion. Every added shot leaves the others less time: after the end card, a 15-second ad has about 11.5 seconds for all its shots.

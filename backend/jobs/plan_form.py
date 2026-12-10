@@ -188,9 +188,11 @@ def unpack_photo_choice(saved: str) -> dict[str, Any]:
 class ProductShotChoices(BaseModel):
     product_setting: str = Field(
         default="",
-        description="For a drawn product shot, where it happens, what surface the product sits "
-        "on, where its light comes from and what is nearer and farther away. Leave blank when "
-        "the shot starts from a shop photo.",
+        description="Where the product shot happens, what surface the product sits on, where "
+        "its light comes from and what is nearer and farther away. For a drawn shot, and also "
+        "for a shot that starts from a plain shop photo (the product alone on a plain "
+        "background), because it is the place and light drawn around the real product. Leave "
+        "blank when the shot starts from a photo that already shows a real place.",
     )
     distance: ShotDistance | None = Field(
         default=None,
@@ -202,7 +204,10 @@ class ProductShotChoices(BaseModel):
         description="For a product shot with no person: the library number of the shop photo "
         'that already shows this shot, or "none" when no shop photo shows it. '
         + REAL_PRODUCT_FACT
-        + " So when a photo shows the shot, start_photo is that photo and nothing is drawn.",
+        + " So when a photo shows the shot, start_photo is that photo. A plain shop photo "
+        "shown as it is looks like a catalogue page, so for a plain photo code keeps the real "
+        "product exactly where the photo has it and draws the place and light of "
+        "product_setting around it. The product can only appear in the view the photo has.",
     )
     draw_reason: str = Field(
         default="",

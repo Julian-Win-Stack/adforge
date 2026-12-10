@@ -84,7 +84,10 @@ def close_frame_images(
     *,
     sharpen: bool = True,
 ) -> tuple[list[Image], str]:
-    photo = _shop_photo(scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture))
+    form = (picture.sent or {}).get("form") or {}
+    if form.get("how") == "new_place":
+        return _new_place_close_frame(picture, form, x, y, closeness)
+    photo = _shop_photo(scene, form, evidence_photos(picture))
     source = None if photo is None else photo.source
     sharpened_from = None
     lowered = ""
@@ -279,3 +282,43 @@ def _sharpened(scene: Scene, photo: _ShopPhoto) -> real_photo.DetailSource | Non
         scene=scene.number,
     )
     return None
+
+
+def _new_place_close_frame(
+    picture: ProducedItem, form: dict[str, object], x: int, y: int, closeness: float
+) -> tuple[list[Image], str]:
+    """A plain crop of a new-place picture (prototype #1500), so the drawn place stays. The
+    photo's own pixels across the crop are counted from its recorded placement."""
+    own_whole = form.get("own_pixels")
+    number = form.get("real_photo")
+    whole = [Image(label=f"Whole starting picture {picture.pk}", key=picture.file)]
+    lowered = ""
+    if isinstance(own_whole, int) and own_whole > 0:
+        if own_whole / MIN_CLOSENESS < MIN_REAL_PIXELS:
+            return whole, (
+                f"No close frame: library photo {number} can't go closer at its resolution. "
+                f"Even {MIN_CLOSENESS:g} times closer keeps {round(own_whole / MIN_CLOSENESS)} "
+                f"of its own pixels across, under the {MIN_REAL_PIXELS} line. Film this shot "
+                "from the starting picture alone."
+            )
+        closest = max(MIN_CLOSENESS, int(own_whole / MIN_REAL_PIXELS * 100) / 100)
+        if closeness > closest:
+            lowered = (
+                f" Code lowered the closeness from {closeness:g} to {closest:g}, the closest "
+                f"that keeps {MIN_REAL_PIXELS} of library photo {number}'s own pixels across. "
+                "Use this frame's number in film."
+            )
+            closeness = closest
+    cut = crop_with_pixels(picture.file, x, y, closeness=closeness)
+    images = [*whole, Image(label=_label(picture, x, y, closeness), key=cut.file)]
+    if isinstance(own_whole, int) and own_whole > 0:
+        own = round(own_whole / closeness)
+        advice = (
+            f"The crop holds {own} of library photo {number}'s own pixels across. The clip is "
+            f"{PORTRAIT_CLIP_WIDTH} pixels wide."
+        )
+        if own < PORTRAIT_CLIP_WIDTH:
+            advice += " Small print and fine detail may be soft at that end of the move."
+    else:
+        advice = _pixel_advice(cut, None)
+    return images, advice + lowered
