@@ -221,8 +221,13 @@ def test_a_drawing_asked_while_the_look_line_is_written_waits_and_carries_it(
     monkeypatch.setattr(product_look, "ensure", asked_while_writing)
     fake_model.respond("produce", turn(calls=[draw()]))
     say("Draw the first scene.")
+
     # The writer is let go only once the drawing has asked for the look line.
-    releaser = threading.Thread(target=lambda: asked.wait(20) and release.set())
+    def release_once_asked() -> None:
+        if asked.wait(20):
+            release.set()
+
+    releaser = threading.Thread(target=release_once_asked)
     releaser.start()
     try:
         steps.run_held()
