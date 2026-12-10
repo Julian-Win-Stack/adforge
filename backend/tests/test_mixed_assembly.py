@@ -247,7 +247,7 @@ def test_music_starts_at_the_first_sound_under_one_spoken_line_and_whole_shots(
     assert "whole words" in answer and "Scenes 2 and 3 play the whole kept stretch" in answer
 
 
-def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
+def test_music_for_a_written_plan_uses_its_mood_and_covers_its_filmed_length(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(producer, fake_model, product_page_url, plan(music_mood="Evening jazz trio"))
@@ -257,10 +257,11 @@ def test_music_for_a_written_plan_uses_its_mood_and_covers_its_planned_length(
 
     (asked,) = handoffs("make_music")
     assert asked["prompt"] == "Evening jazz trio"
-    assert asked["seconds"] == 18  # 6 + 5 + 3.5 + 3 s, rounded up for the music service.
+    # 6 + 5 s spoken, a 3.5 s silent shot filmed at 4 s, a 3.4 s end card, rounded up.
+    assert asked["seconds"] == 19
     track = Job.objects.get().produced.get(kind=ProducedItem.Kind.MUSIC)
     assert file_store.read(track.file) == fake_model.music[0]
-    assert track.seconds == 18
+    assert track.seconds == 19
 
 
 def _two_product_views(close_seconds: float, detail_seconds: float) -> list[dict[str, Any]]:
@@ -353,13 +354,14 @@ def test_a_short_saved_track_still_plays_to_the_end_of_a_music_only_ad(
     for scene, seconds in zip(job.scenes.order_by("number"), (4, 5), strict=True):
         source = clip(tmp_path, f"made-{scene.number}", seconds=seconds)
         _finished_clip(scene, source, seconds, last_word=0.9)
-    # The saved track is kept for the plan's 12 seconds of music, but its file plays only 11.
+    # The saved track is kept for the ad's 13 seconds of music (two clips filmed at 4 and 5 s
+    # and the end card), but its file plays only 11.
     track = fake_model.compose(model="fake", prompt="Evening jazz trio", seconds=11)
     job.produced.create(
         kind=ProducedItem.Kind.MUSIC,
         version=1,
         file=file_store.save("previous-music.wav", track),
-        seconds=12,
+        seconds=13,
         text=music_prompt(job.music_mood),
     )
 

@@ -22,7 +22,12 @@ earlier or later (`backend/jobs/work.py:ad_timeline`).
   add up planned seconds.
 - Silent cuts no longer land on music beats. The Producer can still choose a window by hand
   to land one. The cut-to-beat fitting (`beats.on_the_beat`) was removed; new finished ads
-  store an empty `music_beat_cuts`, and older ads keep theirs.
+  store an empty `music_beat_cuts`, and older ads keep theirs; the next join of an older
+  ad uses the new rule. Finding beats in a track (`beats.find_beats`) and the
+  `beats_not_found` notice kind stay: the first for choosing where the music starts so its
+  beats meet the cuts, if Julian wants that later, the second so older notices still read.
+- New music is asked long enough for each silent shot at its filmed length
+  (`backend/jobs/work.py:music_seconds`), since that is what plays.
 - Shortening a kept shot is done with `set_cut_windows`. A replan that only lowers a kept
   scene's seconds makes it a new scene, and its answer says so.
 

@@ -141,6 +141,7 @@ from .pace import (
     ad_seconds,
     h3_clip_seconds,
     h3_line_problem,
+    h3_planned_clip_seconds,
     most_words_in_a_broll_line,
     short_line_finding,
     target_length_finding,
@@ -2173,10 +2174,6 @@ def why_the_checks_havent_passed(job: Job) -> str | None:
     return None
 
 
-# A music-only ad plays each clip to its kept end, past the planned seconds. Ask for a
-# track with this much room beyond the plan.
-MUSIC_BEAT_ROOM_SECONDS = 3
-
 # Recognize already paid-for music made with earlier prompts.
 _EARLIER_MUSIC_REQUESTS = (
     "Background music for a short video ad, with a clear beat. "
@@ -2209,11 +2206,13 @@ def music_prompts_for(mood: str) -> tuple[str, ...]:
 
 
 def music_seconds(job: Job) -> int:
-    """Cover the plan and end card, budgeting a full clip for an untimeable legacy scene."""
+    """Cover the ad and end card, budgeting a full clip for an untimeable legacy scene.
+    A music-only clip plays to its kept end (ADR 0028), so it counts at the length filmed."""
     seconds = float(END_CARD_SECONDS)
     for scene in job.scenes.all():
         if scene.seconds is not None:
-            seconds += scene.seconds
+            filmed_silent = scene.on_screen != "text" and not _keeps_clip_sound(scene)
+            seconds += h3_planned_clip_seconds(scene.seconds) if filmed_silent else scene.seconds
             continue
         if not _keeps_clip_sound(scene):
             seconds += _estimated_scene_seconds(scene) or LONGEST_CLIP_SECONDS
@@ -2279,8 +2278,6 @@ def create_music(job: Job, mood: str, seconds: int) -> ProducedItem:
             return _keep_music(
                 job, output["file"], request.prompt, output.get("seconds", request.seconds)
             )
-    if not any(_keeps_clip_sound(scene) for scene in job.scenes.all()):
-        seconds += MUSIC_BEAT_ROOM_SECONDS
     prompt = prompts[0]
     with step_lines.showing(job, step_lines.MAKING_MUSIC):
         track = make_music(job=job, purpose="make_music", prompt=prompt, seconds=seconds)

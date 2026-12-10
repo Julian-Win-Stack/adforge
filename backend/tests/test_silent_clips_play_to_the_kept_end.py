@@ -194,8 +194,30 @@ def test_a_saved_words_page_follows_the_longer_cuts(
     assert job.words_page["redrawn"]["timings"] == [[1, 0, 4], [2, 4, 8]]
 
 
-def test_the_plan_form_says_a_silent_shot_plays_to_its_kept_end() -> None:
+def test_the_plan_form_no_longer_says_a_silent_shot_is_trimmed() -> None:
     told = Shot.model_fields["seconds"].description
     assert told is not None
     assert "trimmed" not in told
-    assert "plays to the end you keep" in told
+
+
+def test_an_ad_whose_cuts_were_fitted_to_beats_needs_a_new_join(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = _filmed(producer, fake_model, product_page_url, settings)
+    producer.told("Keep both clips.", keep(1), keep(2))
+    ad = _joined(producer, fake_model, job, monkeypatch)
+    # As an ad joined before the music stopped moving cuts records it.
+    ad.music_beat_cuts = [1, 2]
+    ad.save(update_fields=["music_beat_cuts"])
+
+    producer.told("What are the cuts?", ("set_cut_windows", {}), ("assemble_ad", {}))
+
+    assert "The ad needs a new join" in results_of("set_cut_windows")[-1]
+    assert results_of("assemble_ad")[-1].startswith("Assembled the ad (version 2")
+    rejoined = job.produced.get(kind=ProducedItem.Kind.FINISHED_AD, version=2)
+    assert rejoined.music_beat_cuts == []
+    assert _played(rejoined) == [(0, 4), (0, 4)]

@@ -473,7 +473,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 length = (
                     " To change how long a kept clip plays, keep the scene and choose its "
                     "part with set_cut_windows."
-                    if "the scene length" in changed
+                    if changed == ["the scene length"] and previous.on_screen != "text"
                     else ""
                 )
                 self._cannot_keep(
