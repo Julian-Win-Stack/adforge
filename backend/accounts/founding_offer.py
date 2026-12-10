@@ -7,14 +7,16 @@ shown, so a new price changes every sentence without touching the texts.
 
 import logging
 import re
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.db import models, transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
@@ -387,9 +389,13 @@ def record(page_id: str) -> Card | None:
                 price=page.price,
                 ads_a_month=page.ads_a_month,
             )
-            from .tasks import mail_card_added
+            from . import tasks
 
-            transaction.on_commit(partial(mail_card_added.delay, card.pk), robust=True)
+            transaction.on_commit(partial(tasks.mail_card_added.delay, card.pk), robust=True)
+            if current().launched_at is not None:
+                # Its page opened before launch and finished after: charged at once.
+                charge_now = partial(tasks.charge_the_cards.delay, card_ids=[card.pk])
+                transaction.on_commit(charge_now, robust=True)
     if extra is not None:
         try:
             payments.remove_card(extra)
@@ -575,11 +581,12 @@ def mail_receipt(card: Card) -> None:
 def remove_card(user: User, by: User) -> bool | None:
     """Staff remove the account's card: its month ends now, its spot is free, and it is
     never charged. The card is taken off Stripe after it is removed here, so Stripe can
-    never hold the removal up. Answers None when it has no card on file, else whether
-    Stripe took it off too."""
+    never hold the removal up. Answers None when it has no card on file (or it was already
+    charged), else whether Stripe took it off too."""
     with transaction.atomic():
         card = Card.objects.select_for_update().filter(user=user, removed_at=None).first()
-        if card is None:
+        if card is None or card.paid_at is not None:
+            # A charged card stays as it is, also one charged while this waited on its lock.
             return None
         card.removed_at = timezone.now()
         card.removed_by = by
@@ -628,3 +635,219 @@ def totals() -> dict[str, int]:
         "failed": live.filter(paid_at=None, failed_at__isnull=False).count(),
         "paid_usd": paid.aggregate(total=Sum("price"))["total"] or 0,
     }
+
+
+# Charge the cards (ticket #1547).
+
+# While a run is going, People says so, and a second press starts nothing. Kept in the cache
+# under the run's id, refreshed after each card, so a worker that dies mid-run frees the
+# button again after this long.
+_CHARGING = "accounts:charging-the-cards"
+_CHARGING_FOR = 10 * 60
+
+Outcome = Literal["paid", "failed", "unreachable"]
+
+
+def _to_charge() -> models.QuerySet[Card]:
+    """Cards on file that Charge the cards charges: not removed, not paid, not failed. A
+    failed card pays in the app instead."""
+    return Card.objects.filter(removed_at=None, paid_at=None, failed_at=None)
+
+
+def charging() -> bool:
+    """Whether a run of Charge the cards is going."""
+    return bool(cache.get(_CHARGING))
+
+
+def charge_preview() -> dict[str, Any]:
+    """What the confirm step names: how many cards a press charges, and the total."""
+    cards = _to_charge()
+    return {
+        "cards": cards.count(),
+        "total_usd": cards.aggregate(total=Sum("price"))["total"] or 0,
+        "running": charging(),
+        "launched_at": current().launched_at,
+    }
+
+
+def launch() -> datetime:
+    """Records when launch happened, on the first press only, and answers it."""
+    with transaction.atomic():
+        offer = OfferSettings.objects.select_for_update().get(pk=current().pk)
+        if offer.launched_at is None:
+            offer.launched_at = timezone.now()
+            offer.save(update_fields=["launched_at"])
+        return offer.launched_at
+
+
+def start_run() -> str | None:
+    """Starts a run: answers its id, or None while another run is going."""
+    run = uuid.uuid4().hex
+    return run if cache.add(_CHARGING, run, _CHARGING_FOR) else None
+
+
+def _still(run: str) -> bool:
+    """Keeps the run marked as going, and answers whether it is still this run's."""
+    if cache.get(_CHARGING) != run:
+        return False
+    cache.set(_CHARGING, run, _CHARGING_FOR)
+    return True
+
+
+def _end_run(run: str) -> None:
+    if cache.get(_CHARGING) == run:
+        cache.delete(_CHARGING)
+
+
+def _card_ref(card: Card) -> str:
+    return str(card.pk)
+
+
+def _charge_key(card: Card) -> str:
+    """One per card: Stripe answers a charge sent again with it with the first charge, so a
+    second press, a retried task or a second worker never charges it twice."""
+    return f"adforge-founding-offer-card-{card.pk}"
+
+
+@dataclass(frozen=True)
+class Charged:
+    """One card's charge in a run."""
+
+    email: str
+    outcome: Outcome
+    dollars: int
+    reason: str = ""
+
+
+def charge(card_id: int) -> Charged | None:
+    """Charges the card once, the price its shop agreed to, under a lock on it, so two runs
+    never charge it twice (a run that finds it locked leaves it to the other). A charge
+    Stripe already made for it is kept, not made again. Paid: the paid month starts and the
+    receipt goes. Declined, needing the cardholder, or a card Stripe can't charge: the
+    failure and Stripe's reason are kept, the month ends and the shop is emailed. None when
+    it is no longer to be charged."""
+    with transaction.atomic():
+        card = (
+            _to_charge()
+            .select_for_update(skip_locked=True, of=("self",))
+            .select_related("user")
+            .filter(pk=card_id)
+            .first()
+        )
+        if card is None:
+            return None
+        email = card.user.email
+        try:
+            earlier = payments.paid_charge(
+                customer_id=card.stripe_customer_id, card_ref=_card_ref(card)
+            )
+            done = (
+                payments.Charge(paid=True, payment_id=earlier)
+                if earlier
+                else payments.charge_saved_card(
+                    customer_id=card.stripe_customer_id,
+                    payment_method_id=card.payment_method_id,
+                    dollars=card.price,
+                    idempotency_key=_charge_key(card),
+                    card_ref=_card_ref(card),
+                )
+            )
+        except payments.StripeFailed as failed:
+            logger.exception("Couldn't reach Stripe to charge %s's card", email)
+            return Charged(email, "unreachable", card.price, str(failed))
+        if done.paid:
+            has_paid(card, payment_id=done.payment_id)
+            return Charged(email, "paid", card.price)
+        card.failed_at = timezone.now()
+        card.failed_reason = done.reason
+        card.payment_id = done.payment_id
+        card.save(update_fields=["failed_at", "failed_reason", "payment_id"])
+        from .tasks import mail_failed_charge
+
+        transaction.on_commit(partial(mail_failed_charge.delay, card.pk), robust=True)
+        return Charged(email, "failed", card.price, done.reason)
+
+
+def _charge_one(card_id: int) -> Charged | None:
+    """charge(), with any other error kept to this card: it is logged, the card stays on
+    file, and the run goes on to the next."""
+    try:
+        return charge(card_id)
+    except Exception as failed:
+        logger.exception("Charging card %s failed", card_id)
+        card = Card.objects.select_related("user").filter(pk=card_id).first()
+        if card is None or card.paid_at is not None or card.failed_at is not None:
+            return None
+        return Charged(card.user.email, "unreachable", card.price, str(failed))
+
+
+def charge_the_cards(run: str | None = None, card_ids: list[int] | None = None) -> list[Charged]:
+    """Charges every card on file once, one account at a time, then emails staff what came
+    of it. `run` is the run a press started; without one this starts its own, and does
+    nothing while another run is going. With `card_ids` (a card saved after launch) only
+    those are charged, outside any run."""
+    if card_ids is not None:
+        done = [one for one in map(_charge_one, card_ids) if one is not None]
+        if done:
+            mail_staff_charged(done)
+        return done
+    if run is None:
+        run = start_run()
+        if run is None:
+            return []
+    done = []
+    try:
+        ids = list(_to_charge().order_by("saved_at", "pk").values_list("pk", flat=True))
+        for card_id in ids:
+            if not _still(run):
+                # Its time ran out and another run took over: that one charges the rest.
+                break
+            charged = _charge_one(card_id)
+            if charged is not None:
+                done.append(charged)
+    finally:
+        _end_run(run)
+        mail_staff_charged(done)
+    return done
+
+
+def mail_staff_charged(done: list[Charged]) -> None:
+    """One email to staff when a run ends: paid, failed, the dollars."""
+    from .emails import send_to_staff
+
+    paid = [one for one in done if one.outcome == "paid"]
+    failed = [one for one in done if one.outcome == "failed"]
+    missed = [one for one in done if one.outcome == "unreachable"]
+    dollars = sum(one.dollars for one in paid)
+    lines = [f"Paid: {len(paid)}, ${dollars} in all.", f"Failed: {len(failed)}."]
+    lines += [f"{one.email}: {one.reason}" for one in failed]
+    if missed:
+        lines.append(
+            f"Stripe didn't answer for {len(missed)}: "
+            + ", ".join(one.email for one in missed)
+            + ". Their cards are still on file: press Charge the cards again."
+        )
+    lines.append(f"See them on People: {settings.PUBLIC_APP_URL.rstrip('/')}/people")
+    send_to_staff(
+        subject=f"Charge the cards: {len(paid)} paid, {len(failed)} failed, ${dollars}",
+        lines=lines,
+    )
+
+
+def mail_failed_charge(card: Card) -> None:
+    """Tells the shop its charge failed, in the words saved on the Offer page, with a link
+    back to the chat it added its card in."""
+    from .emails import send_to_shop
+
+    if card.failed_at is None or card.paid_at is not None:
+        return
+    site = settings.PUBLIC_APP_URL.rstrip("/")
+    chat = card.page.session_id if card.page is not None else None
+    link = f"{site}/chats/{chat}" if chat else f"{site}/"
+    offer = current()
+    numbers = {**_agreed(card), "link": link}
+    send_to_shop(
+        card.user.email,
+        subject=fill(offer.failed_subject, offer, **numbers),
+        body=fill(offer.failed_body, offer, **numbers),
+    )

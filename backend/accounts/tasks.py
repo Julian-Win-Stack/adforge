@@ -32,3 +32,23 @@ def mail_receipt(card_id: int) -> None:
     card = Card.objects.select_related("user").filter(pk=card_id).first()
     if card is not None:
         founding_offer.mail_receipt(card)
+
+
+@shared_task
+def charge_the_cards(run: str | None = None, card_ids: list[int] | None = None) -> None:
+    """Charges every card on file once (staff pressed Charge the cards, starting `run`), or
+    only the cards named (a card saved after launch) (accounts/founding_offer.py)."""
+    from . import founding_offer
+
+    founding_offer.charge_the_cards(run, card_ids)
+
+
+@shared_task
+def mail_failed_charge(card_id: int) -> None:
+    """Tells the shop its charge failed (accounts/founding_offer.py)."""
+    from . import founding_offer
+    from .models import Card
+
+    card = Card.objects.select_related("user", "page").filter(pk=card_id).first()
+    if card is not None:
+        founding_offer.mail_failed_charge(card)

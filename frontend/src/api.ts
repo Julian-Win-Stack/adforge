@@ -699,6 +699,28 @@ export async function cardTotals(): Promise<CardTotals | null> {
   return readJson<CardTotals>(response);
 }
 
+/** What one press of Charge the cards charges (spec #1544), and whether a run is going. */
+export type ChargePreview = {
+  cards: number;
+  total_usd: number;
+  running: boolean;
+  launched_at: string | null;
+};
+
+/** Staff only: what a press of Charge the cards would charge, or null while the founding
+ * offer is off. */
+export async function chargePreview(): Promise<ChargePreview | null> {
+  const response = await apiFetch("/api/auth/people/charge/");
+  if (response.status === 404) return null;
+  return readJson<ChargePreview>(response);
+}
+
+/** Staff only: charges every card on file once, in the background. */
+export async function chargeTheCards(): Promise<ChargePreview> {
+  const response = await apiFetch("/api/auth/people/charge/", jsonRequest("POST", {}));
+  return readJson<ChargePreview>(response);
+}
+
 /** Staff only: removes an account's card; it is never charged. Answers its new row. */
 export async function removeCard(id: number): Promise<Person> {
   const response = await apiFetch(`/api/auth/people/${id}/remove-card/`, jsonRequest("POST", {}));

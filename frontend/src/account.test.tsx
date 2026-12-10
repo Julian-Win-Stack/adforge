@@ -1,8 +1,8 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
-import type { CardTotals, Offer, OfferSettings, Person, Session } from "./api";
+import type { CardTotals, ChargePreview, Offer, OfferSettings, Person, Session } from "./api";
 
 const NOW = "2026-09-20T10:00:00Z";
 const CSRF = "csrf-from-cookie";
@@ -41,6 +41,10 @@ function fakeBackend() {
   let totals: CardTotals | null = null;
   // Stripe doesn't answer Remove card: the card is still removed here.
   let stripeDown = false;
+  // Charge the cards (spec #1544): what a press charges, null while the offer is off, and
+  // what a run does to the rows and totals when it ends (at the next look after the press).
+  let charge: ChargePreview | null = null;
+  let chargeRun: (() => void) | null = null;
   let signedIn: Account | null = null;
   // Answers given once, ahead of the usual ones, by "METHOD path": a status, or "down" for
   // a server that can't be reached.
@@ -181,6 +185,20 @@ function fakeBackend() {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
       return totals ? Response.json(totals) : Response.json({}, { status: 404 });
     }
+    if (path === "/api/auth/people/charge/") {
+      if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
+      if (charge === null) return Response.json({}, { status: 404 });
+      if (method === "POST") {
+        charge = { ...charge, running: true, launched_at: charge.launched_at ?? NOW };
+        return Response.json(charge, { status: 202 });
+      }
+      if (charge.running) {
+        chargeRun?.();
+        charge = { ...charge, running: false, cards: 0, total_usd: 0 };
+        return Response.json({ ...charge, running: true });
+      }
+      return Response.json(charge);
+    }
     const cardOff = path.match(/^\/api\/auth\/people\/(\d+)\/remove-card\/$/);
     if (cardOff && method === "POST") {
       if (!signedIn?.is_staff) return Response.json({}, { status: 403 });
@@ -301,6 +319,12 @@ function fakeBackend() {
     },
     stripeIsDown() {
       stripeDown = true;
+    },
+    /** The founding offer is on: a press of Charge the cards charges this, and the run
+     * ends by `run`. */
+    charges(found: Omit<ChargePreview, "running" | "launched_at">, run: () => void) {
+      charge = { ...found, running: false, launched_at: null };
+      chargeRun = run;
     },
     session(name: string, owner: string) {
       sessions.unshift({ id: `session-${sessions.length + 1}`, name, created_at: NOW, owner });
@@ -1228,4 +1252,97 @@ test("a removal Stripe didn't answer still removes the card and says so", async 
   expect(
     aryi.getByText("Removed here, so it will never be charged. Stripe didn't answer."),
   ).toBeTruthy();
+});
+
+test("staff charge the cards after a confirm that names the cards and the total", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldAdvanceTime: true });
+  try {
+    const backend = fakeBackend();
+    backend.account("julian@adforge.example", "staff-password", true);
+    const card = { brand: "visa", last4: "4242", at: NOW, reason: "" };
+    const aryi: Person = { ...ARYI, card: { ...card, state: "on_file" } };
+    const hilla: Person = { ...HILLA, card: { ...card, state: "on_file" } };
+    backend.person(aryi);
+    backend.person(hilla);
+    backend.cardTotals({ on_file: 2, spots: 20, taken: 2, paid: 0, failed: 0, paid_usd: 0 });
+    backend.charges({ cards: 2, total_usd: 40 }, () => {
+      aryi.card = { ...card, state: "paid" };
+      hilla.card = { ...card, state: "failed", reason: "Your card was declined." };
+      backend.cardTotals({ on_file: 0, spots: 20, taken: 2, paid: 1, failed: 1, paid_usd: 20 });
+    });
+    backend.signIn("julian@adforge.example");
+    window.history.replaceState(null, "", "/people");
+    const user = setup();
+    render(<App />);
+    const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+
+    await user.click(await dialog.findByRole("button", { name: "Charge the cards" }));
+
+    expect(dialog.getByText("Charge 2 cards, $40 in all? Each is charged once, now.")).toBeTruthy();
+    expect(backend.requests.some((r) => r.method === "POST" && r.url.endsWith("/charge/"))).toBe(
+      false,
+    );
+    await user.click(dialog.getByRole("button", { name: "Charge" }));
+
+    const going = await dialog.findByRole("button", { name: "Charging the cards..." });
+    expect((going as HTMLButtonElement).disabled).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+
+    const aryiRow = within(await dialog.findByRole("listitem", { name: "aryi@shop.example" }));
+    expect(await aryiRow.findByText(/^Paid ·/)).toBeTruthy();
+    const hillaRow = within(dialog.getByRole("listitem", { name: "hilla@shop.example" }));
+    expect(hillaRow.getByText("Payment failed · Your card was declined.")).toBeTruthy();
+    expect(
+      dialog.getByText("0 cards on file · 2 of 20 spots · 1 paid · 1 failed · $20 paid in"),
+    ).toBeTruthy();
+    expect(
+      (dialog.getByRole("button", { name: "No cards to charge" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      backend.requests.filter((r) => r.method === "POST" && r.url.endsWith("/charge/")),
+    ).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("Cancel on the confirm charges nothing", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person({
+    ...ARYI,
+    card: { state: "on_file", brand: "visa", last4: "4242", at: NOW, reason: "" },
+  });
+  backend.charges({ cards: 1, total_usd: 20 }, () => {});
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  const user = setup();
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+
+  await user.click(await dialog.findByRole("button", { name: "Charge the cards" }));
+  expect(dialog.getByText("Charge 1 card, $20 in all? Each is charged once, now.")).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+
+  expect(dialog.getByRole("button", { name: "Charge the cards" })).toBeTruthy();
+  expect(backend.requests.some((r) => r.method === "POST" && r.url.endsWith("/charge/"))).toBe(
+    false,
+  );
+});
+
+test("People has no Charge the cards while the offer is off", async () => {
+  const backend = fakeBackend();
+  backend.account("julian@adforge.example", "staff-password", true);
+  backend.person(ARYI);
+  backend.signIn("julian@adforge.example");
+  window.history.replaceState(null, "", "/people");
+  render(<App />);
+  const dialog = within(await screen.findByRole("dialog", { name: "People" }));
+
+  await dialog.findByRole("listitem", { name: "aryi@shop.example" });
+  await waitFor(() =>
+    expect(backend.requests.some((r) => r.url === "/api/auth/people/charge/")).toBe(true),
+  );
+  expect(dialog.queryByRole("button", { name: /charge/i })).toBeNull();
 });
