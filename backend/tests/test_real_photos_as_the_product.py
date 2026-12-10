@@ -8,9 +8,12 @@ from typing import Any
 import pytest
 
 from adforge import file_store
+from agents.one_agent_scenes import PERSON_ONLY
 from gateway.fake import FakeModel
-from jobs.library import LookFrame, Made, PagePhoto, add_to_library
-from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto
+from jobs.as_the_product import ALL_FACES
+from jobs.as_the_product import LINE as PRODUCT_LINE
+from jobs.library import LookFrame, Made, OwnerPhoto, PagePhoto, TrueCrop, add_to_library
+from jobs.models import Job, LibraryItem, ProducedItem, ProductPhoto, Scene
 
 from .conftest import ScriptedProducer, handoffs, photo, results_of
 from .library_photos import label
@@ -19,9 +22,6 @@ from .test_scene_face_swap import FACE_PASSES
 from .test_true_crops import BOX, HIGH, WIDE
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("page_views_plan")]
-
-PRODUCT_LINE = "The ad's product, a real photo of it. Match its design, colours and lettering."
-PERSON_ONLY = "This picture is for the person only: do not take the product from it."
 
 
 def real_photo(*, alone: str = "yes", kind: str = "side", face: bool = False) -> int:
@@ -141,7 +141,7 @@ def test_real_photos_that_all_show_a_face_go_cut_to_the_product_and_the_answer_s
     assert product["library_number"] == worn and product["file"] == crop.file
     assert not handoffs("swap_face")
     [answer] = results_of("draw_scene_picture")
-    assert f"Every real photo of the product shows a face, so photo {worn} went" in answer
+    assert f"{ALL_FACES}, so photo {worn} went" in answer
 
 
 def test_a_cast_members_saved_picture_is_for_the_person_only(
@@ -168,3 +168,97 @@ def test_a_photo_the_producer_names_with_its_own_words_goes_as_before(
     lines = {each["library_number"]: each["line"] for each in sent()}
     assert lines[held].endswith("Copy how the hand holds it.")
     assert as_the_product() == [1]
+
+
+def test_with_no_real_photo_planned_faceless_real_photos_go_before_those_with_a_face(
+    producer: ScriptedProducer,
+) -> None:
+    LibraryItem.objects.update(kind="state", alone="no")
+    worn = [real_photo(face=True) for _ in range(3)]
+    held = real_photo(alone="no")
+    planned(video_frame())
+
+    draw_with_no_picks(producer)
+
+    assert held in as_the_product()
+    assert not set(worn) & set(as_the_product())
+
+
+def test_a_photo_the_owner_excluded_never_goes_as_the_product(producer: ScriptedProducer) -> None:
+    held = real_photo(alone="no")
+    planned(1, held)
+    Scene.objects.filter(number=2).update(excluded=[1])
+
+    draw_with_no_picks(producer)
+
+    assert as_the_product() == [held]
+
+
+def test_a_faceless_photo_in_a_hand_goes_as_its_true_crop_never_redrawn(
+    producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    held = real_photo(alone="no")
+    fake_model.respond(
+        "pick_side_photos",
+        {
+            "sides": [{"side": "front", "ranked": [{"photo": held, "shows": "in a hand"}]}],
+            "boxes": [{"photo": held, "box": BOX}],
+            "left_out": [],
+        },
+    )
+    planned(held)
+
+    draw_with_no_picks(producer)
+
+    crop = LibraryItem.objects.get(source={"came_from": "true_crop", "of": held})
+    [product] = [each for each in sent() if PRODUCT_LINE in each["line"]]
+    assert product["file"] == crop.file
+    assert not handoffs("make_product_only")
+
+
+def test_a_held_true_crop_goes_when_the_side_picker_gives_no_box(
+    producer: ScriptedProducer, fake_model: FakeModel
+) -> None:
+    worn = real_photo(alone="no", face=True)
+    job = Job.objects.get()
+    file = file_store.save(f"jobs/{job.pk}/crop.png", photo(92))
+    cut = label("side", "front", "sage-green", "The mug, cut out.")
+    crop = add_to_library(job, file, cut, TrueCrop(of=worn))
+    fake_model.respond("pick_side_photos", {"sides": [], "boxes": [], "left_out": []})
+    planned(worn)
+
+    draw_with_no_picks(producer)
+
+    [product] = [each for each in sent() if PRODUCT_LINE in each["line"]]
+    assert product["file"] == crop.file
+
+
+def test_an_owner_photo_kept_for_something_else_never_goes_as_the_product(
+    producer: ScriptedProducer,
+) -> None:
+    LibraryItem.objects.update(kind="state", alone="no")
+    job = Job.objects.get()
+    file = file_store.save(f"jobs/{job.pk}/gift-box.png", photo(93))
+    box = label("side", "front", "sage-green", "The shop's own gift box.")
+    gift = add_to_library(job, file, box, OwnerPhoto(original=file)).number
+    planned(video_frame())
+
+    draw_with_no_picks(producer)
+
+    assert gift not in as_the_product()
+
+
+def test_an_edit_sends_only_real_photos_as_the_product(producer: ScriptedProducer) -> None:
+    worn = real_photo(alone="no", face=True)
+    planned(1, worn, video_frame())
+    draw_with_no_picks(producer)
+
+    producer.told(
+        "Tilt the mug.",
+        ("edit_scene_picture", {"scene": 2, "change": "Tilt the mug.", "keep": ["The room"]}),
+    )
+    producer.steps.run_held()
+
+    assert ProducedItem.objects.filter(kind="starting_picture").count() == 2
+    assert as_the_product() == [1]
+    assert not handoffs("swap_face")

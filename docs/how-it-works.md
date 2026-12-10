@@ -81,7 +81,7 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    face-swapped, and the tool answer says so. A video frame, a face-swapped copy or a drawn
    picture never goes as the product. A cast member's saved picture is marked for the person
    only. `edit_scene_picture` adds product photos the same way. A photo the Producer picks with
-   its own words goes as it did ([As the product](../backend/jobs/as_the_product.py)). If the Producer leaves out a visible wearer, the draw adds their saved whole-person
+   its own words goes as it did ([`as_the_product.chosen` and `sent_as`](../backend/jobs/as_the_product.py)). If the Producer leaves out a visible wearer, the draw adds their saved whole-person
    picture and says so in the tool answer. The tool labels those references with their gender
    and age.
    A scene's second failed starting picture lists shop photos no other scene starts from and
