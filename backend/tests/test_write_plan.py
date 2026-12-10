@@ -85,7 +85,7 @@ def plan(**changes: Any) -> dict[str, Any]:
 PRODUCT_SHOT = {
     "product_setting": "On a table in side light, with a shelf behind it.",
     "distance": "close",
-    "plain_photo_reason": "The original pixels preserve the small details.",
+    "photo_showing_shot": "none",
 }
 
 

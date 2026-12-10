@@ -274,6 +274,7 @@ class Chat:
                 **(
                     {
                         "product_setting": "On a table in side light, with a shelf behind.",
+                        "photo_showing_shot": "none",
                         "distance": "close",
                     }
                     if not speaking
@@ -413,6 +414,7 @@ def prepare_music_ad(chat: Chat, ad: MusicBriefAd, server: HTTPServer) -> None:
                             "text_only": False,
                             "product_motion": "still",
                             "product_setting": "On a table in soft lamp light, with a wall behind.",
+                            "photo_showing_shot": "none",
                             "distance": "close",
                         }
                         for shows, purpose, seconds in ad.scenes
@@ -847,6 +849,7 @@ SIMPLE_SCENES: list[dict[str, Any]] = [
         "speaker": None,
         "line": None,
         "product_setting": "On a table in side light, with a shelf behind.",
+        "photo_showing_shot": "none",
         "distance": "close",
     }
     # Any two of them, with the end card, make an ad of at least 15 seconds (#1177).

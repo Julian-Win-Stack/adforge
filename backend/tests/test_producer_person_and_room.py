@@ -747,6 +747,7 @@ def test_a_scene_can_show_only_the_mug_in_its_edited_room(
         speaker="presenter",
         distance="close",
         product_setting="Bright kitchen light crosses the table, with the shelves behind it.",
+        photo_showing_shot="none",
     )
     owner_says(
         fake_model, say, "Hide her face.", ("edit_scene", {"scene": 3, "scene_plan": new_row})

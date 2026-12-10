@@ -32,6 +32,7 @@ so you can follow how the design changed.
 | [0026](0026-keep-the-producer-conversation-append-only.md) | Dec 6 | The Producer adds to its conversation between Claude summaries | |
 | [0027](0027-no-limit-on-tool-calls-per-owner-message.md) | Dec 7 | No limit on the Producer's tool calls per owner message | |
 | [0028](0028-silent-clips-play-to-the-kept-end.md) | Dec 9 | Silent clips play to the end the Producer kept; music never moves a cut | |
+| [0029](0029-real-photo-first-for-product-only-shots.md) | Dec 9 | Product-only shots start from the shop photo that shows them; a plain photo gets a new place; reverses #1142's push | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

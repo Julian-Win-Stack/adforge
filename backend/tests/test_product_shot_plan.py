@@ -8,8 +8,10 @@ from rest_framework.test import APIClient
 from agents.models import ToolCall
 from agents.one_agent_filming import DEFAULT_PRODUCT_MOVEMENT
 from gateway.fake import FakeModel, turn
+from jobs import plan_edits
 from jobs.library import library_of
 from jobs.models import Job
+from jobs.plan_form import REAL_PRODUCT_FACT, SceneWithPurpose
 
 from .conftest import CLIP_PRODUCT_OK, ScriptedProducer, handoffs, recorded, results_of
 from .test_free_scene_plan import free_plan, free_scene
@@ -29,30 +31,29 @@ MOVEMENT = "A bright reflection crosses the rim from the left."
 
 def product_scene(**changes: Any) -> dict[str, Any]:
     return free_scene(
-        **({"product_setting": SETTING, "distance": "close", "plain_photo_reason": ""} | changes)
+        **(
+            {"product_setting": SETTING, "distance": "close", "photo_showing_shot": "none"}
+            | changes
+        )
     )
 
 
-def test_a_plain_shop_photo_saves_with_advice_and_a_drawn_scene_keeps_its_setting(
+def test_a_plain_photo_start_asks_for_its_place_and_light_and_a_drawn_scene_keeps_its_setting(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
     write_through_chat(
         producer, fake_model, product_page_url, free_plan(product_scene(start_photo=1))
     )
-    assert (
-        next(photo for photo in library_of(Job.objects.get()) if photo.number == 1).alone == "yes"
-    )
+    job = Job.objects.get()
+    assert next(photo for photo in library_of(job) if photo.number == 1).alone == "yes"
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved 1 scene")
-    advice = saved.split("These findings are advice")[1]
-    assert "Scene 1" in advice
-    assert all(way in advice for way in ("another shop photo", "draw", "plain_photo_reason"))
-    no_place = product_scene(
-        start_photo=1, plain_photo_reason="Preserve the label.", product_setting="", distance=None
-    )
+    assert "starts from a plain shop photo" not in saved
+    no_place = product_scene(start_photo=1, product_setting="", distance=None)
     producer.told("Try the label shot.", ("write_plan", free_plan(no_place)), "It needs a setting.")
     advice = results_of("write_plan")[-1].split("These findings are advice")[1]
     assert "Fill product_setting" in advice
+    assert "place and light drawn around the real product" in advice
     assert "Choose a distance" in advice
     producer.told(
         "Use the same view for a shorter cut.",
@@ -63,14 +64,152 @@ def test_a_plain_shop_photo_saves_with_advice_and_a_drawn_scene_keeps_its_settin
     assert retimed.startswith("Changed the plan:")
     advice = retimed.split("These findings are advice")[1]
     assert "Fill product_setting" in advice and "Choose a distance" in advice
-    assert Job.objects.get().scenes.get().seconds == 4
+    assert job.scenes.get().seconds == 4
+    job.product.library.filter(number=2).update(alone="no")
+    producer.told(
+        "Start from the photo of it on the shelf.",
+        ("write_plan", free_plan(product_scene(start_photo=2, product_setting=""))),
+        "The plan is saved.",
+    )
+    assert "Fill product_setting" not in results_of("write_plan")[-1]
     producer.told(
         "Draw the shot in a place.",
         ("write_plan", free_plan(product_scene())),
         "The plan is saved.",
     )
     assert results_of("write_plan")[-1].startswith("Saved 1 scene")
-    assert Job.objects.get().scenes.get().product_setting == SETTING
+    assert job.scenes.get().product_setting == SETTING
+
+
+def test_a_drawn_product_shot_names_the_shop_photo_that_shows_it(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(
+        producer, fake_model, product_page_url, free_plan(product_scene(photo_showing_shot=None))
+    )
+    [blank] = results_of("write_plan")
+    assert blank.startswith("Refused: the plan has problems:")
+    assert "Scene 1: Fill photo_showing_shot" in blank and '"none"' in blank
+    job = Job.objects.get()
+    assert not job.scenes.exists()
+    shown = product_scene(photo_showing_shot=2)
+    producer.told("Plan it from the shop's photos.", ("write_plan", free_plan(shown)), "Fixing.")
+    unexplained = results_of("write_plan")[-1]
+    assert unexplained.startswith("Refused: the plan has problems:")
+    assert "Shop photo 2 shows this shot" in unexplained and "draw_reason" in unexplained
+    assert not job.scenes.exists()
+    reason = "A hand lifts the lid, which no photo shows."
+    producer.told(
+        "Draw it with the lid lifting.",
+        ("write_plan", free_plan(shown | {"draw_reason": reason})),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    scene = job.scenes.get()
+    assert (scene.photo_showing_shot, scene.draw_reason, scene.start_photo) == ("2", reason, None)
+    read_back = plan_edits.scene_plan(scene)
+    assert isinstance(read_back, SceneWithPurpose)
+    assert (read_back.photo_showing_shot, read_back.draw_reason) == (2, reason)
+
+    producer.told(
+        "Shorten it.",
+        (
+            "edit_scene",
+            {"scene": 1, "scene_plan": shown | {"photo_showing_shot": None, "seconds": 4}},
+        ),
+        ("edit_scene", {"scene": 1, "scene_plan": shown | {"photo_showing_shot": 3, "seconds": 4}}),
+        "It is shorter.",
+    )
+    retimed, renamed = results_of("edit_scene")
+    assert retimed.startswith("Changed the plan")
+    assert renamed.startswith("Refused:") and "Shop photo 3 shows this shot" in renamed
+    scene = job.scenes.get()
+    assert (scene.photo_showing_shot, scene.draw_reason, scene.seconds) == ("2", reason, 4)
+
+    # A changed scene that leaves both boxes empty keeps the earlier scene's choices.
+    producer.told(
+        "Make it a little longer.",
+        (
+            "write_plan",
+            free_plan(
+                product_scene(same_as=1, photo_showing_shot=None, shows="The lid lifts slowly.")
+            ),
+        ),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    kept = job.scenes.get()
+    assert (kept.photo_showing_shot, kept.draw_reason) == ("2", reason)
+
+    producer.told(
+        "Start from the shop photo instead.",
+        ("write_plan", free_plan(product_scene(start_photo=2, photo_showing_shot=None))),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    assert (job.scenes.get().start_photo, job.scenes.get().photo_showing_shot) == (2, "")
+    producer.told(
+        "Nothing shows this shot.",
+        ("write_plan", free_plan(product_scene())),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    assert job.scenes.get().photo_showing_shot == "none"
+
+
+def test_an_added_or_changed_product_shot_is_asked_and_a_retimed_one_is_not(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, free_plan(product_scene()))
+    job = Job.objects.get()
+    # A shot saved before the box existed keeps its view when only its length changes.
+    job.scenes.update(photo_showing_shot="")
+    unasked = product_scene(photo_showing_shot=None)
+    producer.told(
+        "Shorten the shot.",
+        ("edit_scene", {"scene": 1, "scene_plan": unasked | {"seconds": 4}}),
+        "I shortened it.",
+    )
+    assert results_of("edit_scene")[-1].startswith("Changed the plan")
+    producer.told(
+        "Keep the shot and make it a little shorter.",
+        ("write_plan", free_plan(unasked | {"same_as": 1, "seconds": 3})),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    assert job.scenes.get().seconds == 3
+    producer.told(
+        "Show it in the evening instead.",
+        ("edit_scene", {"scene": 1, "scene_plan": unasked | {"product_setting": "At dusk."}}),
+        "I need to name the photo.",
+    )
+    changed = results_of("edit_scene")[-1]
+    assert changed.startswith("Refused:") and "Fill photo_showing_shot" in changed
+    assert job.scenes.get().product_setting == SETTING
+    producer.told(
+        "Add a detail of the product.",
+        ("add_scene", {"at": 2, "scene_plan": unasked | {"distance": "detail"}}),
+        (
+            "add_scene",
+            {"at": 2, "scene_plan": unasked | {"distance": "detail", "start_photo": 1}},
+        ),
+        "The detail is added from the shop photo.",
+    )
+    refused, added = results_of("add_scene")
+    assert refused.startswith("Refused:") and "Fill photo_showing_shot" in refused
+    assert added.startswith("Changed the plan")
+    assert job.scenes.count() == 2
+
+
+def test_a_plan_call_with_the_retired_plain_photo_box_still_loads(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    # A call saved before the box was retired carries it. A worker restart validates a saved
+    # call through this same path, so a fresh call with the old box stands in for the replay.
+    archived = product_scene(start_photo=1, plain_photo_reason="Preserve the label.")
+    write_through_chat(producer, fake_model, product_page_url, free_plan(archived))
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    assert Job.objects.get().scenes.get().start_photo == 1
 
 
 def test_a_product_clip_fills_blank_movement_for_a_pinned_frame(
@@ -109,57 +248,10 @@ def test_a_product_clip_fills_blank_movement_for_a_pinned_frame(
     assert DEFAULT_PRODUCT_MOVEMENT in sent["prompt"]
 
 
-def test_a_plain_photo_can_be_kept_for_detail_or_replaced_with_a_photo_in_a_place(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
-) -> None:
-    photo = product_scene(
-        start_photo=1, plain_photo_reason="The original pixels show the lettering."
-    )
-    write_through_chat(producer, fake_model, product_page_url, free_plan(photo))
-    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
-    job = Job.objects.get()
-    job.product.library.filter(number=2).update(alone="no")
-    producer.told(
-        "Use another photo to set the scene.",
-        ("edit_scene", {"scene": 1, "scene_plan": product_scene(start_photo=2)}),
-        "The shot is updated.",
-    )
-    assert results_of("edit_scene")[-1].startswith("Changed the plan")
-    assert job.scenes.get().start_photo == 2
-    producer.told(
-        "Add a detail of the product.",
-        ("add_scene", {"at": 2, "scene_plan": product_scene(start_photo=1, distance="detail")}),
-        "The plan needs a fix.",
-    )
-    [added] = results_of("add_scene")
-    assert added.startswith("Changed the plan")
-    assert "Scene 2 starts from a plain shop photo" in added.split("These findings are advice")[1]
-
-    # A plan saved before these fields existed is still editable without reframing its shot.
-    job.scenes.update(product_setting="", distance="")
-    earlier = product_scene(start_photo=2, product_setting="", distance=None)
-    producer.told(
-        "Shorten the saved shot and try a different action.",
-        ("edit_scene", {"scene": 1, "scene_plan": earlier | {"seconds": 4}}),
-        (
-            "edit_scene",
-            {"scene": 1, "scene_plan": earlier | {"shows": "An open box waits behind it."}},
-        ),
-        "The shot is shorter. A new shot needs a setting.",
-    )
-    shortened, changed_view = results_of("edit_scene")[-2:]
-    assert shortened.startswith("Changed the plan")
-    assert changed_view.startswith("Changed the plan")
-    advice = changed_view.split("These findings are advice")[1]
-    assert "Fill product_setting" in advice and "Choose a distance" in advice
-
-
 def test_repeating_the_same_photo_and_distance_is_advice(
     producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
 ) -> None:
-    photo = product_scene(
-        start_photo=1, plain_photo_reason="The original pixels show the lettering."
-    )
+    photo = product_scene(start_photo=1)
     write_through_chat(producer, fake_model, product_page_url, free_plan(photo, photo))
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved 2 scenes")
@@ -200,7 +292,7 @@ def test_plan_can_repeat_a_plain_view_and_filming_still_checks_the_owners_quote(
     [saved] = results_of("write_plan")
     assert saved.startswith("Saved 2 scenes")
     warnings = saved.split("These findings are advice")[1]
-    assert "starts from a plain shop photo" in warnings
+    assert "starts from a plain shop photo" not in warnings
     assert "start from the same shop photo" in warnings
     assert all(
         (scene.owner_shot_quote, scene.owner_shot_permissions) == ("", 0)
@@ -234,3 +326,17 @@ def test_only_film_has_a_shot_quote_box(
         for grant in ("plain shop photo or plain background", "same view", "still shot")
     )
     assert "leave this empty" in words
+
+
+def test_the_producer_is_told_a_drawn_product_is_not_the_real_one(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, free_plan(product_scene()))
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    plan = tools["write_plan"].arguments.model_json_schema()["$defs"]["OneAgentReplannedScene"]
+    boxes = plan["properties"]
+    assert "plain_photo_reason" not in boxes
+    shown_by = boxes["photo_showing_shot"]["description"]
+    assert REAL_PRODUCT_FACT in shown_by and "catalogue page" in shown_by
+    assert "draw_reason" in boxes
+    assert tools["draw_scene_picture"].description.endswith(REAL_PRODUCT_FACT)

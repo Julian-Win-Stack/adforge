@@ -191,6 +191,7 @@ def test_pictures_stop_after_every_real_picture_check_without_filming_or_owner_f
             "purpose": "Show the bottle's shape clearly.",
             "text_only": False,
             "product_setting": "On a counter lit from the side, with a shelf behind.",
+            "photo_showing_shot": "none",
             "distance": "close",
             "product_motion": "still",
         }

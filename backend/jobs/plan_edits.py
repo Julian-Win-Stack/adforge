@@ -42,11 +42,18 @@ from .plan_checks import (
     new_scene,
     product_motion_warning,
     product_shot_problems,
+    real_photo_first_problems,
     scene_fields,
     speech_problem,
     usable_shop_photos,
 )
-from .plan_form import PlanForm, SavedPerson, ScenePlan, SceneWithPurpose
+from .plan_form import (
+    PlanForm,
+    SavedPerson,
+    ScenePlan,
+    SceneWithPurpose,
+    photo_showing_shot_saved,
+)
 from .work import _estimated_scene_seconds, person_shown_for
 
 
@@ -139,6 +146,20 @@ def edit_form_scene(
                         "owner_shot_permissions": old_plan.owner_shot_permissions,
                     }
                 )
+            if (
+                isinstance(old_plan, SceneWithPurpose)
+                and isinstance(replacement, SceneWithPurpose)
+                and not changed_view
+                and replacement.photo_showing_shot is None
+                and not replacement.draw_reason
+            ):
+                # The same view keeps the photo it named and why it is drawn.
+                replacement = replacement.model_copy(
+                    update={
+                        "photo_showing_shot": old_plan.photo_showing_shot,
+                        "draw_reason": old_plan.draw_reason,
+                    }
+                )
             candidate = [
                 replacement if each == scene and replacement is not None else scene_plan(each)
                 for each in scenes
@@ -154,6 +175,9 @@ def edit_form_scene(
                 person=person,
                 voice=voice,
                 product_checks=(number,) if replacement is not None else (),
+                photo_checks=(number,)
+                if replacement is not None and needs_photo_check(old_plan, replacement)
+                else (),
                 reused=reused,
                 motion_warning_for=index + 1,
             )
@@ -170,7 +194,8 @@ def edit_form_scene(
             fields["overlay"] = " ".join(overlay.split())
         changed = [name for name in fields if getattr(scene, name) != fields[name]]
         metadata = {
-            "plain_photo_reason",
+            "photo_showing_shot",
+            "draw_reason",
             "owner_shot_quote",
             "owner_shot_permissions",
             "product_motion",
@@ -263,6 +288,7 @@ def add_form_scene(
             person=person,
             voice=voice,
             product_checks=(at,),
+            photo_checks=(at,),
             reused=reused,
             motion_warning_for=at,
         )
@@ -291,6 +317,17 @@ def _scene_index(scenes: Sequence[Scene], number: int) -> int:
         if scene.number == number:
             return index
     raise CantEdit(f"the ad has no scene {number}: its scenes are 1 to {len(scenes)}.")
+
+
+def needs_photo_check(before: ScenePlan | None, after: ScenePlan) -> bool:
+    """A shot is asked which photo shows it when it is new, its view changed or its answer
+    changed; a shot that keeps its view and answer, such as a retime, is not asked again."""
+    if before is None or _changed_product_view(before, after):
+        return True
+    return (
+        getattr(before, "photo_showing_shot", None),
+        getattr(before, "draw_reason", ""),
+    ) != (getattr(after, "photo_showing_shot", None), getattr(after, "draw_reason", ""))
 
 
 def _changed_product_view(before: ScenePlan, after: ScenePlan) -> bool:
@@ -340,7 +377,8 @@ def scene_plan(scene: Scene) -> ScenePlan:
                 "speaker": scene.speaker,
                 "product_setting": scene.product_setting,
                 "distance": scene.distance or None,
-                "plain_photo_reason": scene.plain_photo_reason,
+                "photo_showing_shot": photo_showing_shot_saved(scene.photo_showing_shot),
+                "draw_reason": scene.draw_reason,
                 "owner_shot_quote": scene.owner_shot_quote,
                 "owner_shot_permissions": scene.owner_shot_permissions,
             }
@@ -355,6 +393,7 @@ def _check_form(
     person: SavedPerson | None = None,
     voice: str | None = None,
     product_checks: tuple[int, ...] = (),
+    photo_checks: tuple[int, ...] = (),
     reused: tuple[int, ...] = (),
     motion_warning_for: int | None = None,
 ) -> CheckedPlan:
@@ -392,6 +431,7 @@ def _check_form(
         checked.warnings.extend(
             product_shot_problems(scenes, library, checking=product_checks, reused=reused)
         )
+    checked.problems.extend(real_photo_first_problems(scenes, checking=photo_checks, reused=reused))
     if person is not None and saved_person is not None and saved_person != person:
         checked.warnings.append("The ad already has a saved person. Change it with remake_person.")
     if voice and saved_voice and voice.strip() != saved_voice:
