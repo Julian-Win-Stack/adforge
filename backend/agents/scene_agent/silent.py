@@ -19,25 +19,25 @@ from jobs import (
     cut_and_send,
     library,
     notices,
+    photo_quality,
     real_photo,
     sharpen,
     step_lines,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
-from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
 from .picture_check import check
 
-SHARPENED = (
-    "Code sharpened this shop photo. Sharpening can make the product lose some of its details."
-)
+LOSES_DETAIL = "Sharpening can make the product lose some of its details."
+SHARPENED = f"Code sharpened this shop photo. {LOSES_DETAIL}"
 SHARPEN_CHOICE = (
     f"On (the default): a shop photo that holds fewer than {PORTRAIT_CLIP_WIDTH} of its own "
-    "pixels across the frame is sharpened first, and the answer says so. Sharpening can make "
-    "the product lose some of its details. When the owner says the product lost detail, pick "
+    f"pixels across the frame is sharpened first, and the answer says so. {LOSES_DETAIL} "
+    "When the owner says the product lost detail, pick "
     "one way out and tell the owner which: use the photo unsharpened for that shot (this "
     "choice off: softer, but every detail is the real one); stay wider, so the photo's own "
     "pixels are enough; draw a new picture with draw_scene_picture, the shop photo as its "
@@ -109,18 +109,28 @@ class PhotoFit(BaseModel):
             "product reaches its top or bottom edge and extending would draw more product."
         )
 
-    def sharpens(self, original: library.LibraryEntry) -> bool:
+    def sharpens(self, job: Job, original: library.LibraryEntry) -> bool:
         """Whether the fit is made from the photo's sharpened copy: the box is on and the
-        fitted frame holds fewer of the photo's own pixels across than the clip is wide."""
+        fitted frame holds fewer of the photo's own pixels across than the clip is wide,
+        counted as the detail check counts them (an enlarged photo holds fewer than its size).
+        A photo too big for the sharpening model to take quickly is fitted as it is."""
         if not self.sharpen:
             return False
         try:
-            size = real_photo.opened(original.file).size
+            width, height = real_photo.opened(original.file).size
         except OSError, PIL.Image.DecompressionBombError:
             # Let fit give the reason for a photo it cannot open.
             return False
+        if width * height > sharpen.MOST_PIXELS:
+            return False
+        measurement = photo_quality.measure_file(job, original.file)
+        if measurement is None:
+            return False
         x, y = self.focus()
-        return real_photo.source_width(size, self.fit_used(original), x, y) < PORTRAIT_CLIP_WIDTH
+        own = real_photo.source_width(
+            (measurement.measured_width, measurement.measured_height), self.fit_used(original), x, y
+        )
+        return own / measurement.enlargement < PORTRAIT_CLIP_WIDTH
 
     def fit_photo(
         self,
@@ -144,7 +154,7 @@ class PhotoFit(BaseModel):
             scene_step=step,
             detail=call.why,
         ):
-            if self.sharpens(original):
+            if self.sharpens(scene.job, original):
                 try:
                     photo, sharpened = sharpen.doubled(original.file), True
                 except sharpen.SharpeningFailed as error:
@@ -242,6 +252,7 @@ class PhotoFit(BaseModel):
                 "how": fitted.how,
                 "focus_x": x,
                 "focus_y": y,
+                "sharpen": self.sharpen,
                 "sharpened": sharpened,
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
             },

@@ -15,12 +15,12 @@ from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.models import ModelCall
 from gateway.types import Image
-from jobs import notices, real_photo, sharpen
+from jobs import notices, photo_quality, real_photo, sharpen
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
 from . import lifecycle
 from .photos import SelectedPhoto, evidence_photos
-from .silent import SHARPEN_CHOICE
+from .silent import LOSES_DETAIL, SHARPEN_CHOICE
 from .still_shot import (
     MAX_CLOSENESS,
     MIN_CLOSENESS,
@@ -47,7 +47,11 @@ class ShowCloseFrame(Tool):
         description=f"How many times closer than the whole frame, {MIN_CLOSENESS:g} to "
         f"{MAX_CLOSENESS:g}.",
     )
-    sharpen: bool = Field(default=True, description=SHARPEN_CHOICE)
+    sharpen: bool | None = Field(
+        default=None,
+        description=f"{SHARPEN_CHOICE} Left out, the close frame follows the starting "
+        "picture's own fit: on, unless use_shop_photo turned sharpening off.",
+    )
 
     def clamped(self) -> tuple[int, int, float, str]:
         """The crop centre and closeness moved into range, and what code changed."""
@@ -63,6 +67,16 @@ class ShowCloseFrame(Tool):
         )
 
 
+@dataclass(frozen=True)
+class CloseFrame:
+    """The pictures to show, what the crop's pixels mean for the clip, and whether a close
+    frame is among the pictures (none when even the least closeness is under the line)."""
+
+    images: list[Image]
+    advice: str
+    has_close_frame: bool = True
+
+
 def close_frame_images(
     scene: Scene,
     picture: ProducedItem,
@@ -70,26 +84,37 @@ def close_frame_images(
     y: int,
     closeness: float,
     *,
-    sharpen: bool = True,
-) -> tuple[list[Image], str]:
+    sharpen: bool | None = None,
+) -> CloseFrame:
     """The whole picture and its close frame, with what the crop's pixels mean for the clip.
     A crop that would hold fewer than `MIN_REAL_PIXELS` of the shop photo's own pixels across
-    is taken at the closest closeness that keeps them; when none does, only the whole picture
-    comes back, with the reason."""
+    (counted as the detail check counts them) is taken at the closest closeness that keeps
+    them; when none does, only the whole picture comes back, with the reason. `sharpen` left
+    out follows the starting picture's fit."""
     whole = Image(label=f"Whole starting picture {picture.pk}", key=picture.file)
-    photo = _shop_photo(scene, (picture.sent or {}).get("form") or {}, evidence_photos(picture))
+    form = (picture.sent or {}).get("form") or {}
+    if sharpen is None:
+        sharpen = form.get("sharpen") is not False
+    photo = _shop_photo(scene, form, evidence_photos(picture))
     source = None if photo is None else photo.source
     sharpened_from = None
     lowered = ""
     if photo is not None:
         asked = closeness
-        closest = _closest_keeping_own_pixels(picture.file, x, y, closeness, photo.source)
+        measurement = photo_quality.measure_file(scene.job, photo.key)
+        enlargement = 1.0 if measurement is None else measurement.enlargement
+        closest = _closest_keeping_own_pixels(
+            picture.file, x, y, closeness, photo.source, enlargement
+        )
         if closest is None:
-            least = photo_width(picture.file, x, y, MIN_CLOSENESS, photo.source)
-            return [whole], (
-                f"No close frame: even {MIN_CLOSENESS:g} times closer keeps {least} of library "
-                f"photo {photo.number}'s own pixels across, under the {MIN_REAL_PIXELS} line. "
-                "Film this shot from the starting picture alone."
+            least = photo_width(picture.file, x, y, MIN_CLOSENESS, photo.source) or 0
+            return CloseFrame(
+                [whole],
+                f"No close frame: even {MIN_CLOSENESS:g} times closer keeps "
+                f"{round(least / enlargement)} of library photo {photo.number}'s own pixels "
+                f"across, under the {MIN_REAL_PIXELS} line. Film this shot from the starting "
+                "picture alone.",
+                has_close_frame=False,
             )
         if closest < asked:
             closeness = closest
@@ -107,15 +132,21 @@ def close_frame_images(
         picture.file, x, y, closeness=closeness, source=source, minimum_width=PORTRAIT_CLIP_WIDTH
     )
     images = [whole, Image(label=_label(picture, x, y, closeness), key=cut.file)]
-    return images, _pixel_advice(cut, sharpened_from) + lowered
+    return CloseFrame(images, _pixel_advice(cut, sharpened_from) + lowered)
 
 
 def _closest_keeping_own_pixels(
-    key: str, x: int, y: int, closeness: float, source: real_photo.DetailSource
+    key: str,
+    x: int,
+    y: int,
+    closeness: float,
+    source: real_photo.DetailSource,
+    enlargement: float,
 ) -> float | None:
     """The closest closeness, from `closeness` down to the least in hundredths, whose crop
-    keeps `MIN_REAL_PIXELS` of the shop photo's own pixels across (a crop that holds none of
-    them, lying in a drawn band, has nothing to keep); None when none does."""
+    keeps `MIN_REAL_PIXELS` of the shop photo's own pixels across, its pixels divided by the
+    photo's measured enlargement (a crop that holds none of them, lying in a drawn band, has
+    nothing to keep); None when none does."""
     with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
         size = opened.size
     for hundredths in range(round(closeness * 100), round(MIN_CLOSENESS * 100) - 1, -1):
@@ -124,7 +155,7 @@ def _closest_keeping_own_pixels(
         if detail is None:
             return candidate
         left, _, right, _ = detail.original_box
-        if right - left >= MIN_REAL_PIXELS:
+        if (right - left) / enlargement >= MIN_REAL_PIXELS:
             return candidate
     return None
 
@@ -140,8 +171,7 @@ def _pixel_advice(cut: ClosePixels, sharpened_from: int | None) -> str:
     if sharpened_from is not None:
         advice += (
             " Code sharpened this shop photo for this close frame, so the crop now holds "
-            f"{cut.crop_width} pixels across. Sharpening can make the product lose some of its "
-            "details."
+            f"{cut.crop_width} pixels across. {LOSES_DETAIL}"
         )
     advice += f" The clip is {PORTRAIT_CLIP_WIDTH} pixels wide."
     main_stretches = cut.crop_width < PORTRAIT_CLIP_WIDTH

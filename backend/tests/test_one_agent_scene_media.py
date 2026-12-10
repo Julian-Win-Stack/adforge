@@ -459,6 +459,14 @@ def test_enlarged_shop_photo_can_pass_as_an_extension_when_its_crop_cannot(
     assert len(handoffs("extend_real_photo")) == 1
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
 
+    # The close frame counts own pixels as the fit does: 2,400 enlarged 3.8 times.
+    producer.told(
+        "Show the close view.",
+        ("show_close_frame", {"scene": 1, "closeness": 2.5}),
+        "Here is the close view.",
+    )
+    assert "Code lowered the closeness from 2.5 to 1.5" in results_of("show_close_frame")[-1]
+
 
 def test_only_the_owners_exact_ask_for_the_shot_can_override_low_detail(
     producer: ScriptedProducer,
@@ -568,7 +576,9 @@ def test_the_fit_tools_say_the_400_line_and_the_four_ways_out_of_sharpening() ->
 
     assert "400" in told["description"] and "600" not in told["description"]
     assert "better as a reference" not in told["description"]
-    assert sharpen_box["default"] is True and close_sharpen_box["default"] is True
+    assert sharpen_box["default"] is True
+    # Left out, the close frame follows the starting picture's fit.
+    assert close_sharpen_box["default"] is None
     for box in (sharpen_box, close_sharpen_box):
         ways = box["description"]
         assert "Sharpening can make the product lose some of its details." in ways

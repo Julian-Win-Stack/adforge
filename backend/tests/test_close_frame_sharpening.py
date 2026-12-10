@@ -431,3 +431,41 @@ def test_a_photo_too_big_to_sharpen_quickly_is_cut_from_its_own_pixels(
         "1500 x 1500" in text
         for _, text in recorded(api, producer.session_id, kind="close_frame_not_sharpened")
     )
+
+
+def test_a_close_frame_follows_the_fits_sharpening_off(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+) -> None:
+    _starts_from_shop_photo(producer, fake_model, product_page_url, 896, sharpen=False)
+    sharpening.colour = SHARPENED_COLOUR
+
+    answer, close = _previewed(producer, fake_model, 2)
+
+    assert sharpening.enlarged == []
+    assert _middle(close.key) == PHOTO_COLOUR
+    assert "Sharpening" not in answer
+
+
+def test_another_photo_is_offered_only_with_a_fit_code_would_really_make(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(380, 380, PHOTO_COLOUR))
+    # Library photo 1 would pass extended, but its product reaches its top and bottom edges,
+    # so code would cut it, and cut it falls under the line.
+    edge = file_store.save("edge.png", _reaching_top_and_bottom(600))
+    job = Job.objects.get()
+    job.product.library.filter(number=1).update(file=edge, alone="yes")
+    job.product.photos.filter(position=1).update(file=edge)
+
+    producer.told(
+        "Use the shop photo for the scene.",
+        ("use_shop_photo", EXTEND),
+        "I'll draw it with the photo as a reference.",
+    )
+
+    answer = results_of("use_shop_photo")[-1]
+    assert answer.startswith("Refused:") and "380 real pixels" in answer
+    assert "Library photo 1" not in answer

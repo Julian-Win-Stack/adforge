@@ -134,7 +134,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         free = (
             not settings.QUALITY_CHECKS
             and not (method is not None and real_photo.needs_extension(original.file, method))
-            and not self.sharpens(original)
+            and not self.sharpens(scene.job, original)
         )
         step = one_agent_scenes.start_making_step(
             call,
@@ -357,13 +357,14 @@ class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
             call.job = scene.job
             call.save(update_fields=["job"])
         # Out of the ad's lock: sharpening a small shop photo can take a minute.
-        shown, pixels = close_frame_images(scene, picture, x, y, closeness, sharpen=self.sharpen)
+        frame = close_frame_images(scene, picture, x, y, closeness, sharpen=self.sharpen)
         changed = f" {changed}" if changed else ""
-        if len(shown) == 1:
-            return ToolResult(f"{pixels}{changed}", shown)
+        if not frame.has_close_frame:
+            return ToolResult(f"{frame.advice}{changed}", frame.images)
         return ToolResult(
-            f"Close frame {call.pk} previews the crop of picture {picture.pk}. {pixels}{changed}",
-            shown,
+            f"Close frame {call.pk} previews the crop of picture {picture.pk}. "
+            f"{frame.advice}{changed}",
+            frame.images,
         )
 
 
