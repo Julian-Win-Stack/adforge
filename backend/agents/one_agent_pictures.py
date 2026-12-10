@@ -38,10 +38,9 @@ END = SceneStep.Kind.END_SCENE_PICTURE
 
 class UseShopPhoto(AdTool, PhotoFit):
     """Fit an original shop photo as the scene's starting picture. Crop around a focus or
-    extend the background to fit the tall frame. A photo needs 600 real pixels across the
-    fitted frame. A photo below that line can still be a reference in draw_scene_picture.
-    For a product shot planned with a setting or distance, a plain product-alone photo is
-    better as a reference in draw_scene_picture too."""
+    extend the background to fit the tall frame. A photo needs 400 real pixels across the
+    fitted frame, counted before any sharpening. A photo below that line can still be a
+    reference in draw_scene_picture."""
 
     name = "use_shop_photo"
     scene: int
@@ -100,12 +99,7 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = self.photo(scene)
-        changes = [self.focus_note()]
-        if not shop_photo_detail.allowed_by_plan(scene, original):
-            changes.append(
-                f"Code fitted plain library photo {self.library_item} although the plan gives "
-                "this product shot a setting or distance."
-            )
+        changes = [self.focus_note(), self.fit_note(original)]
         one_agent_scenes.require_idle_scene(scene)
         override = self._check_detail(call, scene, original)
         if isinstance(override, Refused):
@@ -135,8 +129,12 @@ class UseShopPhoto(AdTool, PhotoFit):
         run, filing = one_agent_scenes.run_for_making(call, scene)
         if run is not None and run.starting_pictures >= run.starting_picture_limit:
             raise Refused(lifecycle.picture_tries_used_up(run, "starting"))
-        free = not settings.QUALITY_CHECKS and not real_photo.needs_extension(
-            original.file, self.method
+        method = self.fit_used(original)
+        # Sharpening can take a minute, so a fit that sharpens runs in the background.
+        free = (
+            not settings.QUALITY_CHECKS
+            and not (method is not None and real_photo.needs_extension(original.file, method))
+            and not self.sharpens(scene.job, original)
         )
         step = one_agent_scenes.start_making_step(
             call,
@@ -192,7 +190,9 @@ class UseShopPhoto(AdTool, PhotoFit):
         if measurement is None:
             return None
         x, y = self.focus()
-        detail = shop_photo_detail.real_pixels(measurement, self.method, x, y)
+        method = self.fit_used(original)
+        assert method is not None, "use_shop_photo always names its fit"
+        detail = shop_photo_detail.real_pixels(measurement, method, x, y)
         floor = shop_photo_detail.MIN_REAL_PIXELS
         if detail >= floor:
             return None
@@ -200,10 +200,10 @@ class UseShopPhoto(AdTool, PhotoFit):
             call, scene, self.library_item, self.owner_photo_quote
         ):
             return detail
-        alternative = shop_photo_detail.alternative(scene, original, measurement, self.method, x, y)
+        alternative = shop_photo_detail.alternative(scene, original, measurement, method, x, y)
         reason = (
             f"Library photo {self.library_item} would give {int(detail)} real pixels across "
-            f"the frame with the {self.method} fit. A starting picture needs {floor}. "
+            f"the frame with the {method} fit. A starting picture needs {floor}. "
             "Use this photo as a drawing reference with draw_scene_picture." + alternative
         )
         notices.post_notice(
@@ -357,11 +357,14 @@ class ShowSceneCloseFrame(ShowCloseFrame, AdTool):
             call.job = scene.job
             call.save(update_fields=["job"])
         # Out of the ad's lock: sharpening a small shop photo can take a minute.
-        shown, pixels = close_frame_images(scene, picture, x, y, closeness)
+        frame = close_frame_images(scene, picture, x, y, closeness, sharpen=self.sharpen)
+        changed = f" {changed}" if changed else ""
+        if not frame.has_close_frame:
+            return ToolResult(f"{frame.advice}{changed}", frame.images)
         return ToolResult(
-            f"Close frame {call.pk} previews the crop of picture {picture.pk}. {pixels}"
-            + (f" {changed}" if changed else ""),
-            shown,
+            f"Close frame {call.pk} previews the crop of picture {picture.pk}. "
+            f"{frame.advice}{changed}",
+            frame.images,
         )
 
 

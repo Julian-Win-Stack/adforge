@@ -6,27 +6,43 @@ The usual scene try (film.py) makes, judges and settles the clip.
 
 from functools import partial
 
+import PIL.Image
 from pydantic import BaseModel, Field
 
 from agents.loop import Refused
 from agents.models import ToolCall
 from chat import picture_progress
 from chat.models import Message
+from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
     cut_and_send,
     library,
     notices,
+    photo_quality,
     real_photo,
+    sharpen,
     step_lines,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
-from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
 from .picture_check import check
+
+LOSES_DETAIL = "Sharpening can make the product lose some of its details."
+SHARPENED = f"Code sharpened this shop photo. {LOSES_DETAIL}"
+SHARPEN_CHOICE = (
+    f"On (the default): a shop photo that holds fewer than {PORTRAIT_CLIP_WIDTH} of its own "
+    f"pixels across the frame is sharpened first, and the answer says so. {LOSES_DETAIL} "
+    "When the owner says the product lost detail, pick "
+    "one way out and tell the owner which: use the photo unsharpened for that shot (this "
+    "choice off: softer, but every detail is the real one); stay wider, so the photo's own "
+    "pixels are enough; draw a new picture with draw_scene_picture, the shop photo as its "
+    "reference; or ask the owner for a bigger photo of that view."
+)
 
 
 class PhotoFitRefused(Refused):
@@ -64,6 +80,7 @@ class PhotoFit(BaseModel):
     continues_below: str | None = Field(
         default=None, description="For extend, one short line on what continues below the photo."
     )
+    sharpen: bool = Field(default=True, description=SHARPEN_CHOICE)
 
     def focus(self) -> tuple[int, int]:
         """The crop centre, moved inside 0-100."""
@@ -75,6 +92,45 @@ class PhotoFit(BaseModel):
         if (x, y) == (self.focus_x, self.focus_y):
             return ""
         return f"Code moved the crop centre to {x}%, {y}%."
+
+    def fit_used(self, original: library.LibraryEntry) -> real_photo.FitChoice | None:
+        """The fit code really makes: a plain photo whose product reaches its top or bottom
+        edge is cut instead of extended, because extending would draw more product."""
+        if real_photo.cut_instead_of_extended(original.file, original.alone, self.method):
+            return "crop"
+        return self.method
+
+    def fit_note(self, original: library.LibraryEntry) -> str:
+        """What code changed in the fit (empty when nothing)."""
+        if self.fit_used(original) == self.method:
+            return ""
+        return (
+            f"Code cut library photo {original.number} instead of extending it, because the "
+            "product reaches its top or bottom edge and extending would draw more product."
+        )
+
+    def sharpens(self, job: Job, original: library.LibraryEntry) -> bool:
+        """Whether the fit is made from the photo's sharpened copy: the box is on and the
+        fitted frame holds fewer of the photo's own pixels across than the clip is wide,
+        counted as the detail check counts them (an enlarged photo holds fewer than its size).
+        A photo too big for the sharpening model to take quickly is fitted as it is."""
+        if not self.sharpen:
+            return False
+        try:
+            width, height = real_photo.opened(original.file).size
+        except OSError, PIL.Image.DecompressionBombError:
+            # Let fit give the reason for a photo it cannot open.
+            return False
+        if width * height > sharpen.MOST_PIXELS:
+            return False
+        measurement = photo_quality.measure_file(job, original.file)
+        if measurement is None:
+            return False
+        x, y = self.focus()
+        own = real_photo.source_width(
+            (measurement.measured_width, measurement.measured_height), self.fit_used(original), x, y
+        )
+        return own / measurement.enlargement < PORTRAIT_CLIP_WIDTH
 
     def fit_photo(
         self,
@@ -90,22 +146,36 @@ class PhotoFit(BaseModel):
         above = " ".join((self.continues_above or "").split())
         below = " ".join((self.continues_below or "").split())
         x, y = self.focus()
+        method = self.fit_used(original)
+        photo, sharpened = original.file, False
         with step_lines.showing(
             scene.job,
             step_lines.MAKING_STARTING_PICTURE,
             scene_step=step,
             detail=call.why,
         ):
+            if self.sharpens(scene.job, original):
+                try:
+                    photo, sharpened = sharpen.doubled(original.file), True
+                except sharpen.SharpeningFailed as error:
+                    notices.post_notice(
+                        scene.job,
+                        notices.CLOSE_FRAME_NOT_SHARPENED,
+                        f"Scene {scene.number}: fitted library item {number} from its own "
+                        f"pixels because the photo couldn't be sharpened ({error}).",
+                        Message.Level.PROBLEM,
+                        scene=scene.number,
+                    )
             drawn = recover_picture(step, "extend_real_photo")
             try:
                 visible = not scene.produced.filter(kind=ProducedItem.Kind.CLIP).exists()
                 fitted = real_photo.fit(
                     scene.job,
-                    original.file,
+                    photo,
                     x,
                     y,
                     extended=str(drawn.output["file"]) if drawn and drawn.output else None,
-                    method=self.method,
+                    method=method,
                     continues_above=above,
                     continues_below=below,
                     before_extension=partial(mark_picture_request, step),
@@ -182,9 +252,12 @@ class PhotoFit(BaseModel):
                 "how": fitted.how,
                 "focus_x": x,
                 "focus_y": y,
+                "sharpen": self.sharpen,
+                "sharpened": sharpened,
                 **({"feather_rows": fitted.feather} if fitted.feather is not None else {}),
             },
             previous_picture=current_picture(call),
             window=window,
             step=step,
+            code_changes=(SHARPENED,) if sharpened else (),
         )

@@ -1,5 +1,6 @@
-"""A pinned zoom's close frame cut from a small shop photo is cut from a sharpened copy twice
-its size, and show_close_frame counts the shop photo's own pixels (#1386)."""
+"""A small shop photo is sharpened before it is fitted (#1508), a pinned zoom's close frame cut
+from it is cut from a sharpened copy twice its size, and show_close_frame counts the shop photo's
+own pixels and keeps 400 of them across (#1386, #1508)."""
 
 import io
 import re
@@ -14,11 +15,12 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.models import ToolCall
 from agents.scene_prompts import PUSH_IN
 from gateway.fake import FakeModel, turn
 from gateway.types import Shown, ToolUse
 from jobs import library, sharpen
-from jobs.models import Job
+from jobs.models import Job, ProducedItem
 
 from .conftest import (
     ScriptedProducer,
@@ -41,43 +43,58 @@ PHOTO_COLOUR = (90, 110, 130)
 SHARPENED_COLOUR = (200, 30, 30)
 
 
-def _starts_from_shop_photo(
-    producer: ScriptedProducer, fake_model: FakeModel, link: str, width: int
-) -> Shown:
-    """A chat whose scene 1 starts from a square shop photo `width` pixels wide, extended to
-    the tall frame. Returns the starting picture."""
+def _shop_photo_in_chat(
+    producer: ScriptedProducer, fake_model: FakeModel, link: str, content: bytes
+) -> None:
+    """A chat whose plan is written and whose library photo 2 is `content`, a plain photo."""
     write_through_chat(producer, fake_model, link, product_plan())
     job = Job.objects.get()
     source = next(item.source for item in library.library_of(job) if item.number == 2)
     assert isinstance(source, library.PagePhoto)
-    photo = file_store.save("shop-photo.png", picture(width, width, PHOTO_COLOUR))
+    photo = file_store.save("shop-photo.png", content)
     job.product.library.filter(number=2).update(file=photo, alone="yes")
     job.product.photos.filter(position=source.photo).update(file=photo)
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
-    fit = (
-        "use_shop_photo",
-        {
-            "scene": 1,
-            "library_item": 2,
-            "method": "extend",
-            "continues_above": "Continue the plain wall.",
-            "continues_below": "Continue the tabletop.",
-        },
+
+
+EXTEND = {
+    "scene": 1,
+    "library_item": 2,
+    "method": "extend",
+    "continues_above": "Continue the plain wall.",
+    "continues_below": "Continue the tabletop.",
+}
+
+
+def _fitted(producer: ScriptedProducer, fake_model: FakeModel, **changes: object) -> str:
+    """Fit library photo 2 by extending it and run the fit; the answer the Producer sees."""
+    producer.told(
+        "Use the shop photo for the scene.",
+        ("use_shop_photo", EXTEND | changes),
+        "The photo is being fitted.",
     )
-    producer.told("Use the shop photo for the scene.", fit, "The photo is being fitted.")
     producer.steps.run_next()
+    return recent_results(fake_model)[-1].text
+
+
+def _starts_from_shop_photo(
+    producer: ScriptedProducer, fake_model: FakeModel, link: str, width: int, **changes: object
+) -> Shown:
+    """A chat whose scene 1 starts from a square shop photo `width` pixels wide, extended to
+    the tall frame. Returns the starting picture."""
+    _shop_photo_in_chat(producer, fake_model, link, picture(width, width, PHOTO_COLOUR))
+    _fitted(producer, fake_model, **changes)
     [start] = recent_results(fake_model)[-1].pictures
     return start
 
 
 def _previewed(
-    producer: ScriptedProducer, fake_model: FakeModel, closeness: float
+    producer: ScriptedProducer, fake_model: FakeModel, closeness: float, **changes: object
 ) -> tuple[str, Shown]:
+    frame = {"scene": 1, "crop_x": 50, "crop_y": 50, "closeness": closeness} | changes
     producer.told(
-        "Show how close we could get.",
-        ("show_close_frame", {"scene": 1, "crop_x": 50, "crop_y": 50, "closeness": closeness}),
-        "Here is the closer view.",
+        "Show how close we could get.", ("show_close_frame", frame), "Here is the closer view."
     )
     preview = [
         each
@@ -144,7 +161,7 @@ def test_a_big_shop_photo_is_not_sharpened(
     assert _middle(close.key) == PHOTO_COLOUR
 
 
-def test_a_photo_still_too_small_after_sharpening_is_told_soft_with_its_sharp_limit(
+def test_a_close_frame_under_400_own_pixels_is_brought_back_to_the_closest_that_keeps_400(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -152,12 +169,187 @@ def test_a_photo_still_too_small_after_sharpening_is_told_soft_with_its_sharp_li
 ) -> None:
     _starts_from_shop_photo(producer, fake_model, product_page_url, 640)
 
-    answer, _ = _previewed(producer, fake_model, 2)
+    answer, close = _previewed(producer, fake_model, 2)
 
+    # Sharpened once, when the photo was fitted; the close frame reuses that copy.
     assert sharpening.enlarged == [(640, 640)]
-    # The enlarged copy holds 768 pixels across up to 1.66 times closer, but past 1.4 times the
-    # crop also takes in the drawn band above and below the square photo, and that stretches.
-    assert _numbers(answer) == [320, 640, 768, 1.4]
+    assert "1.6 times closer" in close.label
+    assert "Code lowered the closeness from 2 to 1.6" in answer
+    assert "keeps 400 of library photo 2's own pixels across" in answer
+    assert "Use this frame's number in film." in answer
+    assert "The crop uses 400 real pixels across" in answer
+    assert "Sharpening can make the product lose some of its details." in answer
+
+
+def test_no_close_frame_is_shown_when_even_the_least_closeness_is_under_400(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    _starts_from_shop_photo(producer, fake_model, product_page_url, 560)
+
+    producer.told(
+        "Show how close we could get.",
+        ("show_close_frame", {"scene": 1, "closeness": 2}),
+        "We'll film from the starting picture.",
+    )
+
+    answer = results_of("show_close_frame")[-1]
+    assert "No close frame" in answer
+    assert "keeps 374 of library photo 2's own pixels" in answer
+    assert "under the 400 line" in answer
+    assert "Film this shot from the starting picture alone." in answer
+    (preview,) = ToolCall.objects.filter(tool="show_close_frame")
+    (whole,) = preview.pictures
+    start = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert whole["key"] == start.file
+
+
+def test_a_close_frame_with_sharpening_off_is_cut_from_the_photos_own_pixels(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+) -> None:
+    _starts_from_shop_photo(producer, fake_model, product_page_url, 896)
+    sharpening.colour = SHARPENED_COLOUR
+
+    answer, close = _previewed(producer, fake_model, 2, sharpen=False)
+
+    assert sharpening.enlarged == []
+    assert _middle(close.key) == PHOTO_COLOUR
+    assert "Sharpening" not in answer and "sharpened" not in answer
+
+
+def test_a_shop_photo_with_400_to_599_own_pixels_starts_the_scene_from_its_sharpened_copy(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+) -> None:
+    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(500, 500, PHOTO_COLOUR))
+    sharpening.colour = SHARPENED_COLOUR
+    producer.told(
+        "Use the shop photo for the scene.",
+        ("use_shop_photo", EXTEND),
+        "The photo is being fitted.",
+    )
+    # Sharpening can take a minute, so the fit runs in the background.
+    assert results_of("use_shop_photo")[-1].startswith("Started fitting")
+    assert producer.steps.held
+
+    producer.steps.run_next()
+
+    answer = recent_results(fake_model)[-1]
+    assert sharpening.enlarged == [(500, 500)]
+    assert (
+        "Code sharpened this shop photo. Sharpening can make the product lose some of its "
+        "details." in answer.text
+    )
+    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert made.sent is not None and made.sent["form"]["sharpened"] is True
+    assert _middle(made.file) == SHARPENED_COLOUR
+
+
+def test_a_shop_photo_under_400_own_pixels_is_refused_with_its_count_and_the_line(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(380, 380, PHOTO_COLOUR))
+
+    producer.told(
+        "Use the shop photo for the scene.",
+        ("use_shop_photo", EXTEND),
+        "I'll draw it with the photo as a reference.",
+    )
+
+    answer = results_of("use_shop_photo")[-1]
+    assert answer.startswith("Refused:")
+    assert "380 real pixels" in answer and "needs 400" in answer
+    assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).exists()
+
+
+def test_a_shop_photo_fitted_with_sharpening_off_keeps_its_own_pixels(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+) -> None:
+    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(500, 500, PHOTO_COLOUR))
+    sharpening.colour = SHARPENED_COLOUR
+
+    answer = _fitted(producer, fake_model, sharpen=False)
+
+    assert sharpening.enlarged == []
+    assert "Sharpening" not in answer and "sharpened" not in answer
+    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert made.sent is not None and made.sent["form"]["sharpened"] is False
+    assert _middle(made.file) == PHOTO_COLOUR
+
+
+def test_a_failed_sharpening_fits_the_photos_own_pixels_and_is_recorded(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+    api: APIClient,
+) -> None:
+    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(500, 500, PHOTO_COLOUR))
+    sharpening.fails = True
+
+    answer = _fitted(producer, fake_model)
+
+    assert "Sharpening" not in answer and "sharpened" not in answer
+    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert _middle(made.file) == PHOTO_COLOUR
+    assert any(
+        "library item 2" in text and "not enough memory" in text
+        for _, text in recorded(api, producer.session_id, kind="close_frame_not_sharpened")
+    )
+
+
+def _reaching_top_and_bottom(size: int) -> bytes:
+    """A plain white photo whose dark product runs from its top edge to its bottom edge."""
+    photo = PIL.Image.new("RGB", (size, size), (250, 250, 250))
+    PIL.ImageDraw.Draw(photo).rectangle((size // 3, 0, size * 2 // 3, size - 1), fill=PHOTO_COLOUR)
+    out = io.BytesIO()
+    photo.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_a_plain_photo_whose_product_reaches_its_top_or_bottom_is_cut_instead_of_extended(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    _shop_photo_in_chat(producer, fake_model, product_page_url, _reaching_top_and_bottom(1800))
+
+    producer.told(
+        "Use the shop photo for the scene.",
+        ("use_shop_photo", EXTEND),
+        "The photo is being fitted.",
+    )
+    told = results_of("use_shop_photo")[-1]
+    producer.steps.run_next()
+
+    assert "Code cut library photo 2 instead of extending it" in told
+    assert "reaches its top or bottom edge" in told
+    assert not handoffs("extend_real_photo")
+    made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert made.sent is not None and made.sent["form"]["how"] == "cropped"
+
+
+def test_a_plain_photo_cut_instead_of_extended_is_counted_as_cut(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    # Extended it would keep 600 own pixels across; cut it keeps under 400.
+    _shop_photo_in_chat(producer, fake_model, product_page_url, _reaching_top_and_bottom(600))
+
+    producer.told(
+        "Use the shop photo for the scene.",
+        ("use_shop_photo", EXTEND),
+        "I'll draw it with the photo as a reference.",
+    )
+
+    answer = results_of("use_shop_photo")[-1]
+    assert answer.startswith("Refused:")
+    assert "would give 329 real pixels" in answer and "with the crop fit" in answer
+    assert "This photo has enough detail" not in answer
 
 
 def test_a_failed_sharpening_falls_back_to_the_photo_and_is_recorded(
@@ -174,6 +366,7 @@ def test_a_failed_sharpening_falls_back_to_the_photo_and_is_recorded(
 
     assert _numbers(answer) == [448, 768, 1.16]
     assert _middle(close.key) == PHOTO_COLOUR
+    assert "Sharpening" not in answer
     assert any(
         "couldn't be sharpened" in text and "not enough memory" in text
         for _, text in recorded(api, producer.session_id, kind="close_frame_not_sharpened")
@@ -238,3 +431,41 @@ def test_a_photo_too_big_to_sharpen_quickly_is_cut_from_its_own_pixels(
         "1500 x 1500" in text
         for _, text in recorded(api, producer.session_id, kind="close_frame_not_sharpened")
     )
+
+
+def test_a_close_frame_follows_the_fits_sharpening_off(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    sharpening: StandInSharpening,
+) -> None:
+    _starts_from_shop_photo(producer, fake_model, product_page_url, 896, sharpen=False)
+    sharpening.colour = SHARPENED_COLOUR
+
+    answer, close = _previewed(producer, fake_model, 2)
+
+    assert sharpening.enlarged == []
+    assert _middle(close.key) == PHOTO_COLOUR
+    assert "Sharpening" not in answer
+
+
+def test_another_photo_is_offered_only_with_a_fit_code_would_really_make(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    _shop_photo_in_chat(producer, fake_model, product_page_url, picture(380, 380, PHOTO_COLOUR))
+    # Library photo 1 would pass extended, but its product reaches its top and bottom edges,
+    # so code would cut it, and cut it falls under the line.
+    edge = file_store.save("edge.png", _reaching_top_and_bottom(600))
+    job = Job.objects.get()
+    job.product.library.filter(number=1).update(file=edge, alone="yes")
+    job.product.photos.filter(position=1).update(file=edge)
+
+    producer.told(
+        "Use the shop photo for the scene.",
+        ("use_shop_photo", EXTEND),
+        "I'll draw it with the photo as a reference.",
+    )
+
+    answer = results_of("use_shop_photo")[-1]
+    assert answer.startswith("Refused:") and "380 real pixels" in answer
+    assert "Library photo 1" not in answer
