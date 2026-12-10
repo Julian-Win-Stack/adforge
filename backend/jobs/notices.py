@@ -68,6 +68,9 @@ SUMMARIZING_LONG_CHAT = _owner("summarizing_long_chat", failure=False)
 PASTE_WANTS_PHOTOS = _owner("paste_wants_photos", failure=False, asks=True, product_wide=True)
 # The shop owner chose a product option on the plan card that no product photo shows (#780).
 PRODUCT_OPTION_WITHOUT_PHOTO = _owner("product_option_without_photo", asks=True)
+# The free ad limit stopped an ad the owner asked for in words (spec #1535): the chat shows the
+# stop box with its Ask for more ads button under it.
+AD_LIMIT_REACHED = _owner("ad_limit_reached", failure=False)
 RECOVERY_NEEDS_PRODUCT_PHOTO = _owner("recovery_needs_product_photo", asks=True)
 PANEL_CLOSED = _owner("panel_closed", failure=False, product_wide=True)
 PART_DRAWN = _owner("part_drawn", failure=False)
@@ -381,6 +384,7 @@ def post_notice(
     pasted_page_result: str = "",
     wants_pasted_page: bool | None = None,
     wants_more_photos: bool = False,
+    wants_more_ads: bool = False,
     scene: int | None = None,
     shown_as: Message.Level | None = None,
     photo_source: str | None = None,
@@ -403,14 +407,15 @@ def post_notice(
     one about the product page says whether it wants the page panel, `wants_pasted_page`;
     one asking the owner to watch a clip names `watch_clip`;
     one answering the page panel's message carries its `pasted_page_result`, and one keeping
-    a pasted page with too few photos `wants_more_photos`. A failure the owner is only asked to
-    look at is shown grey, `shown_as` info, while its warning keeps `level`, so the run
-    scripts still count it red. Gives the message posted, or None for a notice only recorded
+    a pasted page with too few photos `wants_more_photos`, and one saying the free ad limit
+    stopped an ad `wants_more_ads`, which shows the stop box under it. A failure the owner is
+    only asked to look at is shown grey, `shown_as` info, while its warning keeps `level`, so
+    the run scripts still count it red. Gives the message posted, or None for a notice only recorded
     or a job with no chat."""
     shows = carrying or suggested or tries_of or watch_clip or owner_question or pasted_page_result
-    assert kind.for_owner or not (shows or wants_pasted_page is not None or wants_more_photos), (
-        "only a notice the shop owner is shown carries anything for the chat"
-    )
+    assert kind.for_owner or not (
+        shows or wants_pasted_page is not None or wants_more_photos or wants_more_ads
+    ), "only a notice the shop owner is shown carries anything for the chat"
     warning = {"level": level, "text": text, "at": timezone.now().isoformat(), "kind": kind.name}
     if photo_source is not None:
         warning["photo_source"] = photo_source
@@ -457,6 +462,7 @@ def post_notice(
                 pasted_page_result=pasted_page_result,
                 wants_pasted_page=wants_pasted_page,
                 wants_more_photos=wants_more_photos,
+                wants_more_ads=wants_more_ads,
             )
     if kind.failure:
         monitoring.failed(

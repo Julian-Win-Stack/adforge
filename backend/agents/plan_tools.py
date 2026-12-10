@@ -6,6 +6,8 @@ from typing import Any, Literal
 from django.db import transaction
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
+from accounts import ad_limit
+from chat.models import Session
 from jobs import cast as ad_cast
 from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
 from jobs.key_moment import replaying_archived_clip
@@ -39,7 +41,7 @@ from jobs.plan_form import (
     restoring_archived_plan,
 )
 
-from . import page_video_watch, plan_words
+from . import free_ads, page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
@@ -824,12 +826,29 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
 
     def run(self, call: ToolCall) -> str:
         job = _with_its_page(call, "the ad is planned from it", ad=self.ad)
+        # The free ad limit (spec #1535): stop before waiting on the page's video.
+        if _first_plan(job) and job.session is not None:
+            limit = ad_limit.state(job.session)
+            if limit is not None and limit.left <= 0:
+                return _stopped(call, job.session)
         needs_watch = not job.scenes.exists() and page_video_watch.plan_needs_new_video_evidence(
             job, call.created_at
         )
+        try:
+            return self._save_counted(call, job, needs_watch=needs_watch)
+        except ad_limit.LimitReached:
+            assert job.session is not None
+            return _stopped(call, job.session)
+
+    def _save_counted(self, call: ToolCall, job: Job, *, needs_watch: bool) -> str:
+        """Save the plan. The first plan of an ad no Ideas card or take counted is counted
+        under the free ad limit, or refused with ad_limit.LimitReached when none is left; a
+        re-plan of an ad that has scenes is a fix and is never checked."""
         # Keep the detail, look and completed checkpoint together, including when a worker stops.
         with transaction.atomic():
             job = Job.with_dropped.select_for_update().get(pk=job.pk)
+            if _first_plan(job):
+                ad_limit.count(job)
             earlier = _earlier_choices(job)
             detail = None if restoring_archived_plan() else self._plan_detail(job, earlier)
             look = self.look if detail is None else _look_with_place(self.look or "", self.place)
@@ -930,6 +949,28 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
             key_moment_face=self.key_moment_face,
             needs_watch=needs_watch,
         )
+
+
+def _stopped(call: ToolCall, session: Session) -> str:
+    """Tell the owner and the Producer the free ad limit stopped this plan, and keep the answer
+    on the call so a retried call tells the owner once."""
+    call.refresh_from_db(fields=["result"])
+    if call.result == free_ads.STOPPED:
+        return call.result
+    result = free_ads.stopped(session)
+    ToolCall.objects.filter(pk=call.pk).update(result=result)
+    return result
+
+
+def _first_plan(job: Job) -> bool:
+    """Whether saving a plan for `job` starts it: it has no scene yet, removed ones included,
+    and was neither counted under the free ad limit nor picked (an ad picked before the limit
+    was turned on, or copied from another chat, doesn't count)."""
+    return (
+        job.counted_at is None
+        and job.picked_at is None
+        and not Scene.with_removed.filter(job=job).exists()
+    )
 
 
 def _look_with_place(look: str, place: str) -> str:

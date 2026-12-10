@@ -663,8 +663,15 @@ export function Chat({
 
   const watchNotice = (message: Message, target: NonNullable<Message["watch"]>) =>
     openAds(messageAd(message), target.scene, target.clip);
+  // Only the latest notice saying the free ad limit stopped an ad shows the stop box.
+  const latestStop = messages.filter((message) => message.wants_more_ads).at(-1)?.seq;
   const noticeView = (message: Message) => (
-    <NoticeRow message={message} attachmentView={attachmentView} onWatch={watchNotice} />
+    <NoticeRow
+      message={message}
+      attachmentView={attachmentView}
+      onWatch={watchNotice}
+      freeAds={message.seq === latestStop ? freeAds : null}
+    />
   );
 
   const entryRow = (entry: (typeof conversation)[number]) => {

@@ -84,6 +84,7 @@ def add(
     pasted_page_result: str = "",
     wants_pasted_page: bool | None = None,
     wants_more_photos: bool = False,
+    wants_more_ads: bool = False,
     plan_card: int | None = None,
     answers_plan_card: int | None = None,
 ) -> Message:
@@ -99,7 +100,8 @@ def add(
     asked the shop owner a question names it, `owner_question`. A notice about the product page says
     whether it wants the page panel, `wants_pasted_page`. The page panel's message is a
     `pasted_page`; it and code's notice answering it carry the `pasted_page_result`, and a
-    notice keeping one with too few photos `wants_more_photos`. The producer's message showing
+    notice keeping one with too few photos `wants_more_photos`. A notice saying the free ad
+    limit stopped an ad `wants_more_ads`. The producer's message showing
     a plan card names it, `plan_card`, and the shop owner's answer to one, `answers_plan_card`.
     A passage reply includes the owner's comments in its words and keeps the selected
     passages with their sources.
@@ -137,6 +139,7 @@ def add(
             pasted_page_result=pasted_page_result,
             wants_pasted_page=wants_pasted_page,
             wants_more_photos=wants_more_photos,
+            wants_more_ads=wants_more_ads,
             plan_card_id=plan_card,
             answers_plan_card_id=answers_plan_card,
         )

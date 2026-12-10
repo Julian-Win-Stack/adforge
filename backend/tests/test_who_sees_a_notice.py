@@ -60,6 +60,8 @@ FOR_THE_OWNER = {
     "face_swap_failed",
     "no_presenter_to_swap",
     "plan_card_replaced",
+    # The free ad limit stopped an ad the owner asked for (spec #1535).
+    "ad_limit_reached",
     "product_option_without_photo",
 }
 
