@@ -29,6 +29,7 @@ import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
 import { WaitBox, sameAdsWait } from "./WaitBox";
 import { Working } from "./Working";
+import type { OwnerWait } from "./ownerWait";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { nextFollowing } from "./follow";
 import { attachmentAd, isFinishedAd, messageAd } from "./scenes";
@@ -114,6 +115,7 @@ export function Chat({
   const [pendingPastedPages, setPendingPastedPages] = useState<readonly number[]>([]);
   const [stepLine, setStepLine] = useState<StepLine | null>(null);
   const [adsWait, setAdsWait] = useState<AdsWait | null>(null);
+  const [ownerWait, setOwnerWait] = useState<OwnerWait | null>(null);
   const [pictureActivity, setPictureActivity] = useState(initialPictureActivity);
   const pictureKeys = useRef<readonly string[]>([]);
   const [taken, setTaken] = useState<readonly number[]>([]);
@@ -273,6 +275,9 @@ export function Chat({
         setPendingPastedPages(polled.pendingPastedPages);
         setStepLine(polled.stepLine);
         setAdsWait((before) => (sameAdsWait(before, polled.adsWait) ? before : polled.adsWait));
+        setOwnerWait((before) =>
+          before?.for === polled.ownerWait?.for ? before : polled.ownerWait,
+        );
         pictureKeys.current = polled.pictureProgress.active.map(({ key }) => key);
         const observedAt = performance.now();
         setPictureActivity((previous) =>
@@ -810,7 +815,7 @@ export function Chat({
                     otherwise={<Working cards={cards} since={turnStarted} stepLine={stepLine} />}
                   />
                 ) : (
-                  <Working cards={cards} since={turnStarted} stepLine={stepLine} />
+                  <Working cards={cards} since={turnStarted} stepLine={stepLine} wait={ownerWait} />
                 ))}
             </div>
           </div>

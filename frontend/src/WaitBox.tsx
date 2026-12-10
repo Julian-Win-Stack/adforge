@@ -1,6 +1,6 @@
 import type { AdsStage, AdsWait } from "./api";
 import type { ReactNode } from "react";
-import { adsReadyMinutes, leftBehind, runsLate } from "./waitTimes";
+import { LATE_LINE, adsReadyMinutes, leftBehind, runsLate } from "./ownerWait";
 import { clockText, useNow } from "./Working";
 
 /** The four stages of making the picked ads, in order, as the owner reads them. */
@@ -10,8 +10,6 @@ export const STAGES: readonly { stage: AdsStage; label: string }[] = [
   { stage: "filming", label: "Filming" },
   { stage: "joining", label: "Joining" },
 ];
-
-export const LATE_LINE = "Taking a bit longer than usual. Still working.";
 
 /** The head line: the told time for `ads` ads, or the late line once the clock passes it by
  * a quarter. */

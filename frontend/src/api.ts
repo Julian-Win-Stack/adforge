@@ -1,4 +1,5 @@
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
+import { type OwnerWait, ownerWaitOf } from "./ownerWait";
 
 /** A file a message carries: a photo the user attached, or something the agent made. A
  * scene's starting picture or clip carries the scene's number; every other file, null. */
@@ -608,6 +609,8 @@ export type Polled = {
   stepLine: StepLine | null;
   /** The wait for the ads the owner picked, while they are made for the first time. */
   adsWait: AdsWait | null;
+  /** What the owner waits for, from X-Owner-Wait; null with no header (spec #1475). */
+  ownerWait: OwnerWait | null;
   pictureProgress: PictureProgressReport;
   change: number | null;
   removed: readonly number[];
@@ -698,6 +701,7 @@ export async function getMessagesSince(
     stepLine: typeof line === "string" ? { place: "", action: line } : line,
     // Older servers send no header: then there is no wait for ads.
     adsWait: adsWaitOf(response.headers.get("X-Owner-Wait")),
+    ownerWait: ownerWaitOf(response.headers.get("X-Owner-Wait")),
     pictureProgress: pictureProgressOf(response),
     scenePlan: scenePlanOf(response),
   };
