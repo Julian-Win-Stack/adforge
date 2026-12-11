@@ -216,10 +216,15 @@ export function PlanCardView({
   const [problem, setProblem] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const readOnly = state !== "open";
-  // Answers, an own idea or notes typed on an open card hold off the reload after a deploy.
+  // Answers, ticks, an own idea or notes changed on an open card hold off the reload after a
+  // deploy: the card's draft lives only in this tab until it is sent.
+  const [startTicks] = useState(() => selectedIdeas.join());
   useUnsentWork(
     !readOnly &&
-      (answeredHere.length > 0 || noted || idea !== (modern ? (card.own_idea ?? "") : "")),
+      (answeredHere.length > 0 ||
+        noted ||
+        selectedIdeas.join() !== startTicks ||
+        idea !== (modern ? (card.own_idea ?? "") : "")),
   );
   const folded = onHold && !readOnly;
   // Folding hides the button the owner just pressed: keep their focus on the card, not lost.

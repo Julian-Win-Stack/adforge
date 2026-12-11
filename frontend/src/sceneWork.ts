@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useUnsentWork } from "./newVersion";
 import {
   INITIAL_SCENE_PLAN,
   getSceneVersions,
@@ -312,6 +313,17 @@ export function useSceneWork({
     setListed((all) => [...all, { id: id(all), ad, scene, text: text.trim(), files }]);
     setListOpen(true);
   }
+
+  // Words typed in a scene's box or the Whole ad box, or files picked before Add, hold off
+  // the reload after a deploy (newVersion.ts): they live only in this tab.
+  useUnsentWork(
+    [...edits.values()].some(
+      ({ typed, wholeAd, attachments }) =>
+        wholeAd.trim() !== "" ||
+        [...typed.values()].some(({ text }) => text.trim() !== "") ||
+        [...attachments.values()].some((files) => files.length > 0),
+    ),
+  );
 
   const byAd = new Map<number, SceneWork>();
   for (const ad of ads) {

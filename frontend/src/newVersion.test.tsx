@@ -1,11 +1,13 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { apiFetch } from "./api";
+import { apiFetch, type CardPlan, type Message, type PlanCard } from "./api";
 import { Composer } from "./Composer";
 import { CHECK_EVERY_MS } from "./newVersion";
 import { NewVersionBar } from "./NewVersionBar";
 import { RepliesProvider } from "./Passages";
+import { PlanCardView } from "./PlanCard";
+import { useSceneWork } from "./sceneWork";
 
 // Moving an open tab to the new app after a deploy (issue #1581): it reloads by itself when
 // nothing typed or on its way would be lost, and shows a Reload bar until then.
@@ -176,5 +178,83 @@ test("a version check that fails does nothing, and the next one still works", as
   await act(async () => {
     await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS);
   });
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+/** Serves `v2` from the next check on, and runs that check. */
+async function deploy() {
+  served = async () => Response.json({ version: "v2" });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS);
+  });
+}
+
+function idea(title: string): CardPlan {
+  return { kind: "Product demo", seconds: 15, title, built_on: "", opens: "", why: "" };
+}
+
+test("ideas ticked on an open Ideas card hold the reload", async () => {
+  served = async () => Response.json({ version: "v1" });
+  const card: PlanCard = {
+    id: 7,
+    opening: "Here are two ideas.",
+    buy: "A considered buy.",
+    questions: [
+      {
+        key: "plan",
+        asks: "Which idea?",
+        choices: [idea("Hot all morning"), idea("Fits the cup holder")],
+        pick: 0,
+      },
+    ],
+    state: "open",
+    answer: null,
+  };
+  const reload = vi.fn();
+  render(
+    <>
+      <PlanCardView card={card} state="open" answer={null} onAnswer={async () => {}} />
+      <NewVersionBar current="v1" reload={reload} />
+    </>,
+  );
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Fits the cup holder" }));
+
+  await deploy();
+
+  expect(reload).not.toHaveBeenCalled();
+  expect(screen.getByText("A new version is ready.")).toBeTruthy();
+});
+
+test("words typed in the Whole ad box hold the reload until they are cleared", async () => {
+  served = async () => Response.json({ version: "v1" });
+  const ad: Message = {
+    seq: 1,
+    role: "agent",
+    level: "",
+    text: "",
+    created_at: "2026-12-11T10:00:00Z",
+    attachments: [],
+    step: null,
+    suggested_note: null,
+    ad: 1,
+  };
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/version.json" ? served() : Promise.resolve(Response.json([])),
+  );
+  const { result } = renderHook(() =>
+    useSceneWork({ sessionId: "session-1", messages: [ad], watch: null }),
+  );
+  const reload = vi.fn();
+  render(<NewVersionBar current="v1" reload={reload} />);
+  await settle();
+  act(() => result.current.byAd.get(1)!.wholeAd.setDraft("The music is too sad."));
+
+  await deploy();
+  expect(reload).not.toHaveBeenCalled();
+  expect(screen.getByText("A new version is ready.")).toBeTruthy();
+
+  act(() => result.current.byAd.get(1)!.wholeAd.setDraft(""));
+  await settle();
   expect(reload).toHaveBeenCalledTimes(1);
 });
