@@ -32,10 +32,6 @@ OPTIONS = "options"
 KEPT = "kept"
 PHOTOS_DONE = "photos_done"
 
-# Reads whose failure is already recorded, by call: one notice a read.
-_told: set[int] = set()
-_told_lock = threading.Lock()
-
 
 class Progress:
     """The facts of one page read, by its tool call, written from any thread."""
@@ -43,6 +39,15 @@ class Progress:
     def __init__(self, call: ToolCall) -> None:
         self._call_id = call.pk
         self._session_id = call.session_id
+        # One notice a read: its threads share this.
+        self._told = False
+        self._told_lock = threading.Lock()
+        # A read run again, as after a worker restart, starts from nothing found, so no step
+        # shows a fact of the read before.
+        try:
+            _save(self._call_id, {}, replace=True)
+        except Exception as error:
+            self._failed(error)
 
     def note(self, **facts: Any) -> None:
         """Add `facts` to the read's, keeping the others."""
@@ -82,10 +87,10 @@ class Progress:
         self.note(**{PHOTOS_DONE: True})
 
     def _failed(self, error: Exception) -> None:
-        with _told_lock:
-            if self._call_id in _told:
+        with self._told_lock:
+            if self._told:
                 return
-            _told.add(self._call_id)
+            self._told = True
         try:
             notices.record(
                 Session.objects.get(pk=self._session_id),
@@ -98,13 +103,14 @@ class Progress:
             logger.exception("Read progress of call %s: the notice wasn't recorded", self._call_id)
 
 
-def _save(call_id: int, facts: dict[str, Any]) -> None:
+def _save(call_id: int, facts: dict[str, Any], *, replace: bool = False) -> None:
     table = ReadProgress._meta.db_table
+    kept = "EXCLUDED.facts" if replace else f"{table}.facts || EXCLUDED.facts"
     # One statement, so writes from the read's threads never undo each other.
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(
             f"INSERT INTO {table} (call_id, facts, updated_at) VALUES (%s, %s::jsonb, now()) "
-            f"ON CONFLICT (call_id) DO UPDATE SET facts = {table}.facts || EXCLUDED.facts, "
+            f"ON CONFLICT (call_id) DO UPDATE SET facts = {kept}, "
             "updated_at = now()",
             [call_id, json.dumps(facts)],
         )

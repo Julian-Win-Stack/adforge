@@ -10,11 +10,12 @@ from typing import Any
 import PIL.Image
 import pytest
 from django.conf import settings
-from django.core.files.uploadedfile import SimpleUploadedFile
-from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import read_progress
+from agents.models import ToolCall
+from chat import messages
+from chat.models import Message, Session
 from gateway.fake import FakeModel, turn
 from gateway.types import ModelRequest, Turn
 from jobs import library, library_items
@@ -24,7 +25,6 @@ from .conftest import (
     KEEP_PAGE_TEXT,
     READABLE,
     FakeFirecrawl,
-    photo,
     recorded,
     shampoo_picked,
     signed_in_client,
@@ -252,35 +252,61 @@ def test_a_failed_read_tells_nothing_until_the_next_read(
 
 
 def test_a_pasted_page_tells_nothing(
-    api: APIClient,
     fake_model: FakeModel,
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
     say: Callable[..., None],
     session_id: str,
 ) -> None:
-    _a_failed_read(fake_model, say, shampoo_page_url, session_id)
     seen: list[Any] = []
 
-    def answering() -> Turn:
+    def checking(_: ModelRequest[Any]) -> dict[str, str]:
+        # The owner pastes the page in the panel while the link is still read.
+        messages.add(
+            Session.objects.get(pk=session_id),
+            role=Message.Role.USER,
+            text="Detox shampoo. Clarifies hair. $32.",
+            pasted_page=True,
+        )
         seen.append(steps(session_id))
-        return turn(says="Got your page.")
+        return READABLE
 
-    fake_model.respond("check_page", READABLE)
-    fake_model.respond("produce", answering)
-    pasted = api.post(
-        f"/api/sessions/{session_id}/messages/",
-        {
-            "text": "Detox shampoo. Clarifies hair. $32.",
-            "photos": [SimpleUploadedFile("shampoo.png", photo(3), content_type="image/png")],
-            "pasted_page": "true",
-        },
-        format="multipart",
-    )
+    fake_model.answer_unscripted("check_page", checking)
+    fake_model.respond("write_first_reply", FIRST_REPLY)
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
 
-    assert pasted.status_code == 201, pasted.json()
+    say(shampoo_page_url)
+
     # A page pasted in the panel is not a read from the link.
     assert seen == [204]
+
+
+def test_a_read_run_again_starts_from_nothing_found(
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+    session_id: str,
+) -> None:
+    seen: list[Any] = []
+
+    def checking(_: ModelRequest[Any]) -> dict[str, str]:
+        call = ToolCall.objects.get(session_id=session_id, tool="read_page")
+        # What a read stopped by a worker restart had found.
+        read_progress.Progress(call).note(page_done=True, name="Old name", photos_done=True)
+        # The read run again starts over.
+        read_progress.Progress(call)
+        seen.append(steps(session_id))
+        return READABLE
+
+    fake_model.answer_unscripted("check_page", checking)
+    fake_model.respond("write_first_reply", FIRST_REPLY)
+    fake_model.respond("produce", turn(calls=[("show_plan_card", CARD)]))
+
+    say(shampoo_page_url)
+
+    assert seen[0]["page"] == {"state": "active", "site": "localhost", "name": ""}
+    assert seen[0]["photos"]["state"] == "waiting"
 
 
 def test_a_failing_progress_write_never_harms_the_read_or_the_card(
@@ -291,7 +317,7 @@ def test_a_failing_progress_write_never_harms_the_read_or_the_card(
     session_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def broken(*_: Any) -> None:
+    def broken(*_: Any, **__: Any) -> None:
         raise RuntimeError("the database refused the write")
 
     monkeypatch.setattr(read_progress, "_save", broken)
