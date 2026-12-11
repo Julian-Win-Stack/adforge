@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "jobs",
     "gateway",
     "agents",
+    "bench",
 ]
 
 MIDDLEWARE = [
