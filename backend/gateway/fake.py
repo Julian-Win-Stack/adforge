@@ -229,6 +229,10 @@ class FakeModel:
         self.edits = 0
         # The purpose and the size of every picture made from other pictures, in turn.
         self.edits_asked: list[tuple[str | None, str]] = []
+        # The prompt and the pictures, in order, of every picture made from other pictures,
+        # and the prompt of every picture drawn from words alone, in turn.
+        self.edits_sent: list[tuple[str, list[bytes]]] = []
+        self.draws_sent: list[str] = []
         # Pictures a test draws itself from the pictures sent, by purpose (see `draws`).
         self._drawings: dict[str, Callable[[Sequence[bytes]], bytes]] = {}
         # Where each picture was drawn, in turn: "openai", or "azure" once OpenAI refused for
@@ -398,6 +402,7 @@ class FakeModel:
     ) -> Picture:
         self.pictures_drawn_on.append("azure" if on_azure else "openai")
         self.picture_qualities.append(quality)
+        self.draws_sent.append(prompt)
         self._fail_if_scripted("draw_person")
         portrait = io.BytesIO()
         PIL.Image.new("RGB", (72, 128), "tan").save(portrait, format="PNG")
@@ -423,6 +428,7 @@ class FakeModel:
         # edit's, for the starting picture's.
         purpose = EDITING_FOR.get()
         self.edits_asked.append((purpose, size))
+        self.edits_sent.append((prompt, list(pictures)))
         self._fail_if_scripted(
             purpose if purpose is not None and self._scripts[purpose] else "make_starting_picture"
         )
