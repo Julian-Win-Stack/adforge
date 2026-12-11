@@ -277,7 +277,7 @@ class ClipCamera(BaseModel):
     size: CameraSize = Field(description="How far the camera moves, as small, medium or large.")
 
 
-# Prototype only (issue #1551): the answer to every film call while STOP_BEFORE_FILMING is on.
+# The answer to every film call while STOP_BEFORE_FILMING is on (a pictures-only test).
 STOPPED_BEFORE_FILMING = (
     "Filming is switched off on this machine for a pictures-only test, so no clip was made "
     "and nothing was paid. The starting pictures, and end pictures where you want them, are "

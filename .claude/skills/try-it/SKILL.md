@@ -34,24 +34,27 @@ His yes covers the whole try: build, free run, the paid run up to the cap, and t
 3. Read that output scene by scene against the plan's "what it shows" list. Every thing has a picture? No empty slot, no missing product, no photo used for the wrong job? Fix and rerun until it is clean.
 4. Then one real ad (or one pictures-only ad) before the batch.
 
+Start every test chat (free or paid) only with `scripts/ad-runs/start_chat.py`: it puts the chat under Julian's account and starts the answerer that answers every card and question, so the agent never waits on a person. Never start one by hand.
+
 ## 4. Paid run, on its own
 
 - **Approved means no re-asks.** On a crash: find the cause, fix, free run again, retry, within the cap. Fallback reds are findings: log them for the report and keep going. Hold only on a real break: the same failure on 3+ ads, a service down, the cap reached. Then say so in one line.
-- **Never sit on a permission card.** Reuse an open Remote Control session. If a new one needs his tap, ask once, then keep doing free work (read code, prepare the results page) while you wait.
+- **Never sit on a permission card.** Reuse an open Remote Control session. If a new one needs his tap, ask once, then keep doing free work (read code, prepare the report) while you wait.
 - **Fast:** start ads in parallel within `docs/rate-limits.md`.
 - **Say at once when anything stops,** in one line, with what restarts it. Never say "running" or "resuming" before you have checked it is. A "stop" from him applies only to what it was said about; if it could reach the box by mistake, tell the box right away that the run goes on.
 - **Only what was asked.** No extra runs, no extra steps, no unasked checks.
 - Report the cost when done.
 
-## 5. Show everything raw
+## 5. Report in the chat first
 
-- One page with everything per scene: every picture sent and its job, failed tries, videos, the plan, the prompt, warnings, and an auto-saving notes box. Not a summary.
-- Check the page scene by scene yourself before you send it, and name the gaps you see. Only Julian grades.
+- Results go to Julian in the chat, in plain words: what was tried, what came out, where to open the ads. No page unless he asks for one (Julian, Dec 11 2026).
+- When he asks for a page: one page with everything per scene: every picture sent and its job, failed tries, videos, the plan, the prompt, warnings, and an auto-saving notes box. Not a summary. Check it scene by scene yourself before you send it.
+- Name the gaps you see. Only Julian grades.
 - When he has written notes, read them before anything else. His notes are ground truth.
 - **Root cause = the earliest cause.** Ask why until you reach the first wrong decision (often your own build or a rule). A missing fallback is rarely the cause; a fallback only hides it.
 
 ## 6. Hand off
 
-- A handoff file in `/mnt/project-files/handoffs/<topic>/`: branch and commits, box state and how to restore it, cost, results page, his notes, what's open.
+- A handoff file in `/mnt/project-files/handoffs/<topic>/`: branch and commits, box state and how to restore it, cost, results (and the page, if he asked for one), his notes, what's open.
 - Restore the box when nothing runs.
 - Good result: a plain-words spec of what worked, then a proper build with `implement` (tests, review, PR).

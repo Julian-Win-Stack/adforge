@@ -40,6 +40,7 @@ ADFORGE_MACHINE_KEY=<long random>   scripts on the machine send it (python3 -c "
 RESEND_API_KEY=<Resend API key>   sends the confirm and reset emails, and a shop's ask for more ads to every staff email (see Email below); unset, they are only printed to the log
 # DEFAULT_FROM_EMAIL="AdForge <hello@adforge.media>"   its domain must be verified in Resend
 # AD_LIMIT_FROM=2026-12-12T00:00:00Z   turns the free ad limit on from that time (UTC); empty is off. Never on the prototype box
+# STOP_BEFORE_FILMING=1   pictures-only tests: the agent's film tool films nothing and pays nothing. Never on the live machine
 # WORKER_CONCURRENCY=48          how many tasks the one worker runs at once. Each scene step
 #                                holds one for its whole run, and a 3-ad chat peaks at 16-24.
 #                                An idle slot uses ~0.23 GB, a busy one up to the line below,
