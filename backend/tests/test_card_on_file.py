@@ -18,7 +18,7 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from accounts import ad_limit, founding_offer, payments
-from accounts.models import Card, OfferSettings
+from accounts.models import Card, CardPage, OfferSettings
 from chat.models import Session
 from gateway.fake import turn
 from jobs.models import Job
@@ -287,7 +287,8 @@ def test_adding_a_card_gives_30_ads_this_month_in_any_chat_and_tells_staff(
     assert body["saved_line"] == (
         "Your card is saved. You have 30 ads a month, free until launch day."
     )
-    assert body["ad_limit"] is None
+    # With no chat given, it answers the account's limit (ticket #1585).
+    assert body["ad_limit"]["left"] == 30
     card = Card.objects.get(user=shop_owner())
     assert (card.brand, card.last4, card.price, card.ads_a_month) == ("visa", "4242", 20, 30)
     assert card.terms_version == founding_offer.current_terms()
@@ -703,3 +704,51 @@ def test_a_card_page_stripe_cannot_open_says_try_again(stripe: FakeStripe) -> No
     assert refused.status_code == 503
     assert refused.json()["detail"] == "Couldn't open the card page. Try again in a minute."
     assert _limit(api, chat)["offer"] == CARD_OFFER
+
+
+# Adding a card from the Pricing window, with no chat open (ticket #1585).
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_card_page_opened_with_no_chat_comes_back_to_the_start_page(
+    stripe: FakeStripe,
+) -> None:
+    api = signed_in_client()
+    _use(_chat(), 1)
+
+    started = api.post("/api/auth/card/", {}, format="json")
+
+    assert started.status_code == 201, started.content
+    page_id = started.json()["url"].rsplit("/", 1)[1]
+    assert stripe.pages[page_id]["success_url"] == "http://testserver/?card=saved"
+    assert stripe.pages[page_id]["cancel_url"] == "http://testserver/"
+    assert CardPage.objects.get(stripe_id=page_id).session is None
+    stripe.finish(page_id)
+
+    back = api.post("/api/auth/card/check/", {}, format="json")
+
+    assert back.status_code == 200, back.content
+    assert back.json()["saved_line"] is not None
+    limit = back.json()["ad_limit"]
+    assert limit == api.get("/api/auth/me/").json()["ad_limit"]
+    assert limit["month"]["kind"] == "free_until_launch"
+    assert limit["left"] == 32
+    assert limit["offer"] is None
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_card_page_for_someone_elses_chat_is_still_not_found(stripe: FakeStripe) -> None:
+    theirs = _chat(_shop(1))
+
+    refused = signed_in_client().post("/api/auth/card/", {"session": str(theirs.pk)}, format="json")
+
+    assert refused.status_code == 404
+    assert stripe.pages == {}
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_staff_cannot_open_a_card_page_with_no_chat(stripe: FakeStripe, staff: User) -> None:
+    refused = signed_in_client(staff).post("/api/auth/card/", {}, format="json")
+
+    assert refused.status_code == 403
+    assert stripe.pages == {}

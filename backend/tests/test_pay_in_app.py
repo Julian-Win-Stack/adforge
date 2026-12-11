@@ -433,3 +433,21 @@ def test_a_card_not_yet_charged_takes_the_price_its_pay_page_took(
     assert (card.price, card.ads_a_month) == (25, 40)
     assert card.terms_version == founding_offer.current_terms()
     assert stripe.pay_pages[pay_page]["amount"] == 25
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_pay_page_opened_with_no_chat_comes_back_to_the_start_page(
+    stripe: FakeStripeWithPay,
+) -> None:
+    api = signed_in_client()
+    _launch()
+
+    started = api.post("/api/auth/pay/", {}, format="json")
+
+    assert started.status_code == 201, started.content
+    page_id = _page_id(started)
+    assert stripe.pay_pages[page_id]["success_url"] == "http://testserver/?card=paid"
+    assert stripe.pay_pages[page_id]["cancel_url"] == "http://testserver/"
+    stripe.pay(page_id)
+    back = api.post("/api/auth/card/check/", {}, format="json")
+    assert back.json()["ad_limit"]["month"]["kind"] == "paid"

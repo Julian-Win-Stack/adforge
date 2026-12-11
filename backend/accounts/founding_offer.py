@@ -301,6 +301,11 @@ def offer_for(user: User) -> dict[str, Any] | None:
     return _box("card", offer.before_lines, offer.before_button, offer.before_small_print)
 
 
+def _back(site: str, chat: Session | None) -> str:
+    """Where Stripe sends the shop back to: the chat it tapped in, else the start page."""
+    return f"{site.rstrip('/')}/" if chat is None else f"{site.rstrip('/')}/chats/{chat.pk}"
+
+
 class NotOffered(Exception):
     """The account can't open a card page now; says why in a plain sentence."""
 
@@ -315,15 +320,16 @@ def _known_customer(user: User) -> str | None:
     return None if known is None else known.stripe_customer_id
 
 
-def open_card_page(user: User, chat: Session, site: str) -> str:
+def open_card_page(user: User, chat: Session | None, site: str) -> str:
     """Opens a Stripe card page for the account, keeping what it agrees to now, and answers
-    the address to send its browser to. It comes back to `chat`."""
+    the address to send its browser to. It comes back to `chat`, or to the start page when
+    the shop opened it with no chat open."""
     offer = offer_for(user)
     if offer is None or offer["kind"] != "card":
         raise NotOffered("This offer isn't open to this account now.")
     # What the shop agrees to is what it was shown when it tapped.
     tapped, settings_now, terms = timezone.now(), current(), current_terms()
-    back = f"{site.rstrip('/')}/chats/{chat.pk}"
+    back = _back(site, chat)
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
     page = payments.open_card_page(
         email=user.email,
@@ -404,10 +410,11 @@ def record(page_id: str) -> Card | None:
     return card
 
 
-def open_pay_page(user: User, chat: Session, site: str) -> str:
+def open_pay_page(user: User, chat: Session | None, site: str) -> str:
     """Opens a Stripe pay page for the account (spec #1544 "Paying in the app"): after launch
     for the price it is shown now, after a failed charge for the price it agreed to. Answers
-    the address to send its browser to; it comes back to `chat`."""
+    the address to send its browser to; it comes back to `chat`, or to the start page when
+    none is given."""
     offer = offer_for(user)
     if offer is None or offer["kind"] not in ("pay", "retry"):
         raise NotOffered("Paying isn't open to this account now.")
@@ -421,7 +428,7 @@ def open_pay_page(user: User, chat: Session, site: str) -> str:
         terms, price, ads = current_terms(), settings_now.price, settings_now.ads_a_month
         customer_id = _known_customer(user)
     tapped = timezone.now()
-    back = f"{site.rstrip('/')}/chats/{chat.pk}"
+    back = _back(site, chat)
     # Stripe is called with no lock held, so an ad started meanwhile never waits on it.
     page = payments.open_pay_page(
         email=user.email,

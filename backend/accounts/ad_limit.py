@@ -273,6 +273,16 @@ def state(session: Session, *, memo: dict[Any, Any] | None = None) -> ChatLimit 
     return _state(owner, since, memo)
 
 
+def for_account(user: User) -> ChatLimit | None:
+    """What `user` may still start, in any of their chats, or None when they aren't limited
+    (the limit is off, or they are staff or the machine key). The chat list's free-ads meter
+    reads it before any chat is open."""
+    since = limit_from()
+    if since is None or not limited(user):
+        return None
+    return _state(user, since, None)
+
+
 def _lock(user: User) -> None:
     """Locks the account's row until the caller's transaction ends."""
     User.objects.select_for_update().filter(pk=user.pk).first()

@@ -38,7 +38,13 @@ EMAIL_TAKEN = "That email already has an account. Sign in instead."
 
 
 def _account(user: AbstractBaseUser | AnonymousUser) -> dict[str, object]:
-    return {"email": getattr(user, "email", ""), "is_staff": getattr(user, "is_staff", False)}
+    """Who is signed in, and the account's free ad limit (null when it has none)."""
+    limit = ad_limit.for_account(user) if isinstance(user, User) else None
+    return {
+        "email": getattr(user, "email", ""),
+        "is_staff": getattr(user, "is_staff", False),
+        "ad_limit": None if limit is None else limit.as_json(),
+    }
 
 
 def _check_csrf(request: Request) -> None:
@@ -527,17 +533,29 @@ class SessionSerializer(serializers.Serializer[None]):
     session = serializers.UUIDField()
 
 
+class MaybeSessionSerializer(serializers.Serializer[None]):
+    session = serializers.UUIDField(required=False, allow_null=True)
+
+
+def _own_chat_if_given(request: Request, user: User) -> Session | None:
+    """The caller's own chat named by `session`, None when none is named; 404 for a chat
+    that isn't theirs."""
+    given = MaybeSessionSerializer(data=request.data)
+    given.is_valid(raise_exception=True)
+    chat_id = given.validated_data.get("session")
+    return None if chat_id is None else get_object_or_404(Session, pk=chat_id, owner=user)
+
+
 class CardPage(APIView):
-    """A shop taps the offer's button in one of its chats: answers the Stripe card page to
-    send its browser to, which comes back to that chat. Refused when the account isn't
-    offered a card now: it has one, no spot is free, or it is staff."""
+    """A shop taps the offer's button in one of its chats, or in the Pricing window with no
+    chat open: answers the Stripe card page to send its browser to, which comes back to that
+    chat or to the start page. Refused when the account isn't offered a card now: it has
+    one, no spot is free, or it is staff."""
 
     def post(self, request: Request) -> Response:
         _offer_is_on()
         user = signed_in(request)
-        given = SessionSerializer(data=request.data)
-        given.is_valid(raise_exception=True)
-        chat = get_object_or_404(Session, pk=given.validated_data["session"], owner=user)
+        chat = _own_chat_if_given(request, user)
         if not ad_limit.limited(user):
             detail = "This account has no limit on its ads."
             return Response({"detail": detail}, status=status.HTTP_403_FORBIDDEN)
@@ -553,16 +571,15 @@ class CardPage(APIView):
 
 
 class PayPage(APIView):
-    """A shop taps Pay in one of its chats, after launch or after a failed charge: answers
-    the Stripe pay page to send its browser to, which comes back to that chat. Refused when
-    the account isn't offered paying now."""
+    """A shop taps Pay in one of its chats or in the Pricing window, after launch or after a
+    failed charge: answers the Stripe pay page to send its browser to, which comes back to
+    that chat, or to the start page when none was given. Refused when the account isn't
+    offered paying now."""
 
     def post(self, request: Request) -> Response:
         _offer_is_on()
         user = signed_in(request)
-        given = SessionSerializer(data=request.data)
-        given.is_valid(raise_exception=True)
-        chat = get_object_or_404(Session, pk=given.validated_data["session"], owner=user)
+        chat = _own_chat_if_given(request, user)
         if not ad_limit.limited(user):
             detail = "This account has no limit on its ads."
             return Response({"detail": detail}, status=status.HTTP_403_FORBIDDEN)
@@ -580,19 +597,20 @@ class PayPage(APIView):
 class CardCheck(APIView):
     """The page's check when a shop lands back from a Stripe card or pay page: keeps a card
     it saved or a payment it took, and answers the saved line (null when no unpaid card is on
-    file) and, given a chat, its limit."""
+    file) and the limit: the chat's when one is given, else the account's."""
 
     def post(self, request: Request) -> Response:
         _offer_is_on()
         user = signed_in(request)
         saved_line = founding_offer.check_on_return(user)
-        limit = None
         chat_id = request.data.get("session") if isinstance(request.data, dict) else None
         if chat_id:
             given = SessionSerializer(data={"session": chat_id})
             given.is_valid(raise_exception=True)
             chat = get_object_or_404(Session, pk=given.validated_data["session"], owner=user)
             limit = ad_limit.state(chat)
+        else:
+            limit = ad_limit.for_account(user)
         return Response(
             {"saved_line": saved_line, "ad_limit": None if limit is None else limit.as_json()}
         )
