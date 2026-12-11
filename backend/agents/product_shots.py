@@ -37,7 +37,7 @@ from . import one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool
-from .scene_agent import lifecycle, page_views
+from .scene_agent import lifecycle, page_views, product_repair
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
@@ -657,15 +657,23 @@ def draw_shot(step: SceneStep) -> ProducedItem:
                     scene.job, "the scene's selected photos", "no starting picture was drawn"
                 )
                 raise Refused(SHOT_REFUSED) from None
-    ruling = check(
-        scene.job,
-        key,
-        photos,
-        scene_step=step,
-        colour=colour,
-        starting=scene,
-        making="starting picture",
+
+    def checked(picture: str) -> dict[str, object]:
+        return check(
+            scene.job,
+            picture,
+            photos,
+            scene_step=step,
+            colour=colour,
+            starting=scene,
+            making="starting picture",
+        )
+
+    key, ruling, repaired = product_repair.repair(
+        scene.job, key, checked(key), recheck=checked, colour=colour or ""
     )
+    if repaired and repaired.get("line"):
+        changes = [*changes, repaired["line"]]
     return keep_picture(
         call,
         key,
@@ -691,4 +699,5 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         step=step,
         previous_picture=current_picture(call),
         code_changes=tuple(changes),
+        product_repair_record=repaired,
     )

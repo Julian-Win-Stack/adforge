@@ -38,7 +38,7 @@ from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import lifecycle, page_views, product_logo
+from . import lifecycle, page_views, product_logo, product_repair
 from .photos import SelectedPhoto, edit_photos, evidence_photos
 from .picture_check import check
 
@@ -368,15 +368,23 @@ def draw_starting_picture(
                 "edited either; draw a fresh one."
             )
         raise Refused(refusal) from None
-    ruling = check(
-        scene.job,
-        key,
-        evidence,
-        scene_step=step,
-        colour=colour,
-        starting=scene,
-        making="edited picture" if editing else "starting picture",
+
+    def checked(picture: str) -> dict[str, object]:
+        return check(
+            scene.job,
+            picture,
+            evidence,
+            scene_step=step,
+            colour=colour,
+            starting=scene,
+            making="edited picture" if editing else "starting picture",
+        )
+
+    key, ruling, repaired = product_repair.repair(
+        scene.job, key, checked(key), recheck=checked, colour=colour or ""
     )
+    if repaired and repaired.get("line"):
+        code_changes = (*code_changes, repaired["line"])
     return keep_picture(
         call,
         key,
@@ -396,6 +404,7 @@ def draw_starting_picture(
         ),
         code_changes=code_changes,
         packaging_left_out=packaging_left_out,
+        product_repair_record=repaired,
     )
 
 
@@ -417,6 +426,7 @@ def keep_picture(
     shop_model_redraw: bool = False,
     code_changes: tuple[str, ...] = (),
     packaging_left_out: str = "",
+    product_repair_record: dict[str, Any] | None = None,
 ) -> ProducedItem:
     """Keep this run's next starting picture and the evidence it was made from."""
     scene = step.scene
@@ -470,6 +480,7 @@ def keep_picture(
                 **({SHOP_MODEL_FALLBACK: shop_model_fallback} if shop_model_fallback else {}),
                 **({SHOP_MODEL_REDRAW: True} if shop_model_redraw else {}),
                 **({"code_changes": list(code_changes)} if code_changes else {}),
+                **({"product_repair": product_repair_record} if product_repair_record else {}),
                 "form": form,
                 "scene": {
                     field: getattr(scene, field)

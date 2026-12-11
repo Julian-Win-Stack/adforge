@@ -15,7 +15,7 @@ from jobs import cut_and_send, product_look
 from jobs.models import ProducedItem, SceneAgentRun, SceneStep
 from jobs.scene_look import with_ad_look
 
-from . import lifecycle, page_views
+from . import lifecycle, page_views, product_repair
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import edit_photos, evidence_photos
@@ -66,14 +66,24 @@ def make_end_picture(
             prompt=prompt,
             pictures=[picture.file, *(photo.file for photo in sent)],
         )
-    ruling = check(
+
+    def checked(made: str) -> dict[str, object]:
+        return check(
+            scene.job,
+            made,
+            photos,
+            scene_step=step,
+            colour=cut_and_send.planned_colour(scene),
+            for_owner=False,
+            passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
+        )
+
+    key, ruling, repaired = product_repair.repair(
         scene.job,
         key,
-        photos,
-        scene_step=step,
-        colour=cut_and_send.planned_colour(scene),
-        for_owner=False,
-        passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
+        checked(key),
+        recheck=checked,
+        colour=cut_and_send.planned_colour(scene) or "",
     )
     with transaction.atomic():
         version = (
@@ -97,6 +107,7 @@ def make_end_picture(
                 "run": window.pk,
                 "form": asdict(form),
                 "photos": [photo.model_dump(exclude_none=True) for photo in sent],
+                **({"product_repair": repaired} if repaired else {}),
             },
         )
         SceneAgentRun.objects.filter(pk=window.pk).update(end_pictures=F("end_pictures") + 1)
@@ -125,7 +136,13 @@ def result(made: ProducedItem) -> ToolResult:
             "changed; for a result, whether the product or hand sits on the spot that changed. "
             "You can make another end picture from the starting picture; each redo uses one "
             f"of the run's {end} end-picture tries, separate from its {starting} starting-picture "
-            "tries." + lifecycle.picture_words(made)
+            "tries."
+            + (
+                f" {line}"
+                if (line := ((made.sent or {}).get("product_repair") or {}).get("line"))
+                else ""
+            )
+            + lifecycle.picture_words(made)
         ),
         pictures=[
             Image(label=f"Starting picture {picture.pk}", key=picture.file),

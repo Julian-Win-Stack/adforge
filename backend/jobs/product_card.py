@@ -110,10 +110,33 @@ def for_producer(product: Product, *, with_look: bool = True) -> str:
     return "\n".join(lines)
 
 
+# Prototype (#1587): a product whose longest side is under this many millimetres is tiny.
+TINY_MM = 30
+TINY_LINE = (
+    "Size in the picture: this product is about {mm:g} mm at its longest. The picture model "
+    "draws a product this small exactly only when the frame is about a hand wide or closer, "
+    "where it gets enough pixels; in a wider frame it gets a few dozen pixels and its shape "
+    "drifts (parts thinner, added or missing). Wide shots still work for the moment between "
+    "people."
+)
+
+
+def tiny_line(product: Product) -> str:
+    """The tiny-product fact, or nothing when the size is unknown or not under TINY_MM."""
+    mm = (product.product_look_parts or {}).get("longest_side_mm")
+    if not isinstance(mm, int | float) or not 0 < mm < TINY_MM:
+        return ""
+    return TINY_LINE.format(mm=round(float(mm), 1))
+
+
 def look_for_producer(product: Product) -> str:
-    """The Product card's Look line, or nothing before the look line is written."""
+    """The Product card's Look line, or nothing before the look line is written; for a tiny
+    product, followed by the tiny-product fact."""
     look = product.product_look.strip()
-    return LOOK_LINE.format(look=look) if look else ""
+    if not look:
+        return ""
+    tiny = tiny_line(product)
+    return LOOK_LINE.format(look=look) + (f"\n{tiny}" if tiny else "")
 
 
 class CorrectionError(ValueError):

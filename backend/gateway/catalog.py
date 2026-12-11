@@ -138,6 +138,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "draw_product_shots": "gpt-image-2.5-sunburst",
     # One product shot drawn alone at full size from the real photo and its panel.
     "draw_product_shot": "gpt-image-2.5-sunburst",
+    # Prototype (#1587): the product's square redrawn, enlarged, after a product flag.
+    "redraw_product_patch": "gpt-image-2.5-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).

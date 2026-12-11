@@ -125,6 +125,8 @@ Answer each part from the photos and the page:
   measuring cut, each a share of the main part's longest side or of another named part, with
   a plain name that can be measured again on another picture ("arm width / cross height"),
   and its value as a number (0.24).
+- longest_side_mm: the main part's longest side in millimetres, as a number, from the page's
+  size or a size the photos make plain; null when neither says.
 
 Word rules: no soft or sales words (dainty, delicate, elegant, sleek and the like). For every
 shape fact say what it is and what it is not ("short and chunky, not slim"). Only what the
@@ -226,6 +228,7 @@ class WrittenLook(LookParts):
 
     use_line: str
     measures: list[Measure] = Field(default_factory=list)
+    longest_side_mm: float | None = None
 
 
 class _MeasureHandoff(Handoff):
@@ -1091,7 +1094,11 @@ def saved_parts(product: Product) -> LookParts | None:
 def _keep(product: Product, parts: LookParts) -> None:
     """Save `parts` and the look line they join into, as ready. The look line is always the
     saved parts joined."""
+    kept_size = (product.product_look_parts or {}).get("longest_side_mm")
     product.product_look_parts = parts.model_dump()
+    if product.product_look_parts.get("longest_side_mm") is None and kept_size is not None:
+        # Prototype: a corrected part keeps the measured size (LookParts doesn't carry it).
+        product.product_look_parts["longest_side_mm"] = kept_size
     product.product_look = joined(parts)
     product.product_look_status = READY
     product.save(update_fields=["product_look_parts", "product_look", "product_look_status"])
