@@ -72,6 +72,8 @@ MAKING_STEPS = (
     SceneStep.Kind.FILM_SCENE,
 )
 DEFAULT_TAKE = "Match this picture."
+# Code's own call for one shot of draw_product_shots (agents.product_shots).
+PRODUCT_SHOT_TOOL = "draw_product_shot"
 # A model fact, told where the Producer writes a drawing (ADR 0030).
 LOOK_FACT = (
     "Code adds the shop's real photos of the product and the product's written look (the "
@@ -398,7 +400,7 @@ def drawn_words(picture: ProducedItem) -> str:
         if step.tool_call.tool == "edit_scene_picture":
             current = step.picture
             continue
-        if step.tool_call.tool == DRAW_PURPOSE:
+        if step.tool_call.tool in (DRAW_PURPOSE, PRODUCT_SHOT_TOOL):
             return listed_words(step.tool_call.arguments.get("product_words"))
         return ""
     return ""

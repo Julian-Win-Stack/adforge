@@ -31,6 +31,8 @@ FIRST_REPLY_LOCK = 15
 CLAUDE_FILE_LOCK = 16
 # A product's look line (jobs.product_look): written once, by one writer at a time.
 PRODUCT_LOOK_LOCK = 17
+# One wide picture of an ad's product shots (agents.product_shots): drawn once per group.
+PRODUCT_SHOTS_LOCK = 18
 
 
 @contextmanager
