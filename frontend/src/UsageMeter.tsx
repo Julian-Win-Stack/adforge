@@ -93,12 +93,12 @@ export function PricingWindow({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const offer = limit.offer;
-  const window = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
 
   // Focus goes into the window, so Escape closes it, and back where it was after.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    window.current?.focus({ preventScroll: true });
+    dialog.current?.focus({ preventScroll: true });
     return () => before?.focus();
   }, []);
 
@@ -123,7 +123,7 @@ export function PricingWindow({
         aria-label="Pricing"
         className="invite-dialog pricing-window"
         tabIndex={-1}
-        ref={window}
+        ref={dialog}
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === "Escape") {

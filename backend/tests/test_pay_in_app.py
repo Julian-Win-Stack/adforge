@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 
 from accounts import ad_limit, founding_offer, payments
 from accounts.models import Card, OfferSettings, TermsVersion
+from chat.models import Session
 
 from .conftest import shop_owner, signed_in_client
 from .test_card_on_file import (
@@ -451,3 +452,16 @@ def test_a_pay_page_opened_with_no_chat_comes_back_to_the_start_page(
     stripe.pay(page_id)
     back = api.post("/api/auth/card/check/", {}, format="json")
     assert back.json()["ad_limit"]["month"]["kind"] == "paid"
+
+
+@pytest.mark.usefixtures("offer_on")
+def test_a_pay_page_for_someone_elses_chat_is_still_not_found(stripe: FakeStripeWithPay) -> None:
+    theirs = Session.objects.create(
+        owner=User.objects.create_user("shop1@shop.test", "shop1@shop.test", "pw")
+    )
+    _launch()
+
+    refused = signed_in_client().post("/api/auth/pay/", {"session": str(theirs.pk)}, format="json")
+
+    assert refused.status_code == 404
+    assert stripe.pay_pages == {}

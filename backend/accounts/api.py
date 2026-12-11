@@ -603,14 +603,8 @@ class CardCheck(APIView):
         _offer_is_on()
         user = signed_in(request)
         saved_line = founding_offer.check_on_return(user)
-        chat_id = request.data.get("session") if isinstance(request.data, dict) else None
-        if chat_id:
-            given = SessionSerializer(data={"session": chat_id})
-            given.is_valid(raise_exception=True)
-            chat = get_object_or_404(Session, pk=given.validated_data["session"], owner=user)
-            limit = ad_limit.state(chat)
-        else:
-            limit = ad_limit.for_account(user)
+        chat = _own_chat_if_given(request, user)
+        limit = ad_limit.for_account(user) if chat is None else ad_limit.state(chat)
         return Response(
             {"saved_line": saved_line, "ad_limit": None if limit is None else limit.as_json()}
         )

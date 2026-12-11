@@ -249,6 +249,12 @@ function Workspace({
   // is signed in, then as the open chat of their own or the card check last heard it.
   const [limit, setLimit] = useState<FreeAdsLimit | null>(account.ad_limit ?? null);
   const [seeingPricing, setSeeingPricing] = useState(false);
+  // Signing in again as the same person keeps this app, so their count is read again.
+  const [limitFrom, setLimitFrom] = useState(account);
+  if (limitFrom !== account) {
+    setLimitFrom(account);
+    setLimit(account.ad_limit ?? null);
+  }
   // The copy just made with Duplicate, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
   const [copiedAfter, setCopiedAfter] = useState<Record<string, string>>({});

@@ -22,6 +22,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from accounts import ad_limit
 from accounts.models import Invite, PendingSignUp, SignUp
 from chat.models import Folder, Session
 from jobs.models import Job
@@ -1132,8 +1133,6 @@ def test_me_answers_the_accounts_ad_limit_only_for_a_limited_account(settings: S
     chat = Session.objects.get(pk=new_chat(shop))
     job = Job.start(chat)
     with transaction.atomic():
-        from accounts import ad_limit
-
         ad_limit.count(job)
 
     limit = shop.get("/api/auth/me/").json()["ad_limit"]

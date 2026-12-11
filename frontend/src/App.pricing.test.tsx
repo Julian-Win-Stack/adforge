@@ -54,7 +54,7 @@ function fakeServer({
   ownerEmail = null as string | null,
   afterCheck = SAVED,
 } = {}) {
-  const server = { account, chat, seen: [] as Seen[] };
+  const server = { account, chat, seen: [] as Seen[], polls: 0 };
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (method === "POST") {
@@ -73,6 +73,9 @@ function fakeServer({
         { id: "session-1", name: "Mug", created_at: NOW, folder: null, owner_email: ownerEmail },
       ]);
     }
+    if (url === "/api/auth/pay/") {
+      return Response.json({ url: "https://checkout.stripe.test/c/pay/cs_pay_1" }, { status: 201 });
+    }
     if (url === "/api/auth/card/") {
       return Response.json({ url: "https://checkout.stripe.test/c/pay/cs_1" }, { status: 201 });
     }
@@ -84,6 +87,7 @@ function fakeServer({
       });
     }
     if (url.startsWith("/api/sessions/session-1/messages/")) {
+      server.polls += 1;
       return Response.json([], { headers: { "X-Ad-Limit": JSON.stringify(server.chat) } });
     }
     return Response.json([]);
@@ -162,12 +166,17 @@ test("back from Stripe at the start page, the card is checked, the line shows on
 });
 
 test("staff reading a shop's chat see no meter for that shop", async () => {
-  fakeServer({ account: null, isStaff: true, ownerEmail: "shop@shop.test", chat: free(1) });
+  const server = fakeServer({
+    account: null,
+    isStaff: true,
+    ownerEmail: "shop@shop.test",
+    chat: free(1),
+  });
   window.history.replaceState(null, "", "/chats/session-1");
   render(<App />);
 
-  await screen.findAllByText("Mug");
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  // The second poll starts only after the first one's limit was read.
+  await waitFor(() => expect(server.polls).toBeGreaterThanOrEqual(2), { timeout: 5000 });
 
   expect(meter()).toBeNull();
 });
@@ -179,4 +188,16 @@ test("an account with no limit has no meter", async () => {
   await screen.findByRole("button", { name: "Account options" });
 
   expect(meter()).toBeNull();
+});
+
+test("after launch, the Pricing window's Pay button opens Stripe's pay page", async () => {
+  const pay: ShopOffer = { ...OFFER, kind: "pay", button: "Pay $20" };
+  const server = fakeServer({ account: { ...free(0), offer: pay }, chat: null });
+  render(<App />);
+
+  await userEvent.click(await screen.findByRole("button", { name: "See pricing" }));
+  await userEvent.click(screen.getByRole("button", { name: "Pay $20" }));
+
+  expect(server.seen).toContainEqual({ url: "/api/auth/pay/", body: {} });
+  expect(goTo).toHaveBeenCalledWith("https://checkout.stripe.test/c/pay/cs_pay_1");
 });
