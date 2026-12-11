@@ -5,6 +5,7 @@ off, filming is as it always was."""
 import pytest
 from pytest_django import Settings
 
+from agents.models import SystemNote
 from agents.one_agent_filming import STOPPED_BEFORE_FILMING
 from gateway.fake import FakeModel, turn
 from jobs.models import ProducedItem, SceneStep
@@ -40,6 +41,7 @@ def test_with_the_switch_on_the_film_tool_pays_for_nothing_and_the_pictures_are_
     settings.QUALITY_CHECKS = False
     settings.STOP_BEFORE_FILMING = True
     draw_both_pictures(producer, fake_model, product_page_url)
+    settings.PRODUCER_MOST_NUDGES = 2
 
     producer.told("Film both scenes.", [film(), film(2)], READY)
 
@@ -48,6 +50,8 @@ def test_with_the_switch_on_the_film_tool_pays_for_nothing_and_the_pictures_are_
     assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
     assert not producer.steps.held
     assert producer.said()[-1] == READY
+    # Scenes with pictures and no clip are finished: the Producer isn't told to carry on.
+    assert not SystemNote.objects.filter(kind=SystemNote.Kind.NUDGE).exists()
 
 
 def test_with_the_switch_off_the_film_tool_films_as_before(
