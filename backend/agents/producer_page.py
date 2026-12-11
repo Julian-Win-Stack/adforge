@@ -55,6 +55,7 @@ from .producer_common import (
     normalised_note,
 )
 from .producer_comparison import MOST_LINKS, kept_page
+from .read_progress import Progress
 
 # What the chat shows the shop owner when the product page can't be read: plain words, as
 # the technical reason is the producer's, in its tool's result.
@@ -335,6 +336,18 @@ def start_owner_link(session: Session) -> ToolCall | None:
     return None
 
 
+def _usable(
+    progress: Progress,
+    reply: first_reply.Schedule | None,
+    job: Job,
+    product_page: page.ProductPage,
+) -> None:
+    """The page passed its check: saved for the ideas wait, then the first reply is asked."""
+    progress.page_usable(product_page)
+    if reply is not None:
+        reply(job, product_page)
+
+
 class ReadPage(Tool):
     """Start a job for an ad, from the link to the product's page. Reads the page and keeps
     its text and its product photos. Says which photos were skipped and why."""
@@ -448,14 +461,17 @@ class ReadPage(Tool):
                 job.target_seconds = self.target_seconds
                 job.status = Job.Status.READING_PAGE
                 job.save(update_fields=["target_seconds", "status"])
+        # What the read finds, saved as it is found, for the ideas wait (spec #1567).
+        progress = Progress(call)
         try:
             with step_lines.showing(call.session, step_lines.FETCHING_PAGE):
                 checked = read_and_check_page(
                     job,
                     self.link,
-                    on_usable=partial(reply, job) if reply is not None else None,
+                    on_usable=partial(_usable, progress, reply, job),
                     compared_page=kept_page(call.session, self.link),
                     filter_early=True,
+                    on_filtered=progress.filtered,
                 )
         except page.PageUnreadable as error:
             post_notice(
@@ -468,6 +484,8 @@ class ReadPage(Tool):
             raise Failed(f"the page couldn't be read: {error} {PASTE_IN_THE_PANEL}") from error
         read, product_page, check = checked.read, checked.product_page, checked.check
         download = read.download
+        if isinstance(read.marked, firecrawl.Marked):
+            progress.marked(read.marked.marks)
         if check.decision == "unreadable":
             post_notice(
                 job,
@@ -481,7 +499,14 @@ class ReadPage(Tool):
             )
         product_card.start(job, product_page.text)
         with step_lines.showing(call.session, step_lines.READING_AND_PICKING):
-            filtered, picked = filter_and_pick(job, read, product_page, checked.filtering)
+            filtered, picked = filter_and_pick(
+                job,
+                read,
+                product_page,
+                checked.filtering,
+                on_filtered=progress.filtered,
+                on_picked=progress.picked,
+            )
         for notice, level in picked.notices:
             post_notice(job, notices.PHOTO_PICKER, notice, level)
         # The product's colour list, before any photo is labelled from it (#273 point 2).
@@ -544,9 +569,11 @@ class ReadPage(Tool):
                         _not_downloaded(skipped),
                         Message.Level.PROBLEM,
                     )
+            progress.kept(job.product.photos.exclude(source_url="").filter(from_video=None).count())
             # The job's library starts from the page's photos, labelled, before the videos' look
             # frames join it.
             add_kept_photos(job, product_text=filtered.text)
+            progress.photos_done()
         # Only once every photo is kept: a worker that stops part-way through them leaves the
         # page unread, so the read run again keeps them all rather than the few already kept.
         with transaction.atomic():

@@ -412,3 +412,23 @@ class ProducerSummary(models.Model):
 
     def __str__(self) -> str:
         return f"Producer summary {self.pk}: {self.outcome}"
+
+
+class ReadProgress(models.Model):
+    """What a product page read has found so far, saved as each fact becomes known, so the
+    page can show the shop owner the read moving while the first Ideas card is on its way
+    (spec #1567, agents/read_progress.py). Never given to a model."""
+
+    call = models.OneToOneField(
+        ToolCall, on_delete=models.CASCADE, primary_key=True, related_name="read_progress"
+    )
+    facts = models.JSONField(
+        default=dict,
+        help_text="Each fact by name: the page's name, whether its check passed, the text "
+        "filter's rating and review count, photos seen, picked and kept, and whether every "
+        "kept photo is in the library.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Read progress of call {self.call_id}"

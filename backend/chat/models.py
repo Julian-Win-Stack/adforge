@@ -139,6 +139,12 @@ class Session(models.Model):
         help_text="When the Producer last stopped working and went idle. Earlier than "
         "producer_gathered_at while it works on.",
     )
+    ideas_card_words = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="While the Producer writes the chat's first Ideas card, the words of it the "
+        "owner may read so far, for the page (agents/card_words.py). Blank otherwise.",
+    )
     paused_at = models.DateTimeField(
         null=True,
         blank=True,
