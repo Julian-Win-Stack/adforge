@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("agents", "0035_carry_on_notes"),
+        ("agents", "0036_read_progress"),
     ]
 
     operations = [
