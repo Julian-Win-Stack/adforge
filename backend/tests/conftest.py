@@ -1108,12 +1108,15 @@ def chat(api: APIClient, session_id: str) -> list[tuple[str, str]]:
 def recorded(api: APIClient, session_id: str, *, kind: str | None = None) -> list[tuple[str, str]]:
     """Every warning recorded for the session's ad, as (level, text), in order, as the run
     scripts read them (spec #272): the shop owner's chat shows only the ones they can act on,
-    but every fallback and failure is here."""
+    but every fallback and failure is here. The look line's routine "passed its test" note,
+    made once a page is read, is left out unless asked for by kind (tests/test_product_look.py
+    reads it)."""
     warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
     return [
         (warning["level"], warning["text"])
         for warning in warnings
-        if kind is None or warning["kind"] == kind
+        if (kind is None and warning["kind"] != notices.PRODUCT_LOOK_TESTED.name)
+        or warning["kind"] == kind
     ]
 
 
@@ -1178,6 +1181,16 @@ FIRST_CLIP_JUDGED = SENT_LIST_JUDGED
 _JUDGE_ORDER = [*SENT_LIST_JUDGED, "check_clip_motion"]
 
 
+def developer_warnings(job: Job) -> list[dict[str, Any]]:
+    """The ad's recorded warnings (notices.warnings_for_ad), the look line's routine "passed
+    its test" note left out: it is made once a page is read (tests/test_product_look.py)."""
+    return [
+        warning
+        for warning in notices.warnings_for_ad(job)
+        if warning["kind"] != notices.PRODUCT_LOOK_TESTED.name
+    ]
+
+
 def paid_for(*, including_card: bool = True) -> list[str]:
     """The purpose of every model call the tools made, oldest first: the agents' own turns,
     the producer's, aside. A clip judge's asks are made all at once, so the
@@ -1192,6 +1205,9 @@ def paid_for(*, including_card: bool = True) -> list[str]:
             "check_on_screen",
             product_look.MEASURE_PURPOSE,
             product_look.PURPOSE,
+            product_look.TEST_PURPOSE,
+            product_look.BOX_PURPOSE,
+            product_look.COMPARE_PURPOSE,
         )
     )
     if not including_card:

@@ -94,6 +94,13 @@ def test_a_messages_work_is_one_trace_of_turns_the_tools_they_asked_for_and_mode
         line
         for line in trace.outline().splitlines()
         if line.strip() != "write_product_card (generation)"
+        # The look test's two test pictures are drawn and compared at once, in either order.
+        and line.strip()
+        not in {
+            "draw_look_test (generation)",
+            "find_drawn_product (generation)",
+            "compare_product_look (generation)",
+        }
     )
     assert outline == dedent(
         """\
@@ -717,7 +724,13 @@ def test_a_turn_answered_from_its_record_shows_as_such_with_no_cost(
     # The Product card runs alongside the rest of the page read.
     (card,) = read_span.find(name="write_product_card", kind="generation")
     # So does the look line (jobs.product_look), started once the page is kept.
-    look = ("pick_measuring_photo", "write_product_look")
+    look = (
+        "pick_measuring_photo",
+        "write_product_look",
+        "draw_look_test",
+        "find_drawn_product",
+        "compare_product_look",
+    )
     answered, checked_after, copied_after, *noted, paid = [
         call for call in again.find(kind="generation") if call is not card and call.name not in look
     ]
