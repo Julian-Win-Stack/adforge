@@ -6,7 +6,7 @@ export const IDEAS_WAIT_EVERY_MS = 1000;
 
 /** The newest answer of the ideas-wait endpoint for `sessionId`, asked once a second while
  * `asking` (the ideas wait is on and the agent works). A failed ask keeps the last answer and
- * tries again; a 204 clears it and stops until `asking` starts again. */
+ * tries again; a 204 stops asking (keeping the last answer) until `asking` starts again. */
 export function useIdeasWait(sessionId: string | null, asking: boolean): IdeasWait | null {
   const [wait, setWait] = useState<IdeasWait | null>(null);
   useEffect(() => {
@@ -17,8 +17,10 @@ export function useIdeasWait(sessionId: string | null, asking: boolean): IdeasWa
       try {
         const answer = await getIdeasWait(id);
         if (stopped) return;
-        setWait(answer);
+        // A 204 mid-wait means the card is made: the last answer stays until the chat's poll
+        // ends the wait, so the steps never flash back to the working row before the card.
         if (answer === null) return;
+        setWait(answer);
       } catch {
         if (stopped) return;
       }

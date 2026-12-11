@@ -43,6 +43,8 @@
   --accent-ground: linear-gradient(140deg, #ff9a5c, #ff5f3a);
   --accent-fix-outline: #ff5f3a;
   --accent-tint: rgba(255, 122, 69, 0.1);
+  /* The light that sweeps a picked photo the app has not noted yet (first ideas wait). */
+  --photo-sweep-light: rgba(255, 236, 214, 0.28);
   --accent-tint-edge: rgba(255, 122, 69, 0.34);
   --accent-pill: rgba(255, 122, 69, 0.16);
   --accent-text: #ffa27a;
@@ -2728,7 +2730,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   background: linear-gradient(
     115deg,
     transparent 35%,
-    rgba(255, 236, 214, 0.28) 50%,
+    var(--photo-sweep-light) 50%,
     transparent 65%
   );
   background-size: 220% 100%;

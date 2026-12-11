@@ -20,7 +20,7 @@ type Poll = {
 };
 
 /** What the ideas-wait endpoint answers: a body (200), 204, or a server failure. */
-type Answer = IdeasWait | 204 | 500;
+type Answer = IdeasWait | 204 | 500 | "wrong shape";
 
 const STEPS: IdeasWait = {
   page: { state: "done", site: "shop.example", name: "Running Shoes" },
@@ -52,6 +52,7 @@ async function linkSent(secondsAgo: number, poll: Poll, answers: Answer[] = [204
       asks.count += 1;
       if (answer === 204) return new Response(null, { status: 204 });
       if (answer === 500) return new Response("no", { status: 500 });
+      if (answer === "wrong shape") return Response.json([]);
       return Response.json(answer);
     }
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
@@ -108,8 +109,9 @@ test("the steps are asked for once a second during the ideas wait", async () => 
 
   await pass(3000);
 
+  // Real time also passes under these fake timers, so the count has room above 3.
   expect(asks.count - before).toBeGreaterThanOrEqual(3);
-  expect(asks.count - before).toBeLessThanOrEqual(4);
+  expect(asks.count - before).toBeLessThanOrEqual(6);
 });
 
 test("on 204 the asking stops and the working row shows without a time promise", async () => {
@@ -150,6 +152,28 @@ test("a failed ask keeps the last answer on screen", async () => {
 
   await pass(3000);
 
+  expect(screen.getByText("Running Shoes")).toBeTruthy();
+  expect(screen.queryByText("The agent is working")).toBeNull();
+});
+
+test("an answer of another shape is retried like a failure", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asks = await linkSent(10, { ownerWait: IDEAS_WAIT }, ["wrong shape", STEPS]);
+
+  await pass(2500);
+
+  expect(asks.count).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText("Running Shoes")).toBeTruthy();
+});
+
+test("a 204 once the card is made keeps the steps until the wait ends", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asks = await linkSent(10, { ownerWait: IDEAS_WAIT }, [STEPS, 204]);
+  await screen.findByText("Running Shoes");
+
+  await pass(3000);
+
+  expect(asks.count).toBe(2);
   expect(screen.getByText("Running Shoes")).toBeTruthy();
   expect(screen.queryByText("The agent is working")).toBeNull();
 });

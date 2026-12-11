@@ -1530,7 +1530,7 @@ function stepOf(value: unknown): Record<string, unknown> | null {
   return isRecord(value) && IDEAS_WAIT_STATES.includes(value.state) ? value : null;
 }
 
-const countOf = (value: unknown) =>
+const isCount = (value: unknown) =>
   value === null || (typeof value === "number" && Number.isInteger(value) && value >= 0);
 
 /** The answer when it has the endpoint's shape, else null (an older or newer server, or a
@@ -1546,7 +1546,7 @@ export function ideasWaitOf(body: unknown): IdeasWait | null {
   if (!Array.isArray(text.facts) || !text.facts.every((fact) => typeof fact === "string")) {
     return null;
   }
-  if (!countOf(photos.on_page) || !countOf(photos.picked) || !Array.isArray(photos.shown)) {
+  if (!isCount(photos.on_page) || !isCount(photos.picked) || !Array.isArray(photos.shown)) {
     return null;
   }
   const shownOk = photos.shown.every(
@@ -1558,9 +1558,11 @@ export function ideasWaitOf(body: unknown): IdeasWait | null {
 }
 
 /** What the app has now while the chat's first Ideas card is made, or null when there is
- * nothing to show (204, or an answer of another shape). Throws when the ask fails. */
+ * nothing to show (204). Throws when the ask fails or answers with another shape. */
 export async function getIdeasWait(sessionId: string): Promise<IdeasWait | null> {
   const response = await apiFetch(`/api/sessions/${sessionId}/ideas-wait/`);
   if (response.status === 204) return null;
-  return ideasWaitOf(await readJson<unknown>(response));
+  const wait = ideasWaitOf(await readJson<unknown>(response));
+  if (wait === null) throw new ApiError("The ideas wait answered in another shape.");
+  return wait;
 }
