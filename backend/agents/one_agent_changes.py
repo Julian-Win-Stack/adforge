@@ -137,18 +137,19 @@ def _checkpoint(call: ToolCall, answer: str, pictures: list[Image] | None = None
 
 
 def waiting_look_check(scene: Scene) -> AskedChangeFiling | None:
-    """The scene's latest filing of an owner's change, when its box says the product looks
-    wrong and check_product_look hasn't answered for it yet."""
-    latest = (
+    """The scene's latest filing of an owner's change whose box says the product looks wrong
+    and that check_product_look hasn't answered yet; a later filing at no doesn't lift it."""
+    return (
         AskedChangeFiling.objects.filter(
-            coverage__scene=scene, tool_call__tool=FileSceneChange.name, refusal=""
+            coverage__scene=scene,
+            tool_call__tool=FileSceneChange.name,
+            refusal="",
+            product_looks_wrong=True,
+            look_checked__isnull=True,
         )
         .order_by("-pk")
         .first()
     )
-    if latest is None or not latest.product_looks_wrong or latest.look_checked_id is not None:
-        return None
-    return latest
 
 
 def refuse_until_look_checked(scene: Scene) -> None:

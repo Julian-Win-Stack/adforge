@@ -14,12 +14,13 @@ from django.db import transaction
 from django.utils import timezone
 from pydantic import Field
 
+from chat.models import Message
 from gateway.types import Image
-from jobs import as_the_product, cut_and_send, product_look
+from jobs import as_the_product, cut_and_send, notices, product_look
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from . import one_agent_changes, one_agent_scenes, product_shots
-from .loop import Refused
+from .loop import Refused, on_hold
 from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
 from .producer_common import AdTool
 from .producer_page import LookPartChange, look_changes, save_look_changes
@@ -154,8 +155,11 @@ class CheckProductLook(AdTool):
             filing = one_agent_changes.waiting_look_check(scene)
             if filing is None:
                 raise Refused(NO_FILING.format(scene=scene.number))
-            filing.look_checked = call
-            filing.save(update_fields=["look_checked"])
+            # One answer settles every waiting filing of the scene.
+            AskedChangeFiling.objects.filter(
+                coverage__scene=scene, product_looks_wrong=True, look_checked__isnull=True
+            ).update(look_checked=call)
+            filing.refresh_from_db()
             lines.append(self._redo(call, scene, filing))
             if changes and (
                 older := product_look.drawn_with_an_older_look(call.session, leave_out=scene.pk)
@@ -173,9 +177,10 @@ class CheckProductLook(AdTool):
             return f"Scene {scene.number} has no starting picture yet, so nothing was redrawn."
         found = drawn_from(old)
         if found is None:
-            return (
+            return _not_redone(
+                scene,
                 f"Scene {scene.number}'s starting picture wasn't drawn by draw_scene_picture or "
-                "draw_product_shots, so code redrew nothing. Draw it again yourself."
+                "draw_product_shots, so code redrew nothing. Draw it again yourself.",
             )
         root, edits = found
         change = " ".join(
@@ -191,7 +196,7 @@ class CheckProductLook(AdTool):
                     how = "from its saved request"
                     _draw(call, scene, root, change)
         except Refused as refusal:
-            return f"Nothing was drawn for scene {scene.number}: {refusal}"
+            return _not_redone(scene, f"Nothing was drawn for scene {scene.number}: {refusal}")
         told = (
             f"Started scene {scene.number}'s starting picture again {how}, with the real "
             "photos and the current look line"
@@ -207,6 +212,18 @@ class CheckProductLook(AdTool):
                 "end change, once the new starting picture is in."
             )
         return f"{told} {OUT_OF_DATE}"
+
+
+def _not_redone(scene: Scene, told: str) -> str:
+    """Record that code redid nothing after a look check, and give what the Producer is told."""
+    notices.post_notice(
+        scene.job,
+        notices.LOOK_CHECK_REDO_NOT_STARTED,
+        told,
+        Message.Level.PROBLEM,
+        scene=scene.number,
+    )
+    return told
 
 
 def drawn_from(picture: ProducedItem) -> tuple[ToolCall, list[str]] | None:
@@ -296,8 +313,20 @@ def after_redrawn(step: SceneStep, made: ProducedItem | None) -> str:
     run = call.scene_run
     if run is None or Job.with_dropped.get(pk=scene.job_id).dropped_at is not None:
         return ""
+    again = (
+        f"make it with make_end_picture from this picture, change {form['change']!r}, if the "
+        "scene still needs it."
+    )
+    if on_hold(call.session):
+        # Never start paid work while the owner's pause holds the chat.
+        return " " + _not_redone(
+            scene, f"Its end picture wasn't made again, as the owner paused the work: {again}"
+        )
     if run.end_pictures >= run.end_picture_limit:
-        return f" Its end picture wasn't made again: {lifecycle.picture_tries_used_up(run, 'end')}"
+        return " " + _not_redone(
+            scene,
+            f"Its end picture wasn't made again: {lifecycle.picture_tries_used_up(run, 'end')}",
+        )
     # This step is done; it is saved as finished right after this answer.
     SceneStep.objects.filter(pk=step.pk).update(status=SceneStep.Status.FINISHED)
     child = ToolCall.objects.create(
@@ -329,7 +358,9 @@ def after_redrawn(step: SceneStep, made: ProducedItem | None) -> str:
             )
     except Refused as refusal:
         child.delete()
-        return f" Its end picture wasn't made again: {refusal}"
+        return " " + _not_redone(
+            scene, f"Its end picture wasn't made again: {refusal} Otherwise {again}"
+        )
     child.result = f"Started scene {scene.number}'s end picture again."
     child.answer = "made"
     child.finished_at = timezone.now()

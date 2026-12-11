@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 from django.db.models import F
+from django.utils import timezone
+from rest_framework.test import APIClient
 
 from agents import look_check, one_agent_changes, product_shots
 from agents.models import AskedChangeFiling, ToolCall
@@ -15,10 +17,10 @@ from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
 from chat.models import Session
 from gateway.fake import FakeModel, turn
 from gateway.types import StepFinished, UnusableReply
-from jobs import product_look
-from jobs.models import LibraryItem, ProducedItem, Product, SceneAgentRun
+from jobs import notices, product_look
+from jobs.models import LibraryItem, ProducedItem, Product, SceneAgentRun, SceneStep
 
-from .conftest import LOOK_WRITTEN, HeldSteps, handoffs, results_of
+from .conftest import LOOK_WRITTEN, HeldSteps, handoffs, recorded, results_of
 from .test_draw_product_shots import drawn, redo, shots, six_scenes  # noqa: F401
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import draw
@@ -224,7 +226,7 @@ def test_the_look_line_is_right_keeps_every_part_and_redraws_a_drawn_picture_wit
 
     assert Product.objects.get().product_look_parts == before
     first, again = handoffs(DRAW_PURPOSE)
-    assert "Change from the earlier picture: Draw one handle only." in again["prompt"]
+    assert look_check.CHANGE_LINE.format(change="Draw one handle only.") in again["prompt"]
     assert first["prompt"].split("\n")[0] == again["prompt"].split("\n")[0]
     look = Product.objects.get().product_look
     assert product_look.DRAWING_LINE.format(look=look) in again["prompt"]
@@ -387,3 +389,80 @@ def test_correcting_the_look_line_without_a_scene_lists_the_scenes_drawn_with_th
         "scene 2",
         "scene 3",
     ]
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_an_edited_picture_is_redrawn_from_its_drawing_with_the_edits_change(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    drawn(fake_model, say, steps, draw(3))
+    edit = ("edit_scene_picture", {"scene": 3, "change": "Turn the handle left.", "keep": ["x"]})
+    drawn(fake_model, say, steps, edit)
+    quote = "The mug in scene 3 has a second handle."
+    told(fake_model, say, quote, filed(3, quotes=[quote]))
+    drawn(fake_model, say, steps, checked("right", "Draw one handle only.", scene=3))
+
+    first, *_, again = handoffs(DRAW_PURPOSE)
+    change = look_check.CHANGE_LINE.format(change="Turn the handle left. Draw one handle only.")
+    assert change in again["prompt"]
+    assert "Edit image 1" not in again["prompt"]
+    assert len(pictures_of(3)) == 3
+    assert "from its saved request" in results_of("check_product_look")[0]
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_scene_already_drawn_with_the_current_look_line_is_not_listed(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, session_id: str
+) -> None:
+    drawn(fake_model, say, steps, shots(1, 2))
+    told(
+        fake_model,
+        say,
+        "The mug has one handle.",
+        ("correct_product_card", {"line": "look", "look_parts": one_part_wrong()}),
+    )
+    drawn(fake_model, say, steps, redo((1, "Lift it.")))
+
+    session = Session.objects.get(pk=session_id)
+    assert product_look.drawn_with_an_older_look(session) == ["scene 2"]
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_later_filing_at_no_does_not_lift_an_unanswered_yes(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    scene_2_drawn_and_filed(fake_model, say, steps)
+    quote = "Make scene 2 brighter."
+    told(
+        fake_model,
+        say,
+        quote,
+        filed(quotes=[quote], new_asked_change=quote, product_looks_wrong=False),
+        redo((2, "Brighter.")),
+    )
+
+    assert BLOCKED in results_of("draw_product_shots")[-1]
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_while_the_owner_pauses_no_end_picture_is_started_and_the_producer_is_told(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    session_id: str,
+    api: APIClient,
+) -> None:
+    drawn(fake_model, say, steps, shots(1, 2))
+    drawn(fake_model, say, steps, END)
+    told(fake_model, say, OWNER, filed())
+    told(fake_model, say, "Fix it.", checked(one_part_wrong()))
+    Session.objects.filter(pk=session_id).update(on_hold_since=timezone.now())
+    steps.run_held()
+
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.END_PICTURE).count() == 1
+    assert not ToolCall.objects.filter(tool="make_end_picture", call_id__endswith="~end").exists()
+    [(_, text)] = recorded(api, session_id, kind=notices.LOOK_CHECK_REDO_NOT_STARTED.name)
+    assert text.startswith("Its end picture wasn't made again, as the owner paused the work")
+    check = ToolCall.objects.get(tool="check_product_look")
+    [step] = SceneStep.objects.filter(tool_call__call_id=f"{check.call_id}~2")
+    assert "make it with make_end_picture" in step.result
