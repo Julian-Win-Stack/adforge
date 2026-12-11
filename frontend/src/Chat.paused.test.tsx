@@ -59,7 +59,6 @@ function said(role: Message["role"], text: string, more: Partial<Message> = {}):
 const OPEN: FreeAdsLimit = {
   left: 2,
   free_left: 2,
-  first_product: true,
   asked: false,
   paused: false,
 };

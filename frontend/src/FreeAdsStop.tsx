@@ -14,15 +14,13 @@ export const OpenOfferPage = createContext<((kind: ShopOffer["kind"]) => Promise
   null,
 );
 
-/** How many free ads a limited account gets for its first product (spec #1535). */
+/** How many free ads a limited account gets in total, in any chat (spec #1535). */
 export const FREE_ADS = 3;
 
 /** The stop box's sentence: why no ad can start in this chat. */
 export function stopSentence(limit: FreeAdsLimit): string {
   if (limit.paused) return "You've reached the limit for your free ads. Want to keep going?";
   if (limit.added || limit.month) return "You've used all your ads. Want to make more?";
-  if (!limit.first_product)
-    return `Your ${FREE_ADS} free ads were for your first product. Want to make ads for this one too?`;
   return `You've used your ${FREE_ADS} free ads. Want to make more?`;
 }
 
