@@ -17,6 +17,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from adforge import file_store
+from agents.models import ReadProgress
 from chat import session_copy, session_import
 from chat.models import Folder, PictureProgress, Session, SharedVideo, StepLine
 from jobs.models import Job, ProducedItem, Product, SceneStep
@@ -51,7 +52,7 @@ def remove_for_good(session: Session) -> None:
     rows = session_copy.rows_of(session)
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("SET CONSTRAINTS ALL DEFERRED")
-        for live in (StepLine, PictureProgress, SharedVideo):
+        for live in (StepLine, PictureProgress, SharedVideo, ReadProgress):
             live._base_manager.all().delete()
         for model, pks in rows.items():
             model._base_manager.filter(pk__in=pks)._raw_delete(connection.alias)

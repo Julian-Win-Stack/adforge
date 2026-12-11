@@ -19,7 +19,7 @@ from gateway.types import ModelRequest, Turn
 from jobs import notices
 from jobs.models import PlanCard
 
-from .conftest import READABLE, recorded
+from .conftest import READABLE, recorded, signed_in_client
 from .test_plan_card import CARD, IDEAS, _the_card
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -35,8 +35,13 @@ def every_word_saved(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def card_seen(session_id: str) -> dict[str, Any] | None:
-    """The card's words as the page is given them."""
-    words: dict[str, Any] | None = Session.objects.get(pk=session_id).ideas_card_words
+    """The card's words as the page is given them: the ideas wait's `card`, None once the
+    endpoint has nothing to tell."""
+    asked = signed_in_client().get(f"/api/sessions/{session_id}/ideas-wait/")
+    if asked.status_code == 204:
+        return None
+    assert asked.status_code == 200
+    words: dict[str, Any] | None = asked.json()["card"]
     return words
 
 
@@ -131,6 +136,7 @@ def test_the_first_card_fills_in_as_it_is_written_and_goes_once_it_is_saved(
     assert "seconds" not in json.dumps(seen)
     assert PlanCard.objects.filter(session_id=session_id).count() == 1
     assert card_seen(session_id) is None
+    assert Session.objects.get(pk=session_id).ideas_card_words is None
 
 
 MARK = "HIDDEN-BOX-MARK"

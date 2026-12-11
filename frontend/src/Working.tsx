@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { StepLine } from "./api";
-import { type OwnerWait, ideasHeadLine } from "./ownerWait";
+import { type OwnerWait, ideasLateLine } from "./ownerWait";
 import type { SceneCard } from "./scenes";
 
 /** What the agent is doing now, in the owner's words, from what the chat already knows:
@@ -29,7 +29,7 @@ export function clockText(seconds: number): string {
 }
 
 /** The agent's current step and how long the turn has run since the owner's last message,
- * under a line that says how long the owner's `wait` takes, when there is one. */
+ * under the late line once the first ideas (the owner's `wait`) run late. */
 export function Working({
   cards,
   since,
@@ -46,7 +46,7 @@ export function Working({
   const started = since === null ? NaN : Date.parse(since);
   const head =
     wait?.for === "ideas"
-      ? ideasHeadLine(Number.isNaN(started) ? 0 : (now - started) / 1000)
+      ? ideasLateLine(Number.isNaN(started) ? 0 : (now - started) / 1000)
       : null;
   const step = (
     <span className="working-step" aria-live="polite" aria-atomic="true">
