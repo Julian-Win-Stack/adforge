@@ -1,5 +1,6 @@
-"""Redo one scene's starting or end picture step with the checked-out code on copies of a
-saved chat, several times at once (spec #1590). See bench/redo.py."""
+"""Redo one scene's starting picture, end picture or clip step, or an ad's join, with the
+checked-out code on copies of a saved chat, several times at once (spec #1590). See
+bench/redo.py."""
 
 from pathlib import Path
 from typing import Any
@@ -12,15 +13,22 @@ from bench.safety import require_bench_allowed
 
 
 class Command(BaseCommand):
-    help = "Redo a scene's picture step with this code on copies of a saved chat."
+    help = (
+        "Redo a scene's picture or clip step, or an ad's join, with this code on copies of a "
+        "saved chat."
+    )
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("--session", required=True, help="The saved chat's session id.")
         parser.add_argument("--ad", type=int, required=True, help="The ad's number.")
-        parser.add_argument("--scene", type=int, required=True, help="The scene's number.")
+        parser.add_argument("--scene", type=int, help="The scene's number; a join needs none.")
         parser.add_argument("--what", required=True, choices=redo.WHATS, help="The step to redo.")
         parser.add_argument("--label", required=True, help="The run's name, e.g. main or new.")
-        parser.add_argument("--times", type=int, default=5, help="How many tries. Default 5.")
+        parser.add_argument(
+            "--times",
+            type=int,
+            help="How many tries. Default 5 for a picture, 2 for a clip; a join runs once.",
+        )
         parser.add_argument(
             "--keep-copies",
             action="store_true",

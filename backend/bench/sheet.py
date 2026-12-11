@@ -18,7 +18,7 @@ from django.conf import settings
 
 from jobs import assembly
 
-from .run_folder import NOT_ASKED, NOT_COMPARED, Run, read
+from .run_folder import NOT_ASKED, NOT_COMPARED, Item, Run, read
 
 CELL_HEIGHT = 512
 # A failed try's empty cell has the shape of an upright picture.
@@ -95,8 +95,8 @@ def compose(rows: list[Row]) -> PIL.Image.Image:
 
 
 def summary(run: Run) -> str:
-    """label, tries, the check's count, cost, seconds, and tries that differed from the saved
-    request."""
+    """label, tries, the check's count, a joined ad's length and played seconds, cost, seconds,
+    and tries that differed from the saved request."""
     checked = [item for item in run.items if item.check.product_same != NOT_ASKED]
     parts = [run.label, f"{len(run.items)} tries"]
     if checked:
@@ -105,12 +105,22 @@ def summary(run: Run) -> str:
     failed = sum(item.error is not None for item in run.items)
     if failed:
         parts.append(f"{failed} failed")
+    parts += [_joined(item) for item in run.items if item.seconds is not None]
     parts += [f"${run.cost_usd:.2f}", f"{run.seconds:.0f} s"]
     compared = [item for item in run.items if item.same_as_saved != NOT_COMPARED]
     if compared:
         differed = sum(item.same_as_saved is False for item in compared)
         parts.append(f"{differed} of {len(compared)} differ from the saved request")
     return ", ".join(parts)
+
+
+def _joined(item: Item) -> str:
+    """A joined ad's length and each scene's played seconds, as "length 21.4 s (scene 1
+    0.0-3.2 s, scene 2 3.2-7.0 s)"."""
+    played = ", ".join(
+        f"scene {part['scene']} {part['start']:.1f}-{part['end']:.1f} s" for part in item.played
+    )
+    return f"length {item.seconds:.1f} s ({played})"
 
 
 def _frames_of_clip(clip: Path) -> list[PIL.Image.Image]:

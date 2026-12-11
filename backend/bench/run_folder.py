@@ -6,7 +6,8 @@ run.json holds: label, command (resend, redo, continue, custom), session, ad, sc
 commit (the git commit and whether the tree was dirty), times, cost_usd, seconds, and items:
 one per try, each with file (its path in the folder, or null when it failed), kind (picture
 or clip), check (product_same: pass, fail or not asked, and the check's reason),
-same_as_saved (true, false or "not compared") with differences, and error (or null)."""
+same_as_saved (true, false or "not compared") with differences, and error (or null); a
+joined ad's try also has seconds (its length) and played (each scene's start and end)."""
 
 import io
 import json
@@ -52,6 +53,10 @@ class Item:
     same_as_saved: bool | Literal["not compared"] = NOT_COMPARED
     differences: list[str] = field(default_factory=list)
     error: str | None = None
+    # A joined ad's length, and where each scene plays in it: {"scene", "start", "end"} in
+    # seconds, one per cut, in order. Only a join (bench_redo --what join) sets them.
+    seconds: float | None = None
+    played: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -87,6 +92,14 @@ def keep_picture(folder: Path, number: int, data: bytes) -> str:
         extension = (picture.format or "png").lower().replace("jpeg", "jpg")
     relative = f"pictures/{number:02d}.{extension}"
     (folder / "pictures").mkdir(exist_ok=True)
+    (folder / relative).write_bytes(data)
+    return relative
+
+
+def keep_clip(folder: Path, number: int, data: bytes) -> str:
+    """Keep try `number`'s clip as clips/NN.mp4; its path in the folder."""
+    relative = f"clips/{number:02d}.mp4"
+    (folder / "clips").mkdir(exist_ok=True)
     (folder / relative).write_bytes(data)
     return relative
 
