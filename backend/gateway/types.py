@@ -331,6 +331,19 @@ class ToolSpec:
     name: str
     description: str
     arguments: type[BaseModel]
+    # Whether the model sends the call's input as it is written rather than one whole
+    # argument at a time, so `TurnRequest.on_tool_input` can show it while it arrives.
+    streams_input: bool = False
+
+
+@dataclass(frozen=True)
+class ToolInputSoFar:
+    """A tool call's input as it arrives: what the model has written of it so far, a string
+    being written cut where the writing is, and whether the input is complete (`ended`)."""
+
+    tool: str
+    arguments: dict[str, Any]
+    ended: bool
 
 
 @dataclass(frozen=True)
@@ -355,6 +368,11 @@ class TurnRequest:
         default=None, repr=False, compare=False
     )
     previous_cache_end: str = ""
+    # Told each tool call's input while the model writes it, for a provider that streams it.
+    # A failure in it never fails the turn.
+    on_tool_input: Callable[[ToolInputSoFar], None] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True)
