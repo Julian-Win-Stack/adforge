@@ -183,6 +183,11 @@ ONE_AD_AT_A_TIME = os.environ.get("ONE_AD_AT_A_TIME", "1").strip() != "0"
 # switches off (Julian 15 Oct 14:53: "hardcode the check in the app to always turn it on").
 QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 
+# While the first Ideas card is written, the page shows its words as Claude writes them
+# (spec #1567): the card tool asks Claude to stream its input, and the words are saved as they
+# come. LIVE_CARD_WORDS=0 turns both off; the page then waits for the whole card.
+LIVE_CARD_WORDS = os.environ.get("LIVE_CARD_WORDS", "1").strip() != "0"
+
 # The sharpening model that enlarges a small shop photo before a close frame is cut from it
 # (jobs/sharpen.py). The backend image downloads its weights here; the threads it may use.
 SHARPEN_WEIGHTS = os.environ.get("SHARPEN_WEIGHTS", "/opt/models/RealESRGAN_x2plus.pth")

@@ -359,6 +359,9 @@ VOICE_FREED = _developer("voice_freed")
 # The producer's show_plan_card call couldn't make a card that can be shown (#777).
 PLAN_CARD_INVALID = _developer("plan_card_invalid")
 PLAN_CARD_ADJUSTED = _developer("plan_card_adjusted", failure=False)
+# The first Ideas card's words couldn't be saved for the page as the Producer wrote them
+# (spec #1567): the page waits for the whole card. Once per turn.
+CARD_WORDS_NOT_SAVED = _developer("card_words_not_saved")
 # An answer came for a plan card a newer one replaced, as from a stale tab (#781).
 PLAN_CARD_REPLACED = _owner("plan_card_replaced", failure=False)
 # The plan of scenes couldn't keep what the owner picked on the plan card (#778).

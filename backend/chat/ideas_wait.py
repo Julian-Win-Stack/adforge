@@ -66,7 +66,7 @@ def for_session(session: Session) -> dict[str, Any] | None:
         "text": {"state": _state(text_done, started=page_done), "facts": _chips(facts)},
         "photos": _photos(call, facts, started=page_done, done=photos_done),
         "ideas": {"state": _state(False, started=photos_done)},
-        "card": None,
+        "card": session.ideas_card_words,
     }
 
 

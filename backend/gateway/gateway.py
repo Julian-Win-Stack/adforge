@@ -70,6 +70,7 @@ from .types import (
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
+    ToolInputSoFar,
     ToolRequest,
     ToolSpec,
     ToolUse,
@@ -318,6 +319,7 @@ def take_turn(
     tools: Sequence[ToolSpec],
     since: datetime | None = None,
     on_reasoning_dropped: Callable[[], None] | None = None,
+    on_tool_input: Callable[[ToolInputSoFar], None] | None = None,
 ) -> Turn:
     """Give an agent its conversation and the tools it may call, and have it take one turn:
     say something, ask for tools, or both. The pictures its tools handed back are shown
@@ -325,7 +327,8 @@ def take_turn(
     start afresh passes when this one started (`since`): a turn taken in
     an earlier one, handed the same words, isn't this one's to take again. When the model
     refuses the reasoning given back and the turn is taken without it, the developer notice
-    is recorded and `on_reasoning_dropped` is told."""
+    is recorded and `on_reasoning_dropped` is told. A provider that streams a tool call's
+    input as it is written tells `on_tool_input` (`ToolSpec.streams_input`)."""
     handoff, shown = _turn_input(conversation, tools)
     # The reasoning given back is sent, but neither recorded nor matched: it is the model's
     # own, encrypted, and the same conversation without it is the same turn.
@@ -352,6 +355,7 @@ def take_turn(
         on_reasoning_dropped=drop_reasoning,
         on_file_rejected=partial(_file_rejected, session) if uses_file_ids else None,
         load_image=_load if uses_file_ids else None,
+        on_tool_input=on_tool_input,
     )
     images = _shown(shown)
     # A turn paid for before the worker stopped, but not yet kept, is taken again for free.

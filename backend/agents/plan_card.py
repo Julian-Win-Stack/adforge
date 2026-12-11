@@ -340,6 +340,8 @@ class ShowPlanCard(Tool):
     name = "show_plan_card"
     ends_the_turn = True
     runs_while_paused = True
+    # The page shows the first card's words as they are written (agents/card_words.py).
+    streams_input = True
 
     opening: str = Field(description=OPENING_GUIDANCE)
     buy: str = Field(description="What kind of buy it is and why, in plain words for the owner.")
@@ -433,6 +435,10 @@ class ShowPlanCard(Tool):
             # After the card, never before it and never waited for: how the app read the
             # product, once per chat, for the owner to correct.
             transaction.on_commit(lambda: product_look.show_with_the_plan(job))
+            # The page shows the card now, not the words written for it.
+            from . import card_words
+
+            transaction.on_commit(lambda: card_words.clear(session.pk))
         return told
 
     def _tidied(self, job: Job) -> tuple[Self, list[str]]:
@@ -1208,12 +1214,78 @@ def _owner_lines(idea: dict[str, Any]) -> dict[str, object]:
     parts, what it sells, and each shot's line without its timing or word count. A part the
     idea has no box for is left out, so older cards show with what they have."""
     lines: dict[str, object] = {"facts": _facts(idea)}
-    sells = idea.get("sells", "").strip() or idea.get("built_on", "").strip()
-    if sells:
+    if sells := _sells_line(idea, finished=True):
         lines["sells"] = sells
-    if idea.get("shots"):
-        lines["shots"] = [{"shows": shot["shows"]} for shot in idea["shots"]]
+    if shots := _shot_lines(idea):
+        lines["shots"] = shots
     return lines
+
+
+def _sells_line(idea: dict[str, Any], *, finished: bool) -> str:
+    """The "Sells:" line. A finished idea without one falls back to its reason to buy; one
+    still being written shows only what it wrote there, as its reason comes first."""
+    sells = idea.get("sells")
+    line = sells.strip() if isinstance(sells, str) else ""
+    built_on = idea.get("built_on")
+    if not line and finished and isinstance(built_on, str):
+        line = built_on.strip()
+    return line
+
+
+def _shot_lines(idea: dict[str, Any]) -> list[dict[str, str]]:
+    """Each shot's line for the owner, in playing order; a shot whose line isn't started yet
+    is left out."""
+    shots = idea.get("shots")
+    if not isinstance(shots, list):
+        return []
+    return [
+        {"shows": shot["shows"]}
+        for shot in shots
+        if isinstance(shot, dict) and isinstance(shot.get("shows"), str)
+    ]
+
+
+# What the page may show of an idea while the Producer writes it: only boxes the owner reads
+# on the finished card. Every other box of the call (its story, reasons, hidden shot boxes)
+# never leaves the server.
+_SHOWN_WHILE_WRITTEN = ("title", "kind", "opens")
+
+
+def writing_card(so_far: dict[str, Any], *, ended: bool) -> dict[str, Any]:
+    """The owner's view of an Ideas card call (show_plan_card) while the Producer writes it,
+    from its input so far: the opening, each idea started in order with only the boxes the
+    owner reads (`{}` while only hidden boxes are written), and whether the ideas list is
+    closed (`ended`: the whole input has arrived). An idea gets its facts line once it is
+    finished: the next idea started, or the list closed."""
+    opening = so_far.get("opening")
+    written = so_far.get("ideas")
+    ideas = written if isinstance(written, list) else []
+    boxes = list(so_far)
+    ideas_done = ended or ("ideas" in boxes and boxes.index("ideas") < len(boxes) - 1)
+    return {
+        "opening": opening if isinstance(opening, str) else "",
+        "ideas": [
+            _writing_idea(idea, finished=ideas_done or number < len(ideas) - 1)
+            for number, idea in enumerate(ideas)
+        ],
+        "ideas_done": ideas_done,
+    }
+
+
+def _writing_idea(idea: object, *, finished: bool) -> dict[str, object]:
+    if not isinstance(idea, dict):
+        return {}
+    shown: dict[str, object] = {
+        box: idea[box] for box in _SHOWN_WHILE_WRITTEN if isinstance(idea.get(box), str)
+    }
+    sells = _sells_line(idea, finished=finished)
+    if sells or ("sells" in idea and not finished):
+        shown["sells"] = sells
+    if shots := _shot_lines(idea):
+        shown["shots"] = shots
+    if finished:
+        shown["facts"] = _facts(idea)
+    return shown
 
 
 def _facts(idea: dict[str, Any]) -> list[str]:

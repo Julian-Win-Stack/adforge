@@ -37,6 +37,7 @@ import tempfile
 import wave
 from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import numpy as np
@@ -55,6 +56,7 @@ from .types import (
     ModelRequestFailed,
     Picture,
     PictureQuality,
+    ToolInputSoFar,
     ToolRequest,
     ToolSpec,
     Transcription,
@@ -121,6 +123,45 @@ def meanwhile(happens: Callable[[], object], then: Turn) -> Callable[[], Turn]:
     return taking
 
 
+@dataclass(frozen=True)
+class InParts:
+    """A turn whose call to `tool` the model writes in `parts`, see `written_in_parts`."""
+
+    tool: str
+    parts: tuple[dict[str, Any], ...]
+    then: Turn
+    after_each: Callable[[], object] | None
+
+    def play(self, request: TurnRequest) -> Turn:
+        told = [ToolInputSoFar(self.tool, part, ended=False) for part in self.parts]
+        told += [
+            ToolInputSoFar(self.tool, call.arguments, ended=True)
+            for call in self.then.calls
+            if call.tool == self.tool
+        ]
+        for each in told:
+            if request.on_tool_input is not None:
+                request.on_tool_input(each)
+            if self.after_each is not None:
+                self.after_each()
+        return self.then
+
+
+def written_in_parts(
+    tool: str,
+    parts: Sequence[dict[str, Any]],
+    *,
+    then: Turn,
+    after_each: Callable[[], object] | None = None,
+) -> InParts:
+    """A turn whose call to `tool` arrives as a streaming model writes it: the turn's listener
+    (`TurnRequest.on_tool_input`) is told each of `parts` in order, the input written so far,
+    then the whole input of `then`'s call to `tool` as ended, and `after_each` runs after each,
+    before the turn returns `then`. A `then` without that call is a turn whose call was never
+    finished."""
+    return InParts(tool, tuple(parts), then, after_each)
+
+
 # What Claude answers, with a 400, to a request whose last message is not the user's.
 PREFILL_REFUSED = (
     "This model does not support assistant message prefill. The conversation must end with "
@@ -142,7 +183,7 @@ def _refuse_prefill(request: TurnRequest) -> None:
         raise ModelRequestFailed(f"Error code: 400 - {PREFILL_REFUSED}")
 
 
-type Outcome = dict[str, Any] | Turn | BaseException | Callable[[], Turn | dict[str, Any]]
+type Outcome = dict[str, Any] | Turn | InParts | BaseException | Callable[[], Turn | dict[str, Any]]
 type TextProvider = Literal["azure", "openai"]
 
 
@@ -310,7 +351,7 @@ class FakeModel:
         if unscripted is not None and not self._script(request.purpose, provider):
             outcome: dict[str, Any] | Turn = unscripted(request)
         else:
-            outcome = self._next(request.purpose, provider)
+            outcome = self._next(request.purpose, provider, request)
         assert isinstance(outcome, Turn), f"{request.purpose!r} was scripted output, not a turn"
         return TurnReply(
             turn=_as_the_tools_take(outcome, request.tools),
@@ -328,13 +369,21 @@ class FakeModel:
                 return deque()
         return self._scripts[purpose]
 
-    def _next(self, purpose: str, provider: TextProvider | None = None) -> dict[str, Any] | Turn:
+    def _next(
+        self,
+        purpose: str,
+        provider: TextProvider | None = None,
+        request: TurnRequest | None = None,
+    ) -> dict[str, Any] | Turn:
         script = self._script(purpose, provider)
         if not script:
             raise AssertionError(f"No scripted model response left for {purpose!r}")
         outcome = script.popleft()
         if isinstance(outcome, BaseException):
             raise outcome
+        if isinstance(outcome, InParts):
+            assert request is not None, f"{purpose!r} was scripted a turn, not output"
+            return outcome.play(request)
         if callable(outcome):
             return outcome()
         return outcome

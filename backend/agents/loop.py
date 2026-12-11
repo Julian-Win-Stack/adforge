@@ -51,6 +51,7 @@ from gateway.types import (
     Shown,
     StepFinished,
     Summary,
+    ToolInputSoFar,
     ToolSpec,
     ToolUse,
     Turn,
@@ -63,7 +64,7 @@ from jobs.notices import left_out_by_the_filter, post_notice
 from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
-from . import cut, execution_boundary, fold, picture_budget, producer_history
+from . import card_words, cut, execution_boundary, fold, picture_budget, producer_history
 from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -191,6 +192,8 @@ class Tool(BaseModel):
     # Whether an exhausted safety-filter block makes the whole ad impossible (#628).
     # Optional work still hands its failure back for the agent to decide what to do.
     stops_ad_when_filter_blocks: ClassVar[bool] = False
+    # Whether the model sends a call's input as it writes it (ToolSpec.streams_input).
+    streams_input: ClassVar[bool] = False
 
     def run(self, call: ToolCall) -> str | ToolResult:
         """Do the work and say what happened. What it says is the result the agent is given,
@@ -209,6 +212,7 @@ class Tool(BaseModel):
             name=cls.name,
             description=inspect.cleandoc(cls.__doc__ or ""),
             arguments=_with_why(cls) if asks_why else cls,
+            streams_input=cls.streams_input,
         )
 
 
@@ -379,6 +383,9 @@ def _work(
     try:
         return _turns(agent, session, before_turn=before_turn, before_reply=before_reply)
     finally:
+        if agent.name == "producer":
+            # However the work ended, a card it was writing is either saved or not coming.
+            card_words.clear(session.pk)
         if agent.keeps_read_mark:
             # Only once it has gathered since it last went idle: a run that failed before its
             # first turn leaves the last idle time standing.
@@ -517,6 +524,8 @@ def _turns(
             words = presenter_words(job.person_gender if job else "")
             instructions = words.render(instructions)
             tools = [words.tool(spec) for spec in tools]
+        # The page shows the first Ideas card's words as the Producer writes them.
+        card_saver = card_words.for_turn(session) if agent.name == "producer" else None
         with tracing.agent_turn(agent.name):
             try:
                 turn = cut.ask_unless_cut(
@@ -533,6 +542,7 @@ def _turns(
                         done="the work on your ad carried on",
                         gathered_at=gathered_at,
                         keep_first_pictures=agent.name == "producer",
+                        on_tool_input=card_saver,
                     ),
                 )
             except cut.TurnCut:
@@ -541,6 +551,15 @@ def _turns(
                     session, says=None, calls=None, why="while its model call was still out"
                 )
                 return WorkEnd(read_before)
+            finally:
+                if card_saver is not None:
+                    card_saver.stop()
+            if card_saver is not None and not any(
+                call.tool == card_words.CARD_TOOL for call in turn.calls
+            ):
+                # A turn without a card leaves no words; a refused card's stay until the
+                # next one's arrive.
+                card_words.clear(session.pk)
             # What the agent said and the tools it asked for are written down together, before
             # any tool runs, so a restart finds both or neither.
             with transaction.atomic():
@@ -663,6 +682,7 @@ def take_a_turn(
     gathered_at: datetime,
     since: datetime | None = None,
     keep_first_pictures: bool = False,
+    on_tool_input: Callable[[ToolInputSoFar], None] | None = None,
 ) -> Turn:
     """An agent's turn (`take_turn`), past the safety filter (requirement 22). A model's
     filter refuses a whole turn over one picture in the conversation, so when it refuses, the
@@ -729,6 +749,7 @@ def take_a_turn(
             on_reasoning_dropped=(
                 partial(_leave_thinking_through, session, request) if purpose == "produce" else None
             ),
+            on_tool_input=on_tool_input,
         )
 
     try:
