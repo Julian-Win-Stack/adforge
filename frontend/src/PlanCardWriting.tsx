@@ -1,26 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
+import type { IdeasWaitCard } from "./api";
 import { clockText, useNow } from "./Working";
 
-/** One idea of the Ideas card while the agent writes it: only the boxes the finished card
- * shows, each present once the agent has started it. Text may stop mid-word. */
-export type WritingIdea = {
-  title?: string;
-  kind?: string;
-  opens?: string;
-  sells?: string;
-  /** Added only once the idea is finished. */
-  facts?: string[];
-  shots?: { shows?: string }[];
-};
-
-/** The `card` part of the ideas wait answer (spec #1567): the Ideas card being written. */
-export type WritingCard = {
-  opening: string;
-  /** One entry per idea the agent has started, in order. */
-  ideas: WritingIdea[];
-  /** The agent closed the ideas list and is writing its pick and questions. */
-  ideas_done: boolean;
-};
+/** The Ideas card while the agent writes it: the `card` of the ideas wait (spec #1567). */
+export type WritingCard = IdeasWaitCard;
 
 /** How many ideas the first Ideas card holds. */
 const IDEAS = 3;
@@ -32,13 +15,13 @@ type Piece = { key: string; text: string };
 
 /** Every text of the card, in the order the agent writes them. */
 function piecesOf(card: WritingCard): Piece[] {
-  const pieces: Piece[] = [{ key: "opening", text: card.opening.replace(/\*\*/g, "") }];
+  const pieces: Piece[] = [{ key: "opening", text: (card.opening ?? "").replace(/\*\*/g, "") }];
   card.ideas.forEach((idea, index) => {
     const at = `idea${index}`;
     if (idea.title !== undefined) pieces.push({ key: `${at}:title`, text: idea.title });
     if (idea.opens !== undefined) pieces.push({ key: `${at}:opens`, text: idea.opens });
     idea.shots?.forEach((shot, number) =>
-      pieces.push({ key: `${at}:shot${number}`, text: shot.shows ?? "" }),
+      pieces.push({ key: `${at}:shot${number}`, text: shot.shows }),
     );
     if (idea.facts?.length) pieces.push({ key: `${at}:facts`, text: idea.facts.join(" · ") });
     if (idea.sells !== undefined) pieces.push({ key: `${at}:sells`, text: idea.sells });

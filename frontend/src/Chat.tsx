@@ -37,6 +37,7 @@ import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./p
 import { WaitBox, sameAdsWait } from "./WaitBox";
 import { Working } from "./Working";
 import { IdeasWaitSteps } from "./IdeasWaitSteps";
+import { PlanCardWriting } from "./PlanCardWriting";
 import { useIdeasWait } from "./ideasWait";
 import type { OwnerWait } from "./ownerWait";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
@@ -582,6 +583,24 @@ export function Chat({
   const agentWorking = !paused && (stepLine !== null || producerHasTheFloor || makingScene);
   // The first ideas wait's live steps (spec #1567), asked for only while it runs.
   const ideasWait = useIdeasWait(sessionId, agentWorking && ownerWait?.for === "ideas");
+  // Once the chat has its first Ideas card, the wait's held answer is never drawn again: one
+  // card on screen at every moment.
+  const firstCard = messages.find((message) => message.plan_card)?.plan_card?.id ?? null;
+  const waitShown = firstCard === null ? ideasWait : null;
+  // The card being written takes the live steps' place; the finished card takes its place.
+  const writingCard = waitShown?.card ?? null;
+  const [handOver, setHandOver] = useState({
+    sessionId,
+    wrote: false,
+    card: null as number | null,
+  });
+  if (handOver.sessionId !== sessionId) {
+    setHandOver({ sessionId, wrote: false, card: null });
+  } else if (writingCard !== null && !handOver.wrote) {
+    setHandOver({ ...handOver, wrote: true });
+  } else if (handOver.wrote && handOver.card === null && firstCard !== null) {
+    setHandOver({ ...handOver, card: firstCard });
+  }
   const turnStarted =
     [...messages].reverse().find((message) => message.role === "user")?.created_at ?? null;
   const pasted = lastPastedPage(messages);
@@ -773,6 +792,7 @@ export function Chat({
         keepCardDraft={(card, draft) => cardDrafts.current.set(card, draft)}
         producerReadUpTo={producerReadUpTo}
         cardOnHold={cardOnHold && message.seq === openCard?.seq}
+        handedOver={handOver.card !== null && message.plan_card?.id === handOver.card}
         pendingPastedPages={pendingPastedPages}
         taken={taken}
         onEdited={(edited) => {
@@ -904,8 +924,10 @@ export function Chat({
                     wait={adsWait}
                     otherwise={<Working cards={cards} since={turnStarted} stepLine={stepLine} />}
                   />
-                ) : ideasWait !== null ? (
-                  <IdeasWaitSteps wait={ideasWait} since={turnStarted} />
+                ) : writingCard !== null ? (
+                  <PlanCardWriting card={writingCard} since={turnStarted} />
+                ) : waitShown !== null ? (
+                  <IdeasWaitSteps wait={waitShown} since={turnStarted} />
                 ) : (
                   <Working cards={cards} since={turnStarted} stepLine={stepLine} wait={ownerWait} />
                 ))}
