@@ -183,6 +183,11 @@ ONE_AD_AT_A_TIME = os.environ.get("ONE_AD_AT_A_TIME", "1").strip() != "0"
 # switches off (Julian 15 Oct 14:53: "hardcode the check in the app to always turn it on").
 QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 
+# A pictures-only test (issue #1593): with STOP_BEFORE_FILMING=1 the Producer's film tool pays
+# for no clip and answers that the pictures are the result (agents/one_agent_filming.py). For
+# test machines only; never set where shop owners use the app.
+STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
+
 # While the first Ideas card is written, the page shows its words as Claude writes them
 # (spec #1567): the card tool asks Claude to stream its input, and the words are saved as they
 # come. LIVE_CARD_WORDS=0 turns both off; the page then waits for the whole card.
