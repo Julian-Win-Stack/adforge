@@ -32,7 +32,9 @@ SIZE_SLACK = 0.20
 MOST_PHOTOS = 3
 
 BOX_INSTRUCTIONS = """Find the product shown in the reference photos inside the drawn picture.
-Give a tight box around the whole product in the drawn picture (left, top, right, bottom as
+Give a tight box around the product's main part only: the part that carries its shape (such as
+a pendant, a charm or the head of a tool), leaving out any chain, cord or strap that leads to
+it. Give it in the drawn picture (left, top, right, bottom as
 shares of the picture's width and height, 0 to 1). If it is not there, give a box of zero
 size."""
 
@@ -121,8 +123,7 @@ def _prompt(count: int, share: float, *, size_first: bool, look: str) -> str:
         look,
         "The product stays at the same place and the same angle as in picture 1.",
         *([] if size_first else [size]),
-        "Skin, cloth, hands, light and everything else stay exactly as they "
-        "are in picture 1.",
+        "Skin, cloth, hands, light and everything else stay exactly as they are in picture 1.",
         PRODUCT_DESIGN_LINE,
     ]
     return "\n".join(line for line in lines if line)
