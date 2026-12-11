@@ -8,6 +8,7 @@ are recorded with no session, ad or tool call, so the saved chat never changes."
 
 import difflib
 import io
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -24,7 +25,7 @@ from agents.scene_agent.picture_check import (
     StartingPictureAnswers,
     StartingSceneHandoff,
 )
-from gateway import gateway
+from gateway import catalog, gateway
 from gateway.models import ModelCall
 from gateway.types import Image
 from jobs.models import ProducedItem
@@ -95,23 +96,41 @@ def saved_call(picture: ProducedItem) -> ModelCall:
     return call
 
 
+def _ratio(size: str) -> float:
+    width, height = (int(side) for side in size.split("x"))
+    return width / height
+
+
+def _kept_shape(call: ModelCall, pictures: tuple[str, ...]) -> bool:
+    """Whether `call` drew at its first picture's shape (gateway.edit_picture's keep_shape),
+    which its handoff doesn't say: so when the picture it made is nearer that shape than the
+    usual tall one. The picture model draws at the size asked, so the two never tie unless
+    they are the same shape, and then either is sent the same."""
+    with PIL.Image.open(io.BytesIO(file_store.read(pictures[0]))) as first:
+        shaped = catalog.edit_size(*first.size)
+    if shaped == gateway.EDIT_SIZE:
+        return False
+    with PIL.Image.open(io.BytesIO(file_store.read((call.output or {})["file"]))) as made:
+        drawn = made.width / made.height
+
+    def off(size: str) -> float:
+        return abs(math.log(drawn / _ratio(size)))
+
+    return off(shaped) < off(gateway.EDIT_SIZE)
+
+
 def request_of(call: ModelCall) -> Request:
     """The request `call` saved, as it was sent."""
     handoff: dict[str, Any] = call.handoff
     pictures = tuple(handoff.get("pictures") or ())
     size = handoff.get("size")
-    keep_shape = False
-    if pictures and size is None:
-        width, height = (int(side) for side in gateway.EDIT_SIZE.split("x"))
-        with PIL.Image.open(io.BytesIO(file_store.read((call.output or {})["file"]))) as made:
-            keep_shape = made.size != (width, height)
     return Request(
         purpose=call.purpose,
         prompt=handoff["prompt"],
         pictures=pictures,
         quality=handoff.get("quality"),
         size=size,
-        keep_shape=keep_shape,
+        keep_shape=bool(pictures) and size is None and _kept_shape(call, pictures),
     )
 
 
@@ -167,12 +186,14 @@ def differences(saved: Request, sent: Request) -> list[str]:
 
 
 def saved_check(picture_file: str) -> ModelCall | None:
-    """The newest picture check that was shown `picture_file`, if it was checked."""
+    """The newest picture check of `picture_file`, if it was checked: the check shows the
+    picture it checks first, and an end picture's check shows its starting picture after it,
+    so only the first picture shown counts."""
     return (
         ModelCall.objects.filter(
             purpose=CHECK_PURPOSE,
             outcome=ModelCall.Outcome.SUCCEEDED,
-            images__contains=[{"key": picture_file}],
+            images__0__key=picture_file,
         )
         .select_related("system_prompt")
         .order_by("-pk")
@@ -275,6 +296,9 @@ def resend(
         tries = list(pool.map(one_try, range(1, times + 1)))
 
     changed = differences(saved, sent)
+    # An edit that changes nothing sent, such as replacing words with themselves, is still
+    # an edited run, never the saved "before".
+    same = not edits.any() and not changed
     items = [
         Item(
             file=run_folder.keep_picture(folder, made.number, file_store.read(made.key))
@@ -282,7 +306,7 @@ def resend(
             else None,
             kind="picture",
             check=made.check,
-            same_as_saved=not changed,
+            same_as_saved=same,
             differences=changed,
             error=made.error,
         )

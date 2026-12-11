@@ -3,28 +3,36 @@ then the saved request for one of its starting pictures is sent again, as it was
 and each new picture is checked as the saved one was. Also the bench's listing, its sheet,
 and its refusal to run where it isn't allowed."""
 
+import io
 import json
+import subprocess
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import PIL.Image
 import pytest
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db.models import Max, Sum
 from pytest_django import Settings as SettingsWrapper
 
 from adforge import file_store
-from bench import sheet
+from bench import resend as bench_resend
+from bench import run_folder, sheet
 from chat import session_copy
 from chat.models import Session
+from gateway import catalog, gateway
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs.models import ProducedItem
 
 from .archived_cards import PICTURE_PASSES, checked_cards, made_card_ad  # noqa: F401 (fixtures)
+from .conftest import HeldSteps
+from .test_producer_broll import calling
 
 pytestmark = [pytest.mark.django_db(transaction=True)]
 
@@ -56,18 +64,15 @@ def saved_request(picture: ProducedItem) -> dict[str, Any]:
     return handoff
 
 
+def run_command(name: str, *args: str) -> str:
+    """What the command prints."""
+    printed = io.StringIO()
+    call_command(name, *args, stdout=printed)
+    return printed.getvalue()
+
+
 def resend(out: Path, *args: str) -> str:
-    printed: list[str] = []
-
-    class Out:
-        def write(self, text: str) -> None:
-            printed.append(text)
-
-        def flush(self) -> None:
-            pass
-
-    call_command("bench_resend", *args, "--out", str(out), stdout=Out())
-    return "".join(printed)
+    return run_command("bench_resend", *args, "--out", str(out))
 
 
 def run_of(folder: Path) -> dict[str, Any]:
@@ -88,6 +93,9 @@ def test_a_resend_with_no_edit_sends_the_saved_request_and_checks_each_new_pictu
     assert saved["pictures"], "the scene's picture was drawn from the shop's photos"
     last_call = ModelCall.objects.aggregate(last=Max("pk"))["last"]
     edits_before = len(fake_model.edits_sent)
+    saved_sizes = {
+        size for purpose, size in fake_model.edits_asked if purpose == "draw_scene_picture"
+    }
     fake_model.answer_unscripted("check_scene_picture", lambda _: FAILS_PRODUCT)
 
     printed = resend(tmp_path, str(picture.pk), "--label", "old", "--times", "3")
@@ -95,6 +103,9 @@ def test_a_resend_with_no_edit_sends_the_saved_request_and_checks_each_new_pictu
     sent = fake_model.edits_sent[edits_before:]
     photos = [file_store.read(key) for key in saved["pictures"]]
     assert sent == [(saved["prompt"], photos)] * 3
+    # Drawn at the size the app drew the saved picture at.
+    assert saved_sizes == {gateway.EDIT_SIZE}
+    assert [size for _, size in fake_model.edits_asked[edits_before:]] == [gateway.EDIT_SIZE] * 3
     folder = tmp_path / "old"
     run = run_of(folder)
     assert {
@@ -262,17 +273,7 @@ def test_the_bench_refuses_where_it_is_not_allowed(
 
 
 def listed(session: str, *flags: str) -> str:
-    printed: list[str] = []
-
-    class Out:
-        def write(self, text: str) -> None:
-            printed.append(text)
-
-        def flush(self) -> None:
-            pass
-
-    call_command("bench_list", session, *flags, stdout=Out())
-    return "".join(printed)
+    return run_command("bench_list", session, *flags)
 
 
 def test_the_list_shows_every_picture_and_clip_and_flagged_only_failed_ones(
@@ -318,25 +319,13 @@ def test_the_sheet_lays_two_runs_side_by_side(
     resend(tmp_path, picture, "--label", "old", "--times", "2")
     fake_model.respond("draw_scene_picture", BlockedBySafetyFilter("content_policy_violation"))
     resend(tmp_path, picture, "--label", "new", "--times", "2", "--append", "Smaller mug.")
-    printed: list[str] = []
-
-    class Out:
-        def write(self, text: str) -> None:
-            printed.append(text)
-
-        def flush(self) -> None:
-            pass
-
-    call_command(
+    lines = run_command(
         "bench_sheet",
         str(tmp_path / "old"),
         str(tmp_path / "new"),
         "--out",
         str(tmp_path / "s.jpg"),
-        stdout=Out(),
-    )
-
-    lines = "".join(printed).splitlines()
+    ).splitlines()
     assert lines[0].startswith("old, 2 tries, product same: 2 of 2, $")
     assert lines[0].endswith("0 of 2 differ from the saved request")
     assert lines[1].startswith("new, 2 tries, product same: 1 of 1, 1 failed, $")
@@ -378,3 +367,178 @@ def test_the_sheet_layout_leaves_a_failed_try_an_empty_cell() -> None:
         for y in range(bottom, bottom + 60)
     ]
     assert (0, 0, 0) in ink
+
+
+def test_an_end_picture_is_checked_again_as_its_own_check_asked(
+    made_card_ad: ProducedItem,  # noqa: F811
+    fake_model: FakeModel,
+    steps: HeldSteps,
+    say: Callable[..., None],
+    tmp_path: Path,
+) -> None:
+    calling(
+        fake_model,
+        say,
+        ("make_end_picture", {"scene": 2, "change": "The mug is lifted.", "keep": ["the mug"]}),
+    )
+    steps.run_held()
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    start = scene_2_picture()
+    assert end.made_from_id == start.pk
+    saved_check = ModelCall.objects.filter(purpose="check_scene_picture").latest("pk")
+    assert [shown["key"] for shown in saved_check.images[:2]] == [end.file, start.file]
+    last_call = ModelCall.objects.aggregate(last=Max("pk"))["last"]
+
+    resend(tmp_path, str(end.pk), "--label", "end", "--times", "1")
+
+    run = run_of(tmp_path / "end")
+    assert run["what"] == "end-picture"
+    assert run["items"][0]["check"]["product_same"] == "pass"
+    made = ModelCall.objects.get(pk__gt=last_call, purpose=saved_check.purpose)
+    new_end = (
+        ModelCall.objects.filter(pk__gt=last_call, output__file__isnull=False)
+        .values_list("output__file", flat=True)
+        .get()
+    )
+    assert [shown["key"] for shown in made.images] == [
+        new_end,
+        *(shown["key"] for shown in saved_check.images[1:]),
+    ]
+    assert made.handoff == saved_check.handoff
+
+    # The end picture's check shows the starting picture too, after it: a re-send of the
+    # starting picture is still checked as the starting picture's own check asked.
+    last_call = ModelCall.objects.aggregate(last=Max("pk"))["last"]
+
+    resend(tmp_path, str(start.pk), "--label", "start", "--times", "1")
+
+    checked = ModelCall.objects.get(pk__gt=last_call, purpose="check_scene_picture")
+    assert "scene_kind" in checked.handoff
+    assert checked.images[0]["label"] == "The starting picture to check:"
+
+
+def test_a_picture_drawn_from_words_alone_is_drawn_again_and_left_unchecked(
+    made_card_ad: ProducedItem,  # noqa: F811
+    fake_model: FakeModel,
+    tmp_path: Path,
+) -> None:
+    portrait = ProducedItem.objects.get(kind=ProducedItem.Kind.PORTRAIT)
+    prompt = saved_request(portrait)["prompt"]
+    edits_before = len(fake_model.edits_sent)
+
+    resend(tmp_path, str(portrait.pk), "--label", "portrait", "--times", "2")
+
+    assert fake_model.draws_sent[-2:] == [prompt, prompt]
+    assert len(fake_model.edits_sent) == edits_before
+    for item in run_of(tmp_path / "portrait")["items"]:
+        assert item["file"] and item["error"] is None
+        assert item["check"] == {
+            "product_same": "not asked",
+            "reason": "The saved picture was never checked.",
+        }
+
+
+def test_a_check_that_fails_leaves_the_picture_unchecked_with_why(
+    made_card_ad: ProducedItem,  # noqa: F811
+    fake_model: FakeModel,
+    tmp_path: Path,
+) -> None:
+    def broken(_: object) -> dict[str, Any]:
+        raise BlockedBySafetyFilter("content_policy_violation")
+
+    fake_model.answer_unscripted("check_scene_picture", broken)
+
+    resend(tmp_path, str(scene_2_picture().pk), "--label", "old", "--times", "1")
+
+    item = run_of(tmp_path / "old")["items"][0]
+    assert item["file"] and item["error"] is None
+    assert item["check"]["product_same"] == "not asked"
+    assert item["check"]["reason"].startswith("The check failed: ")
+    assert "content_policy_violation" in item["check"]["reason"]
+
+
+def test_an_edit_that_changes_nothing_is_still_not_the_saved_request(
+    made_card_ad: ProducedItem,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    picture = scene_2_picture()
+    first_line = saved_request(picture)["prompt"].splitlines()[0]
+
+    resend(
+        tmp_path,
+        str(picture.pk),
+        "--label",
+        "x",
+        "--times",
+        "1",
+        "--replace",
+        first_line,
+        first_line,
+    )
+
+    item = run_of(tmp_path / "x")["items"][0]
+    assert item["same_as_saved"] is False
+    assert item["differences"] == []
+
+
+def picture_file(colour: str, size: tuple[int, int]) -> str:
+    made = io.BytesIO()
+    PIL.Image.new("RGB", size, colour).save(made, format="PNG")
+    return file_store.save("bench-test.png", made.getvalue())
+
+
+def test_a_picture_drawn_at_its_first_pictures_shape_is_sent_at_that_shape_again() -> None:
+    wide_photo = picture_file("red", (400, 200))
+    shaped = catalog.edit_size(400, 200)
+    width, height = (int(side) for side in shaped.split("x"))
+
+    def saved(drawn: tuple[int, int], size: str | None = None) -> bench_resend.Request:
+        call = ModelCall(
+            purpose="recolour_picture",
+            handoff={"prompt": "Recolour it.", "pictures": [wide_photo], "size": size},
+            output={"file": picture_file("blue", drawn)},
+        )
+        return bench_resend.request_of(call)
+
+    assert saved((width, height)).keep_shape is True
+    assert saved((1152, 2048)).keep_shape is False
+    assert saved((width, height), size="1536x1024").keep_shape is False
+
+
+@pytest.mark.real_ffmpeg
+def test_the_sheet_shows_clips_as_three_frames_and_one_sheet_per_chat(tmp_path: Path) -> None:
+    folders = []
+    for number, session in enumerate(("aaaaaaaa-1", "bbbbbbbb-2"), start=1):
+        folder = run_folder.new_folder(tmp_path, f"run{number}")
+        (folder / "clips").mkdir()
+        subprocess.run(
+            [settings.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=90x160:d=1"]
+            + ["-pix_fmt", "yuv420p", str(folder / "clips" / "01.mp4")],
+            check=True,
+        )
+        run_folder.write(
+            folder,
+            run_folder.Run(
+                label=f"run{number}",
+                command="redo",
+                session=session,
+                ad=1,
+                scene=1,
+                what="clip",
+                commit={"sha": "x", "dirty": False},
+                times=1,
+                cost_usd=0.0,
+                seconds=1.0,
+                items=[run_folder.Item(file="clips/01.mp4", kind="clip")],
+            ),
+        )
+        folders.append(str(folder))
+
+    printed = run_command("bench_sheet", *folders, "--out", str(tmp_path / "s.jpg"))
+
+    assert printed.splitlines()[:2] == ["run1, 1 tries, $0.00, 1 s", "run2, 1 tries, $0.00, 1 s"]
+    for chat in ("aaaaaaaa", "bbbbbbbb"):
+        with PIL.Image.open(tmp_path / f"s-{chat}.jpg") as written:
+            frame = round(90 * sheet.CELL_HEIGHT / 160)
+            assert written.width == 3 * frame + 2 * (sheet.GAP // 2) + 2 * sheet.GAP
+            assert written.height == sheet.TITLE_HEIGHT + sheet.CELL_HEIGHT + 2 * sheet.GAP

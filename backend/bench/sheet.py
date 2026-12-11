@@ -14,10 +14,11 @@ from pathlib import Path
 import PIL.Image
 import PIL.ImageDraw
 import PIL.ImageFont
+from django.conf import settings
 
 from jobs import assembly
 
-from .run_folder import Run, read
+from .run_folder import NOT_ASKED, NOT_COMPARED, Run, read
 
 CELL_HEIGHT = 512
 # A failed try's empty cell has the shape of an upright picture.
@@ -96,7 +97,7 @@ def compose(rows: list[Row]) -> PIL.Image.Image:
 def summary(run: Run) -> str:
     """label, tries, the check's count, cost, seconds, and tries that differed from the saved
     request."""
-    checked = [item for item in run.items if item.check.product_same != "not asked"]
+    checked = [item for item in run.items if item.check.product_same != NOT_ASKED]
     parts = [run.label, f"{len(run.items)} tries"]
     if checked:
         passed = sum(item.check.product_same == "pass" for item in checked)
@@ -105,7 +106,7 @@ def summary(run: Run) -> str:
     if failed:
         parts.append(f"{failed} failed")
     parts += [f"${run.cost_usd:.2f}", f"{run.seconds:.0f} s"]
-    compared = [item for item in run.items if item.same_as_saved != "not compared"]
+    compared = [item for item in run.items if item.same_as_saved != NOT_COMPARED]
     if compared:
         differed = sum(item.same_as_saved is False for item in compared)
         parts.append(f"{differed} of {len(compared)} differ from the saved request")
@@ -120,7 +121,7 @@ def _frames_of_clip(clip: Path) -> list[PIL.Image.Image]:
         with tempfile.TemporaryDirectory() as folder:
             still = Path(folder) / "frame.png"
             subprocess.run(
-                ["ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", str(clip)]
+                [settings.FFMPEG, "-v", "error", "-ss", f"{at:.3f}", "-i", str(clip)]
                 + ["-frames:v", "1", "-y", str(still)],
                 check=True,
                 capture_output=True,
