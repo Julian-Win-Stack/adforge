@@ -16,6 +16,7 @@ from chat.models import Message, Session
 from jobs.models import SceneStep
 
 from . import cut
+from .models import step_agents
 from .producer import PRODUCER, STEP_NAMES
 
 # How the app's line before a message sent now opens. True whether the cut turn had asked
@@ -98,7 +99,7 @@ def _being_made(session: Session) -> list[str]:
     running: QuerySet[SceneStep] = (
         SceneStep.objects.filter(
             tool_call__session=session,
-            tool_call__agent=PRODUCER.name,
+            tool_call__agent__in=step_agents(PRODUCER.name),
             status=SceneStep.Status.RUNNING,
         )
         .select_related("scene__job")

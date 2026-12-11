@@ -18,7 +18,7 @@ from jobs.models import (
 
 from . import dropped_ads, picture_budget, producer_history
 from .loop import Refused, Tool, ToolResult
-from .models import SystemNote, ToolCall
+from .models import SystemNote, ToolCall, step_agents
 from .replan_go import awaiting_replan_go
 
 
@@ -127,7 +127,7 @@ class ReadEarlierCall(Tool):
                 SceneStep.objects.filter(
                     pk=step_id,
                     tool_call__session=call.session,
-                    tool_call__agent=call.agent,
+                    tool_call__agent__in=step_agents(call.agent),
                     finished_at__isnull=False,
                 )
                 .exclude(status=SceneStep.Status.CANCELLED)

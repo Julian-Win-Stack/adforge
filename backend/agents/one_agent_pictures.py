@@ -21,7 +21,7 @@ from jobs import (
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PACKAGING_FACT
 
-from . import one_agent_scenes, reusable_media, shop_photo_detail, step_signals
+from . import one_agent_scenes, product_shots, reusable_media, shop_photo_detail, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import shop_photo_refusal
@@ -361,6 +361,8 @@ def starting_picture_work(step: SceneStep) -> ProducedItem:
             raise
     if step.tool_call.tool == EditScenePicture.name:
         return edit_picture(step)
+    if step.tool_call.tool == one_agent_scenes.PRODUCT_SHOT_TOOL:
+        return product_shots.draw_shot(step)
     return one_agent_scenes.draw(step)
 
 

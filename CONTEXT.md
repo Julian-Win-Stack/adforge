@@ -393,6 +393,13 @@ The product cut out of the measuring photo and enlarged, so the writer can read 
 A picture drawn from the look line only to test it, never put in the library or a scene: the product close in a hand, or in use at its real size. Each round of the test draws both at once.
 _Avoid_: Test drawing, preview
 
+**Wide picture** (of an ad's product shots):
+One picture that holds an ad's product shots side by side, each in its own tall panel, drawn by `draw_product_shots` as a guide for the people, clothes, room and light. Never filmed, never checked, never cut into a starting picture and never put in the library. Two to four shots share one; five or more go in a second that gets the first as its guide.
+_Avoid_: Contact sheet, grid
+
+**Panel**:
+One shot's part of the wide picture, cut out as it is (the dividing line trimmed) and not enlarged. Sent as a guide, after the real photos, when that shot is drawn alone at full size; a redo of the shot is drawn from the same panel.
+
 **Comparer**:
 The model call that sets the product drawn in a test picture beside the real one, cut to the same height, and says for each fixed part whether it is the same and reads each measure. Code, not the comparer, decides whether a round passes.
 
