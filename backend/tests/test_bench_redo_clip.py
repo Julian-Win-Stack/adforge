@@ -104,6 +104,8 @@ def test_a_clip_redone_on_unchanged_code_sends_the_saved_request(
         assert item["differences"] == []
         # The clip judge's ruling on the new clip, as the step ran it.
         assert item["check"]["product_same"] == "pass"
+    # Each try paid for its clip, and the run says so.
+    assert run["cost_usd"] > 0
     assert snapshot(session) == before
     assert Session.objects.count() == sessions
     assert "main, 2 tries, product same: 2 of 2" in printed
@@ -313,3 +315,28 @@ def test_clip_differences_name_the_prompt_lines_and_other_settings() -> None:
         "pictures: ['x.png'] -> ['x.png', 'y.png']",
         "seconds: 5 -> 6",
     ]
+
+
+def test_a_copy_is_hidden_from_workers_while_its_clip_is_filmed(
+    made_card_ad: ProducedItem,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    session = made_card_ad.job.session
+    assert session is not None
+    built = one_agent_filming._film_prompt
+    hidden: list[bool] = []
+
+    def watching(scene: Scene, *args: Any, **kwargs: Any) -> str:
+        copy = scene.job.session
+        assert copy is not None
+        copy.refresh_from_db()
+        hidden.append(copy.deleted_at is not None)
+        return built(scene, *args, **kwargs)
+
+    monkeypatch.setattr(one_agent_filming, "_film_prompt", watching)
+
+    redo_clip(tmp_path, session, "hidden", "--times", "1")
+
+    assert hidden and all(hidden)
+    assert Session.objects.get(pk=session.pk).deleted_at is None

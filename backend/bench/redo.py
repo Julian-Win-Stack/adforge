@@ -127,9 +127,10 @@ def _scene(session: Session, ad: int, scene: int) -> Scene:
 
 
 def _require_clips(job: Job) -> None:
-    """Refuse when the ad's clips aren't in the file store: a set saved without them."""
-    clips = job.produced.filter(kind=ProducedItem.Kind.CLIP).exclude(file="")
-    if any(not file_store.exists(clip.file) for clip in clips):
+    """Refuse when the ad's current clips aren't in the file store: a set saved without them
+    (bench_save --no-clips leaves out every video file)."""
+    clips = [clip for scene in job.scenes.all() if (clip := stale.current_clip(scene))]
+    if any(not file_store.exists(clip.file) for clip in clips if clip.file):
         raise Refused(NO_CLIPS)
 
 
@@ -184,6 +185,14 @@ def _ready(copy: Session, scene: Scene) -> None:
         end_picture_limit=Greatest(F("end_picture_limit"), F("end_pictures") + 1),
         clips=0,
     )
+
+
+def _hidden_from_workers(copy: Session) -> None:
+    """Mark the copy deleted while the bench works in it: a worker or beat on the same
+    database skips deleted chats, so a copy left behind by a run killed partway (its film step
+    still running) is never resumed, nor its Producer woken for a paid turn. A kept copy is
+    shown again once the run is written."""
+    Session.objects.filter(pk=copy.pk).update(deleted_at=timezone.now())
 
 
 def _unshown(copy: Session, job: Job) -> None:
@@ -254,8 +263,12 @@ def _film_arguments_in_the_copy(saved: ToolCall, copy: Session) -> dict[str, obj
             found = in_copy.pk if in_copy is not None else None
         elif call := ToolCall.objects.filter(pk=number, session=saved.session).first():
             found = _in_the_copy(call, copy).pk
-        if found is not None:
-            arguments[name] = found
+        if found is None:
+            raise Refused(
+                f"The film call's {name} {number} isn't in the copy of the chat, so the clip "
+                "can't be filmed again as it was."
+            )
+        arguments[name] = found
     return arguments
 
 
@@ -383,6 +396,7 @@ def redo(
                 copy = session_copy.copy(session)
                 made.copy = str(copy.pk)
                 made_copies.append(made.copy)
+                _hidden_from_workers(copy)
                 if saved is None:
                     made.made = _join_once(copy, ad)
                 elif what == "clip":
@@ -411,7 +425,9 @@ def redo(
         run.seconds = round(time.monotonic() - started, 1)
         run_folder.write(folder, run)
     finally:
-        if not keep_copies:
+        if keep_copies:
+            Session.objects.filter(pk__in=made_copies).update(deleted_at=None)
+        else:
             for copy_id in made_copies:
                 copies.delete(Session.objects.get(pk=copy_id))
     return folder, run, made_copies if keep_copies else []

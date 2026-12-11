@@ -333,6 +333,8 @@ def test_copies_are_kept_when_asked(
     assert Session.objects.count() == sessions + 2
     for copied in copies:
         assert f"Copy kept: {copied.pk}" in printed
+        # Hidden from workers while the bench worked in it, shown again once kept.
+        assert copied.deleted_at is None
     # Each copy holds the calls its try made, and those are what the run cost.
     # (The copies' rows of the saved chat's calls keep their old times.)
     made = ModelCall.objects.filter(session__in=copies, created_at__gte=started)
