@@ -6,7 +6,10 @@ run.json holds: label, command (resend, redo, continue, custom), session, ad, sc
 commit (the git commit and whether the tree was dirty), times, cost_usd, seconds, and items:
 one per try, each with file (its path in the folder, or null when it failed), kind (picture
 or clip), check (product_same: pass, fail or not asked, and the check's reason),
-same_as_saved (true, false or "not compared") with differences, and error (or null)."""
+same_as_saved (true, false or "not compared") with differences, and error (or null).
+`bench_continue` keeps every picture a try made, each an item naming its try_number, ad,
+scene and what; a try that stopped short adds an item with no file and its error. It also
+writes cost_split (claude, other)."""
 
 import io
 import json
@@ -52,6 +55,12 @@ class Item:
     same_as_saved: bool | Literal["not compared"] = NOT_COMPARED
     differences: list[str] = field(default_factory=list)
     error: str | None = None
+    # Where a run keeps several pictures a try (bench_continue): which try, ad and scene made
+    # it, and what it is (picture or end-picture).
+    try_number: int | None = None
+    ad: int | None = None
+    scene: int | None = None
+    what: str | None = None
 
 
 @dataclass
@@ -67,6 +76,8 @@ class Run:
     cost_usd: float
     seconds: float
     items: list[Item]
+    # The cost split into Claude and every other paid service, where the command splits it.
+    cost_split: dict[str, float] | None = None
 
 
 def new_folder(out: Path, label: str) -> Path:
