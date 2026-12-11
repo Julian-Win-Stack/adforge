@@ -24,7 +24,7 @@ From a laptop or a cloud coding container, read a test machine over the app's ow
 - **Test chats:** `watch.py`, `status.py`, `answer.py` and `ad_warnings.py` in `scripts/ad-runs/` with `ADFORGE_API=https://<SITE_ADDRESS>/api` and `ADFORGE_MACHINE_KEY` set. `run.py` and `start_chat.py` run on the machine.
 - **Run commands** only for what the API can't do: deploys, logs, the branch a machine follows, and reading the machine key once. Never pull data through their output, and never poll with them: one every minute or so jammed the test machine on Dec 11 2026 until it was restarted.
 
-**The rule:** the key of a machine that serves shop owners is never placed on another machine. Only a test machine's key is (for example as a cloud environment's secret).
+**The rule** (Julian, Dec 11 2026): read a machine's key once with one run command, then read its data over HTTPS. The key of a machine that serves shop owners is used only to read, and is never written to chat, the repo or a saved secret. Only a test machine's key may be saved (for example as a cloud environment's secret).
 
 ## Deploying
 
