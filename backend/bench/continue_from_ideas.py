@@ -41,7 +41,7 @@ from agents.models import ToolCall
 from chat import session_copy
 from chat.models import Message, Session
 from gateway.models import ModelCall
-from jobs.models import Job, ProducedItem, Scene
+from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from . import run_folder
 from .listing import product_same
@@ -50,7 +50,7 @@ from .run_folder import Check, Item
 logger = logging.getLogger(__name__)
 
 PICTURES = (ProducedItem.Kind.STARTING_PICTURE, ProducedItem.Kind.END_PICTURE)
-DRAW_TOOLS = ("draw_scene_picture", "make_end_picture")
+DRAW_TOOLS = ("draw_scene_picture", "edit_scene_picture", "make_end_picture")
 SCENES_FILE = "scenes.md"
 # Scene steps and Producers of every try run side by side, as several workers would.
 MOST_AT_ONCE = 8
@@ -66,6 +66,7 @@ class _Try:
     copy: Session
     started_at: datetime
     error: str | None = None
+    last_words: str = ""
     pictures: list[ProducedItem] = field(default_factory=list)
 
 
@@ -94,6 +95,11 @@ def continue_from_ideas(
     # Checked here, not by the copy, which would note its refusal on the saved chat.
     if (busy := session_copy.still_working(saved)) is not None:
         raise Refused(busy)
+    if a_worker_listens():
+        raise Refused(
+            "A Celery worker is running on this machine. It would take over a copy's work with "
+            "filming on, so stop it first: bench_continue does the work itself."
+        )
     try:
         folder = run_folder.new_folder(out, label)
     except ValueError as refused:
@@ -104,26 +110,54 @@ def continue_from_ideas(
     try:
         with override_settings(STOP_BEFORE_FILMING=True), worker.taking_the_work():
             for number in range(1, times + 1):
-                tries.append(_start(number, saved, ideas))
+                _start(number, saved, ideas, tries)
             worker.run_until_quiet()
         for each in tries:
-            each.error = each.error or _why_it_stopped_short(each.copy, each.started_at)
-            each.pictures = _pictures_made(each.copy, each.started_at)
+            _read_the_end(each)
         run = _run(folder, saved, label, ideas, tries, seconds=time.monotonic() - started)
         run_folder.write(folder, run)
     finally:
-        if not keep_copies:
-            for each in tries:
-                delete_copy(each.copy)
+        for each in tries:
+            _let_go(each, keep=keep_copies)
     return folder, run
 
 
-def _start(number: int, saved: Session, ideas: list[int] | None) -> _Try:
+def a_worker_listens() -> bool:
+    """Whether a Celery worker answers on this machine's queue. None does when no queue
+    runs at all."""
+    try:
+        with celery_app.connection_for_read() as queue:
+            queue.ensure_connection(max_retries=1, timeout=1)
+        return bool(celery_app.control.ping(timeout=1.0))
+    except Exception:
+        return False
+
+
+def _let_go(each: _Try, *, keep: bool) -> None:
+    """Leave the copy idle, so nothing ever carries its work on (the beat restarts the
+    Producer of any chat marked as working, with filming on), then delete it unless kept.
+    One copy that can't be let go of never keeps the others."""
+    try:
+        with transaction.atomic():
+            Session.objects.filter(pk=each.copy.pk).update(producer_running=False, **tasks.LET_GO)
+            for step in session_copy.running_steps(each.copy):
+                step.status = SceneStep.Status.FAILED
+                step.finished_at = timezone.now()
+                step.save(update_fields=["status", "finished_at"])
+        if not keep:
+            delete_copy(each.copy)
+    except Exception:
+        logger.exception("The bench couldn't let go of copy %s", each.copy.pk)
+
+
+def _start(number: int, saved: Session, ideas: list[int] | None, tries: list[_Try]) -> None:
     """Copy the saved chat and answer the copy's card as the API does, which wakes its
-    Producer: its work is queued for the worker."""
+    Producer: its work is queued for the worker. The try joins `tries` as soon as its copy
+    exists, so the copy is let go of whatever happens next."""
     started_at = timezone.now()
     copy = session_copy.copy(saved)
     made = _Try(number, copy, started_at)
+    tries.append(made)
     card = plan_card.open_card(copy)
     assert card is not None, "A copy of a chat at its Ideas card has the card open"
     try:
@@ -137,7 +171,6 @@ def _start(number: int, saved: Session, ideas: list[int] | None) -> _Try:
             tasks.wake_producer(str(copy.pk))
     except (plan_card.NotOpen, plan_card.NotAChoice) as refused:
         made.error = f"The Ideas card refused the answer: {refused}"
-    return made
 
 
 class _Worker:
@@ -188,25 +221,47 @@ def _on_its_own_connection(work: Callable[[], None]) -> None:
         connection.close()
 
 
-def _why_it_stopped_short(copy: Session, since: datetime) -> str | None:
-    """None when the Producer stopped with every scene of every ad pictured; otherwise its
-    last words to the shop owner since the try started (a question, or why it stopped)."""
-    copy.refresh_from_db()
-    if copy.producer_running or session_copy.running_steps(copy).exists():
-        return "The work stopped while the chat was still marked as working."
-    jobs = list(Job.objects.filter(session=copy))
-    scenes = list(Scene.objects.filter(job__in=jobs).exclude(kind=Scene.Kind.TEXT))
-    if jobs and all(job.scenes.exists() for job in jobs):
-        if all(scene.current_picture() is not None for scene in scenes):
-            return None
-    said = (
-        copy.messages.filter(role=Message.Role.AGENT, created_at__gte=since)
+def _read_the_end(each: _Try) -> None:
+    """The try's pictures, the Producer's last words, and its error: a try ends short when
+    the chat was left working or a scene has no picture (as when the Producer asks the shop
+    owner something instead of working); its error then holds the last words."""
+    each.pictures = _pictures_made(each.copy, each.started_at)
+    each.last_words = (
+        each.copy.messages.filter(role=Message.Role.AGENT, created_at__gte=each.started_at)
         .exclude(text="")
         .order_by("-seq")
         .values_list("text", flat=True)
         .first()
-    )
-    return said or "The Producer stopped before every scene had its picture."
+    ) or ""
+    if each.error is not None:
+        return
+    copy = Session.objects.get(pk=each.copy.pk)
+    if copy.producer_running or session_copy.running_steps(copy).exists():
+        each.error = "The work stopped while the chat was still marked as working."
+        return
+    missing = _scenes_without_pictures(copy)
+    if missing is None:
+        return
+    each.error = each.last_words or "The Producer stopped and said nothing."
+    if missing:
+        each.error += f" (No picture yet: {missing}.)"
+
+
+def _scenes_without_pictures(copy: Session) -> str | None:
+    """None when every ad has scenes and each scene a picture; otherwise which scenes have
+    none ("" when no ad has scenes yet)."""
+    jobs = list(Job.objects.filter(session=copy).order_by("number"))
+    if not jobs or not all(job.scenes.exists() for job in jobs):
+        return ""
+    missing = [
+        f"ad {scene.job.number} scene {scene.number}"
+        for scene in Scene.objects.filter(job__in=jobs)
+        .exclude(kind=Scene.Kind.TEXT)
+        .select_related("job")
+        .order_by("job__number", "number")
+        if scene.current_picture() is None
+    ]
+    return ", ".join(missing) or None
 
 
 def _pictures_made(copy: Session, since: datetime) -> list[ProducedItem]:
@@ -252,16 +307,23 @@ def _items(folder: Path, tries: list[_Try]) -> list[Item]:
 
 def _costs(tries: list[_Try]) -> dict[str, float]:
     """What the tries' model calls cost: Claude's turns, and every other paid call."""
-    copies = [each.copy.pk for each in tries]
-    calls = ModelCall.objects.filter(Q(session__in=copies) | Q(job__session__in=copies)).distinct()
     claude = other = Decimal(0)
-    for call in calls:
+    for call in _calls_made(tries):
         cost = call.cost_usd or Decimal(0)
         if call.provider == "anthropic" or call.model.startswith("claude"):
             claude += cost
         else:
             other += cost
     return {"claude": float(claude), "other": float(other)}
+
+
+def _calls_made(tries: list[_Try]) -> Iterator[ModelCall]:
+    """The model calls each try made: its copy carries the saved chat's calls too, made
+    before the try started."""
+    for each in tries:
+        yield from ModelCall.objects.filter(
+            Q(session=each.copy) | Q(job__session=each.copy), created_at__gte=each.started_at
+        ).distinct()
 
 
 def _run(
@@ -299,6 +361,8 @@ def scenes_text(tries: list[_Try]) -> str:
         lines.append(f"# Try {each.number}")
         if each.error:
             lines += ["", f"Stopped short: {each.error}"]
+        elif each.last_words:
+            lines += ["", f"The Producer's last words: {each.last_words}"]
         draws = list(ToolCall.objects.filter(session=each.copy, tool__in=DRAW_TOOLS).order_by("pk"))
         for job in Job.objects.filter(session=each.copy).order_by("number"):
             lines += ["", f"## Ad {job.number}: {job.idea}".rstrip()]
@@ -320,10 +384,11 @@ def _for_scene(call: ToolCall, job: Job, scene: Scene) -> bool:
 
 
 def delete_copy(copy: Session) -> None:
-    """Delete every row of `copy`: each row of any table that links to it, and so on. Its
-    files stay, as the copy shares the saved chat's files. The links between its rows are
-    checked when the transaction ends, by which time every row is gone, so the order of the
-    deletes doesn't matter."""
+    """Delete every row of `copy`: each row of any table that links to it, and so on (its
+    model calls too: the run keeps their cost). The files it shares with the saved chat
+    stay, and so do the pictures it drew, which the run keeps a copy of. The links between
+    its rows are checked when the transaction ends, by which time every row is gone, so the
+    order of the deletes doesn't matter."""
     with transaction.atomic():
         for model, pks in _every_row_of(copy).items():
             model._base_manager.filter(pk__in=pks)._raw_delete(using="default")

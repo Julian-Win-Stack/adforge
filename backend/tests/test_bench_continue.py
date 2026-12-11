@@ -11,13 +11,17 @@ from typing import Any
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db.models import Sum
+from django.utils import timezone
 from pytest_django import Settings
 
 from agents.one_agent_filming import STOPPED_BEFORE_FILMING
 from agents.plan_card import open_card
+from bench import continue_from_ideas
 from chat import session_copy
 from chat.models import Session
 from gateway.fake import FakeModel, turn
+from gateway.models import ModelCall
 from gateway.types import ToolUse, Turn, TurnRequest
 from jobs.models import Job, PlanCard, ProducedItem
 
@@ -46,6 +50,8 @@ FAILS_PRODUCT = {
 def bench_allowed(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
     monkeypatch.setenv("BENCH_ALLOWED", "1")
     settings.STOP_BEFORE_FILMING = False
+    # No Celery worker runs beside the tests.
+    monkeypatch.setattr(continue_from_ideas, "a_worker_listens", lambda: False)
 
 
 @pytest.fixture
@@ -145,6 +151,8 @@ def test_ideas_ticks_the_ideas_named_and_keep_copies_keeps_the_copy(
 ) -> None:
     plan_and_draw(fake_model)
     fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    started = timezone.now()
+    spent_before = ModelCall.objects.filter(session=at_the_card).aggregate(cost=Sum("cost_usd"))
 
     run_command(
         "--session",
@@ -166,6 +174,16 @@ def test_ideas_ticks_the_ideas_named_and_keep_copies_keeps_the_copy(
     assert fake_model.broll_clips_asked == []
     run = run_of(tmp_path / "first")
     assert run["what"] == "ideas 0"
+    # Only the calls the try made are counted, not the saved chat's that the copy carries.
+    assert spent_before["cost"] > 0
+    made = ModelCall.objects.filter(created_at__gte=started)
+    claude = made.filter(model__startswith="claude").aggregate(cost=Sum("cost_usd"))["cost"]
+    other = made.exclude(model__startswith="claude").aggregate(cost=Sum("cost_usd"))["cost"]
+    assert claude > 0 and other > 0
+    assert run["cost_split"] == {
+        "claude": pytest.approx(float(claude)),
+        "other": pytest.approx(float(other)),
+    }
     assert [item["check"]["product_same"] for item in run["items"]] == ["pass", "pass"]
 
 
@@ -262,3 +280,71 @@ def test_the_command_refuses_where_the_bench_isnt_allowed(
 
     with pytest.raises(CommandError, match=refusal):
         run_command("--session", "x", "--label", "x", "--out", str(tmp_path))
+
+
+def test_ideas_the_card_doesnt_have_end_the_try_with_the_cards_refusal(
+    at_the_card: Session, tmp_path: Path
+) -> None:
+    run_command(
+        "--session", str(at_the_card.pk), "--label", "wrong", "--ideas", "7",
+        "--out", str(tmp_path),
+    )  # fmt: skip
+
+    [item] = run_of(tmp_path / "wrong")["items"]
+    assert item["file"] is None
+    assert item["error"].startswith("The Ideas card refused the answer:")
+    assert Session.objects.count() == 1
+
+
+@pytest.mark.parametrize(
+    ("arguments", "refusal"),
+    [
+        (["--times", "0"], "at least 1"),
+        (["--ideas", "first"], "idea numbers from 0"),
+    ],
+)
+def test_wrong_options_are_refused(
+    at_the_card: Session, tmp_path: Path, arguments: list[str], refusal: str
+) -> None:
+    with pytest.raises(CommandError, match=refusal):
+        run_command("--session", str(at_the_card.pk), "--label", "x", *arguments,
+                    "--out", str(tmp_path))  # fmt: skip
+    assert Session.objects.count() == 1
+
+
+def test_a_chat_still_working_or_a_running_worker_is_refused(
+    at_the_card: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Session.objects.filter(pk=at_the_card.pk).update(producer_running=True)
+    with pytest.raises(CommandError, match="still working"):
+        run_command("--session", str(at_the_card.pk), "--label", "x", "--out", str(tmp_path))
+
+    Session.objects.filter(pk=at_the_card.pk).update(producer_running=False)
+    monkeypatch.setattr(continue_from_ideas, "a_worker_listens", lambda: True)
+    with pytest.raises(CommandError, match="Celery worker is running"):
+        run_command("--session", str(at_the_card.pk), "--label", "x", "--out", str(tmp_path))
+    assert Session.objects.count() == 1
+
+
+def test_a_producer_that_asks_with_a_picture_missing_names_the_scene_left(
+    at_the_card: Session, fake_model: FakeModel, tmp_path: Path
+) -> None:
+    arguments = product_plan() | {"idea": "Show the product in a familiar moment.", "key_moment": 1}
+    arguments["scenes"] = [free_from_checked(scene) for scene in arguments["scenes"]]
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+
+    def where_it_is(request: TurnRequest) -> Turn:
+        used = {item.tool for item in request.handoff.conversation if isinstance(item, ToolUse)}
+        if "write_plan" not in used:
+            return turn(calls=[("write_plan", free_plan_from(arguments)), draw()])
+        return turn(says=QUESTION)
+
+    fake_model.answer_unscripted("produce", where_it_is)
+
+    run_command("--session", str(at_the_card.pk), "--label", "half", "--out", str(tmp_path))
+
+    items = run_of(tmp_path / "half")["items"]
+    assert [(item["scene"], item["error"]) for item in items] == [
+        (1, None),
+        (None, f"{QUESTION} (No picture yet: ad 1 scene 2.)"),
+    ]
