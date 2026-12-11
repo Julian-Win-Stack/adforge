@@ -7,7 +7,8 @@ if os.environ.get("ADFORGE_MACHINE_KEY"):
     _opener.addheaders.append(("Authorization", f"Bearer {os.environ['ADFORGE_MACHINE_KEY']}"))
     urllib.request.install_opener(_opener)
 
-B = "http://127.0.0.1:8000/api"
+# The machine's API: this machine by default; ADFORGE_API (https://<SITE_ADDRESS>/api) for another.
+B = os.environ.get("ADFORGE_API", "http://127.0.0.1:8000/api").rstrip("/")
 RUN = sys.argv[1]
 ads = json.load(open(os.path.join(RUN, "ads.json")))
 name, text = sys.argv[2], sys.argv[3]

@@ -15,9 +15,19 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/ad-runs/run.py"
 
 
+SCRIPTS = SCRIPT.parent
+REMOTE = "https://test-machine.example/api"
+
+
+@pytest.mark.parametrize("address", [None, "http://localhost:9000/api/"])
 def test_the_run_records_which_agent_received_each_first_message(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str | None
 ) -> None:
+    if address is None:
+        monkeypatch.delenv("ADFORGE_API", raising=False)
+    else:
+        monkeypatch.setenv("ADFORGE_API", address)
+    host = "127.0.0.1:8000" if address is None else "localhost:9000"
     links = [
         {
             "key": "one",
@@ -34,6 +44,7 @@ def test_the_run_records_which_agent_received_each_first_message(
 
     def api(request: urllib.request.Request, *, timeout: int) -> io.BytesIO:
         nonlocal read_calls
+        assert request.host == host
         path = request.selector.removeprefix("/api/sessions/").strip("/")
         body = request.data
         assert body is None or isinstance(body, bytes)
@@ -120,3 +131,69 @@ def test_the_run_records_which_agent_received_each_first_message(
     read_calls = 0
     runpy.run_path(str(SCRIPT), run_name="__main__")
     assert json.loads(run_path.read_text())["agent_paths"] == {"one": "legacy", "two": "unknown"}
+
+
+def test_the_run_refuses_another_machine_in_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "links.json").write_text(json.dumps([{"key": "one", "url": "https://s.test"}]))
+    monkeypatch.setenv("ADFORGE_API", REMOTE)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(tmp_path), "--name", "R", "--pause-at", "5"])
+
+    def nothing(*_: Any, **__: Any) -> Any:
+        pytest.fail("The run called the machine")
+
+    monkeypatch.setattr(urllib.request, "urlopen", nothing)
+    monkeypatch.setattr(subprocess, "run", nothing)
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+
+    assert stopped.value.code == 1
+    said = capsys.readouterr().out.strip().splitlines()
+    assert len(said) == 1
+    assert REMOTE in said[0] and "money watch needs a shell" in said[0]
+    assert not (tmp_path / "ads.json").exists()
+
+
+@pytest.mark.parametrize("address", [None, REMOTE])
+@pytest.mark.parametrize(
+    ("script", "args"),
+    [
+        ("status.py", ["{run}"]),
+        ("answer.py", ["{run}", "one", "Yes, the blue one."]),
+        ("ad_warnings.py", ["{run}/ads.json"]),
+    ],
+)
+def test_the_reading_scripts_call_the_address_given(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    address: str | None,
+    script: str,
+    args: list[str],
+) -> None:
+    if address is None:
+        monkeypatch.delenv("ADFORGE_API", raising=False)
+    else:
+        monkeypatch.setenv("ADFORGE_API", address)
+    (tmp_path / "ads.json").write_text(json.dumps({"one": "s1"}))
+    called: list[str] = []
+    message = {"role": "agent", "seq": 1, "text": "Which colour?"}
+
+    def api(request: urllib.request.Request | str, **_: Any) -> io.BytesIO:
+        url = request if isinstance(request, str) else request.full_url
+        called.append(url)
+        if url.endswith("/warnings/"):
+            return io.BytesIO(b"[]")
+        return io.BytesIO(json.dumps({"messages": [message]}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", api)
+    path = SCRIPTS / script
+    monkeypatch.setattr(sys, "argv", [str(path), *(a.format(run=tmp_path) for a in args)])
+    try:
+        runpy.run_path(str(path), run_name="__main__")
+    except SystemExit as ended:
+        assert not ended.code
+
+    base = address or "http://127.0.0.1:8000/api"
+    assert called
+    assert all(url.startswith(f"{base}/sessions/s1/") for url in called)

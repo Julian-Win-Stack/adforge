@@ -58,18 +58,41 @@ class Loaded:
     name: str
 
 
-def save(folder: Path, session_ids: list[str], *, clips: bool = True) -> dict[str, Any]:
+def save(
+    folder: Path, session_ids: list[str], *, clips: bool = True, while_working: bool = False
+) -> dict[str, Any]:
     """Write the chats with `session_ids` as a set in the new folder `folder`; give the
-    manifest. A chat still working is refused, and nothing written. Without `clips`, video
-    files are left out."""
+    manifest. A chat still working is refused, and nothing written, unless `while_working`:
+    then every row is read in one snapshot and the manifest lists the chats that were
+    working. Without `clips`, video files are left out."""
     folder = Path(folder)
     if folder.exists() and any(folder.iterdir()):
         raise Refused(f"{folder} isn't empty: save a set into a new folder.")
-    sessions = _chosen(session_ids)
+    with transaction.atomic():
+        if while_working:
+            _one_snapshot()
+        return _save(folder, _chosen(session_ids), clips=clips, while_working=while_working)
+
+
+def _one_snapshot() -> None:
+    """Make every read of the open transaction see the database as at its first read, so
+    rows a working chat writes meanwhile can't leave the set half old, half new."""
+    with connection.cursor() as cursor:
+        if connection.in_atomic_block and len(connection.savepoint_ids) == 0:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+
+
+def _save(
+    folder: Path, sessions: list[Session], *, clips: bool, while_working: bool
+) -> dict[str, Any]:
+    working: list[str] = []
     for session in sessions:
         why = session_copy.still_working(session)
-        if why is not None:
+        if why is None:
+            continue
+        if not while_working:
             raise Refused(f"{session.name or 'Untitled'} ({session.pk}) is still working: {why}")
+        working.append(str(session.pk))
     tables = _tables(_needed_rows(sessions))
     (folder / "rows").mkdir(parents=True)
     written: dict[str, Any] = {}
@@ -81,6 +104,9 @@ def save(folder: Path, session_ids: list[str], *, clips: bool = True) -> dict[st
         named |= _files_named(model, pks)
     left_out = sorted(key for key in named if not clips and key.lower().endswith(VIDEO_ENDINGS))
     kept = sorted(named - set(left_out))
+    # A working chat can name a file it hasn't finished writing yet.
+    missing = [key for key in kept if while_working and not file_store.exists(key)]
+    kept = [key for key in kept if key not in missing]
     for key in kept:
         target = folder / "files" / key
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +128,8 @@ def save(folder: Path, session_ids: list[str], *, clips: bool = True) -> dict[st
         "files": len(kept),
         "clips": clips,
         "left_out_files": left_out,
+        "working": working,
+        "missing_files": missing,
     }
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=1))
     return manifest
