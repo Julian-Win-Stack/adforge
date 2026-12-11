@@ -7166,3 +7166,24 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 .people-charge-confirm .people-confirm {
   flex: 1 1 220px;
 }
+
+/* The bar an open tab shows when a new version is served and something unsent keeps it from
+   reloading by itself (issue #1581). */
+.version-bar {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 80;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 6px 6px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: var(--font-size-13);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}

@@ -61,6 +61,11 @@
 	# video's page (/watch/...) is open to anyone with the link, so search engines skip it.
 	handle {
 		header /watch/* X-Robots-Tag noindex
+		# The page and /version.json are asked again on every load, so a reload after a deploy
+		# always gets the new page (issue #1581). Vite's files under /assets/ carry their hash
+		# in their name, so they stay cacheable.
+		@not_assets not path /assets/*
+		header @not_assets Cache-Control no-cache
 		root * /srv/site
 		try_files {path} /index.html
 		file_server

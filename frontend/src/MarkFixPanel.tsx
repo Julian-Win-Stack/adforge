@@ -5,6 +5,7 @@ import { clock } from "./FinishedAd";
 import { CloseIcon, ImageIcon, PlayIcon } from "./icons";
 import { MarkFixBoxes, MarkFixBoxMarks, MAX_MARK_FIX_BOXES, type MarkFixBox } from "./MarkFixBoxes";
 import { pictureArea } from "./markedVideoBoxes";
+import { useUnsentWork } from "./newVersion";
 import { sceneAt, stepTime, timelineParts } from "./markFixTimeline";
 import { attachmentPreviewUrl, pastedPhotos, PHOTO_TYPES, Thumb } from "./photos";
 import { MOST_NOTE_PHOTOS } from "./sceneWork";
@@ -68,6 +69,7 @@ export function MarkFixPanel({
   const [failed, setFailed] = useState(false);
   const unsent =
     marked.length > 0 || words.trim().length > 0 || boxes.length > 0 || draftPhotos.length > 0;
+  useUnsentWork(unsent);
   const atLimit = marked.length >= MOST_FIXES;
   const typedNotAdded = words.trim().length > 0;
   const canAdd = !sending && !seeking && !atLimit && typedNotAdded;

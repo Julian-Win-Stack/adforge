@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useUnsentWork } from "./newVersion";
 import {
   ApiError,
   editWaitingMessage,
@@ -51,6 +52,8 @@ export function WaitingMessage({
   onRefresh: () => void;
 }) {
   const [words, setWords] = useState<string | null>(null);
+  // An open edit holds off the reload after a deploy.
+  useUnsentWork(words !== null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 

@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
 import { ConfirmPage, InviteDialog, InvitePage, ResetPage, SignInPage } from "./Account";
 import { Chat } from "./Chat";
+import { NewVersionBar } from "./NewVersionBar";
 import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
@@ -77,8 +78,14 @@ function offerInPath(): boolean {
 export function App() {
   const [watch] = useState(watchCode);
   const [terms] = useState(termsInPath);
-  if (terms) return <TermsPage />;
-  return watch === null ? <AccountApp /> : <WatchPage code={watch} />;
+  const page = terms ? <TermsPage /> : watch === null ? <AccountApp /> : <WatchPage code={watch} />;
+  // The dev server rebuilds as it goes: only a deployed build checks for a newer one.
+  return (
+    <>
+      {page}
+      {import.meta.env.PROD && <NewVersionBar />}
+    </>
+  );
 }
 
 /** Asks who is signed in, then shows the sign-in page, an invite page or the app. A 401 from

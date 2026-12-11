@@ -119,6 +119,7 @@ const raisedOverlays = new Set([
   ".passage-pop", // the reply popup floats over the chat
   ".invite-dialog", // staff's invite dialog floats over the app
   ".video-play-disc", // the play button floats over the video
+  ".version-bar", // the new-version bar floats over the app
 ]);
 
 const raisedBoxes = new Set([

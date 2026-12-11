@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ApiError, apiFetch, type Message } from "./api";
 import { ChevronIcon, ImageIcon } from "./icons";
+import { useUnsentWork } from "./newVersion";
 import type { PagePanelState } from "./pagePanelState";
 import { PHOTO_TYPES, Thumb, pastedPhotos, type Photo } from "./photos";
 
@@ -99,6 +100,8 @@ export function PagePanel({
   // couldn't use.
   const [typed, setTyped] = useState<string | null>(() => readDraft(sessionId));
   const [added, setAdded] = useState<Photo[] | null>(null);
+  // The typed page is kept across a reload; photos changed here aren't, so they hold it off.
+  useUnsentWork(added !== null);
   const [open, setOpen] = useState(true);
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -358,6 +361,7 @@ export function MorePhotosPanel({
   onGoAhead: () => Promise<void>;
 }) {
   const [photos, setPhotos] = useState<File[]>([]);
+  useUnsentWork(photos.length > 0);
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [skipped, setSkipped] = useState(false);
