@@ -1214,12 +1214,22 @@ def _owner_lines(idea: dict[str, Any]) -> dict[str, object]:
     parts, what it sells, and each shot's line without its timing or word count. A part the
     idea has no box for is left out, so older cards show with what they have."""
     lines: dict[str, object] = {"facts": _facts(idea)}
-    sells = idea.get("sells", "").strip() or idea.get("built_on", "").strip()
-    if sells:
+    if sells := _sells_line(idea, finished=True):
         lines["sells"] = sells
     if shots := _shot_lines(idea):
         lines["shots"] = shots
     return lines
+
+
+def _sells_line(idea: dict[str, Any], *, finished: bool) -> str:
+    """The "Sells:" line. A finished idea without one falls back to its reason to buy; one
+    still being written shows only what it wrote there, as its reason comes first."""
+    sells = idea.get("sells")
+    line = sells.strip() if isinstance(sells, str) else ""
+    built_on = idea.get("built_on")
+    if not line and finished and isinstance(built_on, str):
+        line = built_on.strip()
+    return line
 
 
 def _shot_lines(idea: dict[str, Any]) -> list[dict[str, str]]:
@@ -1238,7 +1248,7 @@ def _shot_lines(idea: dict[str, Any]) -> list[dict[str, str]]:
 # What the page may show of an idea while the Producer writes it: only boxes the owner reads
 # on the finished card. Every other box of the call (its story, reasons, hidden shot boxes)
 # never leaves the server.
-_SHOWN_WHILE_WRITTEN = ("title", "kind", "opens", "sells")
+_SHOWN_WHILE_WRITTEN = ("title", "kind", "opens")
 
 
 def writing_card(so_far: dict[str, Any], *, ended: bool) -> dict[str, Any]:
@@ -1268,6 +1278,9 @@ def _writing_idea(idea: object, *, finished: bool) -> dict[str, object]:
     shown: dict[str, object] = {
         box: idea[box] for box in _SHOWN_WHILE_WRITTEN if isinstance(idea.get(box), str)
     }
+    sells = _sells_line(idea, finished=finished)
+    if sells or ("sells" in idea and not finished):
+        shown["sells"] = sells
     if shots := _shot_lines(idea):
         shown["shots"] = shots
     if finished:

@@ -15,7 +15,7 @@ from agents import card_words
 from agents.plan_card import OneAgentIdea, Shot
 from chat.models import Session
 from gateway.fake import FakeModel, turn, written_in_parts
-from gateway.types import ModelRequest
+from gateway.types import ModelRequest, Turn
 from jobs import notices
 from jobs.models import PlanCard
 
@@ -277,3 +277,31 @@ def test_a_card_after_the_first_saves_no_words(
 
     assert PlanCard.objects.filter(session_id=session_id).count() == 2
     assert seen == [None, None, None]
+
+
+def test_a_refused_cards_words_stay_until_the_next_card_writes_its_own(
+    fake_model: FakeModel, product_page_url: str, say: Callable[..., None], session_id: str
+) -> None:
+    refused = {**CARD, "ideas": [{**IDEAS[0], "story": ""}, *IDEAS[1:]]}
+    seen: list[dict[str, Any] | None] = []
+
+    def second_card() -> Turn:
+        seen.append(card_seen(session_id))
+        return turn(calls=[("show_plan_card", CARD)])
+
+    fake_model.answer_unscripted("check_page", lambda _: READABLE)
+    fake_model.respond("write_first_reply", {"text": FIRST_REPLY})
+    fake_model.respond(
+        "produce",
+        written_in_parts("show_plan_card", [], then=turn(calls=[("show_plan_card", refused)])),
+        second_card,
+    )
+
+    say(f"Make an ad for {product_page_url}")
+
+    # While the agent writes again, the page still shows the refused card's words.
+    [between] = seen
+    assert between is not None and between["ideas_done"]
+    assert [idea["title"] for idea in between["ideas"]] == [idea["title"] for idea in IDEAS]
+    assert PlanCard.objects.filter(session_id=session_id).count() == 1
+    assert card_seen(session_id) is None

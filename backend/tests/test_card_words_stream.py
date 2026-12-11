@@ -187,11 +187,15 @@ def test_input_claude_wrote_that_cannot_be_read_is_asked_again_then_is_unusable(
     broken = _tool_stream(['{"opening": "Hi", "ideas": ]'])
     claude.answers.extend([broken, broken, broken])
 
-    with pytest.raises(UnusableReply, match="couldn't be read"):
+    with pytest.raises(UnusableReply, match="couldn't be read") as refused:
         AnthropicProvider().take_turn(_request(on_tool_input=lambda _: None))
 
     # Asked as often as a stream that broke while open: the first time and twice again.
     assert len(claude.sent) == 3
+    # Each answer was billed, and the record counts them all.
+    assert refused.value.input_tokens == 3000
+    # The input Claude wrote, hidden boxes and all, stays out of logs and notices.
+    assert '"opening"' not in str(refused.value)
 
 
 def test_input_that_cannot_be_read_once_is_asked_again(claude: _Script) -> None:

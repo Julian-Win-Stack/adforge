@@ -47,6 +47,8 @@ class CardWords:
             and now - self._saved_at < SAVE_EVERY_SECONDS
         ):
             return
+        # Set before saving: while saves fail, the stream isn't slowed by one try a fragment.
+        self._saved_at = now
         try:
             from .plan_card import writing_card
 
@@ -55,7 +57,6 @@ class CardWords:
                 if self._stopped:
                     return
                 _save(self._session_id, card)
-            self._saved_at = now
         except Exception as error:
             self._not_saved(error)
 

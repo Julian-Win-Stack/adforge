@@ -238,6 +238,7 @@ def _ask(
     # Only a failure while consuming an open stream raises OutsideServiceDown here, or
     # tool input Claude streamed unchecked that can't be read (_UnreadableToolInput).
     # The SDK owns opening retries and raises its own exceptions when those run out.
+    unreadable: list[_UnreadableToolInput] = []
     for delay in _STREAM_RETRY_DELAYS:
         try:
             return _ask_once(client, request, messages)
@@ -245,13 +246,32 @@ def _ask(
             sleep(min(max(delay, error.retry_after or 0), settings.LONGEST_RETRY_WAIT_SECONDS))
         except _UnreadableToolInput as error:
             logger.warning("Asking Claude for the turn again: %s", error)
+            unreadable.append(error)
             sleep(delay)
-    return _ask_once(client, request, messages)
+    try:
+        return _ask_once(client, request, messages)
+    except _UnreadableToolInput as error:
+        # Every unreadable answer was billed: the turn's record counts them all.
+        raise _UnreadableToolInput.adding(error, unreadable) from error
 
 
 class _UnreadableToolInput(UnusableReply):
-    """A tool's input that Claude streamed as written, unchecked, isn't JSON (the SDK raises
-    ValueError reading it). Asked again like a broken stream, then unusable."""
+    """Claude's streamed answer can't be read: in practice a tool's input it streamed as
+    written, unchecked, that isn't JSON (the SDK raises ValueError reading it). Asked again
+    like a broken stream, then unusable."""
+
+    @classmethod
+    def adding(
+        cls, last: _UnreadableToolInput, earlier: Sequence[_UnreadableToolInput]
+    ) -> _UnreadableToolInput:
+        every = [*earlier, last]
+        return cls(
+            str(last),
+            input_tokens=sum(each.input_tokens for each in every),
+            output_tokens=sum(each.output_tokens for each in every),
+            cached_tokens=sum(each.cached_tokens for each in every),
+            cache_write_tokens=sum(each.cache_write_tokens for each in every),
+        )
 
 
 class _InputsAsWritten:
@@ -331,11 +351,18 @@ def _ask_once(
                 ) from error
             raise
         except ValueError as error:
-            # Only the SDK's reading of a tool's streamed input raises it here.
+            # The SDK's reading of a tool's streamed input raises it. Its message ends with the
+            # whole input, hidden boxes and all: kept out of logs and notices.
+            why, _, _ = str(error).partition(". JSON:")
+            usage = stream.current_message_snapshot.usage
+            read = usage.cache_read_input_tokens or 0
+            written = usage.cache_creation_input_tokens or 0
             raise _UnreadableToolInput(
-                f"{request.model}'s tool input couldn't be read: {error}",
-                input_tokens=0,
-                output_tokens=0,
+                f"{request.model}'s streamed answer couldn't be read: {why}",
+                input_tokens=(usage.input_tokens or 0) + read + written,
+                output_tokens=usage.output_tokens or 0,
+                cached_tokens=read,
+                cache_write_tokens=written,
             ) from error
         except AssertionError as error:
             # The SDK has no message to return when the stream ends before message_start.
