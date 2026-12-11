@@ -89,8 +89,9 @@ test("the stop box says why in a chat for another product", async () => {
 test("once ads are added the notice stays but the stop box goes", async () => {
   await chatWith({ ...USED, left: 3 });
 
-  await screen.findByText("3 ads left");
+  await screen.findByText("I can't start another ad in this chat.");
   expect(screen.queryByText(/Want to make more/)).toBeNull();
+  expect(screen.queryByText(/ads? left/)).toBeNull();
 });
 
 test("asked again, only the latest notice shows the stop box", async () => {

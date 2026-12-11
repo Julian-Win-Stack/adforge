@@ -22,7 +22,7 @@ import {
   type PlanCardDraft,
   type FreeAdsLimit,
 } from "./api";
-import { LimitStop, stopped, usesLine } from "./FreeAdsStop";
+import { LimitStop, stopped } from "./FreeAdsStop";
 import { CheckIcon, ChevronIcon } from "./icons";
 import { PickedWords } from "./Passages";
 import { PHOTO_TYPES } from "./photos";
@@ -610,11 +610,6 @@ export function PlanCardView({
                   if (text) setOwnTicks(true);
                 }}
               />
-            )}
-            {counting && !counting.paused && (
-              <p className="plan-card-uses" aria-live="polite">
-                {usesLine(counting, wanted)}
-              </p>
             )}
             {card.longer && <p className="plan-card-longer">{card.longer}</p>}
             {!readOnly && keptHidden && kept.length > 0 && (
