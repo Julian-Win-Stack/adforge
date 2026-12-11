@@ -372,9 +372,29 @@ The shop's offers in its own words, including bundles of the product, guarantees
 **Product card**:
 The product's name, brand, real size and physical behaviour, written from the checked page. A size inferred from a visible reference is marked as an estimate. The card is shared by the scenes and the ads of the chat. The Producer corrects one line at a time from the shop owner's words, and the page read keeps those corrections.
 
-**Real photo** (of the product, in a drawing):
-A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, a face-swapped copy, a picture the app drew or a how-to photo. Only real photos go to the picture model as the product.
+**Look line**:
+The app's written description of what the product really looks like: one per product, shared by every ad of the chat. Written once by the **writer** from the product's **real photos** in fixed parts (what it is, parts, size, proportions, depth, edges and surface, how the parts join, what most products of its kind have that it doesn't, colour and material, printed words, sides the photos show, anything else), saved as those parts and joined by code. The Product card shows it to the Producer, and code adds it to every drawing of the product. The owner sees it once with the first plan card; when they say it is wrong, the Producer changes only the parts that are wrong.
+_Avoid_: Product description, look (the ad's **Look** is something else)
+
+**Writer** (of the look line):
+The model call that writes the look line. It is not the Producer.
+
+**Real photo** (of the product):
+A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line or sent as the product. Only real photos go to the picture model as the product, never repainted.
 _Avoid_: Reference (for these), source photo
+
+**Measuring photo**:
+The one real photo the look line's proportions are measured on: the one that shows the product largest and sharpest, front on, in its true colour.
+
+**Measuring cut**:
+The product cut out of the measuring photo and enlarged, so the writer can read its proportions.
+
+**Test picture** (of the look line):
+A picture drawn from the look line only to test it, never put in the library or a scene: the product close in a hand, or in use at its real size. Each round of the test draws both at once.
+_Avoid_: Test drawing, preview
+
+**Comparer**:
+The model call that sets the product drawn in a test picture beside the real one, cut to the same height, and says for each fixed part whether it is the same and reads each measure. Code, not the comparer, decides whether a round passes.
 
 **Product photo**:
 A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.

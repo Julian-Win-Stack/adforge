@@ -28,7 +28,7 @@ from accounts import ad_limit
 from adforge import file_store
 from chat import messages, waiting_messages
 from chat.models import Message, Session
-from jobs import notices, pace, product_options
+from jobs import notices, pace, product_look, product_options
 from jobs.models import Job, PlanCard, ProducedItem, Scene
 
 from . import free_ads
@@ -430,6 +430,9 @@ class ShowPlanCard(Tool):
             messages.add(session, role=Message.Role.AGENT, plan_card=card.pk)
             if changed:
                 notices.record(session, notices.PLAN_CARD_ADJUSTED, result, Message.Level.INFO)
+            # After the card, never before it and never waited for: how the app read the
+            # product, once per chat, for the owner to correct.
+            transaction.on_commit(lambda: product_look.show_with_the_plan(job))
         return told
 
     def _tidied(self, job: Job) -> tuple[Self, list[str]]:

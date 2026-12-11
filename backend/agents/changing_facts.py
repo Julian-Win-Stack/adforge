@@ -237,9 +237,17 @@ def _product_facts(product: Product) -> list[Fact]:
         ),
         Fact(
             "product_card",
-            product_card.for_producer(product),
+            product_card.for_producer(product, with_look=False),
             "There is no Product card now.",
             marker="Product card:\n",
+        ),
+        # The card's Look line is told on its own: it is written in the background and can
+        # arrive after the card was first told, as a new fact at the end.
+        Fact(
+            "product_look",
+            product_card.look_for_producer(product),
+            "There is no look line now.",
+            marker=product_card.LOOK_LINE.split("{", 1)[0],
         ),
         Fact(
             "photo_options",

@@ -81,7 +81,11 @@ def test_the_producer_reads_the_page_its_given_and_tells_the_user_what_it_found(
         ("agent", "Your mug's page has what the ad needs, and two photos of it."),
     ]
     # What fell back is the developer's to know, so it is recorded, not shown (spec #272).
-    assert [text for _, text in recorded(api, session_id)] == [
+    assert [
+        text
+        for _, text in recorded(api, session_id)
+        if not text.startswith("The look line passed its test")
+    ] == [
         NO_FIRECRAWL,
         labelled_by_the_call(2),
         MISSING_SHOP_LOGO[1],
@@ -296,7 +300,11 @@ def test_the_real_openai_code_gives_the_producer_its_tools_and_reads_back_what_i
         ("agent", "I'll read your product page first."),
         ("agent", "Your mug's page has what the ad needs."),
     ]
-    assert [text for _, text in recorded(api, session_id)] == [
+    assert [
+        text
+        for _, text in recorded(api, session_id)
+        if not text.startswith("The look line passed its test")
+    ] == [
         NO_FIRECRAWL,
         labelled_by_the_call(2),
         MISSING_SHOP_LOGO[1],

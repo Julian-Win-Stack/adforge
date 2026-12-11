@@ -177,6 +177,27 @@ class Product(models.Model):
         blank=True,
         help_text="Product card lines the owner corrected, kept when the page fills other lines.",
     )
+    product_look = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The look line: what the product really looks like, written once from the "
+        "shop's real photos (jobs.product_look). Code adds it to every drawing of the product.",
+    )
+    product_look_status = models.CharField(
+        max_length=10,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The look line's state: pending, ready or failed; blank before it is started.",
+    )
+    product_look_parts = models.JSONField(
+        default=dict,
+        db_default={},
+        blank=True,
+        help_text="The look line's parts as written (jobs.product_look.LookParts); the look line "
+        "is always these joined by code. Empty before it is written.",
+    )
     legacy_job_inputs = models.JSONField(
         default=dict,
         blank=True,

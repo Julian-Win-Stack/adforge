@@ -206,6 +206,22 @@ FIRST_REPLY_FAILED = _developer("first_reply_failed", product_wide=True)
 SAVED_DECLARED_DATA_UNREADABLE = _developer("saved_declared_data_unreadable", product_wide=True)
 PAGE_REVIEWS_CAPPED = _developer("page_reviews_capped", failure=False, product_wide=True)
 PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)
+# The look line couldn't be written (jobs.product_look): drawings of the product go without it.
+PRODUCT_LOOK_FAILED = _developer("product_look_failed", product_wide=True)
+# A look line step fell back: its measuring pick failed, or it couldn't be queued.
+PRODUCT_LOOK_FALLBACK = _developer("product_look_fallback", product_wide=True)
+# The look line passed its test on two test pictures (jobs.product_look.LookTest).
+PRODUCT_LOOK_TESTED = _developer("product_look_tested", failure=False, product_wide=True)
+# No version of the look line passed its test, or the test could not run: a version was saved.
+PRODUCT_LOOK_TEST_FAILED = _developer("product_look_test_failed", product_wide=True)
+# The look line was written without the Product card's real size, still pending.
+PRODUCT_LOOK_WITHOUT_CARD = _developer(
+    "product_look_without_card", failure=False, product_wide=True
+)
+# The look line shown to the owner with the first plan card, once per chat, to correct.
+PRODUCT_LOOK_SHOWN = _owner("product_look_shown", failure=False, product_wide=True)
+# The look line couldn't be posted in the owner's chat.
+PRODUCT_LOOK_NOT_SHOWN = _developer("product_look_not_shown", product_wide=True)
 SHOP_LOGO_MISSING = _developer("shop_logo_missing", failure=False, product_wide=True)
 PAGE_BRANDING_FAILED = _developer("page_branding_failed", product_wide=True)
 PAGE_BRANDING_RECOVERED = _developer("page_branding_recovered", failure=False, product_wide=True)
