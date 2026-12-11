@@ -150,6 +150,8 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (ToolCall, "arguments"),
     # Send now's line names calls and scenes in words, never by row.
     (Message, "send_now_cut"),
+    # The first Ideas card's words as they were being written: words only.
+    (Session, "ideas_card_words"),
     (ToolCall, "pictures"),
     # Reasoning keeps opaque provider IDs, like the model call that returned it.
     (ToolCall, "reasoning_items"),
