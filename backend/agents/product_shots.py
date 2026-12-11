@@ -37,11 +37,12 @@ from . import one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool
-from .scene_agent import lifecycle
+from .scene_agent import lifecycle, page_views
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
     keep_picture,
+    swapped,
 )
 from .scene_agent.photos import SelectedPhoto
 from .scene_agent.picture_check import check
@@ -55,6 +56,8 @@ MOST_PANELS = 4
 # The share of a panel's width trimmed off each side, for the dividing white line.
 TRIM = 0.012
 
+SHOT_REFUSED = "The picture model's safety filter refused these photos or this picture."
+WIDE_REFUSED = "The picture model's safety filter refused the wide picture of these shots."
 EITHER = "Give either shots (draw new product shots) or redo (shots to draw again), not both."
 NAMED_TWICE = "Name each scene once."
 BLANK_PEOPLE = (
@@ -79,6 +82,7 @@ GUIDE_LINE = (
 CHANGE_LINE = (
     "Change from the guide: {change} Where this change differs from the guide, the change wins."
 )
+PIECE_PHOTO_LINE = "{line} It is the piece in library photo {number}."
 PIECE_LINE = " This {what} shows the piece in library photo {number}."
 
 TOLD = (
@@ -369,19 +373,20 @@ def _kept_panel(group: str, scene: int) -> str | None:
 def _product_photos(
     scene: Scene, tool: ShotPicture, pieces: list[int]
 ) -> tuple[list[SelectedPhoto], list[str]]:
-    """The real photos sent as the product, as draw_scene_picture sends them; with `pieces`,
-    each named piece's real photo instead (for a set of different-looking pieces)."""
+    """The real photos sent as the product, as draw_scene_picture sends them, after each named
+    piece's real photo in `pieces` (for a set of different-looking pieces)."""
     picks, _, changes = tool.references(scene)
     originals = {item.number: item for item in as_the_product.real_photos(scene.job)}
-    if pieces:
-        chosen = [
-            (originals[number], f"{as_the_product.LINE} It is the piece in library photo {number}.")
-            for number in dict.fromkeys(pieces)
-            if number in originals
-        ]
-    else:
-        every = {item.number: item for item in library_items.originals(scene.job)}
-        chosen = [(every[pick.item], pick.take) for pick in picks if pick.as_product]
+    every = {item.number: item for item in library_items.originals(scene.job)}
+    named = [number for number in dict.fromkeys(pieces) if number in originals]
+    chosen = [
+        (originals[number], PIECE_PHOTO_LINE.format(line=as_the_product.LINE, number=number))
+        for number in named
+    ] + [
+        (every[pick.item], pick.take)
+        for pick in picks
+        if pick.as_product and pick.item not in named
+    ]
     photos = []
     for number, (item, line) in enumerate(chosen, 1):
         sent = as_the_product.sent_as(scene.job, item)
@@ -394,6 +399,23 @@ def _product_photos(
             )
         )
     return photos, [change for change in changes if change.startswith(as_the_product.CHANGES)]
+
+
+def _scene_photos(scene: Scene, tool: ShotPicture, first: int) -> list[SelectedPhoto]:
+    """The scene's other picks a drawing sends, as draw_scene_picture sends them: the owner's
+    photos for this scene and the owner part's picture."""
+    picks, _, _ = tool.references(scene)
+    every = {item.number: item for item in library_items.originals(scene.job)}
+    others = [pick for pick in picks if not pick.as_product]
+    return [
+        SelectedPhoto(
+            file=swapped(scene, list(every.values()), every[pick.item]).file,
+            line=f"Image {first + number}: {pick.take}",
+            library_number=pick.item,
+            original_file=every[pick.item].file,
+        )
+        for number, pick in enumerate(others)
+    ]
 
 
 def _cast(scene: Scene, tool: ShotPicture, first: int) -> list[SelectedPhoto]:
@@ -440,6 +462,13 @@ def wide_picture(job: Job, group: dict[str, Any]) -> str:
         kept = drawn_wide(group["group"])
         if kept is not None:
             return kept
+        # Refused once, the group's other shots are refused too, with no new request.
+        if ModelCall.objects.filter(
+            purpose=WIDE_PURPOSE,
+            handoff__details__group=group["group"],
+            error__startswith=f"{BlockedBySafetyFilter.__name__}:",
+        ).exists():
+            raise Refused(WIDE_REFUSED)
         guide = wide_picture(job, group["guide"]) if group.get("guide") else None
         scenes = {scene.number: scene for scene in job.scenes.all()}
         first = scenes[group["shots"][0]["scene"]]
@@ -511,9 +540,7 @@ def wide_picture(job: Job, group: dict[str, Any]) -> str:
             notices.post_refused_by_the_filter(
                 job, "the product shots' photos", "no wide picture was drawn"
             )
-            raise Refused(
-                "The picture model's safety filter refused the wide picture of these shots."
-            ) from None
+            raise Refused(WIDE_REFUSED) from None
 
 
 def draw_shot(step: SceneStep) -> ProducedItem:
@@ -532,6 +559,8 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     tool = ShotPicture.model_validate(call.arguments)
     group = tool.wide
     each = group["shots"][tool.index]
+    tool.references(scene)
+    one_agent_scenes.prepare_owner_part(scene)
     photos, changes = _product_photos(
         scene, tool, [tool.product_photo] if tool.product_photo else []
     )
@@ -543,25 +572,40 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         .order_by("created_at", "pk")
         .first()
     )
+    others = _scene_photos(scene, tool, len(photos) + 2)
+    first_cast = len(photos) + len(others) + 2
+    if first_cast - 1 + len(_cast(scene, tool, 0)) > page_views.MOST_PICTURES:
+        raise Refused(
+            f"The picture model takes at most {page_views.MOST_PICTURES} reference photos, "
+            "including the product photos, this shot's panel, cast portraits and place."
+        )
     if previous is not None and isinstance(previous.output, dict):
         key = str(previous.output["file"])
         prompt = str(previous.handoff["prompt"])
         wide_key = str(previous.handoff["details"]["wide_key"])
         panel_key = str(previous.handoff["details"]["panel_key"])
-        cast = _cast(scene, tool, len(photos) + 2)
+        cast = _cast(scene, tool, first_cast)
     else:
+        if call.model_calls.filter(
+            purpose=SHOT_PURPOSE, error__startswith=f"{BlockedBySafetyFilter.__name__}:"
+        ).exists():
+            raise Refused(SHOT_REFUSED)
         if step.prompt:
             raise DrawRequestInterrupted
         wide_key = wide_picture(scene.job, group)
         panel_key = _kept_panel(group["group"], scene.number) or cut_panel(
             wide_key, len(group["shots"]), tool.index
         )
-        cast = _cast(scene, tool, len(photos) + 2)
-        files = [photo.file for photo in photos] + [panel_key] + [photo.file for photo in cast]
+        cast = _cast(scene, tool, first_cast)
+        files = [
+            *(photo.file for photo in photos),
+            panel_key,
+            *(photo.file for photo in [*others, *cast]),
+        ]
         lines = [
             *(photo.line for photo in photos),
             PANEL_LINE.format(number=len(photos) + 1),
-            *(photo.line for photo in cast),
+            *(photo.line for photo in [*others, *cast]),
         ]
         description, *rest = _shot_lines(each, "shot")
         prompt = with_ad_look(
@@ -574,6 +618,8 @@ def draw_shot(step: SceneStep) -> ProducedItem:
                     f"People, place and light: {group['people_place_light']}",
                     f"This shot: {description}",
                     *rest,
+                    f"Product setting: {scene.product_setting}" if scene.product_setting else "",
+                    f"Shot distance: {scene.distance}." if scene.distance else "",
                     CHANGE_LINE.format(change=tool.change) if tool.change else "",
                     product_look.drawing_line(scene.job),
                     PRODUCT_DESIGN_LINE,
@@ -606,9 +652,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
                 notices.post_refused_by_the_filter(
                     scene.job, "the scene's selected photos", "no starting picture was drawn"
                 )
-                raise Refused(
-                    "The picture model's safety filter refused these photos or this picture."
-                ) from None
+                raise Refused(SHOT_REFUSED) from None
     ruling = check(
         scene.job,
         key,
@@ -627,7 +671,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         # The panel is kept in the form, never among the sent photos: a sent picture with no
         # library number reads as a drawn place, and filming would then call the starting
         # picture out of date (jobs.scene_pictures.matches).
-        photos=[*photos, *cast],
+        photos=[*photos, *others, *cast],
         colour=colour,
         form={
             "description": tool.description,

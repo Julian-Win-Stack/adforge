@@ -20,11 +20,19 @@ from agents.replan_go import MAKING_A_REPLAN
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, turn
-from gateway.types import StepFinished, UnusableReply
+from gateway.types import BlockedBySafetyFilter, StepFinished, UnusableReply
 from jobs import product_look
 from jobs.as_the_product import LINE as PRODUCT_LINE
 from jobs.library import PagePhoto, PictureLabel, Side, add_to_library
-from jobs.models import Job, LibraryItem, ProducedItem, Product, Scene, SceneAgentRun
+from jobs.models import (
+    Job,
+    LibraryItem,
+    ProducedItem,
+    Product,
+    Scene,
+    SceneAgentRun,
+    SceneStep,
+)
 
 from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, handoffs, results_of
 from .test_one_agent_film import film
@@ -159,7 +167,7 @@ def test_four_shots_draw_one_wide_guide_then_four_checked_full_size_starting_pic
     }
     assert all(item.file not in set(wide_key) for item in pictures.values())
     assert not LibraryItem.objects.filter(file__in=set(wide_key)).exists()
-    assert "4 equal tall panels side by side" in wide["prompt"]
+    assert wide["details"]["scenes"] == [1, 2, 3, 4]
     assert PEOPLE in wide["prompt"]
 
 
@@ -179,8 +187,7 @@ def test_each_full_size_shot_sends_the_real_photo_first_and_its_uncut_panel_seco
         assert height == 300 and 90 <= width <= 100
         lines = request["prompt"].splitlines()
         assert lines[0].startswith("Image 1:") and PRODUCT_LINE in lines[0]
-        assert lines[1].startswith("Image 2: the guide for this shot, cut from a wide picture")
-        assert "not from this guide" in lines[1]
+        assert lines[1] == product_shots.PANEL_LINE.format(number=2)
         assert request["prompt"].rstrip().endswith(f"{look}\n{PRODUCT_DESIGN_LINE}")
         assert request["details"]["panel_index"] == index
     pictures = starting_pictures()
@@ -214,7 +221,7 @@ def test_six_shots_draw_two_wide_pictures_the_second_guided_by_the_first(
     first, second = handoffs(product_shots.WIDE_PURPOSE)
     first_key = product_shots.drawn_wide(first["details"]["group"])
     assert second["pictures"][-1] == first_key
-    assert "an earlier wide picture of this ad's shots" in second["prompt"]
+    assert product_shots.GUIDE_LINE.format(number=len(second["pictures"])) in second["prompt"]
     assert first_key not in first["pictures"]
     assert sorted(starting_pictures()) == [1, 2, 3, 4, 5, 6]
 
@@ -278,7 +285,9 @@ def test_a_redo_draws_only_that_shot_again_from_its_same_panel_with_the_change(
     assert again["details"]["scene"] == 2
     assert again["pictures"][1] == first_two["pictures"][1]
     assert "Turn the handle to the left." in again["prompt"]
-    assert "the change wins" in again["prompt"]
+    assert (
+        product_shots.CHANGE_LINE.format(change="Turn the handle to the left.") in again["prompt"]
+    )
     after = starting_pictures()
     assert after[2].pk != before[2].pk
     assert form(after[2])["wide"]["redo_change"] == "Turn the handle to the left."
@@ -373,12 +382,12 @@ def test_a_shot_naming_a_pieces_photo_sends_that_photo_as_the_product(
     side = LibraryItem.objects.get(number=2).file
     first, second = handoffs(product_shots.SHOT_PURPOSE)
     assert second["pictures"][0] == side
-    assert "This shot shows the piece in library photo 2." in second["prompt"]
+    assert product_shots.PIECE_LINE.format(what="shot", number=2) in second["prompt"]
     assert side not in first["pictures"]
     [wide] = handoffs(product_shots.WIDE_PURPOSE)
     assert side in wide["pictures"]
     assert "Panel 2 (from the left)" in wide["prompt"]
-    assert "the piece in library photo 2" in wide["prompt"]
+    assert product_shots.PIECE_LINE.format(what="panel", number=2) in wide["prompt"]
 
 
 @pytest.mark.usefixtures("six_scenes")
@@ -397,6 +406,36 @@ def test_with_a_failed_look_line_the_shots_are_drawn_without_it(
     assert len(requests) == 3
     assert all(start not in each["prompt"] for each in requests)
     assert len(starting_pictures()) == 2
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_the_owners_photo_for_a_scene_goes_after_the_panel(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    Scene.objects.filter(number=1).update(scene_pictures=[{"number": 2, "for": "content"}])
+    drawn(fake_model, say, steps, shots(1, 2))
+
+    side = LibraryItem.objects.get(number=2).file
+    first, second = handoffs(product_shots.SHOT_PURPOSE)
+    assert first["pictures"][2] == side
+    assert first["prompt"].splitlines()[2].startswith("Image 3:")
+    assert side not in second["pictures"]
+    assert starting_pictures()[1].sent is not None
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_wide_picture_the_safety_filter_refuses_is_asked_once_for_its_shots(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.respond(product_shots.WIDE_PURPOSE, BlockedBySafetyFilter("content_policy"))
+    drawn(fake_model, say, steps, shots(1, 2, 3, 4))
+
+    assert len(handoffs(product_shots.WIDE_PURPOSE)) == 1
+    assert not handoffs(product_shots.SHOT_PURPOSE)
+    failed = SceneStep.objects.filter(tool_call__tool=product_shots.SHOT_TOOL)
+    assert failed.count() == 4
+    assert all(product_shots.WIDE_REFUSED in step.result for step in failed)
+    assert not starting_pictures()
 
 
 # --- What the Producer is told ----------------------------------------------------------------
@@ -463,8 +502,6 @@ def test_a_pause_cancels_shots_not_yet_taken(
     assert len(steps.held) == 2
 
     api.post(f"/api/sessions/{session_id}/pause/")
-
-    from jobs.models import SceneStep
 
     assert set(
         SceneStep.objects.filter(tool_call__tool=product_shots.SHOT_TOOL).values_list(
