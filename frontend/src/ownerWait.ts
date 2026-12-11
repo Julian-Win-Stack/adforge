@@ -4,9 +4,8 @@
 /** The first Ideas card is on its way after the owner's product link. */
 export type OwnerWait = { for: "ideas" };
 
-/** Minutes told for the first Ideas card: median 141 s on 16 real chats, Dec 6 to 7 2026. */
-export const IDEAS_MINUTES = 2;
-/** The row's clock past this many seconds says the ideas are late. */
+/** The clock past this many seconds says the ideas are late: the first Ideas card took a
+ * median 141 s on 16 real chats, Dec 6 to 7 2026. No time is promised before that. */
 export const IDEAS_LATE_SECONDS = 150;
 
 export const LATE_LINE = "Taking a bit longer than usual. Still working.";
@@ -23,10 +22,10 @@ export function ownerWaitOf(header: string | null): OwnerWait | null {
   }
 }
 
-/** The working row's head line while the ideas are on their way, `seconds` into its clock. */
-export function ideasHeadLine(seconds: number): string {
-  if (seconds > IDEAS_LATE_SECONDS) return LATE_LINE;
-  return `Your three ideas arrive in about ${IDEAS_MINUTES} minutes`;
+/** The line shown while the ideas are on their way, `seconds` into the clock: the late line
+ * once they run late, else none. */
+export function ideasLateLine(seconds: number): string | null {
+  return seconds > IDEAS_LATE_SECONDS ? LATE_LINE : null;
 }
 
 /* The ads wait: measured Dec 2026, three ads made side by side took about 15 minutes,
