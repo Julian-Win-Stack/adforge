@@ -258,3 +258,26 @@ test("words typed in the Whole ad box hold the reload until they are cleared", a
   await settle();
   expect(reload).toHaveBeenCalledTimes(1);
 });
+
+test("a playing video holds the reload until it pauses", async () => {
+  served = async () => Response.json({ version: "v1" });
+  const reload = vi.fn();
+  render(
+    <>
+      <video data-testid="ad" />
+      <NewVersionBar current="v1" reload={reload} />
+    </>,
+  );
+  await settle();
+  const video = screen.getByTestId("ad") as HTMLVideoElement;
+  let paused = false;
+  Object.defineProperty(video, "paused", { get: () => paused });
+
+  await deploy();
+  expect(reload).not.toHaveBeenCalled();
+  expect(screen.getByText("A new version is ready.")).toBeTruthy();
+
+  paused = true;
+  fireEvent(video, new Event("pause"));
+  expect(reload).toHaveBeenCalledTimes(1);
+});

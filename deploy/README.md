@@ -169,7 +169,7 @@ alone until the branch moves again.
 Open tabs pick up a deploy by themselves. Each frontend build stamps its own version into the
 page and into `/version.json`; an open tab reads that file every 5 minutes and when it is shown
 again. On a new version it reloads, same address and chat, as soon as nothing is being sent or
-uploaded and no box holds unsent words, photos or marks; until then it shows an "A new version
+uploaded, no video is playing and no box holds unsent words, photos or marks; until then it shows an "A new version
 is ready." bar with a Reload button. It reloads only once for a version, so a half-done deploy
 can't loop it. Caddy serves everything outside `/assets/` with `Cache-Control: no-cache`, so a
 reload always gets the newest page. Code: `frontend/src/newVersion.ts`.

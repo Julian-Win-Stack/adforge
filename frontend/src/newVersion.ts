@@ -1,8 +1,8 @@
 // Moving an open tab to the new app after a deploy (issue #1581). Each build stamps its own
 // version into the bundle and into /version.json beside index.html. An open tab asks for that
 // file every few minutes and whenever it is shown again; when the served version differs, it
-// reloads by itself at a safe moment: no send or upload on its way, and nothing typed, picked
-// or marked that hasn't been sent. Until then a small bar offers a Reload button.
+// reloads by itself at a safe moment: no send or upload on its way, no video playing, and
+// nothing typed, picked or marked that hasn't been sent. Until then a small bar offers a Reload button.
 import { useEffect, useState } from "react";
 
 declare const __APP_VERSION__: string;
@@ -25,9 +25,16 @@ function changed() {
   listeners.forEach((listener) => listener());
 }
 
-/** Whether nothing would be lost by reloading now. */
+/** Whether a video on the page is playing: a reload would cut it off mid-play. */
+function videoPlaying(): boolean {
+  return Array.from(document.querySelectorAll("video")).some(
+    (video) => !video.paused && !video.ended,
+  );
+}
+
+/** Whether nothing would be lost or cut off by reloading now. */
 export function safeToReload(): boolean {
-  return sending === 0 && holds.size === 0;
+  return sending === 0 && holds.size === 0 && !videoPlaying();
 }
 
 /** Calls `listener` whenever a send starts or ends or a box gains or loses unsent work. */
@@ -139,7 +146,16 @@ export function useNewVersion(
       reloadFor(newer, reload);
     };
     tryNow();
-    return onSafetyChange(tryNow);
+    const stop = onSafetyChange(tryNow);
+    // A video that stops or ends may make it safe. Media events don't bubble, so listen on
+    // the way down.
+    document.addEventListener("pause", tryNow, true);
+    document.addEventListener("ended", tryNow, true);
+    return () => {
+      stop();
+      document.removeEventListener("pause", tryNow, true);
+      document.removeEventListener("ended", tryNow, true);
+    };
   }, [newer, reload]);
 
   return newer;
