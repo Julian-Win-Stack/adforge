@@ -766,6 +766,8 @@ def fake_model(
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
     fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
     fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
+    fake.answer_unscripted(product_look.BOX_PURPOSE, lambda _: DRAWN_PRODUCT_FOUND)
+    fake.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
     with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
@@ -810,6 +812,24 @@ LOOK_WRITTEN = {
     "sides": "front and side; no photo shows the bottom",
     "anything_else": "",
     "use_line": "An adult holds it by the handle and drinks from it.",
+    "measures": [{"name": "mug width / mug height", "share": 0.95}],
+}
+# The look test's calls, answered for every test that doesn't script them: the product fills
+# the test picture's middle and is drawn as it really is, so the first round passes.
+DRAWN_PRODUCT_FOUND = {"box": {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}}
+LOOK_MATCHES = {
+    **{
+        part: {"same": True, "what_differs": ""}
+        for part in (
+            "parts",
+            "depth",
+            "edges_and_surface",
+            "joins",
+            "missing",
+            "colour_and_material",
+            "printed_words",
+        )
+    },
     "measures": [{"name": "mug width / mug height", "share": 0.95}],
 }
 
@@ -1661,6 +1681,8 @@ class OpenAIText(FakeModel):
         self.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
         self.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
         self.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
+        self.answer_unscripted(product_look.BOX_PURPOSE, lambda _: DRAWN_PRODUCT_FOUND)
+        self.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
 
     def complete[Out: BaseModel](
         self, request: ModelRequest[Out], *, on_openai: bool = False
@@ -1671,6 +1693,8 @@ class OpenAIText(FakeModel):
             product_card.PURPOSE,
             product_look.MEASURE_PURPOSE,
             product_look.PURPOSE,
+            product_look.BOX_PURPOSE,
+            product_look.COMPARE_PURPOSE,
         ):
             return super().complete(request, on_openai=on_openai)
         return self._openai.complete(request, on_openai=on_openai)
