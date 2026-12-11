@@ -382,14 +382,29 @@ _Avoid_: Product description, look (the ad's **Look** is something else)
 **Writer** (of the look line):
 The model call that writes the look line. It is not the Producer.
 
-**Real photo** (of the product, for the look line):
-A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line.
+**Real photo** (of the product):
+A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line or sent as the product. Only real photos go to the picture model as the product, never repainted.
+_Avoid_: Reference (for these), source photo
 
 **Measuring photo**:
 The one real photo the look line's proportions are measured on: the one that shows the product largest and sharpest, front on, in its true colour.
 
 **Measuring cut**:
 The product cut out of the measuring photo and enlarged, so the writer can read its proportions.
+
+**Test picture** (of the look line):
+A picture drawn from the look line only to test it, never put in the library or a scene: the product close in a hand, or in use at its real size. Each round of the test draws both at once.
+_Avoid_: Test drawing, preview
+
+**Wide picture** (of an ad's product shots):
+One picture that holds an ad's product shots side by side, each in its own tall panel, drawn by `draw_product_shots` as a guide for the people, clothes, room and light. Never filmed, never checked, never cut into a starting picture and never put in the library. Two to four shots share one; five or more go in a second that gets the first as its guide.
+_Avoid_: Contact sheet, grid
+
+**Panel**:
+One shot's part of the wide picture, cut out as it is (the dividing line trimmed) and not enlarged. Sent as a guide, after the real photos, when that shot is drawn alone at full size; a redo of the shot is drawn from the same panel.
+
+**Comparer**:
+The model call that sets the product drawn in a test picture beside the real one, cut to the same height, and says for each fixed part whether it is the same and reads each measure. Code, not the comparer, decides whether a round passes.
 
 **Product photo**:
 A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.

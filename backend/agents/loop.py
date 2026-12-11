@@ -65,7 +65,7 @@ from jobs.presenter_words import presenter_words
 from jobs.reference_photos import ReferencePhotoUnusable
 
 from . import card_words, cut, execution_boundary, fold, picture_budget, producer_history
-from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall
+from .models import AUTOMATIC_PAGE_CALL, RefusedPicture, SystemNote, ToolCall, step_agents
 
 logger = logging.getLogger(__name__)
 
@@ -1849,7 +1849,9 @@ def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
     )
     return (
         SceneStep.objects.filter(
-            tool_call__session=session, tool_call__agent=agent.name, finished_at__isnull=False
+            tool_call__session=session,
+            tool_call__agent__in=step_agents(agent.name),
+            finished_at__isnull=False,
         )
         .exclude(status=SceneStep.Status.CANCELLED, result="")
         .exclude(Q(scene__job__dropped_at__isnull=False) & unread_at_drop)

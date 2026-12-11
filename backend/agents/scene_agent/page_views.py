@@ -19,7 +19,6 @@ from adforge import file_store
 from chat.models import Message
 from jobs import (
     cut_and_send,
-    face_swap,
     library_items,
     notices,
     product_options,
@@ -121,7 +120,8 @@ def added(
         )
     return [
         SelectedPhoto(
-            file=face_swap.for_scene(scene, view.sent).file,
+            # A real photo of the product goes as it is, never face-swapped (#1556).
+            file=view.sent.file,
             line=f"Image {number}: {_drawing_line(view, colour)}",
             library_number=view.number,
             original_file=view.item.file,

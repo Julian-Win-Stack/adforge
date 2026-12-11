@@ -9,6 +9,7 @@ from chat import messages
 from chat.models import Message
 from gateway.models import ModelCall
 from jobs import (
+    as_the_product,
     library,
     library_items,
     notices,
@@ -20,7 +21,7 @@ from jobs import (
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PACKAGING_FACT
 
-from . import one_agent_scenes, reusable_media, shop_photo_detail, step_signals
+from . import one_agent_scenes, product_shots, reusable_media, shop_photo_detail, step_signals
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import shop_photo_refusal
@@ -332,14 +333,22 @@ def edit_picture(step: SceneStep) -> ProducedItem:
     reusable_media.check_ancestry(step.scene, [step.picture.file])
     recover_picture(step, "draw_scene_picture")
     tool = EditScenePicture.model_validate(step.tool_call.arguments)
-    picks, _, _ = one_agent_scenes.DrawScenePicture(
+    picks, _, changes = one_agent_scenes.DrawScenePicture(
         scene=tool.scene,
         real_size="",
         product_words=one_agent_scenes.NONE_IN_VIEW,
         description=tool.change,
     ).references(step.scene)
     return draw_starting_picture(
-        step.tool_call, tool.edit(), picks, editing=step.picture, step=step
+        step.tool_call,
+        tool.edit(),
+        picks,
+        editing=step.picture,
+        step=step,
+        # Of the drawing's changes only those about the product photos concern an edit.
+        code_changes=tuple(
+            change for change in changes if change.startswith(as_the_product.CHANGES)
+        ),
     )
 
 
@@ -352,6 +361,8 @@ def starting_picture_work(step: SceneStep) -> ProducedItem:
             raise
     if step.tool_call.tool == EditScenePicture.name:
         return edit_picture(step)
+    if step.tool_call.tool == one_agent_scenes.PRODUCT_SHOT_TOOL:
+        return product_shots.draw_shot(step)
     return one_agent_scenes.draw(step)
 
 

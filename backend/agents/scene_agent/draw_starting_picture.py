@@ -19,6 +19,7 @@ from gateway.gateway import EDIT_SIZE, draw_picture, edit_picture
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
+    as_the_product,
     cut_and_send,
     face_swap,
     library_items,
@@ -61,6 +62,9 @@ class Pick(BaseModel):
         description="True only when redrawing the shop model from the original shop photo "
         "named in this drawn using shot, to keep the person, clothes, setting and product.",
     )
+    # Set by code, never by the Producer: a real photo sent as the product, in the form
+    # jobs.as_the_product gives (#1556).
+    as_product: bool = False
 
 
 class ProsePicture(BaseModel):
@@ -199,6 +203,8 @@ def draw_starting_picture(
         item = (
             original
             if pick.whole_shop_model
+            else as_the_product.sent_as(scene.job, original)
+            if pick.as_product
             else swapped(scene, list(originals.values()), original)
         )
         photos.append(

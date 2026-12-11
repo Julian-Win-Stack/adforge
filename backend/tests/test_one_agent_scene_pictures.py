@@ -24,7 +24,7 @@ from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Session
 from gateway.fake import FakeModel, meanwhile, turn
 from gateway.types import StepFinished
-from jobs import library_items, notices, on_screen_check, plan_form
+from jobs import library_items, notices, on_screen_check, plan_form, product_look
 from jobs.library import OwnerPart, PagePhoto, PictureLabel, Side, add_to_library, library_of
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
@@ -434,17 +434,20 @@ def test_restarting_a_draw_with_no_provider_receipt_never_resubmits_it(
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("produce", turn(calls=[draw()]))
     fake_model.respond("draw_scene_picture", WorkerStopped())
+    # The look line and its test pictures are made before the scene is drawn.
+    product_look.ensure(Job.objects.get())
+    asked_before, made_before = len(fake_model.edits_asked), fake_model.edits
     say("Draw the first scene.")
 
     with pytest.raises(WorkerStopped):
         steps.run_next()
-    assert len(fake_model.edits_asked) == 1
-    assert fake_model.edits == 0
+    assert len(fake_model.edits_asked) == asked_before + 1
+    assert fake_model.edits == made_before
 
     tasks.carry_on_after_the_worker_starts()
     steps.run_held()
 
-    assert len(fake_model.edits_asked) == 1
+    assert len(fake_model.edits_asked) == asked_before + 1
     [result] = recent_results(fake_model)
     assert "before its result was saved" in result.text
     assert "may have been billed" in result.text
@@ -459,7 +462,7 @@ def test_restarting_a_draw_with_no_provider_receipt_never_resubmits_it(
     say("Please draw it again.")
     steps.run_held()
 
-    assert len(fake_model.edits_asked) == 2
+    assert len(fake_model.edits_asked) == asked_before + 2
     assert recent_results(fake_model)[-1].pictures
 
 

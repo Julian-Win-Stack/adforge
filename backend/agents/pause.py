@@ -28,7 +28,7 @@ from jobs.models import Job, SceneStep
 from . import cut, page_video_watch, step_signals
 from .loop import PAUSE_NOTE_ENDS, PAUSE_NOTE_TOLD
 from .loop import PAUSE_NOTE_OPENS as PAUSE_NOTE_OPENS
-from .models import SystemNote
+from .models import SystemNote, step_agents
 from .one_agent_scenes import MAKING_STEPS
 from .producer import PRODUCER, STEP_NAMES
 
@@ -67,7 +67,7 @@ def pause(session: Session) -> None:
         cut.raise_stamp(locked)
         running = SceneStep.objects.filter(
             tool_call__session=session,
-            tool_call__agent=PRODUCER.name,
+            tool_call__agent__in=step_agents(PRODUCER.name),
             status=SceneStep.Status.RUNNING,
         )
         # A fix's step queued again to carry it on (with the shop owner's answer, or after an

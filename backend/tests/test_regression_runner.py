@@ -31,7 +31,7 @@ from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
 from gateway.types import RefusedForMoney, Turn
 from jobs import firecrawl as page_firecrawl
-from jobs import words_page
+from jobs import product_look, words_page
 from jobs.models import Job, ProducedItem, SceneStep
 from jobs.notices import warnings_for_ad
 from jobs.pace import h3_clip_seconds
@@ -220,7 +220,12 @@ def test_a_saved_link_reaches_a_checked_plan_and_durable_outputs_before_any_pict
     assert job.scenes.count() == 3
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.PORTRAIT).exists()
     assert not SceneStep.objects.exists()
-    assert not ModelCall.objects.filter(model__startswith="gpt-image").exists()
+    # No picture is made but the look line's test pictures, drawn as the page is read.
+    assert not (
+        ModelCall.objects.filter(model__startswith="gpt-image")
+        .exclude(purpose=product_look.TEST_PURPOSE)
+        .exists()
+    )
     assert job.session is not None
     assert not job.session.producer_running
     assert job.session.messages.filter(answers_plan_card__isnull=False).count() == 2

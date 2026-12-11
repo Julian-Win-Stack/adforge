@@ -444,11 +444,6 @@ def test_a_drawn_scene_only_uses_a_saved_person_when_that_scene_names_them(
     [drawing] = handoffs("draw_scene_picture")
     assert action in drawing["prompt"] and clip.sent and action in clip.sent["prompt"]
     assert (portrait.file in drawing["pictures"]) == saved_person
-    if saved_person:
-        inputs = [swap["pictures"] for swap in handoffs("swap_face")]
-        assert [photo.file, portrait.file] in inputs
-        assert all(pictures[1] == portrait.file for pictures in inputs)
-        assert photo.file not in drawing["pictures"]
-    else:
-        assert "swap_face" not in paid_for()
-        assert photo.file in drawing["pictures"]
+    # The shop's real photo goes as the product as it is, never face-swapped (#1556).
+    assert "swap_face" not in paid_for()
+    assert photo.file in drawing["pictures"]

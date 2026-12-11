@@ -17,6 +17,7 @@ MAKING_A_REPLAN = (
     "create_person",
     "create_music",
     "draw_scene_picture",
+    "draw_product_shots",
     "film",
     "start_scene_agent",
     "pass_note",

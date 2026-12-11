@@ -20,8 +20,16 @@ from chat import messages
 from chat.models import Attachment
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
+from jobs import (
+    as_the_product,
+    cut_and_send,
+    library_items,
+    owner_parts,
+    scene_pictures,
+    scene_references,
+    work,
+)
 from jobs import cast as ad_cast
-from jobs import library_items, owner_parts, scene_pictures, scene_references, work
 from jobs.models import (
     PLAN_CHOICES,
     PRODUCT_FRAME_CHOICES,
@@ -64,6 +72,8 @@ MAKING_STEPS = (
     SceneStep.Kind.FILM_SCENE,
 )
 DEFAULT_TAKE = "Match this picture."
+# Code's own call for one shot of draw_product_shots (agents.product_shots).
+PRODUCT_SHOT_TOOL = "draw_product_shot"
 # A model fact, told where the Producer writes a drawing (ADR 0030).
 LOOK_FACT = (
     "Code adds the shop's real photos of the product and the product's written look (the "
@@ -73,6 +83,7 @@ LOOK_FACT = (
     "descriptions to choose from."
 )
 WEARER_TAKE = "Use their saved whole-person picture."
+PERSON_ONLY = "This picture is for the person only: do not take the product from it."
 WEARER_PICK_GUIDANCE = (
     "Pick each cast member who wears the product in this scene so a close or cropped shot "
     "comes from their saved whole-person picture."
@@ -389,7 +400,7 @@ def drawn_words(picture: ProducedItem) -> str:
         if step.tool_call.tool == "edit_scene_picture":
             current = step.picture
             continue
-        if step.tool_call.tool == DRAW_PURPOSE:
+        if step.tool_call.tool in (DRAW_PURPOSE, PRODUCT_SHOT_TOOL):
             return listed_words(step.tool_call.arguments.get("product_words"))
         return ""
     return ""
@@ -565,10 +576,14 @@ class DrawScenePicture(AdTool):
                 hard_list.refuse_part_picture_elsewhere(scene, [number])
                 picks.append(Pick(item=number, take=f"Use this to show {saved.for_}."))
                 named.add(number)
+        product = as_the_product.chosen(
+            scene.job, planned, leave_out=excluded, colour=cut_and_send.planned_colour(scene)
+        )
+        changes.extend(product.changes)
         picks.extend(
-            Pick(item=number, take="The ad's product. Match its design, colours and lettering.")
-            for number in planned
-            if number not in named and number not in excluded
+            Pick(item=item.number, take=product.line(item), as_product=True)
+            for item in product.photos
+            if item.number not in named
         )
         part = owner_parts.part_picture(scene)
         if part is not None and part.number not in named and part.number not in excluded:
@@ -607,7 +622,7 @@ class DrawScenePicture(AdTool):
         for name, item in portraits.items():
             member = cast.get(name)
             identity = f" ({member.identity()})" if member is not None else ""
-            label = f"Match the face and appearance of cast member {name}{identity}. "
+            label = f"Match the face and appearance of cast member {name}{identity}. {PERSON_ONLY} "
             carried.append((item, label + directions.get(name, "")))
         if len(picks) + len(carried) + part_slot > page_views.MOST_PICTURES:
             raise Refused(

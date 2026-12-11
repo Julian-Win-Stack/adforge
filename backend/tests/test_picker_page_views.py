@@ -24,7 +24,6 @@ from .library_photos import label, page_photo
 from .test_one_agent_film import film
 from .test_page_views_to_the_judge import page_draw, page_views_plan  # noqa: F401
 from .test_producer_broll import BROLL_PLAN
-from .test_scene_face_swap import FACE_PASSES
 from .test_write_plan import free_scene_from
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -302,7 +301,7 @@ def test_a_page_photo_whose_file_is_gone_is_never_shown_to_the_picker_or_sent(
     assert any("side picker" in note and f": {back}." in note for note in notes), notes
 
 
-def test_a_strangers_face_in_a_views_crop_is_swapped_for_the_presenter(
+def test_a_strangers_face_in_a_views_crop_goes_as_it_is_never_swapped(
     fake_model: FakeModel,
     page_views_plan: None,  # noqa: F811
     producer: ScriptedProducer,
@@ -312,19 +311,17 @@ def test_a_strangers_face_in_a_views_crop_is_swapped_for_the_presenter(
         "Show our presenter in scene 2.",
         ("edit_scene", {"scene": 2, "scene_plan": free_scene_from(scene)}),
     )
-    fake_model.answer_unscripted("check_face_swap", lambda _: FACE_PASSES)
     back = big_photo(BACK_WORDS, face=True)
     fake_model.respond("pick_side_photos", answer(("back", [back]), boxes={back: BOX}))
     producer.told("Draw scene 2.", page_draw())
     producer.steps.run_held()
 
+    # A real photo of the product is never redrawn before it is sent (#1556).
     crop = LibraryItem.objects.get(source={"came_from": "true_crop", "of": back})
-    (swap,) = handoffs("swap_face")
-    assert swap["pictures"][0] == crop.file
-    swapped = LibraryItem.objects.get(source__came_from="face_swapped", source__of=crop.number)
+    assert not handoffs("swap_face")
     [draw] = handoffs("draw_scene_picture")
-    assert swapped.file in draw["pictures"] and crop.file not in draw["pictures"]
-    assert swapped.file in check_images()
+    assert crop.file in draw["pictures"]
+    assert crop.file in check_images()
 
 
 def test_one_photo_ranked_for_two_sides_goes_once_and_bad_ranks_are_told(
