@@ -63,6 +63,8 @@ FOR_THE_OWNER = {
     # The free ad limit stopped an ad the owner asked for (spec #1535).
     "ad_limit_reached",
     "product_option_without_photo",
+    # How the app read the product, shown once with the first plan card to correct (#1558).
+    "product_look_shown",
 }
 
 

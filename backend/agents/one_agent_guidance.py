@@ -112,8 +112,8 @@ TOOLS = {
     ),
     "set_place": "Use this to give a scene a place or to edit the place it has.",
     "correct_product_card": (
-        "Save the owner's correction to the product name, brand, real size or physical "
-        "behaviour before starting work that uses it."
+        "Save the owner's correction to the product name, brand, real size, physical "
+        "behaviour or look line before starting work that uses it."
     ),
     "correct_owner_part": (
         "Film already approved shots "
