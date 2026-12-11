@@ -212,6 +212,10 @@ PRODUCT_LOOK_TEST_FAILED = _developer("product_look_test_failed", product_wide=T
 PRODUCT_LOOK_WITHOUT_CARD = _developer(
     "product_look_without_card", failure=False, product_wide=True
 )
+# The look line shown to the owner with the first plan card, once per chat, to correct.
+PRODUCT_LOOK_SHOWN = _owner("product_look_shown", failure=False, product_wide=True)
+# The look line couldn't be posted in the owner's chat.
+PRODUCT_LOOK_NOT_SHOWN = _developer("product_look_not_shown", product_wide=True)
 SHOP_LOGO_MISSING = _developer("shop_logo_missing", failure=False, product_wide=True)
 PAGE_BRANDING_FAILED = _developer("page_branding_failed", product_wide=True)
 PAGE_BRANDING_RECOVERED = _developer("page_branding_recovered", failure=False, product_wide=True)

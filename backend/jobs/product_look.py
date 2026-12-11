@@ -27,7 +27,7 @@ from gateway.types import Handoff, Image
 
 from . import job_locks, library_items, notices, page, product_card, product_options
 from .library import LibraryEntry, library_of
-from .models import Job, Product
+from .models import Job, PlanCard, Product
 from .threads import closing_its_connection
 
 logger = logging.getLogger(__name__)
@@ -51,6 +51,11 @@ MEASURING_SIDE = 1536
 # The cut keeps this share of the product's box around it on each side.
 CUT_MARGIN = 0.06
 DRAWING_LINE = "What the product looks like in the shop's real photos: {look}"
+# What the shop owner is shown with the first plan card, once per chat.
+OWNER_LINE = (
+    "How I read your product from its photos (I add this to every picture I draw of it; tell "
+    "me if anything is wrong and I'll fix it):\n{look}"
+)
 # A measure read on a test picture may be this far from the real one, relative (Julian, Dec 10
 # 2026: a starting number).
 TOLERANCE = 0.15
@@ -166,6 +171,10 @@ PART_LABELS = {
     "sides": "Sides the photos show",
     "anything_else": "Anything else",
 }
+# Each part's name as the Producer may give it when correcting it: its field name, or its label.
+PART_NAMES = {"what_it_is": "What it is", **PART_LABELS}
+# The one part the owner's correction may empty.
+EMPTIABLE_PART = "anything_else"
 
 _writing = ThreadPoolExecutor(max_workers=2, thread_name_prefix="product-look")
 
@@ -205,6 +214,9 @@ class LookParts(BaseModel):
     printed_words: str
     sides: str
     anything_else: str = ""
+
+
+NO_PARTS = LookParts.model_validate(dict.fromkeys(LookParts.model_fields, ""))
 
 
 class WrittenLook(LookParts):
@@ -294,7 +306,8 @@ class Written:
 def joined(parts: LookParts) -> str:
     """The look line: the one-line "what it is", then each part in order under its label; an
     empty part is left out."""
-    lines = [" ".join(parts.what_it_is.split()).rstrip(".") + "."]
+    first = " ".join(parts.what_it_is.split()).rstrip(".")
+    lines = [f"{first}."] if first else []
     for name, label in PART_LABELS.items():
         text = " ".join(str(getattr(parts, name)).split()).rstrip(".")
         if text:
@@ -411,7 +424,9 @@ def ensure(job: Job) -> str:
             parts = test.run()
         kept = _keep_unless_ready(product, parts)
         test.report(kept)
-        return look_of(Product.objects.get(pk=product.pk))
+    # A plan card shown while it was written left the owner's message to whoever saves it.
+    _shown_once_planned(job)
+    return look_of(Product.objects.get(pk=job.product_id))
 
 
 def _now() -> float:
@@ -916,13 +931,92 @@ def _keep_unless_ready(product: Product, parts: LookParts) -> bool:
 def change_part(product: Product, part: str, text: str) -> str:
     """Change one saved part of a ready look line and join the parts again; the others stay
     as they were. Gives the new look line."""
+    return change_parts(product, {part: text})
+
+
+def change_parts(product: Product, changes: dict[str, str]) -> str:
+    """Change the named saved parts (each a LookParts field) and join the parts again; every
+    part not named stays exactly as it was, and the look line is ready. Gives the new look
+    line."""
     with transaction.atomic():
         kept = Product.objects.select_for_update().get(pk=product.pk)
-        parts = saved_parts(kept)
-        if parts is None:
-            raise ValueError("the product has no written look line yet")
-        _keep(kept, parts.model_copy(update={part: " ".join(text.split())}))
+        # A look line that couldn't be written keeps only the parts named.
+        parts = saved_parts(kept) or NO_PARTS
+        _keep(
+            kept,
+            parts.model_copy(
+                update={part: " ".join(text.split()) for part, text in changes.items()}
+            ),
+        )
     return look_of(kept)
+
+
+def part_named(name: str) -> str | None:
+    """The LookParts field the Producer named, by its field name or its label, any case and
+    spacing; None for a name that is no part."""
+    wanted = " ".join(name.replace("_", " ").split()).casefold()
+    for part, label in PART_NAMES.items():
+        if wanted in (part.replace("_", " "), label.casefold()):
+            return part
+    return None
+
+
+def still_to_write(job: Job) -> bool:
+    """Whether the look line is being written, or will be written when next needed (blank,
+    with real photos in the library)."""
+    status = Product.objects.get(pk=job.product_id).product_look_status
+    return status == PENDING or (status == "" and bool(real_photos(job)))
+
+
+def show_with_the_plan(job: Job) -> None:
+    """Show the owner the look line once per chat when a plan card is shown: now when it is
+    ready, never when it failed. One not written yet is started (a no-op without real photos,
+    a wait behind a writer already running) and shown by whoever saves it (`ensure`), so the
+    plan card never waits and a worker restart can't lose the message."""
+    product = Product.objects.get(pk=job.product_id)
+    if _shown(product) or product.product_look_status == FAILED:
+        return
+    if product.product_look_status == READY:
+        _show_or_notice(job)
+    else:
+        start(job)
+
+
+def _show_or_notice(job: Job) -> None:
+    try:
+        _show(job)
+    except Exception as error:
+        logger.exception("Job %s: the look line wasn't shown to the owner", job.pk)
+        notices.post_notice(
+            Product.objects.get(pk=job.product_id),
+            notices.PRODUCT_LOOK_NOT_SHOWN,
+            f"The look line couldn't be shown to the owner: {error or type(error).__name__}",
+            Message.Level.PROBLEM,
+        )
+
+
+def _shown_once_planned(job: Job) -> None:
+    """Show a look line just saved, when the chat already has a plan card."""
+    if job.session_id is not None and PlanCard.objects.filter(session_id=job.session_id).exists():
+        _show_or_notice(job)
+
+
+def _show(job: Job) -> None:
+    """Post the look line in the owner's chat, unless the chat was shown it already."""
+    with transaction.atomic():
+        product = Product.objects.select_for_update().get(pk=job.product_id)
+        look = look_of(product)
+        if product.session_id is None or not look or _shown(product):
+            return
+        notices.post_notice(
+            product, notices.PRODUCT_LOOK_SHOWN, OWNER_LINE.format(look=look), Message.Level.INFO
+        )
+
+
+def _shown(product: Product) -> bool:
+    return any(
+        warning.get("kind") == notices.PRODUCT_LOOK_SHOWN.name for warning in product.warnings
+    )
 
 
 def saved_parts(product: Product) -> LookParts | None:
