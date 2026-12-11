@@ -1879,6 +1879,216 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   color: var(--danger);
 }
 
+/* The Ideas card while the agent writes it (spec #1567): the finished card's frame and places,
+   its words fading in, with an Ember dot where the agent is writing. */
+/* It stands where the finished card's message will: one message gap under the last. */
+.plan-card-writing {
+  margin-top: 18px;
+  transform-origin: top;
+  animation: plan-card-writing-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes plan-card-writing-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scaleY(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.plan-card-writing .plan-card-head {
+  min-height: 28px;
+}
+
+.plan-card-writing .plan-card-head .working-ring {
+  margin-top: 0;
+}
+
+.plan-card-writing-count {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.plan-card-writing-bar {
+  width: 22px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  transition: background 0.3s;
+}
+
+.plan-card-writing-bar[data-state="done"] {
+  background: var(--accent);
+}
+
+.plan-card-writing-bar[data-state="now"] {
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent) 50%, var(--surface-3) 50%);
+  background-size: 200% 100%;
+  background-position: 50% 0;
+  animation: plan-card-writing-bar 1.6s ease-in-out infinite alternate;
+}
+
+/* The bar being written fills and eases back, a third to four fifths of its length. */
+@keyframes plan-card-writing-bar {
+  from {
+    background-position: 70% 0;
+  }
+  to {
+    background-position: 20% 0;
+  }
+}
+
+/* The sentence in the finished card's look, so nothing changes colour when it arrives. */
+.plan-card-writing .plan-card-opens {
+  padding-top: 2px;
+  color: var(--text);
+}
+
+.plan-card-writing-clock {
+  margin-inline-start: auto;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The tick keeps its place, so the finished card's tick appears where the row already sits. */
+.plan-card-writing .plan-card-tick {
+  opacity: 0;
+}
+
+.plan-card-word {
+  animation: plan-card-word-in 350ms ease-out both;
+}
+
+@keyframes plan-card-word-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
+
+.plan-card-writing-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+  animation: plan-card-writing-dot 0.9s ease-in-out infinite;
+}
+
+/* While the opening is written, the dot sits at the end of its last line. */
+.plan-card-writing-opening[data-writing="true"] .prose > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+  animation: plan-card-writing-dot 0.9s ease-in-out infinite;
+}
+
+.plan-card-row-head > .plan-card-writing-dot:first-child {
+  margin-inline-start: 0;
+}
+
+@keyframes plan-card-writing-dot {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* An idea not started yet: soft grey bars with a slow sweep, never a blank gap. */
+.plan-card-ghost {
+  display: grid;
+  gap: 8px;
+  padding: 12px 12px 12px 44px;
+}
+
+.plan-card-ghost i {
+  display: block;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-2);
+  background-image: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 236, 214, 0.1) 50%,
+    transparent 65%
+  );
+  background-size: 220% 100%;
+  animation: working-sweep 1.6s linear infinite;
+}
+
+.plan-card-ghost i:nth-child(1) {
+  width: 34%;
+  height: 12px;
+}
+
+.plan-card-ghost i:nth-child(2) {
+  width: 92%;
+}
+
+.plan-card-ghost i:nth-child(3) {
+  width: 58%;
+}
+
+/* The finished card takes the writing card's place: its words stay put and only its controls
+   fade in. */
+.message.message-handed-over {
+  animation: none;
+}
+
+.message-handed-over .plan-card-tick,
+.message-handed-over .plan-card-pick,
+.message-handed-over .plan-card-why,
+.message-handed-over .plan-card-inner,
+.message-handed-over .plan-card-steps,
+.message-handed-over .plan-card-idea,
+.message-handed-over .plan-card-uses,
+.message-handed-over .plan-card-foot {
+  animation: plan-card-controls-in 400ms ease-out both;
+}
+
+@keyframes plan-card-controls-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plan-card-writing,
+  .plan-card-word,
+  .message-handed-over .plan-card-tick,
+  .message-handed-over .plan-card-pick,
+  .message-handed-over .plan-card-why,
+  .message-handed-over .plan-card-inner,
+  .message-handed-over .plan-card-steps,
+  .message-handed-over .plan-card-idea,
+  .message-handed-over .plan-card-uses,
+  .message-handed-over .plan-card-foot,
+  .plan-card-writing-dot,
+  .plan-card-writing-opening[data-writing="true"] .prose > :last-child::after,
+  .plan-card-writing-bar[data-state="now"],
+  .plan-card-ghost i {
+    animation: none;
+  }
+}
+
 .plan-card-foot {
   display: flex;
   align-items: center;
