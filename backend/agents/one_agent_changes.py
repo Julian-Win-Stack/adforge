@@ -1,20 +1,40 @@
 """File the owner's request before the Producer makes their changed scene."""
 
 import re
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
-from pydantic import Field
+from pydantic import Field, ModelWrapValidatorHandler, ValidationInfo, model_validator
 
 from chat.models import Message
-from jobs import card_versions
+from gateway.types import Image
+from jobs import card_versions, product_look
 from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from . import asked_changes, owner_quotes
-from .loop import Refused
+from .loop import Refused, ToolResult
 from .models import AskedChangeFiling, ToolCall
-from .producer_common import AdTool
+from .producer_common import AdTool, _a_planned_scene
 
+# The tool that answers about the look line when the owner says the product looks wrong
+# (agents.look_check), named where the scene's picture tools are refused until it is answered.
+CHECK_LOOK_TOOL = "check_product_look"
+LOOKS_WRONG_BOX = (
+    "Is the owner saying the product itself looks wrong in this scene: its shape, parts, "
+    "size, colour, how its parts join, or something on it that the real product does not "
+    "have? true or false. A wrong product comes from the look line code adds to every "
+    "drawing, so a yes hands you the look line and the real photos to check first."
+)
+LOOKS_WRONG_BLANK = (
+    "product_looks_wrong is empty. Say true when the owner says the product itself looks "
+    "wrong in this scene, false for any other change."
+)
+WAITS_FOR_LOOK_CHECK = (
+    "Scene {scene}'s product was filed as looking wrong. Answer check_product_look for scene "
+    "{scene} first: it fixes the look line or says it is right, and code then redoes this "
+    "scene's pictures."
+)
 SCENE_NOTE = re.compile(r"^(?:Ad ([1-9]\d*), )?Scene ([1-9]\d*):", re.MULTILINE | re.IGNORECASE)
 
 
@@ -30,14 +50,38 @@ class FileSceneChange(AdTool):
     quotes: list[str] = Field(min_length=1, description="Quote the owner's exact words.")
     asked_change: int | None = Field(default=None, description="An asked change already on file.")
     new_asked_change: str | None = Field(default=None, description="One sentence for a new result.")
+    product_looks_wrong: bool | None = Field(description=LOOKS_WRONG_BOX)
 
-    def run(self, call: ToolCall) -> str:
+    @model_validator(mode="wrap")
+    @classmethod
+    def _saved_without_the_box(
+        cls, data: Any, handler: ModelWrapValidatorHandler[FileSceneChange], info: ValidationInfo
+    ) -> FileSceneChange:
+        """A call saved before the box existed lacks it. Run again after a restart, it files
+        as it did then, with the box at no; a new call is refused a blank box in `run`."""
+        if (
+            isinstance(data, dict)
+            and "product_looks_wrong" not in data
+            and (info.context or {}).get("restarted")
+        ):
+            data = {**data, "product_looks_wrong": False}
+        return handler(data)
+
+    def run(self, call: ToolCall) -> str | ToolResult:
+        from .look_check import hand_over
         from .one_agent_scenes import locked_scene
 
         if call.answer == "made" and call.result:
-            return call.result
+            return ToolResult(call.result, [Image(**each) for each in call.pictures])
+        if self.product_looks_wrong is None:
+            raise Refused(LOOKS_WRONG_BLANK)
         if not self.instruction.strip():
             raise Refused("Say what the changed scene should do.")
+        if self.product_looks_wrong:
+            # A look line still being written is waited for out of the ad's lock.
+            job = _a_planned_scene(call, self.scene, ad=self.ad).job
+            if product_look.still_to_write(job):
+                product_look.ensure(job)
         try:
             owner_quotes.check_session_quotes(call.session, self.quotes, through=call.read_up_to)
         except owner_quotes.QuoteNotFound as error:
@@ -75,14 +119,45 @@ class FileSceneChange(AdTool):
                 answer += "\n" + linked
             if self.asked_change is not None and (history := asked_changes.repeat_history(filing)):
                 answer += "\n" + history
-            return _checkpoint(call, answer)
+            pictures: list[Image] = []
+            if self.product_looks_wrong:
+                filing.product_looks_wrong = True
+                filing.save(update_fields=["product_looks_wrong"])
+                told, pictures = hand_over(scene)
+                answer += "\n\n" + told
+            return _checkpoint(call, answer, pictures)
 
 
-def _checkpoint(call: ToolCall, answer: str) -> str:
+def _checkpoint(call: ToolCall, answer: str, pictures: list[Image] | None = None) -> ToolResult:
     call.result = answer
     call.answer = "made"
-    call.save(update_fields=["result", "answer"])
-    return answer
+    call.pictures = [{"label": each.label, "key": each.key} for each in pictures or []]
+    call.save(update_fields=["result", "answer", "pictures"])
+    return ToolResult(answer, pictures or [])
+
+
+def waiting_look_check(scene: Scene) -> AskedChangeFiling | None:
+    """The scene's latest filing of an owner's change, when its box says the product looks
+    wrong and check_product_look hasn't answered for it yet."""
+    latest = (
+        AskedChangeFiling.objects.filter(
+            coverage__scene=scene, tool_call__tool=FileSceneChange.name, refusal=""
+        )
+        .order_by("-pk")
+        .first()
+    )
+    if latest is None or not latest.product_looks_wrong or latest.look_checked_id is not None:
+        return None
+    return latest
+
+
+def refuse_until_look_checked(scene: Scene) -> None:
+    """Refuse a tool that redoes the scene's pictures while its product was filed as looking
+    wrong and the look line hasn't been checked (Julian, Dec 10 2026: the hard version, as a
+    wrong look line makes the product wrong in every picture; "the look line is right" is
+    always an accepted answer, so the Producer can't get stuck)."""
+    if waiting_look_check(scene) is not None:
+        raise Refused(WAITS_FOR_LOOK_CHECK.format(scene=scene.number))
 
 
 def remember_earlier_clip(filing: AskedChangeFiling) -> None:

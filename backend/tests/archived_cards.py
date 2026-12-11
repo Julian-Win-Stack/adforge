@@ -126,7 +126,13 @@ def draw_version(
 def file_change(number: int, note: str) -> tuple[str, dict[str, object]]:
     return (
         "file_scene_change",
-        {"scene": number, "instruction": note, "quotes": [note], "new_asked_change": note},
+        {
+            "product_looks_wrong": False,
+            "scene": number,
+            "instruction": note,
+            "quotes": [note],
+            "new_asked_change": note,
+        },
     )
 
 

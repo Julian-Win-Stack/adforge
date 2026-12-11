@@ -43,6 +43,7 @@ def file_change(scene: int, words: str, instruction: str) -> tuple[str, dict[str
     return (
         "file_scene_change",
         {
+            "product_looks_wrong": False,
             "scene": scene,
             "new_asked_change": instruction,
             "instruction": instruction,

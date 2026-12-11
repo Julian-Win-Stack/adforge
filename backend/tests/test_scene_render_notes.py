@@ -40,6 +40,7 @@ def test_notes_during_render_are_filed_with_the_owner_words_before_the_next_film
                     (
                         "file_scene_change",
                         {
+                            "product_looks_wrong": False,
                             "scene": 2,
                             "instruction": instruction,
                             "quotes": [words],

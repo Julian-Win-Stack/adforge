@@ -131,6 +131,7 @@ def test_giving_up_on_an_owner_edit_restores_the_picture_and_video_references(
         (
             "file_scene_change",
             {
+                "product_looks_wrong": False,
                 "scene": 2,
                 "instruction": "Show a hand lifting the mug.",
                 "quotes": [request],

@@ -119,6 +119,41 @@ class LookPartChange(BaseModel):
     )
 
 
+def look_changes(look_parts: list[LookPartChange]) -> tuple[dict[str, str], list[str]]:
+    """The look line parts named, each by its LookParts field with its new words, and the
+    parts named twice (the last words kept). Refused: an unknown part, or blank words for a
+    part other than anything_else."""
+    changes: dict[str, str] = {}
+    twice: list[str] = []
+    for change in look_parts:
+        part = product_look.part_named(change.part)
+        if part is None:
+            raise Refused(
+                f"{change.part!r} is not a part of the look line. The parts are: {_PART_LIST}."
+            )
+        if not change.text.strip() and part != product_look.EMPTIABLE_PART:
+            raise Refused(
+                f"give new words for {part}. Only anything_else (Anything else) can be emptied."
+            )
+        if part in changes:
+            twice.append(part)
+        changes[part] = change.text
+    return changes, twice
+
+
+def save_look_changes(job: Job, changes: dict[str, str]) -> bool:
+    """Save the changed parts of the product's look line, every other part kept; whether
+    the look line had never been written (it then holds only these parts). A look line being
+    written, or not started though real photos are in, is waited for first, so the write
+    can't save over this change."""
+    if product_look.still_to_write(job):
+        product_look.ensure(job)
+    product = Product.objects.get(pk=job.product_id)
+    unwritten = product_look.saved_parts(product) is None
+    product_look.change_parts(product, changes)
+    return unwritten
+
+
 class CorrectProductCard(Tool):
     """Correct one Product card line for every ad in the chat when the shop owner says it is wrong.
     Costs nothing.
@@ -194,32 +229,12 @@ class CorrectProductCard(Tool):
                 "no part was given. Name each look line part that is wrong in look_parts, with "
                 "its new words."
             )
-        changes: dict[str, str] = {}
-        twice: list[str] = []
-        for change in self.look_parts:
-            part = product_look.part_named(change.part)
-            if part is None:
-                raise Refused(
-                    f"{change.part!r} is not a part of the look line. The parts are: {_PART_LIST}."
-                )
-            if not change.text.strip() and part != product_look.EMPTIABLE_PART:
-                raise Refused(
-                    f"give new words for {part}. Only anything_else (Anything else) can be emptied."
-                )
-            if part in changes:
-                twice.append(part)
-            changes[part] = change.text
+        changes, twice = look_changes(self.look_parts)
         job = call.session.jobs.first()
         if job is None:
             raise Refused("read the product page before correcting its look line.")
-        # A look line being written, or not started though real photos are in, is waited for,
-        # so the write can't save over this correction.
-        if product_look.still_to_write(job):
-            product_look.ensure(job)
+        unwritten = save_look_changes(job, changes)
         product = Product.objects.get(pk=job.product_id)
-        unwritten = product_look.saved_parts(product) is None
-        product_look.change_parts(product, changes)
-        product.refresh_from_db()
         result = f"Changed the look line's {', '.join(changes)}; every other part is as it was."
         if unwritten:
             result = (
@@ -231,6 +246,8 @@ class CorrectProductCard(Tool):
             result = f"{', '.join(twice)} was named twice, so the last words are kept. {result}"
         if self.value is not None or self.replaces is not None:
             result = f"value and replaces were left out: the look line changes by parts. {result}"
+        if older := product_look.drawn_with_an_older_look(call.session):
+            result += f"\n\n{product_look.older_look_line(older)}"
         call.result = result
         call.answer = "made"
         call.save(update_fields=["result", "answer"])

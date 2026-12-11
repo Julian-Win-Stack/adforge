@@ -66,6 +66,7 @@ This playbook gives advice. A line that code checks says so.
   2. If no neighbour has spare footage, use `add_scene` and film a different view that serves the ad's reason to buy. Use a view the ad does not already show.
   3. Refilm as the last resort. Go straight to refilming if the problem falls in the moment the shot exists for, the product looks wrong, the shot or its text would play too briefly, or the fix would need several quick cuts.
 - When the owner named a length, finish at it by adjusting the shots within their clean seconds.
+- When the owner says the product itself looks wrong in a scene, the cause is usually the look line, because code adds it to every drawing of the product, so the same wrong part comes back in every redraw until the line is fixed. That is why the filing's `product_looks_wrong` box at yes hands you the look line and the real photos, and why `check_product_look` comes before the scene is redrawn: compare the parts with the real photos and name only the wrong ones, or say the look line is right and what must change in the picture.
 
 ## Music and timing
 

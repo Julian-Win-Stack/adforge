@@ -21,7 +21,14 @@ from jobs import (
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.picture_rules import PACKAGING_FACT
 
-from . import one_agent_scenes, product_shots, reusable_media, shop_photo_detail, step_signals
+from . import (
+    one_agent_changes,
+    one_agent_scenes,
+    product_shots,
+    reusable_media,
+    shop_photo_detail,
+    step_signals,
+)
 from .loop import Refused, ToolResult
 from .models import ToolCall
 from .on_screen_gate import shop_photo_refusal
@@ -314,6 +321,7 @@ class EditScenePicture(ChangeScenePicture):
                 scene = one_agent_scenes.locked_scene(
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
+                one_agent_changes.refuse_until_look_checked(scene)
                 picture = self.source(scene)
                 one_agent_scenes.require_idle_scene(scene)
                 run, filing = one_agent_scenes.run_for_making(call, scene)
@@ -378,6 +386,7 @@ class MakeSceneEndPicture(ChangeScenePicture):
                 scene = one_agent_scenes.locked_scene(
                     call, self.scene, ad=self.ad, needs_clip=False
                 )
+                one_agent_changes.refuse_until_look_checked(scene)
                 picture = self.source(scene)
                 one_agent_scenes.require_idle_scene(scene)
                 run, filing = one_agent_scenes.run_for_making(call, scene)

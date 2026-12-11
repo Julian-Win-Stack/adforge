@@ -63,7 +63,13 @@ def test_a_case_sends_the_note_to_the_producer_and_keeps_what_was_made(
 ) -> None:
     chat = a_chat()
     start = since(chat)
-    filing = {"scene": 2, "instruction": TURN, "quotes": [NOTE_2], "new_asked_change": NOTE_2}
+    filing = {
+        "scene": 2,
+        "instruction": TURN,
+        "quotes": [NOTE_2],
+        "new_asked_change": NOTE_2,
+        "product_looks_wrong": False,
+    }
     scene = Job.objects.get().scenes.get(number=2)
     fake_model.respond("check_scene_picture", PICTURE_PASSES)
     fake_model.respond("transcribe_line", {"text": scene.line})

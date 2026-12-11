@@ -411,6 +411,7 @@ def test_the_owners_change_opens_four_new_tries_after_the_cap(
     filed = (
         "file_scene_change",
         {
+            "product_looks_wrong": False,
             "scene": 2,
             "instruction": "Keep the mug closer during the second shot.",
             "quotes": [request],

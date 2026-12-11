@@ -77,6 +77,7 @@ def test_the_current_owner_request_uses_its_own_budget_after_an_in_flight_clip(
                     (
                         "file_scene_change",
                         {
+                            "product_looks_wrong": False,
                             "scene": 2,
                             "instruction": "Frame its handle.",
                             "quotes": [words],

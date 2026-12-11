@@ -43,7 +43,13 @@ def film_note(
 def note(scene: int, words: str) -> tuple[str, dict[str, Any]]:
     return (
         "file_scene_change",
-        {"scene": scene, "instruction": words, "quotes": [words], "new_asked_change": words},
+        {
+            "product_looks_wrong": False,
+            "scene": scene,
+            "instruction": words,
+            "quotes": [words],
+            "new_asked_change": words,
+        },
     )
 
 

@@ -33,7 +33,7 @@ from jobs import (
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 from jobs.scene_look import with_ad_look
 
-from . import one_agent_scenes
+from . import one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool
@@ -165,6 +165,10 @@ class DrawProductShots(AdTool):
                 session=call.session, call_id__startswith=f"{call.call_id}~"
             ).exists():
                 return call.result
+            for number in scenes:
+                one_agent_changes.refuse_until_look_checked(
+                    one_agent_scenes.locked_scene(call, number, ad=self.ad, needs_clip=False)
+                )
             if self.shots:
                 groups = self._groups(call, changes)
             else:

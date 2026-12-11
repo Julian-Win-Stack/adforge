@@ -62,6 +62,7 @@ def test_a_note_filed_while_filming_stays_pending_through_pause(
             (
                 "file_scene_change",
                 {
+                    "product_looks_wrong": False,
                     "scene": 2,
                     "instruction": instruction,
                     "quotes": [instruction],
