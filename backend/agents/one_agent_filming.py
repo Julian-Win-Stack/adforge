@@ -6,6 +6,7 @@ from decimal import Decimal
 from functools import cache
 from typing import Any, Literal
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import QuerySet
 from pydantic import (
@@ -276,6 +277,16 @@ class ClipCamera(BaseModel):
     size: CameraSize = Field(description="How far the camera moves, as small, medium or large.")
 
 
+# Prototype only (issue #1551): the answer to every film call while STOP_BEFORE_FILMING is on.
+STOPPED_BEFORE_FILMING = (
+    "Filming is switched off on this machine for a pictures-only test, so no clip was made "
+    "and nothing was paid. The starting pictures, and end pictures where you want them, are "
+    "the result of this test. Finish every scene's pictures. Do not redraw or edit a picture "
+    "because of this answer. When every scene has its pictures, tell the owner the pictures "
+    "are ready."
+)
+
+
 class FilmScene(AdTool):
     __doc__ = (
         "Film from the scene's starting picture or example library pictures in the background. "
@@ -360,6 +371,8 @@ class FilmScene(AdTool):
         return tool
 
     def run(self, call: ToolCall) -> str:
+        if settings.STOP_BEFORE_FILMING:
+            return STOPPED_BEFORE_FILMING
         try:
             return self._film(call)
         except ClipTriesUsed as refusal:
