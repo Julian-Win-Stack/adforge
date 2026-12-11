@@ -2,6 +2,8 @@
 
 Run a batch of real ads on the Azure VM, from the VM (they call `http://127.0.0.1:8000/api`). How to get on the VM and deploy: `docs/azure.md`. Pace runs by `docs/rate-limits.md`.
 
+**From another machine** (a laptop or a cloud coding container), `watch.py`, `status.py`, `answer.py` and `ad_warnings.py` work over the app's own address: set `ADFORGE_API=https://<SITE_ADDRESS>/api` and `ADFORGE_MACHINE_KEY` to that machine's key (only a test machine's key; `docs/azure.md`, "Reading a test machine from elsewhere"). `run.py`, `start_chat.py` and `answerer.py` stay on the machine: their money watch and answerer need a shell there, and `run.py` says so in one line when `ADFORGE_API` names another machine.
+
 **One test chat (a prototype's test, under Julian's account): start it only with `python3 start_chat.py <run-dir> --name <name> --owner <his email> --message <first message>`.** It starts the answerer (`answerer.py`, a systemd unit) before the first message, so every plan card and typed question is answered: cards from `<run-dir>/answers.json` (default all 3 ideas), questions with "Go with your own pick." after 30 s. Log: `<run-dir>/answerer.log`; questions and answers: `<run-dir>/owner-answers-live.log`. Never start a test chat by hand. A batch of ads goes through `run.py` below.
 
 1. State the cost; Julian’s run request is his OK.
