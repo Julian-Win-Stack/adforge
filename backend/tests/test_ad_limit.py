@@ -64,7 +64,6 @@ def _counted(user: User | None = None) -> int:
 LIMIT_3 = {
     "left": 3,
     "free_left": 3,
-    "first_product": True,
     "asked": False,
     "paused": False,
     "added": 0,
@@ -100,8 +99,7 @@ def test_picks_use_free_ads_and_the_rest_start_later_in_the_same_chat(
     assert answered.status_code == 201, answered.json()
     assert answered.json()["session"]["ad_limit"] == {**LIMIT_3, "left": 1, "free_left": 1}
     assert _polled_limit(api, session_id) == (
-        '{"left": 1, "free_left": 1, "first_product": true, "asked": false, "paused": false, '
-        '"added": 0}'
+        '{"left": 1, "free_left": 1, "asked": false, "paused": false, "added": 0}'
     )
     session = Session.objects.get(pk=session_id)
     later = _another_card(session, _shown_card(session_id))
@@ -131,7 +129,7 @@ def test_picks_use_free_ads_and_the_rest_start_later_in_the_same_chat(
 
 
 @pytest.mark.usefixtures("limit_on")
-def test_a_second_chat_gets_no_free_ads_until_staff_add_some(
+def test_the_3_free_ads_are_for_the_whole_account_in_any_chat(
     producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
 ) -> None:
     _card_shown(producer, product_page_url)
@@ -140,29 +138,25 @@ def test_a_second_chat_gets_no_free_ads_until_staff_add_some(
     second = Session.objects.create(owner=shop_owner())
     card = _another_card(second, _shown_card(session_id))
 
-    assert _limit(api, str(second.pk)) == {
-        **LIMIT_3,
-        "left": 0,
-        "free_left": 0,
-        "first_product": False,
-    }
-    refused = _answer(api, str(second.pk), card, ideas=[1])
-    assert refused.status_code == 409
-    assert refused.json()["detail"] == (
-        "Your 3 free ads were for your first product. Want to make ads for this one too?"
-    )
-    assert not Job.objects.filter(session=second).exists()
-
-    AdAllowance.objects.create(user=shop_owner(), added=3)
-    assert _limit(api, str(second.pk))["left"] == 3
-    # The first chat keeps its free ads; the added ones come after them.
-    assert _limit(api, session_id) == {**LIMIT_3, "left": 5, "free_left": 2, "added": 3}
+    # The ad started in the first chat used one of the account's 3 free ads.
+    assert _limit(api, str(second.pk)) == {**LIMIT_3, "left": 2, "free_left": 2}
     producer.fake_model.respond("produce", turn(says="On it."))
 
     assert _answer(api, str(second.pk), card, ideas=[1, 2]).status_code == 201
 
-    assert _limit(api, str(second.pk))["left"] == 1
-    assert _limit(api, session_id) == {**LIMIT_3, "left": 3, "free_left": 2, "added": 3}
+    assert _limit(api, str(second.pk)) == {**LIMIT_3, "left": 0, "free_left": 0}
+    assert _limit(api, session_id) == {**LIMIT_3, "left": 0, "free_left": 0}
+    third = Session.objects.create(owner=shop_owner())
+    refused = _answer(api, str(third.pk), _another_card(third, _shown_card(session_id)), ideas=[0])
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "You've used your 3 free ads. Want to make more?"
+    assert not Job.objects.filter(session=third).exists()
+
+    AdAllowance.objects.create(user=shop_owner(), added=3)
+
+    # Added ads work in any chat too.
+    for chat in (session_id, str(second.pk), str(third.pk)):
+        assert _limit(api, chat) == {**LIMIT_3, "left": 3, "free_left": 0, "added": 3}
 
 
 @pytest.mark.usefixtures("limit_on")
@@ -184,7 +178,8 @@ def test_a_dropped_ad_still_counts_and_a_copied_chat_changes_nothing(
     assert Job.with_dropped.filter(session_id=copy_id).count() == 2
     assert _counted() == 2
     assert _limit(api, session_id)["left"] == 1
-    assert _limit(api, copy_id)["first_product"] is False
+    # The copy shares the account's ads: still 1 left, in either chat.
+    assert _limit(api, copy_id)["left"] == 1
 
 
 @pytest.mark.usefixtures("limit_on")
@@ -263,7 +258,7 @@ def test_ads_counted_before_the_limit_was_turned_on_do_not_count(
     settings.AD_LIMIT_FROM = timezone.now().isoformat()
 
     assert ad_limit.state(chat) == ad_limit.ChatLimit(
-        left=3, free_left=3, first_product=True, asked=False, paused=False
+        left=3, free_left=3, asked=False, paused=False
     )
 
 

@@ -78,7 +78,6 @@ const OFFER: ShopOffer = {
 const USED: FreeAdsLimit = {
   left: 0,
   free_left: 0,
-  first_product: true,
   asked: false,
   paused: false,
   added: 0,

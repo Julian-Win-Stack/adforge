@@ -58,7 +58,6 @@ function said(role: Message["role"], text: string, more: Partial<Message> = {}):
 const LIMIT: FreeAdsLimit = {
   left: 3,
   free_left: 3,
-  first_product: true,
   asked: false,
   paused: false,
 };
@@ -150,26 +149,21 @@ test("with added ads there is still no count", async () => {
   expect(screen.queryByText(/ads? left|This uses/)).toBeNull();
 });
 
-test.each([
-  [true, "You've used your 3 free ads. Want to make more?"],
-  [false, "Your 3 free ads were for your first product. Want to make ads for this one too?"],
-])(
-  "at 0 left the card is greyed and the stop box says why (first product %s)",
-  async (first, sentence) => {
-    await chatWith({ ...LIMIT, left: 0, free_left: 0, first_product: first });
+test("at 0 left the card is greyed and the stop box says why", async () => {
+  await chatWith({ ...LIMIT, left: 0, free_left: 0 });
 
-    expect(await screen.findByText(sentence)).toBeTruthy();
-    expect(screen.queryByText(/ads? left|This uses/)).toBeNull();
-    expect(row("Fits the cup holder")).toHaveProperty("disabled", true);
-    expect(within(card()).getByRole("button", { name: "Make this ad" })).toHaveProperty(
-      "disabled",
-      true,
-    );
-    expect(
-      within(card()).getByRole("textbox", { name: "Or describe your own idea" }),
-    ).toHaveProperty("disabled", true);
-  },
-);
+  expect(await screen.findByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
+  expect(screen.queryByText(/ads? left|This uses/)).toBeNull();
+  expect(row("Fits the cup holder")).toHaveProperty("disabled", true);
+  expect(within(card()).getByRole("button", { name: "Make this ad" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(within(card()).getByRole("textbox", { name: "Or describe your own idea" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+});
 
 test("a pick the server refuses at the limit shows the stop box, not an error line", async () => {
   const used = { ...LIMIT, left: 0, free_left: 0 };
@@ -203,14 +197,14 @@ test("the stop box asks for more ads once, then says it asked", async () => {
 });
 
 test("an account that already asked sees that it asked, not the button", async () => {
-  await chatWith({ ...LIMIT, left: 0, free_left: 0, first_product: false, asked: true });
+  await chatWith({ ...LIMIT, left: 0, free_left: 0, asked: true });
 
   expect(await screen.findByText("Asked. We'll email you.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Ask for more ads" })).toBeNull();
 });
 
 test("once added ads are used up the stop box says all ads are used", async () => {
-  await chatWith({ ...LIMIT, left: 0, free_left: 0, first_product: false, added: 3 });
+  await chatWith({ ...LIMIT, left: 0, free_left: 0, added: 3 });
 
   expect(await screen.findByText("You've used all your ads. Want to make more?")).toBeTruthy();
 });

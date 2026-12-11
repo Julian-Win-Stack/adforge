@@ -30,7 +30,6 @@ function said(role: Message["role"], text: string, more: Partial<Message> = {}):
 const USED: FreeAdsLimit = {
   left: 0,
   free_left: 0,
-  first_product: true,
   asked: false,
   paused: false,
 };
@@ -74,16 +73,6 @@ test("the stop box shows under the notice when no ad is left", async () => {
   await chatWith(USED);
 
   expect(await screen.findByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
-});
-
-test("the stop box says why in a chat for another product", async () => {
-  await chatWith({ ...USED, first_product: false });
-
-  expect(
-    await screen.findByText(
-      "Your 3 free ads were for your first product. Want to make ads for this one too?",
-    ),
-  ).toBeTruthy();
 });
 
 test("once ads are added the notice stays but the stop box goes", async () => {

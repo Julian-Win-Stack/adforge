@@ -206,7 +206,6 @@ def test_with_no_stripe_key_the_limit_and_endpoints_are_as_before(
     assert _limit(api, chat) == {
         "left": 0,
         "free_left": 0,
-        "first_product": True,
         "asked": False,
         "paused": False,
         "added": 0,
@@ -266,9 +265,9 @@ def test_adding_a_card_gives_30_ads_this_month_in_any_chat_and_tells_staff(
 ) -> None:
     first = _chat()
     _use(first, 3)
-    # The chat the Producer talks in is the shop's second product.
+    # The chat the Producer talks in is the shop's second product: the 3 free ads are used.
     second = Session.objects.get(pk=session_id)
-    assert _limit(api, second)["first_product"] is False
+    assert _limit(api, second)["left"] == 0
 
     started = api.post("/api/auth/card/", {"session": session_id}, format="json")
 

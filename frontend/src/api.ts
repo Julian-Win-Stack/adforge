@@ -329,13 +329,11 @@ export type Session = {
   ad_limit?: FreeAdsLimit | null;
 };
 
-/** What a limited account may still start in one chat (spec #1535). */
+/** What a limited account may still start, in any of its chats (spec #1535). */
 export type FreeAdsLimit = {
-  /** Ads that can still start here: free ones and any staff added. */
+  /** Ads that can still start: free ones and any staff added. */
   left: number;
   free_left: number;
-  /** False only when the account's free ads belong to another chat. */
-  first_product: boolean;
   /** Whether the account has asked for more ads and not been answered yet. */
   asked: boolean;
   /** Whether the account has reached the limit for what its ads may cost. */
@@ -1111,7 +1109,6 @@ export function freeAdsLimitOf(value: unknown): FreeAdsLimit | null {
   if (
     !Number.isSafeInteger(limit.left) ||
     !Number.isSafeInteger(limit.free_left) ||
-    typeof limit.first_product !== "boolean" ||
     typeof limit.asked !== "boolean" ||
     typeof limit.paused !== "boolean"
   )
@@ -1119,7 +1116,6 @@ export function freeAdsLimitOf(value: unknown): FreeAdsLimit | null {
   const read: FreeAdsLimit = {
     left: limit.left as number,
     free_left: limit.free_left as number,
-    first_product: limit.first_product,
     asked: limit.asked,
     paused: limit.paused,
     added: Number.isSafeInteger(limit.added) ? (limit.added as number) : 0,
