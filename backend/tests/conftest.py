@@ -836,6 +836,7 @@ def _product_card_workers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         # The look line is written in its own thread but finished before the page read
         # carries on, so no test races it; a test of the wait gives it a real pool.
         patch.setattr(product_look, "_writing", WrittenAtOnce())
+        patch.setattr(product_look, "_showing", WrittenAtOnce())
         patch.setattr(product_look, "CARD_WAIT_SECONDS", 2)
         yield
 

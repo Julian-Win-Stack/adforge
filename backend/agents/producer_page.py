@@ -106,21 +106,50 @@ def _owner_wants_card_line_cleared(line: product_card.CardLine, quote: str) -> b
     )
 
 
+_PART_LIST = "; ".join(f"{part} ({label})" for part, label in product_look.PART_NAMES.items())
+
+
+class LookPartChange(BaseModel):
+    part: str = Field(
+        description=f"The look line part to change, by its name: one of {_PART_LIST}."
+    )
+    text: str = Field(
+        description="The part's whole new words, in the look line's own style: what it is and "
+        "what it is not, no soft or sales words. Only anything_else may be an empty string."
+    )
+
+
 class CorrectProductCard(Tool):
     """Correct one Product card line for every ad in the chat when the shop owner says it is wrong.
-    Costs nothing."""
+    Costs nothing.
+
+    The Look line is the app's reading of the shop's real photos, written in named parts, and code
+    adds it to every drawing of the product at the moment the picture is drawn. When the owner
+    corrects how the product looks, use line "look" and change only the parts that are wrong:
+    every part you don't name stays exactly as it is, so the parts that were right are kept. Put
+    what fits no part in anything_else."""
 
     name = "correct_product_card"
 
-    line: product_card.CardLine = Field(description="The one Product card line to correct.")
+    line: product_card.CardLine | Literal["look"] = Field(
+        description="The one Product card line to correct: name, brand, real_size, behaviour, or "
+        "look for the Look line."
+    )
     value: str = Field(
+        default="",
         description="The exact replacement words from the owner's quote, including units. Use an "
         "empty string when the owner asks to clear this line or says it is unknown. A name or "
-        "brand fits in 200 characters, a real size in 300."
+        "brand fits in 200 characters, a real size in 300. Not used for the look line.",
     )
     owner_quote: str = Field(
+        default="",
         description="The exact clause in the shop owner's message that states the corrected fact "
-        "for this line or asks to clear it."
+        "for this line or asks to clear it. Not needed for the look line.",
+    )
+    look_parts: list[LookPartChange] = Field(
+        default_factory=list,
+        description="For the look line only: each part to change with its whole new words. Name "
+        "only the parts that are wrong.",
     )
     replaces: str | None = Field(
         default=None,
@@ -129,8 +158,10 @@ class CorrectProductCard(Tool):
     )
 
     def run(self, call: ToolCall) -> str:
+        if self.line == "look":
+            return self._correct_look(call)
         value = normalised_note(self.value)
-        self._check_owner_words(call, value)
+        self._check_owner_words(call, value, self.line)
         product = Product.objects.filter(session=call.session).first()
         if product is None:
             raise Refused("read the product page before correcting its card.")
@@ -143,13 +174,61 @@ class CorrectProductCard(Tool):
             if kept is None:
                 raise Refused("read the product page before correcting its card.")
             result = f"Corrected the Product card.\n\n{product_card.for_producer(kept)}".strip()
+            if self.look_parts:
+                result = f"look_parts were left out: they only change the look line. {result}"
             # Settle the successful reply after a restart even if the owner has paused meanwhile.
             call.result = result
             call.answer = "made"
             call.save(update_fields=["result", "answer"])
             return result
 
-    def _check_owner_words(self, call: ToolCall, value: str) -> None:
+    def _correct_look(self, call: ToolCall) -> str:
+        """Change only the named parts of the look line (Julian, Dec 10 2026: never a new
+        description from the owner's sentence). No owner quote, and no check of the new words
+        (Julian, Dec 9 2026); only a missing, unknown or blank part is refused."""
+        if not self.look_parts:
+            raise Refused(
+                "no part was given. Name each look line part that is wrong in look_parts, with "
+                "its new words."
+            )
+        changes: dict[str, str] = {}
+        for change in self.look_parts:
+            part = product_look.part_named(change.part)
+            if part is None:
+                raise Refused(
+                    f"{change.part!r} is not a part of the look line. The parts are: {_PART_LIST}."
+                )
+            if not change.text.strip() and part != product_look.EMPTIABLE_PART:
+                raise Refused(
+                    f"give new words for {part}. Only anything_else (Anything else) can be emptied."
+                )
+            changes[part] = change.text
+        job = call.session.jobs.first()
+        if job is None:
+            raise Refused("read the product page before correcting its look line.")
+        # A look line still being written is waited for, so the write can't save over this.
+        product_look.ensure(job)
+        product = Product.objects.get(pk=job.product_id)
+        try:
+            product_look.change_parts(product, changes)
+        except ValueError as error:
+            raise Refused(
+                "the product has no look line to correct: it couldn't be written from the "
+                "real photos, so drawings go without it."
+            ) from error
+        product.refresh_from_db()
+        result = (
+            f"Changed the look line's {', '.join(changes)}; every other part is as it was."
+            f"\n\n{product_card.for_producer(product)}"
+        )
+        if self.value or self.replaces is not None:
+            result = f"value and replaces were left out: the look line changes by parts. {result}"
+        call.result = result
+        call.answer = "made"
+        call.save(update_fields=["result", "answer"])
+        return result
+
+    def _check_owner_words(self, call: ToolCall, value: str, line: product_card.CardLine) -> None:
         quote = normalised_note(self.owner_quote)
         if call.read_up_to is None:
             raise Refused("quote the shop owner's correction from a message you already read.")
@@ -166,7 +245,7 @@ class CorrectProductCard(Tool):
         if value:
             if next(product_card.literal_fragments(quote, value), None) is None:
                 raise Refused("use replacement words in the owner's quote for this line.")
-        elif self.replaces is not None or not _owner_wants_card_line_cleared(self.line, quote):
+        elif self.replaces is not None or not _owner_wants_card_line_cleared(line, quote):
             raise Refused(
                 "quote where the shop owner asked to clear this line or said it was unknown."
             )
