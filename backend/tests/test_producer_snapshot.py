@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from agents.tasks import restart_dead_producers
 from gateway.fake import DEFAULT_WHY, FakeModel, turn
 from gateway.models import ModelCall
+from jobs import product_card
 from jobs.library import keep_sent_list
 from jobs.models import Job, ProducedItem, Scene
 
@@ -135,6 +136,9 @@ def test_the_conversation_ends_the_openai_request(
         if request.path == "/v1/responses" and "tools" in json.loads(request.get_data())
     ]
     # The last turn, after the plan, ends with the plan's answer: no status note follows it.
-    *_, given = turns[-1]["input"]
-    assert given["type"] == "function_call_output"
-    assert given["call_id"] == "call_2"
+    # Only the look line, written in the background, may arrive after it as a new fact.
+    given = turns[-1]["input"]
+    last = max(i for i, item in enumerate(given) if item.get("type") == "function_call_output")
+    assert given[last]["call_id"] == "call_2"
+    look = product_card.LOOK_LINE.split("{")[0]
+    assert all(look in json.dumps(item) for item in given[last + 1 :])

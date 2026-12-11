@@ -64,6 +64,14 @@ MAKING_STEPS = (
     SceneStep.Kind.FILM_SCENE,
 )
 DEFAULT_TAKE = "Match this picture."
+# A model fact, told where the Producer writes a drawing (ADR 0030).
+LOOK_FACT = (
+    "Code adds the shop's real photos of the product and the product's written look (the "
+    "Product card's Look line) to every drawing of the product, so write where the product "
+    "is, how it is held or worn and how big it is in the frame, and leave what it looks like "
+    "to the look line: a look written again in other words gives the picture model two "
+    "descriptions to choose from."
+)
 WEARER_TAKE = "Use their saved whole-person picture."
 WEARER_PICK_GUIDANCE = (
     "Pick each cast member who wears the product in this scene so a close or cropped shot "
@@ -393,7 +401,7 @@ class DrawScenePicture(AdTool):
         "picture and its check findings. Code adds the ad's product photos and labels the "
         "references. The picture model takes at most 16 references, counting the product "
         f"photos, portraits and place code adds. {WEARER_PICK_GUIDANCE} Give the picture in your "
-        f"own words, including what's visible at the start. {SIDE_RULE} {OPEN_RULE} "
+        f"own words, including what's visible at the start. {LOOK_FACT} {SIDE_RULE} {OPEN_RULE} "
         f"{PACKAGING_FACT} {REAL_PRODUCT_FACT}"
     )
 

@@ -6,9 +6,10 @@ import re
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from itertools import groupby
@@ -52,7 +53,15 @@ from gateway.types import (
     TurnReply,
     TurnRequest,
 )
-from jobs import assembly, beat_tracking, notices, on_screen_check, product_card, sharpen
+from jobs import (
+    assembly,
+    beat_tracking,
+    notices,
+    on_screen_check,
+    product_card,
+    product_look,
+    sharpen,
+)
 from jobs.library import SentList
 from jobs.models import Job, LibraryItem
 from jobs.pace import END_CARD_SECONDS, h3_clip_seconds
@@ -755,6 +764,8 @@ def fake_model(
     fake.answer_unscripted("watch_video", lambda _: NOTHING_WATCHED)
     fake.answer_unscripted("check_clip_references", lambda _: REFERENCES_ENOUGH)
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
+    fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
+    fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
     with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
@@ -782,6 +793,27 @@ def keep_film_if_ready(request: TurnRequest, *, retry_failure: bool = False) -> 
     )
 
 
+# The look line's two calls (jobs.product_look), answered for every test that doesn't script
+# them: the measuring photo is library photo 1, the product filling its middle.
+MEASURED_FIRST_PHOTO = {"photo": 1, "box": {"left": 0.1, "top": 0.1, "right": 0.9, "bottom": 0.9}}
+LOOK_WRITTEN = {
+    "what_it_is": "A round stoneware mug with one loop handle",
+    "parts": "the cup and one handle",
+    "size": "about 10 cm tall, about the height of a hand",
+    "proportions": "about as wide as it is tall; the handle is a third of the height",
+    "depth": "a round solid body, not flat",
+    "edges_and_surface": "a rounded rim and a glossy glaze",
+    "joins": "the handle joins the side at its top and bottom",
+    "missing": "no lid and no saucer",
+    "colour_and_material": "green stoneware, not blue",
+    "printed_words": "none",
+    "sides": "front and side; no photo shows the bottom",
+    "anything_else": "",
+    "use_line": "An adult holds it by the handle and drinks from it.",
+    "measures": [{"name": "mug width / mug height", "share": 0.95}],
+}
+
+
 def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:
     words, _, declared = request.handoff.model_dump()["page_text"].partition(DECLARED_DATA_HEADING)
     details = json.loads(declared.split("\n", 1)[0]) if declared else {}
@@ -801,7 +833,22 @@ def _product_card_workers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Join the reads before the fake model exits and Django clears the test database."""
     with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
         patch.setattr(product_card, "_reading", pool)
+        # The look line is written in its own thread but finished before the page read
+        # carries on, so no test races it; a test of the wait gives it a real pool.
+        patch.setattr(product_look, "_writing", WrittenAtOnce())
+        patch.setattr(product_look, "CARD_WAIT_SECONDS", 2)
         yield
+
+
+class WrittenAtOnce:
+    """An executor that runs each task in a thread of its own and waits for it."""
+
+    def submit(self, work: Callable[..., Any], *args: Any) -> Future[Any]:
+        done: Future[Any] = Future()
+        thread = threading.Thread(target=lambda: done.set_result(work(*args)))
+        thread.start()
+        thread.join()
+        return done
 
 
 @pytest.fixture
@@ -1127,9 +1174,17 @@ def paid_for(*, including_card: bool = True) -> list[str]:
     the producer's, aside. A clip judge's asks are made all at once, so the
     ones made together are listed as SENT_LIST_JUDGED lists them, whichever answered first.
     Exclude the Product card when asserting the order of the other steps of a page read.
-    The on-screen checks run in the background whenever a picture joins the library, so they
-    are left out too."""
-    calls = ModelCall.objects.exclude(purpose__in=("produce", "check_on_screen"))
+    The on-screen checks run in the background whenever a picture joins the library, and the
+    look line once a page is read (tests/test_product_look.py counts its calls), so they are
+    left out too."""
+    calls = ModelCall.objects.exclude(
+        purpose__in=(
+            "produce",
+            "check_on_screen",
+            product_look.MEASURE_PURPOSE,
+            product_look.PURPOSE,
+        )
+    )
     if not including_card:
         calls = calls.exclude(purpose=product_card.PURPOSE)
     paid = list(calls.order_by("created_at", "id").values_list("purpose", flat=True))
@@ -1138,6 +1193,17 @@ def paid_for(*, including_card: bool = True) -> list[str]:
         run = list(together)
         listed += sorted(run, key=_JUDGE_ORDER.index) if judging else run
     return listed
+
+
+def look_line_settled() -> None:
+    """Wait for the look line, written in the background after a page read, to be ready or
+    failed, so a test can count what was paid after it."""
+    from jobs.models import Product
+
+    deadline = time.monotonic() + 15
+    while Product.objects.filter(product_look_status=product_look.PENDING).exists():
+        assert time.monotonic() < deadline, "The look line never settled"
+        time.sleep(0.02)
 
 
 def before_picture_file() -> str:
@@ -1410,6 +1476,9 @@ def page_read(
     )
     fake_model.respond("check_page", READABLE)
     say(f"Make an ad for {product_page_url}")
+    # The look line is written in the background after the read: let it settle so a test
+    # starts from a product that no longer changes on its own.
+    look_line_settled()
     return product_page_url
 
 
@@ -1590,11 +1659,19 @@ class OpenAIText(FakeModel):
         super().__init__()
         self._openai = OpenAIProvider()
         self.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
+        self.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
+        self.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
 
     def complete[Out: BaseModel](
         self, request: ModelRequest[Out], *, on_openai: bool = False
     ) -> ModelReply[Out]:
-        if request.purpose == product_card.PURPOSE:
+        # The background page work (the Product card and the look line) stays faked, so the
+        # stand-in server's replies go to the calls a test scripts, in order.
+        if request.purpose in (
+            product_card.PURPOSE,
+            product_look.MEASURE_PURPOSE,
+            product_look.PURPOSE,
+        ):
             return super().complete(request, on_openai=on_openai)
         return self._openai.complete(request, on_openai=on_openai)
 

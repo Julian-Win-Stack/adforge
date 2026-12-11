@@ -30,6 +30,11 @@ READY = "ready"
 FAILED = "failed"
 NO_KNOWN_SIZE = "The Product card couldn't be written. Scenes will be drawn without a known size."
 _SCREENSHOT_LABEL = "Checked page screenshot"
+# The look line (jobs.product_look) as the Product card shows it to the Producer.
+LOOK_LINE = (
+    "Look line (the app's reading of the shop's real photos; code adds it to every drawing of the "
+    "product; the owner can correct it): {look}"
+)
 CardLine = Literal["name", "brand", "real_size", "behaviour"]
 _LINE_FIELDS: dict[CardLine, tuple[str, int | None]] = {
     "name": ("product_name", 200),
@@ -83,11 +88,13 @@ def card_of(source: Job | Product) -> ProductCard:
     )
 
 
-def for_producer(product: Product) -> str:
-    """Give the Producer the current accepted card, or the reason its size is absent."""
+def for_producer(product: Product, *, with_look: bool = True) -> str:
+    """Give the Producer the current accepted card, with the look line unless left out, or the
+    reason its size is absent."""
     card = card_of(product)
     failure = NO_KNOWN_SIZE if product.product_card_status == FAILED and not card.real_size else ""
-    if not card.has_facts:
+    look = look_for_producer(product) if with_look else ""
+    if not card.has_facts and not look:
         return failure
     facts = (
         ("Name", card.name),
@@ -96,9 +103,17 @@ def for_producer(product: Product) -> str:
         ("Physical behaviour", card.behaviour),
     )
     lines = ["Product card:", *(f"{label}: {value}" for label, value in facts if value)]
+    if look:
+        lines.append(look)
     if failure:
         lines.append(failure)
     return "\n".join(lines)
+
+
+def look_for_producer(product: Product) -> str:
+    """The Product card's Look line, or nothing before the look line is written."""
+    look = product.product_look.strip()
+    return LOOK_LINE.format(look=look) if look else ""
 
 
 class CorrectionError(ValueError):

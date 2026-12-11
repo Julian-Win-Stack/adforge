@@ -29,6 +29,8 @@ REFERENCE_AD_LOCK = 14
 FIRST_REPLY_LOCK = 15
 # An Anthropic upload, shared by all chats that show the stored picture.
 CLAUDE_FILE_LOCK = 16
+# A product's look line (jobs.product_look): written once, by one writer at a time.
+PRODUCT_LOOK_LOCK = 17
 
 
 @contextmanager

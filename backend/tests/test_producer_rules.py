@@ -173,8 +173,10 @@ def test_a_tool_the_producer_makes_up_or_an_argument_it_adds_is_handed_back_and_
     tool, _ = call
     assert results_of(tool) == [told]
     assert ToolCall.objects.get(tool=tool).finished
-    # Its next turn was given the result, and it carried on to reply.
-    assert given_to_the_producer(4)[-1]["result"] == told
+    # Its next turn was given the result, and it carried on to reply. (A fact the app learnt
+    # meanwhile, such as the look line, can follow it.)
+    given = given_to_the_producer(4)
+    assert [item["result"] for item in given if "result" in item][-1] == told
     assert chat(api, session_id)[-1] == ("agent", "Let me do that properly.")
     assert paid_for(including_card=False) == [
         "check_page",
