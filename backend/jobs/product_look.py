@@ -990,6 +990,11 @@ def _keep_unless_ready(product: Product, parts: LookParts) -> bool:
         if kept.product_look_status == READY:
             return False
         _keep(kept, LookParts.model_validate(parts.model_dump()))
+        mm = getattr(parts, "longest_side_mm", None)
+        if mm is not None:
+            # Prototype (#1587): LookParts drops the size; keep it beside the parts.
+            kept.product_look_parts = {**kept.product_look_parts, "longest_side_mm": mm}
+            kept.save(update_fields=["product_look_parts"])
     return True
 
 
