@@ -5,6 +5,7 @@ code to every drawing of the product (ADR 0030)."""
 import io
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Iterable
@@ -21,13 +22,13 @@ from pydantic import BaseModel, Field
 
 from adforge import file_store
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
-from chat.models import Message
+from chat.models import Message, Session
 from gateway.gateway import call_model, charged_to, edit_picture, text_step
 from gateway.types import Handoff, Image
 
 from . import job_locks, library_items, notices, page, product_card, product_options
 from .library import LibraryEntry, library_of
-from .models import Job, PlanCard, Product
+from .models import Job, PlanCard, ProducedItem, Product, SceneStep
 from .threads import closing_its_connection
 
 logger = logging.getLogger(__name__)
@@ -353,6 +354,67 @@ def drawing_line(job: Job) -> str:
     ensure(job)
     look = look_of(Product.objects.get(pk=job.product_id))
     return DRAWING_LINE.format(look=look) if look else ""
+
+
+def current_starting_picture(scene_pk: int) -> ProducedItem | None:
+    """A scene's newest finished starting picture."""
+    return (
+        ProducedItem.objects.filter(
+            scene_id=scene_pk,
+            kind=ProducedItem.Kind.STARTING_PICTURE,
+            step__status=SceneStep.Status.FINISHED,
+        )
+        .exclude(file="")
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+
+
+def _carries(prompt: str, line: str) -> bool:
+    """Whether a picture's saved request holds `line` whole, as the look line code added
+    (followed by the next line, the next picture's job or the design line), not just the
+    start of a longer, older look line."""
+    return bool(
+        re.search(
+            re.escape(line) + r"(?=\s*$|\n| Image \d| " + re.escape(PRODUCT_DESIGN_LINE) + ")",
+            prompt,
+        )
+    )
+
+
+def drawn_with_an_older_look(session: Session, *, leave_out: int | None = None) -> list[str]:
+    """The scenes, in every ad of the chat, whose current starting picture was drawn with a
+    look line that is not the current one (its saved request holds a look line, and not
+    the product's current one), each as "ad N scene M" or, in a one-ad chat, "scene M";
+    the scene `leave_out` (a Scene pk) left out. Code never redoes them by itself."""
+    jobs = list(Job.objects.filter(session=session).order_by("number"))
+    start = DRAWING_LINE.split("{look}")[0]
+    older = []
+    for job in jobs:
+        look = look_of(Product.objects.get(pk=job.product_id))
+        current = DRAWING_LINE.format(look=look) if look else ""
+        for scene in job.scenes.order_by("number"):
+            if scene.pk == leave_out:
+                continue
+            picture = current_starting_picture(scene.pk)
+            if picture is None or start not in picture.text:
+                continue
+            if current and _carries(picture.text, current):
+                continue
+            older.append(
+                f"ad {job.number} scene {scene.number}"
+                if len(jobs) > 1
+                else f"scene {scene.number}"
+            )
+    return older
+
+
+def older_look_line(older: list[str]) -> str:
+    """What the Producer is told of the scenes `drawn_with_an_older_look` gives."""
+    return (
+        f"Starting pictures drawn with an older look line: {', '.join(older)}. Code does not "
+        "redo them: offer the owner to redo them."
+    )
 
 
 def start(job: Job) -> None:

@@ -36,6 +36,7 @@ def filed_note(scene: int, said: str, **filing: object) -> tuple[str, dict[str, 
     return (
         "file_scene_change",
         {
+            "product_looks_wrong": False,
             "scene": scene,
             "instruction": f"Change scene {scene}: {said}",
             "quotes": [said],

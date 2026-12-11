@@ -333,6 +333,28 @@ class AskedChangeFiling(models.Model):
         "jobs.ProducedItem", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     scene_edits = models.JSONField(default=dict, blank=True, db_default={})
+    product_looks_wrong = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="The filing's yes/no box: the owner says the product itself looks wrong in "
+        "this scene (agents.look_check). Its scene's pictures wait for check_product_look.",
+    )
+    look_checked = models.ForeignKey(
+        ToolCall,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The check_product_look call that answered about the look line for this "
+        "filing. Blank until answered.",
+    )
+    end_change = models.JSONField(
+        default=dict,
+        blank=True,
+        db_default={},
+        help_text="The end change (PictureEdit as saved) of the end picture the look check "
+        "replaced, made again from the new starting picture once it is kept; emptied then.",
+    )
 
     class Meta:
         constraints = [

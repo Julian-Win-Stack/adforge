@@ -63,6 +63,7 @@ def fixes(fake_model: FakeModel, scene: int, note: str) -> None:
                 (
                     "file_scene_change",
                     {
+                        "product_looks_wrong": False,
                         "scene": scene,
                         "instruction": note,
                         "quotes": [note],

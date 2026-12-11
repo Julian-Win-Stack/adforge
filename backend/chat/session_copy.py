@@ -168,6 +168,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
     (ModelCall, "output"),
     (SystemPrompt, "tools"),
     (AskedChangeFiling, "scene_edits"),
+    (AskedChangeFiling, "end_change"),
     (AgentFix, "scene_before"),
     (AgentFix, "said"),
     (AgentFix, "camera_before"),

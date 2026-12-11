@@ -62,6 +62,7 @@ def file_note(scene: int, quote: str) -> tuple[str, dict[str, Any]]:
     return (
         "file_scene_change",
         {
+            "product_looks_wrong": False,
             "scene": scene,
             "instruction": "Use the owner's photo to show the mug with its lid on.",
             "new_asked_change": "Show the mug with its lid on.",

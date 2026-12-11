@@ -119,6 +119,7 @@ from . import voice_changes as voice_changes
 from .current_limits import current_limits
 from .dropped_ads import BringBackAd, DropAd
 from .hard_limits import hard_limits
+from .look_check import CheckProductLook
 from .loop import Agent
 from .loop import Failed as Failed
 from .loop import Refused as Refused
@@ -317,6 +318,7 @@ PRODUCER = Agent(
         ReadAd,
         ReadEarlierCall,
         FileSceneChange,
+        CheckProductLook,
         SetOwnerPart,
         DrawScenePicture,
         DrawProductShots,

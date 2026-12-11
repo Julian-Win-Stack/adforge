@@ -91,6 +91,7 @@ def test_looks_wrong_starts_a_scene_note_with_the_judges_reason_and_owner_words(
                 (
                     "file_scene_change",
                     {
+                        "product_looks_wrong": False,
                         "scene": 2,
                         "new_asked_change": "Put the handle on the other side.",
                         "instruction": "Fix the clip the owner marked wrong.",

@@ -50,6 +50,7 @@ def file_change(
     return (
         "file_scene_change",
         {
+            "product_looks_wrong": False,
             "scene": 2,
             "instruction": instruction or "Keep the mug closer during the second shot.",
             "quotes": [quote],
@@ -249,6 +250,7 @@ def test_only_runs_with_a_clip_count_and_a_waiting_ask_cannot_exceed_the_limit(
         (
             "file_scene_change",
             {
+                "product_looks_wrong": False,
                 "scene": 2,
                 "instruction": different,
                 "quotes": [different],

@@ -471,6 +471,7 @@ class DrawScenePicture(AdTool):
                 if self.product_words_blank() and "product_words" not in self._saved_before:
                     raise Refused(PRODUCT_WORDS_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
+                one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)
                 if run is not None and run.starting_pictures >= run.starting_picture_limit:
@@ -691,7 +692,12 @@ def finished(step: SceneStep, made: ProducedItem | None) -> str:
     if words := listed_words(step.tool_call.arguments.get("product_words")):
         reminder += PRODUCT_WORDS_REMINDER.format(words=words)
     reminder += plan_words.room_check(step.scene.job, step.scene.number)
-    return f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
+    from .look_check import after_redrawn
+
+    return (
+        f"Scene {step.scene.number}'s starting picture is ready. {reminder}{result(made).text}"
+        + after_redrawn(step, made)
+    )
 
 
 def pictures(_step: SceneStep, made: ProducedItem | None) -> Sequence[Image]:

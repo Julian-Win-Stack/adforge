@@ -102,6 +102,7 @@ def test_only_the_changed_scene_is_remade_and_used_in_the_next_ad(
         (
             "file_scene_change",
             {
+                "product_looks_wrong": False,
                 "scene": 2,
                 "new_asked_change": request,
                 "instruction": "Replace the middle shot using the changed plan.",

@@ -31,6 +31,7 @@ def filed_note(
 ) -> tuple[str, dict[str, Any]]:
     result = {"new_asked_change": quote} if asked_change is None else {"asked_change": asked_change}
     return "file_scene_change", {
+        "product_looks_wrong": False,
         "scene": scene,
         "quotes": [quote],
         "instruction": instruction,

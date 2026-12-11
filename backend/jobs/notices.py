@@ -223,6 +223,9 @@ PRODUCT_LOOK_WITHOUT_CARD = _developer(
 )
 # The look line shown to the owner with the first plan card, once per chat, to correct.
 PRODUCT_LOOK_SHOWN = _owner("product_look_shown", failure=False, product_wide=True)
+# After check_product_look (agents.look_check), code couldn't start the scene's starting or
+# end picture again: tries used up, the scene busy, a pause, or a picture it can't redraw.
+LOOK_CHECK_REDO_NOT_STARTED = _developer("look_check_redo_not_started")
 # The look line couldn't be posted in the owner's chat.
 PRODUCT_LOOK_NOT_SHOWN = _developer("product_look_not_shown", product_wide=True)
 SHOP_LOGO_MISSING = _developer("shop_logo_missing", failure=False, product_wide=True)

@@ -99,7 +99,13 @@ def test_the_producer_can_read_a_how_to_photo_and_film_from_the_products_evidenc
         request,
         (
             "file_scene_change",
-            {"scene": 2, "instruction": request, "quotes": [request], "new_asked_change": request},
+            {
+                "product_looks_wrong": False,
+                "scene": 2,
+                "instruction": request,
+                "quotes": [request],
+                "new_asked_change": request,
+            },
         ),
         draw(2, picks=[{"library_item": number, "take": "Copy the guide."}]),
         film(2, examples=[number], seconds=5, owner_asked=True),

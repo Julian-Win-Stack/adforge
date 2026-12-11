@@ -72,7 +72,13 @@ def new_line(fake_model: FakeModel, steps: HeldSteps, say: Say, number: int, lin
         words,
         (
             "file_scene_change",
-            {"scene": number, "instruction": words, "quotes": [words], "new_asked_change": words},
+            {
+                "product_looks_wrong": False,
+                "scene": number,
+                "instruction": words,
+                "quotes": [words],
+                "new_asked_change": words,
+            },
         ),
         (
             "edit_scene",
@@ -108,6 +114,7 @@ def note_clip(fake_model: FakeModel, steps: HeldSteps, say: Say) -> ProducedItem
         (
             "file_scene_change",
             {
+                "product_looks_wrong": False,
                 "scene": 2,
                 "instruction": NEW_MOTION,
                 "quotes": [HOVERS],
