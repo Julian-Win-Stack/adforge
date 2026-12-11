@@ -15,7 +15,7 @@ from jobs import notices, page, product_card, step_lines
 from jobs.models import Job, Scene, SceneStep
 from jobs.presenter_words import presenter_words
 
-from . import page_views
+from . import page_views, zoomed_guide
 from .photos import SelectedPhoto
 
 logger = logging.getLogger(__name__)
@@ -181,6 +181,28 @@ def check(
             scene_action=scene_action(starting),
         )
     output = PictureCheckAnswers if starting is None else StartingPictureAnswers
+    # Prototype (#1587 round 3): a tiny product drawn small is also shown enlarged beside its
+    # enlarged real main part, so a wrong part can be seen.
+    zoom: list[Image] = []
+    zoom_line = ""
+    guides = zoomed_guide.safe_guides(job) if any(p.library_number for p in photos) else []
+    if guides:
+        try:
+            cut = zoomed_guide.drawn_cut(job, key, guides, f"{key.rsplit('.', 1)[0]}-zoom.png")
+        except Exception as error:
+            logger.warning("No zoomed cut for the check: %s", error)
+            cut = None
+        if cut is not None and cut[1] < zoomed_guide.CHECK_BELOW:
+            zoom = [
+                Image(label="Enlarged cut of the product in the picture to check:", key=cut[0]),
+                *(
+                    Image(
+                        label=f"Enlarged real photo of the product: {guide.line()}", key=guide.file
+                    )
+                    for guide in guides
+                ),
+            ]
+            zoom_line = f"\n\n{zoomed_guide.CHECK_LINE}"
     try:
         with step_lines.showing(job, step_lines.CHECKING_PICTURE, scene_step=scene_step):
             answer = call_model(
@@ -189,7 +211,8 @@ def check(
                 instructions=instructions(
                     starting is not None, passed_start=passed_start is not None
                 )
-                + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else ""),
+                + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else "")
+                + zoom_line,
                 handoff=handoff,
                 output=output,
                 pay_once=True,
@@ -214,6 +237,7 @@ def check(
                         Image(label=line, key=photo.file)
                         for line, photo in zip(lines, photos, strict=True)
                     ),
+                    *zoom,
                 ],
             )
     except (

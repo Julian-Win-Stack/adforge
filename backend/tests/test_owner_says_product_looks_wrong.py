@@ -46,7 +46,11 @@ def filed(scene: int = 2, **details: Any) -> tuple[str, dict[str, Any]]:
 
 
 def checked(look_line: Any, picture_change: str = "", scene: int = 2) -> tuple[str, Any]:
-    arguments: dict[str, Any] = {"scene": scene, "look_line": look_line}
+    arguments: dict[str, Any] = {
+        "scene": scene,
+        "look_line": look_line,
+        "fix": "draw the picture again",
+    }
     if picture_change:
         arguments["picture_change"] = picture_change
     return "check_product_look", arguments

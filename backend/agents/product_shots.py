@@ -37,7 +37,7 @@ from . import one_agent_changes, one_agent_scenes
 from .loop import Refused
 from .models import PRODUCT_SHOT_AGENT, ToolCall
 from .producer_common import AdTool
-from .scene_agent import lifecycle, page_views, product_repair
+from .scene_agent import lifecycle, page_views, product_repair, zoomed_guide
 from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
@@ -611,6 +611,13 @@ def draw_shot(step: SceneStep) -> ProducedItem:
             PANEL_LINE.format(number=len(photos) + 1),
             *(photo.line for photo in [*others, *cast]),
         ]
+        # Prototype (#1587 round 3): a tiny product's enlarged real main part, for its shape.
+        guides = zoomed_guide.safe_guides(scene.job)[: max(0, 16 - len(files))]
+        lines.extend(
+            f"Image {len(files) + 1 + number}: {guide.line()}"
+            for number, guide in enumerate(guides)
+        )
+        files.extend(guide.file for guide in guides)
         description, *rest = _shot_lines(each, "shot")
         prompt = with_ad_look(
             scene.job,

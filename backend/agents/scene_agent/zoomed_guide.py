@@ -1,0 +1,208 @@
+"""Prototype (#1587 round 3, never merged): for a tiny product, an enlarged cut of its main
+part from the shop's real photos (a "guide"), made once per product, for the first drawing,
+the picture check, the product redraw and the owner's "the product looks wrong" fix.
+
+The small true crop shows a tiny product's main part only some 35 px tall, so the drawing
+guesses its shape, the check cannot see a wrong part and the redraw guesses again. A square
+four times the main part's longer side, enlarged to 1024 px, shows it about 250 px tall."""
+
+import io
+import json
+import logging
+from dataclasses import dataclass
+
+import PIL.Image
+import PIL.ImageOps
+
+from adforge import file_store
+from gateway.gateway import call_model
+from gateway.types import Handoff, Image
+from jobs import as_the_product, notices, product_card, product_look
+from jobs.models import Job
+
+logger = logging.getLogger(__name__)
+
+PURPOSE = "find_product_in_photo"
+SIDE = 1024
+CUT_TIMES = 4
+# A guide whose main part has fewer real pixels than this on its longer side adds no shape.
+SMALLEST_PART = 60
+# A drawn main part shorter than this gets a zoomed cut beside the guides in the check.
+CHECK_BELOW = 150
+MOST_GUIDES = 2
+
+FIND_INSTRUCTIONS = """Find the product named in the handoff in this real photo of it. Give a
+tight box around the product's main part only: the part that carries its shape (such as a
+pendant, a charm or the head of a tool), leaving out any chain, cord or strap that leads to
+it. Give it as shares of the photo's width and height, 0 to 1 (left, top, right, bottom). If
+the product is not in the photo, give a box of zero size."""
+
+SHAPE_LINE = (
+    "an enlarged real photo of the product's main part, for its exact shape and proportions: "
+    "every part as wide and as thick as there, and no part it does not show. It is enlarged; "
+    "the product's true size is in the other photos."
+)
+COLOUR_NOTE = " It shows the product's true colour."
+
+CHECK_LINE = (
+    "The last pictures are an enlarged cut of the product in the picture to check, then "
+    "enlarged real photos of the product at about the same scale. Judge question 1's shape on "
+    "them: fail it for a different outline, a slimmer or thinner part, an added ring, loop, "
+    "hole or part, or a missing part. A real photo's light can shift its colour; judge colour "
+    "on the other product photos."
+)
+
+
+class _FindHandoff(Handoff):
+    product_name: str
+    photo: int
+
+
+@dataclass(frozen=True)
+class Guide:
+    file: str
+    photo: int
+    part_pixels: int
+    true_colour: bool
+
+    def line(self) -> str:
+        return SHAPE_LINE + (COLOUR_NOTE if self.true_colour else "")
+
+
+def is_tiny(job: Job) -> bool:
+    return bool(product_card.tiny_line(job.product))
+
+
+def _open(key: str) -> PIL.Image.Image:
+    with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
+        return PIL.ImageOps.exif_transpose(opened).convert("RGB")
+
+
+def _save(picture: PIL.Image.Image, name: str) -> str:
+    data = io.BytesIO()
+    picture.save(data, format="PNG")
+    return file_store.save(name, data.getvalue())
+
+
+def square(size: tuple[int, int], box: product_look.Box) -> tuple[int, int, int]:
+    """(left, top, side) of a square CUT_TIMES the box's longer side, inside the picture."""
+    width, height = size
+    box_w = (box.right - box.left) * width
+    box_h = (box.bottom - box.top) * height
+    side = min(round(CUT_TIMES * max(box_w, box_h)), width, height)
+    centre_x = (box.left + box.right) / 2 * width
+    centre_y = (box.top + box.bottom) / 2 * height
+    left = min(max(round(centre_x - side / 2), 0), width - side)
+    top = min(max(round(centre_y - side / 2), 0), height - side)
+    return left, top, side
+
+
+def zoomed(key: str, box: product_look.Box, name: str) -> str:
+    """The square around `box` in the picture `key`, enlarged to SIDE, saved as `name`."""
+    picture = _open(key)
+    left, top, side = square(picture.size, box)
+    cut = picture.crop((left, top, left + side, top + side)).resize(
+        (SIDE, SIDE), PIL.Image.Resampling.LANCZOS
+    )
+    return _save(cut, name)
+
+
+def part_pixels(key: str, box: product_look.Box) -> int:
+    width, height = _open(key).size
+    return round(max((box.right - box.left) * width, (box.bottom - box.top) * height))
+
+
+def _find_in_photo(job: Job, key: str, number: int) -> product_look.Box | None:
+    box = call_model(
+        job=job,
+        purpose=PURPOSE,
+        instructions=FIND_INSTRUCTIONS,
+        handoff=_FindHandoff(product_name=product_card.card_of(job).name, photo=number),
+        output=product_look.Found,
+        images=[Image(f"Real photo {number}", key)],
+        pay_once=True,
+    ).box
+    left, right = sorted((max(0.0, box.left), min(1.0, box.right)))
+    top, bottom = sorted((max(0.0, box.top), min(1.0, box.bottom)))
+    if right - left < 0.002 or bottom - top < 0.002:
+        return None
+    return product_look.Box(left=left, top=top, right=right, bottom=bottom)
+
+
+def _record_key(job: Job) -> str:
+    return f"products/{job.product_id}/zoom-guides/record.json"
+
+
+def guides(job: Job) -> list[Guide]:
+    """The product's guides, made once per product (none for a product that isn't tiny)."""
+    if not is_tiny(job):
+        return []
+    record = _record_key(job)
+    if file_store.exists(record):
+        return [Guide(**each) for each in json.loads(file_store.read(record))]
+    made = _make(job)
+    file_store.save(record, json.dumps([each.__dict__ for each in made]).encode())
+    return made
+
+
+def _make(job: Job) -> list[Guide]:
+    photos = as_the_product.real_photos(job)
+    sent = as_the_product.chosen(job, job.product_photos).photos
+    true_colour = sent[0].number if sent else None
+    found: list[tuple[int, str, product_look.Box, int]] = []
+    for item in photos:
+        try:
+            box = _find_in_photo(job, item.file, item.number)
+        except Exception as error:  # a guide is extra: a failed find leaves it out
+            logger.warning(
+                "Job %s: guide finder failed on photo %s: %s", job.pk, item.number, error
+            )
+            continue
+        if box is not None:
+            found.append((item.number, item.file, box, part_pixels(item.file, box)))
+    usable = [each for each in found if each[3] >= SMALLEST_PART]
+    chosen: list[tuple[int, str, product_look.Box, int]] = []
+    if usable:
+        chosen.append(max(usable, key=lambda each: each[3]))
+        colour = next((each for each in usable if each[0] == true_colour), None)
+        if colour is not None and colour[0] != chosen[0][0]:
+            chosen.append(colour)
+    if not chosen:
+        notices.post_once(
+            job,
+            notices.ZOOM_GUIDE_MISSING,
+            "No enlarged guide of the tiny product was made: its main part was not found, or "
+            f"is under {SMALLEST_PART} px, in every real photo "
+            f"({', '.join(f'photo {n}: {px} px' for n, _, _, px in found) or 'none found'}).",
+        )
+        return []
+    return [
+        Guide(
+            file=zoomed(file, box, f"products/{job.product_id}/zoom-guides/photo-{number}.png"),
+            photo=number,
+            part_pixels=pixels,
+            true_colour=number == true_colour,
+        )
+        for number, file, box, pixels in chosen[:MOST_GUIDES]
+    ]
+
+
+def safe_guides(job: Job) -> list[Guide]:
+    """`guides`, or none when making them fails (the drawing goes on as before)."""
+    try:
+        return guides(job)
+    except Exception as error:
+        logger.warning("Job %s: no zoomed guide: %s", job.pk, error)
+        return []
+
+
+def drawn_cut(job: Job, key: str, made: list[Guide], name: str) -> tuple[str, int] | None:
+    """A zoomed cut of the product in the drawn picture `key` and its main part's height in
+    px there; None when it is not found."""
+    from .product_repair import find
+
+    box = find(job, key, [guide.file for guide in made], "zoomed check")
+    if box is None:
+        return None
+    height = round((box.bottom - box.top) * _open(key).size[1])
+    return zoomed(key, box, name), height

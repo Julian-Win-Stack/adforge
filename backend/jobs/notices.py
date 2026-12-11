@@ -215,6 +215,8 @@ PRODUCT_LOOK_FAILED = _developer("product_look_failed", product_wide=True)
 PRODUCT_LOOK_FALLBACK = _developer("product_look_fallback", product_wide=True)
 # Prototype (#1587): a picture flagged on the product could not have its product redrawn.
 PRODUCT_REPAIR_SKIPPED = _developer("product_repair_skipped")
+# Prototype (#1587 round 3): no enlarged guide of a tiny product could be made.
+ZOOM_GUIDE_MISSING = _developer("zoom_guide_missing", product_wide=True)
 # The look line passed its test on two test pictures (jobs.product_look.LookTest).
 PRODUCT_LOOK_TESTED = _developer("product_look_tested", failure=False, product_wide=True)
 # No version of the look line passed its test, or the test could not run: a version was saved.

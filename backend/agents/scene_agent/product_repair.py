@@ -20,6 +20,8 @@ from gateway.types import BlockedBySafetyFilter, Handoff, Image
 from jobs import as_the_product, notices, product_look
 from jobs.models import Job
 
+from . import zoomed_guide
+
 logger = logging.getLogger(__name__)
 
 PURPOSE = "redraw_product_patch"
@@ -65,7 +67,7 @@ def _save(picture: PIL.Image.Image, name: str) -> str:
     return file_store.save(name, data.getvalue())
 
 
-def _find(job: Job, key: str, references: list[str], asked: str) -> product_look.Box | None:
+def find(job: Job, key: str, references: list[str], asked: str) -> product_look.Box | None:
     box = call_model(
         job=job,
         purpose=product_look.BOX_PURPOSE,
@@ -108,7 +110,17 @@ def _mask(side: int) -> PIL.Image.Image:
     return PIL.Image.fromarray((alpha * 255).astype(numpy.uint8), mode="L")
 
 
-def _prompt(count: int, share: float, *, size_first: bool, look: str) -> str:
+GUIDE_LINE = (
+    "Pictures 2{more} are enlarged real photos of the product, at about the same scale as "
+    "picture 1. Copy the product's outline and proportions from them part for part: every part "
+    "as wide and as thick as there, and no part that they do not show."
+)
+WORDS_LINE = "What must change in the product: {words}"
+
+
+def _prompt(
+    count: int, share: float, *, size_first: bool, look: str, guided: bool = False, words: str = ""
+) -> str:
     size = (
         "Keep the product exactly the same size as in picture 1: its height is "
         f"{share:.0%} of the picture's height there, and it stays {share:.0%}."
@@ -120,6 +132,8 @@ def _prompt(count: int, share: float, *, size_first: bool, look: str) -> str:
         else "Picture 1 is an enlarged part of a photo. Redraw the product in it so it is "
         "exactly the real product shown in picture 2.",
         *([size] if size_first else []),
+        *([GUIDE_LINE.format(more=f" to {count + 1}" if count > 1 else "")] if guided else []),
+        *([WORDS_LINE.format(words=words)] if words else []),
         look,
         "The product stays at the same place and the same angle as in picture 1.",
         *([] if size_first else [size]),
@@ -136,10 +150,12 @@ def repair(
     *,
     recheck: Callable[[str], dict[str, Any]],
     colour: str = "",
+    asked: str | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     """The kept picture key, its kept ruling, and the repair's record (None when nothing was
-    flagged on the product). Never raises: a failed repair keeps the first picture."""
-    if not is_product_flag(ruling):
+    flagged on the product). Never raises: a failed repair keeps the first picture. `asked`
+    (the agent's words, round 3) redraws without a flag."""
+    if asked is None and not is_product_flag(ruling):
         return key, ruling, None
     started = time.monotonic()
     name = f"product-repair/{job.pk}/{uuid.uuid4().hex[:12]}"
@@ -156,7 +172,12 @@ def repair(
             raise _Skip("no real photo of the product")
         references = [photo.file for photo in photos]
         record["photos"] = [photo.number for photo in photos]
-        box = _find(job, key, references, "first")
+        guided = zoomed_guide.safe_guides(job)
+        if guided:
+            # Round 3: the enlarged real main part in place of the small true crop.
+            references = [guide.file for guide in guided]
+            record["guides"] = references
+        box = find(job, key, references, "first")
         if box is None:
             raise _Skip("the product was not found in the picture")
         record["box"] = box.model_dump()
@@ -170,6 +191,7 @@ def repair(
             )
             patch_key = _save(patch, f"{name}-patch-{times:g}.png")
             share = (box.bottom - box.top) * picture.size[1] / side
+            width_share = (box.right - box.left) * picture.size[0] / side
             record.update(cut={"left": left, "top": top, "side": side}, patch=patch_key)
             record["share_before"] = round(share, 4)
             try:
@@ -177,7 +199,14 @@ def repair(
                 made = edit_picture(
                     job=job,
                     purpose=PURPOSE,
-                    prompt=_prompt(len(references), share, size_first=False, look=look),
+                    prompt=_prompt(
+                        len(references),
+                        share,
+                        size_first=False,
+                        look=look,
+                        guided=bool(guided),
+                        words=asked or "",
+                    ),
                     pictures=[patch_key, *references],
                     size=f"{PATCH_SIDE}x{PATCH_SIDE}",
                     details={"cut": record["cut"], "times": times},
@@ -188,25 +217,44 @@ def repair(
         if made is None:
             raise _Skip("the safety filter refused the patch twice")
         tries = [made]
-        after = _find(job, made, references, "after")
+
+        def off(found: product_look.Box | None) -> float | None:
+            """How far the redrawn main part's height or width is from the cut's (round 3:
+            width too, as a thin redraw passed a height-only guard)."""
+            if found is None:
+                return None
+            return max(
+                abs((found.bottom - found.top) / share - 1),
+                abs((found.right - found.left) / width_share - 1),
+            )
+
+        after = find(job, made, references, "after")
         shares = [((after.bottom - after.top) if after else None)]
-        if shares[0] is not None and abs(shares[0] / share - 1) > SIZE_SLACK:
+        offs = [off(after)]
+        if offs[0] is not None and offs[0] > SIZE_SLACK:
             record["tries"] += 1
             again = edit_picture(
                 job=job,
                 purpose=PURPOSE,
-                prompt=_prompt(len(references), share, size_first=True, look=look),
+                prompt=_prompt(
+                    len(references),
+                    share,
+                    size_first=True,
+                    look=look,
+                    guided=bool(guided),
+                    words=asked or "",
+                ),
                 pictures=[patch_key, *references],
                 size=f"{PATCH_SIDE}x{PATCH_SIDE}",
                 details={"cut": record["cut"], "size_retry": True},
             )
-            again_box = _find(job, again, references, "after size retry")
+            again_box = find(job, again, references, "after size retry")
             tries.append(again)
             shares.append((again_box.bottom - again_box.top) if again_box else None)
-        best = min(
-            range(len(tries)),
-            key=lambda i: abs((shares[i] or share * 10) / share - 1),
-        )
+            offs.append(off(again_box))
+        ranks = [10.0 if o is None else o for o in offs]
+        best = min(range(len(tries)), key=lambda i: ranks[i])
+        record["size_off"] = [round(o, 3) if o is not None else None for o in offs]
         record.update(
             redrawn=tries,
             shares_after=[round(s, 4) if s is not None else None for s in shares],
@@ -222,7 +270,10 @@ def repair(
             ruling=new_ruling,
             seconds=round(time.monotonic() - started, 1),
             line=(
-                "Code redrew the product once, enlarged, after the picture check flagged it "
+                "Code redrew only the product's square, enlarged, as asked; the check above is "
+                "on the redrawn picture."
+                if asked is not None
+                else "Code redrew the product once, enlarged, after the picture check flagged it "
                 f"(first check: {ruling['answers']['product_same']['says']}); the check above "
                 "is on the redrawn picture."
             ),

@@ -38,7 +38,7 @@ from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import lifecycle, page_views, product_logo, product_repair
+from . import lifecycle, page_views, product_logo, product_repair, zoomed_guide
 from .photos import SelectedPhoto, edit_photos, evidence_photos
 from .picture_check import check
 
@@ -260,6 +260,17 @@ def draw_starting_picture(
         )
     colour = cut_and_send.planned_colour(scene)
     jobs = [photo.line for photo in photos]
+    # Prototype (#1587 round 3): a tiny product's enlarged real main part, for its shape.
+    guides = (
+        zoomed_guide.safe_guides(scene.job)
+        if any(photo.library_number is not None for photo in product_photos)
+        else []
+    )
+    guides = guides[: max(0, 16 - int(editing is not None) - len(photos))]
+    first_guide = len(photos) + (2 if editing else 1)
+    jobs.extend(
+        f"Image {first_guide + number}: {guide.line()}" for number, guide in enumerate(guides)
+    )
     if scene.piece is not None:
         jobs.append(f"Draw the product in the page video's colour: {colour}.")
     drawing_calls = call.model_calls.filter(purpose=DRAW_PURPOSE)
@@ -316,7 +327,11 @@ def draw_starting_picture(
                     if part
                 )
             )
-            keys = ([editing.file] if editing else []) + [p.file for p in photos]
+            keys = (
+                ([editing.file] if editing else [])
+                + [p.file for p in photos]
+                + [guide.file for guide in guides]
+            )
             with step_lines.showing(
                 scene.job,
                 step_lines.MAKING_STARTING_PICTURE,
