@@ -63,6 +63,9 @@ It prints each file it relabelled and a count; a video a phone already plays is 
 
 Two commands move chats (sessions) with every row and file they hold from one deployment to another, as from the prototype box to the live app. Only on the owner's word. The rows keep their session ids; a chat already on the receiving side is skipped, so a retry adds nothing.
 
+- Use `export_sessions` / `import_sessions` to **move chats between machines** that run the same `main`: the import refuses when the two databases' migrations differ.
+- Use `bench_save` / `bench_load` to **keep test chats** for the test bench: a saved set still loads into a bench database weeks later, after new migrations (`scripts/bench/setup.sh` prepares one). Both refuse unless `BENCH_ALLOWED=1` is set, and refuse where `AD_LIMIT_FROM` is set.
+
 1. **Export** on the sending box, into a new folder inside the backend container. A chat still making something is refused with the reason; the rest are exported.
 
    ```bash
