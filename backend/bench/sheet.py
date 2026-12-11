@@ -98,7 +98,7 @@ def summary(run: Run) -> str:
     """label, tries, the check's count, a joined ad's length and played seconds, cost, seconds,
     and tries that differed from the saved request."""
     checked = [item for item in run.items if item.check.product_same != NOT_ASKED]
-    parts = [run.label, f"{len(run.items)} tries"]
+    parts = [run.label, f"{run.times} tries"]
     if checked:
         passed = sum(item.check.product_same == "pass" for item in checked)
         parts.append(f"product same: {passed} of {len(checked)}")
@@ -106,7 +106,10 @@ def summary(run: Run) -> str:
     if failed:
         parts.append(f"{failed} failed")
     parts += [_joined(item) for item in run.items if item.seconds is not None]
-    parts += [f"${run.cost_usd:.2f}", f"{run.seconds:.0f} s"]
+    cost = f"${run.cost_usd:.2f}"
+    if run.cost_split is not None:
+        cost += f" (Claude ${run.cost_split.get('claude', 0):.2f})"
+    parts += [cost, f"{run.seconds:.0f} s"]
     compared = [item for item in run.items if item.same_as_saved != NOT_COMPARED]
     if compared:
         differed = sum(item.same_as_saved is False for item in compared)

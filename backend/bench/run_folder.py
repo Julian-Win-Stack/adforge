@@ -7,7 +7,10 @@ commit (the git commit and whether the tree was dirty), times, cost_usd, seconds
 one per try, each with file (its path in the folder, or null when it failed), kind (picture
 or clip), check (product_same: pass, fail or not asked, and the check's reason),
 same_as_saved (true, false or "not compared") with differences, and error (or null); a
-joined ad's try also has seconds (its length) and played (each scene's start and end)."""
+joined ad's try also has seconds (its length) and played (each scene's start and end).
+`bench_continue` keeps every picture a try made, each an item naming its try_number, ad,
+scene and what; a try that stopped short adds an item with no file and its error. It also
+writes cost_split (claude, other)."""
 
 import io
 import json
@@ -57,6 +60,12 @@ class Item:
     # seconds, one per cut, in order. Only a join (bench_redo --what join) sets them.
     seconds: float | None = None
     played: list[dict[str, Any]] = field(default_factory=list)
+    # Where a run keeps several pictures a try (bench_continue): which try, ad and scene made
+    # it, and what it is (picture or end-picture).
+    try_number: int | None = None
+    ad: int | None = None
+    scene: int | None = None
+    what: str | None = None
 
 
 @dataclass
@@ -72,6 +81,8 @@ class Run:
     cost_usd: float
     seconds: float
     items: list[Item]
+    # The cost split into Claude and every other paid service, where the command splits it.
+    cost_split: dict[str, float] | None = None
 
 
 def new_folder(out: Path, label: str) -> Path:
