@@ -1,4 +1,5 @@
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
+import { whileSending } from "./newVersion";
 import { type OwnerWait, ownerWaitOf } from "./ownerWait";
 
 /** A file a message carries: a photo the user attached, or something the agent made. A
@@ -412,10 +413,12 @@ function csrfToken(): string | null {
  * CSRF token, and a 401 tells the page the person is signed out. */
 export async function apiFetch(url: string, init?: RequestInit): Promise<Response> {
   const token = UNSAFE.has((init?.method ?? "GET").toUpperCase()) ? csrfToken() : null;
-  const response =
+  const send = () =>
     token === null
-      ? await fetch(url, init)
-      : await fetch(url, { ...init, headers: withHeader(init?.headers, "X-CSRFToken", token) });
+      ? fetch(url, init)
+      : fetch(url, { ...init, headers: withHeader(init?.headers, "X-CSRFToken", token) });
+  // A send or an upload holds off the reload after a deploy until it is done (newVersion.ts).
+  const response = init?.body != null ? await whileSending(send) : await send();
   if (response.status === 401) signedOutListeners.forEach((listener) => listener());
   return response;
 }

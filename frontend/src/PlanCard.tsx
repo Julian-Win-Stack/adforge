@@ -24,6 +24,7 @@ import {
 } from "./api";
 import { LimitStop, stopped } from "./FreeAdsStop";
 import { CheckIcon, ChevronIcon } from "./icons";
+import { useUnsentWork } from "./newVersion";
 import { PickedWords } from "./Passages";
 import { PHOTO_TYPES } from "./photos";
 
@@ -215,6 +216,11 @@ export function PlanCardView({
   const [problem, setProblem] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const readOnly = state !== "open";
+  // Answers, an own idea or notes typed on an open card hold off the reload after a deploy.
+  useUnsentWork(
+    !readOnly &&
+      (answeredHere.length > 0 || noted || idea !== (modern ? (card.own_idea ?? "") : "")),
+  );
   const folded = onHold && !readOnly;
   // Folding hides the button the owner just pressed: keep their focus on the card, not lost.
   const form = useRef<HTMLFormElement>(null);

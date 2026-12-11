@@ -11,6 +11,7 @@ import {
 } from "react";
 import { ApiError, LimitReachedError, isVideoFile, type SendAs } from "./api";
 import { stopped } from "./FreeAdsStop";
+import { useUnsentWork } from "./newVersion";
 import { noteWhere, notesMessage } from "./scenes";
 import { noteFiles, type NoteList, type SceneNote } from "./sceneWork";
 import { asPassage, MAX_PASSAGES, replyWords, ReplyToSelection, useReplies } from "./Passages";
@@ -83,6 +84,7 @@ export function Composer({
     photos.length > 0 ||
     replies.replies.length > 0 ||
     sceneNotes.length > 0;
+  useUnsentWork(hasSomething);
   // A reply without a note needs other words or a file beside it.
   const canSend =
     !sending &&

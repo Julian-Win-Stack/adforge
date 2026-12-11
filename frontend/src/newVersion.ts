@@ -1,0 +1,146 @@
+// Moving an open tab to the new app after a deploy (issue #1581). Each build stamps its own
+// version into the bundle and into /version.json beside index.html. An open tab asks for that
+// file every few minutes and whenever it is shown again; when the served version differs, it
+// reloads by itself at a safe moment: no send or upload on its way, and nothing typed, picked
+// or marked that hasn't been sent. Until then a small bar offers a Reload button.
+import { useEffect, useState } from "react";
+
+declare const __APP_VERSION__: string;
+
+/** This build's version, as `vite.config.ts` stamped it. */
+export const APP_VERSION: string = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "dev";
+
+/** How often an open tab asks whether a new version is served. */
+export const CHECK_EVERY_MS = 5 * 60 * 1000;
+
+/** The version a tab last reloaded itself for, kept across that reload: a tab that comes back
+ * still on an older version (a deploy half done) doesn't reload again for the same one. */
+const RELOADED_FOR = "adforge.reloadedFor";
+
+let sending = 0;
+const holds = new Set<symbol>();
+const listeners = new Set<() => void>();
+
+function changed() {
+  listeners.forEach((listener) => listener());
+}
+
+/** Whether nothing would be lost by reloading now. */
+export function safeToReload(): boolean {
+  return sending === 0 && holds.size === 0;
+}
+
+/** Calls `listener` whenever a send starts or ends or a box gains or loses unsent work. */
+export function onSafetyChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Counts a request that carries a body (a send, an upload) as on its way until it ends. */
+export async function whileSending<T>(work: () => Promise<T>): Promise<T> {
+  sending += 1;
+  changed();
+  try {
+    return await work();
+  } finally {
+    sending -= 1;
+    changed();
+  }
+}
+
+/** Keeps the tab from reloading by itself while `unsent` is true: a box holds typed words,
+ * picked photos or marks that would be lost. */
+export function useUnsentWork(unsent: boolean) {
+  useEffect(() => {
+    if (!unsent) return;
+    const hold = Symbol("unsent");
+    holds.add(hold);
+    changed();
+    return () => {
+      holds.delete(hold);
+      changed();
+    };
+  }, [unsent]);
+}
+
+/** The version the server serves now, or null when it couldn't be read (a restart during a
+ * deploy): that check is skipped and the next one tries again. */
+export async function servedVersion(): Promise<string | null> {
+  try {
+    const response = await fetch("/version.json", { cache: "no-store" });
+    if (!response.ok) return null;
+    const body: unknown = await response.json();
+    if (typeof body === "object" && body !== null && "version" in body) {
+      const version = (body as { version: unknown }).version;
+      return typeof version === "string" && version !== "" ? version : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function reloadedFor(): string | null {
+  try {
+    return sessionStorage.getItem(RELOADED_FOR);
+  } catch {
+    return null;
+  }
+}
+
+function reloadPage() {
+  window.location.reload();
+}
+
+/** Reloads the tab, the same address and so the same chat, noting the version it went for. */
+export function reloadFor(version: string, reload: () => void = reloadPage) {
+  try {
+    sessionStorage.setItem(RELOADED_FOR, version);
+  } catch {
+    // No session storage: the tab still reloads; only the loop guard is lost.
+  }
+  reload();
+}
+
+/** Watches for a new version and reloads by itself when it is safe. Returns the newer
+ * version waiting (shown as the bar) or null. */
+export function useNewVersion(
+  current: string = APP_VERSION,
+  reload: () => void = reloadPage,
+): string | null {
+  const [newer, setNewer] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stopped = false;
+    async function check() {
+      const served = await servedVersion();
+      if (stopped || served === null) return;
+      setNewer(served === current ? null : served);
+    }
+    void check();
+    const timer = window.setInterval(() => void check(), CHECK_EVERY_MS);
+    const onShown = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", onShown);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShown);
+    };
+  }, [current]);
+
+  useEffect(() => {
+    if (newer === null || reloadedFor() === newer) return;
+    let went = false;
+    const tryNow = () => {
+      if (went || !safeToReload()) return;
+      went = true;
+      reloadFor(newer, reload);
+    };
+    tryNow();
+    return onSafetyChange(tryNow);
+  }, [newer, reload]);
+
+  return newer;
+}
