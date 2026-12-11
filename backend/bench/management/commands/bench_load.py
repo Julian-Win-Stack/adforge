@@ -6,7 +6,7 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
 from bench import sets
-from bench.allowed import refuse_unless_allowed
+from bench.safety import require_bench_allowed
 
 
 class Command(BaseCommand):
@@ -19,7 +19,7 @@ class Command(BaseCommand):
         parser.add_argument("folder", type=Path, help="The set's folder.")
 
     def handle(self, *args: Any, **options: Any) -> None:
-        refuse_unless_allowed()
+        require_bench_allowed()
         try:
             loaded = sets.load(options["folder"])
         except sets.Refused as refused:
