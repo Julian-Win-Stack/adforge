@@ -15,7 +15,11 @@ Every POLL seconds, through the local API with ADFORGE_MACHINE_KEY:
 - An open plan card is answered from the sheet. "ideas" outside the card's choices are left
   out; a card that takes none, or refuses the sheet's body, gets the agent's picks.
 - When the app says the chat waits on its owner (X-Waiting-On-Owner) with no open card, the
-  agent spoke last and nothing changed for say_after seconds, it sends the sheet's "say".
+  agent spoke last and nothing changed for say_after seconds, it sends the sheet's "say". When
+  the chat waits for something typing can't give (the page-paste panel, a product photo) it
+  writes a STOP line instead: a person must act.
+- Runaway guards: at most MOST_CARDS cards and most_says typed answers, then a STOP line.
+  The counts and the start time live in the run folder, so a restart keeps them.
 - Every question and answer is appended to <run-dir>/owner-answers-live.log. Everything it
   does, every failed poll included, goes to <run-dir>/answerer.log and the unit's journal.
 - It ends when every ad of the chat is finished, the chat is gone, or after max_hours.
@@ -28,6 +32,22 @@ POLL = 10  # seconds between polls
 FINISH_EVERY = 6  # polls between checks that every ad is finished
 MOST_CARDS = 6  # a chat shown more plan cards than this is stuck
 SHEET = {"card": {"ideas": [0, 1, 2]}, "say": "Go with your own pick.", "say_after": 30, "most_says": 5}
+CARD_KEYS = {"use_picks", "ideas", "choices", "idea", "answers"}  # a plan card answer's body
+
+
+def read_sheet(given):
+    """The answer sheet: SHEET with `given` on top. A card body written at the top level
+    ({"use_picks": true}) is taken as the card's. Unknown keys are refused."""
+    given = dict(given)
+    card = {k: given.pop(k) for k in list(given) if k in CARD_KEYS}
+    if card:
+        if "card" in given:
+            raise ValueError("give the card's answer either under \"card\" or at the top, not both")
+        given["card"] = card
+    unknown = set(given) - set(SHEET)
+    if unknown:
+        raise ValueError(f"unknown answer sheet keys: {', '.join(sorted(unknown))}")
+    return {**SHEET, **given}
 
 
 def now():
@@ -66,18 +86,34 @@ def card_body(card, sheet):
 
 
 class Answerer:
-    def __init__(self, run_dir, clock=time.monotonic):
+    def __init__(self, run_dir, clock=time.time):
         self.run_dir, self.clock = run_dir, clock
         self.chat = json.load(open(os.path.join(run_dir, "chat.json")))
         self.sid = self.chat["session"]
         sheet_path = os.path.join(run_dir, "answers.json")
-        self.sheet = {**SHEET, **(json.load(open(sheet_path)) if os.path.exists(sheet_path) else {})}
-        self.answered, self.cards, self.says = set(), 0, 0
+        self.sheet = read_sheet(json.load(open(sheet_path)) if os.path.exists(sheet_path) else {})
+        self.state_path = os.path.join(run_dir, "answerer-state.json")
+        state = json.load(open(self.state_path)) if os.path.exists(self.state_path) else {}
+        self.cards, self.says = state.get("cards", 0), state.get("says", 0)
+        self.answered = set()
         self.waiting_since = None  # (seq of the agent's last message, clock when first seen)
         self.said_stop = False
-        self.stopped_at = None  # the agent message the typed-answer STOP line was written for
+        self.stopped_at = None  # the agent message the last STOP line about typing was for
         self.polls = 0
-        self.began = clock()
+        started = self.chat.get("started")
+        self.began = (datetime.datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
+                      if started else clock())
+
+    def save_state(self):
+        temporary = self.state_path + ".tmp"
+        with open(temporary, "w") as f:
+            json.dump({"cards": self.cards, "says": self.says}, f)
+        os.replace(temporary, self.state_path)
+
+    def stop_once(self, seq, line):
+        if self.stopped_at != seq:
+            self.stopped_at = seq
+            self.log(line)
 
     def log(self, line):
         line = f"{now()} {line}"
@@ -107,10 +143,13 @@ class Answerer:
             body = {"use_picks": True}
             try:
                 req("POST", url, body)
-            except urllib.error.HTTPError as again:
-                self.log(f"CARD ANSWER FAILED card {card['id']} {body}: HTTP {again.code}")
+            except Exception as again:
+                self.log(f"CARD ANSWER FAILED card {card['id']} {body}: {again}")
                 return
-        self.answered.add(card["id"]); self.cards += 1
+        except Exception as e:  # a timeout or reset, as during a deploy: tried again next poll
+            self.log(f"CARD ANSWER FAILED card {card['id']} {body}: {e}")
+            return
+        self.answered.add(card["id"]); self.cards += 1; self.save_state()
         plan = next((q for q in card.get("questions", []) if q.get("key") == "plan"), None)
         titles = "; ".join(f"{n}. {c.get('title', '')}" for n, c in enumerate(plan["choices"], 1)) if plan else ""
         self.log(f"ANSWERED card {card['id']} with {body}")
@@ -163,20 +202,43 @@ class Answerer:
             return
         if self.clock() - self.waiting_since[1] < float(self.sheet["say_after"]):
             return
+        if self.stopped_at == last["seq"]:
+            return  # a STOP line was written for this question: a person must act
         if self.says >= int(self.sheet["most_says"]):
-            if self.waiting_since[0] != self.stopped_at:
-                self.stopped_at = self.waiting_since[0]
-                self.log(f"STOP: sent {self.says} typed answers and the chat still waits; not sending more")
+            self.stop_once(last["seq"], f"STOP: sent {self.says} typed answers and the chat still "
+                                        "waits; not sending more. A person must answer.")
+            return
+        ask = self.ask_typing_cannot_answer()
+        if ask:
+            self.stop_once(last["seq"], f"STOP: the chat waits for {ask}; typing can't give it. "
+                                        "A person must act.")
             return
         try:
             req("POST", f"/sessions/{self.sid}/messages/", {"text": self.sheet["say"]})
         except Exception as e:
             self.log(f"TYPED ANSWER FAILED: {e}")
             return
-        self.says += 1
+        self.says += 1; self.save_state()
         self.waiting_since = None
         self.log(f"SAID {self.sheet['say']!r} to: {last.get('text', '')[:200]!r}")
         self.owner_log(last.get("text", ""), self.sheet["say"])
+
+    def ask_typing_cannot_answer(self):
+        """What the chat asks that a typed answer can't give (chat/owner_waiting.py), or None."""
+        code = ("from chat import owner_waiting\nfrom chat.models import Session\n"
+                f"r = owner_waiting._with_asks(Session.objects.filter(pk='{self.sid}'))"
+                ".values('panel_wanted', 'no_product_photo').first() or {}\n"
+                "print('ASKS', int(bool(r.get('panel_wanted'))), int(bool(r.get('no_product_photo'))))")
+        try:
+            panel, photo = next(l for l in shell(code).splitlines() if l.startswith("ASKS ")).split()[1:]
+        except Exception as e:
+            self.log(f"ASKS CHECK FAILED: {e}; typing anyway")
+            return None
+        if panel == "1":
+            return "the product page pasted into its panel"
+        if photo == "1":
+            return "a product photo"
+        return None
 
     def all_finished(self):
         code = ("from jobs.models import Job, ProducedItem as P\n"

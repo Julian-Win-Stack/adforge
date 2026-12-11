@@ -38,88 +38,144 @@ def body_of(request: urllib.request.Request) -> Any:
 # --- start_chat.py ---------------------------------------------------------------------------
 
 
-def start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, unit_state: str = "active"
-) -> list[str]:
-    """Run start_chat.py for one chat; the steps it took, in order."""
-    steps: list[str] = []
+CHAT_ID = "abcdef12-0000-0000-0000-000000000000"
+FIRST = ["--name", "Tiny 2", "--owner", "j@shop.test", "--message", "https://shop.test/cross"]
 
-    def api(request: urllib.request.Request, *, timeout: int) -> Reply:
+
+class Box:
+    """The fake box start_chat.py runs on: its API, backend shell and systemd."""
+
+    def __init__(self) -> None:
+        self.steps: list[str] = []
+        self.unit_state = "active"
+        self.api_down = False
+        self.owner = "7"
+        self.first_message_refused = False
+
+    def api(self, request: urllib.request.Request, *, timeout: int) -> Reply:
         path, method = request.selector, request.get_method()
         assert request.get_header("Authorization") == "Bearer key"
+        if self.api_down:
+            raise urllib.error.URLError("connection refused")
         if path == "/api/sessions/" and method == "GET":
             return Reply([])
         if path == "/api/sessions/" and method == "POST":
-            steps.append("chat made")
-            return Reply({"id": "abcdef12-0000-0000-0000-000000000000"})
+            self.steps.append("chat made")
+            return Reply({"id": CHAT_ID})
         if path.endswith("/messages/") and method == "POST":
-            steps.append(f"first message: {body_of(request)['text']}")
+            if self.first_message_refused:
+                raise refused(request, 409)
+            self.steps.append(f"first message: {body_of(request)['text']}")
             return Reply({})
         pytest.fail(f"Unexpected API call {method} {path}")
 
-    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def run(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         if command[0] == "docker":
             code = command[-1]
             if "OWNER" in code:
-                steps.append("owner looked up")
-                return subprocess.CompletedProcess(command, 0, "OWNER 7\n", "")
-            steps.append(f"chat updated: {code.splitlines()[-1]}")
+                self.steps.append("owner looked up")
+                return subprocess.CompletedProcess(command, 0, f"OWNER {self.owner}\n", "")
+            self.steps.append(f"chat updated: {code.splitlines()[-1]}")
             return subprocess.CompletedProcess(command, 0, "", "")
         if command[0] == "systemd-run":
-            steps.append(f"answerer started: {command[1]} {command[-1]}")
+            self.steps.append(f"answerer started: {command[1]} {command[-1]}")
             return subprocess.CompletedProcess(command, 0, "", "")
         if command[:2] == ["systemctl", "is-active"]:
-            return subprocess.CompletedProcess(command, 0, unit_state + "\n", "")
-        steps.append(" ".join(command))
+            return subprocess.CompletedProcess(command, 0, self.unit_state + "\n", "")
+        self.steps.append(" ".join(command))
         return subprocess.CompletedProcess(command, 0, "", "")
 
+
+def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, box: Box, *args: str) -> None:
+    """Run start_chat.py on `box`, with FIRST unless `args` are given."""
     monkeypatch.setenv("ADFORGE_MACHINE_KEY", "key")
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(time, "sleep", lambda _: None)
-    monkeypatch.setattr(urllib.request, "urlopen", api)
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(urllib.request, "urlopen", box.api)
+    monkeypatch.setattr(subprocess, "run", box.run)
     monkeypatch.setattr(sys, "path", [*sys.path])
     script = runpy.run_path(str(SCRIPTS / "start_chat.py"), run_name="start_chat")
-    script["main"](
-        [
-            str(tmp_path),
-            "--name",
-            "Tiny 2",
-            "--owner",
-            "j@shop.test",
-            "--message",
-            "https://shop.test/cross",
-        ]
-    )
-    return steps
+    script["main"]([str(tmp_path), *(args or FIRST)])
 
 
 def test_a_test_chat_starts_under_its_owner_with_the_answerer_running_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    steps = start(tmp_path, monkeypatch)
+    box = Box()
+    start(tmp_path, monkeypatch, box)
 
-    assert steps == [
+    assert box.steps == [
         "owner looked up",
         "chat made",
-        "chat updated: Session.objects.filter(pk='abcdef12-0000-0000-0000-000000000000')"
-        ".update(owner_id=7, name='Tiny 2')",
+        f"chat updated: Session.objects.filter(pk='{CHAT_ID}').update(owner_id=7, name='Tiny 2')",
         f"answerer started: --unit=adforge-answer-abcdef12 {tmp_path}",
         "first message: https://shop.test/cross",
     ]
     chat = json.loads((tmp_path / "chat.json").read_text())
-    assert chat["session"].startswith("abcdef12") and chat["owner"] == 7
+    assert chat["session"] == CHAT_ID and chat["owner"] == 7 and chat["started"]
     assert json.loads((tmp_path / "answers.json").read_text())["card"] == {"ideas": [0, 1, 2]}
 
 
-def test_no_first_message_is_sent_when_the_answerer_does_not_run(
+def test_a_card_answer_at_the_top_of_the_sheet_is_the_cards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    sheet = tmp_path / "sheet.json"
+    sheet.write_text(json.dumps({"use_picks": True, "say": "Your call."}))
+    start(tmp_path / "run", monkeypatch, Box(), *FIRST, "--answers", str(sheet))
+
+    written = json.loads((tmp_path / "run" / "answers.json").read_text())
+    assert written["card"] == {"use_picks": True} and written["say"] == "Your call."
+
+
+def test_no_first_message_is_sent_when_the_answerer_does_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    box = Box()
+    box.unit_state = "failed"
     with pytest.raises(SystemExit) as stopped:
-        start(tmp_path, monkeypatch, unit_state="failed")
+        start(tmp_path, monkeypatch, box)
 
     assert stopped.value.code == 1
-    assert (tmp_path / "chat.json").exists()
+    assert not [step for step in box.steps if step.startswith("first message")]
+    assert "the answerer did not start" in capsys.readouterr().out
+
+
+def test_a_refused_first_message_stops_the_answerer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box = Box()
+    box.first_message_refused = True
+    with pytest.raises(SystemExit):
+        start(tmp_path, monkeypatch, box)
+
+    assert box.steps[-1] == "systemctl stop adforge-answer-abcdef12"
+
+
+@pytest.mark.parametrize(
+    ("setup", "args", "why"),
+    [
+        (lambda box, run: None, ["--name", "T", "--message", " "], "the first message is empty"),
+        (lambda box, run: setattr(box, "api_down", True), FIRST, "is not answering"),
+        (lambda box, run: setattr(box, "owner", "NONE"), FIRST, "no account 'j@shop.test'"),
+        (lambda box, run: (run / "chat.json").write_text("{}"), FIRST, "already holds a chat"),
+    ],
+)
+def test_start_chat_makes_nothing_when_it_cannot_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    setup: Any,
+    args: list[str],
+    why: str,
+) -> None:
+    box = Box()
+    setup(box, tmp_path)
+    with pytest.raises(SystemExit) as stopped:
+        start(tmp_path, monkeypatch, box, *args)
+
+    assert stopped.value.code == 1
+    assert why in capsys.readouterr().out
+    assert "chat made" not in box.steps
 
 
 # --- answerer.py -----------------------------------------------------------------------------
@@ -135,15 +191,22 @@ class Chat:
         self.refuse_ideas = False
         self.down = False
         self.finished = "ADS 3 1\n"
+        self.asks = "ASKS 0 0\n"
+        self.card_failure: Exception | None = None
+        self.gone = False
 
     def api(self, request: urllib.request.Request, *, timeout: int) -> Reply:
         path, method = request.selector, request.get_method()
         if self.down:
             raise urllib.error.URLError("connection refused")
+        if self.gone:
+            raise refused(request, 404)
         if path.endswith("/messages/") and method == "GET":
             return Reply(self.messages, self.headers)
         if "/plan-cards/" in path:
             body = body_of(request)
+            if self.card_failure is not None:
+                raise self.card_failure
             if self.refuse_ideas and "ideas" in body:
                 raise refused(request, 400)
             self.sent.append(("card", body))
@@ -159,7 +222,8 @@ class Chat:
         pytest.fail(f"Unexpected API call {method} {path}")
 
     def shell(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(command, 0, self.finished, "")
+        output = self.asks if "ASKS" in command[-1] else self.finished
+        return subprocess.CompletedProcess(command, 0, output, "")
 
     def agent_says(self, text: str, card: dict[str, Any] | None = None) -> None:
         message: dict[str, Any] = {"seq": len(self.messages) + 1, "role": "agent", "text": text}
@@ -171,7 +235,8 @@ class Chat:
 def answerer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chat: Chat, clock: list[float]
 ) -> Any:
-    (tmp_path / "chat.json").write_text(json.dumps({"session": "s1", "name": "Tiny 2"}))
+    if not (tmp_path / "chat.json").exists():
+        (tmp_path / "chat.json").write_text(json.dumps({"session": "s1", "name": "Tiny 2"}))
     monkeypatch.setattr(urllib.request, "urlopen", chat.api)
     monkeypatch.setattr(subprocess, "run", chat.shell)
     script = runpy.run_path(str(SCRIPTS / "answerer.py"), run_name="answerer")
@@ -281,3 +346,79 @@ def test_the_answerer_ends_after_its_hours(tmp_path: Path, monkeypatch: pytest.M
     clock[0] = 6 * 3600
     assert bot.poll() is False
     assert "STOP: answerer ran 6.0 hours" in (tmp_path / "answerer.log").read_text()
+
+
+def test_the_answerer_retries_a_card_after_a_timeout_and_stops_at_most_cards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat, clock = Chat(), [0.0]
+    bot = answerer(tmp_path, monkeypatch, chat, clock)
+
+    chat.card_failure = TimeoutError("timed out")
+    chat.agent_says("Ideas", ideas_card(1, 3))
+    bot.poll()
+    chat.card_failure = None
+    bot.poll()
+    for card_id in range(2, 9):
+        chat.agent_says("Ideas again", ideas_card(card_id, 3))
+        bot.poll()
+
+    assert len(chat.sent) == 6
+    log = (tmp_path / "answerer.log").read_text()
+    assert "CARD ANSWER FAILED card 1 {'ideas': [0, 1, 2]}: timed out" in log
+    assert "STOP: plan card shown 7 times" in log
+
+
+def test_a_restarted_answerer_keeps_its_counts_and_start_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat, clock = Chat(), [0.0]
+    (tmp_path / "answers.json").write_text(json.dumps({"most_says": 1}))
+    bot = answerer(tmp_path, monkeypatch, chat, clock)
+    chat.headers["X-Waiting-On-Owner"] = "true"
+    chat.agent_says("Gold or silver?")
+    bot.poll()
+    clock[0] = 31
+    bot.poll()
+
+    again = answerer(tmp_path, monkeypatch, chat, clock)
+    chat.agent_says("And the length?")
+    again.poll()
+    clock[0] = 70
+    again.poll()
+
+    assert chat.sent == [("text", "Go with your own pick.")]
+    chat_file = tmp_path / "chat.json"
+    chat_file.write_text(json.dumps({"session": "s1", "started": "2026-12-11T10:00:00Z"}))
+    late = answerer(tmp_path, monkeypatch, chat, [1796983200.0 + 6 * 3600])
+    assert late.poll() is False
+
+
+def test_the_answerer_does_not_type_when_the_chat_waits_for_a_pasted_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat, clock = Chat(), [0.0]
+    bot = answerer(tmp_path, monkeypatch, chat, clock)
+    chat.asks = "ASKS 1 0\n"
+    chat.headers["X-Waiting-On-Owner"] = "true"
+
+    chat.agent_says("I couldn't read the page. Paste it in the panel?")
+    bot.poll()
+    clock[0] = 31
+    bot.poll()
+    bot.poll()
+
+    assert chat.sent == []
+    log = (tmp_path / "answerer.log").read_text()
+    assert log.count("STOP: the chat waits for the product page pasted into its panel") == 1
+
+
+def test_the_answerer_ends_when_the_chat_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat, clock = Chat(), [0.0]
+    bot = answerer(tmp_path, monkeypatch, chat, clock)
+
+    chat.gone = True
+    assert bot.poll() is False
+    assert "STOP: the chat is gone" in (tmp_path / "answerer.log").read_text()

@@ -19,31 +19,21 @@ ADFORGE_MACHINE_KEY exported from deploy/.env (docs/azure.md). In order, it:
 Watch: <run-dir>/answerer.log (or journalctl -u <unit>); questions and answers in
 <run-dir>/owner-answers-live.log. Stop early: systemctl stop <unit>.
 """
-import argparse, json, os, shutil, subprocess, sys, time, urllib.error, urllib.request
+import argparse, json, os, shutil, subprocess, sys, time
 
-B = "http://127.0.0.1:8000/api"
-REPO = "/srv/adforge"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from answerer import SHEET  # noqa: E402
+import answerer  # noqa: E402  (one copy of the API and shell helpers)
+
+B = answerer.B
 
 
 def req(method, path, data=None):
-    request = urllib.request.Request(
-        B + path, method=method, data=json.dumps(data).encode() if data is not None else None,
-        headers={"Content-Type": "application/json",
-                 "Authorization": f"Bearer {os.environ.get('ADFORGE_MACHINE_KEY', '')}"})
-    text = urllib.request.urlopen(request, timeout=60).read()
-    return json.loads(text) if text else {}
+    return answerer.req(method, path, data)[0]
 
 
 def shell(code):
-    out = subprocess.run(["docker", "compose", "-f", "deploy/compose.yml", "exec", "-T", "backend",
-                          "python", "manage.py", "shell", "-c", code],
-                         cwd=REPO, capture_output=True, text=True, timeout=180)
-    if out.returncode:
-        raise RuntimeError(out.stderr[-500:])
-    return out.stdout
+    return answerer.shell(code)
 
 
 def refuse(why):
@@ -66,7 +56,7 @@ def main(argv):
     ap.add_argument("run_dir"); ap.add_argument("--name", required=True)
     ap.add_argument("--owner", help="account id, email or username; default the machine account")
     first = ap.add_mutually_exclusive_group(required=True)
-    first.add_argument("--message"); first.add_argument("--message-file")
+    first.add_argument("--message"); first.add_argument("--message-file", help="text of the first message")
     ap.add_argument("--answers", help="answer sheet JSON (see answerer.py)")
     ap.add_argument("--max-hours", type=float, default=6.0)
     a = ap.parse_args(argv)
@@ -74,7 +64,10 @@ def main(argv):
     text = a.message if a.message is not None else open(a.message_file).read()
     if not text.strip():
         refuse("the first message is empty")
-    sheet = {**SHEET, **(json.load(open(a.answers)) if a.answers else {})}
+    try:
+        sheet = answerer.read_sheet(json.load(open(a.answers)) if a.answers else {})
+    except ValueError as e:
+        refuse(f"the answer sheet: {e}")
 
     if not os.environ.get("ADFORGE_MACHINE_KEY"):
         refuse("export ADFORGE_MACHINE_KEY from deploy/.env (docs/azure.md)")
