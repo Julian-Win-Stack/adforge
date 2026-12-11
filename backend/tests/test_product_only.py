@@ -339,8 +339,8 @@ def test_a_picture_model_down_sends_it_whole_for_now_and_it_is_tried_again_next_
     def down(**asked: Any) -> Any:
         raise OutsideServiceDown("the picture service answered 503")
 
-    fake_model.edit = down  # type: ignore[method-assign]
     first_message(fake_model, say, labelled_page, FRONT, SIDE_ON_A_SHELF)
+    fake_model.edit = down  # type: ignore[method-assign]
     job = Job.objects.get()
     side = the_side_photo(job)
 

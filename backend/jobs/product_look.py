@@ -3,21 +3,26 @@ shop's real photos and proportions measured on one enlarged cut of the product, 
 code to every drawing of the product (ADR 0030)."""
 
 import io
+import json
 import logging
+import threading
 import time
 from collections.abc import Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextvars import copy_context
 from dataclasses import dataclass
+from typing import Any
 
 import PIL.Image
 import PIL.ImageOps
-from django.db import transaction
+from django.db import connection, transaction
+from django.utils import timezone
 from pydantic import BaseModel, Field
 
 from adforge import file_store
+from agents.scene_prompts import PRODUCT_DESIGN_LINE
 from chat.models import Message
-from gateway.gateway import call_model, charged_to
+from gateway.gateway import call_model, charged_to, edit_picture, text_step
 from gateway.types import Handoff, Image
 
 from . import job_locks, library_items, notices, page, product_card, product_options
@@ -29,6 +34,11 @@ logger = logging.getLogger(__name__)
 
 PURPOSE = "write_product_look"
 MEASURE_PURPOSE = "pick_measuring_photo"
+# The look test (#1557): two test pictures drawn from the look line, the drawn product found
+# in each, and the drawn product compared with the real one.
+TEST_PURPOSE = "draw_look_test"
+BOX_PURPOSE = "find_drawn_product"
+COMPARE_PURPOSE = "compare_product_look"
 PENDING = "pending"
 READY = "ready"
 FAILED = "failed"
@@ -46,6 +56,35 @@ OWNER_LINE = (
     "How I read your product from its photos (I add this to every picture I draw of it; tell "
     "me if anything is wrong and I'll fix it):\n{look}"
 )
+# A measure read on a test picture may be this far from the real one, relative (Julian, Dec 10
+# 2026: a starting number).
+TOLERANCE = 0.15
+# After the first writing, the look line is rewritten at most this many times.
+MOST_REWRITES = 2
+# The whole step (writing and test) saves its best version so far and stops after this long.
+TIME_LIMIT_SECONDS = 8 * 60
+# The real and the drawn cut the comparer sees are scaled so the product is this tall.
+CUT_HEIGHT = 768
+# No cut is longer than this on a side.
+LONGEST_CUT = 2 * MEASURING_SIDE
+IN_HAND = "in_hand"
+IN_USE = "in_use"
+TEST_SHOTS = {
+    IN_HAND: (
+        "Draw one sharp vertical phone photo: the product held close in a person's hand or "
+        "lying on an open palm, close up, filling much of the frame, plain soft background, "
+        "daylight."
+    ),
+    IN_USE: (
+        "Draw one sharp vertical phone photo, medium-close, of an adult using or wearing the "
+        "product at its real size: {use}"
+    ),
+}
+REAL_PHOTO_LINE = (
+    "Image 1: The product, a real photo of it (library photo {number}). Match its design, "
+    "colours and lettering exactly."
+)
+REAL_SIZE_LINE = "Real size of the product: {size}"
 
 MEASURE_INSTRUCTIONS = """These are the shop's real photos of one product. Pick the measuring
 photo: the one that shows the product largest and sharpest, front on, in its true colour. Give
@@ -95,7 +134,28 @@ different-looking piece in its own sentence naming its library photo number. Whe
 sells colours or sizes of one product, describe the shape once; the colour comes from the
 chosen option's photo. When the photos show several options (each photo line names its
 option), colour_and_material gives the material and says that each option's colour is taken
-from that option's photo; never give one option's colour as the product's colour."""
+from that option's photo; never give one option's colour as the product's colour.
+
+When earlier parts and differences are given, test pictures drawn from the earlier parts did
+not match the real product. Rewrite only the parts the differences show were off, so the next
+drawing matches; keep the other parts word for word as they were."""
+
+BOX_INSTRUCTIONS = """Find the product shown in the reference photo inside the drawn picture.
+Give a tight box around the whole product in the drawn picture (left, top, right, bottom as
+shares of the picture's width and height, 0 to 1). If it is not there, give a box of zero
+size."""
+
+COMPARE_INSTRUCTIONS = """Two cuts of one product at the same product height: the real product
+from the shop's photo, and the product a picture model drew from the look line. Compare the
+drawn product with the real one, part by part, as a careful inspector would.
+For each part, say whether the drawn product is the same as the real one, and in one line what
+differs. Same means: a part is there or not there in both, parts join the same way, block or
+flat the same, the same colour, the same printed words. A difference you can't be sure of
+because the drawn product is too small or hidden counts as the same: say same and note it in
+the line.
+Then measure each named measure on the drawn product, the same way it was measured on the
+real one, and give the share you read."""
+
 
 # The look line's parts after its first line, in order, with the label each is joined under.
 PART_LABELS = {
@@ -180,6 +240,51 @@ class _LookHandoff(Handoff):
     options: list[str]
     measuring_photo: int
     measuring_cut: str
+    earlier: str = ""
+    differences: list[str] = Field(default_factory=list)
+
+
+class _BoxHandoff(Handoff):
+    round: int
+    picture: str
+    test_picture: str
+
+
+class _CompareHandoff(Handoff):
+    round: int
+    picture: str
+    look: str
+    real_cut: str
+    drawn_cut: str
+    parts: list[str]
+    measures: list[str]
+
+
+class Found(BaseModel):
+    box: Box
+
+
+class PartCheck(BaseModel):
+    same: bool
+    what_differs: str
+
+
+class Compared(BaseModel):
+    """The comparer's answer: each compared part, and each named measure read on the drawn
+    product."""
+
+    parts: PartCheck
+    depth: PartCheck
+    edges_and_surface: PartCheck
+    joins: PartCheck
+    missing: PartCheck
+    colour_and_material: PartCheck
+    printed_words: PartCheck
+    measures: list[Measure] = Field(default_factory=list)
+
+
+# The parts the comparer answers for, in order.
+COMPARED_PARTS = tuple(name for name in Compared.model_fields if name != "measures")
 
 
 @dataclass(frozen=True)
@@ -190,6 +295,8 @@ class Written:
     parts: WrittenLook
     measuring: LibraryEntry
     measuring_cut: str
+    # The measuring photo was used whole, as its product couldn't be boxed.
+    whole: bool = False
 
     @property
     def look(self) -> str:
@@ -281,10 +388,13 @@ def _write_in_background(job: Job) -> None:
 
 
 def ensure(job: Job) -> str:
-    """The look line, written now when it isn't yet, one writer at a time per product. A
-    failure never blocks: the status is failed, a developer notice says why, and drawings go
-    without it."""
+    """The look line, written now when it isn't yet, one writer at a time per product: written,
+    then tested on two test pictures and rewritten where they differ from the real product
+    (`LookTest`). The status stays pending until the test is over, so a drawing of the product
+    waits for the tested version. A failure never blocks: with nothing written the status is
+    failed, a developer notice says why, and drawings go without it."""
     with job_locks.one_at_a_time(job_locks.PRODUCT_LOOK_LOCK, str(job.product_id)):
+        started = _now()
         product = Product.objects.get(pk=job.product_id)
         if product.product_look_status in (READY, FAILED):
             return look_of(product)
@@ -304,14 +414,23 @@ def ensure(job: Job) -> str:
         try:
             with charged_to(None):
                 written = write(job, product, photos)
+            writing_seconds = _now() - started
         except Exception as error:
             logger.exception("Job %s: the look line couldn't be written", job.pk)
             _failed(product, str(error) or type(error).__name__)
             return ""
-        look = _save(product, written.parts)
+        test = LookTest(job, product, photos, written, started, writing_seconds)
+        with charged_to(None):
+            parts = test.run()
+        kept = _keep_unless_ready(product, parts)
+        test.report(kept)
     # A plan card shown while it was written left the owner's message to whoever saves it.
     _shown_once_planned(job)
-    return look
+    return look_of(Product.objects.get(pk=job.product_id))
+
+
+def _now() -> float:
+    return time.monotonic()
 
 
 def _after_the_card(product: Product) -> Product:
@@ -327,6 +446,44 @@ def _after_the_card(product: Product) -> Product:
 def write(job: Job, product: Product, photos: list[LibraryEntry]) -> Written:
     """Measure, then write the look line's parts from `photos` and the measuring cut."""
     measuring, cut, whole = _measuring_cut(job, product, photos)
+    return _written(job, product, photos, measuring, cut, whole=whole)
+
+
+def rewrite(
+    job: Job, product: Product, photos: list[LibraryEntry], earlier: Written, differences: list[str]
+) -> Written:
+    """The look line written again from `earlier`'s parts and the differences its test
+    pictures showed, on the same measuring cut; the measures stay the first writing's."""
+    again = _written(
+        job,
+        product,
+        photos,
+        earlier.measuring,
+        earlier.measuring_cut,
+        whole=earlier.whole,
+        earlier=earlier.parts,
+        differences=differences,
+    )
+    parts = again.parts.model_copy(update={"measures": earlier.parts.measures})
+    return Written(
+        parts=parts,
+        measuring=earlier.measuring,
+        measuring_cut=earlier.measuring_cut,
+        whole=earlier.whole,
+    )
+
+
+def _written(
+    job: Job,
+    product: Product,
+    photos: list[LibraryEntry],
+    measuring: LibraryEntry,
+    cut: str,
+    *,
+    whole: bool,
+    earlier: WrittenLook | None = None,
+    differences: list[str] | None = None,
+) -> Written:
     shown = (
         f"Measuring photo (library photo {measuring.number}, whole, enlarged: the product "
         "couldn't be boxed)"
@@ -341,6 +498,10 @@ def write(job: Job, product: Product, photos: list[LibraryEntry]) -> Written:
         options=product_options.shown_names(job),
         measuring_photo=measuring.number,
         measuring_cut=cut,
+        earlier=(
+            LookParts.model_validate(earlier.model_dump()).model_dump_json() if earlier else ""
+        ),
+        differences=differences or [],
     )
     parts = call_model(
         job=job,
@@ -354,7 +515,7 @@ def write(job: Job, product: Product, photos: list[LibraryEntry]) -> Written:
         ],
         pay_once=True,
     )
-    return Written(parts=parts, measuring=measuring, measuring_cut=cut)
+    return Written(parts=parts, measuring=measuring, measuring_cut=cut, whole=whole)
 
 
 def _measuring_cut(
@@ -394,12 +555,12 @@ def _photo_images(photos: list[LibraryEntry]) -> list[Image]:
     return [Image(f"Library photo {item.number}", item.file) for item in photos]
 
 
-def cut(key: str, box: Box, name: str) -> str:
-    """The picture at `key` cut at `box` with a small margin, enlarged so its longest side is
-    MEASURING_SIDE, saved as `name`."""
+def cut(key: str, box: Box, name: str, *, height: int = 0) -> str:
+    """The picture at `key` cut at `box` with a small margin, scaled so its longest side is
+    MEASURING_SIDE, or to `height` when given, saved as `name`."""
     with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
         picture = PIL.ImageOps.exif_transpose(opened).convert("RGB")
-    width, height = picture.size
+    photo_width, photo_height = picture.size
     left, right = sorted(min(max(edge, 0.0), 1.0) for edge in (box.left, box.right))
     top, bottom = sorted(min(max(edge, 0.0), 1.0) for edge in (box.top, box.bottom))
     if right - left < 0.005 or bottom - top < 0.005:
@@ -408,26 +569,363 @@ def cut(key: str, box: Box, name: str) -> str:
     margin_y = (bottom - top) * CUT_MARGIN
     piece = picture.crop(
         (
-            round(max(0.0, left - margin_x) * width),
-            round(max(0.0, top - margin_y) * height),
-            round(min(1.0, right + margin_x) * width),
-            round(min(1.0, bottom + margin_y) * height),
+            round(max(0.0, left - margin_x) * photo_width),
+            round(max(0.0, top - margin_y) * photo_height),
+            round(min(1.0, right + margin_x) * photo_width),
+            round(min(1.0, bottom + margin_y) * photo_height),
         )
     )
-    scale = MEASURING_SIDE / max(piece.size)
-    size = (max(1, round(piece.width * scale)), max(1, round(piece.height * scale)))
+    return _scaled(piece, name, height=height)
+
+
+def _scaled_copy(key: str, name: str, *, height: int) -> str:
+    with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
+        picture = opened.convert("RGB")
+    return _scaled(picture, name, height=height)
+
+
+def _scaled(picture: PIL.Image.Image, name: str, *, height: int = 0) -> str:
+    """`picture` scaled to `height`, or so its longest side is MEASURING_SIDE; never longer
+    than LONGEST_CUT on a side, as a thin, wide product scaled to a height would be."""
+    scale = height / picture.height if height else MEASURING_SIDE / max(picture.size)
+    scale = min(scale, LONGEST_CUT / max(picture.size))
+    size = (max(1, round(picture.width * scale)), max(1, round(picture.height * scale)))
     data = io.BytesIO()
-    piece.resize(size, PIL.Image.Resampling.LANCZOS).save(data, format="PNG")
+    picture.resize(size, PIL.Image.Resampling.LANCZOS).save(data, format="PNG")
     return file_store.save(name, data.getvalue())
 
 
-def _save(product: Product, parts: LookParts) -> str:
-    """Keep the parts and their look line as ready, never over a look line already ready."""
+class _OutOfTime(Exception):
+    pass
+
+
+class LookTest:
+    """The look line's test (#1557): each round draws two test pictures from the look line at
+    the same time, finds the drawn product in each, and has the comparer set it beside the real
+    one; code decides. A round that fails has the look line rewritten where it differed, at
+    most MOST_REWRITES times. Nothing here raises: an error ends the test and keeps a version.
+    Every round is kept in a record saved as JSON for Julian."""
+
+    def __init__(
+        self,
+        job: Job,
+        product: Product,
+        photos: list[LibraryEntry],
+        first: Written,
+        started: float,
+        writing_seconds: float,
+    ) -> None:
+        self.job = job
+        self.product = product
+        self.photos = photos
+        self.first = first
+        self.started = started
+        # A rewrite is started only with at least this long left: the first writing's time.
+        self.writing_seconds = writing_seconds
+        self.started_at = timezone.now()
+        self.measures = [each for each in first.parts.measures if each.share > 0]
+        self.rounds: list[dict[str, Any]] = []
+        self.saved_round = 0
+        self.passed = False
+        self.stopped_on_time = False
+        self.error = ""
+        self.real_cut = ""
+
+    def run(self) -> LookParts:
+        """The version to save: the first that passed; else, after an error in a test, the
+        newest written; else the tested one with the fewest differences (the later one on a
+        tie); with none tested, the first writing."""
+        written = self.first
+        versions: list[Written] = []
+        best = 0
+        while True:
+            versions.append(written)
+            number = len(versions)
+            done: dict[str, Any] = {
+                "round": number,
+                "look": written.look,
+                "parts": written.parts.model_dump(),
+                "pictures": {},
+                "differences": [],
+                "tested": False,
+                "passed": False,
+            }
+            self.rounds.append(done)
+            if self._left() <= 0:
+                self.stopped_on_time = True
+                break
+            try:
+                self._test(number, written, done["pictures"])
+            except _OutOfTime:
+                self.stopped_on_time = True
+                break
+            except Exception as error:
+                logger.warning("Job %s: the look test stopped: %s", self.job.pk, error)
+                self.error = f"round {number}: {error}"
+                best = number
+                break
+            found = [line for each in done["pictures"].values() for line in each["differences"]]
+            done.update(differences=found, tested=True, passed=not found)
+            if not best or len(found) <= len(self.rounds[best - 1]["differences"]):
+                best = number
+            if not found:
+                self.passed = True
+                break
+            if number > MOST_REWRITES:
+                break
+            if self._left() < self.writing_seconds:
+                # A rewrite started now would run past the limit, holding drawings back.
+                self.stopped_on_time = True
+                break
+            try:
+                written = rewrite(self.job, self.product, self.photos, written, found)
+            except Exception as error:
+                logger.warning("Job %s: the look line rewrite failed: %s", self.job.pk, error)
+                self.error = f"rewrite {number + 1}: {error}"
+                break
+        self.saved_round = best or 1
+        return versions[self.saved_round - 1].parts
+
+    def _left(self) -> float:
+        return TIME_LIMIT_SECONDS - (_now() - self.started)
+
+    def _test(self, number: int, written: Written, pictures: dict[str, Any]) -> None:
+        """Both test pictures of a round, drawn and compared at the same time, each filling
+        its entry in `pictures`. Raises on the first error, or _OutOfTime at the limit."""
+        if not self.real_cut:
+            self.real_cut = _scaled_copy(
+                written.measuring_cut, self._name("real-cut.png"), height=CUT_HEIGHT
+            )
+        # Each worker fills a dict of its own; only a finished one is copied into the record,
+        # so a worker still running after the time limit never changes it.
+        found: dict[str, dict[str, Any]] = {name: {"differences": []} for name in TEST_SHOTS}
+        if connection.in_atomic_block:
+            # A caller holding an open transaction needs its own connection to see its writes.
+            for name in TEST_SHOTS:
+                try:
+                    self._picture(number, written, name, found[name])
+                finally:
+                    pictures[name] = found[name]
+            return
+        stopped = threading.Event()
+        pool = ThreadPoolExecutor(max_workers=len(TEST_SHOTS), thread_name_prefix="look-test")
+        try:
+            asked = {
+                name: pool.submit(
+                    copy_context().run,
+                    closing_its_connection,
+                    self._picture,
+                    number,
+                    written,
+                    name,
+                    dict(found[name]),
+                    stopped,
+                )
+                for name in TEST_SHOTS
+            }
+            done, waiting = wait(asked.values(), timeout=max(self._left(), 0))
+            for name, future in asked.items():
+                if future not in done:
+                    pictures[name] = {"differences": [], "error": "stopped at the time limit"}
+                elif future.exception() is None:
+                    pictures[name] = future.result()
+                else:
+                    pictures[name] = {"differences": [], "error": str(future.exception())}
+            for future in done:
+                future.result()
+            if waiting:
+                raise _OutOfTime
+        finally:
+            # A worker still drawing stops before its next paid call.
+            stopped.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    def _picture(
+        self,
+        number: int,
+        written: Written,
+        name: str,
+        found: dict[str, Any],
+        stopped: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        """One test picture drawn, its product found and compared, all kept in `found`."""
+        with text_step():
+            try:
+                self._draw_and_compare(number, written, name, found, stopped or threading.Event())
+            except Exception as error:
+                found["error"] = str(error) or type(error).__name__
+                raise RuntimeError(f"{name}: {found['error']}") from error
+        return found
+
+    def _draw_and_compare(
+        self,
+        number: int,
+        written: Written,
+        name: str,
+        found: dict[str, Any],
+        stopped: threading.Event,
+    ) -> None:
+        def go_on() -> None:
+            if stopped.is_set():
+                raise _OutOfTime("stopped at the time limit")
+
+        size = product_card.card_of(self.product).size_words.strip()
+        prompt = "\n".join(
+            line
+            for line in [
+                REAL_PHOTO_LINE.format(number=written.measuring.number),
+                TEST_SHOTS[name].format(use=written.parts.use_line.strip()),
+                REAL_SIZE_LINE.format(size=size) if size else "",
+                DRAWING_LINE.format(look=written.look),
+                PRODUCT_DESIGN_LINE,
+            ]
+            if line
+        )
+        found["request"] = {"prompt": prompt, "pictures": [written.measuring.file]}
+        go_on()
+        picture = edit_picture(
+            job=self.job,
+            purpose=TEST_PURPOSE,
+            prompt=prompt,
+            pictures=[written.measuring.file],
+            details={"round": number, "picture": name},
+        )
+        found["test_picture"] = picture
+        go_on()
+        box = call_model(
+            job=self.job,
+            purpose=BOX_PURPOSE,
+            instructions=BOX_INSTRUCTIONS,
+            handoff=_BoxHandoff(round=number, picture=name, test_picture=picture),
+            output=Found,
+            images=[
+                Image("Reference photo", written.measuring_cut),
+                Image("Drawn picture", picture),
+            ],
+        ).box
+        found["box"] = box.model_dump()
+        drawn = cut(picture, box, self._name(f"round-{number}-{name}.png"), height=CUT_HEIGHT)
+        found["real_cut"] = self.real_cut
+        found["drawn_cut"] = drawn
+        go_on()
+        compared = call_model(
+            job=self.job,
+            purpose=COMPARE_PURPOSE,
+            instructions=COMPARE_INSTRUCTIONS,
+            handoff=_CompareHandoff(
+                round=number,
+                picture=name,
+                look=written.look,
+                real_cut=self.real_cut,
+                drawn_cut=drawn,
+                parts=[f"{part}: {PART_LABELS[part]}" for part in COMPARED_PARTS],
+                measures=[each.name for each in self.measures],
+            ),
+            output=Compared,
+            images=[Image("Real product", self.real_cut), Image("Drawn product", drawn)],
+        )
+        found["parts"] = {part: getattr(compared, part).model_dump() for part in COMPARED_PARTS}
+        found["measures"], found["differences"] = differences(name, compared, self.measures)
+
+    def _name(self, file: str) -> str:
+        return f"product-looks/{self.product.pk}/test/{file}"
+
+    def report(self, kept: bool) -> None:
+        """Save the record and post the notice: passed (not a failure), or no version passed
+        or the test could not run (a failure kind)."""
+        key = self._save_record(kept)
+        where = f" Record: {key}." if key else ""
+        meanwhile = "" if kept else " A look line saved meanwhile was kept instead."
+        if self.passed:
+            notices.post_notice(
+                self.product,
+                notices.PRODUCT_LOOK_TESTED,
+                f"The look line passed its test in round {self.saved_round}.{meanwhile}{where}",
+                Message.Level.INFO,
+            )
+            return
+        saved = self.rounds[self.saved_round - 1]
+        still = "; ".join(saved["differences"]) if saved["tested"] else "not tested"
+        if self.error and not saved["tested"]:
+            why = f"the test could not run ({self.error}), so round {self.saved_round} was saved"
+        else:
+            why = (
+                f"no version passed in {len(self.rounds)} rounds"
+                + (" (stopped at the time limit)" if self.stopped_on_time else "")
+                + f"; round {self.saved_round} was saved. Still different: {still}"
+                + (f". Also: {self.error}" if self.error else "")
+            )
+        notices.post_notice(
+            self.product,
+            notices.PRODUCT_LOOK_TEST_FAILED,
+            f"The look line test: {why}.{meanwhile}{where}",
+            Message.Level.PROBLEM,
+        )
+
+    def _save_record(self, kept: bool) -> str:
+        record = {
+            "started_at": self.started_at.isoformat(),
+            "finished_at": timezone.now().isoformat(),
+            "seconds": round(_now() - self.started, 1),
+            "stopped_on_time": self.stopped_on_time,
+            "measuring_photo": self.first.measuring.number,
+            "measuring_cut": self.first.measuring_cut,
+            "real_cut": self.real_cut,
+            "measures": [each.model_dump() for each in self.measures],
+            "tolerance": TOLERANCE,
+            "rounds": self.rounds,
+            "passed": self.passed,
+            "saved_round": self.saved_round,
+            "saved": kept,
+            "error": self.error,
+        }
+        try:
+            return file_store.save(
+                self._name("record.json"), json.dumps(record, indent=1, default=str).encode()
+            )
+        except Exception:
+            logger.exception("Job %s: the look test record couldn't be saved", self.job.pk)
+            return ""
+
+
+def differences(
+    name: str, compared: Compared, measures: list[Measure]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Code decides, not the comparer: each part it found different, and each measure read
+    more than TOLERANCE away from the real one, relative, is a difference. A measure it didn't
+    read counts as none."""
+    found = [
+        f"{name}: {PART_LABELS[part]}: {getattr(compared, part).what_differs}"
+        for part in COMPARED_PARTS
+        if not getattr(compared, part).same
+    ]
+    read = {_measure_key(each.name): each.share for each in compared.measures}
+    shares = []
+    for wanted in measures:
+        drawn = read.get(_measure_key(wanted.name))
+        off = round(abs(drawn - wanted.share) / wanted.share, 6) if drawn is not None else None
+        shares.append({"name": wanted.name, "real": wanted.share, "drawn": drawn, "off": off})
+        if off is not None and off > TOLERANCE:
+            found.append(
+                f"{name}: {wanted.name} reads {drawn:.2f} on the test picture, "
+                f"{wanted.share:.2f} on the real product ({off:.0%} off)"
+            )
+    return shares, found
+
+
+def _measure_key(name: str) -> str:
+    return " ".join(name.lower().replace("/", " / ").split())
+
+
+def _keep_unless_ready(product: Product, parts: LookParts) -> bool:
+    """Keep the parts and their look line as ready, never over a look line already ready
+    (the owner's correction may have saved one meanwhile). Whether they were kept."""
     with transaction.atomic():
         kept = Product.objects.select_for_update().get(pk=product.pk)
-        if kept.product_look_status != READY:
-            _keep(kept, LookParts.model_validate(parts.model_dump()))
-    return look_of(kept)
+        if kept.product_look_status == READY:
+            return False
+        _keep(kept, LookParts.model_validate(parts.model_dump()))
+    return True
 
 
 def change_part(product: Product, part: str, text: str) -> str:

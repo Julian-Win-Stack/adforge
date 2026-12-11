@@ -60,11 +60,18 @@ def test_only_a_notice_for_the_owner_is_shown_with_its_level_and_every_one_is_ke
         (4, "notice", "info"),
     ]
     job.refresh_from_db()
+    [tested] = [
+        warning["text"]
+        for warning in warnings_for_ad(job)
+        if warning["kind"] == notices.PRODUCT_LOOK_TESTED.name
+    ]
+    assert tested.startswith("The look line passed its test in round 1.")
     assert [
         (warning["kind"], warning["level"], warning["text"]) for warning in warnings_for_ad(job)
     ] == [
         ("no_firecrawl", "problem", NO_FIRECRAWL),
         ("labelled_for_the_picker", "info", labelled_by_the_call(2)),
+        (notices.PRODUCT_LOOK_TESTED.name, "info", tested),
         ("shop_logo_missing", *MISSING_SHOP_LOGO),
         ("firecrawl_failed", "problem", FELL_BACK),
         ("no_product_photo", "problem", ASKED),

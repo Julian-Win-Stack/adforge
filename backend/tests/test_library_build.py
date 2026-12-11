@@ -29,7 +29,16 @@ from jobs.photos import PICK_INSTRUCTIONS
 from jobs.product_only import to_send
 from jobs.threads import closing_its_connection
 
-from .conftest import CUT_OUT_OK, LABELLED, READABLE, SHAMPOO_PICKED, paid_for, photo, recorded
+from .conftest import (
+    CUT_OUT_OK,
+    LABELLED,
+    READABLE,
+    SHAMPOO_PICKED,
+    developer_warnings,
+    paid_for,
+    photo,
+    recorded,
+)
 from .test_picker_labels import LABELS, labelled_page, notices  # noqa: F401 (a fixture)
 
 pytestmark = [
@@ -253,7 +262,7 @@ def test_a_labelling_answer_that_breaks_the_fields_rules_leaves_the_photo_out_in
     asked = "I couldn't use a photo you sent, so I'm going on without it. Could you send it again?"
     assert [level for level, _ in notices(api, session_id)].count("problem") == 0
     assert ("info", asked) in notices(api, session_id)
-    assert [warning["kind"] for warning in warnings_for_ad(Job.objects.get())] == [
+    assert [warning["kind"] for warning in developer_warnings(Job.objects.get())] == [
         "shop_logo_missing",
         "photo_not_labelled",
         "owner_file_unusable",
