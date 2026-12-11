@@ -8,6 +8,8 @@ from agents.scene_agent import make_end_picture
 from jobs import stale
 from jobs.models import Job, ProducedItem, Scene
 
+from .run_folder import Check
+
 LISTED = (
     ProducedItem.Kind.STARTING_PICTURE,
     ProducedItem.Kind.END_PICTURE,
@@ -34,6 +36,18 @@ def product_same(ruling: Any) -> bool | None:
         return None
     passes = answers["product_same"].get("passes")
     return passes if isinstance(passes, bool) else None
+
+
+def check_of(ruling: Any) -> Check:
+    """The check's verdict on the product looking the same, with its reason, as a run keeps
+    it."""
+    same = product_same(ruling)
+    if same is None:
+        return Check()
+    return Check(
+        product_same="pass" if same else "fail",
+        reason=str(ruling["answers"]["product_same"].get("says") or ""),
+    )
 
 
 def _current(scene: Scene) -> set[int]:
