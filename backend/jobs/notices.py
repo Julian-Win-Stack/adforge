@@ -113,6 +113,9 @@ DELETE_REFUSED = _developer("delete_refused", failure=False, product_wide=True)
 COPY_KEPT_OLD_IDS = _developer("copy_kept_old_ids", product_wide=True)
 # A moved chat's row ids inside JSON that named no row of it, cleared on import (#1394).
 IMPORT_CLEARED_OLD_IDS = _developer("import_cleared_old_ids", product_wide=True)
+# Saving what a page read has found so far, for the ideas wait (spec #1567), failed: the read
+# carried on, and the wait shows fewer steps. Recorded once a read.
+READ_PROGRESS_NOT_SAVED = _developer("read_progress_not_saved")
 NO_COLOUR_REFERENCE = _developer("no_colour_reference")
 CUT_OUT_FAILED = _developer("cut_out_failed")
 CUT_OUT_TRIED_AGAIN = _developer("cut_out_tried_again")
