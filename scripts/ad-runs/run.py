@@ -5,8 +5,10 @@
 
 <run-dir>/links.json: [{"key": "n01-some-product", "url": "https://...", "message": "optional"}, ...].
 
-- Drives the deployed app's own API (http://127.0.0.1:8000, the VM-only door), so every ad is
-  a normal session in the Azure app. Each session is renamed "<name> <key>" so it is easy to find.
+- Drives the deployed app's own API (http://127.0.0.1:8000, the VM-only door; ADFORGE_API
+  names another local address), so every ad is a normal session in the Azure app. It runs only
+  on the machine: its money watch asks the backend container, so another machine's address is
+  refused with one line. Each session is renamed "<name> <key>" so it is easy to find.
 - Starts everything at once, --stagger seconds apart (default 20: Firecrawl allows 10 scrapes a
   minute and an ad makes 3).
 - Money: sums cost_usd of every ModelCall made since the first start (every provider the app
@@ -28,7 +30,7 @@
   reason (no key, wrong key, no money) prints "STOP: <key>: <reason>", appends it to
   <run-dir>/STOP and starts no new ad; ads already started go on under the money watch.
 """
-import argparse, datetime, json, os, subprocess, time, urllib.error, urllib.request
+import argparse, datetime, json, os, subprocess, time, urllib.error, urllib.parse, urllib.request
 
 # Every API call carries the machine key when it is set (ADFORGE_MACHINE_KEY, docs/azure.md):
 # without it the app answers 401, as to anyone not signed in.
@@ -37,7 +39,8 @@ if os.environ.get("ADFORGE_MACHINE_KEY"):
     _opener.addheaders.append(("Authorization", f"Bearer {os.environ['ADFORGE_MACHINE_KEY']}"))
     urllib.request.install_opener(_opener)
 
-B = "http://127.0.0.1:8000/api"
+# The machine's API: this machine by default; ADFORGE_API (https://<SITE_ADDRESS>/api) for another.
+B = os.environ.get("ADFORGE_API", "http://127.0.0.1:8000/api").rstrip("/")
 REPO = "/srv/adforge"
 ap = argparse.ArgumentParser()
 ap.add_argument("run_dir"); ap.add_argument("--name", required=True)
@@ -146,8 +149,19 @@ def no_card_notice(sid, text):
     shell(code)
 
 
+def local(address):
+    """Whether the API address is this machine, where the backend container can be asked."""
+    return urllib.parse.urlsplit(address).hostname in ("127.0.0.1", "localhost", "::1")
+
+
 def preflight(fresh):
     """One line per reason the run can't start; empty when it can."""
+    if not local(B):
+        # Spending, finished ads and setup refusals are read in the backend container, and
+        # a paid run never goes without its money watch.
+        return [f"ADFORGE_API is another machine ({B}): run.py's money watch needs a shell on "
+                "that machine, so run run.py there; watch.py, status.py, answer.py and "
+                "ad_warnings.py work from here"]
     try:
         req("GET", "/sessions/")
     except urllib.error.HTTPError as e:

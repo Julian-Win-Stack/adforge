@@ -28,7 +28,8 @@ if os.environ.get("ADFORGE_MACHINE_KEY"):
     _opener.addheaders.append(("Authorization", f"Bearer {os.environ['ADFORGE_MACHINE_KEY']}"))
     urllib.request.install_opener(_opener)
 
-API = "http://127.0.0.1:8000/api"
+# The machine's API: this machine by default; ADFORGE_API (https://<SITE_ADDRESS>/api) for another.
+API = os.environ.get("ADFORGE_API", "http://127.0.0.1:8000/api").rstrip("/")
 
 
 def warnings(session_id: str) -> list[dict] | None:
