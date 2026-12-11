@@ -247,7 +247,8 @@ def _send(request: Request) -> str:
     )
 
 
-def _said(error: Exception) -> str:
+def said(error: Exception) -> str:
+    """An error in its own words, or its kind when it has none."""
     return str(error) or type(error).__name__
 
 
@@ -279,7 +280,7 @@ def resend(
                 try:
                     made.key = _send(sent)
                 except Exception as error:
-                    made.error = _said(error)
+                    made.error = said(error)
                     return made
                 if check is None:
                     made.check = Check(reason="The saved picture was never checked.")
@@ -287,7 +288,7 @@ def resend(
                 try:
                     made.check = check_again(check, picture.file, made.key)
                 except Exception as error:
-                    made.check = Check(reason=f"The check failed: {_said(error)}")
+                    made.check = Check(reason=f"The check failed: {said(error)}")
             return made
         finally:
             connection.close()
