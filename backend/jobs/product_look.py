@@ -5,6 +5,7 @@ code to every drawing of the product (ADR 0030)."""
 import io
 import json
 import logging
+import threading
 import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -59,6 +60,8 @@ MOST_REWRITES = 2
 TIME_LIMIT_SECONDS = 8 * 60
 # The real and the drawn cut the comparer sees are scaled so the product is this tall.
 CUT_HEIGHT = 768
+# No cut is longer than this on a side.
+LONGEST_CUT = 2 * MEASURING_SIDE
 IN_HAND = "in_hand"
 IN_USE = "in_use"
 TEST_SHOTS = {
@@ -148,16 +151,6 @@ the line.
 Then measure each named measure on the drawn product, the same way it was measured on the
 real one, and give the share you read."""
 
-# The parts the comparer answers for, in order.
-COMPARED_PARTS = (
-    "parts",
-    "depth",
-    "edges_and_surface",
-    "joins",
-    "missing",
-    "colour_and_material",
-    "printed_words",
-)
 
 # The look line's parts after its first line, in order, with the label each is joined under.
 PART_LABELS = {
@@ -276,6 +269,10 @@ class Compared(BaseModel):
     colour_and_material: PartCheck
     printed_words: PartCheck
     measures: list[Measure] = Field(default_factory=list)
+
+
+# The parts the comparer answers for, in order.
+COMPARED_PARTS = tuple(name for name in Compared.model_fields if name != "measures")
 
 
 @dataclass(frozen=True)
@@ -404,11 +401,12 @@ def ensure(job: Job) -> str:
         try:
             with charged_to(None):
                 written = write(job, product, photos)
+            writing_seconds = _now() - started
         except Exception as error:
             logger.exception("Job %s: the look line couldn't be written", job.pk)
             _failed(product, str(error) or type(error).__name__)
             return ""
-        test = LookTest(job, product, photos, written, started)
+        test = LookTest(job, product, photos, written, started, writing_seconds)
         with charged_to(None):
             parts = test.run()
         kept = _keep_unless_ready(product, parts)
@@ -547,7 +545,7 @@ def cut(key: str, box: Box, name: str, *, height: int = 0) -> str:
     MEASURING_SIDE, or to `height` when given, saved as `name`."""
     with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
         picture = PIL.ImageOps.exif_transpose(opened).convert("RGB")
-    width, height = picture.size
+    photo_width, photo_height = picture.size
     left, right = sorted(min(max(edge, 0.0), 1.0) for edge in (box.left, box.right))
     top, bottom = sorted(min(max(edge, 0.0), 1.0) for edge in (box.top, box.bottom))
     if right - left < 0.005 or bottom - top < 0.005:
@@ -556,10 +554,10 @@ def cut(key: str, box: Box, name: str, *, height: int = 0) -> str:
     margin_y = (bottom - top) * CUT_MARGIN
     piece = picture.crop(
         (
-            round(max(0.0, left - margin_x) * width),
-            round(max(0.0, top - margin_y) * height),
-            round(min(1.0, right + margin_x) * width),
-            round(min(1.0, bottom + margin_y) * height),
+            round(max(0.0, left - margin_x) * photo_width),
+            round(max(0.0, top - margin_y) * photo_height),
+            round(min(1.0, right + margin_x) * photo_width),
+            round(min(1.0, bottom + margin_y) * photo_height),
         )
     )
     return _scaled(piece, name, height=height)
@@ -572,7 +570,10 @@ def _scaled_copy(key: str, name: str, *, height: int) -> str:
 
 
 def _scaled(picture: PIL.Image.Image, name: str, *, height: int = 0) -> str:
+    """`picture` scaled to `height`, or so its longest side is MEASURING_SIDE; never longer
+    than LONGEST_CUT on a side, as a thin, wide product scaled to a height would be."""
     scale = height / picture.height if height else MEASURING_SIDE / max(picture.size)
+    scale = min(scale, LONGEST_CUT / max(picture.size))
     size = (max(1, round(picture.width * scale)), max(1, round(picture.height * scale)))
     data = io.BytesIO()
     picture.resize(size, PIL.Image.Resampling.LANCZOS).save(data, format="PNG")
@@ -597,12 +598,15 @@ class LookTest:
         photos: list[LibraryEntry],
         first: Written,
         started: float,
+        writing_seconds: float,
     ) -> None:
         self.job = job
         self.product = product
         self.photos = photos
         self.first = first
         self.started = started
+        # A rewrite is started only with at least this long left: the first writing's time.
+        self.writing_seconds = writing_seconds
         self.started_at = timezone.now()
         self.measures = [each for each in first.parts.measures if each.share > 0]
         self.rounds: list[dict[str, Any]] = []
@@ -645,23 +649,21 @@ class LookTest:
                 self.error = f"round {number}: {error}"
                 best = number
                 break
-            differences = [
-                line for each in done["pictures"].values() for line in each["differences"]
-            ]
-            done.update(differences=differences, tested=True, passed=not differences)
-            if not best or len(differences) <= len(self.rounds[best - 1]["differences"]):
+            found = [line for each in done["pictures"].values() for line in each["differences"]]
+            done.update(differences=found, tested=True, passed=not found)
+            if not best or len(found) <= len(self.rounds[best - 1]["differences"]):
                 best = number
-            if not differences:
+            if not found:
                 self.passed = True
                 break
             if number > MOST_REWRITES:
                 break
-            if self._left() <= 0:
+            if self._left() < self.writing_seconds:
+                # A rewrite started now would run past the limit, holding drawings back.
                 self.stopped_on_time = True
                 break
             try:
-                with charged_to(None):
-                    written = rewrite(self.job, self.product, self.photos, written, differences)
+                written = rewrite(self.job, self.product, self.photos, written, found)
             except Exception as error:
                 logger.warning("Job %s: the look line rewrite failed: %s", self.job.pk, error)
                 self.error = f"rewrite {number + 1}: {error}"
@@ -679,47 +681,79 @@ class LookTest:
             self.real_cut = _scaled_copy(
                 written.measuring_cut, self._name("real-cut.png"), height=CUT_HEIGHT
             )
-        for name in TEST_SHOTS:
-            pictures[name] = {"differences": []}
+        # Each worker fills a dict of its own; only a finished one is copied into the record,
+        # so a worker still running after the time limit never changes it.
+        found: dict[str, dict[str, Any]] = {name: {"differences": []} for name in TEST_SHOTS}
         if connection.in_atomic_block:
             # A caller holding an open transaction needs its own connection to see its writes.
             for name in TEST_SHOTS:
-                self._picture(number, written, name, pictures[name])
+                try:
+                    self._picture(number, written, name, found[name])
+                finally:
+                    pictures[name] = found[name]
             return
+        stopped = threading.Event()
         pool = ThreadPoolExecutor(max_workers=len(TEST_SHOTS), thread_name_prefix="look-test")
         try:
-            asked = [
-                pool.submit(
+            asked = {
+                name: pool.submit(
                     copy_context().run,
                     closing_its_connection,
                     self._picture,
                     number,
                     written,
                     name,
-                    pictures[name],
+                    dict(found[name]),
+                    stopped,
                 )
                 for name in TEST_SHOTS
-            ]
-            done, waiting = wait(asked, timeout=max(self._left(), 0))
-            for future in asked:
-                if future in done:
-                    future.result()
+            }
+            done, waiting = wait(asked.values(), timeout=max(self._left(), 0))
+            for name, future in asked.items():
+                if future not in done:
+                    pictures[name] = {"differences": [], "error": "stopped at the time limit"}
+                elif future.exception() is None:
+                    pictures[name] = future.result()
+                else:
+                    pictures[name] = {"differences": [], "error": str(future.exception())}
+            for future in done:
+                future.result()
             if waiting:
                 raise _OutOfTime
         finally:
+            # A worker still drawing stops before its next paid call.
+            stopped.set()
             pool.shutdown(wait=False, cancel_futures=True)
 
-    def _picture(self, number: int, written: Written, name: str, found: dict[str, Any]) -> None:
+    def _picture(
+        self,
+        number: int,
+        written: Written,
+        name: str,
+        found: dict[str, Any],
+        stopped: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        """One test picture drawn, its product found and compared, all kept in `found`."""
         with text_step():
             try:
-                self._draw_and_compare(number, written, name, found)
+                self._draw_and_compare(number, written, name, found, stopped or threading.Event())
             except Exception as error:
                 found["error"] = str(error) or type(error).__name__
                 raise RuntimeError(f"{name}: {found['error']}") from error
+        return found
 
     def _draw_and_compare(
-        self, number: int, written: Written, name: str, found: dict[str, Any]
+        self,
+        number: int,
+        written: Written,
+        name: str,
+        found: dict[str, Any],
+        stopped: threading.Event,
     ) -> None:
+        def go_on() -> None:
+            if stopped.is_set():
+                raise _OutOfTime("stopped at the time limit")
+
         size = product_card.card_of(self.product).size_words.strip()
         prompt = "\n".join(
             line
@@ -733,6 +767,7 @@ class LookTest:
             if line
         )
         found["request"] = {"prompt": prompt, "pictures": [written.measuring.file]}
+        go_on()
         picture = edit_picture(
             job=self.job,
             purpose=TEST_PURPOSE,
@@ -741,6 +776,7 @@ class LookTest:
             details={"round": number, "picture": name},
         )
         found["test_picture"] = picture
+        go_on()
         box = call_model(
             job=self.job,
             purpose=BOX_PURPOSE,
@@ -756,6 +792,7 @@ class LookTest:
         drawn = cut(picture, box, self._name(f"round-{number}-{name}.png"), height=CUT_HEIGHT)
         found["real_cut"] = self.real_cut
         found["drawn_cut"] = drawn
+        go_on()
         compared = call_model(
             job=self.job,
             purpose=COMPARE_PURPOSE,

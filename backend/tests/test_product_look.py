@@ -531,6 +531,12 @@ def test_a_look_line_off_in_round_1_is_rewritten_and_the_passing_round_2_is_save
             assert picture["test_picture"] and picture["real_cut"] and picture["drawn_cut"]
             assert picture["request"]["prompt"]
             assert set(picture["parts"]) == set(product_look.COMPARED_PARTS)
+    # The measuring cut is enlarged; the real and drawn cuts the comparer sees are as tall.
+    assert max(size_of(record["measuring_cut"])) == product_look.MEASURING_SIDE
+    for done in (first, second):
+        for picture in done["pictures"].values():
+            assert size_of(picture["real_cut"])[1] == product_look.CUT_HEIGHT
+            assert size_of(picture["drawn_cut"])[1] == product_look.CUT_HEIGHT
     [measured] = first["pictures"][product_look.IN_HAND]["measures"]
     assert measured == {"name": MEASURE, "real": 0.95, "drawn": pytest.approx(0.76), "off": 0.2}
 
@@ -622,7 +628,7 @@ def test_both_test_pictures_of_a_round_are_drawn_at_once_from_what_a_drawing_get
             [
                 product_look.REAL_PHOTO_LINE.format(number=measuring),
                 shot,
-                "Real size of the product: 10 cm tall",
+                product_look.REAL_SIZE_LINE.format(size="10 cm tall"),
                 product_look.DRAWING_LINE.format(look=LOOK),
                 PRODUCT_DESIGN_LINE,
             ]
@@ -834,3 +840,75 @@ def test_a_measure_15_percent_off_passes_and_more_fails() -> None:
         "(15% off)"
     ]
     assert len(found(1.2)) == 1
+
+
+def size_of(key: str) -> tuple[int, int]:
+    import io
+
+    import PIL.Image
+
+    from adforge import file_store
+
+    with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
+        return opened.size
+
+
+def test_a_cut_of_a_thin_wide_box_stays_within_the_longest_cut() -> None:
+    import io
+
+    import PIL.Image
+
+    from adforge import file_store
+
+    made = io.BytesIO()
+    PIL.Image.new("RGB", (1000, 2000), "white").save(made, format="PNG")
+    key = file_store.save("tests/thin-wide.png", made.getvalue())
+    thin = product_look.Box(left=0.0, top=0.5, right=1.0, bottom=0.51)
+
+    assert max(size_of(product_look.cut(key, thin, "tests/thin-measuring.png"))) == (
+        product_look.MEASURING_SIDE
+    )
+    width, height = size_of(product_look.cut(key, thin, "tests/thin.png", height=768))
+    assert width == product_look.LONGEST_CUT and height < 768
+    square = product_look.Box(left=0.2, top=0.2, right=0.6, bottom=0.4)
+    assert size_of(product_look.cut(key, square, "tests/square.png", height=768))[1] == 768
+
+
+@pytest.mark.usefixtures("saved_plan")
+def test_test_pictures_still_drawing_at_the_time_limit_save_the_newest_version_and_stop(
+    api: APIClient, session_id: str, fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+
+    def stuck(pictures: Any) -> bytes:
+        assert release.wait(20)
+        import io
+
+        import PIL.Image
+
+        made = io.BytesIO()
+        PIL.Image.new("RGB", (72, 128), "green").save(made, format="PNG")
+        return made.getvalue()
+
+    monkeypatch.setattr(product_look, "TIME_LIMIT_SECONDS", 1.5)
+    fake_model.draws(product_look.TEST_PURPOSE, stuck)
+    try:
+        assert product_look.ensure(Job.objects.get()) == LOOK
+    finally:
+        release.set()
+    text, record = record_of(api, session_id, notices.PRODUCT_LOOK_TEST_FAILED.name)
+    assert "(stopped at the time limit)" in text
+    assert record["stopped_on_time"] is True and record["saved_round"] == 1
+    assert all(
+        each["error"] == "stopped at the time limit"
+        for each in record["rounds"][0]["pictures"].values()
+    )
+    # The workers still drawing make no paid call after the limit.
+    import time
+
+    deadline = time.monotonic() + 10
+    while any(each.name.startswith("look-test") for each in threading.enumerate()):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert not ModelCall.objects.filter(purpose=product_look.BOX_PURPOSE).exists()
+    assert not ModelCall.objects.filter(purpose=product_look.COMPARE_PURPOSE).exists()

@@ -818,18 +818,7 @@ LOOK_WRITTEN = {
 # the test picture's middle and is drawn as it really is, so the first round passes.
 DRAWN_PRODUCT_FOUND = {"box": {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}}
 LOOK_MATCHES = {
-    **{
-        part: {"same": True, "what_differs": ""}
-        for part in (
-            "parts",
-            "depth",
-            "edges_and_surface",
-            "joins",
-            "missing",
-            "colour_and_material",
-            "printed_words",
-        )
-    },
+    **{part: {"same": True, "what_differs": ""} for part in product_look.COMPARED_PARTS},
     "measures": [{"name": "mug width / mug height", "share": 0.95}],
 }
 
