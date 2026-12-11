@@ -1478,3 +1478,89 @@ export async function checkClip(
 function sceneAction(sessionId: string, scene: number, action: "use" | "check", ad?: number) {
   return `/api/sessions/${sessionId}/scenes/${scene}/${action}/${ad === undefined ? "" : `?ad=${ad}`}`;
 }
+
+/** Where one step of the first ideas wait stands (spec #1567). */
+export type IdeasWaitState = "waiting" | "active" | "done";
+
+/** One picked photo while the first ideas are made: a small version of it, and whether the
+ * app has noted what it shows. */
+export type IdeasWaitPhoto = { url: string; noted: boolean };
+
+/** One idea as the agent writes it: each box only once the agent has started it, its text
+ * possibly cut mid-word; `facts` only once the idea is finished. */
+export type IdeasWaitIdea = {
+  title?: string;
+  kind?: string;
+  opens?: string;
+  sells?: string;
+  facts?: string[];
+  shots?: { shows: string }[];
+};
+
+/** The Ideas card as the agent writes it: only boxes the owner sees on the finished card. */
+export type IdeasWaitCard = {
+  opening?: string;
+  ideas: IdeasWaitIdea[];
+  /** The agent has closed the ideas list and writes its pick and questions. */
+  ideas_done: boolean;
+};
+
+/** What the app has right now while the first Ideas card is made, step by step: every value
+ * is what the server really holds, never a guess (spec #1567, "One new endpoint"). */
+export type IdeasWait = {
+  page: { state: IdeasWaitState; site: string; name: string };
+  text: { state: IdeasWaitState; facts: string[] };
+  photos: {
+    state: IdeasWaitState;
+    on_page: number | null;
+    picked: number | null;
+    shown: IdeasWaitPhoto[];
+  };
+  ideas: { state: IdeasWaitState };
+  card: IdeasWaitCard | null;
+};
+
+const IDEAS_WAIT_STATES: readonly unknown[] = ["waiting", "active", "done"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stepOf(value: unknown): Record<string, unknown> | null {
+  return isRecord(value) && IDEAS_WAIT_STATES.includes(value.state) ? value : null;
+}
+
+const countOf = (value: unknown) =>
+  value === null || (typeof value === "number" && Number.isInteger(value) && value >= 0);
+
+/** The answer when it has the endpoint's shape, else null (an older or newer server, or a
+ * proxy's page). */
+export function ideasWaitOf(body: unknown): IdeasWait | null {
+  if (!isRecord(body)) return null;
+  const page = stepOf(body.page);
+  const text = stepOf(body.text);
+  const photos = stepOf(body.photos);
+  const ideas = stepOf(body.ideas);
+  if (!page || !text || !photos || !ideas) return null;
+  if (typeof page.site !== "string" || typeof page.name !== "string") return null;
+  if (!Array.isArray(text.facts) || !text.facts.every((fact) => typeof fact === "string")) {
+    return null;
+  }
+  if (!countOf(photos.on_page) || !countOf(photos.picked) || !Array.isArray(photos.shown)) {
+    return null;
+  }
+  const shownOk = photos.shown.every(
+    (photo) => isRecord(photo) && typeof photo.url === "string" && typeof photo.noted === "boolean",
+  );
+  if (!shownOk) return null;
+  if (body.card !== null && !(isRecord(body.card) && Array.isArray(body.card.ideas))) return null;
+  return body as IdeasWait;
+}
+
+/** What the app has now while the chat's first Ideas card is made, or null when there is
+ * nothing to show (204, or an answer of another shape). Throws when the ask fails. */
+export async function getIdeasWait(sessionId: string): Promise<IdeasWait | null> {
+  const response = await apiFetch(`/api/sessions/${sessionId}/ideas-wait/`);
+  if (response.status === 204) return null;
+  return ideasWaitOf(await readJson<unknown>(response));
+}

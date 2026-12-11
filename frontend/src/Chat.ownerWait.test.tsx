@@ -1,13 +1,13 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
-import type { Message } from "./api";
+import type { IdeasWait, Message } from "./api";
 
-const IDEAS = "Your three ideas arrive in about 2 minutes";
 const LATE = "Taking a bit longer than usual. Still working.";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -19,8 +19,21 @@ type Poll = {
   stepLine?: string;
 };
 
-/** Opens a chat whose owner sent a product link `secondsAgo` seconds ago, polled as `poll`. */
-async function linkSent(secondsAgo: number, poll: Poll) {
+/** What the ideas-wait endpoint answers: a body (200), 204, or a server failure. */
+type Answer = IdeasWait | 204 | 500;
+
+const STEPS: IdeasWait = {
+  page: { state: "done", site: "shop.example", name: "Running Shoes" },
+  text: { state: "active", facts: ["4.8 stars"] },
+  photos: { state: "active", on_page: 9, picked: null, shown: [] },
+  ideas: { state: "waiting" },
+  card: null,
+};
+
+/** Opens a chat whose owner sent a product link `secondsAgo` seconds ago, polled as `poll`.
+ * The ideas-wait endpoint answers from `answers` in turn, the last one again once they run
+ * out; `asks` counts its calls. */
+async function linkSent(secondsAgo: number, poll: Poll, answers: Answer[] = [204]) {
   const message: Message = {
     seq: 1,
     role: "user",
@@ -31,7 +44,16 @@ async function linkSent(secondsAgo: number, poll: Poll) {
     step: null,
     suggested_note: null,
   };
+  const asks = { count: 0 };
   vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("/ideas-wait/")) {
+      expect(url).toBe("/api/sessions/session-1/ideas-wait/");
+      const answer = answers[Math.min(asks.count, answers.length - 1)];
+      asks.count += 1;
+      if (answer === 204) return new Response(null, { status: 204 });
+      if (answer === 500) return new Response("no", { status: 500 });
+      return Response.json(answer);
+    }
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
     const headers: Record<string, string> = {
       "X-Producer-Working": String(poll.producerWorking ?? true),
@@ -54,59 +76,166 @@ async function linkSent(secondsAgo: number, poll: Poll) {
     />,
   );
   await screen.findByText("Make an ad for my shoes");
+  return asks;
 }
 
 const IDEAS_WAIT = JSON.stringify({ for: "ideas" });
 
-test("while the first ideas are on their way, the row says when they arrive above the Step line", async () => {
-  await linkSent(10, { ownerWait: IDEAS_WAIT, stepLine: "Reading text and picking photos" });
+/** Lets `ms` of fake time pass, with the asks it starts. */
+async function pass(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
 
-  const row = screen.getByRole("group", { name: "The agent's turn" });
-  const head = within(row).getByText(IDEAS);
-  const step = within(row).getByText("Reading text and picking photos");
-  expect(head.compareDocumentPosition(step) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(head.closest("[aria-live='polite']")).toBeTruthy();
-  expect(within(row).getByRole("timer").textContent).toBe("0:10");
+test("while the first ideas are made, the live steps take the working row's place", async () => {
+  await linkSent(10, { ownerWait: IDEAS_WAIT, stepLine: "Reading text and picking photos" }, [
+    STEPS,
+  ]);
+
+  await screen.findByText("Running Shoes");
+  const box = screen.getByRole("group", { name: "The agent's turn" });
+  expect(within(box).getByText("4.8 stars")).toBeTruthy();
+  expect(within(box).getByText("9 photos").tagName).toBe("B");
+  expect(within(box).queryByText("Reading text and picking photos")).toBeNull();
+  expect(within(box).getByRole("timer").textContent).toBe("0:10");
+  expect(document.body.textContent).not.toContain("about 2 minutes");
 });
 
-test("past 2:30 the head line says it is taking a bit longer", async () => {
-  await linkSent(151, { ownerWait: IDEAS_WAIT });
+test("the steps are asked for once a second during the ideas wait", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asks = await linkSent(10, { ownerWait: IDEAS_WAIT }, [STEPS]);
+  await screen.findByText("Running Shoes");
+  const before = asks.count;
+
+  await pass(3000);
+
+  expect(asks.count - before).toBeGreaterThanOrEqual(3);
+  expect(asks.count - before).toBeLessThanOrEqual(4);
+});
+
+test("on 204 the asking stops and the working row shows without a time promise", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asks = await linkSent(10, { ownerWait: IDEAS_WAIT, stepLine: "Opening your page" }, [204]);
+  await pass(1500);
+  const after204 = asks.count;
+  expect(after204).toBe(1);
+
+  await pass(4000);
+
+  expect(asks.count).toBe(after204);
+  const row = screen.getByRole("group", { name: "The agent's turn" });
+  expect(within(row).getByText("Opening your page")).toBeTruthy();
+  expect(row.querySelector(".working-head")).toBeNull();
+  expect(document.body.textContent).not.toContain("about 2 minutes");
+});
+
+test("a failing endpoint leaves the working row, and keeps asking", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asks = await linkSent(10, { ownerWait: IDEAS_WAIT }, [500, 500, STEPS]);
+  await pass(1500);
 
   const row = screen.getByRole("group", { name: "The agent's turn" });
-  expect(within(row).getByText(LATE)).toBeTruthy();
-  expect(within(row).queryByText(IDEAS)).toBeNull();
   expect(within(row).getByText("The agent is working")).toBeTruthy();
+  expect(row.querySelector(".working-head")).toBeNull();
+
+  await pass(2500);
+
+  expect(asks.count).toBeGreaterThanOrEqual(3);
+  expect(await screen.findByText("Running Shoes")).toBeTruthy();
 });
 
-test("just before 2:30 the head line still tells the time", async () => {
-  await linkSent(149, { ownerWait: IDEAS_WAIT });
+test("a failed ask keeps the last answer on screen", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await linkSent(10, { ownerWait: IDEAS_WAIT }, [STEPS, 500]);
+  await screen.findByText("Running Shoes");
 
-  expect(screen.getByText(IDEAS)).toBeTruthy();
+  await pass(3000);
+
+  expect(screen.getByText("Running Shoes")).toBeTruthy();
+  expect(screen.queryByText("The agent is working")).toBeNull();
 });
 
-test("paused, there is no head line", async () => {
-  await linkSent(10, { ownerWait: IDEAS_WAIT, paused: true, producerWorking: false });
+test("outside the ideas wait the steps are never asked for", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asks = await linkSent(10, {}, [STEPS]);
 
-  expect(screen.queryByText(IDEAS)).toBeNull();
+  await pass(3000);
+
+  expect(asks.count).toBe(0);
+  expect(screen.getByText("The agent is working")).toBeTruthy();
+});
+
+test("paused, nothing is asked and nothing shows as working", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asks = await linkSent(10, { ownerWait: IDEAS_WAIT, paused: true, producerWorking: false }, [
+    STEPS,
+  ]);
+
+  await pass(3000);
+
+  expect(asks.count).toBe(0);
   expect(screen.queryByRole("group", { name: "The agent's turn" })).toBeNull();
 });
 
-test("waiting on the owner, there is no head line", async () => {
-  await linkSent(10, { ownerWait: IDEAS_WAIT, waitingOnOwner: true, producerWorking: false });
+test("waiting on the owner, nothing is asked", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const asks = await linkSent(
+    10,
+    { ownerWait: IDEAS_WAIT, waitingOnOwner: true, producerWorking: false },
+    [STEPS],
+  );
 
   expect(await screen.findByText("Waiting for your answer")).toBeTruthy();
-  expect(screen.queryByText(IDEAS)).toBeNull();
+  await pass(3000);
+  expect(asks.count).toBe(0);
+});
+
+test("past 2:30 with no steps, the working row says it is taking a bit longer", async () => {
+  await linkSent(151, { ownerWait: IDEAS_WAIT });
+
+  const row = await screen.findByRole("group", { name: "The agent's turn" });
+  expect(within(row).getByText(LATE)).toBeTruthy();
+  expect(within(row).getByText("The agent is working")).toBeTruthy();
+});
+
+test("just before 2:30 the working row has no head line", async () => {
+  await linkSent(149, { ownerWait: IDEAS_WAIT });
+
+  const row = screen.getByRole("group", { name: "The agent's turn" });
+  expect(row.querySelector(".working-head")).toBeNull();
+  expect(screen.queryByText(LATE)).toBeNull();
+});
+
+test("past 2:30 with steps, the late line shows under them", async () => {
+  await linkSent(151, { ownerWait: IDEAS_WAIT }, [STEPS]);
+
+  await screen.findByText("Running Shoes");
+  expect(screen.getByText(LATE)).toBeTruthy();
 });
 
 test.each([undefined, "not json", JSON.stringify({ for: "something new" })])(
   "with no wait the row is today's (%s)",
   async (ownerWait) => {
-    await linkSent(10, { ownerWait });
+    await linkSent(160, { ownerWait });
 
     const row = screen.getByRole("group", { name: "The agent's turn" });
     expect(within(row).getByText("The agent is working")).toBeTruthy();
-    expect(within(row).queryByText(IDEAS)).toBeNull();
     expect(within(row).queryByText(LATE)).toBeNull();
     expect(row.querySelector(".working-head")).toBeNull();
   },
 );
+
+test("once the wait ends the asking stops", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const poll: Poll = { ownerWait: IDEAS_WAIT };
+  const asks = await linkSent(10, poll, [STEPS]);
+  await screen.findByText("Running Shoes");
+
+  delete poll.ownerWait;
+  await pass(2500);
+  const ended = asks.count;
+  await pass(3000);
+
+  expect(asks.count).toBe(ended);
+  expect(screen.queryByText("Running Shoes")).toBeNull();
+  expect(screen.getByText("The agent is working")).toBeTruthy();
+});

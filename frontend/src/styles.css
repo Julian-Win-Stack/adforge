@@ -2525,14 +2525,281 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   color: var(--text);
 }
 
+/* The first ideas wait (spec #1567): four steps on a rail in the working row's place, each
+   with what the app really found so far. Look: docs/design/first-ideas-wait/mock.html. */
+.ideas-wait {
+  position: relative;
+  max-width: 600px;
+  margin-top: 22px;
+}
+
+.ideas-wait-clock {
+  position: absolute;
+  top: 0;
+  right: 0;
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ideas-wait-steps {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ideas-wait-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 0 12px;
+  padding-bottom: 16px;
+}
+
+.ideas-wait-step:last-child {
+  padding-bottom: 0;
+}
+
+/* The rail that joins one step to the next. */
+.ideas-wait-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 24px;
+  bottom: 2px;
+  left: 10.5px;
+  width: 1px;
+  background: var(--border-strong);
+}
+
+.ideas-wait-step[data-state="done"]:not(:last-child)::before {
+  background: var(--accent-tint-edge);
+}
+
+.ideas-wait-mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+
+.ideas-wait-dot {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--text-3);
+  border-radius: 50%;
+  opacity: 0.6;
+}
+
+.ideas-wait-ring {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--surface-3);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: working-turn 0.9s linear infinite;
+}
+
+.ideas-wait-tick {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-pill);
+  color: var(--accent-text);
+  animation: ideas-wait-pop 0.35s ease-out both;
+}
+
+.ideas-wait-title {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+  line-height: 22px;
+  transition: color 0.3s;
+}
+
+/* Room for the clock beside the first step. */
+.ideas-wait-step:first-child .ideas-wait-title {
+  padding-right: 44px;
+}
+
+.ideas-wait-step[data-state="waiting"] .ideas-wait-title {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.ideas-wait-step[data-state="done"] .ideas-wait-title {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.ideas-wait-body {
+  display: grid;
+  grid-column: 2;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ideas-wait-body:empty {
+  display: none;
+}
+
+.ideas-wait-line {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ideas-wait-line strong,
+.ideas-wait-line b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ideas-wait-step[data-state="active"] .ideas-wait-line[data-live="true"] {
+  background: linear-gradient(
+    100deg,
+    var(--text-2) 0%,
+    var(--text-2) 40%,
+    #fff 50%,
+    var(--text-2) 60%,
+    var(--text-2) 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: working-sweep 1.8s linear infinite;
+}
+
+.ideas-wait-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ideas-wait-fact {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--font-size-13);
+  animation: ideas-wait-rise 0.4s ease-out both;
+}
+
+.ideas-wait-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ideas-wait-photo {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-6);
+  background: var(--surface-2);
+  animation: ideas-wait-pop 0.45s ease-out both;
+}
+
+.ideas-wait-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* A light sweep until the app has noted what the photo shows. */
+.ideas-wait-photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(255, 236, 214, 0.28) 50%,
+    transparent 65%
+  );
+  background-size: 220% 100%;
+  animation: working-sweep 1.4s linear infinite;
+}
+
+.ideas-wait-photo[data-noted="true"]::after {
+  display: none;
+}
+
+.ideas-wait-photo-tick {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  animation: ideas-wait-pop 0.3s ease-out both;
+}
+
+.ideas-wait-late {
+  margin: 12px 0 0 34px;
+  color: var(--text-3);
+  font-size: var(--font-size-13);
+}
+
+@keyframes ideas-wait-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ideas-wait-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .working-ring,
   .working-action,
-  .wait-box-stage[data-state="current"] .wait-box-bar {
+  .wait-box-stage[data-state="current"] .wait-box-bar,
+  .ideas-wait-ring,
+  .ideas-wait-tick,
+  .ideas-wait-fact,
+  .ideas-wait-photo,
+  .ideas-wait-photo-tick,
+  .ideas-wait-step[data-state="active"] .ideas-wait-line[data-live="true"] {
     animation: none;
   }
 
-  .working-action {
+  .ideas-wait-photo::after {
+    display: none;
+  }
+
+  .working-action,
+  .ideas-wait-step[data-state="active"] .ideas-wait-line[data-live="true"] {
     background: none;
     -webkit-text-fill-color: var(--text-2);
   }

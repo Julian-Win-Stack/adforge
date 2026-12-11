@@ -76,6 +76,9 @@ The short line in the waiting bubble that describes the newest operation still r
 **Wait box**:
 The box that takes the waiting bubble's place while the ads the owner picked are made for the first time. It says how long the ads usually take, shows the four stages (writing the scenes, pictures, filming, joining) with where the round is, and tells the owner they can close the tab. Its clock counts from the pick. Later work, such as a fix, shows the waiting bubble.
 
+**Ideas steps**:
+What takes the waiting bubble's place while the first Ideas card is made after the owner's product link: four steps (opening the page, reading what it says, picking the photos, writing three ideas), each with what the app really found so far, such as the page's name, facts it read and the photos it picked. No time is promised; a small line says when it runs late. When the app has nothing to tell, the waiting bubble shows instead.
+
 **Nudge**:
 A note code gives the producer, never shown to the user, when it went to stop with the ad unfinished and nothing running or waiting on the user: carry on, or say why you can't. At most 2 per user message. None is given while the work is **On hold**.
 
