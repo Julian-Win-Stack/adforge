@@ -36,6 +36,8 @@ import { MorePhotosPanel, PagePanel } from "./PagePanel";
 import { acceptedPastes, lastPastedPage, morePhotosWanted, pagePanel } from "./pagePanelState";
 import { WaitBox, sameAdsWait } from "./WaitBox";
 import { Working } from "./Working";
+import { IdeasWaitSteps } from "./IdeasWaitSteps";
+import { useIdeasWait } from "./ideasWait";
 import type { OwnerWait } from "./ownerWait";
 import { useSceneWork, type SceneAsk, type WatchClip } from "./sceneWork";
 import { nextFollowing } from "./follow";
@@ -578,6 +580,8 @@ export function Chat({
   // Scene and page work can continue after the Producer's turn ends. While paused nothing
   // shows as working, even a step still finishing: the paused line says so.
   const agentWorking = !paused && (stepLine !== null || producerHasTheFloor || makingScene);
+  // The first ideas wait's live steps (spec #1567), asked for only while it runs.
+  const ideasWait = useIdeasWait(sessionId, agentWorking && ownerWait?.for === "ideas");
   const turnStarted =
     [...messages].reverse().find((message) => message.role === "user")?.created_at ?? null;
   const pasted = lastPastedPage(messages);
@@ -900,6 +904,8 @@ export function Chat({
                     wait={adsWait}
                     otherwise={<Working cards={cards} since={turnStarted} stepLine={stepLine} />}
                   />
+                ) : ideasWait !== null ? (
+                  <IdeasWaitSteps wait={ideasWait} since={turnStarted} />
                 ) : (
                   <Working cards={cards} since={turnStarted} stepLine={stepLine} wait={ownerWait} />
                 ))}

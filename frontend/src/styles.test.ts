@@ -28,6 +28,10 @@ const circles = new Set([
   ".plan-card-tick", // a round tick on a one-choice row (an idea's tick is a rounded square)
   ".plan-card-step", // back and next on the Ideas card
   ".working-ring", // activity ring
+  ".ideas-wait-dot", // a step not started yet in the first ideas wait
+  ".ideas-wait-ring", // the step at work
+  ".ideas-wait-tick", // a finished step
+  ".ideas-wait-photo-tick", // a picked photo the app has noted
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
   ".results-panel-tab-noted", // an ad with notes
@@ -48,6 +52,10 @@ const circles = new Set([
 const brandMarks = new Set([
   ".brand-mark", // the logo
   ".working-ring", // the progress ring
+  ".ideas-wait-ring", // the first ideas wait: the step at work
+  ".ideas-wait-tick", // a finished step
+  '.ideas-wait-step[data-state="done"]:not(:last-child)::before', // the rail behind it
+  ".ideas-wait-photo-tick", // a picked photo the app has noted
   ".picture-progress-fill",
   ".picture-progress-fill::before",
   ".spinner", // every spinner
