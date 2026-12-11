@@ -77,22 +77,28 @@ const CARD_MESSAGE = said(2, "agent", { plan_card: CARD });
 
 /** A faked server whose state the test moves on: the chat poll and the ideas-wait answer. */
 function server() {
-  const state: { messages: Message[]; wait: IdeasWait | 204 } = {
+  const state: { messages: Message[]; wait: IdeasWait | 204; waitEnds: boolean } = {
     messages: [LINK],
     wait: STEPS,
+    // Whether the poll ends the ideas wait once the card is in.
+    waitEnds: true,
   };
   vi.stubGlobal("fetch", async (url: string) => {
     if (url.includes("/ideas-wait/")) {
       return state.wait === 204 ? new Response(null, { status: 204 }) : Response.json(state.wait);
     }
     const after = Number(new URL(url, "http://x").searchParams.get("after") ?? 0);
-    const carded = state.messages.some((message) => message.plan_card);
+    const carded = state.waitEnds && state.messages.some((message) => message.plan_card);
     const headers: Record<string, string> = {
       "X-Producer-Working": String(!carded),
       "X-Session-Paused": "false",
       "X-Waiting-On-Owner": String(carded),
     };
     if (!carded) headers["X-Owner-Wait"] = IDEAS_WAIT;
+    // A step line still showing keeps the chat working even beside an open card.
+    if (!state.waitEnds) {
+      headers["X-Step-Line"] = JSON.stringify({ place: "", action: "Writing the ideas" });
+    }
     return Response.json(
       state.messages.filter((message) => message.seq > after),
       { headers },
@@ -101,10 +107,10 @@ function server() {
   return state;
 }
 
-function openChat() {
-  render(
+function openChat(sessionId = "session-1") {
+  return render(
     <Chat
-      sessionId="session-1"
+      sessionId={sessionId}
       title="Studs"
       sidebarOpen
       onShowSidebar={() => {}}
@@ -183,4 +189,48 @@ test("the live steps give way to the card being written, then to the finished ca
   const plainForm = await screen.findByRole("form", { name: "Ideas card" });
   expect(plainForm.closest(".message")?.classList.contains("message-handed-over")).toBe(false);
   expect(withoutIds(document.querySelector(".plan-card")!.outerHTML)).toBe(handedOver);
+});
+
+test("once the first card is in, a wait still held never draws a second card", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fake = server();
+  fake.waitEnds = false;
+  fake.wait = writing({ opening: OPENING, ideas: [{ title: "Gift she keeps" }], ideas_done: true });
+  openChat();
+  await screen.findByRole("group", { name: "Ideas card being written" });
+
+  fake.messages = [LINK, CARD_MESSAGE];
+  await pass(2100);
+  await screen.findByRole("form", { name: "Ideas card" });
+  await pass(2100);
+
+  expect(cards()).toHaveLength(1);
+  expect(screen.queryByRole("group", { name: "Ideas card being written" })).toBeNull();
+  expect(screen.queryByText("Parker studs")).toBeNull();
+});
+
+test("another chat's first card comes in with its usual look", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fake = server();
+  fake.wait = writing({
+    opening: OPENING,
+    ideas: [{ title: "Gift she keeps" }],
+    ideas_done: false,
+  });
+  const { rerender } = openChat();
+  await screen.findByRole("group", { name: "Ideas card being written" });
+
+  fake.messages = [LINK, { ...CARD_MESSAGE, plan_card: { ...CARD, id: 42 } }];
+  fake.wait = 204;
+  rerender(
+    <Chat
+      sessionId="session-2"
+      title="Studs"
+      sidebarOpen
+      onShowSidebar={() => {}}
+      onSent={() => {}}
+    />,
+  );
+  const form = await screen.findByRole("form", { name: "Ideas card" });
+  expect(form.closest(".message")?.classList.contains("message-handed-over")).toBe(false);
 });

@@ -1986,6 +1986,19 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   animation: plan-card-writing-dot 0.9s ease-in-out infinite;
 }
 
+/* While the opening is written, the dot sits at the end of its last line. */
+.plan-card-writing-opening[data-writing="true"] .prose > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+  animation: plan-card-writing-dot 0.9s ease-in-out infinite;
+}
+
 .plan-card-row-head > .plan-card-writing-dot:first-child {
   margin-inline-start: 0;
 }
@@ -2069,6 +2082,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   .message-handed-over .plan-card-uses,
   .message-handed-over .plan-card-foot,
   .plan-card-writing-dot,
+  .plan-card-writing-opening[data-writing="true"] .prose > :last-child::after,
   .plan-card-writing-bar[data-state="now"],
   .plan-card-ghost i {
     animation: none;

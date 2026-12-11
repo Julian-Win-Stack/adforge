@@ -589,17 +589,18 @@ export function Chat({
   const waitShown = firstCard === null ? ideasWait : null;
   // The card being written takes the live steps' place; the finished card takes its place.
   const writingCard = waitShown?.card ?? null;
+  // The hand-over's card once its controls have faded in: no message has it.
+  const HANDED_OVER = -1;
   const [handOver, setHandOver] = useState({
-    sessionId,
     wrote: false,
     card: null as number | null,
   });
-  if (handOver.sessionId !== sessionId) {
-    setHandOver({ sessionId, wrote: false, card: null });
-  } else if (writingCard !== null && !handOver.wrote) {
-    setHandOver({ ...handOver, wrote: true });
-  } else if (handOver.wrote && handOver.card === null && firstCard !== null) {
-    setHandOver({ ...handOver, card: firstCard });
+  // `wrote`: the card being written was on screen when this chat last drew. The first card
+  // takes its place only when it arrives straight after it.
+  if (handOver.wrote && handOver.card === null && firstCard !== null) {
+    setHandOver({ ...handOver, wrote: false, card: firstCard });
+  } else if ((writingCard !== null) !== handOver.wrote) {
+    setHandOver({ ...handOver, wrote: writingCard !== null });
   }
   const turnStarted =
     [...messages].reverse().find((message) => message.role === "user")?.created_at ?? null;
@@ -793,6 +794,7 @@ export function Chat({
         producerReadUpTo={producerReadUpTo}
         cardOnHold={cardOnHold && message.seq === openCard?.seq}
         handedOver={handOver.card !== null && message.plan_card?.id === handOver.card}
+        onHandedOver={() => setHandOver((was) => ({ ...was, card: HANDED_OVER }))}
         pendingPastedPages={pendingPastedPages}
         taken={taken}
         onEdited={(edited) => {

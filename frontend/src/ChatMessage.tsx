@@ -37,6 +37,7 @@ export function ChatMessage({
   onRefresh,
   freeAds = null,
   handedOver = false,
+  onHandedOver,
 }: {
   message: Message;
   sessionId: string | null;
@@ -59,6 +60,8 @@ export function ChatMessage({
   /** This message's Ideas card takes the place of the card the agent was writing: its words
    * stay put and only its controls fade in. */
   handedOver?: boolean;
+  /** Told once the controls have faded in, so they don't fade again when shown later. */
+  onHandedOver?: () => void;
 }) {
   const fixes = message.role === "user" ? message.fixes : null;
   const fixPhotos = new Set(fixes?.fixes.flatMap((fix) => fix.photos));
@@ -76,6 +79,9 @@ export function ChatMessage({
       className={`message ${message.role}${waitingLook.className}${handedOver ? " message-handed-over" : ""}`}
       aria-label={message.role === "user" ? "Your message" : "The agent's message"}
       onClick={waitingLook.onClick}
+      onAnimationEnd={(event) => {
+        if (handedOver && event.animationName === "plan-card-controls-in") onHandedOver?.();
+      }}
       data-passage-message={message.role === "agent" ? message.seq : undefined}
     >
       {message.pasted_page ? (

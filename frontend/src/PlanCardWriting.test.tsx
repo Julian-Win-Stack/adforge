@@ -66,8 +66,59 @@ test("with only the opening, the head says the ideas are being written and three
   expect(within(view()).getByText("Which ideas should I make?")).toBeTruthy();
   expect(ghosts()).toHaveLength(3);
   expect(bars()).toEqual(["waiting", "waiting", "waiting"]);
-  expect(dots()).toHaveLength(1);
+  // The dot sits at the end of the opening.
+  expect(dots()).toHaveLength(0);
+  expect(view().querySelector('.plan-card-writing-opening[data-writing="true"]')).not.toBeNull();
   expectNoControls();
+});
+
+test("the opening is drawn as the finished card draws it, with an unclosed bold left out", () => {
+  const { rerender } = render(
+    <PlanCardWriting
+      card={{ opening: "Three ways.\n\nThe **gold st", ideas: [], ideas_done: false }}
+      since={null}
+    />,
+  );
+  settle();
+  const prose = () => view().querySelector(".prose") as HTMLElement;
+  expect(prose().querySelectorAll("p")).toHaveLength(2);
+  expect(prose().textContent).toBe("Three ways.The gold st");
+  expect(prose().querySelector("strong")).toBeNull();
+
+  rerender(
+    <PlanCardWriting
+      card={{ opening: "Three ways.\n\nThe **gold studs** shine.", ideas: [], ideas_done: false }}
+      since={null}
+    />,
+  );
+  settle();
+  expect(prose().querySelector("strong")?.textContent).toBe("gold studs");
+  expect(prose().textContent).toBe("Three ways.The gold studs shine.");
+});
+
+test("a card with a fourth idea draws it, and a card closed at two drops the grey row", () => {
+  const one = (title: string) => ({ title, opens: `The ${title} ad.` });
+  const { rerender } = render(
+    <PlanCardWriting
+      card={{ opening: "", ideas: [one("A"), one("B"), one("C"), one("D")], ideas_done: false }}
+      since={null}
+    />,
+  );
+  settle();
+  expect(head()).toBe("Writing idea 4 of 4");
+  expect(view().querySelectorAll(".plan-card-row")).toHaveLength(4);
+  expect(bars()).toEqual(["done", "done", "done", "now"]);
+  expect(dots()).toHaveLength(1);
+
+  rerender(
+    <PlanCardWriting
+      card={{ opening: "", ideas: [one("A"), one("B")], ideas_done: true }}
+      since={null}
+    />,
+  );
+  expect(head()).toBe("Choosing my pick");
+  expect(view().querySelectorAll(".plan-card-row")).toHaveLength(2);
+  expect(ghosts()).toHaveLength(0);
 });
 
 test("idea 1 being written mid-word shows its words and an Ember dot, ideas 2 and 3 as grey rows", () => {

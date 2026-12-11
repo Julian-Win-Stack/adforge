@@ -46,6 +46,7 @@ const circles = new Set([
   ".mark-fix-photos .photo-thumb button", // the remove button on a marked fix photo
   ".session-item.active .session-open::before", // the open chat
   ".plan-card-writing-dot", // where the agent is writing on the Ideas card
+  '.plan-card-writing-opening[data-writing="true"] .prose > :last-child::after', // the same, on the opening
 ]);
 
 // Ember marks (rule 5). The round send button is the sole button with an Ember ground.
@@ -78,6 +79,7 @@ const brandMarks = new Set([
   '.plan-card-writing-bar[data-state="done"]', // the Ideas card's bars while it is written
   '.plan-card-writing-bar[data-state="now"]',
   ".plan-card-writing-dot", // where the agent is writing on the Ideas card
+  '.plan-card-writing-opening[data-writing="true"] .prose > :last-child::after',
   '.wait-box-stage[data-state="done"] .wait-box-bar', // the wait box's stage bars
   '.wait-box-stage[data-state="current"] .wait-box-bar',
   ".link-chip",

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { AgentProse } from "./AgentProse";
 import type { IdeasWaitCard } from "./api";
 import { clockText, useNow } from "./Working";
 
@@ -15,7 +16,7 @@ type Piece = { key: string; text: string };
 
 /** Every text of the card, in the order the agent writes them. */
 function piecesOf(card: WritingCard): Piece[] {
-  const pieces: Piece[] = [{ key: "opening", text: (card.opening ?? "").replace(/\*\*/g, "") }];
+  const pieces: Piece[] = [{ key: "opening", text: card.opening ?? "" }];
   card.ideas.forEach((idea, index) => {
     const at = `idea${index}`;
     if (idea.title !== undefined) pieces.push({ key: `${at}:title`, text: idea.title });
@@ -52,14 +53,14 @@ function reducedMotion() {
 /** The flow after a new answer. A piece that only grew keeps its words on screen; if any text
  * no longer continues what was shown (the agent rewrote the card), everything is shown as it
  * now is, with no words taken away one by one. */
-function nextFlow(flow: Flow, pieces: Piece[], all: boolean): Flow {
+function nextFlow(flow: Flow, pieces: Piece[], showAll: boolean): Flow {
   const texts = new Map(pieces.map(({ key, text }) => [key, text]));
   const continues = [...flow.texts].every(([key, text]) => texts.get(key)?.startsWith(text));
   const order = [
     ...flow.order.filter((key) => texts.has(key)),
     ...pieces.map(({ key }) => key).filter((key) => !flow.order.includes(key)),
   ];
-  if (!continues || all) {
+  if (!continues || showAll) {
     const shown = new Map(pieces.map(({ key, text }) => [key, wordsOf(text).length]));
     const written = order.filter((key) => shown.get(key));
     return { texts, order, shown, last: written.at(-1) ?? null };
@@ -128,6 +129,14 @@ function useFlow(card: WritingCard): Flow {
   return flow;
 }
 
+/** Text cut while the agent writes a bold stretch: the open `**` is left out until it closes. */
+function closedMarks(text: string): string {
+  const marks = text.split("**").length - 1;
+  if (marks % 2 === 0) return text;
+  const open = text.lastIndexOf("**");
+  return text.slice(0, open) + text.slice(open + 2);
+}
+
 function Dot() {
   return <span className="plan-card-writing-dot" aria-hidden="true" />;
 }
@@ -138,14 +147,16 @@ export function PlanCardWriting({ card, since }: { card: WritingCard; since: str
   const flow = useFlow(card);
   const now = useNow();
   const started = since === null ? NaN : Date.parse(since);
-  const ideas = card.ideas.slice(0, IDEAS);
+  const ideas = card.ideas;
+  // Three rows until the agent closes the list: one per idea it wrote, grey rows for the rest.
+  const rows = card.ideas_done ? ideas.length : Math.max(IDEAS, ideas.length);
   const finished = card.ideas_done ? ideas.length : Math.max(0, ideas.length - 1);
   const current = card.ideas_done || ideas.length === 0 ? -1 : ideas.length - 1;
   const count = card.ideas_done
     ? "Choosing my pick"
     : ideas.length === 0
       ? "Writing the ideas"
-      : `Writing idea ${ideas.length} of ${IDEAS}`;
+      : `Writing idea ${ideas.length} of ${rows}`;
   // The agent writes at the newest word, or at the start of an idea with no words yet.
   const startedIdea =
     current >= 0 &&
@@ -169,7 +180,14 @@ export function PlanCardWriting({ card, since }: { card: WritingCard; since: str
     );
   }
 
-  const opening = words("opening");
+  // The opening is drawn as the finished card draws it, so bold words and paragraphs stay put
+  // when the finished card takes its place.
+  const openingWords = flow.shown.get("opening") ?? 0;
+  const opening = closedMarks(
+    wordsOf(flow.texts.get("opening") ?? "")
+      .slice(0, openingWords)
+      .join(""),
+  );
   return (
     <div
       className="plan-card plan-card-writing"
@@ -177,9 +195,9 @@ export function PlanCardWriting({ card, since }: { card: WritingCard; since: str
       aria-label="Ideas card being written"
       aria-busy="true"
     >
-      {opening && (
-        <div className="prose">
-          <p>{opening}</p>
+      {opening.trim() && (
+        <div className="plan-card-writing-opening" data-writing={writingAt === "opening"}>
+          <AgentProse text={opening} />
         </div>
       )}
       <div className="plan-card-form">
@@ -194,7 +212,7 @@ export function PlanCardWriting({ card, since }: { card: WritingCard; since: str
             {count}
           </span>
           <div className="plan-card-progress" aria-hidden="true">
-            {Array.from({ length: IDEAS }, (_, index) => (
+            {Array.from({ length: rows }, (_, index) => (
               <span
                 key={index}
                 className="plan-card-writing-bar"
@@ -210,7 +228,7 @@ export function PlanCardWriting({ card, since }: { card: WritingCard; since: str
         </div>
         <p className="plan-card-question">Which ideas should I make?</p>
         <div className="plan-card-rows">
-          {Array.from({ length: IDEAS }, (_, index) => {
+          {Array.from({ length: rows }, (_, index) => {
             const idea = ideas[index];
             if (idea === undefined) {
               return (
