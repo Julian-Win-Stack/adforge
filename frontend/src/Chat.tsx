@@ -77,6 +77,7 @@ export function Chat({
   someoneElses = false,
   backFromCard = false,
   onCardChecked,
+  onLimitChanged,
 }: {
   sessionId: string | null;
   title: string | null;
@@ -95,10 +96,14 @@ export function Chat({
   copiedFrom?: string | null;
   /** Staff reading a shop's chat: only its owner can ask for more ads, so no Ask button. */
   someoneElses?: boolean;
-  /** The shop owner just came back to this chat from Stripe's card page (spec #1544). */
+  /** The shop owner just came back to this chat, or to the new-chat page, from Stripe's
+   * card or pay page (spec #1544, ticket #1585). */
   backFromCard?: boolean;
   /** The check on the way back from Stripe answered. */
   onCardChecked?: () => void;
+  /** The account's limit as this chat last heard it, for the chat list's free-ads meter.
+   * Never told the limit of a chat that isn't the signed-in person's own. */
+  onLimitChanged?: (limit: FreeAdsLimit) => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -440,11 +445,17 @@ export function Chat({
     await send(text, photos, as);
   }
 
+  // The limit is account-wide, so the chat list's meter follows what this chat hears.
+  const limitChanged = useEffectEvent((limit: FreeAdsLimit) => onLimitChanged?.(limit));
+  useEffect(() => {
+    if (freeAds !== null && !someoneElses) limitChanged(freeAds);
+  }, [freeAds, someoneElses]);
+
   const cardChecked = useEffectEvent(() => onCardChecked?.());
   // Back from Stripe's card or pay page: the card or payment is kept now, even before
-  // Stripe's own call.
+  // Stripe's own call. On the new-chat page, the account's card is checked.
   useEffect(() => {
-    if (!backFromCard || !sessionId || someoneElses) return;
+    if (!backFromCard || someoneElses) return;
     let stale = false;
     checkCard(sessionId)
       .then(({ savedLine, limit }) => {

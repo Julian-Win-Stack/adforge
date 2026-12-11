@@ -1,0 +1,156 @@
+import { useEffect, useRef, useState } from "react";
+import type { FreeAdsLimit, ShopOffer } from "./api";
+import { FREE_ADS } from "./FreeAdsStop";
+import { CloseIcon } from "./icons";
+import { OfferBox } from "./OfferBox";
+
+/** What the free-ads meter at the foot of the chat list shows (ticket #1585). */
+export type Meter = {
+  text: string;
+  /** How full its bar is, 0 to 1, or null for no bar. */
+  bar: number | null;
+  /** Whether the quiet "Card saved" line shows under it. */
+  saved: boolean;
+  /** Whether it links to the Pricing window: only while the account is offered something. */
+  pricing: boolean;
+};
+
+function adsLeft(left: number): string {
+  return `${left} ad${left === 1 ? "" : "s"} left`;
+}
+
+/** Whether the account still counts only its free ads: no month of the offer, none added. */
+function onlyFree(limit: FreeAdsLimit): boolean {
+  return !limit.month && !limit.added;
+}
+
+export function meterOf(limit: FreeAdsLimit): Meter {
+  const month = limit.month;
+  let text: string;
+  let bar: number | null;
+  if (onlyFree(limit)) {
+    text = `${limit.free_left} of ${FREE_ADS} free ads left`;
+    bar = limit.free_left / FREE_ADS;
+  } else {
+    text = adsLeft(limit.left);
+    bar = month && month.of > 0 ? Math.min(1, month.left / month.of) : null;
+  }
+  return {
+    text,
+    bar,
+    saved: month?.kind === "free_until_launch",
+    pricing: Boolean(limit.offer),
+  };
+}
+
+/** The Pricing window's first line: what the account has left. */
+export function pricingCountLine(limit: FreeAdsLimit): string {
+  if (onlyFree(limit)) {
+    return limit.free_left === 0
+      ? `You have used your ${FREE_ADS} free ads.`
+      : `You have ${limit.free_left} of ${FREE_ADS} free ads left.`;
+  }
+  return limit.left === 0 ? "You have no ads left." : `You have ${adsLeft(limit.left)}.`;
+}
+
+/** The meter at the foot of the chat list: the count, its bar, and See pricing. */
+export function UsageMeter({ limit, onPricing }: { limit: FreeAdsLimit; onPricing: () => void }) {
+  const meter = meterOf(limit);
+  return (
+    <div className="usage-meter">
+      <div className="usage-meter-head">
+        <span className="usage-meter-count" role="status">
+          {meter.text}
+        </span>
+        {meter.pricing && (
+          <button type="button" className="usage-meter-link" onClick={onPricing}>
+            See pricing
+          </button>
+        )}
+      </div>
+      {meter.bar !== null && (
+        <div className="usage-meter-track" aria-hidden="true">
+          <div className="usage-meter-fill" style={{ width: `${meter.bar * 100}%` }} />
+        </div>
+      )}
+      {meter.saved && <p className="usage-meter-note">Card saved. Free until launch day.</p>}
+    </div>
+  );
+}
+
+/** The Pricing window: the count, then the founding offer box with the server's own words.
+ * Its button opens Stripe's card page (`card`) or pay page (`pay`, `retry`) through
+ * `onPress`, which leaves the page on success. */
+export function PricingWindow({
+  limit,
+  onPress,
+  onClose,
+}: {
+  limit: FreeAdsLimit;
+  onPress: (kind: ShopOffer["kind"]) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const offer = limit.offer;
+  const window = useRef<HTMLDivElement>(null);
+
+  // Focus goes into the window, so Escape closes it, and back where it was after.
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    window.current?.focus({ preventScroll: true });
+    return () => before?.focus();
+  }, []);
+
+  async function press(kind: ShopOffer["kind"]) {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      // On success the browser leaves for Stripe, so the button stays busy.
+      await onPress(kind);
+    } catch {
+      setProblem("That didn't go through. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="dialog-backdrop" onMouseDown={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pricing"
+        className="invite-dialog pricing-window"
+        tabIndex={-1}
+        ref={window}
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onClose();
+          }
+        }}
+      >
+        <div className="invite-dialog-head">
+          <h2>Pricing</h2>
+          <button type="button" className="icon-button" aria-label="Close" onClick={onClose}>
+            <CloseIcon size={14} />
+          </button>
+        </div>
+        <p className="invite-dialog-text pricing-window-count">{pricingCountLine(limit)}</p>
+        {offer && (
+          <OfferBox
+            lines={offer.lines}
+            button={offer.button}
+            smallPrint={offer.small_print}
+            termsUrl={offer.terms_url}
+            onPress={() => void press(offer.kind)}
+            busy={busy}
+          />
+        )}
+        {problem && <p className="limit-stop-problem pricing-window-problem">{problem}</p>}
+      </div>
+    </div>
+  );
+}

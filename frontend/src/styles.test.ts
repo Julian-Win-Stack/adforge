@@ -105,6 +105,8 @@ const brandMarks = new Set([
   ".passage-pop-quote", // the same edge on the quote in the reply popup
   ".passage-row-mark", // a reply's number in the message box's list
   ".marked-fix-time", // the scene and time on a sent fix
+  ".usage-meter-link", // See pricing on the free-ads meter
+  ".usage-meter-fill", // the free-ads meter's bar
 ]);
 const brandProperties =
   /^(?:color|background(?:-color)?|border(?:-(?:left|inline-start|top-color|bottom-color|left-color|color))?)$/;
