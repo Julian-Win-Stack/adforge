@@ -112,7 +112,7 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    does, no close frame is shown. References
    can come from earlier pictures in the same chat. `set_owner_part` lets several scenes share
    one checked drawing of a part the owner describes. [Draw and run records](../backend/agents/one_agent_scenes.py) · [Shop photos and frames](../backend/agents/one_agent_pictures.py) · [Portraits](../backend/agents/producer_person.py) · [Owner parts](../backend/jobs/owner_parts.py)
-4. **Film and decide.** `film` queues H3 with a starting picture, optionally with a pinned
+4. **Film and decide.** On a test machine with `STOP_BEFORE_FILMING=1` (pictures-only tests, never live), `film` queues nothing, pays nothing and answers that the pictures are the result. Otherwise `film` queues H3 with a starting picture, optionally with a pinned
    ending or crop, or with example pictures. When the starting picture was first drawn with
    product words listed (through edits and reuse in another scene), `film` needs
    `product_words_shot`: "words must be read" (product still, last frame pinned with the same
