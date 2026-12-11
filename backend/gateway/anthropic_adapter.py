@@ -11,11 +11,13 @@ from typing import Any, cast
 
 import anthropic
 import httpx2
+import jiter
 from anthropic.types import (
     AnthropicBetaParam,
     CacheControlEphemeralParam,
     Message,
     MessageParam,
+    RawMessageStreamEvent,
     TextBlockParam,
     ToolParam,
 )
@@ -42,6 +44,7 @@ from .types import (
     Shown,
     StepFinished,
     Summary,
+    ToolInputSoFar,
     ToolRequest,
     ToolSpec,
     Turn,
@@ -232,14 +235,78 @@ def _ask(
     request: TurnRequest,
     messages: list[dict[str, Any]],
 ) -> tuple[Message, int]:
-    # Only a failure while consuming an open stream raises OutsideServiceDown here.
+    # Only a failure while consuming an open stream raises OutsideServiceDown here, or
+    # tool input Claude streamed unchecked that can't be read (_UnreadableToolInput).
     # The SDK owns opening retries and raises its own exceptions when those run out.
+    unreadable: list[_UnreadableToolInput] = []
     for delay in _STREAM_RETRY_DELAYS:
         try:
             return _ask_once(client, request, messages)
         except OutsideServiceDown as error:
             sleep(min(max(delay, error.retry_after or 0), settings.LONGEST_RETRY_WAIT_SECONDS))
-    return _ask_once(client, request, messages)
+        except _UnreadableToolInput as error:
+            logger.warning("Asking Claude for the turn again: %s", error)
+            unreadable.append(error)
+            sleep(delay)
+    try:
+        return _ask_once(client, request, messages)
+    except _UnreadableToolInput as error:
+        # Every unreadable answer was billed: the turn's record counts them all.
+        raise _UnreadableToolInput.adding(error, unreadable) from error
+
+
+class _UnreadableToolInput(UnusableReply):
+    """Claude's streamed answer can't be read: in practice a tool's input it streamed as
+    written, unchecked, that isn't JSON (the SDK raises ValueError reading it). Asked again
+    like a broken stream, then unusable."""
+
+    @classmethod
+    def adding(
+        cls, last: _UnreadableToolInput, earlier: Sequence[_UnreadableToolInput]
+    ) -> _UnreadableToolInput:
+        every = [*earlier, last]
+        return cls(
+            str(last),
+            input_tokens=sum(each.input_tokens for each in every),
+            output_tokens=sum(each.output_tokens for each in every),
+            cached_tokens=sum(each.cached_tokens for each in every),
+            cache_write_tokens=sum(each.cache_write_tokens for each in every),
+        )
+
+
+class _InputsAsWritten:
+    """Reads a turn's stream events and tells `tell` each tool call's input so far, a string
+    being written cut where it stands. A failure here is logged, never the turn's."""
+
+    def __init__(self, tell: Callable[[ToolInputSoFar], None]) -> None:
+        self._tell = tell
+        self._tools: dict[int, str] = {}
+        self._written: dict[int, str] = {}
+
+    def read(self, event: RawMessageStreamEvent) -> None:
+        try:
+            if event.type == "content_block_start" and event.content_block.type == "tool_use":
+                self._tools[event.index] = event.content_block.name
+                self._written[event.index] = ""
+            elif (
+                event.type == "content_block_delta"
+                and event.delta.type == "input_json_delta"
+                and event.index in self._tools
+            ):
+                self._written[event.index] += event.delta.partial_json
+                self._tell_so_far(event.index, ended=False)
+            elif event.type == "content_block_stop" and event.index in self._tools:
+                self._tell_so_far(event.index, ended=True)
+        except Exception:
+            logger.warning("Couldn't tell a tool call's input as it arrived", exc_info=True)
+
+    def _tell_so_far(self, index: int, *, ended: bool) -> None:
+        written = self._written[index]
+        so_far = (
+            jiter.from_json(written.encode(), partial_mode="trailing-strings") if written else {}
+        )
+        if isinstance(so_far, dict):
+            self._tell(ToolInputSoFar(tool=self._tools[index], arguments=so_far, ended=ended))
 
 
 def _ask_once(
@@ -257,10 +324,15 @@ def _ask_once(
         output_config={"effort": "medium"},
         extra_headers={"anthropic-beta": _turn_betas(request)},
     ) as stream:
+        inputs = (
+            _InputsAsWritten(request.on_tool_input) if request.on_tool_input is not None else None
+        )
         try:
             # The SDK keeps unknown fields on events but doesn't accumulate them from deltas.
             transformations = None
             for event in stream:
+                if inputs is not None:
+                    inputs.read(cast(RawMessageStreamEvent, event))
                 if event.type == "message_delta":
                     extra = event.model_extra or {}
                     delta_extra = event.delta.model_extra or {}
@@ -278,6 +350,20 @@ def _ask_once(
                     str(error), retry_after(stream.response.headers)
                 ) from error
             raise
+        except ValueError as error:
+            # The SDK's reading of a tool's streamed input raises it. Its message ends with the
+            # whole input, hidden boxes and all: kept out of logs and notices.
+            why, _, _ = str(error).partition(". JSON:")
+            usage = stream.current_message_snapshot.usage
+            read = usage.cache_read_input_tokens or 0
+            written = usage.cache_creation_input_tokens or 0
+            raise _UnreadableToolInput(
+                f"{request.model}'s streamed answer couldn't be read: {why}",
+                input_tokens=(usage.input_tokens or 0) + read + written,
+                output_tokens=usage.output_tokens or 0,
+                cached_tokens=read,
+                cache_write_tokens=written,
+            ) from error
         except AssertionError as error:
             # The SDK has no message to return when the stream ends before message_start.
             raise UnusableReply(
@@ -435,11 +521,17 @@ def _read_turn(request: TurnRequest, reply: Message, mismatches: int, cache_end:
 
 def _tool(spec: ToolSpec) -> ToolParam:
     # Claude limits strict tools to 20 per request. The Producer validates its calls itself.
-    return {
+    tool: ToolParam = {
         "name": spec.name,
         "description": spec.description,
         "input_schema": to_strict_json_schema(spec.arguments),
     }
+    if spec.streams_input and settings.LIVE_CARD_WORDS:
+        # Claude sends the input as it is written, unchecked: _InputsAsWritten reads it, the
+        # Producer validates the whole call as any other, and _UnreadableToolInput is asked
+        # again.
+        tool["eager_input_streaming"] = True
+    return tool
 
 
 def _with_pictures(

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
@@ -206,7 +206,7 @@ test("back from Stripe the card is checked, the saved line shows once and the bo
   expect(
     await screen.findByText("Your card is saved. You have 30 ads a month, free until launch day."),
   ).toBeTruthy();
-  expect(await screen.findByText("28 ads left this month")).toBeTruthy();
+  expect(screen.queryByText(/ads? left/)).toBeNull();
   expect(seen).toContainEqual({ url: "/api/auth/card/check/", body: { session: "session-1" } });
   expect(screen.queryByRole("button", { name: "Add your card" })).toBeNull();
 });
@@ -247,10 +247,11 @@ test("staff reading a shop's chat see the offer but cannot open a card page", as
   expect(goTo).not.toHaveBeenCalled();
 });
 
-test("free ads left beside the month are counted apart from it", async () => {
+test("a shop with a month of ads sees no ads count", async () => {
   await chatWith({ ...SAVED, left: 30, free_left: 2 }, { card: true });
 
-  expect(await screen.findByText("28 ads left this month · 2 more")).toBeTruthy();
+  await screen.findByRole("textbox", { name: "Message" });
+  await waitFor(() => expect(screen.queryByText(/ads? left/)).toBeNull());
 });
 
 test("with the month used up the stop box says all ads are used", async () => {

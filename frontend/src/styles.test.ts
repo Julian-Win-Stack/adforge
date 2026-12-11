@@ -28,6 +28,10 @@ const circles = new Set([
   ".plan-card-tick", // a round tick on a one-choice row (an idea's tick is a rounded square)
   ".plan-card-step", // back and next on the Ideas card
   ".working-ring", // activity ring
+  ".ideas-wait-dot", // a step not started yet in the first ideas wait
+  ".ideas-wait-ring", // the step at work
+  ".ideas-wait-tick", // a finished step
+  ".ideas-wait-photo-tick", // a picked photo the app has noted
   ".page-panel-dot", // page-reading status
   ".spinner", // shared busy ring
   ".results-panel-tab-noted", // an ad with notes
@@ -41,12 +45,18 @@ const circles = new Set([
   ".composer-preview-remove", // the remove button on an attached file
   ".mark-fix-photos .photo-thumb button", // the remove button on a marked fix photo
   ".session-item.active .session-open::before", // the open chat
+  ".plan-card-writing-dot", // where the agent is writing on the Ideas card
+  '.plan-card-writing-opening[data-writing="true"] .prose > :last-child::after', // the same, on the opening
 ]);
 
 // Ember marks (rule 5). The round send button is the sole button with an Ember ground.
 const brandMarks = new Set([
   ".brand-mark", // the logo
   ".working-ring", // the progress ring
+  ".ideas-wait-ring", // the first ideas wait: the step at work
+  ".ideas-wait-tick", // a finished step
+  '.ideas-wait-step[data-state="done"]:not(:last-child)::before', // the rail behind it
+  ".ideas-wait-photo-tick", // a picked photo the app has noted
   ".picture-progress-fill",
   ".picture-progress-fill::before",
   ".spinner", // every spinner
@@ -66,6 +76,10 @@ const brandMarks = new Set([
   ".plan-card-gift-box-icon",
   ".plan-card-gift-box-words strong",
   '.plan-card-progress-bar[data-filled="true"]',
+  '.plan-card-writing-bar[data-state="done"]', // the Ideas card's bars while it is written
+  '.plan-card-writing-bar[data-state="now"]',
+  ".plan-card-writing-dot", // where the agent is writing on the Ideas card
+  '.plan-card-writing-opening[data-writing="true"] .prose > :last-child::after',
   '.wait-box-stage[data-state="done"] .wait-box-bar', // the wait box's stage bars
   '.wait-box-stage[data-state="current"] .wait-box-bar',
   ".link-chip",

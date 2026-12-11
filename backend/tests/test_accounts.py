@@ -376,6 +376,8 @@ def test_each_shop_owner_sees_and_changes_only_their_own_chats_and_folders() -> 
     assert first.post(f"{base}/copy/").status_code == 404
     assert first.get(f"{base}/scenes/").status_code == 404
     assert first.get(f"{base}/warnings/").status_code == 404
+    assert first.get(f"{base}/ideas-wait/").status_code == 404
+    assert APIClient().get(f"{base}/ideas-wait/").status_code == 401
     assert first.patch(f"{base}/", {"name": "Mine now"}, format="json").status_code == 404
     assert first.delete(f"{base}/").status_code == 404
     assert first.post(f"{base}/plan-cards/1/answer/", {}, format="json").status_code == 404

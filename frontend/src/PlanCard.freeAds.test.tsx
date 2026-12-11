@@ -124,14 +124,13 @@ test("a chat that isn't limited shows no count", async () => {
   expect(screen.queryByText(/This uses/)).toBeNull();
 });
 
-test("the card ticks at most the ads left and says how many its ticks use", async () => {
+test("the card ticks at most the ads left without showing a count", async () => {
   const posted = await chatWith({ ...LIMIT, left: 2, free_left: 2 });
 
-  expect(await screen.findByText("2 free ads left")).toBeTruthy();
-  expect(within(card()).getByText("This uses 1 of your 2 free ads.")).toBeTruthy();
   await userEvent.click(row("Fits the cup holder"));
-  expect(within(card()).getByText("This uses 2 of your 2 free ads.")).toBeTruthy();
-  expect(row("Ten-year guarantee")).toHaveProperty("disabled", true);
+  await waitFor(() => expect(row("Ten-year guarantee")).toHaveProperty("disabled", true));
+  expect(screen.queryByText(/ads? left|This uses/)).toBeNull();
+
   expect(row("Hot all morning")).toHaveProperty("disabled", false);
   expect(within(card()).getByRole("textbox", { name: "Or describe your own idea" })).toHaveProperty(
     "disabled",
@@ -144,11 +143,11 @@ test("the card ticks at most the ads left and says how many its ticks use", asyn
   expect(posted[0]).toEqual({ choices: {}, ideas: [0, 1] });
 });
 
-test("with added ads the count drops the word free", async () => {
+test("with added ads there is still no count", async () => {
   await chatWith({ ...LIMIT, left: 4, free_left: 1 });
 
-  expect(await screen.findByText("4 ads left")).toBeTruthy();
-  expect(within(card()).getByText("This uses 1 of your 4 ads.")).toBeTruthy();
+  await userEvent.click(row("Fits the cup holder"));
+  expect(screen.queryByText(/ads? left|This uses/)).toBeNull();
 });
 
 test.each([
@@ -160,8 +159,7 @@ test.each([
     await chatWith({ ...LIMIT, left: 0, free_left: 0, first_product: first });
 
     expect(await screen.findByText(sentence)).toBeTruthy();
-    expect(within(card()).getByText("You have no free ads left.")).toBeTruthy();
-    expect(screen.getByText("0 free ads left")).toBeTruthy();
+    expect(screen.queryByText(/ads? left|This uses/)).toBeNull();
     expect(row("Fits the cup holder")).toHaveProperty("disabled", true);
     expect(within(card()).getByRole("button", { name: "Make this ad" })).toHaveProperty(
       "disabled",
@@ -183,7 +181,6 @@ test("a pick the server refuses at the limit shows the stop box, not an error li
       ad_limit: used,
     },
   );
-  await screen.findByText("1 free ad left");
 
   await userEvent.click(within(card()).getByRole("button", { name: "Make this ad" }));
 

@@ -129,8 +129,8 @@ test("a paused chat with an open Ideas card greys it and shows one stop box", as
 
 test("a message refused as paused keeps the typed words and shows the stop box", async () => {
   const sent = await chatWith(OPEN, { refuse: true });
-  await screen.findByText("2 free ads left");
-  const box = screen.getByRole("textbox");
+  const box = await screen.findByRole("textbox");
+  expect(screen.queryByText(/ads? left/)).toBeNull();
 
   await userEvent.type(box, "Make the music louder.{Enter}");
 

@@ -250,13 +250,15 @@ def read_and_check_page(
     on_usable: Callable[[page.ProductPage], None] | None = None,
     compared_page: str | None = None,
     filter_early: bool = False,
+    on_filtered: Callable[[page_text.FilteredPage], None] | None = None,
 ) -> CheckedRead:
     """Read and check a product page. Check a saved comparison answer while the other calls run.
 
     The screenshot and shop record are saved as they finish, even if the page cannot be used.
     When Firecrawl is configured, a page that failed its check is read fresh and checked again.
     With `filter_early`, the page text's filter starts once the page passed its check and the
-    shop record's call has answered, while the screenshot is still being taken.
+    shop record's call has answered, while the screenshot is still being taken, and
+    `on_filtered` is told its result as soon as it answers.
     """
     with_retries(lambda: page.check_where_it_points(link))
     if not settings.FIRECRAWL_API_KEY and page_source.current_source() is None:
@@ -268,7 +270,7 @@ def read_and_check_page(
             on_usable(product_page)
         return CheckedRead(PageRead(download), product_page, check)
 
-    early = _EarlyFilter(job.pk) if filter_early else None
+    early = _EarlyFilter(job.pk, on_filtered) if filter_early else None
     if on_usable is None and compared_page is None and early is None:
         answers = _firecrawl_answers(job, link)
         checked = _check_firecrawl_page(job, link, answers["page"])
@@ -324,8 +326,13 @@ class _EarlyFilter:
     """Filters a read's page text as soon as both are in: the page that passed its check,
     and the shop record's answer (or its failure)."""
 
-    def __init__(self, job_id: UUID) -> None:
+    def __init__(
+        self,
+        job_id: UUID,
+        on_filtered: Callable[[page_text.FilteredPage], None] | None = None,
+    ) -> None:
         self._job_id = job_id
+        self._on_filtered = on_filtered
         self._lock = threading.Lock()
         self._checked: _CheckedDownload | None = None
         self._record: _Answer | Exception | None = None
@@ -360,6 +367,7 @@ class _EarlyFilter:
             checked.download,
             checked.product_page,
             _as_record(self._record),
+            self._on_filtered,
         )
         # The one filter runs on; its result is read through the future.
         pool.shutdown(wait=False)
@@ -370,9 +378,13 @@ def _filtered_text(
     download: page.Download,
     product_page: page.ProductPage,
     record: dict[str, Any] | firecrawl.FirecrawlFailed | None,
+    on_filtered: Callable[[page_text.FilteredPage], None] | None = None,
 ) -> page_text.FilteredPage:
     # The read's job posts the result's notices.
-    return _filter_page(_thread_job(job_id), download, product_page, record)
+    filtered = _filter_page(_thread_job(job_id), download, product_page, record)
+    if on_filtered is not None:
+        on_filtered(filtered)
+    return filtered
 
 
 def _thread_job(job_id: UUID) -> Job:
@@ -713,18 +725,33 @@ def filter_and_pick(
     read: PageRead,
     product_page: page.ProductPage,
     filtering: Future[page_text.FilteredPage] | None = None,
+    *,
+    on_filtered: Callable[[page_text.FilteredPage], None] | None = None,
+    on_picked: Callable[[Picked], None] | None = None,
 ) -> tuple[page_text.FilteredPage, Picked]:
     """Filter the page's text and pick its photos at the same time. A filter the read
-    already started is waited for instead."""
+    already started is waited for instead. `on_filtered` and `on_picked` are told each
+    result as soon as it is in, the other may still be running."""
     context = contextvars.copy_context()
     with ThreadPoolExecutor(max_workers=1) as pool:
-        picking = pool.submit(context.run, _closing_its_connection, pick_photos, job, read)
+        picking = pool.submit(
+            context.run, _closing_its_connection, _pick_and_tell, job, read, on_picked
+        )
         text = (
             filter_page_text(job, read.download, product_page, read.record)
             if filtering is None
             else tell_filtered(job, filtering.result())
         )
+        if on_filtered is not None:
+            on_filtered(text)
     return text, picking.result()
+
+
+def _pick_and_tell(job: Job, read: PageRead, on_picked: Callable[[Picked], None] | None) -> Picked:
+    picked = pick_photos(job, read)
+    if on_picked is not None:
+        on_picked(picked)
+    return picked
 
 
 def pick_photos(job: Job, read: PageRead) -> Picked:
