@@ -19,7 +19,8 @@ uv run python manage.py bench_sheet /tmp/bench/main /tmp/bench/new
 Each try runs on its own copy of the chat, deleted when the run is written (`--keep-copies`
 keeps them to open in the app). `same_as_saved` in `run.json` says whether your code sent the
 saved prompt and reference pictures; `differences` lists the lines and pictures that changed.
-Run it on `main` first for the "before".
+Run it on `main` first for the "before". A deleted copy takes its model call records with it,
+so what a run cost is kept only in its `run.json` (`cost_usd`).
 
 ## Try a new step on a saved chat's pictures
 

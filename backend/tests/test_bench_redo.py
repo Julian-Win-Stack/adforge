@@ -5,6 +5,7 @@ helper that hands a saved chat's pictures to a new step and records what it made
 
 import io
 import json
+import threading
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
@@ -18,14 +19,15 @@ from django.utils import timezone
 from pytest_django import Settings as SettingsWrapper
 
 from adforge import file_store
-from agents import one_agent_scenes
+from agents import one_agent_changes, one_agent_scenes
+from agents.loop import Refused
 from bench import new_steps
 from chat import session_copy
 from chat.models import Session
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs.models import ProducedItem, SceneAgentRun
+from jobs.models import ProducedItem, Scene, SceneAgentRun
 
 from .archived_cards import PICTURE_PASSES, checked_cards, made_card_ad  # noqa: F401 (fixtures)
 from .conftest import HeldSteps
@@ -452,3 +454,67 @@ def test_the_redo_refuses_where_it_is_not_allowed(
     settings.AD_LIMIT_FROM = "2026-12-10"
     with pytest.raises(CommandError, match="AD_LIMIT_FROM"):
         call_command("bench_redo", *args)
+
+
+def test_a_refusal_from_the_tool_lands_in_error_and_the_others_finish(
+    made_card_ad: ProducedItem,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    session = made_card_ad.job.session
+    assert session is not None
+    checked = one_agent_changes.refuse_until_look_checked
+    refused = threading.Lock()
+
+    def refuse_once(scene: Scene) -> None:
+        if refused.acquire(blocking=False):
+            raise Refused("The look line hasn't been checked yet.")
+        checked(scene)
+
+    monkeypatch.setattr(one_agent_changes, "refuse_until_look_checked", refuse_once)
+
+    printed = redo(
+        tmp_path,
+        session,
+        "--ad",
+        "1",
+        "--scene",
+        "2",
+        "--what",
+        "picture",
+        "--label",
+        "old",
+        "--times",
+        "3",
+    )
+
+    items = run_of(tmp_path / "old")["items"]
+    failed = [item for item in items if item["error"] is not None]
+    assert len(failed) == 1
+    assert "The look line hasn't been checked yet." in failed[0]["error"]
+    assert failed[0]["file"] is None
+    assert [item["same_as_saved"] for item in items if item["error"] is None] == [True, True]
+    assert "1 failed" in printed
+
+
+def test_more_tries_than_the_bench_runs_at_once_are_refused(
+    made_card_ad: ProducedItem,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    session = made_card_ad.job.session
+    assert session is not None
+    with pytest.raises(CommandError, match="--times must be from 1 to 8"):
+        redo(
+            tmp_path,
+            session,
+            "--ad",
+            "1",
+            "--scene",
+            "2",
+            "--what",
+            "picture",
+            "--label",
+            "many",
+            "--times",
+            "9",
+        )

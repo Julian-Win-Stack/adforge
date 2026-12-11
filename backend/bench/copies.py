@@ -11,12 +11,6 @@ from chat import session_copy
 from chat.models import Session
 
 
-def make(session: Session) -> Session:
-    """A copy of `session`, idle, with every row it has. Raises session_copy.StillWorking
-    while anything in it runs."""
-    return session_copy.copy(session)
-
-
 def delete(copy: Session) -> None:
     """Delete the copy and every row it holds, files left in the store (other copies and the
     saved chat name the same files). Its links are checked once all its rows are gone, so the

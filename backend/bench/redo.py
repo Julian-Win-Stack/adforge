@@ -5,8 +5,10 @@ Each try gets its own copy of the chat (bench/copies.py), so tries never feed ea
 In the copy, the tool call that made the scene's current picture is made again with its saved
 arguments, run as the Producer loop runs a tool (agents/loop.py:_run), and the scene step it
 starts is worked here, in this process, by its own work function (agents/tasks.py:STEP_WORK),
-never by a worker. The work function draws, checks and keeps the picture, so everything the
-code does after a draw runs too.
+never by a worker, beating as a worker's step does so it isn't taken for dead. The work
+function draws, checks and keeps the picture, so everything the code does after a draw runs
+too. The step's finish (agents/tasks.py:_finish) isn't run: it posts to the chat and wakes
+the copy's Producer, a paid turn the test doesn't need; the step is marked finished.
 
 Before the repeat, the copy is made ready, so the repeat isn't refused for a reason that has
 nothing to do with the test (see `_ready`):
@@ -33,6 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal
 
+from django.conf import settings
 from django.db import connection
 from django.db.models import F
 from django.db.models.functions import Greatest
@@ -46,16 +49,17 @@ from agents.scene_agent import make_end_picture
 from chat import session_copy
 from chat.models import Session
 from gateway import gateway
-from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from . import copies, run_folder
 from .listing import check_of
-from .resend import Refused, Request, differences, request_of, saved_call
+from .resend import WHAT, Refused, Request, differences, request_of, said, saved_call
 from .run_folder import Check, Item
 
 What = Literal["picture", "end-picture"]
-WHATS: Final = ("picture", "end-picture")
+WHATS: Final = tuple(WHAT.values())
+# Tries run at once, each on its own database connection.
+MOST_TRIES: Final = 8
 
 STEP_OF: Final[dict[str, SceneStep.Kind]] = {
     "picture": SceneStep.Kind.DRAW_SCENE_PICTURE,
@@ -167,13 +171,19 @@ def _redo_once(copy: Session, saved: ProducedItem, what: What) -> ProducedItem:
     step.save(update_fields=["taken_at", "seen_at"])
     try:
         with (
+            tasks._beating(
+                settings.STEP_HEARTBEAT_SECONDS,
+                lambda: SceneStep.objects.filter(pk=step.pk).update(seen_at=timezone.now()),
+                f"Bench step {step.pk}",
+            ),
             gateway.charged_to(
                 call, save_picture_intent=step.kind in one_agent_scenes.MAKING_STEPS
             ),
             gateway.asking_again(False),
         ):
             made = work.make(step)
-    except Exception:
+    # Never left running, even when the run is stopped, so nothing picks it up later.
+    except BaseException:
         SceneStep.objects.filter(pk=step.pk).update(
             status=SceneStep.Status.FAILED, finished_at=timezone.now()
         )
@@ -186,10 +196,6 @@ def _redo_once(copy: Session, saved: ProducedItem, what: What) -> ProducedItem:
         finished_at=timezone.now(),
     )
     return made
-
-
-def _said(error: Exception) -> str:
-    return str(error) or type(error).__name__
 
 
 def redo(
@@ -206,8 +212,8 @@ def redo(
     """Redo ad `ad`, scene `scene`'s `what` step `times` times at once, each on its own copy of
     the chat; keep the run in `out`/`label`. Returns the folder, the run and the copies kept
     (none unless `keep_copies`)."""
-    if times < 1:
-        raise Refused("--times must be at least 1.")
+    if not 1 <= times <= MOST_TRIES:
+        raise Refused(f"--times must be from 1 to {MOST_TRIES}.")
     if what not in WHATS:
         raise Refused(f"--what must be one of {', '.join(WHATS)}.")
     session = Session.objects.filter(pk=session_id).first() if _is_uuid(session_id) else None
@@ -226,37 +232,55 @@ def redo(
         raise Refused(str(refused)) from refused
     calls = run_folder.CallsMade()
     started = time.monotonic()
+    made_copies: list[str] = []
 
     def one_try(number: int) -> _Try:
         made = _Try(number)
         try:
             with calls.watching():
-                copy = copies.make(session)
+                copy = session_copy.copy(session)
                 made.copy = str(copy.pk)
+                made_copies.append(made.copy)
                 made.made = _redo_once(copy, saved, what)
                 made.check = check_of(made.made.ruling)
-                new_call = (
-                    ModelCall.objects.filter(
-                        session=copy,
-                        outcome=ModelCall.Outcome.SUCCEEDED,
-                        output__file=made.made.file,
-                    )
-                    .order_by("-pk")
-                    .first()
-                )
-                if new_call is not None:
-                    made.sent = request_of(new_call)
+                try:
+                    made.sent = request_of(saved_call(made.made))
+                except Refused:
+                    made.sent = None
         except Exception as error:
-            made.error = _said(error)
+            made.error = said(error)
         finally:
             connection.close()
         return made
 
-    with _steps_worked_here(), ThreadPoolExecutor(max_workers=times) as pool:
-        tries = list(pool.map(one_try, range(1, times + 1)))
+    # A run stopped partway deletes its copies too, so none is left with work in it.
+    try:
+        with _steps_worked_here(), ThreadPoolExecutor(max_workers=times) as pool:
+            tries = list(pool.map(one_try, range(1, times + 1)))
+        run = _written(folder, label, session, ad, scene, what, times, tries, saved_request)
+        run.cost_usd = calls.cost_usd()
+        run.seconds = round(time.monotonic() - started, 1)
+        run_folder.write(folder, run)
+    finally:
+        if not keep_copies:
+            for copy_id in made_copies:
+                copies.delete(Session.objects.get(pk=copy_id))
+    return folder, run, made_copies if keep_copies else []
 
-    items = [_item(folder, made, saved_request) for made in tries]
-    run = run_folder.Run(
+
+def _written(
+    folder: Path,
+    label: str,
+    session: Session,
+    ad: int,
+    scene: int,
+    what: What,
+    times: int,
+    tries: list[_Try],
+    saved_request: Request | None,
+) -> run_folder.Run:
+    """The run of `tries`, its pictures kept in `folder`; cost and seconds are set after."""
+    return run_folder.Run(
         label=label,
         command="redo",
         session=str(session.pk),
@@ -265,17 +289,10 @@ def redo(
         what=what,
         commit=run_folder.commit(),
         times=times,
-        cost_usd=calls.cost_usd(),
-        seconds=round(time.monotonic() - started, 1),
-        items=items,
+        cost_usd=0.0,
+        seconds=0.0,
+        items=[_item(folder, made, saved_request) for made in tries],
     )
-    run_folder.write(folder, run)
-    kept = [made.copy for made in tries if made.copy is not None]
-    if not keep_copies:
-        for copy_id in kept:
-            copies.delete(Session.objects.get(pk=copy_id))
-        kept = []
-    return folder, run, kept
 
 
 def _item(folder: Path, made: _Try, saved: Request | None) -> Item:
