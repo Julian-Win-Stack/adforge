@@ -267,10 +267,17 @@ def state(session: Session, *, memo: dict[Any, Any] | None = None) -> ChatLimit 
     limit is off, the owner is staff, or nobody owns it). The owner's, not the viewer's. A
     list of chats passes one `memo` so each account is read once."""
     owner = session.owner
+    return None if owner is None else for_account(owner, memo=memo)
+
+
+def for_account(user: User, *, memo: dict[Any, Any] | None = None) -> ChatLimit | None:
+    """What `user` may still start, in any of their chats, or None when they aren't limited
+    (the limit is off, or they are staff or the machine key). The chat list's free-ads meter
+    reads it before any chat is open."""
     since = limit_from()
-    if owner is None or since is None or not limited(owner):
+    if since is None or not limited(user):
         return None
-    return _state(owner, since, memo)
+    return _state(user, since, memo)
 
 
 def _lock(user: User) -> None:

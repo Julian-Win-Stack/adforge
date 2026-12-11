@@ -6,6 +6,7 @@ import { OfferPage } from "./OfferPage";
 import { PeopleDialog } from "./People";
 import { SessionList, sessionTitle, sessionTitleParts } from "./SessionList";
 import { TermsPage, termsInPath } from "./TermsPage";
+import { PricingWindow, UsageMeter } from "./UsageMeter";
 import { WatchPage, watchCode } from "./WatchPage";
 import {
   listFolders,
@@ -13,10 +14,15 @@ import {
   me,
   onSignedOut,
   signOut,
+  startCardPage,
+  startPayPage,
   type Account,
   type Folder,
+  type FreeAdsLimit,
   type Session,
+  type ShopOffer,
 } from "./api";
+import { goTo } from "./goTo";
 
 const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 480;
@@ -56,11 +62,17 @@ function chatInPath(): string | null {
   return chat ? decoded(chat[1]) : null;
 }
 
-/** The chat Stripe's card or pay page sent the shop back to, `/chats/<id>?card=saved` or
- * `?card=paid` (spec #1544), or null. */
-function backFromCardPage(): string | null {
+/** Where Stripe's card or pay page sent the shop back to: a chat, `/chats/<id>?card=saved`
+ * or `?card=paid` (spec #1544), or the start page, `/?card=saved` (ticket #1585, chat
+ * null); null when the page wasn't opened from Stripe. */
+type BackFromCard = { chat: string | null };
+
+function backFromCardPage(): BackFromCard | null {
   const back = new URLSearchParams(window.location.search).get("card");
-  return back === "saved" || back === "paid" ? chatInPath() : null;
+  if (back !== "saved" && back !== "paid") return null;
+  if (/^\/?$/.test(window.location.pathname)) return { chat: null };
+  const chat = chatInPath();
+  return chat === null ? null : { chat };
 }
 
 /** Whether the page was opened from a `/people` link: staff's People list opens at once. */
@@ -125,7 +137,10 @@ function AccountApp() {
 
   // A link from an email has done its work once the app shows: the address goes back to /.
   useEffect(() => {
-    if (account && (chatInPath() !== null || peopleInPath() || offerInPath())) {
+    if (
+      account &&
+      (chatInPath() !== null || peopleInPath() || offerInPath() || backFromCardPage() !== null)
+    ) {
       window.history.replaceState(null, "", "/");
     }
   }, [account]);
@@ -217,8 +232,8 @@ function Workspace({
   peopleLink?: boolean;
   /** The page was opened at `/offer`: staff see the Offer page at once. */
   offerLink?: boolean;
-  /** The chat Stripe's card page sent the shop back to, which checks for the card. */
-  backFromCard?: string | null;
+  /** Where Stripe's card page sent the shop back to, which checks for the card. */
+  backFromCard?: BackFromCard | null;
   /** The check on the way back from Stripe has answered: its line shows only that once. */
   onCardChecked?: () => void;
   onSignOut: () => void;
@@ -230,6 +245,16 @@ function Workspace({
   const [inviting, setInviting] = useState(false);
   const [seeingPeople, setSeeingPeople] = useState(() => peopleLink && account.is_staff);
   const [seeingOffer, setSeeingOffer] = useState(() => offerLink && account.is_staff);
+  // The account's free ad limit for the meter (ticket #1585): first as the server said who
+  // is signed in, then as the open chat of their own or the card check last heard it.
+  const [limit, setLimit] = useState<FreeAdsLimit | null>(account.ad_limit ?? null);
+  const [seeingPricing, setSeeingPricing] = useState(false);
+  // Signing in again as the same person keeps this app, so their count is read again.
+  const [limitFrom, setLimitFrom] = useState(account);
+  if (limitFrom !== account) {
+    setLimitFrom(account);
+    setLimit(account.ad_limit ?? null);
+  }
   // The copy just made with Duplicate, and the name of the session it was copied from.
   const [copied, setCopied] = useState<{ id: string; from: string } | null>(null);
   const [copiedAfter, setCopiedAfter] = useState<Record<string, string>>({});
@@ -298,6 +323,15 @@ function Workspace({
   }
 
   const open = sessions.find((one) => one.id === openId) ?? null;
+  // The open chat when it is the signed-in person's own: Stripe comes back to it.
+  const ownOpenId = open?.owner_email ? null : openId;
+
+  /** The Pricing window's button: Stripe's card page, or its pay page after launch or a
+   * failed charge. It comes back to the open chat, or to the start page. */
+  async function openOfferPage(kind: ShopOffer["kind"]) {
+    const start = kind === "card" ? startCardPage : startPayPage;
+    goTo(await start(ownOpenId));
+  }
   const heading = open ? sessionTitleParts(open) : null;
   const openWaiting = open?.waiting === true;
 
@@ -352,12 +386,20 @@ function Workspace({
       {inviting && <InviteDialog onClose={() => setInviting(false)} />}
       {seeingPeople && <PeopleDialog onClose={() => setSeeingPeople(false)} />}
       {seeingOffer && <OfferPage onClose={() => setSeeingOffer(false)} />}
+      {seeingPricing && limit && (
+        <PricingWindow
+          limit={limit}
+          onPress={openOfferPage}
+          onClose={() => setSeeingPricing(false)}
+        />
+      )}
       <SessionList
         account={account}
         onSignOut={onSignOut}
         onInvite={account.is_staff ? () => setInviting(true) : undefined}
         onPeople={account.is_staff ? () => setSeeingPeople(true) : undefined}
         onOffer={account.is_staff ? () => setSeeingOffer(true) : undefined}
+        meter={limit && <UsageMeter limit={limit} onPricing={() => setSeeingPricing(true)} />}
         sessions={sessions}
         copiedAfter={copiedAfter}
         folders={folders}
@@ -426,8 +468,9 @@ function Workspace({
         key={openId ?? "new"}
         sessionId={openId}
         someoneElses={Boolean(open?.owner_email)}
-        backFromCard={backFromCard !== null && backFromCard === openId}
+        backFromCard={backFromCard !== null && backFromCard.chat === openId}
         onCardChecked={onCardChecked}
+        onLimitChanged={setLimit}
         title={heading?.main ?? null}
         titleSite={heading?.site}
         sidebarOpen={sidebarOpen}

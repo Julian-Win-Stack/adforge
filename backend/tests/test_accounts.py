@@ -22,6 +22,7 @@ from django.utils import timezone
 from pytest_django import Settings
 from rest_framework.test import APIClient
 
+from accounts import ad_limit
 from accounts.models import Invite, PendingSignUp, SignUp
 from chat.models import Folder, Session
 from jobs.models import Job
@@ -69,8 +70,12 @@ def test_an_invite_link_makes_an_account_once_and_signs_the_person_in() -> None:
     assert newcomer.get(f"/api/auth/invites/{token}/").json() == {"email": "aryi@shop.test"}
     chosen = newcomer.post(f"/api/auth/invites/{token}/", {"password": PASSWORD}, format="json")
     assert chosen.status_code == 200
-    assert chosen.json() == {"email": "aryi@shop.test", "is_staff": False}
-    assert newcomer.get("/api/auth/me/").json() == {"email": "aryi@shop.test", "is_staff": False}
+    assert chosen.json() == {"email": "aryi@shop.test", "is_staff": False, "ad_limit": None}
+    assert newcomer.get("/api/auth/me/").json() == {
+        "email": "aryi@shop.test",
+        "is_staff": False,
+        "ad_limit": None,
+    }
     assert newcomer.get("/api/sessions/").status_code == 200
 
     # Used once: the link is gone.
@@ -82,7 +87,7 @@ def test_an_invite_link_makes_an_account_once_and_signs_the_person_in() -> None:
     signing_in = APIClient().post(
         "/api/auth/sign-in/", {"email": "ARYI@shop.test", "password": PASSWORD}, format="json"
     )
-    assert signing_in.json() == {"email": "aryi@shop.test", "is_staff": False}
+    assert signing_in.json() == {"email": "aryi@shop.test", "is_staff": False, "ad_limit": None}
 
 
 def test_a_new_invite_for_an_account_sets_a_new_password() -> None:
@@ -175,12 +180,20 @@ def test_many_people_sign_up_through_the_one_shared_link() -> None:
     assert status_code == 201, body
     assert body == {"email": "hilla@shop.test", "confirm": True}
     first = confirmed(first, "hilla@shop.test")
-    assert first.get("/api/auth/me/").json() == {"email": "hilla@shop.test", "is_staff": False}
+    assert first.get("/api/auth/me/").json() == {
+        "email": "hilla@shop.test",
+        "is_staff": False,
+        "ad_limit": None,
+    }
 
     second, status_code, body = sign_up(token, "aryi@shop.test")
     assert status_code == 201, body
     second = confirmed(second, "aryi@shop.test")
-    assert second.get("/api/auth/me/").json() == {"email": "aryi@shop.test", "is_staff": False}
+    assert second.get("/api/auth/me/").json() == {
+        "email": "aryi@shop.test",
+        "is_staff": False,
+        "ad_limit": None,
+    }
 
     hers = new_chat(first)
     theirs = new_chat(second)
@@ -240,7 +253,11 @@ def test_a_one_person_link_makes_one_account_and_is_then_used_up() -> None:
     assert not User.objects.filter(username="hilla@shop.test").exists()
 
     browser = confirmed(browser, "hilla@shop.test")
-    assert browser.get("/api/auth/me/").json() == {"email": "hilla@shop.test", "is_staff": False}
+    assert browser.get("/api/auth/me/").json() == {
+        "email": "hilla@shop.test",
+        "is_staff": False,
+        "ad_limit": None,
+    }
     assert SignUp.objects.get(user__username="hilla@shop.test").link.token == token
 
     # Used up: the link is dead, and so is every other sign-up waiting on it.
@@ -335,7 +352,10 @@ def test_the_shared_link_checks_the_password() -> None:
 def test_an_emailed_link_ignores_a_sent_email() -> None:
     invite = Invite.objects.create(email="aryi@shop.test")
     _, status_code, body = sign_up(invite.token, "someone@else.test")
-    assert (status_code, body) == (200, {"email": "aryi@shop.test", "is_staff": False})
+    assert (status_code, body) == (
+        200,
+        {"email": "aryi@shop.test", "is_staff": False, "ad_limit": None},
+    )
     assert not User.objects.filter(username="someone@else.test").exists()
 
 
@@ -528,7 +548,7 @@ def test_the_machine_key_acts_as_staff_and_a_wrong_or_unset_key_is_refused(
     theirs = new_chat(owner)
     settings.ADFORGE_MACHINE_KEY = "the-right-key"
     script = APIClient(HTTP_AUTHORIZATION="Bearer the-right-key")
-    assert script.get("/api/auth/me/").json() == {"email": "", "is_staff": True}
+    assert script.get("/api/auth/me/").json() == {"email": "", "is_staff": True, "ad_limit": None}
     assert [chat["id"] for chat in script.get("/api/sessions/").json()] == [theirs]
     assert script.get("/api/auth/check/").status_code == 204
     assert User.objects.get(username="machine").has_usable_password() is False
@@ -580,7 +600,7 @@ def test_the_invite_command_prints_a_link_that_makes_a_staff_account(
     link = printed.getvalue().strip()
     assert link.startswith("https://adforge.example/invite/")
     chosen = APIClient().post(f"/api/auth/invites/{token_of(link)}/", {"password": PASSWORD})
-    assert chosen.json() == {"email": "julian@adforge.test", "is_staff": True}
+    assert chosen.json() == {"email": "julian@adforge.test", "is_staff": True, "ad_limit": None}
 
 
 def test_an_invite_is_open_for_fourteen_days_and_once() -> None:
@@ -648,7 +668,7 @@ def test_a_shared_link_sign_up_makes_no_account_until_its_email_is_confirmed() -
     # Either link makes the account, signs the person in and opens the app.
     opened = confirm(browser, link)
     assert opened.status_code == 200
-    assert opened.json() == {"email": "hilla@shop.test", "is_staff": False}
+    assert opened.json() == {"email": "hilla@shop.test", "is_staff": False, "ad_limit": None}
     assert browser.get("/api/auth/me/").status_code == 200
     assert browser.get("/api/sessions/").status_code == 200
     assert User.objects.filter(username="hilla@shop.test").count() == 1
@@ -795,7 +815,7 @@ def test_forgot_password_mails_a_link_that_sets_a_new_password_once() -> None:
     assert "password" in short.json()
     chosen = browser.post(path, {"password": "a brand new password"}, format="json")
     assert chosen.status_code == 200
-    assert chosen.json() == {"email": "aryi@shop.test", "is_staff": False}
+    assert chosen.json() == {"email": "aryi@shop.test", "is_staff": False, "ad_limit": None}
     assert browser.get("/api/auth/me/").status_code == 200
     assert User.objects.get(username="aryi@shop.test").check_password("a brand new password")
 
@@ -1102,3 +1122,23 @@ def test_once_added_ads_are_used_up_the_stop_says_so() -> None:
     state = ad_limit.state(second)
     assert state is not None
     assert state.sentence() == "You've used all your ads. Want to make more?"
+
+
+def test_me_answers_the_accounts_ad_limit_only_for_a_limited_account(settings: Settings) -> None:
+    shop = signed_in_client(account("hilla@shop.test"))
+    julian = signed_in_client(account("julian@adforge.test", staff=True))
+    assert shop.get("/api/auth/me/").json()["ad_limit"] is None
+
+    settings.AD_LIMIT_FROM = (timezone.now() - timedelta(days=1)).isoformat()
+    chat = Session.objects.get(pk=new_chat(shop))
+    job = Job.start(chat)
+    with transaction.atomic():
+        ad_limit.count(job)
+
+    limit = shop.get("/api/auth/me/").json()["ad_limit"]
+    assert (limit["left"], limit["free_left"], limit["added"]) == (2, 2, 0)
+    assert limit == shop.get(f"/api/sessions/{chat.pk}/").json()["ad_limit"]
+    assert julian.get("/api/auth/me/").json()["ad_limit"] is None
+    settings.ADFORGE_MACHINE_KEY = "the-right-key"
+    script = APIClient(HTTP_AUTHORIZATION="Bearer the-right-key")
+    assert script.get("/api/auth/me/").json()["ad_limit"] is None

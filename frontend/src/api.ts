@@ -431,14 +431,21 @@ function withHeader(headers: HeadersInit | undefined, name: string, value: strin
   return { ...headers, [name]: value };
 }
 
-/** Who is signed in. */
-export type Account = { email: string; is_staff: boolean };
+/** Who is signed in, and what the account may still start under the free ad limit (null,
+ * or absent from older servers, when it isn't limited). */
+export type Account = { email: string; is_staff: boolean; ad_limit?: FreeAdsLimit | null };
+
+/** The account as the server sent it, its limit read as a chat's is. */
+async function accountOf(response: Response): Promise<Account> {
+  const body = await readJson<Account & { ad_limit?: unknown }>(response);
+  return { ...body, ad_limit: freeAdsLimitOf(body.ad_limit) };
+}
 
 /** The signed-in person, or null when nobody is. Asking also gives the page its CSRF cookie. */
 export async function me(): Promise<Account | null> {
   const response = await fetch("/api/auth/me/");
   if (response.status === 401) return null;
-  return readJson<Account>(response);
+  return accountOf(response);
 }
 
 const TOO_MANY_TRIES = "Too many tries. Wait a minute, then try again.";
@@ -491,7 +498,7 @@ export async function signIn(email: string, password: string): Promise<Account> 
     throw new ApiError(detail);
   }
   await mailRefused(response);
-  return readJson<Account>(response);
+  return accountOf(response);
 }
 
 /** Send again: mails a fresh confirm link if `email` has an account still to confirm. */
@@ -510,7 +517,7 @@ export async function confirmEmail(token: string): Promise<Account> {
     jsonRequest("POST", {}),
   );
   if (response.status === 404) throw new LinkExpired();
-  return readJson<Account>(response);
+  return accountOf(response);
 }
 
 /** Forgot password: mails a reset link if `email` has an account. */
@@ -536,7 +543,7 @@ export async function resetPassword(uid: string, token: string, password: string
   const response = await apiFetch(resetAddress(uid, token), jsonRequest("POST", { password }));
   if (response.status === 404) throw new LinkExpired();
   if (response.status === 429) throw new ApiError(TOO_MANY_TRIES);
-  return readJson<Account>(response);
+  return accountOf(response);
 }
 
 export async function signOut(): Promise<void> {
@@ -616,29 +623,36 @@ export async function askForMoreAds(sessionId: string): Promise<FreeAdsLimit | n
   return freeAdsLimitOf((await readJson<{ ad_limit: unknown }>(response)).ad_limit);
 }
 
-/** A limited account taps the founding offer's button in this chat (spec #1544): answers
- * the Stripe card page to send the browser to. It comes back to the chat. */
-export async function startCardPage(sessionId: string): Promise<string> {
-  const response = await apiFetch("/api/auth/card/", jsonRequest("POST", { session: sessionId }));
+/** The body naming the chat, or none when the shop is on the new-chat page. */
+function chatBody(sessionId: string | null | undefined): Record<string, string> {
+  return sessionId ? { session: sessionId } : {};
+}
+
+/** A limited account taps the founding offer's button in this chat, or with no chat open
+ * (spec #1544, ticket #1585): answers the Stripe card page to send the browser to. It comes
+ * back to the chat, or to the start page. */
+export async function startCardPage(sessionId?: string | null): Promise<string> {
+  const response = await apiFetch("/api/auth/card/", jsonRequest("POST", chatBody(sessionId)));
   return (await readJson<{ url: string }>(response)).url;
 }
 
-/** A limited account taps Pay in this chat, after launch or after a failed charge (spec
- * #1544): answers the Stripe pay page to send the browser to. It comes back to the chat. */
-export async function startPayPage(sessionId: string): Promise<string> {
-  const response = await apiFetch("/api/auth/pay/", jsonRequest("POST", { session: sessionId }));
+/** A limited account taps Pay in this chat or with no chat open, after launch or after a
+ * failed charge (spec #1544): answers the Stripe pay page to send the browser to. It comes
+ * back to the chat, or to the start page. */
+export async function startPayPage(sessionId?: string | null): Promise<string> {
+  const response = await apiFetch("/api/auth/pay/", jsonRequest("POST", chatBody(sessionId)));
   return (await readJson<{ url: string }>(response)).url;
 }
 
 /** Back from a Stripe card or pay page: the server keeps a card it saved or a payment it
  * took, and answers the line to show once (null unless an unpaid card is on file) and the
- * chat's limit. */
+ * chat's limit, or the account's when no chat is given. */
 export async function checkCard(
-  sessionId: string,
+  sessionId?: string | null,
 ): Promise<{ savedLine: string | null; limit: FreeAdsLimit | null }> {
   const response = await apiFetch(
     "/api/auth/card/check/",
-    jsonRequest("POST", { session: sessionId }),
+    jsonRequest("POST", chatBody(sessionId)),
   );
   const body = await readJson<{ saved_line: unknown; ad_limit: unknown }>(response);
   return {

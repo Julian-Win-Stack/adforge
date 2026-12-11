@@ -6,6 +6,7 @@ import {
   useState,
   type DragEvent,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import {
   ApiError,
@@ -42,9 +43,11 @@ type Removal = { kind: "session" | "folder" | "folder-and-sessions"; id: string 
  * one. Each row has one ⋯ menu: Rename, Duplicate, Move to folder and Delete. A session is
  * filed by that menu or by dragging it onto a folder, and taken out the same ways. Staff
  * also see other owners' chats, under each owner's email, below their own. At the foot, the
- * signed-in email and a menu to sign out, and for staff to invite someone. */
+ * signed-in email and a menu to sign out, and for staff to invite someone; above it, for a
+ * limited account, the free-ads meter. */
 export function SessionList({
   account,
+  meter,
   onSignOut,
   onInvite,
   onPeople,
@@ -63,6 +66,8 @@ export function SessionList({
   onHide,
 }: {
   account: Account;
+  /** The free-ads meter, shown above the email (ticket #1585); nothing when not limited. */
+  meter?: ReactNode;
   onSignOut: () => void;
   /** Staff only: opens the invite dialog. */
   onInvite?: () => void;
@@ -687,6 +692,7 @@ export function SessionList({
           ))}
         </div>
 
+        {meter}
         <div className="account-row">
           <span className="account-email" title={account.email}>
             {account.email}
