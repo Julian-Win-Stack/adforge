@@ -379,8 +379,9 @@ _Avoid_: Product description, look (the ad's **Look** is something else)
 **Writer** (of the look line):
 The model call that writes the look line. It is not the Producer.
 
-**Real photo** (of the product, for the look line):
-A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line.
+**Real photo** (of the product):
+A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line or sent as the product. Only real photos go to the picture model as the product, never repainted.
+_Avoid_: Reference (for these), source photo
 
 **Measuring photo**:
 The one real photo the look line's proportions are measured on: the one that shows the product largest and sharpest, front on, in its true colour.

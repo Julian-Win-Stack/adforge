@@ -1,0 +1,151 @@
+"""Which photos go to the picture model as the ad's product, and in what form (#1556).
+
+Only the shop's real photos go as the product: a photo from the page or one the owner sent
+as a product photo, as it came, or a true crop of one. Never a video frame, a face-swapped
+copy or a picture the app drew: the picture model mixes every picture marked as the product,
+so a redrawn copy drags the drawn product away from the real one."""
+
+from collections.abc import Iterable, Set
+from dataclasses import dataclass
+
+from . import library_items, notices, side_photos
+from .library import LibraryEntry, OwnerPhoto, PagePhoto, TrueCrop
+from .models import Job
+
+# When none of the planned product photos is real, this many of the ad's real photos go.
+MOST_UNPLANNED = 3
+LINE = "The ad's product, a real photo of it. Match its design, colours and lettering."
+# How the code-change lines `chosen` gives start: photos that all show a face, and photos
+# none of which shows the scene's colour.
+ALL_FACES = "Every real photo of the product shows a face"
+NOT_IN_COLOUR = "No real photo sent as the product shows it in"
+CHANGES = (ALL_FACES, NOT_IN_COLOUR)
+
+
+@dataclass(frozen=True)
+class Chosen:
+    """The real photos that go as the product, close-ups first; the colour they are drawn in
+    when none of them shows the scene's colour (blank otherwise); and the lines for the tool's
+    list of code changes."""
+
+    photos: list[LibraryEntry]
+    changes: list[str]
+    draw_in: str = ""
+
+    def line(self, item: LibraryEntry) -> str:
+        """What the picture model is told about the real photo `item`."""
+        if not self.draw_in:
+            return LINE
+        return (
+            f"The ad's product, a real photo of it in {item.colour}. Match its design and "
+            f"lettering, and draw the product in {self.draw_in}."
+        )
+
+
+def chosen(
+    job: Job,
+    planned: Iterable[int],
+    *,
+    leave_out: Set[int] = frozenset(),
+    colour: str = "",
+) -> Chosen:
+    """The real photos among `planned` (the scene's product photos), leaving out the numbers
+    in `leave_out`. When some are left and none of them is real, up to MOST_UNPLANNED of the
+    ad's other real photos, faceless ones in `colour` first (none when nothing is planned, as
+    before). Only the faceless ones when any is faceless; of those, only the ones in `colour`
+    (the scene's planned colour) or in no one colour when any is. None is ever repainted: when
+    none shows `colour`, they go as they are, marked to draw the product in `colour`. Each
+    goes in the form `sent_as` gives."""
+    real = [item for item in real_photos(job) if item.number not in leave_out]
+    by_number = {item.number: item for item in real}
+    wanted = [number for number in dict.fromkeys(planned) if number not in leave_out]
+    photos = [by_number[number] for number in wanted if number in by_number]
+    if wanted and not photos:
+        photos = sorted(real, key=lambda item: (has_face(job, item), not _in(item, colour)))[
+            :MOST_UNPLANNED
+        ]
+        if photos:
+            notices.post_once(
+                job,
+                notices.UNPLANNED_REAL_PHOTOS,
+                f"The plan's product photos ({', '.join(map(str, wanted))}) hold no real photo "
+                "of the product, so the ad's real photos "
+                f"{', '.join(str(item.number) for item in photos)} went as the product.",
+            )
+    changes: list[str] = []
+    faceless = [item for item in photos if not has_face(job, item)]
+    if photos and not faceless:
+        several = len(photos) > 1
+        changes.append(
+            f"{ALL_FACES}, so photo{'s' if several else ''} "
+            f"{', '.join(str(item.number) for item in photos)} went as the product, each cut "
+            "to the product where a crop could be made, the face not redrawn."
+        )
+    else:
+        photos = faceless
+    in_colour = [item for item in photos if _in(item, colour)]
+    if in_colour or not photos:
+        return Chosen(_close_ups_first(in_colour), changes)
+    changes.append(
+        f"{NOT_IN_COLOUR} {colour}, so photos "
+        f"{', '.join(str(item.number) for item in photos)} went in their own colour, not "
+        f"repainted, each marked to draw the product in {colour}."
+    )
+    return Chosen(_close_ups_first(photos), changes, draw_in=colour)
+
+
+def _in(item: LibraryEntry, colour: str) -> bool:
+    """Whether `item` shows the product in `colour`, or in no one colour."""
+    return not colour or item.colour in (colour, "none")
+
+
+def sent_as(job: Job, item: LibraryEntry) -> LibraryEntry:
+    """What the real photo `item` goes as: its true crop around the product when it needs one
+    (it isn't the product alone, or it shows a face) and the side picker's box makes one or
+    the library holds one; else itself. Never face-swapped, recoloured or redrawn."""
+    face = has_face(job, item)
+    if not face and not library_items.needs_product_only(item):
+        return item
+    if isinstance(item.source, PagePhoto) and (answer := side_photos.answer_of(job)):
+        made = side_photos.true_crop(job, item, side_photos.box_of(answer, item.number))
+        if isinstance(made, LibraryEntry):
+            return made
+    held = library_items.in_the_library(job, TrueCrop(of=item.number))
+    if held is not None:
+        return held
+    if face:
+        notices.post_once(
+            job,
+            notices.REAL_PHOTO_WITH_A_FACE_WHOLE,
+            f"Library photo {item.number} shows a stranger's face and went as the product "
+            "whole: no crop around the product could be made.",
+        )
+    return item
+
+
+def real_photos(job: Job) -> list[LibraryEntry]:
+    """The ad's real photos of the product, close-ups first: page photos, and photos the owner
+    sent as product photos, as they came; not how-to photos."""
+    owner_files = set(job.product.photos.values_list("file", flat=True))
+    return _close_ups_first(
+        item
+        for item in library_items.originals(job)
+        if library_items.is_original_shop_photo(item)
+        and item.kind != "how-to"
+        and (not isinstance(item.source, OwnerPhoto) or item.source.original in owner_files)
+    )
+
+
+def has_face(job: Job, item: LibraryEntry) -> bool:
+    """Whether the real photo `item` shows a stranger's face (ProductPhoto.has_face)."""
+    photos = job.product.photos
+    if isinstance(item.source, PagePhoto):
+        return photos.filter(position=item.source.photo, has_face=True).exists()
+    if isinstance(item.source, OwnerPhoto):
+        return photos.filter(file=item.source.original, has_face=True).exists()
+    return False
+
+
+def _close_ups_first(items: Iterable[LibraryEntry]) -> list[LibraryEntry]:
+    """The product alone first, then the side photos, each by number."""
+    return sorted(items, key=lambda item: (item.alone != "yes", item.kind != "side", item.number))

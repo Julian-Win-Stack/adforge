@@ -125,6 +125,12 @@ NO_TRUE_CROP = _developer("no_true_crop")
 SIDE_PHOTO_PASSED_OVER = _developer("side_photo_passed_over")
 # The side picker failed for the ad, so the page views are every photo of it alone (#525).
 PAGE_VIEWS_EVERY_ALONE = _developer("page_views_every_alone")
+# A scene's planned product photos held no real photo, so the ad's real photos went as the
+# product instead (jobs.as_the_product, #1556).
+UNPLANNED_REAL_PHOTOS = _developer("unplanned_real_photos")
+# A real photo with a stranger's face went as the product whole: no crop around the product
+# could be made (jobs.as_the_product, #1556).
+REAL_PHOTO_WITH_A_FACE_WHOLE = _developer("real_photo_with_a_face_whole")
 # A clean picture of an owner photo kept with its check giving no answer.
 OWNER_PHOTO_UNCHECKED = _developer("owner_photo_unchecked")
 PLACE_NOT_DRAWN = _developer("place_not_drawn")

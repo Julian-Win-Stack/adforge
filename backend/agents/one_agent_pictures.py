@@ -9,6 +9,7 @@ from chat import messages
 from chat.models import Message
 from gateway.models import ModelCall
 from jobs import (
+    as_the_product,
     library,
     library_items,
     notices,
@@ -332,14 +333,22 @@ def edit_picture(step: SceneStep) -> ProducedItem:
     reusable_media.check_ancestry(step.scene, [step.picture.file])
     recover_picture(step, "draw_scene_picture")
     tool = EditScenePicture.model_validate(step.tool_call.arguments)
-    picks, _, _ = one_agent_scenes.DrawScenePicture(
+    picks, _, changes = one_agent_scenes.DrawScenePicture(
         scene=tool.scene,
         real_size="",
         product_words=one_agent_scenes.NONE_IN_VIEW,
         description=tool.change,
     ).references(step.scene)
     return draw_starting_picture(
-        step.tool_call, tool.edit(), picks, editing=step.picture, step=step
+        step.tool_call,
+        tool.edit(),
+        picks,
+        editing=step.picture,
+        step=step,
+        # Of the drawing's changes only those about the product photos concern an edit.
+        code_changes=tuple(
+            change for change in changes if change.startswith(as_the_product.CHANGES)
+        ),
     )
 
 
