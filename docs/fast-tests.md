@@ -38,7 +38,7 @@ A **set** is one folder holding chosen chats as a database dump plus their files
 From a test machine, over the app's own address (read its `ADFORGE_MACHINE_KEY` once; see `docs/azure.md`, "Reading a test machine from elsewhere"):
 
 ```sh
-ADFORGE_MACHINE_KEY=<key> uv run python manage.py bench_fetch https://<SITE_ADDRESS> <chat id> <new folder> [--no-clips] [--while-working]
+BENCH_ALLOWED=1 ADFORGE_MACHINE_KEY=<key> uv run python manage.py bench_fetch https://<SITE_ADDRESS> <chat id> <new folder> [--no-clips] [--while-working]
 # Fetched 2,662,400 bytes in 0.7 s into <new folder>.
 ```
 
@@ -79,6 +79,7 @@ Sends the request the app saved for that picture again, as it was sent, with any
 ```sh
 uv run python manage.py bench_resend 355 --label old --out /tmp/bench
 uv run python manage.py bench_resend 355 --label new --append "The pendant is 2 cm tall." --out /tmp/bench
+# (printed by a faked run with --times 2)
 # /tmp/bench/new
 # new, 2 tries, product same: 1 of 1, 1 failed, $0.01, 0 s, 2 of 2 differ from the saved request
 ```
@@ -91,6 +92,7 @@ Each try copies the chat and runs that scene's step again with its saved argumen
 
 ```sh
 uv run python manage.py bench_redo --session <id> --ad 1 --scene 2 --what picture --label main --out /tmp/bench
+# (printed by a faked run with --times 3)
 # /tmp/bench/main
 # main, 3 tries, product same: 0 of 3, $0.05, 3 s, 0 of 3 differ from the saved request
 ```

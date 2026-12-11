@@ -32,7 +32,7 @@ His yes covers the whole try: build, free run, the paid run up to the cap, and t
 1. Run the existing tests of every file you touched (`uv run pytest -q -n auto --dist worksteal tests/test_x.py ...`) and fix what breaks. Search for other code that checks what you changed (an old rule that only allows a field in one slot breaks silently).
 2. Run one faked ad through the chat on the changed path, every paid service faked (the fakes in `backend/tests/conftest.py`; `tests/test_broll_sent_list_end_to_end.py` is the pattern). Print what each scene would send or make.
 3. Read that output scene by scene against the plan's "what it shows" list. Every thing has a picture? No empty slot, no missing product, no photo used for the wrong job? Fix and rerun until it is clean.
-4. A new model call gets one real, cents-level try on saved pictures (`bench/new_steps.py`) before any paid chat: a faked answer can't show what the real model says.
+4. A new model call gets one real, cents-level try on saved pictures (`backend/bench/new_steps.py`) before any paid chat: a faked answer can't show what the real model says.
 5. Redo the changed step on a saved chat (`bench_resend` or `bench_redo`) against what the app does today: a `bench_resend` with no edit, or a `bench_redo` on `main`, never a hand-written "before". At least 5 tries a side for pictures; the picture model draws a new picture each time.
 
 Start every test chat (free or paid) only with `scripts/ad-runs/start_chat.py`: it puts the chat under Julian's account and starts the answerer that answers every card and question, so the agent never waits on a person. Never start one by hand.
