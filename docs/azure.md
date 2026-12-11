@@ -19,7 +19,7 @@ There is no SSH. Two ways in:
 
 From a laptop or a cloud coding container, read a test machine over the app's own address with its machine key: `/api` and `/media` accept `Authorization: Bearer <ADFORGE_MACHINE_KEY>` as the staff account `machine` (`backend/accounts/auth.py`, `deploy/Caddyfile`). It answers in under a second; a run command returns at most 4 KB per call, about 2 KB a second, and blocks while another runs.
 
-- **A whole chat:** `BENCH_ALLOWED=1 uv run python manage.py bench_fetch https://<SITE_ADDRESS> <chat id> <new folder> [--no-clips] [--while-working]` downloads it as a set (`GET /api/sessions/<id>/bench-set/`, staff only) that `bench_load` loads. A chat still working is refused with the reason unless `--while-working`.
+- **A whole chat:** `BENCH_ALLOWED=1 uv run python manage.py bench_fetch https://<SITE_ADDRESS> <chat id> <new folder> [--no-clips] [--while-working]` downloads it as a set (`GET /api/sessions/<id>/bench-set/`, staff only; a machine with `AD_LIMIT_FROM` set, one serving shop owners, answers 404) that `bench_load` loads. A chat still working is refused with the reason unless `--while-working`.
 - **Pictures and clips:** `https://<SITE_ADDRESS>/media/<key>` with the same header.
 - **Test chats:** `watch.py`, `status.py`, `answer.py` and `ad_warnings.py` in `scripts/ad-runs/` with `ADFORGE_API=https://<SITE_ADDRESS>/api` and `ADFORGE_MACHINE_KEY` set. `run.py` and `start_chat.py` run on the machine.
 - **Run commands** only for what the API can't do: deploys, logs, the branch a machine follows.

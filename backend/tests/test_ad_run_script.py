@@ -162,6 +162,7 @@ def test_the_run_refuses_another_machine_in_one_line(
         ("status.py", ["{run}"]),
         ("answer.py", ["{run}", "one", "Yes, the blue one."]),
         ("ad_warnings.py", ["{run}/ads.json"]),
+        ("watch.py", ["{run}"]),
     ],
 )
 def test_the_reading_scripts_call_the_address_given(
@@ -186,13 +187,22 @@ def test_the_reading_scripts_call_the_address_given(
             return io.BytesIO(b"[]")
         return io.BytesIO(json.dumps({"messages": [message]}).encode())
 
+    class Watched(Exception):
+        """Ends watch.py's endless loop after its first round."""
+
+    def one_round(_: float) -> None:
+        raise Watched
+
     monkeypatch.setattr(urllib.request, "urlopen", api)
+    monkeypatch.setattr(time, "sleep", one_round)
     path = SCRIPTS / script
     monkeypatch.setattr(sys, "argv", [str(path), *(a.format(run=tmp_path) for a in args)])
     try:
         runpy.run_path(str(path), run_name="__main__")
     except SystemExit as ended:
         assert not ended.code
+    except Watched:
+        assert script == "watch.py"
 
     base = address or "http://127.0.0.1:8000/api"
     assert called

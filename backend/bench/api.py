@@ -1,6 +1,7 @@
 """The bench's one API call (ticket #1598): a chat as a set, for `bench_fetch`."""
 
-from django.http import FileResponse
+from django.conf import settings
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status
 from rest_framework.decorators import api_view, permission_classes
@@ -16,7 +17,12 @@ from chat.models import Session
 def bench_set(request: Request, session_id: str) -> Response | FileResponse:
     """The chat as the set `bench_save` writes, in one tar archive. `?clips=0` leaves video
     files out; `?while_working=1` takes a chat that is still working, read in one snapshot.
-    Staff only (the machine key acts as staff); a working chat is refused with the reason."""
+    Staff only (the machine key acts as staff), and only where shop owners don't use the
+    app (no AD_LIMIT_FROM, as bench.safety checks); a working chat is refused with the reason."""
+    if settings.AD_LIMIT_FROM:
+        # A machine that serves shop owners never hands out a chat's rows (the owner's
+        # account included), whoever asks.
+        raise Http404
     session = get_object_or_404(Session, pk=session_id)
     try:
         packed = download.archive(

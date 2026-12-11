@@ -163,6 +163,25 @@ def test_a_missing_chat_is_not_found(machine_key: str) -> None:
     assert answer.status_code == 404
 
 
+def test_a_machine_serving_shop_owners_hands_out_no_chat(
+    machine_key: str, session_id: str, settings: Any
+) -> None:
+    settings.AD_LIMIT_FROM = "2026-12-10"
+
+    answer = as_machine().get(f"/api/sessions/{session_id}/bench-set/")
+
+    assert answer.status_code == 404
+
+
+def test_fetch_from_an_address_that_answers_nothing_says_so_plainly(
+    allowed: None,  # noqa: F811
+    machine_key: str,
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(CommandError, match="Can't reach http://127.0.0.1:9"):
+        run("bench_fetch", "http://127.0.0.1:9", "some-chat", str(tmp_path / "f"))
+
+
 def test_fetch_with_a_wrong_or_missing_key_says_so_plainly(
     allowed: None,  # noqa: F811
     machine_key: str,

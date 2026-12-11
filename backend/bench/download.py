@@ -90,6 +90,9 @@ def fetch(
             if error.code in (401, 403):
                 raise KeyRefused from error
             raise sets.Refused(f"The machine answered {error.code}: {_reason(error)}") from error
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            reason = getattr(error, "reason", None) or error
+            raise sets.Refused(f"Can't reach {address}: {reason}") from error
         size = packed.tell()
         packed.seek(0)
         folder.mkdir(parents=True, exist_ok=True)
