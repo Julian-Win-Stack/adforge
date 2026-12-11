@@ -135,11 +135,11 @@ class CorrectProductCard(Tool):
         description="The one Product card line to correct: name, brand, real_size, behaviour, or "
         "look for the Look line."
     )
-    value: str = Field(
-        default="",
+    value: str | None = Field(
+        default=None,
         description="The exact replacement words from the owner's quote, including units. Use an "
         "empty string when the owner asks to clear this line or says it is unknown. A name or "
-        "brand fits in 200 characters, a real size in 300. Not used for the look line.",
+        "brand fits in 200 characters, a real size in 300. Required for every line but look.",
     )
     owner_quote: str = Field(
         default="",
@@ -160,6 +160,8 @@ class CorrectProductCard(Tool):
     def run(self, call: ToolCall) -> str:
         if self.line == "look":
             return self._correct_look(call)
+        if self.value is None:
+            raise Refused(f"give the corrected words for {self.line} in value.")
         value = normalised_note(self.value)
         self._check_owner_words(call, value, self.line)
         product = Product.objects.filter(session=call.session).first()
@@ -185,13 +187,15 @@ class CorrectProductCard(Tool):
     def _correct_look(self, call: ToolCall) -> str:
         """Change only the named parts of the look line (Julian, Dec 10 2026: never a new
         description from the owner's sentence). No owner quote, and no check of the new words
-        (Julian, Dec 9 2026); only a missing, unknown or blank part is refused."""
+        (Julian, Dec 9 2026); only a missing, unknown or blank part is refused. A look line
+        that was never written keeps just the parts named."""
         if not self.look_parts:
             raise Refused(
                 "no part was given. Name each look line part that is wrong in look_parts, with "
                 "its new words."
             )
         changes: dict[str, str] = {}
+        twice: list[str] = []
         for change in self.look_parts:
             part = product_look.part_named(change.part)
             if part is None:
@@ -202,26 +206,30 @@ class CorrectProductCard(Tool):
                 raise Refused(
                     f"give new words for {part}. Only anything_else (Anything else) can be emptied."
                 )
+            if part in changes:
+                twice.append(part)
             changes[part] = change.text
         job = call.session.jobs.first()
         if job is None:
             raise Refused("read the product page before correcting its look line.")
-        # A look line still being written is waited for, so the write can't save over this.
-        product_look.ensure(job)
+        # A look line being written, or not started though real photos are in, is waited for,
+        # so the write can't save over this correction.
+        if product_look.still_to_write(job):
+            product_look.ensure(job)
         product = Product.objects.get(pk=job.product_id)
-        try:
-            product_look.change_parts(product, changes)
-        except ValueError as error:
-            raise Refused(
-                "the product has no look line to correct: it couldn't be written from the "
-                "real photos, so drawings go without it."
-            ) from error
+        unwritten = product_look.saved_parts(product) is None
+        product_look.change_parts(product, changes)
         product.refresh_from_db()
-        result = (
-            f"Changed the look line's {', '.join(changes)}; every other part is as it was."
-            f"\n\n{product_card.for_producer(product)}"
-        )
-        if self.value or self.replaces is not None:
+        result = f"Changed the look line's {', '.join(changes)}; every other part is as it was."
+        if unwritten:
+            result = (
+                f"Changed the look line's {', '.join(changes)}. The look line had not been "
+                "written, so it now holds only these parts."
+            )
+        result += f"\n\n{product_card.for_producer(product)}"
+        if twice:
+            result = f"{', '.join(twice)} was named twice, so the last words are kept. {result}"
+        if self.value is not None or self.replaces is not None:
             result = f"value and replaces were left out: the look line changes by parts. {result}"
         call.result = result
         call.answer = "made"

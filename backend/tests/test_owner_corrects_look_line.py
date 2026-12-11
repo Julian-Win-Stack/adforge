@@ -3,7 +3,7 @@ corrects the parts the owner says are wrong (jobs.product_look, #1558). Outside 
 
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -60,28 +60,15 @@ def look_settled() -> Product:
     return Product.objects.get()
 
 
-@pytest.fixture
-def showing_waited_for(
-    fake_model: FakeModel, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[ThreadPoolExecutor]:
-    """The background showing runs in a real pool, joined before the test database goes (set
-    after the fake model's fixture, which runs it at once)."""
-    pool = ThreadPoolExecutor(max_workers=1)
-    monkeypatch.setattr(product_look, "_showing", pool)
-    yield pool
-    pool.shutdown(wait=True)
-
-
 # --- Seeing it ---------------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("producer_starts_page_read", "showing_waited_for")
+@pytest.mark.usefixtures("producer_starts_page_read")
 def test_the_owner_sees_the_look_line_once_with_the_first_plan_card(
     producer: ScriptedProducer,
     product_page_url: str,
     api: APIClient,
     session_id: str,
-    showing_waited_for: ThreadPoolExecutor,
 ) -> None:
     _card_shown(producer, product_page_url)
     look_settled()
@@ -103,11 +90,10 @@ def test_the_owner_sees_the_look_line_once_with_the_first_plan_card(
     )
     Job.start(Session.objects.get(pk=session_id))
     product_look.show_with_the_plan(Job.objects.order_by("-number").first())  # type: ignore[arg-type]
-    showing_waited_for.shutdown(wait=True)
     assert len(owner_look_messages(session_id)) == 1
 
 
-@pytest.mark.usefixtures("producer_starts_page_read", "showing_waited_for")
+@pytest.mark.usefixtures("producer_starts_page_read")
 def test_the_plan_card_does_not_wait_for_the_look_line_and_the_message_follows_it(
     producer: ScriptedProducer,
     product_page_url: str,
@@ -143,12 +129,11 @@ def test_the_plan_card_does_not_wait_for_the_look_line_and_the_message_follows_i
     assert ModelCall.objects.filter(purpose=product_look.PURPOSE).count() == 1
 
 
-@pytest.mark.usefixtures("producer_starts_page_read", "showing_waited_for")
+@pytest.mark.usefixtures("producer_starts_page_read")
 def test_a_look_line_that_failed_posts_no_message(
     producer: ScriptedProducer,
     product_page_url: str,
     session_id: str,
-    showing_waited_for: ThreadPoolExecutor,
 ) -> None:
     def refuse(_: Any) -> dict[str, Any]:
         raise UnusableReply("The writer couldn't answer.", input_tokens=1, output_tokens=1)
@@ -156,7 +141,6 @@ def test_a_look_line_that_failed_posts_no_message(
     producer.fake_model.answer_unscripted(product_look.PURPOSE, refuse)
     _card_shown(producer, product_page_url)
     assert look_settled().product_look_status == product_look.FAILED
-    showing_waited_for.shutdown(wait=True)
     assert not owner_look_messages(session_id)
     assert not Message.objects.filter(session_id=session_id, text__contains=SHOWN_START).exists()
 
@@ -314,12 +298,119 @@ def test_a_correction_made_while_the_look_line_is_written_is_kept_after_the_writ
 
 
 @pytest.mark.usefixtures("saved_plan")
-def test_a_product_with_no_look_line_says_so_plainly(
-    fake_model: FakeModel, say: Callable[..., None]
+def test_a_product_whose_look_line_failed_keeps_just_the_parts_named(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     Product.objects.update(product_look_status=product_look.FAILED)
-    result = corrected(fake_model, say, "It's blue.", {"part": "colour_and_material", "text": "b"})
-    assert result.startswith("Refused:") and "no look line" in result
+    result = corrected(
+        fake_model, say, "It's blue.", {"part": "colour_and_material", "text": "blue glaze"}
+    )
+    assert not result.startswith("Refused")
+    assert "had not been written, so it now holds only these parts" in result
+    product = Product.objects.get()
+    assert product.product_look_status == product_look.READY
+    assert product.product_look == "Colour and material: blue glaze."
+    assert not ModelCall.objects.filter(purpose=product_look.PURPOSE).exists()
+
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.answer_unscripted("check_scene_picture", lambda _: PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Draw the first scene.")
+    steps.run_held()
+    prompt = str(handoffs("draw_scene_picture")[-1]["prompt"])
+    assert product_look.DRAWING_LINE.format(look="Colour and material: blue glaze.") in prompt
+
+
+@pytest.mark.usefixtures("saved_plan")
+def test_slips_in_a_free_correction_are_fixed_and_the_answer_says_so(
+    fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    product_look.ensure(Job.objects.get())
+    tool = "correct_product_card"
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    tool,
+                    {
+                        "line": "look",
+                        "value": "blue",
+                        "look_parts": [
+                            {"part": "Colour and material", "text": "green"},
+                            {"part": "colour and material", "text": "blue stoneware"},
+                        ],
+                    },
+                )
+            ]
+        ),
+        turn(says="Done."),
+    )
+    say("It's blue stoneware.")
+    [result] = results_of(tool)
+    assert result.startswith("value and replaces were left out")
+    assert "colour_and_material was named twice, so the last words are kept" in result
+    assert saved() == {**WRITTEN, "colour_and_material": "blue stoneware"}
+
+    fake_model.respond(
+        "produce",
+        turn(calls=[(tool, {"line": "name", "look_parts": [{"part": "joins", "text": "x"}]})]),
+        turn(calls=[(tool, {"line": "name", "owner_quote": "Call it Big Mug."})]),
+        turn(says="Done."),
+    )
+    say("Call it Big Mug.")
+    _, no_value = results_of(tool)[-2:]
+    assert no_value.startswith("Refused:") and "value" in no_value
+    assert saved() == {**WRITTEN, "colour_and_material": "blue stoneware"}
+
+
+@pytest.mark.usefixtures("saved_plan")
+def test_look_parts_given_with_another_line_are_left_out_and_the_answer_says_so(
+    fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    product_look.ensure(Job.objects.get())
+    Product.objects.update(page_html_key="pages/mug.html")
+    fake_model.respond(
+        "produce",
+        turn(
+            calls=[
+                (
+                    "correct_product_card",
+                    {
+                        "line": "name",
+                        "value": "Big Mug",
+                        "owner_quote": "Big Mug",
+                        "look_parts": [{"part": "joins", "text": "x"}],
+                    },
+                )
+            ]
+        ),
+        turn(says="Done."),
+    )
+    say("Its name is Big Mug.")
+    [result] = results_of("correct_product_card")
+    assert result.startswith("look_parts were left out: they only change the look line.")
+    assert saved() == WRITTEN
+
+
+@pytest.mark.usefixtures("producer_starts_page_read")
+def test_a_look_line_left_pending_by_a_restart_is_shown_once_it_is_written(
+    producer: ScriptedProducer,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = ThreadPoolExecutor(max_workers=1)
+    closed.shutdown()
+    monkeypatch.setattr(product_look, "_writing", closed)
+    _card_shown(producer, product_page_url)
+    assert Product.objects.get().product_look_status == product_look.PENDING
+    assert not owner_look_messages(session_id)
+
+    # The next step that needs it writes it, and the owner is shown it then.
+    product_look.ensure(Job.objects.get())
+    assert seen_by_the_owner(api, session_id) == [product_look.OWNER_LINE.format(look=LOOK)]
 
 
 def test_the_owner_kind_is_shown_and_is_not_a_failure() -> None:

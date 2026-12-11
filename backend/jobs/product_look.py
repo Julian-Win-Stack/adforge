@@ -22,7 +22,7 @@ from gateway.types import Handoff, Image
 
 from . import job_locks, library_items, notices, page, product_card, product_options
 from .library import LibraryEntry, library_of
-from .models import Job, Product
+from .models import Job, PlanCard, Product
 from .threads import closing_its_connection
 
 logger = logging.getLogger(__name__)
@@ -117,8 +117,6 @@ PART_NAMES = {"what_it_is": "What it is", **PART_LABELS}
 EMPTIABLE_PART = "anything_else"
 
 _writing = ThreadPoolExecutor(max_workers=2, thread_name_prefix="product-look")
-# Shows the owner a look line still being written once it is ready, off the plan card's turn.
-_showing = ThreadPoolExecutor(max_workers=2, thread_name_prefix="product-look-shown")
 
 
 class Box(BaseModel):
@@ -156,6 +154,9 @@ class LookParts(BaseModel):
     printed_words: str
     sides: str
     anything_else: str = ""
+
+
+NO_PARTS = LookParts.model_validate(dict.fromkeys(LookParts.model_fields, ""))
 
 
 class WrittenLook(LookParts):
@@ -198,7 +199,8 @@ class Written:
 def joined(parts: LookParts) -> str:
     """The look line: the one-line "what it is", then each part in order under its label; an
     empty part is left out."""
-    lines = [" ".join(parts.what_it_is.split()).rstrip(".") + "."]
+    first = " ".join(parts.what_it_is.split()).rstrip(".")
+    lines = [f"{first}."] if first else []
     for name, label in PART_LABELS.items():
         text = " ".join(str(getattr(parts, name)).split()).rstrip(".")
         if text:
@@ -306,7 +308,10 @@ def ensure(job: Job) -> str:
             logger.exception("Job %s: the look line couldn't be written", job.pk)
             _failed(product, str(error) or type(error).__name__)
             return ""
-        return _save(product, written.parts)
+        look = _save(product, written.parts)
+    # A plan card shown while it was written left the owner's message to whoever saves it.
+    _shown_once_planned(job)
+    return look
 
 
 def _after_the_card(product: Product) -> Product:
@@ -437,9 +442,8 @@ def change_parts(product: Product, changes: dict[str, str]) -> str:
     line."""
     with transaction.atomic():
         kept = Product.objects.select_for_update().get(pk=product.pk)
-        parts = saved_parts(kept)
-        if parts is None:
-            raise ValueError("the product has no written look line yet")
+        # A look line that couldn't be written keeps only the parts named.
+        parts = saved_parts(kept) or NO_PARTS
         _keep(
             kept,
             parts.model_copy(
@@ -459,33 +463,44 @@ def part_named(name: str) -> str | None:
     return None
 
 
+def still_to_write(job: Job) -> bool:
+    """Whether the look line is being written, or will be written when next needed (blank,
+    with real photos in the library)."""
+    status = Product.objects.get(pk=job.product_id).product_look_status
+    return status == PENDING or (status == "" and bool(real_photos(job)))
+
+
 def show_with_the_plan(job: Job) -> None:
     """Show the owner the look line once per chat when a plan card is shown: now when it is
-    ready, once it is written when it is still being written, never when it failed. The plan
-    card never waits for it."""
+    ready, never when it failed. One not written yet is started (a no-op without real photos,
+    a wait behind a writer already running) and shown by whoever saves it (`ensure`), so the
+    plan card never waits and a worker restart can't lose the message."""
     product = Product.objects.get(pk=job.product_id)
-    if product.product_look_status == FAILED or _shown(product):
+    if _shown(product) or product.product_look_status == FAILED:
         return
     if product.product_look_status == READY:
+        _show_or_notice(job)
+    else:
+        start(job)
+
+
+def _show_or_notice(job: Job) -> None:
+    try:
         _show(job)
-        return
-    try:
-        _showing.submit(copy_context().run, _show_in_background, job)
-    except RuntimeError:
-        # A worker shutting down: the owner goes without the message; drawings still carry it.
-        logger.exception("Job %s: the look line's message could not be queued", job.pk)
-
-
-def _show_in_background(job: Job) -> None:
-    try:
-        closing_its_connection(_written_then_shown, job)
-    except Exception:
+    except Exception as error:
         logger.exception("Job %s: the look line wasn't shown to the owner", job.pk)
+        notices.post_notice(
+            Product.objects.get(pk=job.product_id),
+            notices.PRODUCT_LOOK_NOT_SHOWN,
+            f"The look line couldn't be shown to the owner: {error or type(error).__name__}",
+            Message.Level.PROBLEM,
+        )
 
 
-def _written_then_shown(job: Job) -> None:
-    ensure(job)
-    _show(job)
+def _shown_once_planned(job: Job) -> None:
+    """Show a look line just saved, when the chat already has a plan card."""
+    if job.session_id is not None and PlanCard.objects.filter(session_id=job.session_id).exists():
+        _show_or_notice(job)
 
 
 def _show(job: Job) -> None:
