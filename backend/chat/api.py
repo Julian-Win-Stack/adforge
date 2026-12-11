@@ -55,6 +55,7 @@ from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
 
 from . import (
     ads_wait,
+    ideas_wait,
     marked_fixes,
     messages,
     owner_wait,
@@ -674,6 +675,16 @@ def _delete_folder(request: Request, folder_id: str, *, with_sessions: bool) -> 
         f"{blocked.name or 'Untitled'} is still making an ad. Pause it first, then delete the "
         "folder once the running steps have finished.",
     )
+
+
+@api_view(["GET"])
+def ideas_wait_view(request: Request, session_id: str) -> Response:
+    """What the app has found so far while the first Ideas card is on its way (spec #1567);
+    204 when there is nothing to tell."""
+    found = _session_for_view(request, session_id)
+    if (steps := ideas_wait.for_session(found)) is None:
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    return Response(steps)
 
 
 @api_view(["GET"])
