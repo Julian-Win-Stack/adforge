@@ -34,6 +34,8 @@ His yes covers the whole try: build, free run, the paid run up to the cap, and t
 3. Read that output scene by scene against the plan's "what it shows" list. Every thing has a picture? No empty slot, no missing product, no photo used for the wrong job? Fix and rerun until it is clean.
 4. Then one real ad (or one pictures-only ad) before the batch.
 
+Start every test chat (free or paid) only with `scripts/ad-runs/start_chat.py`: it puts the chat under Julian's account and starts the answerer that answers every card and question, so the agent never waits on a person. Never start one by hand.
+
 ## 4. Paid run, on its own
 
 - **Approved means no re-asks.** On a crash: find the cause, fix, free run again, retry, within the cap. Fallback reds are findings: log them for the report and keep going. Hold only on a real break: the same failure on 3+ ads, a service down, the cap reached. Then say so in one line.

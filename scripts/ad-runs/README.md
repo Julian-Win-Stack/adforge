@@ -2,6 +2,8 @@
 
 Run a batch of real ads on the Azure VM, from the VM (they call `http://127.0.0.1:8000/api`). How to get on the VM and deploy: `docs/azure.md`. Pace runs by `docs/rate-limits.md`.
 
+**One test chat (a prototype's test, under Julian's account): start it only with `python3 start_chat.py <run-dir> --name <name> --owner <his email> --message <first message>`.** It starts the answerer (`answerer.py`, a systemd unit) before the first message, so every plan card and typed question is answered: cards from `<run-dir>/answers.json` (default all 3 ideas), questions with "Go with your own pick." after 30 s. Log: `<run-dir>/answerer.log`; questions and answers: `<run-dir>/owner-answers-live.log`. Never start a test chat by hand. A batch of ads goes through `run.py` below.
+
 1. State the cost; Julian’s run request is his OK.
 2. Several ads at once need the one-busy-session check off: set `ONE_AD_AT_A_TIME=0` in the VM's `deploy/.env`, then `deploy/deploy.sh` with no argument so the containers read it. Set it back to `1` (or remove it) after the run.
 3. Make a run folder outside the repo with `links.json`: `[{"key": "n01-some-product", "url": "https://..."}]`.
