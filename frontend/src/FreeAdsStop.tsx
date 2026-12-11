@@ -17,27 +17,6 @@ export const OpenOfferPage = createContext<((kind: ShopOffer["kind"]) => Promise
 /** How many free ads a limited account gets for its first product (spec #1535). */
 export const FREE_ADS = 3;
 
-function ads(count: number, free: boolean): string {
-  return `${count} ${free ? "free " : ""}ad${count === 1 ? "" : "s"}`;
-}
-
-/** The quiet line by the message box: how many ads can still start in this chat. */
-export function countLine(limit: FreeAdsLimit): string {
-  if (limit.month && limit.month.left > 0) {
-    // Free and added ads don't end with the month, so they are counted apart.
-    const month = `${limit.month.left} ad${limit.month.left === 1 ? "" : "s"} left this month`;
-    const more = limit.left - limit.month.left;
-    return more > 0 ? `${month} · ${more} more` : month;
-  }
-  return `${ads(limit.left, limit.left === limit.free_left)} left`;
-}
-
-/** What the Ideas card says under its ideas: how many of what is left the ticks use. */
-export function usesLine(limit: FreeAdsLimit, ticked: number): string {
-  if (limit.left === 0) return "You have no free ads left.";
-  return `This uses ${ticked} of your ${ads(limit.left, limit.left === limit.free_left)}.`;
-}
-
 /** The stop box's sentence: why no ad can start in this chat. */
 export function stopSentence(limit: FreeAdsLimit): string {
   if (limit.paused) return "You've reached the limit for your free ads. Want to keep going?";

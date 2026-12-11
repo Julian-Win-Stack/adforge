@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Chat } from "./Chat";
@@ -141,12 +141,12 @@ test("after a failed charge Pay opens the pay page too", async () => {
   expect(goTo).toHaveBeenCalledWith("https://checkout.stripe.test/c/pay/cs_pay_1");
 });
 
-test("back from paying the payment is checked and the count says this month", async () => {
+test("back from paying the payment is checked and no ads count shows", async () => {
   const seen = await chatWith(USED, { backFromCard: true, afterCheck: PAID });
 
-  expect(await screen.findByText("30 ads left this month")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Pay $20" })).toBeNull());
   expect(seen).toContainEqual({ url: "/api/auth/card/check/", body: { session: "session-1" } });
-  expect(screen.queryByRole("button", { name: "Pay $20" })).toBeNull();
+  expect(screen.queryByText(/ads? left/)).toBeNull();
 });
 
 test("back without paying the Pay box is still there", async () => {

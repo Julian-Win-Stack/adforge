@@ -44,7 +44,7 @@ import { AttachmentView, attachmentFix, attachmentLabel } from "./ChatAttachment
 import { ChatMessage } from "./ChatMessage";
 import { NoticeRow, TriesView, groupNotices, joinStarts } from "./ChatNotices";
 import { Composer } from "./Composer";
-import { AskForMoreAds, LimitStop, OpenOfferPage, countLine } from "./FreeAdsStop";
+import { AskForMoreAds, LimitStop, OpenOfferPage } from "./FreeAdsStop";
 import { goTo } from "./goTo";
 import { PictureProgressFrames } from "./PictureProgress";
 import { initialPictureActivity, updatePictureActivity } from "./pictureProgress";
@@ -937,7 +937,6 @@ export function Chat({
                 {cardSavedLine}
               </p>
             )}
-            {freeAds && !freeAds.paused && <p className="free-count-line">{countLine(freeAds)}</p>}
             {/* An open Ideas card shows its own stop box, unless it is folded on hold. */}
             {freeAds?.paused && (!openCard || cardOnHold) && (
               <div className="paused-stop">

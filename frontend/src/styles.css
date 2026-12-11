@@ -6172,22 +6172,7 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   }
 }
 
-/* The free ad limit (spec #1535): a quiet count by the message box, the Ideas card's count of
-   what its ticks use, and the grey box shown when no ad can start. */
-.free-count-line {
-  width: min(680px, 100%);
-  margin: 0 auto 6px;
-  color: var(--text-3);
-  font-size: var(--font-size-13);
-  text-align: end;
-}
-
-.plan-card-uses {
-  margin: 0;
-  color: var(--text-3);
-  font-size: var(--font-size-13);
-}
-
+/* The free ad limit (spec #1535): the grey box shown when no ad can start. */
 .plan-card-stopped .plan-card-rows,
 .plan-card-stopped .plan-card-idea {
   opacity: 0.5;
