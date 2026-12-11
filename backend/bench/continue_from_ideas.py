@@ -17,7 +17,6 @@ the error. The copies are deleted once the run is written, unless kept."""
 import json
 import logging
 import time
-from collections import defaultdict
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
@@ -28,9 +27,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from django.apps import apps
 from django.db import connection, transaction
-from django.db.models import Model, Q
+from django.db.models import Q
 from django.test import override_settings
 from django.utils import timezone
 
@@ -43,7 +41,7 @@ from chat.models import Message, Session
 from gateway.models import ModelCall
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
-from . import run_folder
+from . import copies, run_folder
 from .listing import product_same
 from .run_folder import Check, Item
 
@@ -145,7 +143,7 @@ def _let_go(each: _Try, *, keep: bool) -> None:
                 step.finished_at = timezone.now()
                 step.save(update_fields=["status", "finished_at"])
         if not keep:
-            delete_copy(each.copy)
+            copies.delete(each.copy)
     except Exception:
         logger.exception("The bench couldn't let go of copy %s", each.copy.pk)
 
@@ -381,39 +379,3 @@ def _for_scene(call: ToolCall, job: Job, scene: Scene) -> bool:
     arguments = call.arguments or {}
     in_ad = call.job_id == job.pk if call.job_id else arguments.get("ad", 1) == job.number
     return in_ad and arguments.get("scene") == scene.number
-
-
-def delete_copy(copy: Session) -> None:
-    """Delete every row of `copy`: each row of any table that links to it, and so on (its
-    model calls too: the run keeps their cost). The files it shares with the saved chat
-    stay, and so do the pictures it drew, which the run keeps a copy of. The links between
-    its rows are checked when the transaction ends, by which time every row is gone, so the
-    order of the deletes doesn't matter."""
-    with transaction.atomic():
-        for model, pks in _every_row_of(copy).items():
-            model._base_manager.filter(pk__in=pks)._raw_delete(using="default")
-
-
-def _every_row_of(session: Session) -> dict[type[Model], set[Any]]:
-    """Like chat.session_copy.rows_of, over every table: rows the copy doesn't carry over,
-    such as a picture's progress line, link to the session's rows too."""
-    tables = apps.get_models(include_auto_created=True)
-    found: dict[type[Model], set[Any]] = defaultdict(set)
-    found[Session].add(session.pk)
-    grew = True
-    while grew:
-        grew = False
-        for model in tables:
-            for link in model._meta.concrete_fields:
-                targets = found.get(link.related_model) if link.is_relation else None  # type: ignore[arg-type]
-                if not targets:
-                    continue
-                more = set(
-                    model._base_manager.filter(**{f"{link.attname}__in": targets})
-                    .exclude(pk__in=found[model])
-                    .values_list("pk", flat=True)
-                )
-                if more:
-                    found[model] |= more
-                    grew = True
-    return {model: pks for model, pks in found.items() if pks}
