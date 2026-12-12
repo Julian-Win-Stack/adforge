@@ -19,7 +19,7 @@ from bench.resend import saved_call
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs import as_the_product, notices, product_guides, product_look
+from jobs import as_the_product, cut_and_send, notices, product_guides, product_look
 from jobs.models import Job, ProducedItem, Product, SceneAgentRun, SceneStep
 
 from .conftest import DRAWN_PRODUCT_FOUND, HeldSteps, handoffs, recorded
@@ -388,6 +388,12 @@ def tiny(fake_model: FakeModel) -> None:
     fake_model.answer_unscripted(product_guides.PURPOSE, lambda _: FOUND_IN_PHOTO)
 
 
+def guide_line(count: int) -> str:
+    return product_redraw.prompt(
+        count, 0.25, product_redraw.Asked(look="", guided=True), size_first=False
+    ).splitlines()[1]
+
+
 def guide_files() -> list[str]:
     return [guide.file for guide in product_guides.of_job(Job.objects.get())]
 
@@ -414,10 +420,13 @@ def test_a_tiny_product_is_redrawn_from_the_last_picture_with_the_checks_words_u
         patch, *references = request["pictures"]
         assert references == guides
         lines = request["prompt"].splitlines()
-        assert lines[1].startswith("Picture") and "enlarged real photo" in lines[1]
-    assert "found this wrong" not in requests[0]["prompt"]
+        assert lines[1] == guide_line(len(references))
+    assert redraw_record(picture)["guides"] == guides
+    shown = f"pictures 2 to {len(guides) + 1}" if len(guides) > 1 else "picture 2"
+    assert not any(words in requests[0]["prompt"] for words in WORDS[1:])
     for n, request in enumerate(requests[1:], 1):
-        assert f'found this wrong: "{WORDS[n]}"' in request["prompt"]
+        check = product_redraw.CHECK_LINE.format(says=WORDS[n], shown=shown)
+        assert check in request["prompt"].splitlines()
     record = redraw_record(picture)
     redraws = record["redraws"]
     assert [each["patch"] for each in redraws] == [r["pictures"][0] for r in requests]
@@ -430,7 +439,12 @@ def test_a_tiny_product_is_redrawn_from_the_last_picture_with_the_checks_words_u
     assert record["first_ruling"]["answers"]["product_same"]["says"] == WORDS[0]
     assert picture.ruling == {"status": "passed", "answers": PICTURE_PASSES}
     answer = recent_results(fake_model)[-1].text
-    assert "3 times" in answer and product_redraw.PASSED in answer
+    assert (
+        product_redraw.REPEATED_LINE.format(
+            times=3, ended=product_redraw.PASSED, says=PICTURE_PASSES["product_same"]["says"]
+        )
+        in answer
+    )
     assert len(handoffs("check_scene_picture")) == 4
 
 
@@ -450,7 +464,8 @@ def test_a_tiny_product_the_check_never_passes_is_redrawn_four_times_and_kept(
     assert picture.file == record["redraws"][-1]["file"]
     assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[4])}
     answer = recent_results(fake_model)[-1].text
-    assert product_redraw.AT_LIMIT.format(most=4) in answer and WORDS[4] in answer
+    ended = product_redraw.AT_LIMIT.format(most=4)
+    assert product_redraw.REPEATED_LINE.format(times=4, ended=ended, says=WORDS[4]) in answer
     assert not skipped_notices(api, session_id)
     assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).count() == 1
 
@@ -470,7 +485,8 @@ def test_a_tiny_product_with_no_guide_is_redrawn_from_the_real_photos_and_still_
     real = [as_the_product.sent_as(job, item).file for item in as_the_product.real_photos(job)]
     for request in (first, second):
         assert set(request["pictures"][1:]) <= set(real)
-        assert "enlarged real photo" not in request["prompt"]
+        assert not any(line.startswith("Picture") for line in request["prompt"].splitlines()[1:])
+    assert "guides" not in redraw_record(picture)
     assert f'"{WORDS[1]}"' in second["prompt"]
     assert len(redraw_record(picture)["redraws"]) == 2
 
@@ -517,9 +533,23 @@ def test_a_skipped_repeat_ends_the_repeats_and_keeps_the_last_kept_picture(
     [(_level, text)] = skipped_notices(api, session_id)
     assert "after 2 product redraws" in text
     answer = recent_results(fake_model)[-1].text
-    assert "2 times" in answer and "stopped because the next redraw was skipped" in answer
+    line = product_redraw.REPEATED_LINE.format(times=2, ended=product_redraw.STOPPED, says=WORDS[2])
+    assert line in answer
 
 
-def test_the_line_with_the_checks_words_names_no_kind_of_fault() -> None:
-    line = product_redraw.CHECK_LINE.format(says="", shown="pictures 2 to 3")
-    assert not any(word in line for word in ("wide", "thick", "shape", "size", "part"))
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny")
+def test_a_tiny_product_drawn_in_a_colour_its_guides_do_not_show_is_redrawn_from_real_photos(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cut_and_send, "planned_colour", lambda _scene: "purple")
+
+    picture = drawn_start(fake_model, say, steps, flagged(WORDS[0]), PICTURE_PASSES)
+
+    job = Job.objects.get()
+    assert not any(item.colour == "purple" for item in as_the_product.real_photos(job))
+    [request] = handoffs(product_redraw.PURPOSE)
+    assert not set(request["pictures"][1:]) & set(guide_files())
+    assert "guides" not in redraw_record(picture)

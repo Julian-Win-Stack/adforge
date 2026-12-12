@@ -70,7 +70,7 @@ SIZE_LINE = (
 )
 WORDS_LINE = "What must change in the product: {words}"
 GUIDE_LINE = (
-    "{guides}, at about the same scale as picture 1. Copy the product's outline and "
+    "{guides}{scale}. Copy the product's outline and "
     "proportions from {them} part for part: every part as wide and as thick as there, and no "
     "part that {they} not show."
 )
@@ -94,7 +94,7 @@ REPEATED_LINE = (
 )
 PASSED = "it ended because the check passed the product"
 AT_LIMIT = "it stopped at the limit of {most} redraws"
-STOPPED = "it stopped because the next redraw was skipped ({why})"
+STOPPED = "it stopped because the next redraw could not be made"
 
 
 class _FindHandoff(Handoff):
@@ -161,7 +161,7 @@ def _repeat(
 ) -> Redrawn:
     """A tiny product still flagged after `first`: redrawn again from the picture just kept,
     with the kept check's own words, while the check flags it, up to MOST_TINY_REDRAWS."""
-    kept, chain, why = first, [first.record or {}], ""
+    kept, chain, stopped = first, [first.record or {}], False
     while is_product_flag(kept.ruling) and len(chain) < MOST_TINY_REDRAWS:
         again = redraw_product(
             job,
@@ -173,8 +173,9 @@ def _repeat(
             scene=scene,
             after=len(chain),
         )
-        if "skipped" in (again.record or {}) or again.file == kept.file:
-            why = str((again.record or {}).get("skipped") or "it changed nothing")
+        if "skipped" in (again.record or {}):
+            # The reason is in the skip's developer notice.
+            stopped = True
             break
         kept = again
         chain.append(again.record or {})
@@ -182,8 +183,8 @@ def _repeat(
         return first
     if not is_product_flag(kept.ruling):
         ended = PASSED
-    elif why:
-        ended = STOPPED.format(why=why)
+    elif stopped:
+        ended = STOPPED
     else:
         ended = AT_LIMIT.format(most=MOST_TINY_REDRAWS)
     record = {
@@ -206,6 +207,19 @@ def _says(ruling: dict[str, Any]) -> str:
     answers = ruling.get("answers")
     same = answers.get("product_same") if isinstance(answers, dict) else None
     return str(same.get("says") or "") if isinstance(same, dict) else ""
+
+
+def _guides_in(job: Job, colour: str) -> list[product_guides.Guide]:
+    """The product's guides cut from a photo that shows it in `colour` (or in no one colour):
+    a guide of another option would redraw the product in the wrong colour. None leaves the
+    redraw to the real photos."""
+    guides = product_guides.of_job(job)
+    if not colour or not guides:
+        return guides
+    shows = {
+        item.number for item in as_the_product.real_photos(job) if item.colour in (colour, "none")
+    }
+    return [guide for guide in guides if guide.photo in shows]
 
 
 def _tiny(job: Job) -> bool:
@@ -238,7 +252,7 @@ def redraw_product(
     name = f"product-redraw/{job.pk}/{uuid.uuid4().hex[:12]}"
     record: dict[str, Any] = {"first_file": key, "first_ruling": ruling}
     try:
-        guides = product_guides.of_job(job)
+        guides = _guides_in(job, colour)
         if guides:
             references = [guide.file for guide in guides]
             record["guides"] = references
@@ -273,7 +287,9 @@ def redraw_product(
                 size_before={"height": round(height, 4), "width": round(width, 4)},
             )
             try:
-                made = _redraw(job, patch_key, references, height, asked, size_first=False)
+                made = _redraw(
+                    job, patch_key, references, height, asked, size_first=False, wider=times > 1
+                )
                 break
             except BlockedBySafetyFilter:
                 record["refused"].append(side)
@@ -284,7 +300,9 @@ def redraw_product(
         offs = [_off(found[0], height, width)]
         if offs[0] is None or offs[0] > SIZE_SLACK:
             try:
-                again = _redraw(job, patch_key, references, height, asked, size_first=True)
+                again = _redraw(
+                    job, patch_key, references, height, asked, size_first=True, wider=times > 1
+                )
             except BlockedBySafetyFilter:
                 record["refused"].append(side)
             else:
@@ -313,7 +331,7 @@ def redraw_product(
         pasted.paste(redrawn, (left, top), fade(side))
         new_key = _save(pasted, f"{name}-redrawn.png")
         new_ruling = recheck(new_key)
-        says = ((ruling.get("answers") or {}).get("product_same") or {}).get("says", "")
+        says = _says(ruling)
         record.update(
             file=new_key,
             ruling=new_ruling,
@@ -373,27 +391,28 @@ def _redraw(
     asked: Asked,
     *,
     size_first: bool,
+    wider: bool,
 ) -> str:
     return edit_picture(
         job=job,
         purpose=PURPOSE,
-        prompt=prompt(len(references), share, asked, size_first=size_first),
+        prompt=prompt(len(references), share, asked, size_first=size_first, wider=wider),
         pictures=[patch, *references],
         size=f"{PATCH_SIDE}x{PATCH_SIDE}",
         details={"size_first": size_first},
     )
 
 
-def prompt(count: int, share: float, asked: Asked, *, size_first: bool) -> str:
+def prompt(count: int, share: float, asked: Asked, *, size_first: bool, wider: bool = False) -> str:
     """The redraw's words for a patch and `count` real photos or guides. The look line is
     always in: a test redraw without it copied the photos' warm light and turned a silver
-    product gold."""
+    product gold. A `wider` patch (after a safety refusal) is not at the guides' scale."""
     shown = f"pictures 2 to {count + 1}" if count > 1 else "picture 2"
     size = SIZE_LINE.format(share=share)
     lines = [
         FIRST_LINE.format(shown=shown),
         size if size_first else "",
-        _guide_line(count) if asked.guided else "",
+        _guide_line(count, wider) if asked.guided else "",
         WORDS_LINE.format(words=asked.words) if asked.words else "",
         asked.look,
         CHECK_LINE.format(says=asked.wrong, shown=shown) if asked.wrong else "",
@@ -405,15 +424,20 @@ def prompt(count: int, share: float, asked: Asked, *, size_first: bool) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _guide_line(count: int) -> str:
+def _guide_line(count: int, wider: bool) -> str:
+    scale = "" if wider else ", at about the same scale as picture 1"
     if count > 1:
         return GUIDE_LINE.format(
             guides=f"Pictures 2 to {count + 1} are enlarged real photos of the product",
+            scale=scale,
             them="them",
             they="they do",
         )
     return GUIDE_LINE.format(
-        guides="Picture 2 is an enlarged real photo of the product", them="it", they="it does"
+        guides="Picture 2 is an enlarged real photo of the product",
+        scale=scale,
+        them="it",
+        they="it does",
     )
 
 
