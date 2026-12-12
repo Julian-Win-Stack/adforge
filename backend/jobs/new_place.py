@@ -691,7 +691,10 @@ def _pasted(
         matrix = _floats(np.hstack([matrix[:, :2] / scale, matrix[:, 2:]]))
     warped = cv2.warpAffine(photo, matrix, (width, height), flags=cv2.INTER_LANCZOS4)
     warped_mask = cv2.warpAffine(inner, matrix, (width, height), flags=cv2.INTER_LINEAR)
-    alpha = (cv2.GaussianBlur(warped_mask, (0, 0), 1.0).astype(np.float32) / 255.0)[..., None]
+    # The soft edge is one photo pixel wide at most: a product shrunk from its photo is already
+    # smoothed by the shrink, and a wider fade would spread its edge colour out as a pale glow.
+    soft = max(EDGE_SOFT_LEAST, min(1.0, scale))
+    alpha = (cv2.GaussianBlur(warped_mask, (0, 0), soft).astype(np.float32) / 255.0)[..., None]
 
     def low(values: Floats, spread: float) -> Floats:
         blurred = np.asarray(cv2.GaussianBlur(values, (0, 0), spread), np.float32)
@@ -735,6 +738,8 @@ def _pasted(
 # paste all sample past the edge; at the largest enlargement seen (1.24x) that is about 7 photo
 # pixels, so whatever is sampled there is product colour, never the photo's background.
 EDGE_BAND = 4
+# The softest edge a pasted product gets, in frame pixels (blur sigma), however small it is laid.
+EDGE_SOFT_LEAST = 0.5
 EDGE_REACH = 10
 
 
