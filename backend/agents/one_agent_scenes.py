@@ -413,9 +413,9 @@ class DrawScenePicture(AdTool):
         "references. The picture model takes at most 16 references, counting the product "
         f"photos, portraits and place code adds. {WEARER_PICK_GUIDANCE} Give the picture in your "
         f"own words, including what's visible at the start. {LOOK_FACT} {SIDE_RULE} {OPEN_RULE} "
-        f"{PACKAGING_FACT} {REAL_PRODUCT_FACT} A shot that shows the product the way a shop "
-        "photo shows it (same angle, whole, nothing covering it), people too, can hold the real "
-        "product: use_shop_photo with real_product_in_scene."
+        f"{PACKAGING_FACT} {REAL_PRODUCT_FACT} A shot that sees the product's main part from "
+        "the same side as a shop photo does (whole, nothing in front of it), people too, can "
+        "hold the real product: use_shop_photo with real_product_in_scene."
     )
 
     name = DRAW_PURPOSE

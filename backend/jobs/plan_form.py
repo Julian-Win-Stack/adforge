@@ -159,11 +159,15 @@ CLOSE_VIEW_FACT = (
 
 REAL_PRODUCT_FACT = (
     "A drawn product is close to the real one and never the same, and shop owners notice; "
-    "a shop photo is the real product. A shot that shows the product the way one of the shop's "
-    "photos shows it (alone, worn or held; same angle, whole, nothing covering it) gets the "
-    "shop's real product in it, exact, people allowed; any other view is drawn by the picture "
-    "model, which gets small details wrong. So prefer shots the shop's real product can go "
-    "into, and draw only when the story needs a view no photo has. " + "{detail}"
+    "a shop photo is the real product. Only the product's solid main part is taken from a "
+    "photo (a pendant without its chain, a bottle without the hand holding it); the person, "
+    "pose, place, light and any chain, cord or strap are drawn new around it. So the photo's "
+    "pose, place, chain length and who wears it do not matter: a photo fits a shot whenever "
+    "the shot sees the product's main part from the same side as the photo does, whole, with "
+    "nothing in front of it, and that shot gets the shop's real product in it, exact, people "
+    "allowed. Any other view is drawn by the picture model, which gets small details wrong. "
+    "So prefer shots the shop's real product can go into, and draw only when the story needs "
+    "a view no photo has. " + "{detail}"
 )
 # Prototype (real product in scene): how a photo's sharpness is judged for a shot.
 PHOTO_DETAIL_FACT = (
