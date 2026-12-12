@@ -142,6 +142,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "redraw_product_patch": "gpt-image-2.5-sunburst",
     # Prototype (#1587 round 3): the product's main part in each real photo, once a product.
     "find_product_in_photo": "gpt-6.2-sol",
+    # Prototype (true size by the body): points on the person who wears or holds the product.
+    "measure_person_in_picture": "gpt-6.2-sol",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
     # of 2026-10-13 found luna matches it, at the edge, so stage 4 may move both to luna
     # (Claude Doc "Clip judge discussion", Results).

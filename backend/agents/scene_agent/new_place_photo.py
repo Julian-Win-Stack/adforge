@@ -23,9 +23,7 @@ from chat import picture_progress
 from chat.models import Message
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
-    cast as ad_cast,
-)
-from jobs import (
+    body_measure,
     cut_and_send,
     library,
     library_items,
@@ -37,6 +35,9 @@ from jobs import (
     scene_pictures,
     sharpen,
     step_lines,
+)
+from jobs import (
+    cast as ad_cast,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
@@ -480,6 +481,10 @@ def _drawn(
             no_people=not in_scene,
             scale=scale_line(laid.frame_cm) if laid.frame_cm is not None else None,
             true_size=laid.frame_cm is not None,
+            # Prototype (true size by the body): with people in the scene, the product's true
+            # size is set by the person as drawn (the model frames people its own way).
+            measure_person=partial(body_measure.person_scale, scene.job) if in_scene else None,
+            mm=product_mm(scene.job),
             drawn_before=str(drawn.output["file"]) if drawn and drawn.output else None,
             before_drawing=partial(mark_picture_request, step),
             on_drawing=on_drawing,
@@ -619,6 +624,7 @@ def make(
             "warp": made.warp,
             "sized": made.sized,
             "true_scale": made.true_scale,
+            "body_size": made.person,
             "line_up_error": None if made.error is None else round(made.error, 2),
             "line_up_points": made.points,
             "sharpen": asked_sharpen,

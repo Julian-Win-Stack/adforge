@@ -20,6 +20,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
     as_the_product,
+    body_measure,
     cut_and_send,
     face_swap,
     library_items,
@@ -31,7 +32,7 @@ from jobs import (
     step_lines,
 )
 from jobs.library import LibraryEntry
-from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.plan_form import CLOSE_VIEW_FACT
 from jobs.recolour import recolour
 from jobs.scene_details import BOX_STATES
@@ -429,7 +430,14 @@ def draw_starting_picture(
         )
     if repaired and repaired.get("line"):
         code_changes = (*code_changes, repaired["line"])
+    body_size = None
+    if pasted is None and editing is None:
+        # Prototype (true size by the body): a drawn product next to a person is brought to
+        # its true size against that person as drawn.
+        key, code_changes, body_size = sized_by_person(scene.job, key, code_changes)
     kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
+    if body_size is not None:
+        kept_form = {**kept_form, "body_size": body_size}
     if pasted is not None and editing is not None:
         source_form = (editing.sent or {}).get("form") or {}
         kept_form = {
@@ -458,6 +466,24 @@ def draw_starting_picture(
         packaging_left_out=packaging_left_out,
         product_repair_record=repaired,
     )
+
+
+def sized_by_person(
+    job: Job, key: str, code_changes: tuple[str, ...]
+) -> tuple[str, tuple[str, ...], dict[str, object] | None]:
+    """Prototype (true size by the body): a drawn picture showing the product on or with a
+    person, resized so the product is its true size next to that person; the picture's key,
+    the told lines and the record (None when nothing was measured)."""
+    from .new_place_photo import product_mm
+
+    mm = product_mm(job)
+    if mm is None:
+        return key, code_changes, None
+    sized = body_measure.size_drawn(job, key, mm)
+    if sized is None:
+        return key, code_changes, None
+    told = (*code_changes, sized.line) if sized.line else code_changes
+    return sized.key, told, sized.record
 
 
 def keep_picture(

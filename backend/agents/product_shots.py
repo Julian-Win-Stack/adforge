@@ -43,6 +43,7 @@ from .scene_agent.draw_starting_picture import (
     DrawRequestInterrupted,
     current_picture,
     keep_picture,
+    sized_by_person,
     swapped,
 )
 from .scene_agent.photos import SelectedPhoto
@@ -693,6 +694,9 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     )
     if repaired and repaired.get("line"):
         changes = [*changes, repaired["line"]]
+    # Prototype (true size by the body): the product next to the person as drawn.
+    key, told, body_size = sized_by_person(scene.job, key, tuple(changes))
+    changes = list(told)
     return keep_picture(
         call,
         key,
@@ -714,6 +718,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
                 "panel_key": panel_key,
                 "redo_change": tool.change or None,
             },
+            "body_size": body_size,
         },
         step=step,
         previous_picture=current_picture(call),

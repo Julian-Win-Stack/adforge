@@ -16,6 +16,7 @@ import numpy.typing as npt
 import PIL.Image
 
 from gateway.gateway import edit_picture
+from jobs import body_measure
 from jobs.models import Job
 
 from . import product_cut_out
@@ -137,6 +138,9 @@ class NewPlace:
     # The photo-to-frame scale the product has at its true size (None when not known), so a
     # later picture made from this one is brought to the same size.
     true_scale: float | None = None
+    # Prototype (true size by the body): the person measure, the true length it gave and the
+    # resize asked (true over the copy); None when no person was measured.
+    person: dict[str, object] | None = None
     # Set when the copy didn't line up tightly and the real product was pasted at its best
     # same-shape fit anyway: what was off and what was covered, in plain words.
     loose: str = ""
@@ -178,6 +182,8 @@ def make(
     on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
     locate: Locate | None = None,
+    measure_person: MeasurePerson | None = None,
+    mm: float | None = None,
 ) -> NewPlace:
     """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
     `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
@@ -188,7 +194,10 @@ def make(
     picture the model drew for this call before. `before_drawing` is given the request just
     before the paid call and `on_drawing` called as it starts; the result is saved once under
     `checkpoint_key` when one is given. `locate` boxes the model's copy in the drawing when
-    nothing else finds it (by default the vision finder, for a job)."""
+    nothing else finds it (by default the vision finder, for a job). `measure_person` (with
+    the product's longest side `mm`) measures the person in the pasted picture: when it
+    gives a scale, the true size is set by that person as drawn, not by the frame; when the
+    picture has a person it can't measure, the size is left as drawn and nothing is said."""
     if locate is None and job is not None:
         from agents.scene_agent import zoomed_guide
 
@@ -300,14 +309,43 @@ def make(
     else:
         pasted, drawn_share = _pasted(own, body, scene, found.matrix, whole=True)
     matrix, warp, sized = found.matrix, None, ""
-    if true_size:
+    true_at = float(start[0, 0]) if true_size else None
+    person: dict[str, object] | None = None
+    if measure_person is not None and mm:
+        measured_key = save_picture(
+            PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])), "new-place-measured.png"
+        )
+        scale_by = measure_person(measured_key)
+        if scale_by is not None:
+            ys, xs = np.nonzero(body > 127)
+            longest = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+            person = {"measure": scale_by if isinstance(scale_by, str) else scale_by.form()}
+            true_at = None
+            if not isinstance(scale_by, str):
+                true_at = mm / 10 * scale_by.per_cm / longest
+                found_scale = float(np.hypot(found.matrix[0, 0], found.matrix[1, 0]))
+                person["true_px"] = round(mm / 10 * scale_by.per_cm, 1)
+                person["s_asked"] = round(true_at / found_scale, 3)
+    if true_at is not None:
         sizing = to_true_size(
-            own, soft, body, scene, pasted, found.matrix, float(start[0, 0]), loose=bool(loose)
+            own,
+            soft,
+            body,
+            scene,
+            pasted,
+            found.matrix,
+            true_at,
+            loose=bool(loose),
+            by_person=person is not None,
         )
         if isinstance(sizing, str):
             sized = sizing
         elif sizing is not None:
             pasted, matrix, warp, sized = sizing
+        elif person is not None:
+            sized = ABOUT_RIGHT
+        if person is not None:
+            person["s_done"] = warp[2] if warp else 1.0
     file = save_picture(
         PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
         "new-place.png",
@@ -339,7 +377,8 @@ def make(
         pasted_scale=float(np.hypot(matrix[0, 0], matrix[1, 0]) / start[0, 0]),
         warp=warp,
         sized=sized,
-        true_scale=float(start[0, 0]) if true_size else None,
+        true_scale=true_at,
+        person=person,
     )
 
 
@@ -353,8 +392,12 @@ WARP_TOLERANCE = 0.10
 # skin streaks toward the product (0.45 did, 0.62-0.71 stayed clean), so the rest is told.
 WARP_LEAST = 0.6
 WARP_MOST = 1.6
-# Under this length (frame pixels) the true-size product is a smudge whose design can't show.
-TRUE_SIZE_LEAST_PX = 20
+# A product is never shrunk below this length (frame pixels): smaller, it is a dot. A product
+# whose true size is smaller is shrunk toward it only this far.
+TRUE_SIZE_LEAST_PX = 14
+# Prototype (true size by the body): measured against the person as drawn, the measure itself
+# varies up to about 13% between runs, so a copy within this of its true size is left alone.
+BODY_TOLERANCE = 0.15
 # The scaled disc reaches this many times the copy's farthest point from the warp's centre:
 # more round the chain point (the product hangs off to one side), less round its own centre.
 WARP_INNER = 1.3
@@ -505,6 +548,7 @@ def to_true_size(
     laid: float,
     *,
     loose: bool,
+    by_person: bool = False,
 ) -> tuple[Pixels, Floats, tuple[float, ...], str] | str | None:
     """The picture warped around the copy found at `matrix` (the real product pasted over it
     in `pasted`) until the product is its true size (photo-to-frame `laid`), or as near as
@@ -514,12 +558,13 @@ def to_true_size(
     no warp fits."""
     found = float(np.hypot(matrix[0, 0], matrix[1, 0]))
     wanted = laid / found
-    if abs(wanted - 1) <= WARP_TOLERANCE:
-        return None
     ys, xs = np.nonzero(body > 127)
-    if (max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1) * laid < TRUE_SIZE_LEAST_PX:
+    longest = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+    goal = floored(longest * found, longest * laid) / (longest * found)
+    if abs(goal - 1) <= (BODY_TOLERANCE if by_person else WARP_TOLERANCE):
         return None
-    scale = float(np.clip(wanted, WARP_LEAST, WARP_MOST))
+    beside = " next to the person as drawn" if by_person else ""
+    scale = float(np.clip(goal, WARP_LEAST, WARP_MOST))
     shrink_first = scale < 1 and PASTE_THEN_SHRINK
     picture = pasted if shrink_first else scene
     points = _floats(np.column_stack([xs, ys])) @ matrix[:, :2].T + matrix[:, 2]
@@ -528,21 +573,12 @@ def to_true_size(
     centres = [(anchor, WARP_INNER)]
     if float(np.hypot(*(anchor - middle))) > 1:
         centres.append((middle, WARP_INNER_OWN_CENTRE))
-    why = []
-    for point, share in centres:
-        cx, cy = (float(v) for v in _at(matrix, point))
-        inner = share * float(np.hypot(points[:, 0] - cx, points[:, 1] - cy).max())
-        outer, reason = _ring_for(picture, (cx, cy), scale, inner)
-        if outer is not None:
-            break
-        why.append(reason)
-    else:
-        return (
-            f"the product is drawn at about {1 / wanted:.2f} of its real size against the "
-            "people and things around it; code can't correct that here without bending what "
-            f"is drawn close to it ({'; '.join(why)}), and a redraw comes out about the same "
-            "size, so it stays as drawn"
-        )
+    ring = _warp_ring(
+        picture, [(_at(matrix, point), share) for point, share in centres], points, scale
+    )
+    if isinstance(ring, str):
+        return cannot_line(1 / wanted, ring, beside)
+    cx, cy, inner, outer = ring
     sized = _floats(
         np.hstack([matrix[:, :2] * scale, (scale * (matrix[:, 2] - [cx, cy]) + [cx, cy])[:, None]])
     )
@@ -554,26 +590,90 @@ def to_true_size(
             again, _ = paste_anyway(photo, body, grown, sized)
             if again is None:
                 return (
-                    f"the model drew the product {1 / wanted:.2f} times its true size; once "
-                    "resized its copy's leftover was too much to cover, so it is at the "
+                    f"the model drew the product {1 / wanted:.2f} times its true size{beside}; "
+                    "once resized its copy's leftover was too much to cover, so it is at the "
                     "model's size"
                 )
             out = again
         else:
             out, _ = _pasted(photo, body, grown, sized, whole=True)
-    left = wanted / scale
+    return (
+        out,
+        sized,
+        (round(cx, 1), round(cy, 1), round(scale, 3), round(inner, 1), round(outer, 1)),
+        resized_line(1 / wanted, wanted / scale, beside),
+    )
+
+
+def floored(now: float, true: float) -> float:
+    """The length (frame pixels) a product `now` long is brought to when `true` long is its
+    true size: the true size, but never shrunk below TRUE_SIZE_LEAST_PX."""
+    if true >= TRUE_SIZE_LEAST_PX or true >= now:
+        return true
+    return min(now, float(TRUE_SIZE_LEAST_PX))
+
+
+def resized_line(drawn: float, left: float, beside: str) -> str:
+    """What code did, in plain words: the product drawn `drawn` times its true size, `left`
+    (true over now) still to go after the resize."""
     still = (
         f"; it is still {1 / left:.2f} times its true size, as far as a resize goes cleanly"
         if abs(left - 1) > 0.02
         else ""
     )
     return (
-        out,
-        sized,
-        (round(cx, 1), round(cy, 1), round(scale, 3), round(inner, 1), round(outer, 1)),
-        f"the model drew the product {1 / wanted:.2f} times its true size, so code resized the "
-        f"picture around it smoothly, with its chain, shadow and light{still}",
+        f"the model drew the product {drawn:.2f} times its true size{beside}, so code resized "
+        f"the picture around it smoothly, with its chain, shadow and light{still}"
     )
+
+
+def cannot_line(drawn: float, why: str, beside: str) -> str:
+    """No warp fits: the product's size as drawn, as a fact."""
+    return (
+        f"the product is drawn about {drawn:.2f} times its real size{beside}; code can't "
+        f"resize it here without bending what is drawn close to it ({why}), so it stays as drawn"
+    )
+
+
+def _warp_ring(
+    picture: Pixels,
+    centres: Sequence[tuple[Floats, float]],
+    points: Floats,
+    scale: float,
+) -> tuple[float, float, float, float] | str:
+    """The first centre (frame point, share) whose disc around the product `points` gets a
+    clean ring: centre x, centre y, inner and outer radius; else why none did."""
+    why = []
+    for point, share in centres:
+        cx, cy = (float(v) for v in point)
+        inner = share * float(np.hypot(points[:, 0] - cx, points[:, 1] - cy).max())
+        outer, reason = _ring_for(picture, (cx, cy), scale, inner)
+        if outer is not None:
+            return cx, cy, inner, outer
+        why.append(reason)
+    return "; ".join(why)
+
+
+def warp_box(
+    picture: Pixels, box: tuple[float, float, float, float], goal: float
+) -> tuple[Pixels, tuple[float, ...]] | str:
+    """Prototype (true size by the body): a drawn picture (no pasted product) warped by `goal`
+    (clamped to WARP_LEAST-WARP_MOST) around the product in `box` (left, top, right, bottom in
+    frame pixels): first about the box's top middle, where a hanging product meets its chain,
+    then about its centre. The picture and the warp; or why no warp fits."""
+    left, top, right, bottom = box
+    scale = float(np.clip(goal, WARP_LEAST, WARP_MOST))
+    corners = _floats([[left, top], [right, top], [left, bottom], [right, bottom]])
+    middle = _floats([(left + right) / 2, (top + bottom) / 2])
+    hang = _floats([(left + right) / 2, top])
+    ring = _warp_ring(
+        picture, [(hang, WARP_INNER), (middle, WARP_INNER_OWN_CENTRE)], corners, scale
+    )
+    if isinstance(ring, str):
+        return ring
+    cx, cy, inner, outer = ring
+    out = warp_about(picture, (cx, cy), scale, inner, outer)
+    return out, (round(cx, 1), round(cy, 1), round(scale, 3), round(inner, 1), round(outer, 1))
 
 
 def most_error(body: Pixels, matrix: Floats) -> float:
@@ -1493,6 +1593,11 @@ def _copy_cover(photo: Pixels, body: Pixels, scene: Pixels, matrix: Floats) -> f
 # Prototype (real product in scene): finds the box (shares of the frame) of the model's copy in
 # a drawing, given the drawing's file key; None when it finds none.
 Locate = Callable[[str], tuple[float, float, float, float] | None]
+# Measures the person in a picture (its key): their scale, why it can't be measured, or None
+# when no person wears or holds the product.
+MeasurePerson = Callable[[str], "body_measure.BodyScale | str | None"]
+
+ABOUT_RIGHT = "the product is about its real size next to the person as drawn"
 # When the copy can't be found by points or by look over the whole drawing (a small copy drawn
 # far from where it was laid, or at a size the look search doesn't try: one cross copy at 0.2 of
 # its laid size and 230 px away, one pendant at 1.3 and 250 px away), the vision finder boxes
