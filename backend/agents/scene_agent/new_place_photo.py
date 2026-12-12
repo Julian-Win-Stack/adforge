@@ -7,12 +7,14 @@ the Producer writes around it, and code pastes the photo's own product pixels ba
 """
 
 import io
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
 import numpy as np
 import PIL.Image
+import PIL.ImageOps
 
 from adforge import file_store
 from agents.loop import Refused
@@ -35,12 +37,15 @@ from jobs import (
     step_lines,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
-from jobs.models import ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
+from . import zoomed_guide
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
 from .picture_check import check
+
+logger = logging.getLogger(__name__)
 
 HOW = "new_place"
 FACT = (
@@ -53,15 +58,19 @@ FACT = (
 # in any shot, people too, from a sharp photo of the product alone on any background.
 IN_SCENE_FACT = (
     "real_product_in_scene puts the shop's real product into a scene the picture model draws "
-    "around it, people allowed: code cuts the product out of a sharp photo of the product alone "
-    "(any background), lays it in the frame where photo_width and photo_middle say, the picture "
-    "model draws the scene you write in place_and_light around it, and code pastes the photo's "
-    "own pixels of the product's solid body back over the model's copy. A chain, cord or strap "
-    "is drawn by the model so it fits the scene. The product can only appear in the view the "
-    "photo has: the same angle, whole, nothing covering it. So it fits a shot that shows the "
+    "around it, people allowed: code cuts the product out of a sharp shop photo (the product "
+    "alone on any background, or worn or held: then only the product is cut, without skin, "
+    "fingers or the chain), lays it in the frame where photo_width and photo_middle say, the "
+    "picture model draws the scene you write in place_and_light around it, and code pastes the "
+    "photo's own pixels of the product's solid body back over the model's copy. A chain, cord or "
+    "strap is drawn by the model so it fits the scene. The product can only appear in the view "
+    "the photo has: the same angle, whole, nothing covering it. So it fits a shot that shows the "
     "product the way a shop photo shows it, such as a pendant on a neck or a bottle on a table. "
     "It does not fit a product that is used, bent, worn as cloth or held in a closed hand: draw "
-    "those with draw_scene_picture, where the model draws the product."
+    "those with draw_scene_picture, where the model draws the product. The pasted product "
+    "keeps the photo's own colour and light, so a photo where the product's colour looks "
+    "different from the real product (warm light making silver look gold) gives a "
+    "wrong-colour product."
 )
 LEAST_WIDTH = 30
 # A product laid in a scene with people may be small in the frame (a pendant on a neck).
@@ -82,15 +91,64 @@ def is_new_place(original: library.LibraryEntry, scene: Scene, asked: bool = Fal
 
 
 def in_scene_photo(original: library.LibraryEntry) -> bool:
-    """A photo of the product alone (any background) whose product's solid body, as the cut-out
-    model finds it, is clear of the photo's top and bottom edges."""
-    if original.alone != "yes":
-        return False
+    """A photo of the product alone (any background), or a cut of a worn or held photo around
+    its main part (`in_scene_entry`), whose product's solid body, as the cut-out model finds
+    it, is clear of the photo's top and bottom edges."""
     try:
-        body = product_cut_out.rigid(product_cut_out.soft_mask(original.file))
+        boxed = product_cut_out.saved_box(original.file) is not None
+        if original.alone != "yes" and not boxed:
+            return False
+        _, body = product_cut_out.body_of(original.file)
     except Exception:
         return False
-    return bool(body.any()) and not product_cut_out.reaches_top_or_bottom(body)
+    return (
+        bool(body.any())
+        and not product_cut_out.reaches_top_or_bottom(body)
+        and not product_cut_out.reaches_cut_edge(original.file, body)
+    )
+
+
+# Prototype: a worn or held photo is cut to a square this many times its main part's longer
+# side around it, and that cut is used as the photo.
+CROP_AROUND = 1.6
+
+
+def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryEntry:
+    """For real_product_in_scene: a photo where the product is worn or held becomes a cut of
+    the photo around the product's main part (found by the vision finder), with the cut-out
+    then made only around it, so no skin, finger or cloth comes along. A photo of the product
+    alone, or one whose main part isn't found, is returned as it is."""
+    if original.alone == "yes" or product_cut_out.saved_box(original.file) is not None:
+        return original
+    try:
+        found = zoomed_guide.find_main_part(job, original.file, original.number)
+    except Exception as error:
+        logger.warning("Main part not found in photo %s: %s", original.number, error)
+        return original
+    if found is None:
+        return original
+    with PIL.Image.open(io.BytesIO(file_store.read(original.file))) as opened:
+        picture = PIL.ImageOps.exif_transpose(opened).convert("RGB")
+    width, height = picture.size
+    box_w, box_h = (found.right - found.left) * width, (found.bottom - found.top) * height
+    side = max(16, min(round(CROP_AROUND * max(box_w, box_h)), width, height))
+    middle_x = (found.left + found.right) / 2 * width
+    middle_y = (found.top + found.bottom) / 2 * height
+    x0 = min(max(round(middle_x - side / 2), 0), width - side)
+    y0 = min(max(round(middle_y - side / 2), 0), height - side)
+    buffer = io.BytesIO()
+    picture.crop((x0, y0, x0 + side, y0 + side)).save(buffer, format="PNG")
+    key = file_store.save(f"in-scene/photo-{original.number}.png", buffer.getvalue())
+    product_cut_out.remember_box(
+        key,
+        (
+            (found.left * width - x0) / side,
+            (found.top * height - y0) / side,
+            (found.right * width - x0) / side,
+            (found.bottom * height - y0) / side,
+        ),
+    )
+    return original.model_copy(update={"file": key})
 
 
 def is_plain(original: library.LibraryEntry) -> bool:
@@ -258,6 +316,10 @@ def make(
         if laid.sharpens(asked_sharpen):
             try:
                 photo, sharpened = sharpen.doubled(original.file), True
+                box = product_cut_out.saved_box(original.file)
+                if box is not None:
+                    # The sharpened copy of a worn or held photo's cut keeps its box.
+                    product_cut_out.remember_box(photo, box)
             except sharpen.SharpeningFailed as error:
                 notices.post_notice(
                     scene.job,

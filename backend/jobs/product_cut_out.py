@@ -12,6 +12,7 @@ picture model so it fits the neck or the surface, and only the solid body keeps 
 import fcntl
 import hashlib
 import io
+import json
 import os
 import tempfile
 import threading
@@ -113,14 +114,58 @@ def soft_mask(key: str) -> Pixels:
     return mask
 
 
-def rigid(soft: Pixels) -> Pixels:
+# Prototype: in a photo where the product is worn or held, the cut-out model runs on a square
+# this many times the main part's longer side around it, so only the product is the subject.
+AROUND = 1.25
+# Only the box grown by this share of its size on each side is kept (no skin or fingers past it).
+BOX_MARGIN = 0.15
+
+
+def soft_mask_in(key: str, box: tuple[float, float, float, float]) -> Pixels:
+    """The cut-out model's soft mask of the product inside `box` (left, top, right, bottom as
+    shares of the photo) of a worn or held photo: run on a square cut around the box, zero
+    outside it; made once per photo and box."""
+    data = file_store.read(key)
+    model = os.path.splitext(os.path.basename(settings.CUT_OUT_WEIGHTS))[0]
+    where = "-".join(f"{round(v * 1000)}" for v in box)
+    name = f"cut-outs/{model}-{hashlib.sha256(data).hexdigest()[:24]}-{where}.png"
+    if file_store.exists(name):
+        with PIL.Image.open(io.BytesIO(file_store.read(name))) as stored:
+            return np.asarray(stored.convert("L"), np.uint8)
+    with PIL.Image.open(io.BytesIO(data)) as opened:
+        picture = PIL.ImageOps.exif_transpose(opened).convert("RGB")
+    width, height = picture.size
+    left, top, right, bottom = box
+    side = round(AROUND * max((right - left) * width, (bottom - top) * height))
+    side = max(16, min(side, width, height))
+    middle_x, middle_y = (left + right) / 2 * width, (top + bottom) / 2 * height
+    x0 = min(max(round(middle_x - side / 2), 0), width - side)
+    y0 = min(max(round(middle_y - side / 2), 0), height - side)
+    cut = run(picture.crop((x0, y0, x0 + side, y0 + side)))
+    mask = np.zeros((height, width), np.uint8)
+    mask[y0 : y0 + side, x0 : x0 + side] = cut
+    grow_x, grow_y = BOX_MARGIN * (right - left) * width, BOX_MARGIN * (bottom - top) * height
+    keep = np.zeros_like(mask)
+    keep[
+        max(0, round(top * height - grow_y)) : round(bottom * height + grow_y),
+        max(0, round(left * width - grow_x)) : round(right * width + grow_x),
+    ] = 1
+    mask = mask * keep
+    buffer = io.BytesIO()
+    PIL.Image.fromarray(mask, mode="L").save(buffer, format="PNG")
+    file_store.save(name, buffer.getvalue())
+    return mask
+
+
+def rigid(soft: Pixels, cut_edge: Pixels | None = None) -> Pixels:
     """0 or 255: the product without the strand (chain, cord, strap) that leads out of it.
 
     The body is every solid piece left when parts thinner than STRAND_SHARE of the product's
     thickest part are opened away. A thin part that is short next to the body (a link between
     parts, a tail, a prong) is product and kept whole. A long thin part is a strand: only its
     part next to the body that is clearly thicker than the strand itself (a bail, a clasp
-    ring) is kept, up to where it thins to the strand."""
+    ring) is kept, up to where it thins to the strand. `cut_edge`: where the mask was cut off
+    (a boxed cut-out); a thin part reaching it is a strand however short it looks."""
     solid = (soft > SOLID).astype(np.uint8)
     if not solid.any():
         return solid * 255
@@ -133,7 +178,14 @@ def rigid(soft: Pixels) -> Pixels:
         return _largest(solid) * 255
     areas = stats[1:, cv2.CC_STAT_AREA]
     # Every solid piece, not only the largest: a pendant of parts joined by thin links.
-    body = np.isin(labels, 1 + np.flatnonzero(areas >= PIECE_SHARE * areas.max())).astype(np.uint8)
+    pieces = 1 + np.flatnonzero(areas >= PIECE_SHARE * areas.max())
+    if cut_edge is not None and len(pieces) > 1:
+        # A solid piece reaching where a boxed cut-out was cut off is chain, not product.
+        reaching = set(np.unique(labels[(cut_edge > 0) & (labels > 0)]).tolist())
+        inside = [p for p in pieces if p not in reaching]
+        if inside:
+            pieces = np.asarray(inside)
+    body = np.isin(labels, pieces).astype(np.uint8)
     if body.sum() < LEAST_BODY_SHARE * solid.sum():
         return _largest(solid) * 255
     ys, xs = np.nonzero(body)
@@ -148,7 +200,8 @@ def rigid(soft: Pixels) -> Pixels:
         if not (piece & touching).any():
             continue
         x, y, w, h = stats[label, :4]
-        if max(w, h) < SHORT_SHARE * body_side:
+        cut_off = cut_edge is not None and bool((piece & cut_edge).any())
+        if max(w, h) < SHORT_SHARE * body_side and not cut_off:
             kept |= piece
             continue
         kept |= _thick_part(piece, touching)
@@ -186,11 +239,69 @@ def _largest(mask: Pixels) -> Pixels:
     return np.asarray(labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])), np.uint8)
 
 
-def body_of(key: str) -> tuple[Pixels, Pixels]:
+def _box_name(key: str) -> str:
+    return f"cut-outs/box-{hashlib.sha256(file_store.read(key)).hexdigest()[:24]}.json"
+
+
+def remember_box(key: str, box: tuple[float, float, float, float]) -> None:
+    """Keep the main part's box for the photo at `key` (a worn or held photo's cut): its
+    cut-out is then always made around that box."""
+    file_store.save(_box_name(key), json.dumps(list(box)).encode())
+
+
+def saved_box(key: str) -> tuple[float, float, float, float] | None:
+    name = _box_name(key)
+    if not file_store.exists(name):
+        return None
+    left, top, right, bottom = (float(v) for v in json.loads(file_store.read(name)))
+    return left, top, right, bottom
+
+
+def body_of(
+    key: str, box: tuple[float, float, float, float] | None = None
+) -> tuple[Pixels, Pixels]:
     """The cut-out model's soft mask of the photo at `key` and the product's body to paste
-    (`rigid`)."""
-    soft = soft_mask(key)
-    return soft, rigid(soft)
+    (`rigid`); with `box` (a worn or held photo; a remembered one is used), from the cut-out
+    around the main part."""
+    box = box or saved_box(key)
+    if box is None:
+        soft = soft_mask(key)
+        return soft, rigid(soft)
+    soft = soft_mask_in(key, box)
+    inside = (soft > 0).astype(np.uint8)
+    rows, columns = np.nonzero(inside)
+    edge = np.zeros_like(inside)
+    if len(rows):
+        top, bottom, left, right = rows.min(), rows.max(), columns.min(), columns.max()
+        frame = np.zeros_like(inside)
+        frame[top : bottom + 1, left : right + 1] = 1
+        edge = np.asarray(frame - cv2.erode(frame, np.ones((5, 5), np.uint8)), np.uint8)
+    return soft, rigid(soft, edge)
+
+
+def reaches_cut_edge(key: str, body: Pixels) -> bool:
+    """For a boxed cut-out (worn or held photo): whether the body still reaches where the
+    cut-out was cut off, so a chain or strand stayed in it."""
+    box = saved_box(key)
+    if box is None or not body.any():
+        return False
+    height, width = body.shape
+    left, top, right, bottom = box
+    grow_x, grow_y = BOX_MARGIN * (right - left) * width, BOX_MARGIN * (bottom - top) * height
+    x0, y0 = max(0, round(left * width - grow_x)), max(0, round(top * height - grow_y))
+    x1 = min(width, round(right * width + grow_x))
+    y1 = min(height, round(bottom * height + grow_y))
+    inner = np.zeros_like(body)
+    inner[y0 + EDGE : y1 - EDGE, x0 + EDGE : x1 - EDGE] = 1
+    band = inner == 0
+    solid = (body > 0).astype(np.uint8)
+    # A thin part at the cut is a strand left in; the product's own thick part may reach it.
+    thickest = 2 * float(cv2.distanceTransform(solid, cv2.DIST_L2, 5).max())
+    core = cv2.morphologyEx(
+        solid, cv2.MORPH_OPEN, _disk(max(3, round(thickest * STRAND_SHARE) | 1))
+    )
+    thin = (solid > 0) & ~(cv2.dilate(core, _disk(3)) > 0)
+    return bool((thin & band).any())
 
 
 def reaches_top_or_bottom(body: Pixels) -> bool:

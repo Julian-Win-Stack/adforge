@@ -145,6 +145,12 @@ def _find_in_photo(job: Job, key: str, number: int) -> product_look.Box | None:
     return product_look.Box(left=left, top=top, right=right, bottom=bottom)
 
 
+def find_main_part(job: Job, key: str, number: int) -> product_look.Box | None:
+    """The box of the product's main part in a real photo of it, or None (one vision call,
+    paid once)."""
+    return _find_in_photo(job, key, number)
+
+
 def _record_key(job: Job) -> str:
     return f"products/{job.product_id}/zoom-guides/record.json"
 

@@ -109,12 +109,15 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = self.photo(scene)
+        if self.real_product_in_scene:
+            # Prototype: a worn or held photo is used as a cut around the product.
+            original = new_place_photo.in_scene_entry(scene.job, original)
         laid = None
         asked = self.real_product_in_scene
         if asked and not new_place_photo.is_new_place(original, scene, asked):
             return Refused(
                 f"Library photo {self.library_item} can't put the real product in the scene: "
-                "it needs a photo of the product alone whose product is whole in it (not cut "
+                "it needs a photo whose product is whole in it (alone, worn or held; not cut "
                 "off at its top or bottom). Choose such a photo, or leave real_product_in_scene "
                 "off."
             )
