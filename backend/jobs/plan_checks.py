@@ -248,6 +248,7 @@ def check_plan(
     *,
     listed_options: Sequence[str] = (),
     owner_option: object = None,
+    owner_option_in_words: bool = False,
     suggested_option: object = None,
     listed_colours: Sequence[str] = (),
     target_seconds: int | None = None,
@@ -269,10 +270,11 @@ def check_plan(
             _Finding(f'The page does not sell an option called "{plan.product_option}".')
         )
     if chosen and chosen != requested and (requested or plan.product_option):
+        where = "in their words" if owner_option_in_words else "on the plan card"
         if chosen == product_options.ALL:
-            finding = "The shop owner chose all product options on the plan card."
+            finding = f"The shop owner chose all product options {where}."
         else:
-            finding = f'The shop owner chose "{chosen}" on the plan card.'
+            finding = f'The shop owner chose "{chosen}" {where}.'
         findings.append(_refusal(finding, "Use their choice or leave the option empty to keep it."))
     if requested == product_options.ALL and not chosen:
         findings.append(

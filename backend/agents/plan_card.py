@@ -1116,11 +1116,24 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
 
 
 def _page_length(job: Job) -> int | None:
-    """A draft can already carry the length the owner gave when their page was read."""
+    """The length the owner gave for a draft: the latest of their messages that states one,
+    with the link or after it, else the length saved when their page was read."""
     if job.status == Job.Status.PAGE_READ and (
         job.chosen_plan is None or NO_PHOTO in job.chosen_plan
     ):
-        return job.target_seconds
+        return _owners_latest_length(job) or job.target_seconds
+    return None
+
+
+def _owners_latest_length(job: Job) -> int | None:
+    from .producer_page import _WEB_LINK
+
+    if job.session is None:
+        return None
+    said = job.session.messages.filter(role=Message.Role.USER, pasted_page=False).order_by("-seq")
+    for message in said:
+        if (seconds := owner_ad_duration(_WEB_LINK.sub(" ", message.text))) is not None:
+            return seconds
     return None
 
 
@@ -1822,9 +1835,13 @@ def _at_target_length(selection: dict[str, Any]) -> dict[str, Any]:
     return selection
 
 
-def _option(job: Job, said: str) -> str:
+def _option(job: Job, said: str, *, in_words: bool = False) -> str:
+    """The page option `said` names: its exact name, or with `in_words` (the owner's words, as
+    a take passes them on) the one option named anywhere in them."""
     if said.strip().casefold() == product_options.ALL:
         return product_options.ALL
+    if in_words:
+        return product_options.named_in_words(job.product.product_options, said)
     return product_options.named(job, said)
 
 
@@ -2089,7 +2106,10 @@ def _others(card: PlanCard) -> str:
 
 
 class TypedAnswer(BaseModel):
-    question: int = Field(description="The number of a question besides which idea, from 1.")
+    question: int | Literal["length"] = Field(
+        description="The question's number as you wrote it in the card's questions, from 1, "
+        'or "length" for the length question the card adds itself.'
+    )
     choice: int = Field(description="The number of the owner's choice for that question, from 1.")
 
 
@@ -2133,9 +2153,10 @@ class TakeOwnersIdea(AdTool):
     )
     question_answers: list[TypedAnswer] = Field(
         default_factory=list,
-        description="Answers the owner's words give to the card's other questions. Leave out "
-        "any question whose pick should stand. One answer per question. Answers already "
-        "submitted on the card stand.",
+        description="Answers the owner's words give to the questions you wrote on the card, "
+        "numbered as you wrote them. Leave out any question whose pick should stand. One answer "
+        "per question. Answers already submitted on the card stand. When an answer chooses a "
+        "product option, option_named, if given, names the same option.",
     )
 
     def run(self, call: ToolCall) -> str:
@@ -2248,7 +2269,7 @@ class TakeOwnersIdea(AdTool):
                 if card is not None or not product_options.owner_choice(job)
                 else ""
             )
-            option = _option(job, named)
+            option = _option(job, named, in_words=True)
             if named.strip() and not option:
                 raise Refused(f"{named!r} is not one of the page's product options.")
             # The free ad limit (spec #1535): start as many of the chosen ideas as the owner has
@@ -2287,7 +2308,20 @@ class TakeOwnersIdea(AdTool):
                     and not (reads_answer and (first or {}).get(LENGTH) is not None)
                     else None
                 )
-                choices, has_option_answer = self._choices(card, length=length, seconds=seconds)
+                choices, has_option_answer, answered_option = self._choices(
+                    card, length=length, seconds=seconds
+                )
+                # Two different options in one call: either would make the ad of a product
+                # option the owner may not have chosen, so neither is saved.
+                if named.strip() and answered_option is not None:
+                    if _option(job, answered_option, in_words=True) != option:
+                        raise Refused(
+                            f"option_named is {named!r} but your answer to the option question "
+                            f"chooses {answered_option!r}. Nothing was saved. Give the option "
+                            "the owner chose once, the same in both, or in one of them only."
+                        )
+                # The option this call sets from the owner's words, not from a tap on the card.
+                in_words = bool(option) or answered_option is not None
                 kept: dict[str, Any] = {}
                 if titles := (card.answer or {}).get(AD_TITLES):
                     kept[AD_TITLES] = titles
@@ -2296,6 +2330,7 @@ class TakeOwnersIdea(AdTool):
                         card, first, choices, changed, stand=reads_answer
                     )
                     has_option_answer |= tapped_option
+                    in_words = in_words and not (tapped_option and reads_answer)
                     kept[FIRST_ANSWER] = first
                 if self.changed_ideas:
                     kept[CHANGED_IDEAS] = self._changed_ideas(card, changed, left_out)
@@ -2321,6 +2356,8 @@ class TakeOwnersIdea(AdTool):
                     raise Refused(str(wrong)) from wrong
                 if reads_answer:
                     _picked_at(ads, card.answered_at, since=started_at)
+                if in_words:
+                    _option_in_words(ads)
             else:
                 missing = _keep_choice(
                     session,
@@ -2397,31 +2434,66 @@ class TakeOwnersIdea(AdTool):
 
     def _choices(
         self, card: PlanCard, *, length: dict[str, Any] | None, seconds: int | None
-    ) -> tuple[dict[str, int] | None, bool]:
-        questions = [question for question in card.card["questions"] if question["key"] != "plan"]
+    ) -> tuple[dict[str, int] | None, bool, str | None]:
+        """The answers by the card's question keys, whether one answers an option question,
+        and the option it chooses. The Producer numbers the questions as it wrote them; the
+        card keeps that number in each question's key, beside the length question code adds."""
+        by_key = {
+            question["key"]: question
+            for question in card.card["questions"]
+            if question["key"] != "plan"
+        }
         choices: dict[str, int] = {}
         has_option = False
+        answered_option: str | None = None
         for answer in self.question_answers:
-            if not 1 <= answer.question <= len(questions):
-                raise Refused(f"the card has no question {answer.question} besides the ideas.")
-            question = questions[answer.question - 1]
+            key = LENGTH if answer.question == LENGTH else f"question_{answer.question}"
+            question = by_key.get(key)
+            if question is None:
+                numbers = sorted(
+                    int(key.removeprefix("question_"))
+                    for key in by_key
+                    if key.removeprefix("question_").isdigit()
+                )
+                asked = ", ".join(map(str, numbers)) or "none"
+                length_too = ', and "length" for its length' if LENGTH in by_key else ""
+                raise Refused(
+                    f"the card has no question {answer.question}: your questions on it are "
+                    f"{asked}{length_too}."
+                )
             key = question["key"]
             if key in choices:
                 raise Refused(f"question {answer.question} was answered twice.")
+            if not 1 <= answer.choice <= len(question["choices"]):
+                raise Refused(
+                    f"question {answer.question} has choices 1 to {len(question['choices'])}."
+                )
             choices[key] = answer.choice - 1
-            has_option |= "product_options" in question or key == "product_option"
+            if "product_options" in question:
+                has_option = True
+                answered_option = question["product_options"][answer.choice - 1]
         if length is not None and seconds is not None:
             if seconds in length["seconds"]:
                 choices[LENGTH] = length["seconds"].index(seconds)
             else:
                 choices.pop(LENGTH, None)
         if self.idea is not None or self.idea_numbers:
-            return choices, has_option
+            return choices, has_option, answered_option
         if self.idea_number is not None:
             choices["plan"] = self.idea_number - 1
         elif choices:
             choices["plan"] = next(q["pick"] for q in card.card["questions"] if q["key"] == "plan")
-        return choices or None, has_option
+        return choices or None, has_option, answered_option
+
+
+def _option_in_words(ads: list[Job]) -> None:
+    """Mark the option a take saved from the owner's words, so it is never told later as a
+    tap on the card."""
+    for ad in ads:
+        plan = ad.chosen_plan or {}
+        if plan.get("product_option") and not plan.get(product_options.OPTION_IN_WORDS):
+            ad.chosen_plan = {**plan, product_options.OPTION_IN_WORDS: True}
+            ad.save(update_fields=["chosen_plan"])
 
 
 def _latest_answered_card(session: Session) -> PlanCard | None:
@@ -2468,8 +2540,9 @@ def _with_tapped_answers(
     merged = dict(choices or {})
     has_option = False
     others = [question for question in card.card["questions"] if question["key"] != "plan"]
-    for number, question in enumerate(others, start=1):
+    for question in others:
         key = question["key"]
+        number = key.removeprefix("question_")
         if first.get(key) is None or (
             key in merged and (not stand or first[key] == question.get("pick"))
         ):

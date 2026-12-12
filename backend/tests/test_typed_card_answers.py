@@ -177,7 +177,8 @@ def test_answers_changed_on_the_card_stand_and_answers_in_the_words_are_taken(
         **CARD,
         "questions": [{"asks": "Show a hand?", **yes_no}, {"asks": "Add our logo?", **yes_no}],
     }
-    # Questions besides the ideas: 1 the length step, 2 "Show a hand?", 3 "Add our logo?".
+    # The Producer numbers the questions as it wrote them: 1 "Show a hand?", 2 "Add our logo?",
+    # and names the card's own length step "length".
     # Like the card, the answer sends every question but the length step: the owner changed
     # the hand to Yes and left the logo at its pick.
     _answered_in_own_words(
@@ -189,9 +190,9 @@ def test_answers_changed_on_the_card_stand_and_answers_in_the_words_are_taken(
         _take(
             idea_number=1,
             question_answers=[
-                {"question": 1, "choice": 3},
-                {"question": 2, "choice": 2},
-                {"question": 3, "choice": 1},
+                {"question": "length", "choice": 3},
+                {"question": 1, "choice": 2},
+                {"question": 2, "choice": 1},
             ],
         ),
         card=card,
@@ -203,8 +204,8 @@ def test_answers_changed_on_the_card_stand_and_answers_in_the_words_are_taken(
     assert ad.chosen_plan["question_1"] == "Yes"
     assert ad.chosen_plan["question_2"] == "Yes"
     assert ad.target_seconds == 30
-    assert "question 2 was already answered on the card" in results_of("take_owners_idea")[0]
-    assert "question 3" not in results_of("take_owners_idea")[0]
+    assert "question 1 was already answered on the card" in results_of("take_owners_idea")[0]
+    assert "question 2" not in results_of("take_owners_idea")[0]
 
 
 def test_a_plain_take_after_a_new_idea_in_the_box_keeps_their_idea(
@@ -403,7 +404,7 @@ def test_words_typed_after_the_card_answer_win_over_its_taps(
 
     producer.told(
         "also make idea 3, but with no hand",
-        _take(idea_numbers=[3], question_answers=[{"question": 2, "choice": 2}]),
+        _take(idea_numbers=[3], question_answers=[{"question": 1, "choice": 2}]),
         "Starting ad 3.",
     )
 

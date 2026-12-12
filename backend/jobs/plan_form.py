@@ -167,7 +167,14 @@ REAL_PRODUCT_FACT = (
     "nothing in front of it, and that shot gets the shop's real product in it, exact, people "
     "allowed. Any other view is drawn by the picture model, which gets small details wrong. "
     "So prefer shots the shop's real product can go into, and draw only when the story needs "
-    "a view no photo has. " + "{detail}"
+    "a view no photo has. " + "{motion} {detail}"
+)
+# Prototype (real product in scene): what the video model does to a product that moves.
+PRODUCT_MOTION_FACT = (
+    "The video model redraws a product that turns, swings or is handled in the clip, so it "
+    "comes out a different shape from the shop's. A product that stays still while the "
+    "camera, the light, the people or the background move keeps its shape, so that shot can "
+    "be the shop's real product from start to end."
 )
 # Prototype (real product in scene): how a photo's sharpness is judged for a shot.
 PHOTO_DETAIL_FACT = (
@@ -176,7 +183,7 @@ PHOTO_DETAIL_FACT = (
     "numbers and the widest size that keeps the line. A small product laid small in the frame "
     "needs few pixels, so how small the product looks in the photo does not tell."
 )
-REAL_PRODUCT_FACT = REAL_PRODUCT_FACT.format(detail=PHOTO_DETAIL_FACT)
+REAL_PRODUCT_FACT = REAL_PRODUCT_FACT.format(motion=PRODUCT_MOTION_FACT, detail=PHOTO_DETAIL_FACT)
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
 
@@ -283,7 +290,8 @@ class FreeScenePlan(ProductShotChoices):
         description='For a filmed scene. "not shown" when the product is absent. '
         '"still" when the product stays still even if the camera or hands next to it move. '
         '"moved" when the product is carried, turned, opened or otherwise moves, including '
-        "when worn on a body that moves. Null for a words-page scene with no clip.",
+        "when worn on a body that moves. Null for a words-page scene with no clip. "
+        + PRODUCT_MOTION_FACT,
     )
 
     @field_validator("purpose")

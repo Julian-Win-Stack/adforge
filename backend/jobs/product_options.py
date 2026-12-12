@@ -10,6 +10,7 @@ no option chosen, narrows nothing.
 What it doesn't stop: a look frame from a page video records no option, so it stays usable
 for every option, and a picture the producer makes from its own words has none either."""
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -23,6 +24,8 @@ from .models import Job, PhotoInAd, Product
 # answer it; kept as "".
 ALL = "all"
 OWNER_SELECTED = "product_option_owner_selected"
+# Set when a take saved the option from the owner's own words, not from a tap on the card.
+OPTION_IN_WORDS = "product_option_in_words"
 
 
 def names(options: Sequence[str]) -> list[str]:
@@ -89,6 +92,44 @@ def named_in(options: Sequence[str], said: object) -> str:
         return ""
     folded = said.strip().casefold()
     return next((each for each in options if each.casefold() == folded), "")
+
+
+# Quote and inch marks people type in place of one another.
+_MARKS = str.maketrans(
+    {mark: '"' for mark in "\u201c\u201d\u2033\u02ba\u201e\uff02"}
+    | {mark: "'" for mark in "\u2018\u2019\u2032\u02b9\u201a"}
+)
+
+
+def _plain(words: str) -> str:
+    return " ".join(words.translate(_MARKS).replace("''", '"').casefold().split())
+
+
+def named_in_words(options: Sequence[str], said: object) -> str:
+    """The one listed option the owner's words name: the whole words, or an option name found
+    inside them, ignoring case, spacing and the kind of quote or inch mark. A name inside a
+    longer matching name counts as that longer one. Two different options named: ""."""
+    if not isinstance(said, str):
+        return ""
+    if exact := named_in(options, said):
+        return exact
+    words = _plain(said)
+    if not words:
+        return ""
+    plain = {option: _plain(option) for option in options}
+    if exact := next((option for option, name in plain.items() if name == words), ""):
+        return exact
+    found = [
+        option
+        for option, name in plain.items()
+        if name and re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", words)
+    ]
+    found = [
+        option
+        for option in found
+        if not any(other != option and plain[option] in plain[other] for other in found)
+    ]
+    return found[0] if len(found) == 1 else ""
 
 
 def usable[Labelled: PictureLabel](

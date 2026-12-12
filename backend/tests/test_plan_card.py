@@ -1164,7 +1164,7 @@ def test_a_typed_go_can_keep_more_than_one_ideas_ideal_duration(
 
 @pytest.mark.parametrize(
     ("words", "answers", "picked"),
-    [("go", [], 1), ("Go, and add our logo", [{"question": 2, "choice": 1}], 0)],
+    [("go", [], 1), ("Go, and add our logo", [{"question": 1, "choice": 1}], 0)],
 )
 def test_a_typed_go_keeps_question_picks_or_the_owners_overrides(
     producer: ScriptedProducer,
@@ -1333,12 +1333,12 @@ def test_a_typed_go_still_refuses_two_answers_to_the_same_question(
                 "idea": None,
                 "idea_number": None,
                 "option_named": "",
-                "question_answers": [{"question": 2, "choice": 1}, {"question": 2, "choice": 2}],
+                "question_answers": [{"question": 1, "choice": 1}, {"question": 1, "choice": 2}],
             },
         ),
         "Which answer?",
     )
-    assert "question 2 was answered twice." in results_of("take_owners_idea")[0]
+    assert "question 1 was answered twice." in results_of("take_owners_idea")[0]
 
 
 def test_replacing_a_card_waits_for_an_answer_that_arrived_during_the_model_turn(
@@ -2320,7 +2320,7 @@ def test_a_rejected_option_leaves_a_draft_for_the_next_card(
                     "idea": None,
                     "idea_number": 2,
                     "option_named": "",
-                    "question_answers": [{"question": 2, "choice": 2}],
+                    "question_answers": [{"question": 1, "choice": 2}],
                 },
             ),
         )

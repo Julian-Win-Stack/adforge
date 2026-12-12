@@ -107,7 +107,9 @@ Answer each part from the photos and the page:
   "tall" or "thick".
 - proportions: the measured proportions, each as a share in words a person would use ("each
   arm is about a quarter of the height").
-- depth: a flat sheet, thin, or a solid block; how much of the side shows when it turns. When
+- depth: a flat sheet, thin, or a solid block; how much of the side shows when it turns. A
+  side face that shows in a photo taken from the front means the piece is thick: say how thick
+  against its width (as a share, "about a third of the arm's width"), not flat or thin. When
   no real photo shows a side, say that no photo shows it and write only what the photos allow.
 - edges_and_surface: the shape of ends and corners, finish, texture.
 - joins: how the parts join, every joint said exactly.
