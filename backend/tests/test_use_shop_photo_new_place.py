@@ -540,3 +540,68 @@ def test_no_narrower_width_is_offered_when_it_cannot_help(
     for answer in (tiny, reaching):
         assert answer.startswith("Refused:") and "needs 400" in answer
         assert "photo_width" not in answer
+
+
+def kept_in_place(pictures: Sequence[bytes]) -> bytes:
+    """drawn_around for a request that also carries portraits or other shots after the frame."""
+    return drawn_around(pictures[:1])
+
+
+def test_a_real_product_shot_matched_to_another_scene_sends_that_scenes_picture(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
+    fake_model.draws(new_place.PURPOSE, kept_in_place)
+    made(producer, fake_model, place_and_light="A sunny kitchen table.")
+    scene_one = starting_picture()
+
+    producer.told(
+        "Start scene 2 with the real product, matched to scene 1.",
+        (
+            "use_shop_photo",
+            {
+                "scene": 2,
+                "library_item": 2,
+                "place_and_light": "The same kitchen, the product on the counter.",
+                "real_product_in_scene": True,
+                "match_scenes": [1],
+            },
+        ),
+        "ok",
+    )
+    producer.steps.run_next()
+
+    request = handoffs(new_place.PURPOSE)[-1]
+    assert request["pictures"][1:] == [scene_one.file]
+    assert "Image 2: scene 1's picture, another shot of this ad" in request["prompt"]
+    second = ProducedItem.objects.filter(
+        kind=ProducedItem.Kind.STARTING_PICTURE, scene__number=2
+    ).get()
+    assert second.sent is not None and second.sent["form"]["match_scenes"] == [1]
+
+
+def test_match_scenes_naming_a_scene_with_no_picture_is_refused_before_any_picture_call(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
+
+    told = used(
+        producer,
+        place_and_light="A sunny kitchen table.",
+        real_product_in_scene=True,
+        match_scenes=[2],
+    )
+
+    assert "match_scenes can't use scene 2: scene 2 has no starting picture yet" in told
+    assert handoffs(new_place.PURPOSE) == []
+
+
+def test_match_scenes_without_real_product_in_scene_is_refused(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
+
+    told = used(producer, place_and_light="A sunny kitchen table.", match_scenes=[2])
+
+    assert "match_scenes is used only with real_product_in_scene" in told
+    assert handoffs(new_place.PURPOSE) == []

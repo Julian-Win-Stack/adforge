@@ -121,6 +121,15 @@ class UseShopPhoto(AdTool, PhotoFit):
                 "off at its top or bottom). Choose such a photo, or leave real_product_in_scene "
                 "off."
             )
+        if self.match_scenes and not asked:
+            return Refused(
+                "match_scenes is used only with real_product_in_scene. Turn that on, or leave "
+                "match_scenes empty."
+            )
+        if asked and (
+            why := new_place_photo.matched_refusal(scene.job, self.scene, self.match_scenes)
+        ):
+            return Refused(why)
         if new_place_photo.is_new_place(original, scene, asked):
             if not self.place(scene.product_setting):
                 return Refused(

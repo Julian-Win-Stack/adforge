@@ -508,3 +508,36 @@ def test_a_pause_cancels_shots_not_yet_taken(
             "status", flat=True
         )
     ) == {SceneStep.Status.CANCELLED}
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_shot_whose_plan_names_a_shop_photo_is_drawn_only_with_a_reason(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    Scene.objects.filter(number=2).update(photo_showing_shot="1", draw_reason="")
+
+    drawn(fake_model, say, steps, shots(1, 2, 3))
+
+    (answer,) = results_of("draw_product_shots")
+    assert "Scene 2's plan puts the shop's real product in from library photo 1" in answer
+    assert "drawn_because" in answer
+    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == []
+
+    drawn(
+        fake_model,
+        say,
+        steps,
+        (
+            "draw_product_shots",
+            {
+                "people_place_light": PEOPLE,
+                "shots": [
+                    shot(1),
+                    shot(2, drawn_because="The shot sees the back of the mug."),
+                    shot(3),
+                ],
+            },
+        ),
+    )
+
+    assert set(starting_pictures()) == {1, 2, 3}

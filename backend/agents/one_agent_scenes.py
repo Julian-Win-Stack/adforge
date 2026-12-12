@@ -406,6 +406,37 @@ def drawn_words(picture: ProducedItem) -> str:
     return ""
 
 
+# Prototype (matched shots): how shots are kept matched, drawn or holding the real product.
+MATCH_FACT = (
+    "Shots stay matched to each other in people, clothes, room and light whichever way they "
+    "are made: a drawn shot takes another shot's picture as an earlier-picture pick, and a "
+    "shot holding the shop's real product (use_shop_photo with real_product_in_scene) takes "
+    "up to two other scenes in match_scenes. So a shot whose plan names a shop photo can be "
+    "made with the real product after the drawn shots and still match them."
+)
+DRAWN_BECAUSE_BOX = (
+    "Only when the scene's plan names a shop photo whose real product goes into this shot "
+    "(photo_showing_shot): why this picture is drawn instead of made with use_shop_photo and "
+    "real_product_in_scene from that photo. "
+)
+
+
+def refuse_unexplained_draw(scene: Scene, drawn_because: str) -> None:
+    """Prototype (real product in scene): a shot whose plan names the photo its real product
+    comes from is drawn only with a reason, the plan's or the call's."""
+    if (
+        scene.photo_showing_shot.isdigit()
+        and not scene.draw_reason.strip()
+        and not drawn_because.strip()
+    ):
+        raise Refused(
+            f"Scene {scene.number}'s plan puts the shop's real product in from library "
+            f"photo {scene.photo_showing_shot}. Make it with use_shop_photo, "
+            f"library_item {scene.photo_showing_shot} and real_product_in_scene, "
+            "or fill drawn_because with why this picture is drawn instead."
+        )
+
+
 class DrawScenePicture(AdTool):
     __doc__ = (
         "Draw a scene's starting picture in the background. The answer arrives with the "
@@ -415,7 +446,7 @@ class DrawScenePicture(AdTool):
         f"own words, including what's visible at the start. {LOOK_FACT} {SIDE_RULE} {OPEN_RULE} "
         f"{PACKAGING_FACT} {REAL_PRODUCT_FACT} A shot that sees the product's main part from "
         "the same side as a shop photo does (whole, nothing in front of it), people too, can "
-        "hold the real product: use_shop_photo with real_product_in_scene."
+        "hold the real product: use_shop_photo with real_product_in_scene. " + MATCH_FACT
     )
 
     name = DRAW_PURPOSE
@@ -435,9 +466,7 @@ class DrawScenePicture(AdTool):
 
     drawn_because: str = Field(
         default="",
-        description="Only when the scene's plan names a shop photo whose real product goes "
-        "into this shot (photo_showing_shot): why this picture is drawn instead of made with "
-        "use_shop_photo and real_product_in_scene from that photo. " + PHOTO_DETAIL_FACT,
+        description=DRAWN_BECAUSE_BOX + PHOTO_DETAIL_FACT,
     )
 
     _saved_before: frozenset[str] = PrivateAttr(default=frozenset())
@@ -480,18 +509,7 @@ class DrawScenePicture(AdTool):
                 if self.product_words_blank() and "product_words" not in self._saved_before:
                     raise Refused(PRODUCT_WORDS_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
-                if (
-                    locked.photo_showing_shot.isdigit()
-                    and not locked.draw_reason.strip()
-                    and not self.drawn_because.strip()
-                ):
-                    # Prototype (real product in scene): the plan named the photo.
-                    raise Refused(
-                        f"Scene {self.scene}'s plan puts the shop's real product in from library "
-                        f"photo {locked.photo_showing_shot}. Make it with use_shop_photo, "
-                        f"library_item {locked.photo_showing_shot} and real_product_in_scene, "
-                        "or fill drawn_because with why this picture is drawn instead."
-                    )
+                refuse_unexplained_draw(locked, self.drawn_because)
                 one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)

@@ -34,6 +34,7 @@ from jobs import (
     photo_quality,
     product_cut_out,
     real_photo,
+    scene_pictures,
     sharpen,
     step_lines,
 )
@@ -70,7 +71,10 @@ IN_SCENE_FACT = (
     "any shot that sees the product's main part from the same side as the photo does, whole, "
     "with nothing in front of it, such as a pendant on a neck or a bottle on a table. "
     "It does not fit a product that is used, bent, worn as cloth or held in a closed hand: draw "
-    "those with draw_scene_picture, where the model draws the product. The pasted product "
+    "those with draw_scene_picture, where the model draws the product. The picture model "
+    "sees the cast portraits and, for scenes named in match_scenes, those shots' current "
+    "pictures, so people, clothes, hair, room and light stay matched to other shots of the "
+    "ad by naming them there. The pasted product "
     "keeps the photo's own colour and light, so a photo where the product's colour looks "
     "different from the real product (warm light making silver look gold) gives a "
     "wrong-colour product. " + PHOTO_DETAIL_FACT
@@ -78,6 +82,62 @@ IN_SCENE_FACT = (
 LEAST_WIDTH = 30
 # A product laid in a scene with people may be small in the frame (a pendant on a neck).
 LEAST_WIDTH_IN_SCENE = 5
+# Prototype (matched shots): other shots of the ad the picture model keeps this one matched to.
+MOST_MATCHED = 2
+MATCH_LINE = (
+    "another shot of this ad: keep the same people, their clothes and hair, the room and the "
+    "light; don't copy its framing, its pose or its product."
+)
+
+
+def current_scene_picture(job: Job, number: int) -> ProducedItem | str:
+    """Scene `number`'s latest finished starting picture, or why there is none to match."""
+    scene = job.scenes.filter(number=number).first()
+    if scene is None:
+        return f"the ad has no scene {number}"
+    picture = (
+        scene.produced.filter(
+            kind=ProducedItem.Kind.STARTING_PICTURE, step__status=SceneStep.Status.FINISHED
+        )
+        .exclude(file="")
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+    if picture is None:
+        return f"scene {number} has no starting picture yet"
+    if why := scene_pictures.mismatch(picture, scene):
+        return f"scene {number}'s starting picture is out of date: {why}"
+    return picture
+
+
+def matched_refusal(job: Job, scene: int, numbers: list[int]) -> str:
+    """Why match_scenes can't be used as given, before any paid call; empty when it can."""
+    if len(numbers) > MOST_MATCHED:
+        return f"Name at most {MOST_MATCHED} scenes in match_scenes."
+    if scene in numbers:
+        return "match_scenes names other scenes of this ad, not this one."
+    if len(set(numbers)) != len(numbers):
+        return "Name each scene in match_scenes once."
+    for number in numbers:
+        found = current_scene_picture(job, number)
+        if isinstance(found, str):
+            return (
+                f"match_scenes can't use scene {number}: {found}. Name a scene with a current "
+                "starting picture, or leave it out."
+            )
+    return ""
+
+
+def matched(job: Job, numbers: list[int]) -> list[tuple[str, str]]:
+    """The (picture key, line) of each named scene's current picture, for the picture model."""
+    pictures = []
+    for number in numbers:
+        found = current_scene_picture(job, number)
+        if isinstance(found, ProducedItem):
+            pictures.append((found.file, f"scene {number}'s picture, {MATCH_LINE}"))
+    return pictures
+
+
 MOST_WIDTH = 100
 
 
@@ -266,6 +326,7 @@ def _drawn(
     place_and_light: str,
     laid: Laying,
     in_scene: bool = False,
+    match_scenes: tuple[int, ...] = (),
 ) -> new_place.NewPlace:
     """The picture model's place drawn around `photo`, its product's own pixels pasted back;
     a drawing made for this step before a worker restart is reused, not paid for again."""
@@ -289,6 +350,7 @@ def _drawn(
                     "only the person from it.",
                 )
             )
+        people.extend(matched(scene.job, list(match_scenes)))
     try:
         return new_place.make(
             scene.job,
@@ -330,6 +392,7 @@ def make(
     asked_sharpen: bool,
     step: SceneStep,
     in_scene: bool = False,
+    match_scenes: tuple[int, ...] = (),
 ) -> ProducedItem:
     """The starting picture: the shop photo (or its sharpened copy) in the drawn place and
     light, checked beside the shop photo and kept with how it was made. Raises
@@ -356,7 +419,7 @@ def make(
                     Message.Level.PROBLEM,
                     scene=scene.number,
                 )
-        made = _drawn(call, step, original, photo, place_and_light, laid, in_scene)
+        made = _drawn(call, step, original, photo, place_and_light, laid, in_scene, match_scenes)
     told = [sharpen.SHARPENED] if sharpened else []
     if made.lined_up and made.note:
         told.append(
@@ -432,6 +495,7 @@ def make(
             "sharpen": asked_sharpen,
             "sharpened": sharpened,
             "in_scene": in_scene,
+            "match_scenes": list(match_scenes),
             "matrix": made.matrix,
             "body_mask": made.body_mask,
             "pasted_photo": made.photo,

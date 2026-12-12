@@ -31,6 +31,7 @@ from jobs import (
     step_lines,
 )
 from jobs.models import Job, ProducedItem, Scene, SceneStep
+from jobs.plan_form import PHOTO_DETAIL_FACT
 from jobs.scene_look import with_ad_look
 
 from . import one_agent_changes, one_agent_scenes
@@ -98,7 +99,7 @@ TOLD = (
     "show the product is drawn with draw_scene_picture. A bad shot is redone alone with redo "
     "in place of shots: code draws only that shot again at full size from its same panel, "
     "with your change; the wide picture and the other shots stay as they are. "
-    f"{one_agent_scenes.LOOK_FACT}"
+    f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT}"
 )
 
 
@@ -119,6 +120,10 @@ class Shot(BaseModel):
         description="Only for a set of different-looking pieces: the library number of the "
         "real photo of the piece this shot shows.",
     )
+    drawn_because: str = Field(
+        default="",
+        description=one_agent_scenes.DRAWN_BECAUSE_BOX + PHOTO_DETAIL_FACT,
+    )
 
 
 class Redo(BaseModel):
@@ -126,6 +131,10 @@ class Redo(BaseModel):
 
     scene: int
     change: str = Field(description="What to change in this shot.")
+    drawn_because: str = Field(
+        default="",
+        description=one_agent_scenes.DRAWN_BECAUSE_BOX + PHOTO_DETAIL_FACT,
+    )
 
 
 class DrawProductShots(AdTool):
@@ -165,10 +174,13 @@ class DrawProductShots(AdTool):
                 session=call.session, call_id__startswith=f"{call.call_id}~"
             ).exists():
                 return call.result
-            for number in scenes:
-                one_agent_changes.refuse_until_look_checked(
-                    one_agent_scenes.locked_scene(call, number, ad=self.ad, needs_clip=False)
+            for each in self.shots or self.redo:
+                locked = one_agent_scenes.locked_scene(
+                    call, each.scene, ad=self.ad, needs_clip=False
                 )
+                # Prototype (real product in scene): the same check as draw_scene_picture.
+                one_agent_scenes.refuse_unexplained_draw(locked, each.drawn_because)
+                one_agent_changes.refuse_until_look_checked(locked)
             if self.shots:
                 groups = self._groups(call, changes)
             else:

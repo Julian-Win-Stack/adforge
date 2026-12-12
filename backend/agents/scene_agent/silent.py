@@ -123,6 +123,14 @@ class PhotoFit(BaseModel):
         description=f"{new_place_photo.IN_SCENE_FACT} Write the whole scene, people included, "
         f"in place_and_light. {zoomed_guide.REAL_PRODUCT_FILM_FACT}",
     )
+    match_scenes: list[int] = Field(
+        default_factory=list,
+        description="Only with real_product_in_scene: one or two other scenes of this ad whose "
+        "current starting pictures the picture model gets after the cast portraits, so this "
+        "shot keeps their people, clothes, hair, room and light (not their framing, pose or "
+        "product). Without it the picture model sees only the cast portraits and your words, "
+        "so clothes, room and light can differ from the other shots.",
+    )
     photo_width: int | None = Field(
         default=None,
         description=f"For a plain photo or real_product_in_scene: how much of the frame's width "
@@ -380,6 +388,7 @@ class PhotoFit(BaseModel):
                 asked_sharpen=self.sharpen,
                 step=step,
                 in_scene=self.real_product_in_scene,
+                match_scenes=tuple(self.match_scenes) if self.real_product_in_scene else (),
             )
         except real_photo.PixelsNotPasted as error:
             raise PhotoFitRefused(
