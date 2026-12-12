@@ -317,6 +317,7 @@ def make(
     true_at = float(start[0, 0]) if true_size else None
     person: dict[str, object] | None = None
     by_person = False
+    rough = False
     grow_back = False
     about_right = False
     if measure_person is not None and mm:
@@ -339,11 +340,16 @@ def make(
                 body_at = mm / 10 * scale_by.per_cm / longest
                 person["true_px"] = round(mm / 10 * scale_by.per_cm, 1)
                 person["s_asked"] = round(body_at / found_scale, 3)
-            if body_at is not None and body_at / found_scale < 1 - BODY_TOLERANCE:
+            rough = isinstance(scale_by, body_measure.BodyScale) and scale_by.rough
+            if (
+                body_at is not None
+                and body_at < found_scale
+                and not near_enough(body_at / found_scale, by_person=True, rough=rough)
+            ):
                 true_at, by_person = body_at, True
             else:
-                about_right = body_at is not None and abs(body_at / found_scale - 1) <= (
-                    BODY_TOLERANCE
+                about_right = body_at is not None and near_enough(
+                    body_at / found_scale, by_person=True, rough=rough
                 )
                 # A person who can't be measured: left as drawn, nothing said.
                 grow_to = None if body_at is None or frame_at is None else min(frame_at, body_at)
@@ -361,6 +367,7 @@ def make(
             loose=bool(loose),
             by_person=by_person,
             grow_back=grow_back,
+            rough=rough,
         )
         if isinstance(sizing, str):
             sized = sizing
@@ -582,6 +589,7 @@ def to_true_size(
     loose: bool,
     by_person: bool = False,
     grow_back: bool = False,
+    rough: bool = False,
 ) -> tuple[Pixels, Floats, tuple[float, ...], str] | str | None:
     """The picture warped around the copy found at `matrix` (the real product pasted over it
     in `pasted`) until the product is its true size (photo-to-frame `laid`), or as near as
@@ -594,9 +602,9 @@ def to_true_size(
     ys, xs = np.nonzero(body > 127)
     longest = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
     goal = floored(longest * found, longest * laid) / (longest * found)
-    if abs(goal - 1) <= (BODY_TOLERANCE if by_person else WARP_TOLERANCE):
+    if near_enough(goal, by_person=by_person, rough=rough):
         return None
-    beside = " next to the person as drawn" if by_person else ""
+    beside = beside_person(rough=rough) if by_person else ""
     scale = float(np.clip(goal, WARP_LEAST, WARP_MOST))
     shrink_first = scale < 1 and PASTE_THEN_SHRINK
     picture = pasted if shrink_first else scene
@@ -645,6 +653,20 @@ def to_true_size(
         (round(cx, 1), round(cy, 1), round(scale, 3), round(inner, 1), round(outer, 1)),
         resized_line(1 / wanted, wanted / scale, beside),
     )
+
+
+def near_enough(goal: float, *, by_person: bool, rough: bool = False) -> bool:
+    """Whether a product `goal` (true over now) from its true size is left as it is: within
+    the tolerance of how it was measured (by the thumbnail alone: within
+    THUMBNAIL_LEAST_OFF times either way)."""
+    if rough:
+        return max(goal, 1 / goal) <= body_measure.THUMBNAIL_LEAST_OFF
+    return abs(goal - 1) <= (BODY_TOLERANCE if by_person else WARP_TOLERANCE)
+
+
+def beside_person(*, rough: bool) -> str:
+    """How a size next to the person is said."""
+    return " next to the person as drawn" + (", measured by their thumbnail" if rough else "")
 
 
 def floored(now: float, true: float) -> float:

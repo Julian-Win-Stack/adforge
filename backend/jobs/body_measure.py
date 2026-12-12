@@ -44,6 +44,9 @@ hidden, turned well away from the camera, or cut off by the picture's edge.
   across the finger at right angles to its length (the finger nearest the product).
 - face: the face's outline at the cheekbones, left and right side (not hair or ears). Only
   when the face looks roughly toward the camera, as for the pupils.
+- thumbnail: across one thumbnail at its widest, the nail's own left and right edge (not the
+  skin around it), straight across the thumb. Only when the nail faces the camera, not seen
+  from its side.
 
 Also say whether that person is an adult or a child, where the product is on them, and give a
 tight box around the product's main part (leaving out a chain, cord or strap), in the same
@@ -85,6 +88,7 @@ class Measured(BaseModel):
     knuckles: Pair | None
     fingertip: Pair | None
     face: Pair | None
+    thumbnail: Pair | None = None
 
 
 class _Handoff(Handoff):
@@ -95,11 +99,32 @@ class _Handoff(Handoff):
 # mean, and the steadiest body size) set the others: on 7 drawn adults the narrowest neck the
 # model marks came to 8.6-9.1 cm against the pupils, the face at the cheekbones about 13, the
 # hand across the four knuckles about 8. Children (about 6-10 years old): about four fifths.
+# A thumbnail is about 1.4 cm across (adult thumbnails run 1.2-1.6).
 SIZES_CM: dict[str, dict[str, float]] = {
-    "adult": {"pupils": 6.3, "neck": 10.0, "knuckles": 8.0, "fingertip": 1.6, "face": 13.0},
-    "child": {"pupils": 5.4, "neck": 8.0, "knuckles": 6.2, "fingertip": 1.2, "face": 10.5},
+    "adult": {
+        "pupils": 6.3,
+        "neck": 10.0,
+        "knuckles": 8.0,
+        "fingertip": 1.6,
+        "face": 13.0,
+        "thumbnail": 1.4,
+    },
+    "child": {
+        "pupils": 5.4,
+        "neck": 8.0,
+        "knuckles": 6.2,
+        "fingertip": 1.2,
+        "face": 10.5,
+        "thumbnail": 1.1,
+    },
 }
-PARTS = ("pupils", "neck", "knuckles", "fingertip", "face")
+PARTS = ("pupils", "neck", "knuckles", "fingertip", "face", "thumbnail")
+# Prototype (size in hand-only shots): with only hands in view and no knuckle row, the
+# thumbnail is the one part that reads steadily (3-5% apart over 3 runs on 3 pictures). Its
+# true size varies about 12% between people, so it is used only when no other part measures,
+# and a product measured by it is resized only when it is more than this many times off.
+THUMBNAIL = "thumbnail"
+THUMBNAIL_LEAST_OFF = 1.3
 # Parts that disagree by more than this (largest over smallest) give no measure.
 MOST_DISAGREE = 1.35
 # A part shorter than this many pixels is too short to measure (one pixel off is 10%).
@@ -115,6 +140,11 @@ class BodyScale:
     parts: dict[str, float]
     picked: str
     person: str
+
+    @property
+    def rough(self) -> bool:
+        """Measured by the thumbnail alone: resized only when far off."""
+        return self.picked == THUMBNAIL
 
     def form(self) -> dict[str, object]:
         return {
@@ -149,7 +179,10 @@ def scale_of(measured: Measured, width: int, height: int) -> BodyScale | str:
     # A fingertip is the least sure part (a few pixels across; a thumb or a little finger
     # differs by half), so it is never used.
     parts.pop("fingertip", None)
+    thumbnail = parts.pop(THUMBNAIL, None)
     if not parts:
+        if thumbnail is not None:
+            return BodyScale(thumbnail, {THUMBNAIL: thumbnail}, THUMBNAIL, measured.person)
         return "no part of the person could be measured"
     # A part off the others (a hand turned side-on, a neck half hidden) is dropped, farthest
     # from the median first, while the rest disagree and at least two would remain.
@@ -245,14 +278,14 @@ def size_drawn(job: Job, key: str, mm: float) -> DrawnSizing | None:
     true = mm / 10 * scale.per_cm
     goal = new_place.floored(now, true) / now
     record.update(true_px=round(true, 1), s_asked=round(true / now, 3), s_done=1.0)
-    if abs(goal - 1) <= new_place.BODY_TOLERANCE:
+    if new_place.near_enough(goal, by_person=True, rough=scale.rough):
         return DrawnSizing(key, f"In this picture {new_place.ABOUT_RIGHT}.", record)
     if goal > 1:
         # Prototype (X): a drawn product is only shrunk; one drawn too small stays as drawn
         # and nothing is said, as before the body measure.
         record["why_not"] = "drawn pictures are only shrunk"
         return DrawnSizing(key, "", record)
-    beside = " next to the person as drawn"
+    beside = new_place.beside_person(rough=scale.rough)
     rgb = np.asarray(picture, np.uint8)
     warped = new_place.warp_box(rgb, (left, top, right, bottom), goal)
     if isinstance(warped, str):
