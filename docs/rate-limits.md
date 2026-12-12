@@ -22,6 +22,7 @@ Sources: **API** = returned by the service itself (rate-limit headers on one che
 - Creatify: no known cap; everything fires at once.
 - Page photos: a page's picked photos download eight at once (`backend/jobs/work.py:PAGE_PHOTO_DOWNLOADS`), then up to 12 face-note calls at once for one page, then up to 12 label calls at once (`backend/jobs/threads.py:page_photo_answers`). Both calls run on the vision deployment (`gpt-6.2-sol`, 7,000,000 tokens a minute), so a page's burst is far below its limit.
 - Chats at once: a limited account (free ad limit on, not staff) may have 2 chats working at the same time (`backend/accounts/ad_limit.py:CHATS_AT_ONCE`). An owner action that would start a third is refused with 409 `chats_at_once`; a chat already working, staff and the machine key are never refused. "Working" is `backend/agents/tasks.py:working_chats`, which `ONE_AD_AT_A_TIME` reads too.
+- Picture pacing is counted per database: a test bench database (`docs/fast-tests.md`) paces itself apart from deployed machines, though all share the one OpenAI account's limit.
 
 `scripts/ad-runs/run.py` still starts ads 20 s apart; that spacing is no longer needed for Firecrawl. The app uses Postgres for shared limits across every ad and worker. A durable row keeps the next allowed start for paced services. Connection-held advisory locks cap concurrency and return a dead worker's slots automatically.
 

@@ -237,6 +237,8 @@ def test_a_producer_that_asks_the_owner_ends_its_try_with_the_question(
             "same_as_saved": "not compared",
             "differences": [],
             "error": QUESTION,
+            "seconds": None,
+            "played": [],
             "try_number": 1,
             "ad": None,
             "scene": None,

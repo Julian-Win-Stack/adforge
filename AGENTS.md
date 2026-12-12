@@ -46,12 +46,14 @@ A required box may refuse a blank, but never judges what is written in it. A con
 - Two pytest runs at once need different `DATABASE_URL` database names.
 - Tests read developer notices with `recorded()` in `backend/tests/conftest.py`.
 - A real test run starts from a first chat message (just the product link) with `QUALITY_CHECKS` on, and fakes only the paid step not under test, never in pushed code.
+- **Testing an idea about how ads are made: cheapest test first** (Julian, Dec 11 2026): one step on saved chats (`bench_resend`, `bench_redo`), then from the Ideas card with filming off (`bench_continue`), and one full ad only at the end. Commands and rules of method: [Fast tests](docs/fast-tests.md).
 - **No new evals or eval cases unless Julian asks**, in a spec, ticket or build. Test new AI behaviour with chat tests and a prototype he judges. Old evals stay in `backend/evals/`.
 
 ## Running and deploying
 
 - Local: `docker compose up` (Postgres, Redis, Django, one Celery worker, beat, Vite). Use `.env.example` for settings. Never commit `.env` or any key. Sentry's DSN (`SENTRY_DSN`) lives only in `.env`.
 - Azure (production and paid test runs): setup in `deploy/README.md`; getting on the VM, deploying and running ads there in `docs/azure.md`; run scripts in `scripts/ad-runs/`; API rate limits in `docs/rate-limits.md`.
+- **Reading a machine's data (chats, pictures, clips, status): over the app's HTTPS API, never through Azure run-command output** (Julian, Dec 11 2026: 4 KB a call, slow, and polling by run command jammed the test machine). Read the machine's key once with one run command, keep it out of chat and the repo, then use `bench_fetch` and `scripts/ad-runs/`: `docs/azure.md`, "Reading a test machine from elsewhere".
 - **Never start a second Celery worker or restart the worker while ads are being made**: worker startup reconciles running steps and resumes checkpointed work (`carry_on_after_the_worker_starts` in `backend/agents/tasks.py`). `deploy.sh` checks first.
 - **Paid runs (evals and test ads):** copy saved runs as whole folders; watch the run's `STOP:` lines and tell Julian at once.
 - Paid services: the Producer runs on Claude Opus 5.5 through the Anthropic API, paid by Julian without credits. The other OpenAI text and vision jobs use Azure OpenAI when its keys are set. Julian pays for Azure too. Keep usage reasonable. Other paid services include OpenAI pictures, Creatify/Boreal-H3 scene clips, Firecrawl, ElevenLabs and fal.
