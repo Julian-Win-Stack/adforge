@@ -1,5 +1,7 @@
 """Fit, edit and preview a starting picture or make the scene's end frame."""
 
+import math
+
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -137,7 +139,10 @@ class UseShopPhoto(AdTool, PhotoFit):
                     "product. Write the scene in place_and_light, or give the scene a "
                     "product_setting."
                 )
-            laid = self.laid(original)
+            mm = self.true_size(scene.job)
+            if mm is not None and self.frame_shows_cm is None:
+                return Refused(new_place_photo.FRAME_CM_BLANK.format(mm=mm))
+            laid = self.laid(original, scene.job)
             changes = [self.ignored_note(original), *(laid.changed if laid else ())]
         elif self.fit_used(original) is None:
             plain = new_place_photo.is_plain(original)
@@ -274,7 +279,16 @@ class UseShopPhoto(AdTool, PhotoFit):
                     f"keeps {floor}."
                 )
             tall = new_place_photo.cut_product_height(original, laid.share)
-            if tall is not None:
+            if laid.frame_cm is not None:
+                # Prototype (true size): code set the width from frame_shows_cm.
+                narrower = ""
+                if widest is not None:
+                    wider = math.ceil(laid.frame_cm * laid.share * 100 / widest)
+                    narrower = (
+                        f" Code laid it at its true size for frame_shows_cm "
+                        f"{laid.frame_cm:g}; with frame_shows_cm {wider} or more it keeps {floor}."
+                    )
+            elif tall is not None:
                 # Prototype: a worn or held photo is laid as a cut around the product.
                 kept = (
                     new_place_photo.cut_product_height(original, widest / 100)

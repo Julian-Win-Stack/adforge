@@ -63,7 +63,8 @@ IN_SCENE_FACT = (
     "real_product_in_scene puts the shop's real product into a scene the picture model draws "
     "around it, people allowed: code cuts the product out of a sharp shop photo (the product "
     "alone on any background, or worn or held: then only the product is cut, without skin, "
-    "fingers or the chain), lays it in the frame where photo_width and photo_middle say, the "
+    "fingers or the chain), lays it in the frame at the size frame_shows_cm makes (photo_width "
+    "when the product's real size is unknown) and where photo_middle says, the "
     "picture model draws the scene you write in place_and_light around it, and code pastes the "
     "photo's own pixels of the product's solid body back over the model's copy. A chain, cord or "
     "strap is drawn by the model so it fits the scene, and so are the person, pose, place and "
@@ -233,9 +234,67 @@ def cut_product_height(original: library.LibraryEntry, share: float) -> int | No
 CUT_WIDTH_FACT = (
     "For a worn or held photo with real_product_in_scene, the photo laid is a square cut "
     "around the product (its main part's longer side is about 60 percent of the cut), not the "
-    "whole photo, so photo_width sets the product's own size: at 10 percent of the frame's "
-    "width the main part is about 65 px long, at 30 percent about 195 px."
+    "whole photo. When the product's real size is known, frame_shows_cm sets its size, not "
+    "photo_width."
 )
+
+# Prototype (true size): the agent says how many cm of the real scene the frame's width shows
+# where the product is, and code lays the product at the length its real millimetres make there.
+FRAME_CM_FACT = (
+    "With real_product_in_scene, for a product whose real size is known: how many centimetres "
+    "of the real scene the frame's width shows where the product is. Code lays the product at "
+    "the size its real millimetres make at that framing and tells the picture model the same "
+    "scale, so people, hands and faces are drawn to it; photo_width is then not used for size. "
+    "As a guide: fingertips about 8, a hand about 15, a neck and collarbones about 25, head and "
+    "shoulders about 45, waist up about 70, two people side by side about 120."
+)
+FRAME_CM_BLANK = (
+    "Give frame_shows_cm: how many centimetres of the real scene the frame's width shows where "
+    "the product is (a neck and collarbones about 25, head and shoulders about 45). Code lays "
+    "the real product at the size its {mm:g} mm make at that framing."
+)
+LEAST_FRAME_CM = 3.0
+MOST_FRAME_CM = 400.0
+# The product is never laid shorter than this (frame pixels): below it the cut-out shrinks to a
+# blob that neither the picture model nor the line-up can hold as a product.
+LEAST_PRODUCT_PX = 6
+# Under this length the product's design can't show; the answer says so.
+SMALL_PRODUCT_PX = 20
+# Typical adult sizes (cm across) told to the picture model as shares of the frame's width.
+BODY_SIZES = (
+    ("fingertip", 1.6),
+    ("hand across the palm", 8.0),
+    ("neck", 11.0),
+    ("head", 15.0),
+    ("shoulders", 40.0),
+)
+
+
+def product_mm(job: Job) -> float | None:
+    """The product's main part's longest side in millimetres, when the page gives it."""
+    mm = (job.product.product_look_parts or {}).get("longest_side_mm")
+    if isinstance(mm, bool) or not isinstance(mm, int | float) or mm <= 0:
+        return None
+    return float(mm)
+
+
+def scale_line(frame_cm: float) -> str:
+    """The scale in body terms for the picture model: the two or three adult sizes that fit
+    the framing, as shares of the frame's width."""
+    fitting = [(name, cm) for name, cm in BODY_SIZES if cm / frame_cm <= 1.0]
+    named = sorted(fitting, key=lambda each: -each[1])[:3]
+    if not named:
+        named = [BODY_SIZES[0]]
+    shares = "; ".join(
+        f"{name} (about {cm:g} cm) about {round(cm / frame_cm * 100)}%" for name, cm in named
+    )
+    return (
+        f" The frame's width shows about {frame_cm:g} cm of the real scene, so these parts of "
+        f"an adult span this much of the frame's width: {shares}. "
+        "Draw every person, hand and face at that scale, "
+        "and keep the product exactly the size and place it has on the canvas: that is its "
+        "real size."
+    )
 
 
 def is_plain(original: library.LibraryEntry) -> bool:
@@ -259,6 +318,8 @@ class Laying:
     centre_y: int
     size: tuple[int, int]
     changed: tuple[str, ...] = ()
+    # Prototype (true size): the frame's width in real cm when code set the size from it.
+    frame_cm: float | None = None
 
     @property
     def placed(self) -> new_place.Placed:
@@ -318,6 +379,63 @@ def laying(
     return Laying(percent / 100, centre_y, size, tuple(changed))
 
 
+def true_size_laying(
+    original: library.LibraryEntry,
+    mm: float,
+    frame_cm: float,
+    width: int | None,
+    middle: int | None,
+) -> Laying | None:
+    """Prototype (true size): the photo laid so its product's solid body (the body that is
+    pasted) is as long as `mm` makes it in a frame whose width shows `frame_cm` of the real
+    scene; None when the photo cannot be opened (making it says why)."""
+    try:
+        size = real_photo.opened(original.file).size
+    except OSError, PIL.Image.DecompressionBombError:
+        return None
+    _, body = product_cut_out.body_of(original.file)
+    rows, columns = np.nonzero(body)
+    if not len(rows):
+        return None
+    longest = max(int(rows.max() - rows.min()) + 1, int(columns.max() - columns.min()) + 1)
+    changed: list[str] = []
+    cm = min(max(frame_cm, LEAST_FRAME_CM), MOST_FRAME_CM)
+    if cm != frame_cm:
+        changed.append(
+            f"Code set frame_shows_cm to {cm:g}: a frame's width shows between "
+            f"{LEAST_FRAME_CM:g} and {MOST_FRAME_CM:g} cm of a real scene."
+        )
+    wanted = mm / 10 / cm * FRAME_WIDTH
+    target = min(max(wanted, LEAST_PRODUCT_PX), FRAME_WIDTH)
+    share = min(target * size[0] / (longest * FRAME_WIDTH), MOST_WIDTH / 100)
+    centre_y = 50 if middle is None else min(max(middle, 0), 100)
+    if middle is not None and centre_y != middle:
+        changed.append(f"Code set photo_middle to {centre_y}.")
+    laid = Laying(share, centre_y, size, (), cm)
+    length = round(longest * laid.placed.width / size[0])
+    changed.append(
+        f"Code laid the product {length} px long: its real {mm:g} mm in a frame showing {cm:g} cm."
+    )
+    if wanted > FRAME_WIDTH or length < round(target) - 1:
+        changed.append(
+            f"At this framing the real product would be {round(wanted)} px long, more than "
+            "the photo laid at the frame's full width gives, so it is laid at full width."
+        )
+    elif wanted < LEAST_PRODUCT_PX:
+        changed.append(
+            f"At this framing the real product would be under {LEAST_PRODUCT_PX} px, so code "
+            f"laid it at {LEAST_PRODUCT_PX} px."
+        )
+    if length < SMALL_PRODUCT_PX:
+        changed.append(
+            f"At this framing the real product is only {length} px long, so its design can't "
+            "show; a closer framing (fewer cm) shows it."
+        )
+    if width is not None:
+        changed.append("photo_width was not used: frame_shows_cm sets the size.")
+    return Laying(share, centre_y, size, tuple(changed), cm)
+
+
 def _drawn(
     call: ToolCall,
     step: SceneStep,
@@ -360,6 +478,7 @@ def _drawn(
             laid.centre_y,
             people=people,
             no_people=not in_scene,
+            scale=scale_line(laid.frame_cm) if laid.frame_cm is not None else None,
             drawn_before=str(drawn.output["file"]) if drawn and drawn.output else None,
             before_drawing=partial(mark_picture_request, step),
             on_drawing=on_drawing,

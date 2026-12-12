@@ -161,6 +161,7 @@ def make(
     *,
     people: Sequence[tuple[str, str]] = (),
     no_people: bool = True,
+    scale: str | None = None,
     drawn_before: str | None = None,
     before_drawing: Callable[[str], None] | None = None,
     on_drawing: Callable[[], None] | None = None,
@@ -169,7 +170,8 @@ def make(
 ) -> NewPlace:
     """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
     `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
-    the scene shows, sent after the frame; `no_people` asks for none. `drawn_before` reuses a
+    the scene shows, sent after the frame; `no_people` asks for none, else `scale` (the
+    frame's real scale in body terms) or the product's real size is told. `drawn_before` reuses a
     picture the model drew for this call before. `before_drawing` is given the request just
     before the paid call and `on_drawing` called as it starts; the result is saved once under
     `checkpoint_key` when one is given. `locate` boxes the model's copy in the drawing when
@@ -184,7 +186,7 @@ def make(
     lines = "".join(f" Image {number}: {line}" for number, (_, line) in enumerate(people, start=2))
     prompt = (
         CUT_OUT_PROMPT
-        + (NO_PEOPLE if no_people else _real_size(job))
+        + (NO_PEOPLE if no_people else scale or _real_size(job))
         + lines
         + "\nScene: "
         + " ".join(place_and_light.split())

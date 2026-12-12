@@ -136,12 +136,15 @@ class PhotoFit(BaseModel):
         description=f"For a plain photo or real_product_in_scene: how much of the frame's width "
         f"the photo takes, in percent ({new_place_photo.LEAST_WIDTH}-{new_place_photo.MOST_WIDTH}"
         f", down to {new_place_photo.LEAST_WIDTH_IN_SCENE} with real_product_in_scene; default "
-        f"{new_place_photo.MOST_WIDTH}). It sets how big the product is in the picture: the "
+        f"{new_place_photo.MOST_WIDTH}). With real_product_in_scene and a product whose real "
+        "size is known, frame_shows_cm sets the size and this box is not used. Otherwise it "
+        "sets how big the product is in the picture: the "
         "product takes the share of the photo's width it takes in the photo. Narrower leaves "
         "more room for the place around the product and holds more of the photo's own pixels "
         "across the frame. A photo whose product reaches its left or right edge takes the full "
         f"width. {new_place_photo.CUT_WIDTH_FACT} {VIDEO_FACT}",
     )
+    frame_shows_cm: float | None = Field(default=None, description=new_place_photo.FRAME_CM_FACT)
     photo_middle: int | None = Field(
         default=None,
         description="For a plain photo or real_product_in_scene: where the photo's middle sits, "
@@ -194,8 +197,20 @@ class PhotoFit(BaseModel):
             "light around it."
         )
 
-    def laid(self, original: library.LibraryEntry) -> new_place_photo.Laying | None:
-        """How the photo is laid for a new place, as the call asks."""
+    def true_size(self, job: Job) -> float | None:
+        """Prototype: the product's real millimetres when code sets its size in the scene."""
+        if not self.real_product_in_scene:
+            return None
+        return new_place_photo.product_mm(job)
+
+    def laid(self, original: library.LibraryEntry, job: Job) -> new_place_photo.Laying | None:
+        """How the photo is laid for a new place, as the call asks: with real_product_in_scene
+        and the product's real size known, at its true size for frame_shows_cm."""
+        mm = self.true_size(job)
+        if mm is not None and self.frame_shows_cm is not None:
+            return new_place_photo.true_size_laying(
+                original, mm, self.frame_shows_cm, self.photo_width, self.photo_middle
+            )
         least = (
             new_place_photo.LEAST_WIDTH_IN_SCENE
             if self.real_product_in_scene
@@ -375,7 +390,7 @@ class PhotoFit(BaseModel):
         """The plain photo's real product in the place and light the call writes."""
         scene = step.scene
         number = original.number
-        laid = self.laid(original)
+        laid = self.laid(original, scene.job)
         try:
             if laid is None:
                 raise real_photo.PixelsNotPasted("the photo file could not be opened")
