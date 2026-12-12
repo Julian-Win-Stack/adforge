@@ -8,6 +8,7 @@ shifted toward the copy's light so the room's warmth and soft shadows stay on it
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 
 import cv2
 import numpy as np
@@ -164,13 +165,19 @@ def make(
     before_drawing: Callable[[str], None] | None = None,
     on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
+    locate: Locate | None = None,
 ) -> NewPlace:
     """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
     `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
     the scene shows, sent after the frame; `no_people` asks for none. `drawn_before` reuses a
     picture the model drew for this call before. `before_drawing` is given the request just
     before the paid call and `on_drawing` called as it starts; the result is saved once under
-    `checkpoint_key` when one is given."""
+    `checkpoint_key` when one is given. `locate` boxes the model's copy in the drawing when
+    nothing else finds it (by default the vision finder, for a job)."""
+    if locate is None and job is not None:
+        from agents.scene_agent import zoomed_guide
+
+        locate = partial(zoomed_guide.find_copy_box, job, photo)
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
     placed = placement(picture.size, share, centre_y)
     soft, body = product_cut_out.body_of(photo)
@@ -231,12 +238,17 @@ def make(
         if anyway is None:
             # No loose fit, or one that doesn't sit on the copy (a few chance matches over the
             # whole frame): lined up by its outline instead.
-            shaped = shape_fit(own, body, scene, start)
+            shaped = shape_or_boxed_fit(own, body, scene, start, locate, key)
             if isinstance(shaped, str):
                 return as_drawn(f"{why}; {shaped}")
-            fit = shaped
+            fit, shaped_how = shaped
+            where = (
+                ""
+                if shaped_how == "by its outline"
+                else " inside the box where a vision check saw the model's copy"
+            )
             by_shape = (
-                f"too few matching points, so it was lined up by its outline "
+                f"too few matching points, so it was lined up by its outline{where} "
                 f"({fit.error:.1f} px off the drawing's edges); "
             )
             anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
@@ -255,7 +267,7 @@ def make(
                 f"{by_shape}the real product was pasted there and the copy's leftover beside "
                 f"it was covered ({leftover:.0%} of the product's area)"
             )
-            how = f"by its outline, after: {why}"
+            how = f"{shaped_how}, after: {why}"
         else:
             loose = (
                 f"the model's copy didn't line up at one same-shape fit{off}, so the real "
@@ -462,7 +474,13 @@ def paste_again(
 
 
 def find_and_paste(
-    photo_key: str, body_key: str, scene_key: str, near: Floats, *, name: str
+    photo_key: str,
+    body_key: str,
+    scene_key: str,
+    near: Floats,
+    *,
+    name: str,
+    locate: Locate | None = None,
 ) -> tuple[str, Floats, str] | str:
     """In a picture the model made from a pasted one (an edit or an end picture), find its copy
     of the product body near `near` (else over the whole frame) and paste the real pixels over
@@ -480,14 +498,15 @@ def find_and_paste(
         loose is None or paste_anyway(own, body, scene, loose.matrix)[0] is None
     ):
         # Too few matching points (a small plain product): lined up by its outline instead.
-        shaped = shape_fit(own, body, scene, near)
+        shaped = shape_or_boxed_fit(own, body, scene, near, locate, scene_key)
         if isinstance(shaped, str):
             return f"{found}; {shaped}"
-        anyway, leftover = paste_anyway(own, body, scene, shaped.matrix)
+        fit, shaped_how = shaped
+        anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
         if anyway is None:
             return f"{found}; the copy's leftover would be {leftover:.0%} of the product's area"
         picture = PIL.Image.fromarray(np.ascontiguousarray(anyway[:, :, ::-1]))
-        return save_picture(picture, name), shaped.matrix, f"by its outline, after: {found}"
+        return save_picture(picture, name), fit.matrix, f"{shaped_how}, after: {found}"
     if isinstance(found, str):
         return found
     if found.error > most_error(body, found.matrix):
@@ -851,6 +870,9 @@ LEFTOVER_GROW = 0.02
 # soft copy drawn a little larger leaves such a rim (a 38 px cross: 76% of its area, 4.8 px
 # thick); a rim that thin is covered from right beside it.
 MOST_LEFTOVER_SHARE = 0.5
+# Pieces of leftover not touching the real body and smaller than this share of its area are
+# taken as the surface's texture (a pendant on freckled skin: 60% leftover, most of it specks).
+LEFTOVER_SPECK_SHARE = 0.03
 MOST_RIM = 6.0
 RIM_SHARE = 95
 
@@ -947,6 +969,12 @@ def _leftover(scene: Pixels, photo: Pixels, body: Pixels, real: Pixels) -> Pixel
     count, labels = cv2.connectedComponents(copy)
     running = np.unique(labels[copy.astype(bool) & ~near])
     kept = (labels > 0) & ~np.isin(labels, running)
+    # A small speck apart from the real body is the skin's or cloth's own texture (freckles,
+    # dark pores read as the product's dark reflections), not the copy: left as it is.
+    touching = np.unique(labels[cv2.dilate(real, np.ones((5, 5), np.uint8)) > 0])
+    sizes = np.bincount(labels.ravel(), minlength=count)
+    specks = np.nonzero(sizes < LEFTOVER_SPECK_SHARE * float(real.sum()))[0]
+    kept &= ~(np.isin(labels, specks) & ~np.isin(labels, touching))
     grow = max(2, round((ys.max() - ys.min()) * LEFTOVER_GROW))
     grown = (
         cv2.dilate(
@@ -1151,6 +1179,85 @@ def _copy_cover(photo: Pixels, body: Pixels, scene: Pixels, matrix: Floats) -> f
     _, _, centres = cv2.kmeans(sample, 6, None, criteria, 2, cv2.KMEANS_PP_CENTERS)
     nearest = np.min(np.linalg.norm(inside[:, None, :] - centres[None, :, :], axis=2), axis=1)
     return float((unlike & (nearest < LEFTOVER_PRODUCT_COLOUR)).mean())
+
+
+# Prototype (real product in scene): finds the box (shares of the frame) of the model's copy in
+# a drawing, given the drawing's file key; None when it finds none.
+Locate = Callable[[str], tuple[float, float, float, float] | None]
+# When the copy can't be found by points or by look over the whole drawing (a small copy drawn
+# far from where it was laid, or at a size the look search doesn't try: one cross copy at 0.2 of
+# its laid size and 230 px away, one pendant at 1.3 and 250 px away), the vision finder boxes
+# it and the outline is fitted there only, at these sizes of the size the box implies (its box
+# leaves out a chain or bail the cut-out body may keep).
+BOXED_SIZES = np.arange(0.6, 1.45, 0.1)
+# The fitted body's middle must lie inside the finder's box grown by this share of its side.
+BOXED_MARGIN = 0.25
+
+
+def boxed_fit(
+    photo: Pixels, body: Pixels, scene: Pixels, box: tuple[float, float, float, float]
+) -> _Fit | str:
+    """The outline lined up on the drawing's edges inside `box` (shares of the frame: left,
+    top, right, bottom), where the vision finder saw the model's copy; accepted on the same
+    terms as `shape_fit`, counting the copy's pixels there. The fit, or why not."""
+    height, width = scene.shape[:2]
+    left, top, right, bottom = box[0] * width, box[1] * height, box[2] * width, box[3] * height
+    middle_x, middle_y = (left + right) / 2, (top + bottom) / 2
+    ys, xs = np.nonzero(body > 127)
+    body_side = float(max(xs.max() - xs.min(), ys.max() - ys.min()) + 1)
+    side = max(right - left, bottom - top, 2.0)
+    grow = BOXED_MARGIN * side
+    outline = _outline(body)
+    tried: list[tuple[Floats, float, float]] = []
+    for size in BOXED_SIZES:
+        matrix, off = _outline_fit(
+            outline, body, scene, side / body_side * size, middle_x, middle_y
+        )
+        x0, y0, x1, y1 = box_in_frame(body, matrix)
+        fitted_x, fitted_y = (x0 + x1) / 2, (y0 + y1) / 2
+        if not (
+            left - grow <= fitted_x <= right + grow and top - grow <= fitted_y <= bottom + grow
+        ):
+            continue
+        tried.append((matrix, off, _copy_cover(photo, body, scene, matrix)))
+    good = [t for t in tried if t[1] <= SHAPE_MOST_OFF and t[2] >= SHAPE_LEAST_COVER]
+    if good:
+        matrix, off, _ = min(good, key=lambda t: t[1])
+        return _Fit(matrix, off, len(outline))
+    if not tried:
+        return "in the box where the copy was seen, no outline fit stayed inside it"
+    _, off, cover = min(tried, key=lambda t: t[1])
+    return (
+        f"in the box where the copy was seen, the closest outline was {off:.1f} px off the "
+        f"drawing's edges and {cover:.0%} of it on the copy"
+    )
+
+
+def shape_or_boxed_fit(
+    photo: Pixels,
+    body: Pixels,
+    scene: Pixels,
+    start: Floats,
+    locate: Locate | None,
+    scene_key: str,
+) -> tuple[_Fit, str] | str:
+    """`shape_fit`; when it finds nothing and a finder is given, `boxed_fit` inside the box
+    the finder gives for the drawing at `scene_key`. The fit and how, or why not."""
+    shaped = shape_fit(photo, body, scene, start)
+    if not isinstance(shaped, str):
+        return shaped, "by its outline"
+    if locate is None:
+        return shaped
+    try:
+        box = locate(scene_key)
+    except Exception as error:  # the finder is extra: a failed call keeps the drawing
+        return f"{shaped}; the copy finder failed ({type(error).__name__})"
+    if box is None:
+        return f"{shaped}; the copy finder saw no copy"
+    boxed = boxed_fit(photo, body, scene, box)
+    if isinstance(boxed, str):
+        return f"{shaped}; {boxed}"
+    return boxed, "by its outline inside the box where the copy finder saw it"
 
 
 def shape_fit(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> _Fit | str:

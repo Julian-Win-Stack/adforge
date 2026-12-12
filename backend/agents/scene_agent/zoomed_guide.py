@@ -151,6 +151,41 @@ def find_main_part(job: Job, key: str, number: int) -> product_look.Box | None:
     return _find_in_photo(job, key, number)
 
 
+FIND_COPY_INSTRUCTIONS = """Image 1 is the shop's photo of the product named in the
+handoff. Image 2 is a picture with a copy of that product drawn into it, maybe at another size,
+place or turn, and maybe small. Find the copy in Image 2. Give a tight box around its main part
+only: the part that carries its shape (such as a pendant, a charm or the head of a tool),
+leaving out any chain, cord or strap that leads to it. Give it as shares of Image 2's width and
+height, 0 to 1 (left, top, right, bottom). If no copy of the product is in Image 2, give a box
+of zero size."""
+
+
+class _FindCopyHandoff(Handoff):
+    product_name: str
+
+
+def find_copy_box(
+    job: Job, photo_key: str, picture_key: str
+) -> tuple[float, float, float, float] | None:
+    """Prototype (real product in scene): the box (shares of the picture: left, top, right,
+    bottom) of the product's copy that the picture model drew in `picture_key`, from the
+    product's photo at `photo_key`; None when not found (one vision call, paid once)."""
+    box = call_model(
+        job=job,
+        purpose=PURPOSE,
+        instructions=FIND_COPY_INSTRUCTIONS,
+        handoff=_FindCopyHandoff(product_name=product_card.card_of(job).name),
+        output=product_look.Found,
+        images=[Image("Image 1", photo_key), Image("Image 2", picture_key)],
+        pay_once=True,
+    ).box
+    left, right = sorted((max(0.0, box.left), min(1.0, box.right)))
+    top, bottom = sorted((max(0.0, box.top), min(1.0, box.bottom)))
+    if right - left < 0.002 or bottom - top < 0.002:
+        return None
+    return left, top, right, bottom
+
+
 def _record_key(job: Job) -> str:
     return f"products/{job.product_id}/zoom-guides/record.json"
 

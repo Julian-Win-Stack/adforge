@@ -571,6 +571,7 @@ def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str
         key,
         np.asarray(form["matrix"], np.float32),
         name=name,
+        locate=partial(zoomed_guide.find_copy_box, source.job, str(form["pasted_photo"])),
     )
     if isinstance(found, str):
         return found
