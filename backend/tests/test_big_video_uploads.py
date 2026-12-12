@@ -32,10 +32,14 @@ def checked_product(saved_plan: None) -> None:
     job.product.save(update_fields=["page_html_key", "page_text"])
 
 
-def wide_video(width: int, height: int, seconds: float = 1.0) -> bytes:
-    """A real H.264 video with sound, `width` x `height`, `seconds` long."""
+def wide_video(
+    width: int, height: int, seconds: float = 1.0, *, turned: int = 0, as_name: str = "wide.mp4"
+) -> bytes:
+    """A real video with sound, `width` x `height` as stored, `seconds` long, that a phone
+    says to play turned by `turned` degrees."""
+    codec = ["-c:v", "libvpx-vp9", "-c:a", "libopus"] if as_name.endswith(".webm") else []
     with tempfile.TemporaryDirectory() as folder:
-        made = f"{folder}/wide.mp4"
+        made = f"{folder}/{as_name}"
         subprocess.run(
             [
                 settings.FFMPEG,
@@ -52,19 +56,24 @@ def wide_video(width: int, height: int, seconds: float = 1.0) -> bytes:
                 "sine=frequency=440:sample_rate=44100",
                 "-t",
                 str(seconds),
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
+                *(codec or ["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]),
                 "-pix_fmt",
                 "yuv420p",
-                "-c:a",
-                "aac",
                 made,
             ],
             check=True,
             capture_output=True,
         )
+        if turned:
+            # As a phone saves it: the picture as filmed, and how far to turn it when played.
+            upright = f"{folder}/turned-{as_name}"
+            subprocess.run(
+                [settings.FFMPEG, "-nostdin", "-loglevel", "error", "-display_rotation"]
+                + [str(turned), "-i", made, "-c", "copy", upright],
+                check=True,
+                capture_output=True,
+            )
+            made = upright
         return Path(made).read_bytes()
 
 
@@ -89,12 +98,17 @@ def probed(key: str) -> dict[str, object]:
 
 
 def send_video(
-    fake_model: FakeModel, api: APIClient, session_id: str, name: str, content: bytes
+    fake_model: FakeModel,
+    api: APIClient,
+    session_id: str,
+    name: str,
+    content: bytes,
+    content_type: str = "video/mp4",
 ) -> Attachment:
     fake_model.respond("produce", turn(says="Thanks."))
     sent = api.post(
         f"/api/sessions/{session_id}/messages/",
-        {"text": "Here is my video.", "videos": [SimpleUploadedFile(name, content, "video/mp4")]},
+        {"text": "Here is my video.", "videos": [SimpleUploadedFile(name, content, content_type)]},
         format="multipart",
     )
     assert sent.status_code == 201, sent.json()
@@ -104,7 +118,8 @@ def send_video(
 def test_a_video_over_100_mb_is_accepted_and_saved(
     fake_model: FakeModel, api: APIClient, session_id: str
 ) -> None:
-    big = b"\0" * 101_000_000
+    # A real short clip, padded past the old 100 MB limit: ffprobe still reads it.
+    big = piece(2.0) + b"\0" * 101_000_000
 
     attachment = send_video(fake_model, api, session_id, "big.mp4", big)
 
@@ -201,3 +216,61 @@ def test_a_failed_shrink_keeps_the_original_and_records_a_notice(
     [(level, text)] = recorded(api, session_id, kind=notices.OWNER_VIDEO_NOT_SHRUNK.name)
     assert level == "problem"
     assert "couldn't be made smaller" in text
+
+
+def test_the_smaller_copy_is_saved_at_near_source_quality(
+    fake_model: FakeModel, api: APIClient, session_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wide = wide_video(2160, 3840)
+    ran: list[list[str]] = []
+    run = subprocess.run
+
+    def watched(arguments: list[str], **given: object) -> object:
+        ran.append([str(each) for each in arguments])
+        return run(arguments, **given)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(subprocess, "run", watched)
+
+    send_video(fake_model, api, session_id, "tall.mp4", wide)
+
+    [encode] = [each for each in ran if "libx264" in each]
+    assert int(encode[encode.index("-crf") + 1]) <= 18
+    slow_enough = {"medium", "slow", "slower", "veryslow", "placebo"}
+    assert encode[encode.index("-preset") + 1] in slow_enough
+
+
+@pytest.mark.real_ffmpeg
+def test_a_phone_video_turned_upright_is_shrunk_by_its_upright_size(
+    fake_model: FakeModel, api: APIClient, session_id: str
+) -> None:
+    # Stored wide, played tall: upright it is 2160 x 3840, so half size covers the frame.
+    attachment = send_video(
+        fake_model, api, session_id, "phone.mp4", wide_video(3840, 2160, turned=90)
+    )
+
+    stored = probed(attachment.file)
+    assert (stored["width"], stored["height"]) == (1080, 1920)
+
+
+def test_a_big_webm_is_kept_as_sent_and_says_why(
+    fake_model: FakeModel, api: APIClient, session_id: str
+) -> None:
+    webm = wide_video(2160, 3840, as_name="tall.webm")
+
+    attachment = send_video(fake_model, api, session_id, "tall.webm", webm, "video/webm")
+
+    assert file_store.read(attachment.file) == webm
+    [(_, text)] = recorded(api, session_id, kind=notices.OWNER_VIDEO_NOT_SHRUNK.name)
+    assert "WebM can't hold H.264" in text
+
+
+def test_a_video_too_long_to_watch_is_not_shrunk(
+    fake_model: FakeModel, api: APIClient, session_id: str, settings: object
+) -> None:
+    settings.WATCH_VIDEO_MOST_SECONDS = 1  # type: ignore[attr-defined]
+    wide = wide_video(2160, 3840, seconds=2.0)
+
+    attachment = send_video(fake_model, api, session_id, "long.mp4", wide)
+
+    assert file_store.read(attachment.file) == wide
+    assert recorded(api, session_id, kind=notices.OWNER_VIDEO_NOT_SHRUNK.name) == []
