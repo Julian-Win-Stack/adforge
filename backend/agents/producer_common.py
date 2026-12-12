@@ -6,6 +6,7 @@ from datetime import datetime
 from django.db.models import QuerySet
 from pydantic import Field
 
+from chat import messages
 from chat.models import Message
 from gateway.types import Image
 from jobs import notices
@@ -33,6 +34,21 @@ def whole_ad_reminder(call: ToolCall, job: Job, *, saving_replan: bool = False) 
         f"\n\n{idea}Look at the whole ad against its idea. Reshape it if the change left a hole "
         "or a repeat. Never add a filler scene to make up time."
     )
+
+
+def unknown_owner_videos(call: ToolCall, named: dict[int, int | None]) -> list[str]:
+    """Each scene planned as owner footage (`named`: scene number to its owner video) names a
+    video the owner sent in this chat."""
+    wanted = {number: video for number, video in named.items() if video is not None}
+    if not wanted:
+        return []
+    videos = messages.owner_videos(call.session, through=call.read_up_to)
+    return [
+        f"Scene {number}: the chat has {owner_file_names('video', videos)}, not owner video "
+        f"{video}."
+        for number, video in wanted.items()
+        if video not in videos
+    ]
 
 
 def _owner_photos(numbers: Collection[int]) -> str:

@@ -60,6 +60,7 @@ from .producer_common import (
     _photos_in_use,
     _the_ad,
     listed_numbers,
+    unknown_owner_videos,
     whole_ad_reminder,
 )
 from .scene_agent.reference import refuse_page_video
@@ -235,6 +236,10 @@ class OneAgentEditScene(_FreeSceneChanges):
         scene = _a_planned_scene(call, self.scene, ad=self.ad)
         if self.scene_plan is None and self.overlay is None:
             return "No scene_plan or overlay was given, so nothing changed."
+        if self.scene_plan is not None and (
+            unknown := unknown_owner_videos(call, {self.scene: self.scene_plan.owner_video})
+        ):
+            raise Refused(" ".join(unknown))
 
         def edit() -> plan_edits.Edited:
             from . import one_agent_changes, one_agent_scenes
@@ -323,6 +328,8 @@ class OneAgentAddScene(_FreeSceneChanges):
             or job.scenes.exists()
         ):
             raise Refused("the ad hasn't been planned yet, so there is no plan to change.")
+        if unknown := unknown_owner_videos(call, {self.at: self.scene_plan.owner_video}):
+            raise Refused(" ".join(unknown))
         return _run_form_edit(
             call,
             job,

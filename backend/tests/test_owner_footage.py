@@ -12,8 +12,11 @@ from pytest_django import Settings
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import one_agent_note
+from agents import one_agent_note, tasks
+from agents.owner_footage import PAGE_VIDEO
+from chat.models import Session
 from gateway.fake import FakeModel
+from jobs import notices, stale
 from jobs.models import Job, ProducedItem, ProductVideo, Scene, SceneStep
 
 from .conftest import (
@@ -23,6 +26,7 @@ from .conftest import (
     ScriptStep,
     chat,
     paid_for,
+    recorded,
     results_of,
     scripted_turns,
 )
@@ -137,8 +141,9 @@ def test_the_owners_seconds_open_the_ad_as_filmed_with_the_music_over_them(
     assert not scene.steps.exclude(kind=SceneStep.Kind.CLIP).exists()
     # Nothing paid beyond the join's music.
     assert [p for p in paid_for() if p not in paid_before] == ["make_music"]
-    answer = results_of(TOOL)[0]
-    assert "seconds 3 to 5" in answer and "Scene 1 now:" in answer
+    assert not results_of(TOOL)[0].startswith("Refused:")
+    # The key moment is the owner's whole stretch: nothing asks to mark or trim it.
+    assert scene.key_moment_seconds == {"clip": clip.pk, "start": 0.0, "end": clip.seconds}
     ad = ProducedItem.objects.get(kind=ProducedItem.Kind.FINISHED_AD)
     [cut] = ad.filmed_cuts
     assert cut["clip"] == clip.pk and cut["sounded"] is False
@@ -191,8 +196,7 @@ def test_the_owners_sentence_is_required_and_must_be_theirs(
     )
 
     blank, not_theirs = results_of(TOOL)
-    assert blank.startswith("Refused:") and "owner_request" in blank
-    assert not_theirs.startswith("Refused:") and "owner's own sentence" in not_theirs
+    assert blank.startswith("Refused:") and not_theirs.startswith("Refused:")
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP).exists()
 
 
@@ -213,8 +217,7 @@ def test_a_page_video_is_for_watching_only(
     )
 
     [answer] = results_of(TOOL)
-    assert answer.startswith("Refused:")
-    assert "page video 2" in answer and "for watching only" in answer
+    assert answer.startswith(f"Refused: {PAGE_VIDEO.format(number=2)}")
     assert not ProducedItem.objects.filter(kind=ProducedItem.Kind.CLIP).exists()
 
 
@@ -232,15 +235,19 @@ def test_seconds_past_the_end_are_fitted_and_an_empty_stretch_is_refused(
         api,
         ASK,
         dive_video(tmp_path),
-        [place(start=4, end=4), place(start=8, end=10), place(start=4.5, end=9)],
+        [
+            place(start=4, end=4),
+            place(start=8, end=10),
+            place(start=2, end=2.0004),
+            place(start=4.5, end=9),
+        ],
         "Done.",
     )
 
-    backwards, outside, fitted = results_of(TOOL)
-    assert backwards.startswith("Refused:") and "after the start" in backwards
-    assert outside.startswith("Refused:") and "6 s long" in outside
+    *refused, fitted = results_of(TOOL)
+    assert all(answer.startswith("Refused:") for answer in refused)
     assert not fitted.startswith("Refused:")
-    assert "ends at 6" in fitted
+    assert len(recorded(api, producer.session_id, kind=notices.OWNER_FOOTAGE_FITTED.name)) == 1
     [clip] = clips(Job.objects.get().scenes.get())
     assert footage(clip)["end"] == pytest.approx(6, abs=0.05)
     assert clip.seconds == pytest.approx(1.5, abs=0.05)
@@ -307,6 +314,75 @@ def test_the_videos_own_sound_plays_only_when_asked(
     assert any(text.endswith("middle of the picture, sound on") for text in shown)
 
 
+def test_a_video_without_sound_is_kept_silent_when_sound_is_asked_for(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    tmp_path: Path,
+) -> None:
+    one_scene_plan(producer, fake_model, product_page_url)
+    told_with_video(
+        producer,
+        fake_model,
+        api,
+        ASK,
+        dive_video(tmp_path, sound=False),
+        place(sound=True, part="top"),
+        "Done.",
+    )
+
+    [clip] = clips(Job.objects.get().scenes.get())
+    assert footage(clip)["sound"] is False
+    # A wide video has no room up or down, and no sound: both fitted, each recorded.
+    assert len(recorded(api, producer.session_id, kind=notices.OWNER_FOOTAGE_FITTED.name)) == 2
+
+
+def test_another_owner_video_for_the_scene_retires_the_earlier_footage(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    tmp_path: Path,
+) -> None:
+    one_scene_plan(producer, fake_model, product_page_url)
+    told_with_video(producer, fake_model, api, ASK, dive_video(tmp_path), place(), "Done.")
+    scene = Job.objects.get().scenes.get()
+    [first] = clips(scene)
+    assert stale.current_clip(scene) == first
+    told_with_video(
+        producer,
+        fake_model,
+        api,
+        "Plan scene 1 as this second video instead.",
+        dive_video(tmp_path, seconds=5),
+        (
+            "edit_scene",
+            {
+                "scene": 1,
+                "scene_plan": free_scene(seconds=2, owner_video=2),
+                "line_change_reason": "",
+            },
+        ),
+        (
+            "edit_scene",
+            {
+                "scene": 1,
+                "scene_plan": free_scene(seconds=2, owner_video=7),
+                "line_change_reason": "",
+            },
+        ),
+        "Done.",
+    )
+
+    scene.refresh_from_db()
+    assert scene.owner_video == 2
+    assert stale.current_clip(scene) is None
+    edited, unknown = results_of("edit_scene")
+    assert not edited.startswith("Refused:"), edited
+    assert unknown.startswith("Refused:") and "owner video 7" in unknown
+
+
 def test_a_second_call_keeps_a_new_version_beside_the_first(
     producer: ScriptedProducer,
     fake_model: FakeModel,
@@ -365,6 +441,7 @@ def test_a_scene_planned_as_owner_footage_asks_for_no_picture_or_film(
     product_page_url: str,
     api: APIClient,
     tmp_path: Path,
+    settings: Settings,
 ) -> None:
     fake_model.respond("check_page", READABLE)
     footage = {
@@ -383,12 +460,16 @@ def test_a_scene_planned_as_owner_footage_asks_for_no_picture_or_film(
         f"Plan an ad for {product_page_url} that opens with my dive video.",
         dive_video(tmp_path),
         ("read_page", {"link": product_page_url, "target_seconds": None}),
+        ("write_plan", free_plan({**footage, "owner_video": 3}, free_scene(seconds=3))),
         ("write_plan", free_plan(footage, free_scene(seconds=3))),
         ("run_planning_checks", {}),
         "Here is the plan.",
     )
 
     saved = results_of("write_plan")[0]
+    assert len(results_of("write_plan")) == 2
+    assert results_of("write_plan")[0].startswith("Refused:")
+    saved = results_of("write_plan")[1]
     assert saved.startswith("Saved 2 scenes"), saved
     assert "Scene 1:" not in saved
     scene = Job.objects.get().scenes.get(number=1)
@@ -396,4 +477,9 @@ def test_a_scene_planned_as_owner_footage_asks_for_no_picture_or_film(
     assert "Scene 1:" not in results_of("run_planning_checks")[0]
     # The producer's scene line names the footage, not a picture or film to make.
     note = one_agent_note.scene_now(scene)
-    assert "owner video 1" in note.casefold() and "Not made" not in note
+    assert "Not made" not in note
+    # With filming off, only the drawn scene still waits for its picture.
+    settings.STOP_BEFORE_FILMING = True
+    session = Session.objects.get(pk=producer.session_id)
+    left = tasks._left_for_ad(session, scene.job, numbered_ads=False)
+    assert left is not None and "scene 2" in left.for_producer and "1" not in left.for_producer

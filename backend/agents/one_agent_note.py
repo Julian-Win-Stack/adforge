@@ -226,7 +226,7 @@ def _scene_state(
     if not states and scene.owner_video is not None:
         # Planned as the owner's own footage: nothing is drawn or filmed for it.
         return [
-            f"Plays owner video {scene.owner_video} as filmed: place it with use_owner_footage.",
+            f"Plays owner video {scene.owner_video} as filmed: nothing is drawn or filmed for it.",
             *saved_labels,
         ]
     if not states:

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal
 
 from django.conf import settings
 
@@ -16,7 +16,6 @@ from adforge import file_store
 from .assembly import FRAME_HEIGHT, FRAME_RATE, FRAME_WIDTH, AssemblyFailed, has_sound, seconds_of
 
 type Part = Literal["middle", "left side", "right side", "top", "bottom"]
-PARTS: tuple[Part, ...] = get_args(Part.__value__)
 
 # Where the kept frame sits in the covered picture, as ffmpeg's crop reads x and y.
 _CROP_AT: dict[Part, tuple[str, str]] = {
@@ -36,6 +35,10 @@ SHORTEST = 1 / FRAME_RATE
 
 class CannotPlay(ValueError):
     """The stretch asked for cannot play: says why, in words for the Producer."""
+
+
+class CutFailed(CannotPlay):
+    """ffmpeg couldn't cut the stretch: a failure, not the seconds asked for."""
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,20 @@ def stretch(video: Path, start: float, end: float) -> Stretch:
         raise CannotPlay(
             f"the video is {length:g} s long, so nothing of {start:g} to {end:g} s is inside it."
         )
-    return Stretch(start=start, end=min(end, length), video_seconds=length)
+    kept = Stretch(start=start, end=min(end, length), video_seconds=length)
+    if kept.seconds < SHORTEST:
+        raise CannotPlay(
+            f"{start:g} to {end:g} s is shorter than one frame of the ad ({SHORTEST:g} s)."
+        )
+    return kept
+
+
+def has_own_sound(video: Path) -> bool:
+    """Whether the video carries a sound track; one that can't be read has none to play."""
+    try:
+        return has_sound(video)
+    except AssemblyFailed, KeyError, ValueError:
+        return False
 
 
 def has_room(video: Path, part: Part) -> bool:
@@ -86,7 +102,7 @@ def cut(video: Path, kept: Stretch, part: Part, *, sound: bool, name: str) -> st
     )
     with tempfile.TemporaryDirectory() as folder:
         out = Path(folder) / "footage.mp4"
-        audio = ["-c:a", "aac", "-b:a", "192k"] if sound and has_sound(video) else ["-an"]
+        audio = ["-c:a", "aac", "-b:a", "192k"] if sound and has_own_sound(video) else ["-an"]
         made = subprocess.run(
             [
                 settings.FFMPEG,
@@ -121,7 +137,7 @@ def cut(video: Path, kept: Stretch, part: Part, *, sound: bool, name: str) -> st
             timeout=600,
         )
         if made.returncode != 0 or not out.exists():
-            raise CannotPlay(f"the video couldn't be cut: {made.stderr.strip()[-300:]}")
+            raise CutFailed(f"the video couldn't be cut: {made.stderr.strip()[-300:]}")
         return file_store.save_file(name, out)
 
 

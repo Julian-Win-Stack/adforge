@@ -9,7 +9,7 @@ from pydantic import Field, NonNegativeFloat
 from adforge import file_store
 from chat import messages
 from chat.models import Attachment, Message, Session
-from jobs import owner_footage, work
+from jobs import notices, owner_footage, work
 from jobs.library import OWNER_FOOTAGE
 from jobs.models import ProducedItem, Scene, SceneStep
 from jobs.owner_footage import CannotPlay, Part
@@ -98,25 +98,47 @@ class UseOwnerFootage(AdTool):
                 f"scene {scene.number} has a spoken line, and owner footage has no line of its "
                 "own. Clear the line with edit_scene first, or use another scene."
             )
-        source = attachment.file
+        video = file_store.path_of(attachment.file)
         try:
-            video = file_store.path_of(source)
             kept = owner_footage.stretch(video, self.start, self.end)
+            fitted = []
             if kept.end < self.end:
-                notes.append(
+                fitted.append(
                     f"The video is {kept.video_seconds:g} s long, so the stretch ends at "
                     f"{kept.end:g} s."
                 )
             if not owner_footage.has_room(video, self.part):
-                notes.append(
+                fitted.append(
                     f"The video has no room to move toward the {self.part} in the tall frame, "
                     "so it shows the same as the middle."
                 )
+            # Sound on a video that has none would tell the owner something untrue.
+            sound = self.sound and owner_footage.has_own_sound(video)
+            if self.sound and not sound:
+                fitted.append("The video has no sound of its own, so the footage plays silent.")
             file = owner_footage.cut(
-                video, kept, self.part, sound=self.sound, name=f"owner-footage-{scene.pk}.mp4"
+                video, kept, self.part, sound=sound, name=f"owner-footage-{scene.pk}.mp4"
             )
         except CannotPlay as error:
+            if isinstance(error, owner_footage.CutFailed):
+                notices.post_notice(
+                    scene.job,
+                    notices.OWNER_FOOTAGE_CUT_FAILED,
+                    f"Scene {scene.number}: owner video {self.video}, {self.start:g} to "
+                    f"{self.end:g} s: {error}",
+                    Message.Level.PROBLEM,
+                    scene=scene.number,
+                )
             raise Refused(f"that stretch can't play: {error}") from error
+        for note in fitted:
+            notices.post_notice(
+                scene.job,
+                notices.OWNER_FOOTAGE_FITTED,
+                f"Scene {scene.number}: {note}",
+                Message.Level.INFO,
+                scene=scene.number,
+            )
+        notes.extend(fitted)
         with transaction.atomic():
             if Session.objects.select_for_update().get(pk=call.session_id).paused_at:
                 raise Refused(loop.PAUSED)
@@ -124,6 +146,11 @@ class UseOwnerFootage(AdTool):
                 raise Refused(cut.not_started(call.session_id))
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad)
             one_agent_scenes.require_idle_scene(scene)
+            number = messages.owner_video_number(attachment)
+            if scene.owner_video != number:
+                # The scene plays this video now, so a stretch of another is no longer its clip.
+                scene.owner_video = number
+                scene.save(update_fields=["owner_video"])
             step = SceneStep.objects.create(
                 scene=scene,
                 tool_call=call,
@@ -132,7 +159,6 @@ class UseOwnerFootage(AdTool):
                 finished_at=timezone.now(),
                 **SceneStep.snapshot(scene),
             )
-            number = messages.owner_video_number(attachment)
             clip = ProducedItem.objects.create(
                 job=scene.job,
                 scene=scene,
@@ -148,7 +174,7 @@ class UseOwnerFootage(AdTool):
                         "start": kept.start,
                         "end": kept.end,
                         "part": self.part,
-                        "sound": self.sound,
+                        "sound": sound,
                     }
                 },
             )
@@ -167,7 +193,7 @@ class UseOwnerFootage(AdTool):
                     scene.job.session,
                     role=Message.Role.AGENT,
                     ad=scene.job.number,
-                    text=footage_line(attachment, kept.start, kept.end, self.part, self.sound),
+                    text=footage_line(attachment, kept.start, kept.end, self.part, sound),
                     carrying=[
                         messages.AttachedFile(
                             Attachment.Kind.VIDEO,
@@ -198,6 +224,8 @@ def footage_line(attachment: Attachment, start: float, end: float, part: str, so
     """The clip's words in the chat: "Your first video, 0:12 to 0:14, middle of the
     picture, sound off"."""
     name = owner_video_name(attachment, with_scene=False)
-    where = part if "picture" in part else f"{part} of the picture"
     clock = owner_footage.clock
-    return f"{name}, {clock(start)} to {clock(end)}, {where}, sound {'on' if sound else 'off'}"
+    return (
+        f"{name}, {clock(start)} to {clock(end)}, {part} of the picture, "
+        f"sound {'on' if sound else 'off'}"
+    )

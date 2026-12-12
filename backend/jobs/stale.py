@@ -98,6 +98,12 @@ def current_clip(scene: Scene) -> ProducedItem | None:
         )
     elif scene.shows and _finished(scene, SceneStep.Kind.STARTING_PICTURE):
         clips = clips.filter(picture__isnull=True)
+    if scene.owner_video is not None:
+        # A scene planned as another owner video's footage no longer plays this one.
+        clips = clips.exclude(
+            Q(step__tool_call__tool="use_owner_footage")
+            & ~Q(sent__owner_footage__video=scene.owner_video)
+        )
     return next(
         (
             clip
