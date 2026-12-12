@@ -46,6 +46,11 @@ CUT_OUT_PROMPT = (
     "Nothing covers any part of the product. No text and no second product."
 )
 NO_PEOPLE = " No people and no hands."
+# Prototype: with people in the scene, the product's real size, so they are drawn to scale.
+REAL_SIZE = (
+    " The product is about {mm:g} mm at its longest; draw any person, hand or face at the real "
+    "size that goes with it."
+)
 GREY = (128, 128, 128)
 # A photo pixel is product when its largest channel differs from the background colour by more.
 BACKGROUND_DIFFERENCE = 28
@@ -139,6 +144,13 @@ def placement(size: tuple[int, int], share: float, centre_y: int) -> Placed:
     return Placed(left, min(max(top, 0), FRAME_HEIGHT - height), width, height)
 
 
+def _real_size(job: Job) -> str:
+    mm = (job.product.product_look_parts or {}).get("longest_side_mm")
+    if not isinstance(mm, int | float) or mm <= 0:
+        return ""
+    return REAL_SIZE.format(mm=round(float(mm), 1))
+
+
 def make(
     job: Job,
     photo: str,
@@ -165,7 +177,7 @@ def make(
     lines = "".join(f" Image {number}: {line}" for number, (_, line) in enumerate(people, start=2))
     prompt = (
         CUT_OUT_PROMPT
-        + (NO_PEOPLE if no_people else "")
+        + (NO_PEOPLE if no_people else _real_size(job))
         + lines
         + "\nScene: "
         + " ".join(place_and_light.split())
