@@ -419,6 +419,8 @@ def draw_starting_picture(
             key, pasted = made_again
             photo_number = ((editing.sent or {}).get("form") or {}).get("real_photo")
             code_changes = (*code_changes, pasted_fact(photo_number))
+            if pasted.get("sized"):
+                code_changes = (*code_changes, f"In this picture {pasted['sized']}.")
     if pasted is not None:
         ruling, repaired = {**held(checked(key)), **measured(pasted)}, None
     else:

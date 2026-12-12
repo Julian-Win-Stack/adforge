@@ -42,8 +42,9 @@ CUT_OUT_PROMPT = (
     "every printed word, every colour and every reflection. Replace all of the grey with the "
     "scene below, so the whole frame reads as one real photograph taken in that place and light, "
     "with the product resting or worn naturally in it and casting a soft shadow where it touches "
-    "something. Where a chain, cord or strap leaves the cut-out, continue it from where it ends, "
-    "in the same thickness and look, the way the scene needs it (around a neck, over a surface). "
+    "something. A chain, cord or strap joins the product exactly as the cut-out shows: continue "
+    "it from its ends in the same thickness and look, the way the scene needs it (around a neck, "
+    "over a surface), and add no ring, loop or connector the cut-out doesn't show. "
     "Nothing covers any part of the product. No text and no second product."
 )
 NO_PEOPLE = " No people and no hands."
@@ -133,6 +134,9 @@ class NewPlace:
     pasted_scale: float = 1.0
     warp: tuple[float, ...] | None = None
     sized: str = ""
+    # The photo-to-frame scale the product has at its true size (None when not known), so a
+    # later picture made from this one is brought to the same size.
+    true_scale: float | None = None
     # Set when the copy didn't line up tightly and the real product was pasted at its best
     # same-shape fit anyway: what was off and what was covered, in plain words.
     loose: str = ""
@@ -203,8 +207,14 @@ def make(
     key = drawn_before
     if key is None:
         canvas = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), GREY)
-        laid = picture.resize((placed.width, placed.height), PIL.Image.Resampling.LANCZOS)
-        alpha = PIL.Image.fromarray(soft, mode="L").resize(
+        # Laid with its strand ends and without the photo's background blended into thin
+        # parts; the paste below still uses the photo and body as they are.
+        lay = product_cut_out.laying_mask(photo, soft, body)
+        clean = PIL.Image.fromarray(
+            product_cut_out.without_fringe(np.asarray(picture.convert("RGB")), lay, body)
+        )
+        laid = clean.resize((placed.width, placed.height), PIL.Image.Resampling.LANCZOS)
+        alpha = PIL.Image.fromarray(lay, mode="L").resize(
             (placed.width, placed.height), PIL.Image.Resampling.LANCZOS
         )
         canvas.paste(laid, (placed.left, placed.top), alpha)
@@ -329,6 +339,7 @@ def make(
         pasted_scale=float(np.hypot(matrix[0, 0], matrix[1, 0]) / start[0, 0]),
         warp=warp,
         sized=sized,
+        true_scale=float(start[0, 0]) if true_size else None,
     )
 
 
@@ -527,8 +538,10 @@ def to_true_size(
         why.append(reason)
     else:
         return (
-            f"the model drew the product {1 / wanted:.2f} times its true size; it is left at "
-            f"the model's size because no smooth resize fits ({'; '.join(why)})"
+            f"the product is drawn at about {1 / wanted:.2f} of its real size against the "
+            "people and things around it; code can't correct that here without bending what "
+            f"is drawn close to it ({'; '.join(why)}), and a redraw comes out about the same "
+            "size, so it stays as drawn"
         )
     sized = _floats(
         np.hstack([matrix[:, :2] * scale, (scale * (matrix[:, 2] - [cx, cy]) + [cx, cy])[:, None]])
@@ -735,10 +748,13 @@ def find_and_paste(
     *,
     name: str,
     locate: Locate | None = None,
-) -> tuple[str, Floats, str] | str:
+    true_scale: float | None = None,
+) -> tuple[str, Floats, str, Sizing] | str:
     """In a picture the model made from a pasted one (an edit or an end picture), find its copy
     of the product body near `near` (else over the whole frame) and paste the real pixels over
-    it: the new key, the matrix and how it was found; or why not."""
+    it: the new key, the matrix, how it was found and what code did about its size; or why
+    not. With `true_scale` (the product's photo-to-frame scale at its true size) the picture
+    is brought to that size the same way as the picture it was made from."""
     try:
         own = _bgr(opened_or_raise(photo_key, PixelsNotPasted, "the photo file"))
         drawn = opened_or_raise(scene_key, PixelsNotPasted, "the picture")
@@ -759,15 +775,54 @@ def find_and_paste(
         anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
         if anyway is None:
             return f"{found}; the copy's leftover would be {leftover:.0%} of the product's area"
-        picture = PIL.Image.fromarray(np.ascontiguousarray(anyway[:, :, ::-1]))
-        return save_picture(picture, name), fit.matrix, f"{shaped_how}, after: {found}"
+        out, matrix, sizing = _resized(
+            photo_key, own, body, scene, anyway, fit.matrix, true_scale, loose=True
+        )
+        picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
+        return save_picture(picture, name), matrix, f"{shaped_how}, after: {found}", sizing
     if isinstance(found, str):
         return found
     if found.error > most_error(body, found.matrix):
         return f"line-up error {found.error:.1f} px"
     pasted, _ = _pasted(own, body, scene, found.matrix, whole=True)
-    picture = PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1]))
-    return save_picture(picture, name), found.matrix, how
+    out, matrix, sizing = _resized(
+        photo_key, own, body, scene, pasted, found.matrix, true_scale, loose=False
+    )
+    picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
+    return save_picture(picture, name), matrix, how, sizing
+
+
+@dataclass(frozen=True)
+class Sizing:
+    """What code did about a copy's size: the warp (centre x, centre y, scale, inner, outer)
+    when it resized the picture, and in plain words."""
+
+    warp: tuple[float, ...] | None = None
+    said: str = ""
+
+
+def _resized(
+    photo_key: str,
+    own: Pixels,
+    body: Pixels,
+    scene: Pixels,
+    pasted: Pixels,
+    matrix: Floats,
+    true_scale: float | None,
+    *,
+    loose: bool,
+) -> tuple[Pixels, Floats, Sizing]:
+    """`pasted` brought to the product's true size (`to_true_size`) when it is known."""
+    if true_scale is None:
+        return pasted, matrix, Sizing()
+    soft, _ = product_cut_out.body_of(photo_key)
+    sizing = to_true_size(own, soft, body, scene, pasted, matrix, true_scale, loose=loose)
+    if sizing is None:
+        return pasted, matrix, Sizing()
+    if isinstance(sizing, str):
+        return pasted, matrix, Sizing(said=sizing)
+    out, sized, warp, said = sizing
+    return out, sized, Sizing(warp, said)
 
 
 def product_mask(photo: Pixels) -> Pixels:

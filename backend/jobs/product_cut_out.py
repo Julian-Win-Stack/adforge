@@ -121,13 +121,21 @@ AROUND = 1.25
 BOX_MARGIN = 0.15
 
 
-def soft_mask_in(key: str, box: tuple[float, float, float, float]) -> Pixels:
+def soft_mask_in(
+    key: str,
+    box: tuple[float, float, float, float],
+    *,
+    around: float = AROUND,
+    margin: float = BOX_MARGIN,
+) -> Pixels:
     """The cut-out model's soft mask of the product inside `box` (left, top, right, bottom as
     shares of the photo) of a worn or held photo: run on a square cut around the box, zero
     outside it; made once per photo and box."""
     data = file_store.read(key)
     model = os.path.splitext(os.path.basename(settings.CUT_OUT_WEIGHTS))[0]
     where = "-".join(f"{round(v * 1000)}" for v in box)
+    if (around, margin) != (AROUND, BOX_MARGIN):
+        where += f"-a{round(around * 100)}-m{round(margin * 100)}"
     name = f"cut-outs/{model}-{hashlib.sha256(data).hexdigest()[:24]}-{where}.png"
     if file_store.exists(name):
         with PIL.Image.open(io.BytesIO(file_store.read(name))) as stored:
@@ -136,7 +144,7 @@ def soft_mask_in(key: str, box: tuple[float, float, float, float]) -> Pixels:
         picture = PIL.ImageOps.exif_transpose(opened).convert("RGB")
     width, height = picture.size
     left, top, right, bottom = box
-    side = round(AROUND * max((right - left) * width, (bottom - top) * height))
+    side = round(around * max((right - left) * width, (bottom - top) * height))
     side = max(16, min(side, width, height))
     middle_x, middle_y = (left + right) / 2 * width, (top + bottom) / 2 * height
     x0 = min(max(round(middle_x - side / 2), 0), width - side)
@@ -144,7 +152,7 @@ def soft_mask_in(key: str, box: tuple[float, float, float, float]) -> Pixels:
     cut = run(picture.crop((x0, y0, x0 + side, y0 + side)))
     mask = np.zeros((height, width), np.uint8)
     mask[y0 : y0 + side, x0 : x0 + side] = cut
-    grow_x, grow_y = BOX_MARGIN * (right - left) * width, BOX_MARGIN * (bottom - top) * height
+    grow_x, grow_y = margin * (right - left) * width, margin * (bottom - top) * height
     keep = np.zeros_like(mask)
     keep[
         max(0, round(top * height - grow_y)) : round(bottom * height + grow_y),
@@ -255,6 +263,87 @@ def saved_box(key: str) -> tuple[float, float, float, float] | None:
         return None
     left, top, right, bottom = (float(v) for v in json.loads(file_store.read(name)))
     return left, top, right, bottom
+
+
+# Prototype: the product is laid on the canvas with its strand (chain, cord) as the photo shows
+# it out to this share of the main part's size on each side, so the picture model continues the
+# real strand instead of inventing how the product hangs (a ring or loop it doesn't have).
+STRAND_AROUND = 3.0
+STRAND_MARGIN = 1.0
+
+
+def laying_mask(key: str, soft: Pixels, body: Pixels) -> Pixels:
+    """The soft mask to lay the photo at `key` with: for a worn or held photo's cut, the
+    product's own soft mask plus the thin strand pieces that leave it, from a wider cut-out
+    (no skin or cloth: only pieces touching the product); `soft` otherwise."""
+    box = saved_box(key)
+    if box is None:
+        return soft
+    wide = soft_mask_in(key, box, around=STRAND_AROUND, margin=STRAND_MARGIN)
+    solid = (wide > SOLID).astype(np.uint8)
+    real = (body > 127).astype(np.uint8)
+    count, labels = cv2.connectedComponents(solid & (1 - real))
+    near = cv2.dilate(real, np.ones((5, 5), np.uint8)) > 0
+    keep = np.zeros(soft.shape, bool)
+    thickest = 2 * float(cv2.distanceTransform(real, cv2.DIST_L2, 5).max())
+    for label in range(1, count):
+        piece = labels == label
+        if not (piece & near).any():
+            continue
+        # A strand is thin: skin or cloth the wider cut-out took is not.
+        inside = piece.astype(np.uint8)
+        if 2 * float(cv2.distanceTransform(inside, cv2.DIST_L2, 5).max()) > 0.5 * thickest:
+            continue
+        keep |= piece
+    return np.asarray(np.where(keep, np.maximum(wide, soft), soft), np.uint8)
+
+
+# Share of a strand's pixels, farthest in colour from the background around it, taken as its
+# own colour: a thin chain's pixels are mostly blends of its metal and what was behind it.
+PUREST_SHARE = 0.15
+STRAND_PURE_PX = 7.0
+LEAST_PURE = 0.4
+# The body's outer pixels (this many wide) take their colour from the body inside them.
+FRINGE = 3
+
+
+def without_fringe(photo: Pixels, lay: Pixels, body: Pixels) -> Pixels:
+    """The photo (RGB) with the background colour taken out of what is laid but thin: each
+    strand pixel keeps its brightness and takes the colour of the strand's purest pixels (those
+    least like the background around it), and the body's outer FRINGE pixels take the colour of
+    the body just inside them. A silver chain photographed over skin is laid silver, a gold
+    one gold, a dark cord dark."""
+    lab = cv2.cvtColor(photo, cv2.COLOR_RGB2LAB).astype(np.float32)
+    laid = (lay > SOLID).astype(np.uint8)
+    real = (body > 127).astype(np.uint8)
+    # Every pixel laid at all outside the body, its soft halo too.
+    strand = (lay > 0) & (real == 0)
+    out = lab.copy()
+    if (strand & (laid > 0)).any():
+        ring = (cv2.dilate(laid, np.ones((7, 7), np.uint8)) > 0) & (lay < 20)
+        if ring.any():
+            background = np.median(lab[ring], axis=0)
+            pixels = lab[strand & (laid > 0)]
+            far = np.linalg.norm(pixels - background, axis=1)
+            purest = np.median(pixels[far >= np.quantile(far, 1 - PUREST_SHARE)], axis=0)
+            # Even the purest pixels of a strand a few pixels wide are part background: taken
+            # out by how thin it is (a strand STRAND_PURE_PX wide or more holds pure pixels).
+            depth = cv2.distanceTransform((strand & (laid > 0)).astype(np.uint8), cv2.DIST_L2, 3)
+            wide = 2 * float(np.percentile(depth[depth > 0], 95))
+            share = min(1.0, max(LEAST_PURE, wide / STRAND_PURE_PX))
+            colour = background[1:] + (purest[1:] - background[1:]) / share
+            out[strand, 1:] = np.clip(colour, 0, 255)
+    inner = cv2.erode(real, np.ones((2 * FRINGE + 1, 2 * FRINGE + 1), np.uint8))
+    fringe = (real > 0) & (inner == 0)
+    if inner.any() and fringe.any():
+        for channel in (1, 2):
+            plane = np.clip(out[:, :, channel], 0, 255).astype(np.uint8)
+            # Filled from the body's inside only, never from what is around it.
+            unknown = (fringe | (real == 0)).astype(np.uint8)
+            filled = cv2.inpaint(plane, unknown, 3, cv2.INPAINT_TELEA)
+            out[:, :, channel][fringe] = filled[fringe]
+    rgb = cv2.cvtColor(np.clip(out, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+    return np.asarray(rgb, np.uint8)
 
 
 def body_of(

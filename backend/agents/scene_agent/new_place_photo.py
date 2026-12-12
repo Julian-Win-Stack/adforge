@@ -174,7 +174,7 @@ def in_scene_photo(original: library.LibraryEntry) -> bool:
 
 # Prototype: a worn or held photo is cut to a square this many times its main part's longer
 # side around it, and that cut is used as the photo.
-CROP_AROUND = 1.6
+CROP_AROUND = 3.0
 
 
 def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryEntry:
@@ -618,6 +618,7 @@ def make(
             "pasted_scale": round(made.pasted_scale, 3),
             "warp": made.warp,
             "sized": made.sized,
+            "true_scale": made.true_scale,
             "line_up_error": None if made.error is None else round(made.error, 2),
             "line_up_points": made.points,
             "sharpen": asked_sharpen,
@@ -700,10 +701,11 @@ def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str
         np.asarray(form["matrix"], np.float32),
         name=name,
         locate=partial(zoomed_guide.find_copy_box, source.job, str(form["pasted_photo"])),
+        true_scale=float(true) if isinstance(true := form.get("true_scale"), int | float) else None,
     )
     if isinstance(found, str):
         return found
-    file, matrix, how = found
+    file, matrix, how, sizing = found
     box = new_place.box_in_frame(product_cut_out.open_mask(str(form["body_mask"])), matrix)
     return file, {
         "body_box": box,
@@ -711,6 +713,10 @@ def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str
         "body_mask": form["body_mask"],
         "pasted_photo": form["pasted_photo"],
         "found": how,
+        # Prototype (true size): kept so every later picture is brought to the same size.
+        "true_scale": form.get("true_scale"),
+        "warp": sizing.warp,
+        "sized": sizing.said,
     }
 
 
