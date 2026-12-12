@@ -17,6 +17,11 @@
 		}
 	}
 
+	# No size or time limit on what is sent up: a chat video may be up to 2 GB and take many
+	# minutes on a slow line (spec #1612). Caddy sets neither by default and streams the upload
+	# to the backend as it arrives; adding `request_body max_size` or `timeouts read_body` here
+	# would cut those uploads off.
+	#
 	# During a deploy the backend restarts for about 13 seconds. Each place that reaches it
 	# waits up to 30 s for it to listen again instead of answering 502 at once. Caddy resends
 	# only a request it could not connect for, or a GET, so a POST is never sent twice.

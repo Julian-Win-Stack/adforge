@@ -4,9 +4,11 @@ import uuid
 from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import asdict
+from functools import partial
 from typing import Any, NamedTuple, cast
 from urllib.parse import quote
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import UploadedFile
 from django.core.validators import ProhibitNullCharactersValidator
@@ -52,6 +54,8 @@ from jobs.models import (
 )
 from jobs.notices import post_notice
 from jobs.page import MAX_PHOTO_BYTES, MAX_PHOTOS
+from jobs.product_videos import NEVER_ENDING_BYTES
+from jobs.tasks import shrink_owner_video
 
 from . import (
     ads_wait,
@@ -81,7 +85,9 @@ MAX_TEXT_CHARACTERS = 10_000
 # formats the app reads (spec #247 point 5: the chat takes a video as it takes a photo). Not
 # approved yet: Claude's numbers.
 MAX_VIDEOS = 3
-MAX_VIDEO_BYTES = 100_000_000
+# Not a limit on owner videos: only their length is limited (WATCH_VIDEO_MOST_SECONDS, spec
+# #1612). This safety stop only keeps one file from filling the machine's disk.
+MOST_VIDEO_BYTES = NEVER_ENDING_BYTES
 VIDEO_TYPES = {"video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm"}
 # The photos the shop owner may send with one scene's note (Julian, Oct 15).
 MAX_PHOTOS_PER_NOTE = 3
@@ -409,6 +415,9 @@ class SessionSerializer(serializers.ModelSerializer[Session]):
     # What the chat's owner may still start in it under the free ad limit (spec #1535), or
     # null when the chat isn't limited.
     ad_limit = serializers.SerializerMethodField()
+    # What the chat box checks a video against before sending it (spec #1612), so the page
+    # holds no second copy of the numbers.
+    video_limits = serializers.SerializerMethodField()
 
     class Meta:
         model = Session
@@ -421,6 +430,7 @@ class SessionSerializer(serializers.ModelSerializer[Session]):
             "owner_email",
             "waiting",
             "ad_limit",
+            "video_limits",
         ]
         read_only_fields = ["id", "created_at", "folder"]
 
@@ -436,6 +446,9 @@ class SessionSerializer(serializers.ModelSerializer[Session]):
     def get_ad_limit(self, session: Session) -> dict[str, Any] | None:
         limit = ad_limit.state(session, memo=self.context.get("ad_limits"))
         return None if limit is None else limit.as_json()
+
+    def get_video_limits(self, session: Session) -> dict[str, int]:
+        return {"most_seconds": settings.WATCH_VIDEO_MOST_SECONDS, "most_bytes": MOST_VIDEO_BYTES}
 
     def get_owner_email(self, session: Session) -> str | None:
         request = self.context.get("request")
@@ -777,9 +790,10 @@ class SendSerializer(serializers.Serializer[None]):
         for video in videos:
             if video.content_type not in VIDEO_TYPES:
                 raise serializers.ValidationError(f"{video.name} isn't an MP4, MOV or WebM video.")
-            if (video.size or 0) > MAX_VIDEO_BYTES:
+            if (video.size or 0) > MOST_VIDEO_BYTES:
                 raise serializers.ValidationError(
-                    f"{video.name} is over {MAX_VIDEO_BYTES // 1_000_000} MB."
+                    f"{video.name} is over {MOST_VIDEO_BYTES / 1_000_000_000:g} GB, the most "
+                    "the app takes."
                 )
         return videos
 
@@ -1345,11 +1359,14 @@ def _send(session: Session, sending: SendSerializer, actor: User) -> Response:
             )
             kept.append(messages.AttachedFile(Attachment.Kind.PICTURE, key, note_for=scene))
         for video, scene in zip(videos, video_scenes, strict=True):
-            # Copied in chunks: a video may be MAX_VIDEO_BYTES.
+            # Copied in chunks: a video may be MOST_VIDEO_BYTES. Stored smaller once kept.
             key = file_store.save_upload(
                 f"sessions/{session.pk}/videos/{uuid.uuid4()}"
                 f"{VIDEO_TYPES[video.content_type or '']}",
                 video,
+            )
+            transaction.on_commit(
+                partial(shrink_owner_video.delay, str(session.pk), key), robust=True
             )
             kept.append(messages.AttachedFile(Attachment.Kind.VIDEO, key, note_for=scene))
         message = messages.add(

@@ -170,7 +170,7 @@ def _keep_owner_video(job: Job, file: str) -> ProductVideo | None:
         return kept
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / f"video{Path(file).suffix}"
-        copy.write_bytes(file_store.read(file))
+        file_store.copy_to(file, copy)
         looked = _look_at(copy)
     if looked is None:
         return None
@@ -413,7 +413,7 @@ def frames_of(video: ProductVideo, seconds: Sequence[float]) -> list[bytes]:
     size, as JPEGs, pulled from one copy of the file."""
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / f"video{Path(video.file).suffix}"
-        file.write_bytes(file_store.read(video.file))
+        file_store.copy_to(video.file, file)
         return [_frame(file, frame_second(video, second)) for second in seconds]
 
 
@@ -421,7 +421,7 @@ def sound_of(video: ProductVideo) -> str | None:
     """Extract playback audio as WAV for transcription, or return None without a track."""
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / Path(video.file).name
-        file.write_bytes(file_store.read(video.file))
+        file_store.copy_to(video.file, file)
         return sound_from_file(file, f"{Path(video.file).with_suffix('')}-transcript.wav")
 
 
@@ -567,7 +567,7 @@ def _length_of(video: str) -> float:
     ffprobe can't read."""
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "video"
-        file.write_bytes(file_store.read(video))
+        file_store.copy_to(video, file)
         length = file_duration(file)
     if length is None:
         raise RuntimeError(f"ffprobe couldn't read the length of the page video {video}")
@@ -596,7 +596,7 @@ def _cut(video: str, start: float, end: float, *, sound: bool = False) -> bytes:
     it has no sound of its own."""
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "video"
-        file.write_bytes(file_store.read(video))
+        file_store.copy_to(video, file)
         piece = Path(folder) / "piece.mp4"
         audio_stream = playback_audio_stream(file, timeout=_TIMEOUT_SECONDS) if sound else None
         sound_args = (
