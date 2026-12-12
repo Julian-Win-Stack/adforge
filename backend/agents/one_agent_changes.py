@@ -68,7 +68,7 @@ class FileSceneChange(AdTool):
         return handler(data)
 
     def run(self, call: ToolCall) -> str | ToolResult:
-        from .look_check import hand_over
+        from .look_check import enlarged, hand_over
         from .one_agent_scenes import locked_scene
 
         if call.answer == "made" and call.result:
@@ -77,11 +77,14 @@ class FileSceneChange(AdTool):
             raise Refused(LOOKS_WRONG_BLANK)
         if not self.instruction.strip():
             raise Refused("Say what the changed scene should do.")
+        zoomed: list[Image] = []
         if self.product_looks_wrong:
             # A look line still being written is waited for out of the ad's lock.
-            job = _a_planned_scene(call, self.scene, ad=self.ad).job
-            if product_look.still_to_write(job):
-                product_look.ensure(job)
+            planned = _a_planned_scene(call, self.scene, ad=self.ad)
+            if product_look.still_to_write(planned.job):
+                product_look.ensure(planned.job)
+            # Out of the ad's lock: finding the product in the picture is a model call.
+            zoomed = enlarged(planned)
         try:
             owner_quotes.check_session_quotes(call.session, self.quotes, through=call.read_up_to)
         except owner_quotes.QuoteNotFound as error:
@@ -123,7 +126,7 @@ class FileSceneChange(AdTool):
             if self.product_looks_wrong:
                 filing.product_looks_wrong = True
                 filing.save(update_fields=["product_looks_wrong"])
-                told, pictures = hand_over(scene)
+                told, pictures = hand_over(scene, zoomed)
                 answer += "\n\n" + told
             return _checkpoint(call, answer, pictures)
 

@@ -237,6 +237,9 @@ PRODUCT_LOOK_SHOWN = _owner("product_look_shown", failure=False, product_wide=Tr
 # After check_product_look (agents.look_check), code couldn't start the scene's starting or
 # end picture again: tries used up, the scene busy, a pause, or a picture it can't redraw.
 LOOK_CHECK_REDO_NOT_STARTED = _developer("look_check_redo_not_started")
+# A tiny product's starting picture couldn't be enlarged on the product for the look check
+# (agents.look_check.enlarged): the look check goes on without that picture.
+LOOK_CHECK_ZOOM_FAILED = _developer("look_check_zoom_failed")
 # The look line couldn't be posted in the owner's chat.
 PRODUCT_LOOK_NOT_SHOWN = _developer("product_look_not_shown", product_wide=True)
 SHOP_LOGO_MISSING = _developer("shop_logo_missing", failure=False, product_wide=True)

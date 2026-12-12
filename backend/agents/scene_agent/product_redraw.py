@@ -44,6 +44,9 @@ FADE = 0.12
 SIZE_SLACK = 0.20
 MOST_PHOTOS = 3
 
+# Why a redraw was skipped when the product isn't in the picture.
+NOT_FOUND = "the product was not found in the picture"
+
 # What the box finder is searching: kept on its call's handoff.
 DRAWN = "drawn picture"
 REDRAWN = "redrawn patch"
@@ -150,7 +153,7 @@ def redraw_product(
         record["photos"] = [photo.number for photo in photos]
         box = _find(job, key, references, DRAWN)
         if box is None:
-            raise _Skip("the product was not found in the picture")
+            raise _Skip(NOT_FOUND)
         record["box"] = box.model_dump()
         picture = _open(key)
         look = product_look.drawing_line(job)
@@ -229,8 +232,8 @@ def redraw_product(
         notices.post_notice(
             job,
             notices.PRODUCT_REDRAW_SKIPPED,
-            "A picture flagged on the product was kept as drawn, with its first check: the "
-            f"product redraw was skipped ({why}).",
+            "A picture was kept as drawn, with its first check: the product redraw was skipped "
+            f"({why}).",
             Message.Level.PROBLEM,
             scene=scene,
         )
@@ -303,6 +306,12 @@ def _find(job: Job, key: str, references: list[str], searching: str) -> product_
     if right - left < 0.002 or bottom - top < 0.002:
         return None
     return product_look.Box(left=left, top=top, right=right, bottom=bottom)
+
+
+def find_drawn(job: Job, key: str, references: list[str]) -> product_look.Box | None:
+    """The product's main part's box in the drawn picture `key`, found beside `references`;
+    None when it isn't there."""
+    return _find(job, key, references, DRAWN)
 
 
 def _off(found: product_look.Box | None, height: float, width: float) -> float | None:

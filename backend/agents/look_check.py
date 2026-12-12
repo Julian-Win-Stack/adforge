@@ -5,30 +5,65 @@ The filing's yes/no box (agents.one_agent_changes.FileSceneChange) hands the Pro
 line's saved parts, the real photos that go as the product and the scene's starting picture.
 The tools that redo the scene's pictures are refused until check_product_look answers (Julian,
 Dec 10 2026: boxes and code carry this, not a tip, as a wrong look line makes the product wrong
-in every picture). Its answer saves the changed parts, and code then redoes the scene's
-starting picture the way it was drawn, and its end picture once the new start is in."""
+in every picture). Its answer saves the changed parts and says how the picture is fixed (#1629):
+"fix only the product" redraws just the square around the product in the scene's starting
+picture and its newest end picture (agents/scene_agent/product_redraw.py) and keeps everything
+else; "draw the picture again" redoes the scene's starting picture the way it was drawn, and its
+end picture once the new start is in."""
 
+import json
+import logging
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 from pydantic import Field
 
 from chat.models import Message
 from gateway.types import Image
-from jobs import as_the_product, cut_and_send, notices, product_look
+from jobs import as_the_product, cut_and_send, notices, product_guides, product_look
 from jobs.models import Job, ProducedItem, Scene, SceneStep
 
 from . import one_agent_changes, one_agent_scenes, product_shots
-from .loop import Refused, on_hold
+from .loop import Refused, ToolResult, on_hold
 from .models import PRODUCT_SHOT_AGENT, AskedChangeFiling, ToolCall
 from .producer_common import AdTool
 from .producer_page import LookPartChange, look_changes, save_look_changes
-from .scene_agent import lifecycle
+from .scene_agent import lifecycle, product_redraw
 from .scene_agent.draw_starting_picture import DRAW_PURPOSE
 from .scene_agent.make_end_picture import newest_for
+from .scene_agent.photos import evidence_photos
+from .scene_agent.picture_check import check
+
+logger = logging.getLogger(__name__)
 
 RIGHT = "right"
+PRODUCT_ONLY = "fix only the product"
+WHOLE = "draw the picture again"
+FIX_FACTS = (
+    f'"{PRODUCT_ONLY}": code redraws just the small square around the product. It can change '
+    "the product's shape, parts and colour. It cannot change its size or where it sits. "
+    f'Everything else in the picture stays. "{WHOLE}": the whole picture is drawn new. Use it '
+    "when the size or the place is wrong, or when something else in the picture must change."
+)
+FIX_BLANK = f"fix is blank. Choose one: {FIX_FACTS}"
+# The redraw's words when the Producer gave none.
+EXACT = "Make the product match the real product exactly."
+NOT_FIXED = (
+    "Nothing was drawn for scene {scene}: {why}.{saved} The scene still waits: answer "
+    f'check_product_look again for scene {{scene}} with fix "{WHOLE}".'
+)
+NOT_FOUND = "the product was not found in scene {scene}'s starting picture"
+END_AGAIN = (
+    "Its end picture could not be fixed this way: make it again with make_end_picture from "
+    "the new starting picture."
+)
+ENLARGED = (
+    "The product is tiny, so after the starting picture come the real photos enlarged on the "
+    "product's main part, and the starting picture enlarged on the product the same way."
+)
 EDIT_TOOL = "edit_scene_picture"
 END_TOOL = "make_end_picture"
 CHANGE_LINE = "Change from the earlier picture: {change}"
@@ -41,7 +76,7 @@ NEXT_STEP = (
     "Next step: answer check_product_look for scene {scene} before redoing this scene's "
     "pictures. Compare the look line with the real photos: give each part that is wrong with "
     'its new words, or "right" when the look line is right and only this picture is wrong, '
-    "with what must change in it. Code then redoes the scene's pictures. Until then "
+    "with what must change in it, and how code fixes the picture (fix). Until then "
     "draw_scene_picture, edit_scene_picture, draw_product_shots and make_end_picture are "
     "refused for this scene."
 )
@@ -55,10 +90,11 @@ OUT_OF_DATE = (
 )
 
 
-def hand_over(scene: Scene) -> tuple[str, list[Image]]:
+def hand_over(scene: Scene, enlarged: list[Image]) -> tuple[str, list[Image]]:
     """What the filing's answer carries when its box says the product looks wrong: the look
     line's saved parts by name, the real photos that go as the product (as a drawing sends
-    them), the scene's current starting picture, and the next step."""
+    them), the scene's current starting picture, the `enlarged` pictures of a tiny product, and
+    the next step."""
     job = scene.job
     product = job.product
     product.refresh_from_db()
@@ -89,16 +125,61 @@ def hand_over(scene: Scene) -> tuple[str, list[Image]]:
     picture = product_look.current_starting_picture(scene.pk)
     if picture is not None:
         pictures.append(Image(label=f"Scene {scene.number}, starting picture", key=picture.file))
+    if enlarged:
+        told += f"\n{ENLARGED}"
+        pictures.extend(enlarged)
     return f"{told}\n{NEXT_STEP.format(scene=scene.number)}", pictures
+
+
+def enlarged(scene: Scene) -> list[Image]:
+    """For a tiny product with guides (jobs.product_guides): each guide, and the scene's
+    starting picture enlarged on the product, the same square as a guide; at a few dozen
+    pixels the Producer cannot see which part is wrong. None when the product is not tiny,
+    has no guide, or is not found in the picture. Makes model calls: run it out of the ad's
+    lock. Never raises."""
+    job = scene.job
+    guides = product_guides.of_job(job)
+    picture = product_look.current_starting_picture(scene.pk)
+    if not guides or picture is None:
+        return []
+    try:
+        box = product_redraw.find_drawn(job, picture.file, [guide.file for guide in guides])
+        if box is None:
+            return []
+        zoomed = product_guides.cut(
+            picture.file, box, f"look-check/{job.pk}/scene-{scene.number}-{picture.pk}-zoom.png"
+        )
+    except Exception as error:
+        logger.warning("Job %s: the starting picture wasn't enlarged: %s", job.pk, error)
+        notices.post_notice(
+            job,
+            notices.LOOK_CHECK_ZOOM_FAILED,
+            f"Scene {scene.number}'s starting picture wasn't enlarged on the product for the "
+            f"look check: {error}",
+            Message.Level.PROBLEM,
+            scene=scene.number,
+        )
+        return []
+    return [
+        *(
+            Image(
+                label=f"Library photo {guide.photo}, enlarged on the product's main part",
+                key=guide.file,
+            )
+            for guide in guides
+        ),
+        Image(label=f"Scene {scene.number}, starting picture, enlarged on the product", key=zoomed),
+    ]
 
 
 class CheckProductLook(AdTool):
     """Answer about the look line after filing an owner's change that says the product itself
     looks wrong in a scene. Costs nothing itself. Give the look line parts that are wrong,
     each with its new words (every part you don't name stays as it is), or "right" when the
-    look line is right and only this picture is wrong. Code saves the parts, then redoes the
-    scene's starting picture the way it was drawn, with the real photos, the current look line
-    and your picture change, and its end picture once the new start is in."""
+    look line is right and only this picture is wrong, and how the picture is fixed. Code
+    saves the parts, then either redraws only the product in the scene's pictures, or redoes
+    the scene's starting picture the way it was drawn, with the real photos, the current look
+    line and your picture change, and its end picture once the new start is in."""
 
     name = one_agent_changes.CHECK_LOOK_TOOL
     scene: int
@@ -111,10 +192,15 @@ class CheckProductLook(AdTool):
         description="What must change in the picture, in your words. Required when look_line "
         "is right.",
     )
+    fix: Literal["fix only the product", "draw the picture again"] | None = Field(
+        default=None, description=f"How code fixes the picture. {FIX_FACTS}"
+    )
 
-    def run(self, call: ToolCall) -> str:
+    def run(self, call: ToolCall) -> str | ToolResult:
         if call.answer == "made" and call.result:
-            return call.result
+            return ToolResult(call.result, [Image(**each) for each in call.pictures])
+        if self.fix is None:
+            raise Refused(FIX_BLANK)
         right = self.look_line == RIGHT
         changes: dict[str, str] = {}
         twice: list[str] = []
@@ -150,6 +236,19 @@ class CheckProductLook(AdTool):
                 lines.append(f"{', '.join(twice)} was named twice, so the last words are kept.")
         else:
             lines.append("The look line stays as it is.")
+        fixed: Fixed | None = None
+        if self.fix == PRODUCT_ONLY:
+            # Out of the ad's lock: the redraw makes model calls.
+            made = self._fix_product(scene, changes)
+            if isinstance(made, str):
+                # The look line changes stay saved; the scene still waits for an answer.
+                saved = " The look line changes are saved." if changes else ""
+                lines.append(NOT_FIXED.format(scene=scene.number, why=made, saved=saved))
+                call.result = "\n".join(lines)
+                call.answer = "made"
+                call.save(update_fields=["result", "answer"])
+                return call.result
+            fixed = made
         with transaction.atomic():
             scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
             filing = one_agent_changes.waiting_look_check(scene)
@@ -160,15 +259,96 @@ class CheckProductLook(AdTool):
                 coverage__scene=scene, product_looks_wrong=True, look_checked__isnull=True
             ).update(look_checked=call)
             filing.refresh_from_db()
-            lines.append(self._redo(call, scene, filing))
+            lines.append(_keep(scene, fixed) if fixed else self._redo(call, scene, filing))
             if changes and (
                 older := product_look.drawn_with_an_older_look(call.session, leave_out=scene.pk)
             ):
                 lines.append(product_look.older_look_line(older))
             call.result = "\n".join(lines)
             call.answer = "made"
-            call.save(update_fields=["result", "answer"])
-        return call.result
+            shown = fixed.shown if fixed else []
+            call.pictures = [{"label": each.label, "key": each.key} for each in shown]
+            call.save(update_fields=["result", "answer", "pictures"])
+        return ToolResult(call.result, shown)
+
+    def _fix_product(self, scene: Scene, changes: dict[str, str]) -> Fixed | str:
+        """Redraw only the product's square in the scene's starting picture and in its newest
+        end picture; nothing is saved yet. Why nothing was redrawn when the start wasn't."""
+        job = scene.job
+        old = product_look.current_starting_picture(scene.pk)
+        if old is None or old.step is None:
+            return f"scene {scene.number} has no starting picture yet"
+        colour = cut_and_send.planned_colour(scene)
+        words = (
+            " ".join(
+                filter(
+                    None,
+                    [
+                        self.picture_change.strip(),
+                        "; ".join(f"{name}: {text}" for name, text in changes.items()),
+                    ],
+                )
+            )
+            or EXACT
+        )
+        start_step = old.step
+        photos = evidence_photos(old)
+
+        def checked_start(key: str) -> dict[str, Any]:
+            return check(
+                job,
+                key,
+                photos,
+                scene_step=start_step,
+                colour=colour,
+                starting=scene,
+                making="starting picture",
+            )
+
+        start = product_redraw.redraw_product(
+            job,
+            old.file,
+            dict(old.ruling or {}),
+            recheck=checked_start,
+            colour=colour or "",
+            words=words,
+            scene=scene.number,
+        )
+        if start.record is None or "skipped" in start.record:
+            why = str((start.record or {}).get("skipped", "nothing was redrawn"))
+            return (
+                NOT_FOUND.format(scene=scene.number)
+                if why == product_redraw.NOT_FOUND
+                else f"the product redraw was skipped ({why})"
+            )
+        end_fixed: product_redraw.Redrawn | None = None
+        end = newest_for(old)
+        if end is not None and end.step is not None:
+            end_step = end.step
+            end_photos = evidence_photos(old)
+            passed = start.file if (start.ruling or {}).get("status") == "passed" else None
+
+            def checked_end(key: str) -> dict[str, Any]:
+                return check(
+                    job,
+                    key,
+                    end_photos,
+                    scene_step=end_step,
+                    colour=colour,
+                    for_owner=False,
+                    passed_start=passed,
+                )
+
+            end_fixed = product_redraw.redraw_product(
+                job,
+                end.file,
+                dict(end.ruling or {}),
+                recheck=checked_end,
+                colour=colour or "",
+                words=words,
+                scene=scene.number,
+            )
+        return Fixed(old, start, end, end_fixed)
 
     def _redo(self, call: ToolCall, scene: Scene, filing: AskedChangeFiling) -> str:
         """Start the scene's starting picture again the way it was drawn; what is told."""
@@ -212,6 +392,79 @@ class CheckProductLook(AdTool):
                 "end change, once the new starting picture is in."
             )
         return f"{told} {OUT_OF_DATE}"
+
+
+@dataclass(frozen=True)
+class Fixed:
+    """The product redrawn in a scene's starting picture (`old`) and, when it has one, in its
+    newest end picture (`end`), before they are kept."""
+
+    old: ProducedItem
+    start: product_redraw.Redrawn
+    end: ProducedItem | None
+    end_fixed: product_redraw.Redrawn | None
+
+    @property
+    def shown(self) -> list[Image]:
+        """The patch before (enlarged), the patch after, and the whole picture after."""
+        record = self.start.record or {}
+        label = f"Scene {self.old.scene.number if self.old.scene else ''} starting picture"
+        return [
+            Image(label=f"{label}, before: the product enlarged", key=record["patch"]),
+            Image(
+                label=f"{label}, after: the product redrawn",
+                key=record["tries"][record["kept_try"]],
+            ),
+            Image(label=f"{label}, after, whole", key=self.start.file),
+        ]
+
+
+def _keep(scene: Scene, fixed: Fixed) -> str:
+    """Keep the redrawn pictures as the scene's newest ones; what the Producer is told."""
+    start = _new_version(fixed.old, fixed.start, made_from=fixed.old.made_from)
+    told = (
+        f"Code redrew only the product in scene {scene.number}'s starting picture: new "
+        f"starting picture {start.pk}; everything else in it stayed. The check on it: "
+        f"{json.dumps(start.ruling)}."
+    )
+    if fixed.end is not None:
+        if fixed.end_fixed is not None and fixed.end_fixed.file != fixed.end.file:
+            end = _new_version(fixed.end, fixed.end_fixed, made_from=start)
+            told += (
+                f" Its end picture was fixed the same way: end picture {end.pk}, made from the "
+                f"new starting picture. The check on it: {json.dumps(end.ruling)}."
+            )
+        else:
+            told += f" {END_AGAIN}"
+    return f"{told} {OUT_OF_DATE}"
+
+
+def _new_version(
+    item: ProducedItem, redrawn: product_redraw.Redrawn, *, made_from: ProducedItem | None
+) -> ProducedItem:
+    """A new version of the picture `item` with the redrawn file, the redraw's record and the
+    check on it; it keeps the step that drew `item`, so a later redo finds its drawing."""
+    version = (
+        ProducedItem.objects.filter(scene=item.scene, kind=item.kind).aggregate(
+            last=Max("version")
+        )["last"]
+        or 0
+    ) + 1
+    return ProducedItem.objects.create(
+        job=item.job,
+        scene=item.scene,
+        step=item.step,
+        kind=item.kind,
+        made_from=made_from,
+        person=item.person,
+        cast_name=item.cast_name,
+        file=redrawn.file,
+        version=version,
+        text=item.text,
+        change=item.change,
+        ruling=redrawn.ruling,
+        sent={**(item.sent or {}), "product_redraw": redrawn.record, "redrawn_from": item.pk},
+    )
 
 
 def _not_redone(scene: Scene, told: str) -> str:
