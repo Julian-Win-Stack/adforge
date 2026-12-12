@@ -19,7 +19,7 @@ from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter, Image, ModelRequest
 from jobs import clip_judge, work
 from jobs.auto_fix import faults as judge_faults
-from jobs.clip_judge import judged, still_failing
+from jobs.clip_judge import SHINY_SURFACE_NOT_A_FAULT, judged, still_failing
 from jobs.library import SentList
 from jobs.models import AgentFix, Job, ProducedItem, SceneStep
 
@@ -138,6 +138,11 @@ def test_the_judge_is_shown_what_the_clip_was_sent_then_the_clip_and_told_how_it
         assert handed["clip_seconds"] == clip.seconds
         assert handed.get("order") == (None if purpose == "check_clip_product" else step.shows)
         assert handed["how_this_product_behaves"] == behaviour
+        if purpose == "check_clip_product":
+            # A shiny surface going dark is the same product on camera (#1620).
+            [call] = ModelCall.objects.filter(purpose=purpose)
+            assert call.system_prompt is not None
+            assert SHINY_SURFACE_NOT_A_FAULT in call.system_prompt.instructions
         assert handed["prompt_sent_to_the_video_api"] == kept.prompt
         assert handed["references"] == [
             *(f"Image {n}: {line}" for n, line in enumerate(lines_of(kept), 1)),

@@ -172,3 +172,14 @@ def test_new_verdicts_name_the_smaller_product_check(wording: str) -> None:
     saved["ruling"]["wording"] = wording
     [case] = build(rounds(saved), [], set())
     assert case["verdicts"][0]["judge"] == "PRODUCT_CHECK sha256:f3aefb7e2381"
+
+
+@pytest.mark.parametrize(
+    "wording",
+    ["14b9a3ee15", "5a0a973c46", "7302aeaa6f", "78d1d9a028", "7cf3047f56", "b2b2d12025"],
+)
+def test_verdicts_since_the_shiny_surface_bullet_name_its_product_check(wording: str) -> None:
+    saved = clip(10, "pass")
+    saved["ruling"]["wording"] = wording
+    [case] = build(rounds(saved), [], set())
+    assert case["verdicts"][0]["judge"] == "PRODUCT_CHECK sha256:09d46e924d64"

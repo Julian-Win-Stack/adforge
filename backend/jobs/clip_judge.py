@@ -188,6 +188,15 @@ HIDDEN_PART_RULE = (
     "should be in clear view and is not."
 )
 
+# Julian, Dec 11 2026 (#1620): a shiny surface going dark or black is how it looks on camera,
+# with no limit on how long it stays dark.
+SHINY_SURFACE_NOT_A_FAULT = (
+    "A shiny surface (polished metal, glass, a mirror finish) turning dark or black, in some "
+    "frames or for the rest of the clip. A shiny surface mirrors what is in front of it and "
+    "goes dark when the light on it is blocked, so this is the same product on camera, not a "
+    "colour change."
+)
+
 PRODUCT_CHECK = f"""\
 You check an AI-made video clip before it is used in a product ad. The video API that made \
 the clip was given reference pictures of the product, sometimes a reference video of the \
@@ -216,6 +225,7 @@ moves, or whether the action works. Output and effects are not extra product pie
 - Lighting, angle, distance, size in frame or blur. A colour difference from the references \
 by itself is not a fault: lighting can change how colour looks.
 - The person, the place and the camera.
+- {SHINY_SURFACE_NOT_A_FAULT}
 
 3. Decide.
 - "fail" only when you are sure that the product's visible shape or parts differ from the \
