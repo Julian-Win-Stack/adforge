@@ -225,13 +225,14 @@ def _find(job: Job, key: str, number: int) -> Box | None:
     return Box(left=left, top=top, right=right, bottom=bottom)
 
 
-def _open(key: str) -> PIL.Image.Image:
+def open_picture(key: str) -> PIL.Image.Image:
+    """The stored picture `key`, turned upright as its camera meant, in RGB."""
     with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
         return PIL.ImageOps.exif_transpose(opened).convert("RGB")
 
 
 def _part_pixels(key: str, box: Box) -> int:
-    width, height = _open(key).size
+    width, height = open_picture(key).size
     return round(max((box.right - box.left) * width, (box.bottom - box.top) * height))
 
 
@@ -248,12 +249,16 @@ def square(size: tuple[int, int], box: Box) -> tuple[int, int, int]:
     return left, top, side
 
 
-def _cut(key: str, box: Box, name: str) -> str:
-    picture = _open(key)
+def enlarge(picture: PIL.Image.Image, box: Box) -> bytes:
+    """The square around `box` in `picture`, enlarged to SIDE, as a PNG."""
     left, top, side = square(picture.size, box)
     guide = picture.crop((left, top, left + side, top + side)).resize(
         (SIDE, SIDE), PIL.Image.Resampling.LANCZOS
     )
     data = io.BytesIO()
     guide.save(data, format="PNG")
-    return file_store.save(name, data.getvalue())
+    return data.getvalue()
+
+
+def _cut(key: str, box: Box, name: str) -> str:
+    return file_store.save(name, enlarge(open_picture(key), box))
