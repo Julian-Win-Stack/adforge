@@ -317,6 +317,7 @@ def make(
     true_at = float(start[0, 0]) if true_size else None
     person: dict[str, object] | None = None
     by_person = False
+    grow_back = False
     about_right = False
     if measure_person is not None and mm:
         measured_key = save_picture(
@@ -348,6 +349,7 @@ def make(
                 if grow_to is not None and body_at is not None:
                     grow_to = min(grow_to, body_at)
                 true_at = grow_to if grow_to is not None and grow_to > found_scale else None
+                grow_back = true_at is not None
     if true_at is not None:
         sizing = to_true_size(
             own,
@@ -359,6 +361,7 @@ def make(
             true_at,
             loose=bool(loose),
             by_person=by_person,
+            grow_back=grow_back,
         )
         if isinstance(sizing, str):
             sized = sizing
@@ -573,6 +576,7 @@ def to_true_size(
     *,
     loose: bool,
     by_person: bool = False,
+    grow_back: bool = False,
 ) -> tuple[Pixels, Floats, tuple[float, ...], str] | str | None:
     """The picture warped around the copy found at `matrix` (the real product pasted over it
     in `pasted`) until the product is its true size (photo-to-frame `laid`), or as near as
@@ -601,6 +605,15 @@ def to_true_size(
         picture, [(_at(matrix, point), share) for point, share in centres], points, scale
     )
     if isinstance(ring, str):
+        if grow_back:
+            # Prototype (X): the grow back to the laid size keeps the words it had before the
+            # body measure; "a redraw comes out about the same size" lets the agent move on.
+            return (
+                f"the product is drawn at about {1 / wanted:.2f} of its real size against the "
+                "people and things around it; code can't correct that here without bending "
+                f"what is drawn close to it ({ring}), and a redraw comes out about the same "
+                "size, so it stays as drawn"
+            )
         return cannot_line(1 / wanted, ring, beside)
     cx, cy, inner, outer = ring
     sized = _floats(
