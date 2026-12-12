@@ -598,7 +598,7 @@ A square cut out of a drawn picture around the product's main part (the part tha
 _Avoid_: crop, tile
 
 **Product redraw**:
-Code redrawing a picture's patch, enlarged to 1024x1024 beside up to 3 real photos and the look line, pasting it back with a soft edge, and running the picture check again. It runs once on every product flag on a drawn starting picture, product shot or end picture, uses none of the run's picture tries, and never blocks: when it can't be made, the picture and its first ruling are kept and a developer notice is recorded. See ADR 0032.
+Code redrawing a picture's patch, enlarged to 1024x1024 beside up to 3 real photos and the look line, pasting it back with a soft edge, and running the picture check again. It runs once on every product flag on a drawn starting picture, product shot or end picture (a tiny product: from its guides when it has them, and again from the last picture with the check's own words while the check still flags it, up to 4 times), uses none of the run's picture tries, and never blocks: when it can't be made, the picture and its first ruling are kept and a developer notice is recorded. See ADR 0032.
 _Avoid_: repair, fix pass
 
 **Auto-fix**:
