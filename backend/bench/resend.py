@@ -85,9 +85,12 @@ class _Try:
 
 
 def saved_call(picture: ProducedItem) -> ModelCall:
-    """The succeeded model call whose output is `picture`'s file."""
+    """The succeeded model call whose output is `picture`'s file: for a picture whose product
+    code redrew (agents/scene_agent/product_redraw.py), the drawing before the redraw."""
+    redraw = (picture.sent or {}).get("product_redraw") or {}
+    file = redraw["first_file"] if redraw.get("file") == picture.file else picture.file
     call = (
-        ModelCall.objects.filter(outcome=ModelCall.Outcome.SUCCEEDED, output__file=picture.file)
+        ModelCall.objects.filter(outcome=ModelCall.Outcome.SUCCEEDED, output__file=file)
         .order_by("-pk")
         .first()
     )

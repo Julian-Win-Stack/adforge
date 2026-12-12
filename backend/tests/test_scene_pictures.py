@@ -96,7 +96,8 @@ def test_the_producer_redraws_a_failed_picture_with_its_check_result(
     from .test_one_agent_scene_pictures import draw, recent_results
 
     failure = {**PICTURE_PASSES, "product_same": {"passes": False, "says": "The rim is square."}}
-    fake_model.respond("check_scene_picture", failure, PICTURE_PASSES)
+    # Still flagged after code redraws the product (agents/scene_agent/product_redraw.py).
+    fake_model.respond("check_scene_picture", failure, failure, PICTURE_PASSES)
     calling(fake_model, say, draw(2))
     run(fake_model, steps)
     assert "The rim is square." in recent_results(fake_model)[-1].text
@@ -153,7 +154,8 @@ def test_failed_picture_can_be_edited_then_checked_with_the_same_product_photo(
         "edit_scene_picture",
         {"scene": 2, "change": "Make the rim round", "keep": ["the grip"]},
     )
-    fake_model.respond("check_scene_picture", failure, PICTURE_PASSES)
+    # Still flagged after code redraws the product (agents/scene_agent/product_redraw.py).
+    fake_model.respond("check_scene_picture", failure, failure, PICTURE_PASSES)
     calling(fake_model, say, edit, draw(2, picks=[{"library_item": 1, "take": "Copy the glaze."}]))
     run(fake_model, steps)
     calling(fake_model, say, (edit[0], {**edit[1], "change": ""}), edit)
