@@ -142,6 +142,12 @@ def scale_of(measured: Measured, width: int, height: int) -> BodyScale | str:
     parts.pop("fingertip", None)
     if not parts:
         return "no part of the person could be measured"
+    # A part off the others (a hand turned side-on, a neck half hidden) is dropped, farthest
+    # from the median first, while the rest disagree and at least two would remain.
+    while len(parts) >= 3 and max(parts.values()) / min(parts.values()) > MOST_DISAGREE:
+        middle = float(median(parts.values()))
+        farthest = max(parts, key=lambda p: max(parts[p] / middle, middle / parts[p]))
+        parts = {p: v for p, v in parts.items() if p != farthest}
     if max(parts.values()) / min(parts.values()) > MOST_DISAGREE:
         return "the person's parts disagree on the scale"
     return BodyScale(float(median(parts.values())), parts, "median", measured.person)

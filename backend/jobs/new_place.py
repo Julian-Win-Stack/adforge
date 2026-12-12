@@ -1608,6 +1608,105 @@ BOXED_SIZES = np.arange(0.6, 1.45, 0.1)
 BOXED_MARGIN = 0.25
 
 
+# Prototype (an outline fit covers the whole copy): at 10-20 px a real product fitted smaller
+# inside the model's bigger copy also lies on the copy's edges and colour, so the copy is seen
+# and the real pixels hide inside it. A fit may leave at most this much of the copy (its solid
+# part; strands of a few pixels don't count) past the fitted body: this share of the body's
+# longer side, or WHOLE_COPY_LEAST_PX when that is more.
+WHOLE_COPY_SHARE = 0.12
+WHOLE_COPY_LEAST_PX = 3.0
+
+
+def copy_past(
+    photo: Pixels, body: Pixels, scene: Pixels, matrix: Floats
+) -> tuple[float, tuple[int, int, int, int] | None]:
+    """How far (frame pixels) the solid part of the drawing's copy under the real product laid
+    at `matrix` reaches past the product's box, on its worst side, and that copy's box (left,
+    top, right, bottom); (0, None) when no copy is seen there."""
+    height, width = scene.shape[:2]
+    left, top, right, bottom = box_in_frame(body, matrix)
+    side = max(right - left, bottom - top, 1)
+    x0, y0 = max(0, left - side), max(0, top - side)
+    x1, y1 = min(width, right + side), min(height, bottom + side)
+    real = cv2.warpAffine(body, matrix, (width, height), flags=cv2.INTER_LINEAR)[y0:y1, x0:x1] > 127
+    if not real.any():
+        return 0.0, None
+    lab = cv2.cvtColor(scene[y0:y1, x0:x1], cv2.COLOR_BGR2LAB).astype(np.float32)
+    edge = np.ones(real.shape, bool)
+    edge[2:-2, 2:-2] = False
+    surroundings = np.median(lab[edge], axis=0)
+    # The copy's colour is the drawing's under the fitted body (the fit sits on the copy): a
+    # pixel is copy when it is nearer that colour than the surroundings' and unlike them.
+    core = cv2.erode(real.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    copy_colour = np.median(lab[core if core.any() else real], axis=0)
+    to_copy = np.linalg.norm(lab - copy_colour, axis=2)
+    to_surroundings = np.linalg.norm(lab - surroundings, axis=2)
+    copy = ((to_copy < to_surroundings) & (to_surroundings > LEFTOVER_FROM_SURROUNDINGS)).astype(
+        np.uint8
+    )
+    # Strands (a chain, a cord) are thin: opened away, the solid copy stays.
+    short = min(right - left, bottom - top)
+    k = max(2, round(0.08 * short))
+    solid = cv2.morphologyEx(copy, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    count, labels = cv2.connectedComponents(solid)
+    touching = {int(v) for v in np.unique(labels[real & (solid > 0)]) if v}
+    if not touching:
+        return 0.0, None
+    ys, xs = np.nonzero(np.isin(labels, list(touching)))
+    rys, rxs = np.nonzero(real)
+    past = max(
+        int(rxs.min() - xs.min()),
+        int(xs.max() - rxs.max()),
+        int(rys.min() - ys.min()),
+        int(ys.max() - rys.max()),
+        0,
+    )
+    copy_box = (
+        x0 + int(xs.min()),
+        y0 + int(ys.min()),
+        x0 + int(xs.max()) + 1,
+        y0 + int(ys.max()) + 1,
+    )
+    return float(past), copy_box
+
+
+def _covering(
+    photo: Pixels,
+    body: Pixels,
+    scene: Pixels,
+    outline: Floats,
+    good: list[tuple[Floats, float, float]],
+) -> _Fit | str:
+    """Of the outline fits that pass, the closest one that covers the whole copy; else the
+    outline fitted again at the size and place of the copy it lay inside, when that passes;
+    else why not."""
+    ys, xs = np.nonzero(body > 127)
+    body_w, body_h = float(xs.max() - xs.min() + 1), float(ys.max() - ys.min() + 1)
+    worst = 0.0
+    for matrix, off, _ in sorted(good, key=lambda t: t[1]):
+        left, top, right, bottom = box_in_frame(body, matrix)
+        allowed = max(WHOLE_COPY_LEAST_PX, WHOLE_COPY_SHARE * max(right - left, bottom - top))
+        past, copy_box = copy_past(photo, body, scene, matrix)
+        if past <= allowed or copy_box is None:
+            return _Fit(matrix, off, len(outline))
+        worst = max(worst, past)
+        cl, ct, cr, cb = copy_box
+        scale = max((cr - cl) / body_w, (cb - ct) / body_h)
+        again, again_off = _outline_fit(outline, body, scene, scale, (cl + cr) / 2, (ct + cb) / 2)
+        if again_off > SHAPE_MOST_OFF or _copy_cover(photo, body, scene, again) < SHAPE_LEAST_COVER:
+            continue
+        a_left, a_top, a_right, a_bottom = box_in_frame(body, again)
+        allowed = max(
+            WHOLE_COPY_LEAST_PX, WHOLE_COPY_SHARE * max(a_right - a_left, a_bottom - a_top)
+        )
+        if copy_past(photo, body, scene, again)[0] <= allowed:
+            return _Fit(again, again_off, len(outline))
+    return (
+        f"its outline fitted only inside a bigger copy ({worst:.0f} px of the copy past it), "
+        "and no fit covered the whole copy"
+    )
+
+
 def boxed_fit(
     photo: Pixels, body: Pixels, scene: Pixels, box: tuple[float, float, float, float]
 ) -> _Fit | str:
@@ -1636,8 +1735,7 @@ def boxed_fit(
         tried.append((matrix, off, _copy_cover(photo, body, scene, matrix)))
     good = [t for t in tried if t[1] <= SHAPE_MOST_OFF and t[2] >= SHAPE_LEAST_COVER]
     if good:
-        matrix, off, _ = min(good, key=lambda t: t[1])
-        return _Fit(matrix, off, len(outline))
+        return _covering(photo, body, scene, outline, good)
     if not tried:
         return "in the box where the copy was seen, no outline fit stayed inside it"
     _, off, cover = min(tried, key=lambda t: t[1])
@@ -1686,8 +1784,7 @@ def shape_fit(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> _Fit
         tried.append((matrix, off, _copy_cover(photo, body, scene, matrix)))
     good = [t for t in tried if t[1] <= SHAPE_MOST_OFF and t[2] >= SHAPE_LEAST_COVER]
     if good:
-        matrix, off, _ = min(good, key=lambda t: t[1])
-        return _Fit(matrix, off, len(outline))
+        return _covering(photo, body, scene, outline, good)
     if not tried:
         return "no copy of its shape found"
     _, off, cover = min(tried, key=lambda t: t[1])
