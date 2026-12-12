@@ -123,13 +123,45 @@ def _new_product_only_shot(
     return scene
 
 
+def _new_shot_with_people(
+    scene: ScenePlan, number: int, checking: Collection[int], reused: Collection[int]
+) -> SceneWithPurpose | None:
+    """Prototype (real product in scene): a new shot with people that shows the product."""
+    if (
+        not isinstance(scene, SceneWithPurpose)
+        or scene.on_screen == "text"
+        or not scene.saved_person_in_shot
+        or scene.product_motion == "not shown"
+        or number in reused
+        or number not in checking
+    ):
+        return None
+    return scene
+
+
 def real_photo_first_problems(
     scenes: Sequence[ScenePlan], *, checking: Collection[int], reused: Collection[int] = ()
 ) -> list[str]:
     """A new drawn product-only shot names the shop photo that shows it, or none; one a photo
-    shows says why it is drawn. Only a blank box is sent back; what is written is not judged."""
+    shows says why it is drawn. Prototype: a new shot with people that shows the product names
+    the shop photo whose real product goes into it, or none with why it is drawn. Only a blank
+    box is sent back; what is written is not judged."""
     problems = []
     for number, scene in enumerate(scenes, 1):
+        with_people = _new_shot_with_people(scene, number, checking, reused)
+        if with_people is not None:
+            if with_people.photo_showing_shot is None:
+                problems.append(
+                    f"Scene {number}: Fill photo_showing_shot with the library number of the "
+                    "shop photo whose real product goes into this shot (use_shop_photo with "
+                    'real_product_in_scene), or "none" with draw_reason saying why it is drawn.'
+                )
+            elif with_people.photo_showing_shot == "none" and not with_people.draw_reason:
+                problems.append(
+                    f"Scene {number}: Fill draw_reason with why this shot is drawn rather than "
+                    "holding the shop's real product."
+                )
+            continue
         shot = _new_product_only_shot(scene, number, checking, reused)
         if shot is None or shot.start_photo is not None:
             continue

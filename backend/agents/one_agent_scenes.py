@@ -433,6 +433,13 @@ class DrawScenePicture(AdTool):
         "excluded for this scene can't be used in it.",
     )
 
+    drawn_because: str = Field(
+        default="",
+        description="Only when the scene's plan names a shop photo whose real product goes "
+        "into this shot (photo_showing_shot): why this picture is drawn instead of made with "
+        "use_shop_photo and real_product_in_scene from that photo.",
+    )
+
     _saved_before: frozenset[str] = PrivateAttr(default=frozenset())
 
     @model_validator(mode="wrap")
@@ -473,6 +480,18 @@ class DrawScenePicture(AdTool):
                 if self.product_words_blank() and "product_words" not in self._saved_before:
                     raise Refused(PRODUCT_WORDS_BLANK)
                 locked = locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
+                if (
+                    locked.photo_showing_shot.isdigit()
+                    and not locked.draw_reason.strip()
+                    and not self.drawn_because.strip()
+                ):
+                    # Prototype (real product in scene): the plan named the photo.
+                    raise Refused(
+                        f"Scene {self.scene}'s plan puts the shop's real product in from library "
+                        f"photo {locked.photo_showing_shot}. Make it with use_shop_photo, "
+                        f"library_item {locked.photo_showing_shot} and real_product_in_scene, "
+                        "or fill drawn_because with why this picture is drawn instead."
+                    )
                 one_agent_changes.refuse_until_look_checked(locked)
                 require_idle_scene(locked)
                 run, filing = run_for_making(call, locked)

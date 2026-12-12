@@ -159,7 +159,11 @@ CLOSE_VIEW_FACT = (
 
 REAL_PRODUCT_FACT = (
     "A drawn product is close to the real one and never the same, and shop owners notice; "
-    "a shop photo is the real product."
+    "a shop photo is the real product. A shot that shows the product the way one of the shop's "
+    "photos shows it (alone, worn or held; same angle, whole, nothing covering it) gets the "
+    "shop's real product in it, exact, people allowed; any other view is drawn by the picture "
+    "model, which gets small details wrong. So prefer shots the shop's real product can go "
+    "into, and draw only when the story needs a view no photo has."
 )
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
@@ -195,15 +199,20 @@ class ProductShotChoices(BaseModel):
         default=None,
         description="For a product shot with no person and no hand: the library number of the "
         'shop photo that already shows this shot, or "none" when no shop photo shows it. '
-        f"{REAL_PRODUCT_FACT} So a shot a photo shows starts from it (start_photo). A plain "
+        "For a shot with people that shows the product: the library number of the shop photo "
+        "whose real product goes into it (made with use_shop_photo and real_product_in_scene), "
+        'or "none" with draw_reason. '
+        f"{REAL_PRODUCT_FACT} So a product shot a photo shows starts from it (start_photo). "
+        "A plain "
         "shop photo shown as it is looks like a catalogue page, so for a plain photo code keeps "
         "the real product exactly where the photo has it and draws the place and light of "
         "product_setting around it. The product can only appear in the view the photo has.",
     )
     draw_reason: str = Field(
         default="",
-        description="Only when photo_showing_shot names a photo and start_photo is null: why "
-        "this shot is drawn anyway.",
+        description="For a product shot: only when photo_showing_shot names a photo and "
+        "start_photo is null, why this shot is drawn anyway. For a shot with people: when "
+        'photo_showing_shot is "none", why it is drawn rather than holding the real product.',
     )
 
     @model_validator(mode="before")
