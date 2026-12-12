@@ -261,6 +261,11 @@ def make(
     if isinstance(found, str) or found.error > most_error(body, found.matrix):
         why = found if isinstance(found, str) else f"line-up error {found.error:.1f} px"
         fit = loose_fit(own, body, scene, start, None if isinstance(found, str) else found.matrix)
+        if fit is not None:
+            insane = loose_insane(own, body, scene, start, fit)
+            if insane:
+                why = f"{why}; the best same-shape fit {insane}"
+                fit = None
         by_shape = ""
         anyway, leftover = (
             (None, 1.0) if fit is None else paste_anyway(own, body, scene, fit.matrix)
@@ -882,27 +887,29 @@ def find_and_paste(
         return "a file could not be opened"
     scene = _bgr(drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS))
     found, how = find_copy(own, body, scene, near)
-    loose = None if not isinstance(found, str) else loose_fit(own, body, scene, near, None)
-    if isinstance(found, str) and (
-        loose is None or paste_anyway(own, body, scene, loose.matrix)[0] is None
-    ):
-        # Too few matching points (a small plain product): lined up by its outline instead.
-        shaped = shape_or_boxed_fit(own, body, scene, near, locate, scene_key)
-        if isinstance(shaped, str):
-            return f"{found}; {shaped}"
-        fit, shaped_how = shaped
-        anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
-        if anyway is None:
-            return f"{found}; the copy's leftover would be {leftover:.0%} of the product's area"
+    if isinstance(found, str) or found.error > most_error(body, found.matrix):
+        # Not lined up tightly: the same path as a fresh paste. The best same-shape fit (when
+        # sane), else the outline; the copy's leftover covered either way.
+        why = found if isinstance(found, str) else f"line-up error {found.error:.1f} px"
+        loose = loose_fit(own, body, scene, near, None if isinstance(found, str) else found.matrix)
+        if loose is not None and (insane := loose_insane(own, body, scene, near, loose)):
+            why, loose = f"{why}; the best same-shape fit {insane}", None
+        anyway = None if loose is None else paste_anyway(own, body, scene, loose.matrix)[0]
+        if loose is not None and anyway is not None:
+            fit, fitted_how = loose, "best same-shape fit"
+        else:
+            shaped = shape_or_boxed_fit(own, body, scene, near, locate, scene_key)
+            if isinstance(shaped, str):
+                return f"{why}; {shaped}"
+            fit, fitted_how = shaped
+            anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
+            if anyway is None:
+                return f"{why}; the copy's leftover would be {leftover:.0%} of the product's area"
         out, matrix, sizing = _resized(
             photo_key, own, body, scene, anyway, fit.matrix, true_scale, loose=True
         )
         picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
-        return save_picture(picture, name), matrix, f"{shaped_how}, after: {found}", sizing
-    if isinstance(found, str):
-        return found
-    if found.error > most_error(body, found.matrix):
-        return f"line-up error {found.error:.1f} px"
+        return save_picture(picture, name), matrix, f"{fitted_how}, after: {why}", sizing
     pasted, _ = _pasted(own, body, scene, found.matrix, whole=True)
     out, matrix, sizing = _resized(
         photo_key, own, body, scene, pasted, found.matrix, true_scale, loose=False
@@ -1335,6 +1342,22 @@ def _loose_match(photo: Pixels, body: Pixels, scene: Pixels) -> _Fit | None:
     kept = inliers.ravel() > 0
     errors = np.linalg.norm(sources[kept] @ fitted[:, :2].T + fitted[:, 2] - targets[kept], axis=1)
     return _Fit(fitted, float(np.median(errors)), int(kept.sum()))
+
+
+def loose_insane(photo: Pixels, body: Pixels, scene: Pixels, start: Floats, fit: _Fit) -> str:
+    """Why a loose same-shape fit is no fit, or "": a size far from where the product was laid
+    (outside the sizes the look search tries; a few chance matches on a pendant's tip gave
+    0.01-0.02 of it, a speck called lined up) or a copy left reaching past it (the copy is
+    bigger than the fit)."""
+    size = float(np.hypot(fit.matrix[0, 0], fit.matrix[1, 0])) / float(start[0, 0])
+    if not SHAPE_SIZES.min() <= size <= SHAPE_SIZES.max():
+        return f"was {size:.2f} of the laid size"
+    past, _ = copy_past(photo, body, scene, fit.matrix)
+    left, top, right, bottom = box_in_frame(body, fit.matrix)
+    allowed = max(WHOLE_COPY_LEAST_PX, WHOLE_COPY_SHARE * max(right - left, bottom - top))
+    if past > allowed:
+        return f"left the copy reaching {past:.0f} px past it"
+    return ""
 
 
 def loose_fit(
