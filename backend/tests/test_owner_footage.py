@@ -13,13 +13,16 @@ from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import one_agent_note, tasks
+from agents.current_limits import current_limits
 from agents.owner_footage import PAGE_VIDEO
+from agents.producer import PRODUCER
 from chat.models import Session
 from gateway.fake import FakeModel
 from jobs import notices, stale
 from jobs.models import Job, ProducedItem, ProductVideo, Scene, SceneStep
 
 from .conftest import (
+    NOTHING_WATCHED,
     READABLE,
     REVIEW_FIRST_AD,
     ScriptedProducer,
@@ -430,7 +433,11 @@ def test_a_video_too_long_to_watch_plays_the_seconds_named(
         "Done.",
     )
 
-    assert "wasn't watched" in results_of("add_to_library")[0]
+    told = results_of("add_to_library")[0]
+    assert "wasn't watched" in told
+    # Told at the step it matters: the seconds the owner names still play as filmed.
+    assert "use_owner_footage with owner video 1" in told
+    assert "names the seconds" in told
     [clip] = clips(Job.objects.get().scenes.get())
     assert clip.seconds == pytest.approx(2, abs=0.05)
 
@@ -483,3 +490,43 @@ def test_a_scene_planned_as_owner_footage_asks_for_no_picture_or_film(
     session = Session.objects.get(pk=producer.session_id)
     left = tasks._left_for_ad(session, scene.job, numbered_ads=False)
     assert left is not None and "scene 2" in left.for_producer and "1" not in left.for_producer
+
+
+def test_the_producer_is_no_longer_told_owner_footage_is_only_a_movement_reference() -> None:
+    for told in (current_limits(), PRODUCER.instructions):
+        assert "Insert owner's footage unchanged" not in told
+
+
+def test_a_watched_owner_video_comes_with_the_fact_that_it_can_play_as_filmed(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    tmp_path: Path,
+) -> None:
+    one_scene_plan(producer, fake_model, product_page_url)
+    fake_model.respond(
+        "watch_video",
+        {
+            **NOTHING_WATCHED,
+            "moments": [
+                {"start": 0.0, "end": 2.0, "happens": "A ray glides.", "on_screen": "A ray."}
+            ],
+        },
+    )
+    told_with_video(
+        producer,
+        fake_model,
+        api,
+        "Open with the first two seconds of my video.",
+        dive_video(tmp_path),
+        ("add_to_library", {"photos": [], "videos": [1]}),
+        "Done.",
+    )
+
+    told = results_of("add_to_library")[0]
+    assert "watched: moments 1 to 1" in told
+    assert "use_owner_footage with owner video 1" in told
+    assert "exactly as filmed" in told
+    # The difference the Producer can tell the owner: a piece is only a movement reference.
+    assert "movement reference" in told

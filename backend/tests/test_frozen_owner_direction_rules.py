@@ -13,7 +13,6 @@ APP_LIMITS = {
     "a2-206": "Stop a clip once filming starts. It still finishes and is paid for. "
     "Change the next try instead.",
     "a2-208": "Side-by-side versions. Offer Make a copy after completion.",
-    "a2-209": "Insert owner's footage unchanged: movement reference only.",
 }
 
 OWNER_RULES = {

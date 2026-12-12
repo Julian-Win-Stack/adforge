@@ -465,6 +465,10 @@ _Avoid_: Reference photo (the owner's photo on a note)
 A 2-15 s cut of a video the owner sent, sent as a reference video. Page videos are watched for ideas but never sent, since the video model copies their footage into the ad.
 _Avoid_: Clip (a clip is a made ad clip), segment
 
+**Owner footage shot**:
+A scene whose clip is a stretch of a video the owner attached in this chat, played as it was filmed, cut to the ad's tall frame; placed only when the owner asks. No picture is drawn and the video model isn't called. A piece, by contrast, is only a movement reference the video model films a new clip from.
+_Avoid_: Piece, page video (a page video's footage never plays in the ad)
+
 **Moment**:
 One action in a page video, with its start and end seconds, numbered per video from 1. A piece is named by its moment's number.
 _Avoid_: Scene, shot, video picture
