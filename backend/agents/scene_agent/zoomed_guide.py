@@ -46,10 +46,18 @@ COLOUR_NOTE = " It shows the product's true colour."
 
 CHECK_LINE = (
     "The last pictures are an enlarged cut of the product in the picture to check, then "
-    "enlarged real photos of the product at about the same scale. Judge question 1's shape on "
-    "them: fail it for a different outline, a slimmer or thinner part, an added ring, loop, "
-    "hole or part, or a missing part. A real photo's light can shift its colour; judge colour "
-    "on the other product photos."
+    "enlarged real photos of the product at about the same scale. They are enlarged many "
+    "times beyond how the ad shows the product. Judge question 1's shape on them like this."
+    " Look over the whole surface of the product in the cut first. Fail it for a part the "
+    "real product does not have, such as an added ring, loop, stub or stone, or a hole or "
+    "dark dot on its surface, even a small one; for a missing part; or for clearly "
+    "different proportions: a part about a fifth or more thinner, slimmer, shorter or wider"
+    " than in the real photos, such as a thin, wire-like piece where the real one is a "
+    "solid block. Do not fail it for a smaller difference in proportions that only shows at"
+    " this enlargement: a part a little slimmer, straighter, squarer or less tapered, or "
+    "links a little bigger or smaller. A real photo's light can shift its colour, so a "
+    "slight tint does not fail it; a clearly different colour or material than the other "
+    "product photos show does."
 )
 
 
