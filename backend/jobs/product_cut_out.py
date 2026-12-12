@@ -275,10 +275,63 @@ STRAND_MARGIN = 1.0
 def laying_mask(key: str, soft: Pixels, body: Pixels) -> Pixels:
     """The soft mask to lay the photo at `key` with: for a worn or held photo's cut, the
     product's own soft mask plus the thin strand pieces that leave it, from a wider cut-out
-    (no skin or cloth: only pieces touching the product); `soft` otherwise."""
+    (no skin or cloth: only pieces touching the product); `soft` otherwise. Either way only the
+    product's body and its strand are laid (`product_only`)."""
     box = saved_box(key)
     if box is None:
-        return soft
+        return product_only(soft, body)
+    return product_only(_with_strand_ends(key, box, soft, body), body)
+
+
+# A piece outside the body with more than this share of it thicker than a strand is a blob.
+BLOB_SHARE = 0.5
+# A piece whose area is more than this many times its widest width squared is long: a strand.
+LONG = 6.0
+# Pixels around a solid piece that its soft edge spans.
+SOFT_EDGE = 7
+
+
+def product_only(lay: Pixels, body: Pixels) -> Pixels:
+    """`lay` without what the cut-out took that is neither the product's body nor its strand: a
+    solid piece apart from the body, compact, and mostly thicker than a strand (STRAND_SHARE of
+    the body's thickest part, the line `rigid` draws between a strand and the product), such as
+    a reflection on the floor under the product or a stand, is not laid, with its soft edge.
+    Laid, the picture model draws such a piece as part of the product. A piece touching the
+    body is kept (at a small cut a strand's links read as thick), and so is a long one (a fine
+    chain with a gap to the body)."""
+    solid = (lay > SOLID).astype(np.uint8)
+    real = (body > 127).astype(np.uint8)
+    if not real.any():
+        return lay
+    thickest = 2 * float(cv2.distanceTransform(real, cv2.DIST_L2, 5).max())
+    disk = _disk(max(3, int(round(thickest * STRAND_SHARE)) | 1))
+    count, labels = cv2.connectedComponents(solid & (1 - real))
+    near = cv2.dilate(real, np.ones((5, 5), np.uint8))
+    dropped = np.zeros(lay.shape, np.uint8)
+    for label in range(1, count):
+        piece = (labels == label).astype(np.uint8)
+        if (piece & near).any():
+            continue
+        # A strand (with a bail or clasp on it) is mostly thin, or long next to its width
+        # (a fine chain at a small size); a blob is mostly thick and compact.
+        area = int(piece.sum())
+        width = 2 * float(cv2.distanceTransform(piece, cv2.DIST_L2, 5).max())
+        if area > LONG * width * width:
+            continue
+        thick = cv2.morphologyEx(piece, cv2.MORPH_OPEN, disk)
+        if int(thick.sum()) > BLOB_SHARE * area:
+            dropped |= piece
+    if not dropped.any():
+        return lay
+    edge = _disk(2 * SOFT_EDGE + 1)
+    kept = cv2.dilate((solid & (1 - dropped)) | real, edge) > 0
+    gone = (cv2.dilate(dropped, edge) > 0) & ~kept
+    return np.asarray(np.where(gone | (dropped > 0), 0, lay), np.uint8)
+
+
+def _with_strand_ends(
+    key: str, box: tuple[float, float, float, float], soft: Pixels, body: Pixels
+) -> Pixels:
     wide = soft_mask_in(key, box, around=STRAND_AROUND, margin=STRAND_MARGIN)
     solid = (wide > SOLID).astype(np.uint8)
     real = (body > 127).astype(np.uint8)
