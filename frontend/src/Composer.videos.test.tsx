@@ -281,6 +281,43 @@ test("a failed upload keeps the words and the video in the box and says so plain
   expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
 });
 
+test("the box can't send while an added video's length is still read", async () => {
+  let measured = (_seconds: number | null) => {};
+  vi.mocked(videoSeconds).mockImplementation(() => new Promise((resolve) => (measured = resolve)));
+  const user = userEvent.setup();
+  render(<Box />);
+  await user.type(screen.getByLabelText("Message"), "here is the setup video");
+  await user.upload(screen.getByLabelText("Photos"), video("clip.mov"));
+
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+  fireEvent.submit(screen.getByRole("form", { name: "Message box" }));
+  expect(requests).toEqual([]);
+  expect(fetch).not.toHaveBeenCalled();
+
+  await act(async () => measured(40));
+  expect(screen.getByRole("img", { name: "clip.mov" })).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect((requests[0].body?.get("videos") as File).name).toBe("clip.mov");
+});
+
+test("adding a file after a failed upload keeps the line that says it stopped", async () => {
+  const user = userEvent.setup();
+  render(<Box />);
+  await user.upload(screen.getByLabelText("Photos"), video("clip.mov"));
+  await screen.findByRole("img", { name: "clip.mov" });
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await requests[0].fail();
+
+  await user.upload(
+    screen.getByLabelText("Photos"),
+    new File(["front"], "front.png", { type: "image/png" }),
+  );
+
+  expect(screen.getByRole("alert").textContent).toBe(
+    "The upload stopped before it finished. Your message is still here: send it again.",
+  );
+});
+
 test("a message with photos only sends as it always has, with no upload line", async () => {
   const user = userEvent.setup();
   render(<Box />);
