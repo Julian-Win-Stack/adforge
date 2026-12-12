@@ -14,7 +14,7 @@ export type ClipSent = { pictures: { image: number; label: string; url: string }
  * is read. */
 export function clipSent(clip: Attachment): ClipSent | null {
   const sent = clip.sent;
-  if (!sent) return null;
+  if (!sent || "owner_footage" in sent) return null;
   const pictures = sent.starting_picture
     ? [{ image: 1, label: "Starting picture", url: sent.starting_picture.url }]
     : sent.pictures.map(({ image, label, url }) => ({ image, label, url }));
