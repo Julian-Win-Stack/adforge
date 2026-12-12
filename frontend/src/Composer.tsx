@@ -20,8 +20,10 @@ import {
   AttachmentPreview,
   dragsFiles,
   droppedAttachments,
-  pastedPhotos,
+  pastedAttachments,
 } from "./photos";
+import { videoSeconds } from "./videoLength";
+import { lengthWords, videoLimits, videoRefusal } from "./videoLimits";
 import { ArrowUpIcon, ChatIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
 
 /** The keys that send with Send now while the agent works, as this computer names them. */
@@ -57,13 +59,20 @@ export function Composer({
   /** The chat's scene notes, which go with whatever is sent next. */
   notes?: NoteList;
 }) {
-  const [photos, setPhotos] = useState<{ id: number; file: File }[]>([]);
+  // A video's length is kept as the browser read it (null: unread).
+  const [photos, setPhotos] = useState<{ id: number; file: File; seconds: number | null }[]>([]);
+  // How much of a message with a video has gone up, while it goes.
+  const [upload, setUpload] = useState<{ files: File[]; sent: number; total: number } | null>(null);
   const lastPhoto = useRef(0);
   const replies = useReplies();
   const [repliesOpen, setRepliesOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Why videos just added were left out; its own line, so adding never hides a send's error.
+  const [refused, setRefused] = useState<string | null>(null);
+  // Added videos whose length is still being read: the box can't send until they are in.
+  const [reading, setReading] = useState(0);
   const [dragging, setDragging] = useState(false);
   // A drag enters and leaves each part of the box; it is over the box until it has left all.
   const dragDepth = useRef(0);
@@ -88,6 +97,7 @@ export function Composer({
   // A reply without a note needs other words or a file beside it.
   const canSend =
     !sending &&
+    reading === 0 &&
     (text.trim().length > 0 ||
       photos.length > 0 ||
       sceneNotes.length > 0 ||
@@ -123,6 +133,13 @@ export function Composer({
         { passages, ...as, ...now },
       ];
     }
+    const sentFiles = message[1];
+    if (sentFiles.some(isVideoFile)) {
+      message[2] = {
+        ...message[2],
+        onUpload: (sent, total) => setUpload({ files: sentFiles, sent, total }),
+      };
+    }
     setSending(true);
     setError(null);
     try {
@@ -131,7 +148,10 @@ export function Composer({
       onChange("");
       replies.clear();
       setRepliesOpen(false);
-      setPhotos([]);
+      // Only what went: a file added while it was sending stays.
+      const went = new Set(pickedFiles);
+      setPhotos((have) => have.filter(({ file }) => !went.has(file)));
+      setRefused(null);
       if (photoInput.current) photoInput.current.value = "";
     } catch (e) {
       // A refusal at the free ad limit or the money stop shows the stop box instead.
@@ -139,6 +159,7 @@ export function Composer({
       setError(e instanceof ApiError ? e.message : "Couldn't reach the server. Try again.");
     } finally {
       setSending(false);
+      setUpload(null);
     }
   }
 
@@ -163,11 +184,41 @@ export function Composer({
     }
   }
 
-  function addPhotos(picked: Iterable<File> | null) {
+  /** Adds what the owner picked, dropped or pasted. A video too long for the app to watch,
+   * or past the safety stop, is left out at once, before any upload, and the box says why
+   * beside `alsoSaid`. Its length is read from the file first; photos alone go in at once. */
+  function addFiles(picked: Iterable<File> | null, alsoSaid: string | null = null) {
     if (sending) return;
-    const files = Array.from(picked ?? [], (file) => ({ id: ++lastPhoto.current, file }));
-    if (files.length === 0) return;
-    setPhotos((have) => [...have, ...files]);
+    const files = Array.from(picked ?? []);
+    const read = (file: File) =>
+      isVideoFile(file) && file.size <= videoLimits().mostBytes
+        ? videoSeconds(file)
+        : Promise.resolve(null);
+    if (!files.some(isVideoFile)) {
+      keep(
+        files.map((file) => ({ file, seconds: null })),
+        alsoSaid,
+      );
+      return;
+    }
+    setReading((count) => count + 1);
+    void Promise.all(files.map(async (file) => ({ file, seconds: await read(file) })))
+      .then((measured) => keep(measured, alsoSaid))
+      .finally(() => setReading((count) => count - 1));
+  }
+
+  /** Puts in the box the files whose lengths are known, leaving out the refused ones. */
+  function keep(measured: { file: File; seconds: number | null }[], alsoSaid: string | null) {
+    const refusals = measured.map(({ file, seconds }) =>
+      isVideoFile(file) ? videoRefusal(file, seconds) : null,
+    );
+    const kept = measured
+      .filter((_, index) => refusals[index] === null)
+      .map((added) => ({ id: ++lastPhoto.current, ...added }));
+    if (kept.length > 0) setPhotos((have) => [...have, ...kept]);
+    const said = [alsoSaid, ...refusals].filter((line) => line !== null);
+    setRefused(said.length > 0 ? said.join(" ") : null);
+    if (photoInput.current) photoInput.current.value = "";
   }
 
   /** Photos and videos dropped anywhere on the box are added as if picked. */
@@ -179,8 +230,7 @@ export function Composer({
     event.preventDefault();
     if (sending) return;
     const { usable, leftOut } = droppedAttachments(event.dataTransfer.files);
-    addPhotos(usable);
-    if (leftOut) setError(leftOut);
+    addFiles(usable, leftOut);
   }
 
   function dropPhoto(id: number) {
@@ -261,6 +311,9 @@ export function Composer({
           {photos.map(({ id, file }) => (
             <figure className="composer-preview" key={id}>
               <AttachmentPreview file={file} />
+              {upload && isVideoFile(file) && (
+                <UploadRing percent={uploaded(upload, file).percent} />
+              )}
               <button
                 type="button"
                 className="composer-preview-remove"
@@ -274,6 +327,27 @@ export function Composer({
           ))}
         </div>
       )}
+      {upload && (
+        <ul className="composer-uploads" aria-label="Uploads">
+          {/* Every video going: the box's own, or a scene note's. */}
+          {upload.files.filter(isVideoFile).map((file, index) => {
+            const seconds = photos.find((photo) => photo.file === file)?.seconds ?? null;
+            return (
+              <li key={index}>
+                <span className="composer-upload-name">
+                  {file.name}
+                  {seconds !== null && (
+                    <span className="composer-upload-length"> · {lengthWords(seconds)}</span>
+                  )}
+                </span>
+                <span className="composer-upload-sent">
+                  Uploading {uploadedWords(uploaded(upload, file).sent, file.size)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <textarea
         ref={box}
         aria-label="Message"
@@ -281,13 +355,16 @@ export function Composer({
         value={text}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={onKeyDown}
-        onPaste={(event) => addPhotos(pastedPhotos(event))}
+        onPaste={(event) => addFiles(pastedAttachments(event))}
         rows={1}
       />
-      {error && (
-        <p role="alert" className="notice info inline">
-          {error}
-        </p>
+      {[refused, error].map(
+        (line) =>
+          line && (
+            <p key={line} role="alert" className="notice info inline">
+              {line}
+            </p>
+          ),
       )}
       <div className="composer-row">
         <input
@@ -298,7 +375,7 @@ export function Composer({
           multiple
           accept={ATTACHMENT_TYPES.join(",")}
           disabled={sending}
-          onChange={(event) => addPhotos(event.target.files)}
+          onChange={(event) => addFiles(event.target.files)}
           tabIndex={-1}
         />
         <button
@@ -347,6 +424,59 @@ export function Composer({
         )}
       </div>
     </form>
+  );
+}
+
+/** How much of `file` has gone up: the share of the request sent, laid over the files in the
+ * order they go, as the request carries them one after another. */
+function uploaded(
+  upload: { files: File[]; sent: number; total: number },
+  file: File,
+): { sent: number; percent: number } {
+  const all = upload.files.reduce((sum, each) => sum + each.size, 0);
+  const sentOfFiles = upload.total > 0 ? (upload.sent / upload.total) * all : 0;
+  const before = upload.files
+    .slice(0, upload.files.indexOf(file))
+    .reduce((sum, each) => sum + each.size, 0);
+  const sent = Math.min(file.size, Math.max(0, sentOfFiles - before));
+  return { sent, percent: file.size > 0 ? Math.floor((sent / file.size) * 100) : 100 };
+}
+
+/** "143 of 340 MB": what has gone up of a file, both in the file's own unit. */
+function uploadedWords(sent: number, size: number): string {
+  const [unit, per] = size >= 1_000_000_000 ? ["GB", 1_000_000_000] : ["MB", 1_000_000];
+  const amount = (bytes: number) => {
+    const value = bytes / per;
+    return String(value < 10 ? Math.floor(value * 10) / 10 : Math.floor(value));
+  };
+  return `${amount(sent)} of ${amount(size)} ${unit}`;
+}
+
+/** A ring over a video's picture that fills as it uploads, with its percent in the middle. */
+function UploadRing({ percent }: { percent: number }) {
+  const around = 2 * Math.PI * 20;
+  return (
+    <span
+      className="composer-upload-ring"
+      role="progressbar"
+      aria-label="Uploaded"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+    >
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle className="composer-upload-ring-track" cx="24" cy="24" r="20" />
+        <circle
+          className="composer-upload-ring-fill"
+          cx="24"
+          cy="24"
+          r="20"
+          strokeDasharray={around}
+          strokeDashoffset={around * (1 - percent / 100)}
+        />
+      </svg>
+      <span className="composer-upload-percent">{percent}%</span>
+    </span>
   );
 }
 

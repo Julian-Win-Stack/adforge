@@ -46,6 +46,16 @@ export function pastedPhotos(event: ClipboardEvent): File[] {
   return pictures;
 }
 
+/** The photos and videos a paste carries, as the chat box takes them. Like `pastedPhotos`,
+ * a paste of files alone doesn't also land in the box. */
+export function pastedAttachments(event: ClipboardEvent): File[] {
+  const files = Array.from(event.clipboardData.files).filter((file) =>
+    ATTACHMENT_TYPES.includes(file.type),
+  );
+  if (files.length > 0 && !event.clipboardData.getData("text")) event.preventDefault();
+  return files;
+}
+
 /** A photo waiting to be sent: one the owner added, or one they sent with a paste the app
  * couldn't use, which is on the server already. */
 export type Photo = { name: string; file: File } | { name: string; url: string };

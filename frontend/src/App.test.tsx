@@ -616,7 +616,8 @@ test("sends videos and photos dropped on the message box", async () => {
     },
   });
   expect(box.classList.contains("drop-target")).toBe(false);
-  expect(screen.getByRole("img", { name: "lid.mov" })).toBeDefined();
+  // A video goes in once its length is read.
+  expect(await screen.findByRole("img", { name: "lid.mov" })).toBeDefined();
   await user.click(screen.getByRole("button", { name: "Send" }));
 
   await waitFor(() =>
@@ -641,7 +642,7 @@ test("leaves out a dropped file that is neither a photo nor a video, and says so
     },
   });
 
-  expect(screen.getByRole("img", { name: "lid.webm" })).toBeDefined();
+  expect(await screen.findByRole("img", { name: "lid.webm" })).toBeDefined();
   expect(screen.queryByRole("img", { name: "notes.pdf" })).toBeNull();
   expect(screen.getByRole("alert").textContent).toBe(
     "notes.pdf isn't a photo or video the app can use (JPG, PNG, WebP, GIF, MP4, MOV or WebM).",
@@ -1664,7 +1665,12 @@ test.each([
     field: "photos",
     reason: "wrong.txt isn't a JPEG, PNG, WebP or GIF image.",
   },
-  { name: "large.mp4", type: "video/mp4", field: "videos", reason: "large.mp4 is over 100 MB." },
+  {
+    name: "large.mp4",
+    type: "video/mp4",
+    field: "videos",
+    reason: "large.mp4 is over 2 GB, the most the app takes.",
+  },
 ])(
   "a refused scene note attachment keeps the note and shows the server's reason: $name",
   async ({ name, type, field, reason }) => {
