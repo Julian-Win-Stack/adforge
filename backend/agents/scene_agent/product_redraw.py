@@ -47,6 +47,8 @@ MOST_PHOTOS = 3
 # What the box finder is searching: kept on its call's handoff.
 DRAWN = "drawn picture"
 REDRAWN = "redrawn patch"
+# The picture check of a tiny product measures it and cuts it enlarged (#1626).
+CHECKED = "picture to check"
 
 FIND_INSTRUCTIONS = """Find the product shown in the reference photos inside the picture.
 Give a tight box around the product's main part only: the part that carries its shape (such as
@@ -148,7 +150,7 @@ def redraw_product(
             raise _Skip("no real photo of the product")
         references = [photo.file for photo in photos]
         record["photos"] = [photo.number for photo in photos]
-        box = _find(job, key, references, DRAWN)
+        box = find(job, key, references, DRAWN)
         if box is None:
             raise _Skip("the product was not found in the picture")
         record["box"] = box.model_dump()
@@ -178,7 +180,7 @@ def redraw_product(
         if made is None:
             raise _Skip("the picture model's safety filter refused the patch twice")
         tries = [made]
-        found = [_find(job, made, references, REDRAWN)]
+        found = [find(job, made, references, REDRAWN)]
         offs = [_off(found[0], height, width)]
         if offs[0] is None or offs[0] > SIZE_SLACK:
             try:
@@ -187,7 +189,7 @@ def redraw_product(
                 record["refused"].append(side)
             else:
                 tries.append(again)
-                found.append(_find(job, again, references, REDRAWN))
+                found.append(find(job, again, references, REDRAWN))
                 offs.append(_off(found[-1], height, width))
         # Not found in the redrawn patch counts as the worst.
         ranks = [float("inf") if off is None else off for off in offs]
@@ -285,7 +287,7 @@ def prompt(count: int, share: float, *, look: str, words: str = "", size_first: 
     return "\n".join(line for line in lines if line)
 
 
-def _find(job: Job, key: str, references: list[str], searching: str) -> product_look.Box | None:
+def find(job: Job, key: str, references: list[str], searching: str) -> product_look.Box | None:
     """The main part's box in the picture `key`, as shares of it; None when it isn't there."""
     box = call_model(
         job=job,

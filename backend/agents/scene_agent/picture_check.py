@@ -2,20 +2,22 @@
 picture made from one."""
 
 import logging
+from dataclasses import dataclass, field
 
 from django.conf import settings
 from pydantic import BaseModel, Field
 
+from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat import waiting_messages
 from chat.models import Message
 from gateway.gateway import UnreadableImage, call_model
 from gateway.types import AnswerTookTooLong, BlockedBySafetyFilter, Handoff, Image, UnusableReply
-from jobs import notices, page, product_card, step_lines
+from jobs import notices, page, product_card, product_guides, step_lines
 from jobs.models import Job, Scene, SceneStep
 from jobs.presenter_words import presenter_words
 
-from . import page_views
+from . import page_views, product_redraw
 from .photos import SelectedPhoto
 
 logger = logging.getLogger(__name__)
@@ -62,12 +64,111 @@ picture.
 """
 
 
+# A tiny product (jobs.tiny_product) whose drawn main part is under this many px tall is also
+# shown to the check enlarged beside its enlarged real guides (spec #1623: on one 9 mm product
+# the whole picture held it some 35 to 60 px, and the check missed added loops and holes).
+CHECK_BELOW = 150
+ENLARGED_CUT_LABEL = "Enlarged cut of the product in the picture to check:"
+ENLARGED_GUIDE_LABEL = "Enlarged real photo of the product:"
+# Julian's approved wording, Dec 11 2026 (after a pickier first wording failed pictures for
+# differences that only show enlarged, and for the warm light of a guide photo). Pinned in
+# tests/test_frozen_picture_check_rules.py; changing what it asks is his call.
+ENLARGED_CHECK_PARAGRAPH = (
+    "The last pictures are an enlarged cut of the product in the picture to check, then "
+    "enlarged real photos of the product at about the same scale. They are enlarged many "
+    "times beyond how the ad shows the product. Judge question 1's shape on them like this. "
+    "Look over the whole surface of the product in the cut first. Fail it for a part the "
+    "real product does not have, such as an added ring, loop, stub or stone, or a hole or "
+    "dark dot on its surface, even a small one; for a missing part; or for clearly "
+    "different proportions: a part about a fifth or more thinner, slimmer, shorter or wider "
+    "than in the real photos, such as a thin, wire-like piece where the real one is a "
+    "solid block. Do not fail it for a smaller difference in proportions that only shows at "
+    "this enlargement: a part a little slimmer, straighter, squarer or less tapered, or "
+    "links a little bigger or smaller. A real photo's light can shift its colour, so a "
+    "slight tint does not fail it; a clearly different colour or material than the other "
+    "product photos show does."
+)
+
+
 def instructions(starting: bool, *, passed_start: bool = False) -> str:
     """Check both pictures for fidelity and physics, and the start for action readiness."""
     more = END_PICTURE_FROM_PASSED_START if passed_start else ""
     if starting:
         more = STARTING_PICTURE_CONTEXT
     return CHECK_INSTRUCTIONS.format(more=more)
+
+
+@dataclass(frozen=True)
+class Enlarged:
+    """What a tiny product adds to its check: the measured heights kept on the ruling, and the
+    enlarged pictures and paragraph when it is drawn small. Empty for any other product."""
+
+    measured: dict[str, int] = field(default_factory=dict)
+    images: list[Image] = field(default_factory=list)
+
+    @property
+    def paragraph(self) -> str:
+        return f"\n\n{ENLARGED_CHECK_PARAGRAPH}" if self.images else ""
+
+
+def enlarged(job: Job, key: str, photos: list[SelectedPhoto], scene: int) -> Enlarged:
+    """For a tiny product with guides, checked with its library photos: its main part found in
+    the picture `key`, measured, and under CHECK_BELOW px cut enlarged. Never raises but on a
+    pause; anything else leaves the check as before, with a notice."""
+    # Imported here: agents.pause imports the drawing modules that call this one.
+    from agents.pause import StoppedByPause
+
+    if not any(photo.library_number is not None for photo in photos):
+        return Enlarged()
+    guides = product_guides.of_job(job)
+    if not guides:
+        return Enlarged()
+    try:
+        box = product_redraw.find(
+            job, key, [guide.file for guide in guides], product_redraw.CHECKED
+        )
+        if box is None:
+            raise _NotFound("its main part was not found in the picture")
+        picture = product_guides.open_picture(key)
+        height = picture.size[1]
+        measured = {
+            "product_height_px": round((box.bottom - box.top) * height),
+            "picture_height_px": height,
+        }
+        if measured["product_height_px"] >= CHECK_BELOW:
+            return Enlarged(measured)
+        # Named by its square, so a check asked again finds the same cut and pays nothing.
+        left, top, side = product_guides.square(picture.size, box)
+        cut = file_store.save_once(
+            f"{key.rsplit('.', 1)[0]}-enlarged-{left}-{top}-{side}.png",
+            lambda: product_guides.enlarge(picture, box),
+            whole=file_store.whole_picture,
+        )
+    except StoppedByPause:
+        raise
+    except Exception as error:
+        why = str(error) if isinstance(error, _NotFound) else f"{type(error).__name__}: {error}"
+        logger.warning("Job %s: picture checked without the enlarged product: %s", job.pk, why)
+        notices.post_notice(
+            job,
+            notices.ENLARGED_CHECK_SKIPPED,
+            f"Scene {scene}'s picture was checked without the enlarged product and unmeasured, "
+            f"as for any product: {why}.",
+            Message.Level.PROBLEM,
+            scene=scene,
+        )
+        return Enlarged()
+    return Enlarged(
+        measured,
+        [
+            Image(label=ENLARGED_CUT_LABEL, key=cut),
+            *(Image(label=ENLARGED_GUIDE_LABEL, key=guide.file) for guide in guides),
+        ],
+    )
+
+
+class _NotFound(Exception):
+    pass
 
 
 class Answer(BaseModel):
@@ -181,6 +282,7 @@ def check(
             scene_action=scene_action(starting),
         )
     output = PictureCheckAnswers if starting is None else StartingPictureAnswers
+    tiny = enlarged(job, key, photos, scene)
     try:
         with step_lines.showing(job, step_lines.CHECKING_PICTURE, scene_step=scene_step):
             answer = call_model(
@@ -189,7 +291,8 @@ def check(
                 instructions=instructions(
                     starting is not None, passed_start=passed_start is not None
                 )
-                + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else ""),
+                + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else "")
+                + tiny.paragraph,
                 handoff=handoff,
                 output=output,
                 pay_once=True,
@@ -214,6 +317,7 @@ def check(
                         Image(label=line, key=photo.file)
                         for line, photo in zip(lines, photos, strict=True)
                     ),
+                    *tiny.images,
                 ],
             )
     except (
@@ -244,4 +348,5 @@ def check(
     return {
         "status": "passed" if verdict(answer) else "failed",
         "answers": answer.model_dump(),
+        **tiny.measured,
     }
