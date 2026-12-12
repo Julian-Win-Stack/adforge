@@ -137,13 +137,13 @@ def test_each_rise_is_told_in_order(
 
 
 @pytest.mark.usefixtures("limit_on")
-def test_a_staff_chat_is_never_told_a_count(
+def test_a_chat_whose_owner_became_staff_is_not_told_a_count(
     producer: ScriptedProducer, product_page_url: str, session_id: str
 ) -> None:
+    _told_none_left(producer, product_page_url)
     owner = shop_owner()
     owner.is_staff = True
     owner.save(update_fields=["is_staff"])
-    _card_shown(producer, product_page_url)
     ad_limit.add_ads(owner)
 
     producer.told("Any news?", "None.")
@@ -151,10 +151,12 @@ def test_a_staff_chat_is_never_told_a_count(
     assert _count_notes(_last_given(producer)) == []
 
 
-def test_with_the_limit_off_no_count_is_told(
+@pytest.mark.usefixtures("limit_on")
+def test_with_the_limit_turned_off_no_count_is_told(
     producer: ScriptedProducer, product_page_url: str, session_id: str, settings: Settings
 ) -> None:
-    _card_shown(producer, product_page_url)
+    _told_none_left(producer, product_page_url)
+    settings.AD_LIMIT_FROM = ""
     ad_limit.add_ads(shop_owner())
 
     producer.told("Any news?", "None.")
