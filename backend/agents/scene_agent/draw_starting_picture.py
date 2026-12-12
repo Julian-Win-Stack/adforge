@@ -667,6 +667,7 @@ def result(made: ProducedItem) -> ToolResult:
             f"Starting picture {made.pk}: {json.dumps(made.ruling)}{comparison}{dropped}"
             + lifecycle.picture_words(made)
             + (f" {changes}" if changes else "")
+            + zoomed_guide.small_in_frame_line(made.ruling)
             + unused_starts(made)
         ),
         pictures=pictures,

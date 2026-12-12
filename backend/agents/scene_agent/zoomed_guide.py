@@ -30,6 +30,10 @@ SMALLEST_PART = 60
 # A drawn main part shorter than this gets a zoomed cut beside the guides in the check.
 CHECK_BELOW = 150
 MOST_GUIDES = 2
+# A tiny product whose main part is under this share of the starting picture's height is told
+# the video fact (#1587, one cross necklace, Dec 11 2026: 59 px of 2048 thinned within seconds,
+# 118 px held; in the filmed ads 36 to 73 px of 1920 thinned, 82 px and up held).
+SMALL_IN_FRAME = 0.045
 
 FIND_INSTRUCTIONS = """Find the product named in the handoff in this real photo of it. Give a
 tight box around the product's main part only: the part that carries its shape (such as a
@@ -113,6 +117,10 @@ def zoomed(key: str, box: product_look.Box, name: str) -> str:
         (SIDE, SIDE), PIL.Image.Resampling.LANCZOS
     )
     return _save(cut, name)
+
+
+def height(key: str) -> int:
+    return _open(key).size[1]
 
 
 def part_pixels(key: str, box: product_look.Box) -> int:
@@ -214,3 +222,23 @@ def drawn_cut(job: Job, key: str, made: list[Guide], name: str) -> tuple[str, in
         return None
     height = round((box.bottom - box.top) * _open(key).size[1])
     return zoomed(key, box, name), height
+
+
+def small_in_frame_line(ruling: dict[str, object] | None) -> str:
+    """The video fact for a starting picture whose tiny product the check measured small."""
+    from jobs.product_card import VIDEO_FACT
+
+    px = (ruling or {}).get("product_height_px")
+    full = (ruling or {}).get("picture_height_px")
+    if (
+        not isinstance(px, int)
+        or not isinstance(full, int)
+        or not full
+        or px / full >= SMALL_IN_FRAME
+    ):
+        return ""
+    return (
+        f" The product's main part is about {px} px tall here ({px / full:.1%} of the picture's "
+        f"height). {VIDEO_FACT} To pin it, film with end_picture, or with show_close_frame, its "
+        "close_frame and a push in."
+    )

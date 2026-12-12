@@ -116,8 +116,18 @@ TINY_LINE = (
     "Size in the picture: this product is about {mm:g} mm at its longest. The picture model "
     "draws a product this small exactly only when the frame is about a hand wide or closer, "
     "where it gets enough pixels; in a wider frame it gets a few dozen pixels and its shape "
-    "drifts (parts thinner, added or missing). Wide shots still work for the moment between "
-    "people."
+    "drifts (parts thinner, added or missing). "
+    + "{video} Wide shots still work for the moment between people when the product is not what "
+    "the shot is there to show."
+)
+# Prototype (#1587, Julian Dec 11 2026): what the video model does to a tiny product. Measured on
+# one cross necklace: thinned at 36 to 73 px of a 1920 px frame, held at 82 px and up, and held
+# with its last frame pinned to a close picture.
+VIDEO_FACT = (
+    "The video model redraws a small product in every frame and thins it within seconds. It "
+    "holds when the product is about twice as big in the frame, or when the clip's last frame is "
+    "pinned to a close picture of the product. With a pinned last frame, keep the action small: "
+    "everything that moves must end where that picture shows it."
 )
 
 
@@ -126,7 +136,7 @@ def tiny_line(product: Product) -> str:
     mm = (product.product_look_parts or {}).get("longest_side_mm")
     if not isinstance(mm, int | float) or not 0 < mm < TINY_MM:
         return ""
-    return TINY_LINE.format(mm=round(float(mm), 1))
+    return TINY_LINE.format(mm=round(float(mm), 1), video=VIDEO_FACT)
 
 
 def look_for_producer(product: Product) -> str:

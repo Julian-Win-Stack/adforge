@@ -185,6 +185,7 @@ def check(
     # enlarged real main part, so a wrong part can be seen.
     zoom: list[Image] = []
     zoom_line = ""
+    measured: dict[str, int] = {}
     guides = zoomed_guide.safe_guides(job) if any(p.library_number for p in photos) else []
     if guides:
         try:
@@ -192,6 +193,8 @@ def check(
         except Exception as error:
             logger.warning("No zoomed cut for the check: %s", error)
             cut = None
+        if cut is not None:
+            measured = {"product_height_px": cut[1], "picture_height_px": zoomed_guide.height(key)}
         if cut is not None and cut[1] < zoomed_guide.CHECK_BELOW:
             zoom = [
                 Image(label="Enlarged cut of the product in the picture to check:", key=cut[0]),
@@ -268,4 +271,5 @@ def check(
     return {
         "status": "passed" if verdict(answer) else "failed",
         "answers": answer.model_dump(),
+        **measured,
     }

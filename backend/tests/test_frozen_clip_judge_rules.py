@@ -95,14 +95,15 @@ def test_everything_the_clip_judge_is_told_is_the_version_its_rulings_name() -> 
     # (Julian Oct 30 02:57): the first question's two "not shown" verdicts, DETAIL_LEFT_OUT.
     # #693 (Julian Nov 16, 2026): retire the owner-change question and MOTION call.
     # #708 (Julian Nov 17, 2026): narrow PRODUCT and its answer notes; keep PASS_THROUGH.
-    assert clip_judge.wording_version() == "e8caf3ccda"
+    # Prototype #1587 (Julian Dec 11, 2026): a shiny surface turning dark is not a fault.
+    assert clip_judge.wording_version() == "b2b2d12025"
     # #514 (#520): scene-agent reference labels and colour rule.
-    assert clip_judge.wording_version(scene=True) == "e832cb3ae4"
+    assert clip_judge.wording_version(scene=True) == "78d1d9a028"
     # #327: talking clips expect a moving mouth.
     assert clip_judge.TALKING_SCENE_CONTEXT == (
         "The woman talks on camera in this clip; her mouth moving is expected."
     )
-    assert clip_judge.wording_version(scene=True, talking=True) == "7dcbb1c8bb"
+    assert clip_judge.wording_version(scene=True, talking=True) == "7cf3047f56"
 
 
 # A table, chart or diagram is a chart, and a line-up shows this product itself as a picture

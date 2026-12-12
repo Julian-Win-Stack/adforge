@@ -34,14 +34,14 @@ MODEL = "gpt-6.2-sol"
 # #708 (Nov 17): only shape, colour and extra pieces; sha256, first 12. The saved ruling's
 # full wording version identifies this check, including talking and scene-reference variants.
 # When the check changes again, keep these versions mapped to this hash for saved exports.
-JUDGE = "PRODUCT_CHECK sha256:f3aefb7e2381"
+JUDGE = "PRODUCT_CHECK sha256:09d46e924d64"
 JUDGE_WORDING_VERSIONS = {
-    "e8caf3ccda",
-    "8dd5dbe88d",
-    "a6b8a5d83d",
-    "e832cb3ae4",
-    "7dcbb1c8bb",
-    "e34d7516ea",
+    "b2b2d12025",
+    "14b9a3ee15",
+    "5a0a973c46",
+    "78d1d9a028",
+    "7cf3047f56",
+    "7302aeaa6f",
 }
 # Keep historical exports' attribution when their ruling predates the smaller question.
 PREVIOUS_JUDGE = "PRODUCT_CHECK sha256:ba5257f30f47"

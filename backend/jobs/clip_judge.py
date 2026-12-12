@@ -216,6 +216,10 @@ moves, or whether the action works. Output and effects are not extra product pie
 - Lighting, angle, distance, size in frame or blur. A colour difference from the references \
 by itself is not a fault: lighting can change how colour looks.
 - The person, the place and the camera.
+- A shiny surface (polished metal, glass, a mirror finish) turning dark or black, in some \
+frames or for the rest of the clip. A shiny surface mirrors what is in front of it and goes \
+dark when the light on it is blocked, so this is the same product on camera, not a colour \
+change.
 
 3. Decide.
 - "fail" only when you are sure that the product's visible shape or parts differ from the \
