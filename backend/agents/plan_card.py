@@ -58,6 +58,9 @@ CHANGED_IDEAS = "changed_ideas"
 # The title each ad started from a card was made from, by ad number, over every take: the
 # owner's answer alone can't name ads a later take started or changed.
 AD_TITLES = "ad_titles"
+# On the card: the indexes of its ideas an ad was started from, by its answer or a later take,
+# kept once a take started one. Ads the owner dropped still count.
+MADE_IDEAS = "made_ideas"
 GIFT_BOX = "gift_box"
 _CARD_SHOWN = "The Ideas card is shown."
 _NO_PHOTO_NEXT = (
@@ -779,7 +782,7 @@ def _tidied_one_agent_idea(tidy: Idea, number: int, changed: list[str]) -> OneAg
 
 
 class ChangedIdea(OneAgentIdea):
-    """One idea rewritten in place of an idea on the open card."""
+    """One idea rewritten in place of an idea on the card."""
 
     replaces: int = Field(description="The number of the card's idea this one replaces, from 1.")
 
@@ -800,11 +803,14 @@ KEPT_ON_CARD = "The owner's ticks and answers so far are kept on the card, so do
 
 
 class ChangeIdeas(Tool):
-    """Rewrite only the ideas the shop owner asked to change on the open Ideas card. The owner
+    """Rewrite only the ideas the shop owner asked to change on the open Ideas card, or, when
+    no card is open, on the latest answered card among its ideas that have no ad yet. The owner
     has already read the others, so the app copies them to the new card word for word, with
-    the card's questions and your pick. Write each rewritten idea whole, with every box, as on
-    a first card. End your turn here and wait for the owner. Use show_plan_card instead when
-    the owner asks for new ideas or a different direction for the whole card."""
+    the card's questions and your pick; from an answered card the new card holds only the
+    ideas with no ad yet, numbered from 1 again, and keeps the owner's answers. Write each
+    rewritten idea whole, with every box, as on a first card. End your turn here and wait for
+    the owner. Use show_plan_card instead when the owner asks for new ideas or a different
+    direction for the whole card."""
 
     name = "change_ideas"
     ends_the_turn = True
@@ -836,9 +842,12 @@ class ChangeIdeas(Tool):
             if card_answer := saved_card_answer(call):
                 return card_answer
             card = open_card(session)
+            if card is None and (answered := _latest_answered_card(session)) is not None:
+                if answered.card.get(WHOLE_AD):
+                    return self._change_answered(session, call, answered)
             if card is None or not card.card.get(WHOLE_AD):
                 raise Refused(
-                    "there is no open Ideas card whose ideas can be changed. Show a new card "
+                    "there is no Ideas card whose ideas can be changed. Show a new card "
                     "with show_plan_card."
                 )
             question = card.card["questions"][0]
@@ -919,6 +928,117 @@ class ChangeIdeas(Tool):
             if changed:
                 notices.record(session, notices.PLAN_CARD_ADJUSTED, call.result, Message.Level.INFO)
         return call.result
+
+    def _change_answered(self, session: Session, call: ToolCall, card: PlanCard) -> str:
+        """Show a new open card of the answered card's ideas that have no ad yet, the named
+        ones rewritten and ticked, the others word for word, with the owner's answers kept.
+        The answered card and its ads stay as they are. The caller holds the session lock."""
+        saved = card.card["questions"][0]["choices"]
+        made = set(made_ideas(card))
+        left = [index for index in range(len(saved)) if index not in made]
+        numbers = [idea.replaces for idea in self.ideas]
+        for number in numbers:
+            if not 1 <= number <= len(saved):
+                raise Refused(
+                    f"the card has no idea {number}; its ideas are numbered 1 to "
+                    f"{len(saved)}. Name the idea each rewrite replaces."
+                )
+        if done := sorted({number for number in numbers if number - 1 in made}):
+            free = _named([index + 1 for index in left]) if left else "none"
+            raise Refused(
+                f"{_named(done)} already has an ad, so it isn't offered again. The ideas with "
+                f"no ad yet: {free}. To change an ad being made, change its plan."
+            )
+        changed: list[str] = []
+        last = {idea.replaces: idea for idea in self.ideas}
+        if len(last) != len(numbers):
+            twice = sorted({n for n in numbers if numbers.count(n) > 1})
+            changed.append(f"{_named(twice)} came more than once, so the last rewrite is kept")
+        ideas = [
+            (
+                number,
+                _tidied_one_agent_idea(_tidied_base_idea(number, idea, changed), number, changed),
+            )
+            for number, idea in sorted(last.items())
+        ]
+        given = card.card.get(LENGTH_TARGET)
+        if problem := _ideas_problem(ideas, given):
+            notices.record(
+                session,
+                notices.PLAN_CARD_INVALID,
+                f"The Producer's changed ideas couldn't be shown: {problem}",
+                Message.Level.PROBLEM,
+            )
+            raise Refused(f"the ideas can't be shown: {problem} Fix it and call it again.")
+        rewritten = {number - 1: _saved_idea(idea, given) for number, idea in ideas}
+        new = {
+            key: copy.deepcopy(value)
+            for key, value in card.card.items()
+            if key not in (MADE_IDEAS, OWNER_DRAFT, CHANGED, ANSWERS_KEPT, "reference_ad")
+        }
+        plans = new["questions"][0]
+        plans["choices"] = [rewritten.get(index, saved[index]) for index in left]
+        new[CHANGED] = sorted(left.index(index) for index in rewritten)
+        old_pick = plans["pick"]
+        pick = old_pick
+        if self.ideas_pick is not None:
+            if self.ideas_pick - 1 in left:
+                pick = self.ideas_pick - 1
+            else:
+                changed.append(
+                    f"idea {self.ideas_pick} is not on the new card, so it isn't the pick"
+                )
+        if pick not in left:
+            pick = min(rewritten)
+            changed.append(
+                f"the pick already had an ad, so the rewritten idea {pick + 1} is the pick"
+            )
+        plans["pick"] = left.index(pick)
+        if self.pick_why.strip():
+            new["pick_why"] = self.pick_why
+        elif pick != old_pick or pick in rewritten:
+            new["pick_why"] = ""
+            changed.append("pick_why was blank, so the card shows no reason for the pick")
+        if pick == old_pick and "reference_ad" in card.card and pick not in rewritten:
+            new["reference_ad"] = card.card["reference_ad"]
+        new[OWNER_DRAFT] = {"ideas": new[CHANGED], "idea": "", OWN_TICKS: True, **_kept(card)}
+        if new[OWNER_DRAFT][ANSWERED]:
+            new[ANSWERS_KEPT] = True
+        was = "; ".join(
+            f"idea {at} was idea {index + 1}{', rewritten' if index in rewritten else ''}"
+            for at, index in enumerate(left, start=1)
+        )
+        call.result = (
+            f"A new Ideas card is shown with the ideas that have no ad yet, numbered from 1: "
+            f"{was}. The answered card and its ads stay as they are, and nothing is made until "
+            f"the owner answers the new card. {KEPT_ON_CARD}"
+        )
+        if changed:
+            call.result += f" Code changed: {'; '.join(changed)}."
+        call.job_id = None
+        call.save(update_fields=["job", "result"])
+        shown_card = PlanCard.objects.create(session=session, tool_call=call, card=new)
+        messages.add(session, role=Message.Role.AGENT, plan_card=shown_card.pk)
+        if changed:
+            notices.record(session, notices.PLAN_CARD_ADJUSTED, call.result, Message.Level.INFO)
+        return call.result
+
+
+def _kept(card: PlanCard) -> dict[str, Any]:
+    """The owner's answers to an answered card's later questions, as a new card's draft keeps
+    them. The length step is left to the new card: it follows the idea."""
+    first = owner_answer(card) or {}
+    typed = {
+        key: words
+        for key, words in (first.get(TYPED) or {}).items()
+        if key != LENGTH and isinstance(words, str)
+    }
+    chosen = {
+        question["key"]: first[question["key"]]
+        for question in card.card["questions"]
+        if question["key"] not in ("plan", LENGTH) and isinstance(first.get(question["key"]), int)
+    }
+    return {"answers": typed, CHOSEN: chosen, ANSWERED: sorted({*typed, *chosen})}
 
 
 def _named(numbers: list[int]) -> str:
@@ -1174,6 +1294,8 @@ def shown(card: PlanCard) -> dict[str, object]:
         # The owner's own answer, even after the Producer took more from the card.
         "answer": answer_shown(card),
     }
+    if state == "answered" and not legacy:
+        view["made"] = made_ideas(card)
     if legacy:
         view["longer"] = "Want 30 seconds? Say so in the chat."
     else:
@@ -2005,6 +2127,23 @@ def _idea_label(idea: dict[str, Any], seconds: int | None = None) -> str:
     return f"“{idea['title']}” ({_idea_kind(idea)}, {seconds or idea['seconds']} s)"
 
 
+def made_ideas(card: PlanCard) -> list[int]:
+    """The indexes of the card's ideas an ad was started from: by the owner's answer on the
+    card, or by a take from it later."""
+    if MADE_IDEAS in card.card:
+        return list(card.card[MADE_IDEAS])
+    first = owner_answer(card)
+    if first is None or NO_PHOTO in first:
+        return []
+    return _plan_indexes(first.get("plan"))
+
+
+def _plan_indexes(plan: object) -> list[int]:
+    if isinstance(plan, list):
+        return sorted(plan)
+    return [plan] if isinstance(plan, int) else []
+
+
 def owner_answer(card: PlanCard) -> dict[str, Any] | None:
     """The owner's own answer to the card, even after the Producer took more from it."""
     if card.answer is None:
@@ -2265,6 +2404,8 @@ class TakeOwnersIdea(AdTool):
                 if len(idea_numbers) > allowed:
                     idea_numbers, left_out = idea_numbers[:allowed], idea_numbers[allowed:]
             ads = [job]
+            # Read before the take saves its own answer over the card's.
+            made_before = made_ideas(card) if card is not None else []
             if card is not None:
                 # The owner's latest words the Producer read, before or after the card.
                 last = session.messages.filter(
@@ -2352,6 +2493,9 @@ class TakeOwnersIdea(AdTool):
                         },
                     }
                     card.save(update_fields=["answer"])
+                if card is not None and "buy" in card.card:
+                    started = _plan_indexes((card.answer or {}).get("plan"))
+                    _keep_made(session, card, [*made_before, *started])
                 result = _taken(
                     session,
                     card,
@@ -2422,6 +2566,17 @@ class TakeOwnersIdea(AdTool):
         elif choices:
             choices["plan"] = next(q["pick"] for q in card.card["questions"] if q["key"] == "plan")
         return choices or None, has_option
+
+
+def _keep_made(session: Session, card: PlanCard, made: list[int]) -> None:
+    """Keep which of the card's ideas have an ad, and tell the page the card changed. The
+    caller holds the session lock."""
+    kept = sorted(set(made))
+    if card.card.get(MADE_IDEAS) == kept:
+        return
+    card.card[MADE_IDEAS] = kept
+    card.save(update_fields=["card"])
+    session.messages.filter(plan_card=card).update(change=messages.next_change(session))
 
 
 def _latest_answered_card(session: Session) -> PlanCard | None:
