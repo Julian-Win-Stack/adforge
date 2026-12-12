@@ -62,6 +62,7 @@ const brandMarks = new Set([
   ".spinner", // every spinner
   ".scene-status-ring", // a clip's progress
   ".video-play-ring", // a loading video's ring around its play button
+  ".composer-upload-ring-fill", // an uploading video's ring in the message box
   ".menu-check", // a picked menu item
   ".send",
   '.send[data-look="send"]:not(:disabled)',

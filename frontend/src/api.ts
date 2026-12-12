@@ -1,5 +1,6 @@
 // The shapes Django's /api/sessions/ endpoints send back (backend/chat/api.py).
 import { whileSending } from "./newVersion";
+import { heardVideoLimits } from "./videoLimits";
 import { type OwnerWait, ownerWaitOf } from "./ownerWait";
 
 /** A file a message carries: a photo the user attached, or something the agent made. A
@@ -328,6 +329,9 @@ export type Session = {
   /** What the chat's owner may still start in it under the free ad limit, or null (or absent)
    * when the chat isn't limited. */
   ad_limit?: FreeAdsLimit | null;
+  /** The longest video the app watches and the safety stop on a video's bytes, the same for
+   * every chat; older servers send none. */
+  video_limits?: { most_seconds: number; most_bytes: number };
 };
 
 /** What a limited account may still start, in any of its chats (spec #1535). */
@@ -417,6 +421,48 @@ export async function apiFetch(url: string, init?: RequestInit): Promise<Respons
       : fetch(url, { ...init, headers: withHeader(init?.headers, "X-CSRFToken", token) });
   // A send or an upload holds off the reload after a deploy until it is done (newVersion.ts).
   const response = init?.body != null ? await whileSending(send) : await send();
+  if (response.status === 401) signedOutListeners.forEach((listener) => listener());
+  return response;
+}
+
+/** An upload that stopped before the server answered: the connection was lost or the page
+ * stopped it. Nothing was saved. */
+export class UploadStopped extends ApiError {
+  constructor() {
+    super("The upload stopped before it finished. Your message is still here: send it again.");
+  }
+}
+
+/** Posts `form` as `apiFetch` would, telling `onUpload` how much of it has gone up. `fetch`
+ * can't say that, so this is the browser's older request, which can. */
+async function uploadForm(
+  url: string,
+  form: FormData,
+  onUpload: (sent: number, total: number) => void,
+): Promise<Response> {
+  const token = csrfToken();
+  const send = () =>
+    new Promise<Response>((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", url);
+      if (token !== null) request.setRequestHeader("X-CSRFToken", token);
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable) onUpload(event.loaded, event.total);
+      };
+      request.onload = () => {
+        const empty = [101, 204, 205, 304].includes(request.status);
+        const type = request.getResponseHeader("Content-Type");
+        resolve(
+          new Response(empty ? null : request.responseText, {
+            status: request.status,
+            headers: type ? { "Content-Type": type } : {},
+          }),
+        );
+      };
+      request.onerror = request.onabort = request.ontimeout = () => reject(new UploadStopped());
+      request.send(form);
+    });
+  const response = await whileSending(send);
   if (response.status === 401) signedOutListeners.forEach((listener) => listener());
   return response;
 }
@@ -892,11 +938,17 @@ function jsonRequest(method: "POST" | "PUT" | "PATCH", body: unknown): RequestIn
 
 /** Every session, newest first. */
 export async function listSessions(): Promise<Session[]> {
-  return readJson<Session[]>(await apiFetch("/api/sessions/"));
+  const sessions = await readJson<Session[]>(await apiFetch("/api/sessions/"));
+  if (sessions.length > 0) heardVideoLimits(sessions[0].video_limits);
+  return sessions;
 }
 
 export async function startSession(): Promise<Session> {
-  return readJson<Session>(await apiFetch("/api/sessions/", jsonRequest("POST", {})));
+  const session = await readJson<Session>(
+    await apiFetch("/api/sessions/", jsonRequest("POST", {})),
+  );
+  heardVideoLimits(session.video_limits);
+  return session;
 }
 
 export async function renameSession(sessionId: string, name: string): Promise<Session> {
@@ -1267,6 +1319,9 @@ export type SendAs = {
   photoFixes?: number[];
   /** Send now: the agent reads it at once instead of after what it is deciding. */
   sendNow?: boolean;
+  /** Told how many bytes of the message have gone up, of how many, while a message with a
+   * video uploads. */
+  onUpload?: (sent: number, total: number) => void;
 };
 
 /** Whether a file the owner added is a video; anything else they add is a photo. */
@@ -1289,6 +1344,7 @@ export async function sendMessage(
     fixes,
     photoFixes,
     sendNow,
+    onUpload,
   }: SendAs = {},
 ): Promise<Sent> {
   const replies = passages?.length ? passages : undefined;
@@ -1310,6 +1366,11 @@ export async function sendMessage(
     for (const ad of videoAds ?? []) form.append("video_ads", String(ad));
     if (pastedPage) form.append("pasted_page", "true");
     if (sendNow) form.append("send_now", "true");
+    // A video can take minutes to go up: the owner sees how far it has got.
+    if (onUpload && photos.some(isVideoFile)) {
+      const url = `/api/sessions/${sessionId}/messages/`;
+      return readJson<Sent>(await uploadForm(url, form, onUpload));
+    }
     request = { method: "POST", body: form };
   } else {
     request = jsonRequest("POST", {

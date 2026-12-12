@@ -3988,6 +3988,85 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   transform: translate(-50%, -50%);
 }
 
+/* A video uploading: a ring that fills over its picture, its percent in the middle. */
+.composer-upload-ring {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-12);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+
+.composer-upload-ring svg {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  transform: rotate(-90deg);
+}
+
+.composer-upload-ring circle {
+  fill: none;
+  stroke-width: 4;
+}
+
+.composer-upload-ring-track {
+  stroke: var(--border-strong);
+}
+
+.composer-upload-ring-fill {
+  color: var(--accent);
+  stroke: currentColor;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.2s linear;
+}
+
+.composer-upload-percent {
+  position: relative;
+  color: var(--text);
+  font-size: var(--font-size-12);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Under the pictures, each uploading video's name, length and how much has gone up. */
+.composer-uploads {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px 0;
+  list-style: none;
+  font-size: var(--font-size-13);
+}
+
+.composer-uploads li {
+  display: grid;
+}
+
+.composer-upload-name {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-upload-length {
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.composer-upload-sent {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-upload-ring-fill {
+    transition: none;
+  }
+}
+
 .composer-preview-remove {
   position: absolute;
   top: -10px;
