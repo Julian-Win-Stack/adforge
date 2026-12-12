@@ -6,6 +6,7 @@ the Producer writes around it, and code pastes the photo's own product pixels ba
 (jobs/new_place.py). The picture is checked as any starting picture is, beside the shop photo.
 """
 
+import io
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -13,6 +14,7 @@ from functools import partial
 import numpy as np
 import PIL.Image
 
+from adforge import file_store
 from agents.loop import Refused
 from agents.models import ToolCall
 from chat import picture_progress
@@ -355,6 +357,44 @@ def holds_paste(picture: ProducedItem | None) -> bool:
     return bool(form.get("matrix") and form.get("body_mask") and form.get("pasted_photo"))
 
 
+FITTED = ("cropped", "extended")
+# A cut-out covering more of the frame than this is not one product (a person, a scene).
+MOST_BODY_SHARE = 0.5
+
+
+def holds_own_photo(picture: ProducedItem | None) -> bool:
+    """Prototype: whether `picture` is a shop photo of the product alone fitted to the frame."""
+    if picture is None:
+        return False
+    form = (picture.sent or {}).get("form") or {}
+    if form.get("how") not in FITTED or form.get("real_photo") is None:
+        return False
+    return picture.job.product.library.filter(number=form["real_photo"], alone="yes").exists()
+
+
+def _own_photo_paste(source: ProducedItem) -> dict[str, object] | None:
+    """For a shop photo fitted to the frame: the picture itself as the photo to paste from, its
+    product's body as the cut-out model finds it, laid where it is (no move)."""
+    if not holds_own_photo(source):
+        return None
+    try:
+        with PIL.Image.open(io.BytesIO(file_store.read(source.file))) as opened:
+            frame = opened.convert("RGB").resize(
+                (FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS
+            )
+        key = real_photo.save_picture(frame, "fitted-before-edit.png")
+        _, body = product_cut_out.body_of(key)
+    except Exception:
+        return None
+    if not body.any() or body.mean() / 255 > MOST_BODY_SHARE:
+        return None
+    return {
+        "pasted_photo": key,
+        "body_mask": product_cut_out.save_mask(body, "fitted-body.png"),
+        "matrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+    }
+
+
 def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str, object]] | str:
     """Prototype (real product in scene): a picture the model made from `source`, a picture
     holding the pasted real product (an edit or an end picture), gets the real product pasted
@@ -362,6 +402,11 @@ def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str
     import numpy as np
 
     form = (source.sent or {}).get("form") or {}
+    if not holds_paste(source):
+        made = _own_photo_paste(source)
+        if made is None:
+            return "the picture it was edited from holds no shop photo of the product alone"
+        form = made
     found = new_place.find_and_paste(
         str(form["pasted_photo"]),
         str(form["body_mask"]),

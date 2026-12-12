@@ -397,10 +397,10 @@ def draw_starting_picture(
 
     # Prototype (real product in scene): an edit of a picture holding the pasted real product
     # gets the real product pasted again; the model redraw never runs on real pixels.
-    from .new_place_photo import holds_paste, measured, paste_into
+    from .new_place_photo import holds_own_photo, holds_paste, measured, paste_into
 
     pasted: dict[str, object] | None = None
-    if editing is not None and holds_paste(editing):
+    if editing is not None and (holds_paste(editing) or holds_own_photo(editing)):
         made_again = paste_into(editing, key, "edited-real.png")
         if isinstance(made_again, str):
             code_changes = (

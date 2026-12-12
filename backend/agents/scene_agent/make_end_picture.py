@@ -81,7 +81,7 @@ def make_end_picture(
     # Prototype (real product in scene): an end picture of a picture holding the pasted real
     # product gets the real product pasted again; the model redraw never runs on real pixels.
     pasted: dict[str, object] | str | None = None
-    if new_place_photo.holds_paste(picture):
+    if new_place_photo.holds_paste(picture) or new_place_photo.holds_own_photo(picture):
         made_again = new_place_photo.paste_into(picture, key, "end-picture-real.png")
         if isinstance(made_again, str):
             pasted = made_again

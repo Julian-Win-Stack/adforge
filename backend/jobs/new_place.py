@@ -70,6 +70,8 @@ SIFT_CONTRAST = 0.015
 MOST_DESCRIPTOR_DISTANCE = 300
 LEAST_POINTS = 12
 MOST_ERROR = 3.0
+# For a cut-out product the limit grows with its size in the frame: this share of its height.
+ERROR_SHARE = 0.01
 # The room's light is carried onto the pasted pixels over this share of the frame's width.
 LIGHT_SPREAD = 0.04
 LIGHT_STRENGTH = 0.85
@@ -156,8 +158,7 @@ def make(
     `checkpoint_key` when one is given."""
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
     placed = placement(picture.size, share, centre_y)
-    soft = product_cut_out.soft_mask(photo)
-    body = product_cut_out.rigid(soft)
+    soft, body = product_cut_out.body_of(photo)
     lines = "".join(f" Image {number}: {line}" for number, (_, line) in enumerate(people, start=2))
     prompt = (
         CUT_OUT_PROMPT
@@ -206,9 +207,9 @@ def make(
     found, how = find_copy(own, body, scene, start)
     if isinstance(found, str):
         return as_drawn(found)
-    if found.error > MOST_ERROR:
+    if found.error > most_error(body, found.matrix):
         return as_drawn(f"line-up error {found.error:.1f} px", found.error, found.points)
-    pasted, drawn_share = _pasted(own, body, scene, found.matrix)
+    pasted, drawn_share = _pasted(own, body, scene, found.matrix, whole=True)
     file = save_picture(
         PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
         "new-place.png",
@@ -237,6 +238,13 @@ def make(
         body_box=box_in_frame(body, found.matrix),
         found=how,
     )
+
+
+def most_error(body: Pixels, matrix: Floats) -> float:
+    """The largest line-up error a paste of the cut-out `body` at `matrix` may have: MOST_ERROR,
+    or ERROR_SHARE of the body's height in the frame when that is more."""
+    _, top, _, bottom = box_in_frame(body, matrix)
+    return max(MOST_ERROR, ERROR_SHARE * (bottom - top))
 
 
 def _rows(matrix: Floats) -> tuple[tuple[float, ...], ...]:
@@ -297,18 +305,60 @@ def _closer_line_up(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -
     return _Fit(back, closer.error / times, closer.points)
 
 
+# Matching points anywhere in the frame: a match counts when its best scene point is clearly
+# closer than the second best (Lowe's ratio), and the fit allows this many pixels off.
+RATIO = 0.8
+ANYWHERE_THRESHOLD = 10.0
+
+
+def _matched_anywhere(photo: Pixels, body: Pixels, scene: Pixels) -> Floats | None:
+    """A rough fit of the photo's product body anywhere in the drawing from matching points,
+    with no guess of where it was laid; None when too few points agree."""
+    sift = cv2.SIFT.create(nfeatures=MOST_SIFT_POINTS, contrastThreshold=SIFT_CONTRAST)
+    photo_points, photo_descriptors = sift.detectAndCompute(
+        cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY), cv2.dilate(body, np.ones((25, 25), np.uint8))
+    )
+    scene_points, scene_descriptors = sift.detectAndCompute(
+        cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY), None
+    )
+    if photo_descriptors is None or scene_descriptors is None or len(scene_points) < 2:
+        return None
+    pairs = cv2.BFMatcher().knnMatch(photo_descriptors, scene_descriptors, k=2)
+    good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < RATIO * p[1].distance]
+    if len(good) < LEAST_POINTS:
+        return None
+    sources = _floats([photo_points[m.queryIdx].pt for m in good])
+    targets = _floats([scene_points[m.trainIdx].pt for m in good])
+    matrix, inliers = cv2.estimateAffinePartial2D(
+        sources,
+        targets,
+        method=cv2.RANSAC,
+        ransacReprojThreshold=ANYWHERE_THRESHOLD,
+        maxIters=20000,
+        confidence=0.999,
+    )
+    if matrix is None or inliers is None or int(inliers.sum()) < LEAST_POINTS:
+        return None
+    return _floats(matrix)
+
+
 # The whole-frame search tries the product at these sizes of where it was laid.
 ANYWHERE_SIZES = np.arange(0.6, 1.5, 0.02)
 
 
 def find_copy(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> tuple[_Fit | str, str]:
     """Where the drawing's copy of the product body lies: lined up near where it was laid
-    first; if that fails, searched over the whole frame at many sizes, then lined up again from
-    there. Also says how it was found."""
+    first; if that fails, matched by points over the whole frame, then searched over it at many
+    sizes, each lined up again from there. Also says how it was found."""
     found = _closer_line_up(photo, body, scene, start)
     if not isinstance(found, str):
         return found, "near where it was laid"
     first = found
+    matched = _matched_anywhere(photo, body, scene)
+    if matched is not None:
+        again = _closer_line_up(photo, body, scene, matched)
+        if not isinstance(again, str):
+            return again, f"by matching points over the whole frame, after: {first}"
     ys, xs = np.nonzero(body)
     x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
     gray = cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY)
@@ -350,7 +400,7 @@ def paste_again(
         body = product_cut_out.open_mask(body_key)
     except PixelsNotPasted, OSError:
         return None
-    pasted, share = _pasted(own, body, scene, matrix)
+    pasted, share = _pasted(own, body, scene, matrix, whole=True)
     return save_picture(PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])), name), share
 
 
@@ -370,9 +420,9 @@ def find_and_paste(
     found, how = find_copy(own, body, scene, near)
     if isinstance(found, str):
         return found
-    if found.error > MOST_ERROR:
+    if found.error > most_error(body, found.matrix):
         return f"line-up error {found.error:.1f} px"
-    pasted, _ = _pasted(own, body, scene, found.matrix)
+    pasted, _ = _pasted(own, body, scene, found.matrix, whole=True)
     picture = PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1]))
     return save_picture(picture, name), found.matrix, how
 
@@ -551,7 +601,9 @@ def _coarse_place(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> 
     return best
 
 
-def _pasted(photo: Pixels, mask: Pixels, scene: Pixels, matrix: Floats) -> tuple[Pixels, float]:
+def _pasted(
+    photo: Pixels, mask: Pixels, scene: Pixels, matrix: Floats, *, whole: bool = False
+) -> tuple[Pixels, float]:
     """The photo's product pixels laid over the drawing at `matrix`, shifted toward the
     drawing's light underneath; with the share of the product where the drawing was kept."""
     height, width = scene.shape[:2]
@@ -583,4 +635,46 @@ def _pasted(photo: Pixels, mask: Pixels, scene: Pixels, matrix: Floats) -> tuple
     drawn_share = float((kept[..., 0][product] < 0.5).mean()) if product.any() else 0.0
     alpha = alpha * kept
     out = lit * alpha + scene.astype(np.float32) * (1 - alpha)
-    return np.asarray(np.clip(out, 0, 255), np.uint8), drawn_share
+    pasted = np.asarray(np.clip(out, 0, 255), np.uint8)
+    if whole:
+        # Slivers of the model's copy left beside the real body are filled from around it.
+        pasted = _cover_slivers(pasted, scene, np.asarray(warped_mask, np.uint8))
+    return pasted, drawn_share
+
+
+# The model's copy is looked for this far around the real body, as a share of its longer side.
+SLIVER_REACH = 0.08
+
+
+def _cover_slivers(pasted: Pixels, scene: Pixels, real: Pixels) -> Pixels:
+    """Where the model's copy of the product sticks out past the pasted real body (it drew a
+    part a little elsewhere), that thin ring is filled from the picture around it, so no double
+    edge is left. The model's copy is found by the cut-out model on the drawing."""
+    body = real > 127
+    if not body.any():
+        return pasted
+    ys, xs = np.nonzero(body)
+    side = max(int(xs.max() - xs.min()), int(ys.max() - ys.min())) + 1
+    reach = max(3, round(side * SLIVER_REACH))
+    height, width = scene.shape[:2]
+    x0, x1 = max(0, int(xs.min()) - 2 * reach), min(width, int(xs.max()) + 2 * reach)
+    y0, y1 = max(0, int(ys.min()) - 2 * reach), min(height, int(ys.max()) + 2 * reach)
+    try:
+        crop = PIL.Image.fromarray(np.ascontiguousarray(scene[y0:y1, x0:x1, ::-1]))
+        copy = np.zeros(body.shape, bool)
+        copy[y0:y1, x0:x1] = product_cut_out.run(crop) > product_cut_out.SOLID
+    except Exception:
+        return pasted
+    near = cv2.dilate(body.astype(np.uint8), np.ones((2 * reach + 1,) * 2, np.uint8)) > 0
+    kept_real = cv2.dilate(body.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    # A part of the copy that runs on out of reach (a chain, a cord) is not a sliver.
+    outside = copy & ~near
+    parts = (copy & ~kept_real).astype(np.uint8)
+    count, labels = cv2.connectedComponents(parts)
+    running = np.unique(labels[cv2.dilate(outside.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0])
+    slivers = ((labels > 0) & ~np.isin(labels, running) & near).astype(np.uint8)
+    if not slivers.any():
+        return pasted
+    grown = np.asarray(cv2.dilate(slivers, np.ones((3, 3), np.uint8)), np.uint8)
+    slivers = grown & (~body).astype(np.uint8)
+    return np.asarray(cv2.inpaint(pasted, slivers * 255, 5, cv2.INPAINT_TELEA), np.uint8)

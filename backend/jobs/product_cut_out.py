@@ -9,8 +9,11 @@ the weights the backend image downloads) finds the whole object on any backgroun
 picture model so it fits the neck or the surface, and only the solid body keeps its real pixels.
 """
 
+import fcntl
 import hashlib
 import io
+import os
+import tempfile
 import threading
 from functools import cache
 
@@ -27,6 +30,7 @@ Pixels = npt.NDArray[np.uint8]
 
 SIDE = 1024
 MEAN = (0.485, 0.456, 0.406)
+BIREFNET_STD = (0.229, 0.224, 0.225)
 # A soft mask value above this is product.
 SOLID = 127
 # A strand thinner than this share of the product's thickest part is a chain, cord or strap.
@@ -46,6 +50,7 @@ PIECE_SHARE = 0.1
 EDGE = 2
 
 _lock = threading.Lock()
+LOCK_FILE = os.path.join(tempfile.gettempdir(), "adforge-cut-out.lock")
 
 
 @cache
@@ -54,22 +59,35 @@ def _session() -> object:
 
     options = onnxruntime.SessionOptions()
     options.intra_op_num_threads = 2
+    # Memory goes back after each run: one run of this model peaks near 7 GB.
+    options.enable_cpu_mem_arena = False
+    options.enable_mem_pattern = False
     return onnxruntime.InferenceSession(
         settings.CUT_OUT_WEIGHTS, options, providers=["CPUExecutionProvider"]
     )
 
 
-def _run(picture: PIL.Image.Image) -> Pixels:
+def run(picture: PIL.Image.Image) -> Pixels:
     """0-255 for each pixel of `picture`: how surely it is the object."""
     small = np.asarray(
         picture.convert("RGB").resize((SIDE, SIDE), PIL.Image.Resampling.LANCZOS), np.float32
     )
     small = small / max(float(small.max()), 1e-6)
-    small = (small - np.asarray(MEAN, np.float32)).transpose(2, 0, 1)[None]
+    birefnet = "birefnet" in settings.CUT_OUT_WEIGHTS.lower()
+    std = np.asarray(BIREFNET_STD if birefnet else (1.0, 1.0, 1.0), np.float32)
+    small = ((small - np.asarray(MEAN, np.float32)) / std).transpose(2, 0, 1)[None]
+    small = np.ascontiguousarray(small, np.float32)
     session = _session()
-    with _lock:
-        out = session.run(None, {session.get_inputs()[0].name: small})  # type: ignore[attr-defined]
-    pred = np.asarray(out[0])[0, 0]
+    # One run at a time on the machine, across worker processes too (each peaks near 7 GB).
+    with _lock, open(LOCK_FILE, "a") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        try:
+            out = session.run(None, {session.get_inputs()[0].name: small})  # type: ignore[attr-defined]
+        finally:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+    pred = np.asarray(out[0], np.float32)[0, 0]
+    if birefnet:
+        pred = 1 / (1 + np.exp(-pred))
     low, high = float(pred.min()), float(pred.max())
     pred = (pred - low) / max(high - low, 1e-6)
     mask = PIL.Image.fromarray((pred * 255).astype(np.uint8), mode="L").resize(
@@ -86,7 +104,7 @@ def soft_mask(key: str) -> Pixels:
         with PIL.Image.open(io.BytesIO(file_store.read(name))) as stored:
             return np.asarray(stored.convert("L"), np.uint8)
     with PIL.Image.open(io.BytesIO(data)) as opened:
-        mask = _run(PIL.ImageOps.exif_transpose(opened))
+        mask = run(PIL.ImageOps.exif_transpose(opened))
     buffer = io.BytesIO()
     PIL.Image.fromarray(mask, mode="L").save(buffer, format="PNG")
     file_store.save(name, buffer.getvalue())
@@ -164,6 +182,13 @@ def _largest(mask: Pixels) -> Pixels:
     if count <= 1:
         return np.asarray(mask, np.uint8)
     return np.asarray(labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])), np.uint8)
+
+
+def body_of(key: str) -> tuple[Pixels, Pixels]:
+    """The cut-out model's soft mask of the photo at `key` and the product's body to paste
+    (`rigid`)."""
+    soft = soft_mask(key)
+    return soft, rigid(soft)
 
 
 def reaches_top_or_bottom(body: Pixels) -> bool:
