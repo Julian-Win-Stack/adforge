@@ -121,6 +121,9 @@ class NewPlace:
     photo: str = ""
     body_box: tuple[int, int, int, int] | None = None
     found: str = ""
+    # Set when the copy didn't line up tightly and the real product was pasted at its best
+    # same-shape fit anyway: what was off and what was covered, in plain words.
+    loose: str = ""
 
 
 def placement(size: tuple[int, int], share: float, centre_y: int) -> Placed:
@@ -205,11 +208,30 @@ def make(
         ]
     )
     found, how = find_copy(own, body, scene, start)
-    if isinstance(found, str):
-        return as_drawn(found)
-    if found.error > most_error(body, found.matrix):
-        return as_drawn(f"line-up error {found.error:.1f} px", found.error, found.points)
-    pasted, drawn_share = _pasted(own, body, scene, found.matrix, whole=True)
+    loose = ""
+    if isinstance(found, str) or found.error > most_error(body, found.matrix):
+        why = found if isinstance(found, str) else f"line-up error {found.error:.1f} px"
+        fit = loose_fit(own, body, scene, start, None if isinstance(found, str) else found.matrix)
+        if fit is None:
+            return as_drawn(why)
+        pasted, leftover = paste_anyway(own, body, scene, fit.matrix)
+        if leftover > MOST_LEFTOVER_SHARE:
+            return as_drawn(
+                f"{why}; the copy's leftover beside the real product would be "
+                f"{leftover:.0%} of its area, too much to cover",
+                None if isinstance(found, str) else found.error,
+                0 if isinstance(found, str) else found.points,
+            )
+        off = "" if isinstance(found, str) else f" (off by {found.error:.1f} px at one fit)"
+        loose = (
+            f"the model's copy didn't line up at one same-shape fit{off}, so the real product "
+            f"was pasted at its best fit ({fit.points} matching points) and the copy's leftover "
+            f"beside it was covered ({leftover:.0%} of the product's area)"
+        )
+        how = f"best same-shape fit, after: {why}"
+        found, drawn_share = fit, 0.0
+    else:
+        pasted, drawn_share = _pasted(own, body, scene, found.matrix, whole=True)
     file = save_picture(
         PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
         "new-place.png",
@@ -237,6 +259,7 @@ def make(
         photo=photo,
         body_box=box_in_frame(body, found.matrix),
         found=how,
+        loose=loose,
     )
 
 
@@ -602,7 +625,14 @@ def _coarse_place(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> 
 
 
 def _pasted(
-    photo: Pixels, mask: Pixels, scene: Pixels, matrix: Floats, *, whole: bool = False
+    photo: Pixels,
+    mask: Pixels,
+    scene: Pixels,
+    matrix: Floats,
+    *,
+    whole: bool = False,
+    agree: bool = True,
+    light: Pixels | None = None,
 ) -> tuple[Pixels, float]:
     """The photo's product pixels laid over the drawing at `matrix`, shifted toward the
     drawing's light underneath; with the share of the product where the drawing was kept."""
@@ -610,8 +640,8 @@ def _pasted(
     scale = float(np.hypot(matrix[0, 0], matrix[1, 0]))
     # The edge is pulled in a pixel, then softened.
     inner = cv2.erode(mask, np.ones((3, 3), np.uint8))
-    if scale < 1:
-        # warpAffine samples without averaging, so a product laid smaller is first shrunk with
+    if scale < 0.7:
+        # warpAffine samples without averaging, so a product laid much smaller is first shrunk with
         # averaging (photo and mask), and only then moved: no jagged outline or grain.
         photo = np.asarray(
             cv2.resize(photo, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA), np.uint8
@@ -630,16 +660,22 @@ def _pasted(
 
     spread = max(10.0, FRAME_WIDTH * LIGHT_SPREAD)
     weight = low(alpha, spread) + 1e-3
-    scene_lab = cv2.cvtColor(scene, cv2.COLOR_BGR2LAB).astype(np.float32)
+    # The light comes from `light` when given (the drawing before its copy was covered).
+    scene_lab = cv2.cvtColor(scene if light is None else light, cv2.COLOR_BGR2LAB).astype(
+        np.float32
+    )
     photo_lab = cv2.cvtColor(warped, cv2.COLOR_BGR2LAB).astype(np.float32)
     shift = (low(scene_lab * alpha, spread) - low(photo_lab * alpha, spread)) / weight
     lit_lab = np.clip(photo_lab + LIGHT_STRENGTH * shift, 0, 255)
     lit = cv2.cvtColor(lit_lab.astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
     unlike = cv2.GaussianBlur(np.abs(lit_lab - scene_lab).mean(axis=2), (0, 0), AGREE_SPREAD)
-    agree = cv2.morphologyEx(
+    agreed = cv2.morphologyEx(
         (unlike < MOST_UNLIKE).astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)
     )
-    kept = (cv2.GaussianBlur(agree, (0, 0), 2.0).astype(np.float32) / 255.0)[..., None]
+    if not agree:
+        # The real shape wins everywhere (a paste over a copy that doesn't line up).
+        agreed = np.full_like(agreed, 255)
+    kept = (cv2.GaussianBlur(agreed, (0, 0), 2.0).astype(np.float32) / 255.0)[..., None]
     product = alpha[..., 0] > 0.5
     drawn_share = float((kept[..., 0][product] < 0.5).mean()) if product.any() else 0.0
     alpha = alpha * kept
@@ -687,3 +723,171 @@ def _cover_slivers(pasted: Pixels, scene: Pixels, real: Pixels) -> Pixels:
     grown = np.asarray(cv2.dilate(slivers, np.ones((3, 3), np.uint8)), np.uint8)
     slivers = grown & (~body).astype(np.uint8)
     return np.asarray(cv2.inpaint(pasted, slivers * 255, 5, cv2.INPAINT_TELEA), np.uint8)
+
+
+# Prototype: a copy found but not lined up inside the limit (the model moved its parts a little)
+# still gets the real product, at the best same-shape fit, with the copy's leftover covered.
+LOOSE_RATIO = 0.85
+LOOSE_THRESHOLD = 6.0
+LOOSE_LEAST_POINTS = 8
+# Enlarged cut for a loose match: about this many pixels on its longer side.
+LOOSE_CUT_SIDE = 1000
+# Around the real body, the copy's leftover is looked for this far (share of the body's height).
+LEFTOVER_REACH = 0.12
+# A pixel is the copy's when it differs this much (Lab) from the surroundings' median and is
+# this close to one of the product's own colours.
+LEFTOVER_FROM_SURROUNDINGS = 12.0
+LEFTOVER_PRODUCT_COLOUR = 28.0
+# The found leftover is grown by this share of the body's height (its soft edge), at least 2 px.
+LEFTOVER_GROW = 0.02
+# A leftover larger than this share of the real body's area is not covered (the cover would show).
+MOST_LEFTOVER_SHARE = 0.5
+
+
+def _loose_match(photo: Pixels, body: Pixels, scene: Pixels) -> _Fit | None:
+    sift = cv2.SIFT.create(nfeatures=MOST_SIFT_POINTS, contrastThreshold=SIFT_CONTRAST)
+    photo_points, photo_descriptors = sift.detectAndCompute(
+        cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY), (body > 127).astype(np.uint8) * 255
+    )
+    scene_points, scene_descriptors = sift.detectAndCompute(
+        cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY), None
+    )
+    if photo_descriptors is None or scene_descriptors is None or len(scene_points) < 2:
+        return None
+    pairs = cv2.BFMatcher().knnMatch(photo_descriptors, scene_descriptors, k=2)
+    good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < LOOSE_RATIO * p[1].distance]
+    if len(good) < LOOSE_LEAST_POINTS:
+        return None
+    sources = _floats([photo_points[m.queryIdx].pt for m in good])
+    targets = _floats([scene_points[m.trainIdx].pt for m in good])
+    matrix, inliers = cv2.estimateAffinePartial2D(
+        sources,
+        targets,
+        method=cv2.RANSAC,
+        ransacReprojThreshold=LOOSE_THRESHOLD,
+        maxIters=20000,
+        confidence=0.999,
+    )
+    if matrix is None or inliers is None or int(inliers.sum()) < LOOSE_LEAST_POINTS:
+        return None
+    fitted = _floats(matrix)
+    kept = inliers.ravel() > 0
+    errors = np.linalg.norm(sources[kept] @ fitted[:, :2].T + fitted[:, 2] - targets[kept], axis=1)
+    return _Fit(fitted, float(np.median(errors)), int(kept.sum()))
+
+
+def loose_fit(
+    photo: Pixels, body: Pixels, scene: Pixels, start: Floats, near: Floats | None
+) -> _Fit | None:
+    """The best same-shape fit (shift, turn, one scale) of the photo's product body onto a
+    drawn copy that doesn't line up tightly: on an enlarged cut around where it was found or
+    laid, else over the whole frame. None when no copy is found."""
+    height, width = scene.shape[:2]
+    tries: list[_Fit] = []
+    for guess in (near, start):
+        if guess is None:
+            continue
+        left, top, right, bottom = box_in_frame(body, guess)
+        side = 2 * max(right - left, bottom - top)
+        middle_x, middle_y = (left + right) / 2, (top + bottom) / 2
+        x0, y0 = max(0, round(middle_x - side / 2)), max(0, round(middle_y - side / 2))
+        x1, y1 = min(width, round(middle_x + side / 2)), min(height, round(middle_y + side / 2))
+        if x1 - x0 < 16 or y1 - y0 < 16:
+            continue
+        times = min(MOST_ENLARGE, max(1.0, LOOSE_CUT_SIDE / max(x1 - x0, y1 - y0)))
+        cut = cv2.resize(
+            scene[y0:y1, x0:x1], None, fx=times, fy=times, interpolation=cv2.INTER_CUBIC
+        )
+        found = _loose_match(photo, body, np.ascontiguousarray(cut))
+        if found is not None:
+            back = _floats(
+                np.hstack(
+                    [found.matrix[:, :2] / times, (found.matrix[:, 2] / times + [x0, y0])[:, None]]
+                )
+            )
+            tries.append(_Fit(back, found.error / times, found.points))
+    whole = _loose_match(photo, body, scene)
+    if whole is not None:
+        tries.append(whole)
+    return max(tries, key=lambda fit: fit.points) if tries else None
+
+
+def _leftover(scene: Pixels, photo: Pixels, body: Pixels, real: Pixels) -> Pixels:
+    """Pixels of the model's copy left beside the pasted real body (`real`, frame mask): near
+    it, unlike the surroundings and like one of the product's own colours; a part running on
+    out of reach (a chain) is left."""
+    ys, xs = np.nonzero(real)
+    reach = max(3, round((ys.max() - ys.min()) * LEFTOVER_REACH))
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1,) * 2)
+    near = cv2.dilate(real, disk) > 0
+    wider = cv2.dilate(near.astype(np.uint8), disk) > 0
+    ring = wider & ~near
+    lab = cv2.cvtColor(scene, cv2.COLOR_BGR2LAB).astype(np.float32)
+    surroundings = np.median(lab[ring], axis=0)
+    unlike = np.linalg.norm(lab - surroundings, axis=2) > LEFTOVER_FROM_SURROUNDINGS
+    own = cv2.cvtColor(photo, cv2.COLOR_BGR2LAB).astype(np.float32)[body > 127]
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
+    sample = own[:: max(1, len(own) // 20000)]
+    _, _, centres = cv2.kmeans(sample, 8, None, criteria, 2, cv2.KMEANS_PP_CENTERS)
+    nearest = np.min(np.linalg.norm(lab[wider][:, None, :] - centres[None, :, :], axis=2), axis=1)
+    like = np.zeros(real.shape, bool)
+    like[wider] = nearest < LEFTOVER_PRODUCT_COLOUR
+    copy = (unlike & like & wider & (real == 0)).astype(np.uint8)
+    count, labels = cv2.connectedComponents(copy)
+    running = np.unique(labels[copy.astype(bool) & ~near])
+    kept = (labels > 0) & ~np.isin(labels, running)
+    grow = max(2, round((ys.max() - ys.min()) * LEFTOVER_GROW))
+    grown = (
+        cv2.dilate(
+            kept.astype(np.uint8),
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1,) * 2),
+        )
+        > 0
+    )
+    return np.asarray(grown & (real == 0), np.uint8)
+
+
+def _covered(scene: Pixels, hole: Pixels, keep_off: Pixels) -> Pixels:
+    """`hole` filled from the picture around it, with the grain of a nearby patch added back so
+    skin or cloth doesn't go flat; `keep_off` (the real body and the hole) is never a donor."""
+    filled = cv2.inpaint(scene, hole * 255, 5, cv2.INPAINT_TELEA).astype(np.float32)
+    grain = scene.astype(np.float32) - cv2.GaussianBlur(scene, (0, 0), 1.5).astype(np.float32)
+    ys, xs = np.nonzero(hole)
+    span = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+    blocked = cv2.dilate(np.maximum(keep_off, hole), np.ones((7, 7), np.uint8)) > 0
+    height, width = hole.shape
+    best, best_bad = None, None
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+        oy, ox = dy * span, dx * span
+        sy, sx = np.clip(ys + oy, 0, height - 1), np.clip(xs + ox, 0, width - 1)
+        bad = int(blocked[sy, sx].sum())
+        if best_bad is None or bad < best_bad:
+            best, best_bad = (sy, sx), bad
+    out = filled.copy()
+    if best is not None:
+        sy, sx = best
+        out[ys, xs] = filled[ys, xs] + grain[sy, sx]
+    return np.asarray(np.clip(out, 0, 255), np.uint8)
+
+
+def paste_anyway(
+    photo: Pixels, body: Pixels, scene: Pixels, matrix: Floats
+) -> tuple[Pixels, float]:
+    """The real product pasted at a loose same-shape fit, the real shape winning over the
+    copy's everywhere, and the copy's leftover beside it covered: the picture and the
+    leftover's area as a share of the real body's (nothing is changed above
+    MOST_LEFTOVER_SHARE)."""
+    height, width = scene.shape[:2]
+    real = (cv2.warpAffine(body, matrix, (width, height), flags=cv2.INTER_LINEAR) > 127).astype(
+        np.uint8
+    )
+    if not real.any():
+        return scene, 1.0
+    hole = _leftover(scene, photo, body, real)
+    share = float(hole.sum()) / float(real.sum())
+    if share > MOST_LEFTOVER_SHARE:
+        return scene, share
+    # The fill is drawn from outside only: the copy under the real body is no source for it.
+    clean = _covered(scene, hole | real, real) if hole.any() else scene
+    pasted, _ = _pasted(photo, body, clean, matrix, agree=False, light=scene)
+    return pasted, share

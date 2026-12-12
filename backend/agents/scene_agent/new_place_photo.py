@@ -310,6 +310,8 @@ def make(
         # Prototype: the pasted product's size in the frame is known from the paste, for the
         # video fact and the small-in-frame film rule (zoomed_guide).
         told.append(pasted_fact(number, None if made.error is None else round(made.error, 1)))
+        if made.loose:
+            told.append(f"In this picture {made.loose}.")
         ruling = {
             **held(ruling),
             "real_product": True,
