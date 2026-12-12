@@ -31,7 +31,7 @@ from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 from jobs.product_card import VIDEO_FACT
 
-from . import new_place_photo
+from . import new_place_photo, zoomed_guide
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
@@ -121,7 +121,7 @@ class PhotoFit(BaseModel):
     real_product_in_scene: bool = Field(
         default=False,
         description=f"{new_place_photo.IN_SCENE_FACT} Write the whole scene, people included, "
-        "in place_and_light.",
+        f"in place_and_light. {zoomed_guide.REAL_PRODUCT_FILM_FACT}",
     )
     photo_width: int | None = Field(
         default=None,

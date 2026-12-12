@@ -244,10 +244,22 @@ def _measured(px: int, full: int) -> str:
     return f"The product's main part is about {px} px tall here ({share} of the picture's height)."
 
 
+# Prototype: the fact for a starting picture holding the shop's real product.
+REAL_PRODUCT_FILM_FACT = (
+    "This picture holds the shop's real product. The video model redraws the product's small "
+    "parts within a second unless the clip's last frame is pinned to a close picture made from "
+    "the real product, so film it pinned: with end_picture, or with show_close_frame, its "
+    "close_frame and a push in, the action kept small."
+)
+
+
 def small_in_frame_line(ruling: dict[str, object] | None) -> str:
-    """The video fact for a starting picture whose tiny product the check measured small."""
+    """The video fact for a starting picture whose tiny product the check measured small, or
+    that holds the shop's real product."""
     from jobs.product_card import VIDEO_FACT
 
+    if (ruling or {}).get("real_product") is True:
+        return f" {REAL_PRODUCT_FILM_FACT}"
     small = _small(ruling)
     if small is None:
         return ""
@@ -264,11 +276,14 @@ def small_in_frame_refusal(job: Job, ruling: dict[str, object] | None) -> str:
     thinned by 3 s); blank when it may be filmed."""
     from jobs.product_card import VIDEO_FACT
 
+    if (ruling or {}).get("real_product") is True:
+        # Prototype (real product in scene, Dec 11 2026): a starting picture holding the shop's
+        # real product is refused unpinned whatever its size: 0 of 2 such unpinned clips held
+        # the product, 6 of 6 pinned ones did.
+        return f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
     small = _small(ruling)
-    # Prototype (real product in scene, Julian Dec 11 2026): also for a starting picture that
-    # holds the shop's real product (pasted, or its own photo), whatever the product's size.
     # Drawn pictures of products of 30 mm and more stay untouched.
-    if small is None or not (is_tiny(job) or (ruling or {}).get("real_product") is True):
+    if small is None or not is_tiny(job):
         return ""
     return (
         f"Not filmed, nothing was charged. {_measured(*small)} {VIDEO_FACT} Film it one of two "
