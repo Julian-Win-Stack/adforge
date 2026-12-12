@@ -326,9 +326,9 @@ def make(
         scale_by = measure_person(measured_key)
         if scale_by is not None:
             # Prototype (X): with a person in the picture, a product drawn too big next to
-            # them is shrunk toward its true size by the body; otherwise only the frame-based
-            # grow back to the laid size is done (as before the body measure), never past the
-            # true size by the body, and never a frame-based shrink.
+            # them is shrunk toward its true size by the body. When the body was measured, a
+            # product drawn smaller than laid grows back to the laid size (as before the body
+            # measure), never past its true size by the body; never a frame-based shrink.
             found_scale = float(np.hypot(found.matrix[0, 0], found.matrix[1, 0]))
             frame_at = true_at
             person = {"measure": scale_by if isinstance(scale_by, str) else scale_by.form()}
@@ -345,9 +345,8 @@ def make(
                 about_right = body_at is not None and abs(body_at / found_scale - 1) <= (
                     BODY_TOLERANCE
                 )
-                grow_to = frame_at
-                if grow_to is not None and body_at is not None:
-                    grow_to = min(grow_to, body_at)
+                # A person who can't be measured: left as drawn, nothing said.
+                grow_to = None if body_at is None or frame_at is None else min(frame_at, body_at)
                 true_at = grow_to if grow_to is not None and grow_to > found_scale else None
                 grow_back = true_at is not None
     if true_at is not None:
