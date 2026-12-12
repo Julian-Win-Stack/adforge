@@ -35,6 +35,7 @@ so you can follow how the design changed.
 | [0029](0029-real-photo-first-for-product-only-shots.md) | Dec 9 | Product-only shots start from the shop photo that shows them; a plain photo gets a new place; reverses #1142's push | |
 | [0030](0030-one-look-line-per-product.md) | Dec 10 | One look line per product, written by code from the real photos, added to every product drawing | |
 | [0031](0031-wide-guide-picture-then-each-shot-at-full-size.md) | Dec 10 | The wide picture is a guide; each product shot is drawn alone at full size | |
+| [0032](0032-code-redraws-the-product-patch-on-a-product-flag.md) | Dec 11 | Code redraws the product's patch on a product flag | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

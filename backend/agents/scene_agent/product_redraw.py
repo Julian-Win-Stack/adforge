@@ -1,0 +1,342 @@
+"""The product redraw (ADR 0032): when the picture check flags the product in a drawn picture,
+code redraws only a square around the product (the patch), enlarged beside the real photos,
+pastes it back and checks the picture again. Never blocks: any skip or error keeps the first
+picture and its first ruling."""
+
+import io
+import logging
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import numpy
+import PIL.Image
+import PIL.ImageOps
+
+from adforge import file_store
+from agents.scene_prompts import PRODUCT_DESIGN_LINE
+from chat.models import Message
+from gateway.gateway import call_model, edit_picture
+from gateway.types import BlockedBySafetyFilter, Handoff, Image
+from jobs import as_the_product, notices, product_look
+from jobs.library import LibraryEntry
+from jobs.models import Job, ProducedItem
+
+logger = logging.getLogger(__name__)
+
+PURPOSE = "redraw_product_patch"
+# The numbers below come from a stills test of one 9 mm product (spec #1623): a square of 4
+# times the main part's longer side, enlarged to 1024x1024 beside the real photos, fixed 4 of 4
+# pictures with a product fault.
+PATCH_SIDE = 1024
+CUT_TIMES = 4
+SMALLEST_CUT = 200
+# The safety filter refused a tight enlarged cut of bare skin twice; a cut 2.4 times wider
+# went through.
+WIDER = 2.4
+# The pasted patch fades out over this share of each side, so its edge doesn't show.
+FADE = 0.12
+# A redrawn main part more than this far off the first one's height or width is drawn again:
+# a "same size" request came back bigger in 2 of 4 redraws, and a height-only guard let a
+# thinner product through.
+SIZE_SLACK = 0.20
+MOST_PHOTOS = 3
+
+# What the box finder is searching: kept on its call's handoff.
+DRAWN = "drawn picture"
+REDRAWN = "redrawn patch"
+
+FIND_INSTRUCTIONS = """Find the product shown in the reference photos inside the picture.
+Give a tight box around the product's main part only: the part that carries its shape (such as
+a pendant, a charm or the head of a tool), leaving out any chain, cord or strap that leads to
+it. Give it in the picture (left, top, right, bottom as shares of the picture's width and
+height, 0 to 1). If it is not there, give a box of zero size."""
+
+SIZE_LINE = (
+    "Keep the product exactly the same size as in picture 1: its height is {share:.0%} of the "
+    "picture's height there, and it stays {share:.0%}."
+)
+WORDS_LINE = "What must change in the product: {words}"
+FLAGGED_LINE = (
+    "Code redrew the product once, enlarged, after the picture check flagged it (first check: "
+    "{says}); the check shown is on the redrawn picture."
+)
+ASKED_LINE = (
+    "Code redrew only the product, enlarged, as asked; the check shown is on the redrawn picture."
+)
+
+
+class _FindHandoff(Handoff):
+    picture: str
+    searching: str
+
+
+@dataclass(frozen=True)
+class Redrawn:
+    """The kept picture, its kept ruling, and the redraw's record (None when nothing was
+    redrawn or tried). `line` is what the Producer is told, blank when nothing was redrawn."""
+
+    file: str
+    ruling: dict[str, Any]
+    record: dict[str, Any] | None = None
+
+    @property
+    def line(self) -> str:
+        return str((self.record or {}).get("line", ""))
+
+
+def line_of(made: ProducedItem) -> str:
+    """What the Producer is told of the picture `made`'s product redraw; blank for none."""
+    return str(((made.sent or {}).get("product_redraw") or {}).get("line", ""))
+
+
+def is_product_flag(ruling: dict[str, Any] | None) -> bool:
+    """Whether the picture check failed the picture on its product (`product_same`)."""
+    answers = (ruling or {}).get("answers")
+    same = answers.get("product_same") if isinstance(answers, dict) else None
+    return (
+        (ruling or {}).get("status") == "failed"
+        and isinstance(same, dict)
+        and same.get("passes") is False
+    )
+
+
+def on_product_flag(
+    job: Job,
+    key: str,
+    ruling: dict[str, Any],
+    *,
+    recheck: Callable[[str], dict[str, Any]],
+    colour: str = "",
+    scene: int | None = None,
+) -> Redrawn:
+    """The picture `key` with its product redrawn when `ruling` is a product flag; else as it
+    is, at no cost."""
+    if not is_product_flag(ruling):
+        return Redrawn(key, ruling)
+    return redraw_product(job, key, ruling, recheck=recheck, colour=colour, scene=scene)
+
+
+def redraw_product(
+    job: Job,
+    key: str,
+    ruling: dict[str, Any],
+    *,
+    recheck: Callable[[str], dict[str, Any]],
+    colour: str = "",
+    words: str = "",
+    scene: int | None = None,
+) -> Redrawn:
+    """Redraw the product in the picture `key` once: its patch, enlarged, beside up to
+    MOST_PHOTOS real photos, pasted back and checked again by `recheck`. `words` say what must
+    change in the product, for a redraw asked for without a flag. Never raises."""
+    started = time.monotonic()
+    name = f"product-redraw/{job.pk}/{uuid.uuid4().hex[:12]}"
+    record: dict[str, Any] = {"first_file": key, "first_ruling": ruling}
+    try:
+        photos = real_photos(job, colour)
+        if not photos:
+            raise _Skip("no real photo of the product")
+        references = [photo.file for photo in photos]
+        record["photos"] = [photo.number for photo in photos]
+        box = _find(job, key, references, DRAWN)
+        if box is None:
+            raise _Skip("the product was not found in the picture")
+        record["box"] = box.model_dump()
+        picture = _open(key)
+        look = product_look.drawing_line(job)
+        record["refused"] = []
+        made = None
+        for times in (1.0, WIDER):
+            cut = square(picture.size, box, times)
+            left, top, side = cut
+            patch = picture.crop((left, top, left + side, top + side)).resize(
+                (PATCH_SIDE, PATCH_SIDE), PIL.Image.Resampling.LANCZOS
+            )
+            patch_key = _save(patch, f"{name}-patch.png")
+            height = (box.bottom - box.top) * picture.size[1] / side
+            width = (box.right - box.left) * picture.size[0] / side
+            record.update(
+                cut={"left": left, "top": top, "side": side},
+                patch=patch_key,
+                size_before={"height": round(height, 4), "width": round(width, 4)},
+            )
+            try:
+                made = _redraw(job, patch_key, references, height, look, words, size_first=False)
+                break
+            except BlockedBySafetyFilter:
+                record["refused"].append(side)
+        if made is None:
+            raise _Skip("the picture model's safety filter refused the patch twice")
+        tries = [made]
+        found = [_find(job, made, references, REDRAWN)]
+        offs = [_off(found[0], height, width)]
+        if offs[0] is None or offs[0] > SIZE_SLACK:
+            try:
+                again = _redraw(job, patch_key, references, height, look, words, size_first=True)
+            except BlockedBySafetyFilter:
+                record["refused"].append(side)
+            else:
+                tries.append(again)
+                found.append(_find(job, again, references, REDRAWN))
+                offs.append(_off(found[-1], height, width))
+        # Not found in the redrawn patch counts as the worst.
+        ranks = [float("inf") if off is None else off for off in offs]
+        kept = ranks.index(min(ranks))
+        record.update(
+            tries=tries,
+            kept_try=kept,
+            size_off=[None if off is None else round(off, 4) for off in offs],
+            sizes_after=[
+                None
+                if each is None
+                else {
+                    "height": round(each.bottom - each.top, 4),
+                    "width": round(each.right - each.left, 4),
+                }
+                for each in found
+            ],
+        )
+        redrawn = _open(tries[kept]).resize((side, side), PIL.Image.Resampling.LANCZOS)
+        pasted = picture.copy()
+        pasted.paste(redrawn, (left, top), fade(side))
+        new_key = _save(pasted, f"{name}-redrawn.png")
+        new_ruling = recheck(new_key)
+        says = ((ruling.get("answers") or {}).get("product_same") or {}).get("says", "")
+        record.update(
+            file=new_key,
+            ruling=new_ruling,
+            seconds=round(time.monotonic() - started, 1),
+            line=FLAGGED_LINE.format(says=says) if is_product_flag(ruling) else ASKED_LINE,
+        )
+        return Redrawn(new_key, new_ruling, record)
+    except Exception as error:
+        why = str(error) if isinstance(error, _Skip) else f"{type(error).__name__}: {error}"
+        logger.warning("Job %s: product redraw skipped: %s", job.pk, why)
+        record.update(skipped=why, seconds=round(time.monotonic() - started, 1))
+        notices.post_notice(
+            job,
+            notices.PRODUCT_REDRAW_SKIPPED,
+            "A picture flagged on the product was kept as drawn, with its first check: the "
+            f"product redraw was skipped ({why}).",
+            Message.Level.PROBLEM,
+            scene=scene,
+        )
+        return Redrawn(key, ruling, record)
+
+
+def real_photos(job: Job, colour: str) -> list[LibraryEntry]:
+    """Up to MOST_PHOTOS real photos as they go as the product in `colour`; else any of the
+    ad's real photos."""
+    chosen = as_the_product.chosen(job, job.product_photos, colour=colour).photos
+    return [
+        as_the_product.sent_as(job, item)
+        for item in (chosen or as_the_product.real_photos(job))[:MOST_PHOTOS]
+    ]
+
+
+def _redraw(
+    job: Job,
+    patch: str,
+    references: list[str],
+    share: float,
+    look: str,
+    words: str,
+    *,
+    size_first: bool,
+) -> str:
+    return edit_picture(
+        job=job,
+        purpose=PURPOSE,
+        prompt=prompt(len(references), share, look=look, words=words, size_first=size_first),
+        pictures=[patch, *references],
+        size=f"{PATCH_SIDE}x{PATCH_SIDE}",
+        details={"size_first": size_first},
+    )
+
+
+def prompt(count: int, share: float, *, look: str, words: str = "", size_first: bool) -> str:
+    """The redraw's words for a patch and `count` real photos. The look line is always in: a
+    test redraw without it copied the photos' warm light and turned a silver product gold."""
+    shown = f"pictures 2 to {count + 1}" if count > 1 else "picture 2"
+    size = SIZE_LINE.format(share=share)
+    lines = [
+        "Picture 1 is an enlarged part of a photo. Redraw the product in it so it is exactly "
+        f"the real product shown in {shown}.",
+        size if size_first else "",
+        WORDS_LINE.format(words=words) if words else "",
+        look,
+        "The product stays at the same place and the same angle as in picture 1.",
+        "" if size_first else size,
+        "Skin, cloth, hands, light and everything else stay exactly as they are in picture 1.",
+        PRODUCT_DESIGN_LINE,
+    ]
+    return "\n".join(line for line in lines if line)
+
+
+def _find(job: Job, key: str, references: list[str], searching: str) -> product_look.Box | None:
+    """The main part's box in the picture `key`, as shares of it; None when it isn't there."""
+    box = call_model(
+        job=job,
+        purpose=product_look.BOX_PURPOSE,
+        instructions=FIND_INSTRUCTIONS,
+        handoff=_FindHandoff(picture=key, searching=searching),
+        output=product_look.Found,
+        images=[
+            *(Image(f"Reference photo {n}", ref) for n, ref in enumerate(references, 1)),
+            Image("The picture", key),
+        ],
+    ).box
+    left, right = sorted((max(0.0, box.left), min(1.0, box.right)))
+    top, bottom = sorted((max(0.0, box.top), min(1.0, box.bottom)))
+    if right - left < 0.002 or bottom - top < 0.002:
+        return None
+    return product_look.Box(left=left, top=top, right=right, bottom=bottom)
+
+
+def _off(found: product_look.Box | None, height: float, width: float) -> float | None:
+    """How far the redrawn main part's height or width is from the first one's, as a share."""
+    if found is None:
+        return None
+    return max(
+        abs((found.bottom - found.top) / height - 1), abs((found.right - found.left) / width - 1)
+    )
+
+
+def square(size: tuple[int, int], box: product_look.Box, times: float) -> tuple[int, int, int]:
+    """(left, top, side) of the patch around `box` in a picture of `size`: CUT_TIMES the box's
+    longer side and at least SMALLEST_CUT, times `times`, never larger than the picture, kept
+    inside it."""
+    width, height = size
+    longer = max((box.right - box.left) * width, (box.bottom - box.top) * height)
+    side = min(round(max(CUT_TIMES * longer, SMALLEST_CUT) * times), width, height)
+    centre_x = (box.left + box.right) / 2 * width
+    centre_y = (box.top + box.bottom) / 2 * height
+    left = min(max(round(centre_x - side / 2), 0), width - side)
+    top = min(max(round(centre_y - side / 2), 0), height - side)
+    return left, top, side
+
+
+def fade(side: int) -> PIL.Image.Image:
+    """The paste mask: opaque in the middle, fading to clear over the outer FADE of each side."""
+    ramp = max(1.0, side * FADE)
+    steps = numpy.arange(side, dtype=numpy.float32)
+    line = numpy.clip(numpy.minimum(steps, side - 1 - steps) / ramp, 0.0, 1.0)
+    return PIL.Image.fromarray((numpy.minimum.outer(line, line) * 255).astype(numpy.uint8), "L")
+
+
+def _open(key: str) -> PIL.Image.Image:
+    with PIL.Image.open(io.BytesIO(file_store.read(key))) as opened:
+        return PIL.ImageOps.exif_transpose(opened).convert("RGB")
+
+
+def _save(picture: PIL.Image.Image, name: str) -> str:
+    data = io.BytesIO()
+    picture.save(data, format="PNG")
+    return file_store.save(name, data.getvalue())
+
+
+class _Skip(Exception):
+    pass
