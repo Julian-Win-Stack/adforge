@@ -221,6 +221,9 @@ PRODUCT_LOOK_FALLBACK = _developer("product_look_fallback", product_wide=True)
 PRODUCT_GUIDE_MISSING = _developer("product_guide_missing", product_wide=True)
 # Finding the main part or making a tiny product's guides failed; drawing goes on without.
 PRODUCT_GUIDE_FAILED = _developer("product_guide_failed")
+# A picture flagged on the product was kept as drawn: its product redraw was skipped or failed
+# (agents/scene_agent/product_redraw.py).
+PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
 # The look line passed its test on two test pictures (jobs.product_look.LookTest).
 PRODUCT_LOOK_TESTED = _developer("product_look_tested", failure=False, product_wide=True)
 # No version of the look line passed its test, or the test could not run: a version was saved.

@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import asdict
+from typing import Any
 
 from django.db import transaction
 from django.db.models import F, Max
@@ -15,7 +16,7 @@ from jobs import cut_and_send, product_look
 from jobs.models import ProducedItem, SceneAgentRun, SceneStep
 from jobs.scene_look import with_ad_look
 
-from . import lifecycle, page_views
+from . import lifecycle, page_views, product_redraw
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import edit_photos, evidence_photos
@@ -66,14 +67,21 @@ def make_end_picture(
             prompt=prompt,
             pictures=[picture.file, *(photo.file for photo in sent)],
         )
-    ruling = check(
-        scene.job,
-        key,
-        photos,
-        scene_step=step,
-        colour=cut_and_send.planned_colour(scene),
-        for_owner=False,
-        passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
+    colour = cut_and_send.planned_colour(scene)
+
+    def checked(made: str) -> dict[str, Any]:
+        return check(
+            scene.job,
+            made,
+            photos,
+            scene_step=step,
+            colour=colour,
+            for_owner=False,
+            passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
+        )
+
+    redrawn = product_redraw.on_product_flag(
+        scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
     )
     with transaction.atomic():
         version = (
@@ -88,15 +96,16 @@ def make_end_picture(
             step=step,
             kind=ProducedItem.Kind.END_PICTURE,
             made_from=picture,
-            file=key,
+            file=redrawn.file,
             version=version,
             text=prompt,
-            ruling=ruling,
+            ruling=redrawn.ruling,
             sent={
                 "call": str(call.pk),
                 "run": window.pk,
                 "form": asdict(form),
                 "photos": [photo.model_dump(exclude_none=True) for photo in sent],
+                **({"product_redraw": redrawn.record} if redrawn.record else {}),
             },
         )
         SceneAgentRun.objects.filter(pk=window.pk).update(end_pictures=F("end_pictures") + 1)
@@ -125,7 +134,9 @@ def result(made: ProducedItem) -> ToolResult:
             "changed; for a result, whether the product or hand sits on the spot that changed. "
             "You can make another end picture from the starting picture; each redo uses one "
             f"of the run's {end} end-picture tries, separate from its {starting} starting-picture "
-            "tries." + lifecycle.picture_words(made)
+            "tries."
+            + (f" {line}" if (line := product_redraw.line_of(made)) else "")
+            + lifecycle.picture_words(made)
         ),
         pictures=[
             Image(label=f"Starting picture {picture.pk}", key=picture.file),

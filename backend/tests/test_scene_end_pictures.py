@@ -317,7 +317,9 @@ def test_end_checks_compare_only_with_a_passed_start_and_ignore_readiness(
         **END_PICTURE_PASSES,
         "product_ready": {"passes": False, "says": "The pack is sealed."},
     }
-    fake_model.respond("check_scene_picture", checks[start], end_with_readiness)
+    # A failed start stays flagged after code redraws its product (ADR 0032).
+    rechecks = [checks[start]] if start == "failed" else []
+    fake_model.respond("check_scene_picture", checks[start], *rechecks, end_with_readiness)
     made(producer, draw())
     made(producer, end_picture())
     original = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
@@ -325,12 +327,16 @@ def test_end_checks_compare_only_with_a_passed_start_and_ignore_readiness(
     assert (original.ruling or {})["status"] == start
     assert end.ruling == {"status": "passed", "answers": END_PICTURE_PASSES}
 
-    start_request, end_request = [r for r in fake_model.asked if r.purpose == "check_scene_picture"]
+    start_request, *_, end_request = [
+        r for r in fake_model.asked if r.purpose == "check_scene_picture"
+    ]
     assert start_request.handoff.model_dump()["scene_action"] == Scene.objects.get(number=1).shows
     assert "scene_kind" not in end_request.handoff.model_dump()
     assert set(start_request.output.model_fields) == {"product_same", "physics", "product_ready"}
     assert set(end_request.output.model_fields) == {"product_same", "physics"}
-    first_check, end_check = ModelCall.objects.filter(purpose="check_scene_picture").order_by("pk")
+    first_check, *_, end_check = ModelCall.objects.filter(purpose="check_scene_picture").order_by(
+        "pk"
+    )
     expected = [end.file, original.file] if start == "passed" else [end.file]
     assert [image["key"] for image in end_check.images[: len(expected)]] == expected
     assert {image["key"] for image in end_check.images[len(expected) :]} == {
