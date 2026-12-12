@@ -136,7 +136,15 @@ def tiny_line(product: Product) -> str:
     mm = (product.product_look_parts or {}).get("longest_side_mm")
     if not isinstance(mm, int | float) or not 0 < mm < TINY_MM:
         return ""
-    return TINY_LINE.format(mm=round(float(mm), 1), video=VIDEO_FACT)
+    line = TINY_LINE.format(mm=round(float(mm), 1), video=VIDEO_FACT)
+    if (product.product_look_parts or {}).get("longest_side_from") == "photos":
+        # Prototype (size from the shop's photos): where the number came from.
+        line = line.replace(
+            "at its longest.",
+            "at its longest, read from the shop's own photos of it worn (the page gives no size).",
+            1,
+        )
+    return line
 
 
 def look_for_producer(product: Product) -> str:

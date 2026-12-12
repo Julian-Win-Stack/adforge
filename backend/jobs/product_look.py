@@ -491,9 +491,38 @@ def ensure(job: Job) -> str:
             parts = test.run()
         kept = _keep_unless_ready(product, parts)
         test.report(kept)
+        if kept:
+            _size_from_photos(job)
     # A plan card shown while it was written left the owner's message to whoever saves it.
     _shown_once_planned(job)
     return look_of(Product.objects.get(pk=job.product_id))
+
+
+def _size_from_photos(job: Job) -> None:
+    """Prototype (size from the shop's photos): with no size on the page, the product's
+    size read from the shop's own photos of it worn or held, kept as the page's would be
+    and marked as read from the photos."""
+    from jobs import body_measure
+
+    product = Product.objects.get(pk=job.product_id)
+    if (product.product_look_parts or {}).get("longest_side_mm") is not None:
+        return
+    with charged_to(None):
+        read = body_measure.size_from_photos(job)
+    if read is None:
+        return
+    mm, record = read
+    with transaction.atomic():
+        kept = Product.objects.select_for_update().get(pk=product.pk)
+        if (kept.product_look_parts or {}).get("longest_side_mm") is not None:
+            return
+        kept.product_look_parts = {
+            **(kept.product_look_parts or {}),
+            "longest_side_mm": mm,
+            body_measure.SIZE_FROM: body_measure.FROM_PHOTOS,
+            "longest_side_photos": record,
+        }
+        kept.save(update_fields=["product_look_parts"])
 
 
 def _now() -> float:

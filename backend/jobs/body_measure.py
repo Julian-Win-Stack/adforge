@@ -238,3 +238,62 @@ def size_drawn(job: Job, key: str, mm: float) -> DrawnSizing | None:
     new_key = save_picture(PIL.Image.fromarray(out), "body-sized.png")
     line = new_place.resized_line(now / true, (true / now) / warp[2], beside)
     return DrawnSizing(new_key, f"In this picture {line}.", record)
+
+
+# Prototype (size from the shop's photos): at most this many of the shop's photos of the
+# product on or with a person are measured when the page gives no size.
+MOST_SIZE_PHOTOS = 4
+# Where a size read from the shop's photos is kept beside `longest_side_mm`.
+SIZE_FROM = "longest_side_from"
+FROM_PHOTOS = "photos"
+
+
+def size_from_photos(job: Job) -> tuple[float, list[dict[str, object]]] | None:
+    """Prototype (size from the shop's photos): the product's main part's longest side in
+    millimetres, read from the shop's own photos that show it worn or held by a person (each
+    photo's product box over that person's pixels per centimetre; the median over the photos
+    that give one), and a record of each photo; None when none gives a measure."""
+    import io
+
+    import PIL.Image
+
+    from adforge import file_store
+    from jobs import product_card, product_look
+
+    name = product_card.card_of(job).name
+    photos = [
+        item
+        for item in product_look.real_photos(job)
+        if item.alone != "yes" and item.kind != "chart"
+    ][:MOST_SIZE_PHOTOS]
+    found: list[float] = []
+    record: list[dict[str, object]] = []
+    for item in photos:
+        try:
+            with PIL.Image.open(io.BytesIO(file_store.read(item.file))) as opened:
+                width, height = opened.size
+            measured = measure(job, item.file, name)
+        except Exception as error:  # A measurement never stops the look line.
+            logger.warning("Job %s: photo %s size measure failed: %s", job.pk, item.number, error)
+            continue
+        box = measured.product_box
+        scale = scale_of(measured, width, height) if box is not None else "no product found"
+        if isinstance(scale, str) or box is None:
+            record.append({"photo": item.number, "measure": scale})
+            continue
+        length = max(
+            abs(box.right - box.left) / 1000 * width, abs(box.bottom - box.top) / 1000 * height
+        )
+        mm = length / scale.per_cm * 10
+        found.append(mm)
+        record.append(
+            {
+                "photo": item.number,
+                **scale.form(),
+                "product_px": round(length, 1),
+                "mm": round(mm, 1),
+            }
+        )
+    if not found:
+        return None
+    return round(float(median(found)), 1), record
