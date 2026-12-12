@@ -232,8 +232,12 @@ def redraw_product(
         notices.post_notice(
             job,
             notices.PRODUCT_REDRAW_SKIPPED,
-            "A picture was kept as drawn, with its first check: the product redraw was skipped "
-            f"({why}).",
+            (
+                "A picture flagged on the product was kept as drawn, with its first check: the "
+                if is_product_flag(ruling)
+                else "A picture was kept as drawn after a product redraw was asked: the "
+            )
+            + f"product redraw was skipped ({why}).",
             Message.Level.PROBLEM,
             scene=scene,
         )

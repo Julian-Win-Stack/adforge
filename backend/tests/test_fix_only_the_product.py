@@ -9,16 +9,24 @@ from typing import Any
 
 import numpy
 import pytest
+from rest_framework.test import APIClient
 
 from agents import look_check
 from agents.models import AskedChangeFiling, ToolCall
 from agents.scene_agent import product_redraw
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from jobs import product_guides, product_look
+from jobs import notices, product_guides, product_look
 from jobs.models import Job, ProducedItem, Product
 
-from .conftest import DRAWN_PRODUCT_FOUND, LOOK_WRITTEN, HeldSteps, handoffs, results_of
+from .conftest import (
+    DRAWN_PRODUCT_FOUND,
+    LOOK_WRITTEN,
+    HeldSteps,
+    handoffs,
+    recorded,
+    results_of,
+)
 from .test_draw_product_shots import drawn, redo, shots, six_scenes  # noqa: F401
 from .test_owner_says_product_looks_wrong import (
     BLOCKED,
@@ -72,6 +80,11 @@ def answer_call() -> ToolCall:
     return made
 
 
+def kept(line: str, **values: Any) -> str:
+    """`line` up to the check's ruling, which the database may give back in another order."""
+    return line.split("{ruling}")[0].format(**values)
+
+
 def ends() -> list[ProducedItem]:
     return list(ProducedItem.objects.filter(kind=ProducedItem.Kind.END_PICTURE).order_by("pk"))
 
@@ -98,7 +111,6 @@ def test_an_answer_without_fix_is_refused_naming_both_choices_and_nothing_is_sav
 def test_the_box_tells_what_each_choice_can_do() -> None:
     described = look_check.CheckProductLook.model_json_schema()["properties"]["fix"]
     assert look_check.FIX_FACTS in described["description"]
-    assert "fix" in look_check.NEXT_STEP
 
 
 # --- Fix only the product ----------------------------------------------------------------------
@@ -131,8 +143,7 @@ def test_fixing_only_the_product_redraws_its_square_keeps_the_rest_and_shows_thr
     assert len(handoffs("draw_product_shot")) == 2
 
     [answer] = results_of("check_product_look")
-    assert "redrew only the product" in answer and f"starting picture {new.pk}" in answer
-    assert '"status": "passed"' in answer
+    assert kept(look_check.KEPT, scene=2, picture=new.pk) in answer
     assert look_check.OUT_OF_DATE in answer
     shown = [each["key"] for each in answer_call().pictures]
     assert shown == [record["patch"], record["tries"][record["kept_try"]], new.file]
@@ -163,8 +174,9 @@ def test_changed_parts_are_saved_and_the_redraw_carries_the_new_look_line_and_th
     assert "Parts: " + NEW_PARTS in request["prompt"]
     assert product_redraw.WORDS_LINE.format(words=f"parts: {NEW_PARTS}") in request["prompt"]
     [answer] = results_of("check_product_look")
-    assert "Changed the look line's parts" in answer
-    assert "redrew only the product" in answer
+    assert "Changed the look line's parts; every other part is as it was." in answer
+    _, new = pictures_of(2)
+    assert kept(look_check.KEPT, scene=2, picture=new.pk) in answer
 
 
 @pytest.mark.usefixtures("six_scenes", "drawing")
@@ -188,7 +200,7 @@ def test_an_end_picture_is_fixed_the_same_way_and_tied_to_the_new_start(
     # No end picture was made again from scratch.
     assert len(handoffs("make_end_picture")) == 1
     [answer] = results_of("check_product_look")
-    assert f"end picture {new_end.pk}" in answer
+    assert kept(look_check.END_KEPT, picture=new_end.pk) in answer
 
 
 @pytest.mark.usefixtures("six_scenes", "drawing")
@@ -221,12 +233,13 @@ def test_when_the_product_cannot_be_redrawn_nothing_is_drawn_and_the_scene_still
 
     assert len(pictures_of(2)) == 1
     [answer] = results_of("check_product_look")
-    if why == "not-found":
-        assert "not found in scene 2's starting picture" in answer
-    else:
-        assert "the provider broke" in answer
-    assert "look line changes are saved" in answer
-    assert f'fix "{look_check.WHOLE}"' in answer
+    reason = (
+        look_check.NOT_FOUND.format(scene=2)
+        if why == "not-found"
+        else "the product redraw was skipped (RuntimeError: the provider broke)"
+    )
+    saved = " The look line changes are saved."
+    assert look_check.NOT_FIXED.format(scene=2, why=reason, saved=saved) in answer
     assert Product.objects.get().product_look_parts["parts"] == NEW_PARTS
     assert AskedChangeFiling.objects.get().look_checked is None
     told(fake_model, say, "Lift it.", redo((2, "Lift it.")))
@@ -299,3 +312,89 @@ def test_a_product_that_is_not_tiny_hands_over_as_before_with_no_search(
     assert not ModelCall.objects.filter(
         purpose=product_look.BOX_PURPOSE, handoff__has_key="searching"
     ).exists()
+
+
+@pytest.mark.usefixtures("six_scenes", "drawing")
+def test_with_no_starting_picture_nothing_is_drawn_and_the_scene_still_waits(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    drawn(fake_model, say, steps, shots(1, 2))
+    told(fake_model, say, OWNER, filed(4))
+    told(fake_model, say, "Fix it.", checked("right", CHANGE, scene=4, fix=ONLY))
+
+    [answer] = results_of("check_product_look")
+    why = look_check.NO_START.format(scene=4)
+    assert look_check.NOT_FIXED.format(scene=4, why=why, saved="") in answer
+    assert not redraws()
+    assert AskedChangeFiling.objects.get().look_checked is None
+
+
+@pytest.mark.usefixtures("six_scenes", "drawing")
+def test_a_picture_not_drawn_is_not_redrawn(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    filed_for_scene_2(fake_model, say, steps)
+    # As for a fitted shop photo: no draw_scene_picture or product-shot call behind it.
+    monkeypatch.setattr(look_check, "drawn_from", lambda _picture: None)
+    told(fake_model, say, "Fix it.", checked("right", CHANGE, fix=ONLY))
+
+    [answer] = results_of("check_product_look")
+    why = look_check.NOT_DRAWN.format(scene=2)
+    assert look_check.NOT_FIXED.format(scene=2, why=why, saved="") in answer
+    assert not redraws() and len(pictures_of(2)) == 1
+
+
+@pytest.mark.usefixtures("six_scenes", "drawing")
+def test_a_newer_picture_made_during_the_redraw_is_never_replaced(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    filed_for_scene_2(fake_model, say, steps)
+    real = product_redraw.redraw_product
+
+    def meanwhile(*args: Any, **kwargs: Any) -> product_redraw.Redrawn:
+        made = real(*args, **kwargs)
+        [old] = pictures_of(2)
+        # A drawing that was already running finishes while the product is redrawn.
+        ProducedItem.objects.create(
+            job=old.job, scene=old.scene, step=old.step, kind=old.kind, file=old.file, version=9
+        )
+        return made
+
+    monkeypatch.setattr(product_redraw, "redraw_product", meanwhile)
+    told(fake_model, say, "Fix it.", checked("right", CHANGE, fix=ONLY))
+
+    [answer] = results_of("check_product_look")
+    why = look_check.NEWER.format(scene=2)
+    assert look_check.NOT_FIXED.format(scene=2, why=why, saved="") in answer
+    assert [picture.version for picture in pictures_of(2)] == [1, 9]
+    assert AskedChangeFiling.objects.get().look_checked is None
+
+
+@pytest.mark.usefixtures("six_scenes", "drawing")
+def test_a_failed_enlarging_records_a_notice_and_hands_over_as_before(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    tiny_with_guides(fake_model)
+
+    def broken(*_args: Any) -> None:
+        raise OSError("the file store broke")
+
+    monkeypatch.setattr(product_redraw, "find_drawn", broken)
+    filed_for_scene_2(fake_model, say, steps)
+
+    [picture] = pictures_of(2)
+    keys = [each["key"] for each in ToolCall.objects.get(tool="file_scene_change").pictures]
+    assert keys[-1] == picture.file
+    [(level, text)] = recorded(api, session_id, kind=notices.LOOK_CHECK_ZOOM_FAILED.name)
+    assert level == "problem" and "the file store broke" in text

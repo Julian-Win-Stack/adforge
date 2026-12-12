@@ -190,7 +190,7 @@ def _make(job: Job) -> list[Guide] | None:
         chosen.append(colour)
     return [
         Guide(
-            file=cut(
+            file=_cut(
                 each.file, each.box, f"products/{job.product_id}/guides/photo-{each.photo}.png"
             ),
             photo=each.photo,
@@ -248,9 +248,13 @@ def square(size: tuple[int, int], box: Box) -> tuple[int, int, int]:
     return left, top, side
 
 
-def cut(key: str, box: Box, name: str) -> str:
-    """The square of `square` around `box` in the picture `key`, enlarged to SIDE, saved as
-    `name`."""
+def enlarge(key: str, box: Box, name: str) -> str:
+    """The square of `square` around `box` in the picture `key`, enlarged to SIDE as a guide
+    is, saved as `name`."""
+    return _cut(key, box, name)
+
+
+def _cut(key: str, box: Box, name: str) -> str:
     picture = _open(key)
     left, top, side = square(picture.size, box)
     guide = picture.crop((left, top, left + side, top + side)).resize(
