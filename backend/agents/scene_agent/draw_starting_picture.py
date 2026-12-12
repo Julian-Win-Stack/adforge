@@ -696,10 +696,15 @@ def result(made: ProducedItem) -> ToolResult:
             " Say whether the change you wanted actually shows before choosing a picture"
             " to film, or draw again without filming."
         )
-    changes = " ".join((made.sent or {}).get("code_changes", ()))
+    told = list((made.sent or {}).get("code_changes", ()))
+    # Prototype (real product in scene): whether the product is the photo's own pixels or the
+    # picture model's copy is the first thing read.
+    first = " ".join(each for each in told if each.startswith(WHICH_PRODUCT))
+    changes = " ".join(each for each in told if not each.startswith(WHICH_PRODUCT))
     return ToolResult(
         text=(
-            f"Starting picture {made.pk}: {json.dumps(made.ruling)}{comparison}{dropped}"
+            (f"{first} " if first else "")
+            + f"Starting picture {made.pk}: {json.dumps(made.ruling)}{comparison}{dropped}"
             + lifecycle.picture_words(made)
             + (f" {changes}" if changes else "")
             + zoomed_guide.small_in_frame_line(made.ruling)
@@ -707,6 +712,11 @@ def result(made: ProducedItem) -> ToolResult:
         ),
         pictures=pictures,
     )
+
+
+# How the facts on which product a picture holds begin (new_place_photo.pasted_fact and the
+# not-lined-up fact): such a fact leads the picture's answer.
+WHICH_PRODUCT = "The product in this picture is "
 
 
 def swapped(scene: Scene, originals: list[LibraryEntry], original: LibraryEntry) -> LibraryEntry:

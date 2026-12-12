@@ -225,7 +225,12 @@ def make(
         why = found if isinstance(found, str) else f"line-up error {found.error:.1f} px"
         fit = loose_fit(own, body, scene, start, None if isinstance(found, str) else found.matrix)
         by_shape = ""
-        if fit is None:
+        anyway, leftover = (
+            (None, 1.0) if fit is None else paste_anyway(own, body, scene, fit.matrix)
+        )
+        if anyway is None:
+            # No loose fit, or one that doesn't sit on the copy (a few chance matches over the
+            # whole frame): lined up by its outline instead.
             shaped = shape_fit(own, body, scene, start)
             if isinstance(shaped, str):
                 return as_drawn(f"{why}; {shaped}")
@@ -234,7 +239,7 @@ def make(
                 f"too few matching points, so it was lined up by its outline "
                 f"({fit.error:.1f} px off the drawing's edges); "
             )
-        anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
+            anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
         if anyway is None:
             return as_drawn(
                 f"{why}; the copy's leftover beside the real product would be "
@@ -243,6 +248,7 @@ def make(
                 0 if isinstance(found, str) else found.points,
             )
         pasted = anyway
+        assert fit is not None, "a paste was made, so a fit was found"
         off = "" if isinstance(found, str) else f" (off by {found.error:.1f} px at one fit)"
         if by_shape:
             loose = (
@@ -469,7 +475,10 @@ def find_and_paste(
         return "a file could not be opened"
     scene = _bgr(drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS))
     found, how = find_copy(own, body, scene, near)
-    if isinstance(found, str) and loose_fit(own, body, scene, near, None) is None:
+    loose = None if not isinstance(found, str) else loose_fit(own, body, scene, near, None)
+    if isinstance(found, str) and (
+        loose is None or paste_anyway(own, body, scene, loose.matrix)[0] is None
+    ):
         # Too few matching points (a small plain product): lined up by its outline instead.
         shaped = shape_fit(own, body, scene, near)
         if isinstance(shaped, str):
