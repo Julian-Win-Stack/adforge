@@ -127,6 +127,12 @@ class NewPlace:
     photo: str = ""
     body_box: tuple[int, int, int, int] | None = None
     found: str = ""
+    # Prototype (true size): the pasted product's size against the laid size (`scale` is the
+    # copy's), the warp that brought it there (centre x, centre y, scale, inner and outer
+    # radius) and what code did about the copy's size, in plain words.
+    pasted_scale: float = 1.0
+    warp: tuple[float, ...] | None = None
+    sized: str = ""
     # Set when the copy didn't line up tightly and the real product was pasted at its best
     # same-shape fit anyway: what was off and what was covered, in plain words.
     loose: str = ""
@@ -162,6 +168,7 @@ def make(
     people: Sequence[tuple[str, str]] = (),
     no_people: bool = True,
     scale: str | None = None,
+    true_size: bool = False,
     drawn_before: str | None = None,
     before_drawing: Callable[[str], None] | None = None,
     on_drawing: Callable[[], None] | None = None,
@@ -171,7 +178,9 @@ def make(
     """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
     `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
     the scene shows, sent after the frame; `no_people` asks for none, else `scale` (the
-    frame's real scale in body terms) or the product's real size is told. `drawn_before` reuses a
+    frame's real scale in body terms) or the product's real size is told. `true_size`: the
+    photo was laid at the product's true size, so a copy drawn bigger or smaller is warped to
+    that size (`to_true_size`). `drawn_before` reuses a
     picture the model drew for this call before. `before_drawing` is given the request just
     before the paid call and `on_drawing` called as it starts; the result is saved once under
     `checkpoint_key` when one is given. `locate` boxes the model's copy in the drawing when
@@ -280,6 +289,15 @@ def make(
         found, drawn_share = fit, 0.0
     else:
         pasted, drawn_share = _pasted(own, body, scene, found.matrix, whole=True)
+    matrix, warp, sized = found.matrix, None, ""
+    if true_size:
+        sizing = to_true_size(
+            own, soft, body, scene, pasted, found.matrix, float(start[0, 0]), loose=bool(loose)
+        )
+        if isinstance(sizing, str):
+            sized = sizing
+        elif sizing is not None:
+            pasted, matrix, warp, sized = sizing
     file = save_picture(
         PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
         "new-place.png",
@@ -302,12 +320,246 @@ def make(
         points=found.points,
         drawn_share=drawn_share,
         note=note,
-        matrix=_rows(found.matrix),
+        matrix=_rows(matrix),
         body_mask=product_cut_out.save_mask(body, "new-place-body.png"),
         photo=photo,
-        body_box=box_in_frame(body, found.matrix),
+        body_box=box_in_frame(body, matrix),
         found=how,
         loose=loose,
+        pasted_scale=float(np.hypot(matrix[0, 0], matrix[1, 0]) / start[0, 0]),
+        warp=warp,
+        sized=sized,
+    )
+
+
+# Prototype (true size): the picture model draws its copy of a product laid at its true size
+# bigger or smaller than laid (a 9 mm cross 1.2-1.7x, a 64 mm pendant 0.67-0.82x; 15 tries).
+# Cutting the copy down and covering the rest left a pasted sticker, so instead the picture is
+# warped smoothly around the copy until it is the true size: the chain, bail, shadow and light
+# drawn with it shrink or grow along, and the warp eases back to no change further out.
+WARP_TOLERANCE = 0.10
+# The warp corrects the size at most this far (true size / copy size); past it the shading of
+# skin streaks toward the product (0.45 did, 0.62-0.71 stayed clean), so the rest is told.
+WARP_LEAST = 0.6
+WARP_MOST = 1.6
+# Under this length (frame pixels) the true-size product is a smudge whose design can't show.
+TRUE_SIZE_LEAST_PX = 20
+# The scaled disc reaches this many times the copy's farthest point from the warp's centre:
+# more round the chain point (the product hangs off to one side), less round its own centre.
+WARP_INNER = 1.3
+WARP_INNER_OWN_CENTRE = 1.15
+# The ring between the scaled disc and the untouched picture may stretch a small square in one
+# direction by at most this much (1.6 showed nothing on necks and a box; the edge stop keeps
+# straight lines out of the ring).
+WARP_MOST_STRETCH = 1.6
+# A ring ends near the first strong edge across it that does not run toward the centre (a box
+# wall, a neckline, a table edge): an edge inside the ring would bend.
+WARP_EDGE_STRENGTH = 8.0
+WARP_EDGE_MARGIN = 1.1
+WARP_EDGE_ARC = 20
+WARP_EDGE_BLUR = 2.0
+WARP_SUPERSAMPLE = 2
+# A copy drawn bigger is pasted over first and then shrunk with the picture (crisper); a copy
+# drawn smaller is grown with the picture first and pasted over after.
+PASTE_THEN_SHRINK = True
+
+
+def strand_anchor(soft: Pixels, body: Pixels) -> Floats:
+    """The photo point (x, y) where the strand the cut-out took off the body (a chain, cord or
+    strap) meets it, so a hanging product keeps its place on the drawn chain when its size
+    changes; the body's centre when it has no strand."""
+    real = (body > 127).astype(np.uint8)
+    ys, xs = np.nonzero(real)
+    centre = _floats([(xs.min() + xs.max() + 1) / 2, (ys.min() + ys.max() + 1) / 2])
+    strand = ((soft > product_cut_out.SOLID) & (real == 0)).astype(np.uint8)
+    count, labels = cv2.connectedComponents(strand)
+    longest = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+    ring = (cv2.dilate(real, np.ones((5, 5), np.uint8)) > 0) & (real == 0)
+    touching = np.zeros(real.shape, bool)
+    for label in range(1, count):
+        piece = labels == label
+        py, px = np.nonzero(piece)
+        # A strand runs on away from the body; edge fuzz around the body does not.
+        if max(int(py.max() - py.min()), int(px.max() - px.min())) + 1 < 0.2 * longest:
+            continue
+        touching |= piece & ring
+    if not touching.any():
+        return centre
+    ty, tx = np.nonzero(touching)
+    return _floats([tx.mean(), ty.mean()])
+
+
+def _smooth(t: Floats) -> Floats:
+    t = np.clip(t, 0.0, 1.0)
+    return np.asarray(t * t * t * (t * (6 * t - 15) + 10), np.float32)
+
+
+def _source_radius(rho: Floats, scale: float, inner: float, outer: float) -> Floats:
+    """For a radius `rho` in the warped picture, the radius in the picture it is taken from."""
+    shrunk = scale * inner
+    ease = _smooth((rho - shrunk) / (outer - shrunk))
+    ring = inner + (rho - shrunk) * (outer - inner) / (outer - shrunk)
+    source = np.where(rho <= shrunk, rho / scale, (1 - ease) * ring + ease * rho)
+    return np.asarray(np.where(rho >= outer, rho, source), np.float32)
+
+
+def ring_stretch(scale: float, inner: float, outer: float) -> float:
+    """How much the ring stretches or squeezes the picture along the radius, at worst
+    (1 = no change). Across the radius it changes from the disc's scale to none, as it must."""
+    rho = np.linspace(scale * inner, outer, 400, dtype=np.float32)
+    along = np.maximum(np.gradient(_source_radius(rho, scale, inner, outer), rho), 1e-6)
+    return float(np.maximum(along, 1 / along).max())
+
+
+def edge_free_radius(picture: Pixels, centre: tuple[float, float], start: float) -> float:
+    """The radius from `centre`, past `start`, where the first strong edge that does not run
+    toward the centre lies (infinity when none in the picture)."""
+    gray = cv2.GaussianBlur(
+        cv2.cvtColor(picture, cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), WARP_EDGE_BLUR
+    )
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3) / 8
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3) / 8
+    height, width = gray.shape
+    cx, cy = centre
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
+    dx, dy = xs - cx, ys - cy
+    rho = np.sqrt(dx * dx + dy * dy) + 1e-6
+    across = np.abs(gx * dx + gy * dy) / rho
+    reach = int(min(np.hypot(max(cx, width - cx), max(cy, height - cy)), 4 * start + 400))
+    polar = cv2.warpPolar(
+        across, (reach, 360), (cx, cy), reach, cv2.WARP_POLAR_LINEAR | cv2.INTER_LINEAR
+    )
+    # An edge counts when it holds over WARP_EDGE_ARC degrees of the ring: a wall or neckline
+    # across the ring does, a thin chain or a speck crossing it does not.
+    polar = cv2.blur(polar, (1, 5), borderType=cv2.BORDER_WRAP)
+    arc = (polar > WARP_EDGE_STRENGTH).sum(axis=0)
+    radii = np.arange(reach, dtype=np.float32) * 1.0
+    strong = np.nonzero((radii > start) & (arc >= WARP_EDGE_ARC))[0]
+    return float(radii[strong[0]]) if len(strong) else float("inf")
+
+
+def _ring_for(
+    picture: Pixels, centre: tuple[float, float], scale: float, inner: float
+) -> tuple[float | None, str]:
+    """The smallest outer radius whose ring keeps within WARP_MOST_STRETCH and ends before the
+    first strong edge across it; None and why when there is none."""
+    limit = WARP_EDGE_MARGIN * edge_free_radius(picture, centre, inner)
+    outer = inner * max(1.2, scale + 0.2)
+    while outer <= limit and outer <= inner * 12:
+        if ring_stretch(scale, inner, outer) <= WARP_MOST_STRETCH:
+            return outer, ""
+        outer *= 1.05
+    if outer > limit:
+        return None, f"an edge {limit / WARP_EDGE_MARGIN:.0f} px away would bend"
+    return None, "the ring would stretch too much"
+
+
+def warp_about(
+    picture: Pixels, centre: tuple[float, float], scale: float, inner: float, outer: float
+) -> Pixels:
+    """`picture` scaled by `scale` about `centre` inside the disc of source radius `inner`,
+    easing back to no change at radius `outer`; untouched beyond it. Drawn at WARP_SUPERSAMPLE
+    times the size and shrunk back, so fine lines stay clean."""
+    height, width = picture.shape[:2]
+    cx, cy = centre
+    x0, x1 = max(0, int(cx - outer - 3)), min(width, int(np.ceil(cx + outer + 3)))
+    y0, y1 = max(0, int(cy - outer - 3)), min(height, int(np.ceil(cy + outer + 3)))
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return picture
+    times = WARP_SUPERSAMPLE
+    big = cv2.resize(picture, (width * times, height * times), interpolation=cv2.INTER_CUBIC)
+    ys, xs = np.mgrid[y0 * times : y1 * times, x0 * times : x1 * times].astype(np.float32)
+    dx, dy = xs - cx * times, ys - cy * times
+    rho = np.sqrt(dx * dx + dy * dy) + 1e-6
+    source = _source_radius(rho, scale, inner * times, outer * times)
+    map_x = np.asarray(cx * times + dx / rho * source, np.float32)
+    map_y = np.asarray(cy * times + dy / rho * source, np.float32)
+    warped = big.copy()
+    warped[y0 * times : y1 * times, x0 * times : x1 * times] = cv2.remap(
+        big, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
+    )
+    out = cv2.resize(warped, (width, height), interpolation=cv2.INTER_AREA)
+    result = picture.copy()
+    result[y0:y1, x0:x1] = out[y0:y1, x0:x1]
+    return np.asarray(result, np.uint8)
+
+
+def to_true_size(
+    photo: Pixels,
+    soft: Pixels,
+    body: Pixels,
+    scene: Pixels,
+    pasted: Pixels,
+    matrix: Floats,
+    laid: float,
+    *,
+    loose: bool,
+) -> tuple[Pixels, Floats, tuple[float, ...], str] | str | None:
+    """The picture warped around the copy found at `matrix` (the real product pasted over it
+    in `pasted`) until the product is its true size (photo-to-frame `laid`), or as near as
+    WARP_LEAST-WARP_MOST allows: the picture, the real product's matrix in it, the warp
+    (centre x, centre y, scale, inner, outer) and what code did. None when the copy is near
+    the true size or the true size is too small to show; what was left and why as a fact when
+    no warp fits."""
+    found = float(np.hypot(matrix[0, 0], matrix[1, 0]))
+    wanted = laid / found
+    if abs(wanted - 1) <= WARP_TOLERANCE:
+        return None
+    ys, xs = np.nonzero(body > 127)
+    if (max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1) * laid < TRUE_SIZE_LEAST_PX:
+        return None
+    scale = float(np.clip(wanted, WARP_LEAST, WARP_MOST))
+    shrink_first = scale < 1 and PASTE_THEN_SHRINK
+    picture = pasted if shrink_first else scene
+    points = _floats(np.column_stack([xs, ys])) @ matrix[:, :2].T + matrix[:, 2]
+    middle = _floats([(xs.min() + xs.max() + 1) / 2, (ys.min() + ys.max() + 1) / 2])
+    anchor = strand_anchor(soft, body)
+    centres = [(anchor, WARP_INNER)]
+    if float(np.hypot(*(anchor - middle))) > 1:
+        centres.append((middle, WARP_INNER_OWN_CENTRE))
+    why = []
+    for point, share in centres:
+        cx, cy = (float(v) for v in _at(matrix, point))
+        inner = share * float(np.hypot(points[:, 0] - cx, points[:, 1] - cy).max())
+        outer, reason = _ring_for(picture, (cx, cy), scale, inner)
+        if outer is not None:
+            break
+        why.append(reason)
+    else:
+        return (
+            f"the model drew the product {1 / wanted:.2f} times its true size; it is left at "
+            f"the model's size because no smooth resize fits ({'; '.join(why)})"
+        )
+    sized = _floats(
+        np.hstack([matrix[:, :2] * scale, (scale * (matrix[:, 2] - [cx, cy]) + [cx, cy])[:, None]])
+    )
+    if shrink_first:
+        out = warp_about(pasted, (cx, cy), scale, inner, outer)
+    else:
+        grown = warp_about(scene, (cx, cy), scale, inner, outer)
+        if loose:
+            again, _ = paste_anyway(photo, body, grown, sized)
+            if again is None:
+                return (
+                    f"the model drew the product {1 / wanted:.2f} times its true size; once "
+                    "resized its copy's leftover was too much to cover, so it is at the "
+                    "model's size"
+                )
+            out = again
+        else:
+            out, _ = _pasted(photo, body, grown, sized, whole=True)
+    left = wanted / scale
+    still = (
+        f"; it is still {1 / left:.2f} times its true size, as far as a resize goes cleanly"
+        if abs(left - 1) > 0.02
+        else ""
+    )
+    return (
+        out,
+        sized,
+        (round(cx, 1), round(cy, 1), round(scale, 3), round(inner, 1), round(outer, 1)),
+        f"the model drew the product {1 / wanted:.2f} times its true size, so code resized the "
+        f"picture around it smoothly, with its chain, shadow and light{still}",
     )
 
 

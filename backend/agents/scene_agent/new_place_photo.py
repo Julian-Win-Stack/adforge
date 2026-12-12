@@ -259,7 +259,7 @@ MOST_FRAME_CM = 400.0
 # blob that neither the picture model nor the line-up can hold as a product.
 LEAST_PRODUCT_PX = 6
 # Under this length the product's design can't show; the answer says so.
-SMALL_PRODUCT_PX = 20
+SMALL_PRODUCT_PX = new_place.TRUE_SIZE_LEAST_PX
 # Typical adult sizes (cm across) told to the picture model as shares of the frame's width.
 BODY_SIZES = (
     ("fingertip", 1.6),
@@ -479,6 +479,7 @@ def _drawn(
             people=people,
             no_people=not in_scene,
             scale=scale_line(laid.frame_cm) if laid.frame_cm is not None else None,
+            true_size=laid.frame_cm is not None,
             drawn_before=str(drawn.output["file"]) if drawn and drawn.output else None,
             before_drawing=partial(mark_picture_request, step),
             on_drawing=on_drawing,
@@ -585,6 +586,8 @@ def make(
         told.append(pasted_fact(number, None if made.error is None else round(made.error, 1)))
         if made.loose:
             told.append(f"In this picture {made.loose}.")
+        if made.sized:
+            told.append(f"In this picture {made.sized}.")
         ruling = {
             **held(ruling),
             "real_product": True,
@@ -609,6 +612,12 @@ def make(
             "lined_up": made.lined_up,
             "shift": [round(made.shift_x, 1), round(made.shift_y, 1)],
             "scale": round(made.scale, 3),
+            # Prototype (true size): the pasted product's size against the laid size, and the
+            # warp that brought the copy there; the matrix below is the pasted one, so later
+            # pictures re-paste this size.
+            "pasted_scale": round(made.pasted_scale, 3),
+            "warp": made.warp,
+            "sized": made.sized,
             "line_up_error": None if made.error is None else round(made.error, 2),
             "line_up_points": made.points,
             "sharpen": asked_sharpen,
