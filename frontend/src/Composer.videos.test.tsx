@@ -282,7 +282,7 @@ test("a failed upload keeps the words and the video in the box and says so plain
 });
 
 test("the box can't send while an added video's length is still read", async () => {
-  let measured = (_seconds: number | null) => {};
+  let measured: (seconds: number | null) => void = () => {};
   vi.mocked(videoSeconds).mockImplementation(() => new Promise((resolve) => (measured = resolve)));
   const user = userEvent.setup();
   render(<Box />);
