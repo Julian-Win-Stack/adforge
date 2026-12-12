@@ -219,6 +219,8 @@ PRODUCT_LOOK_FALLBACK = _developer("product_look_fallback", product_wide=True)
 # No enlarged guide of a tiny product could be made: its main part was not found, or too
 # small, in every real photo (jobs.product_guides). Drawing goes on without one.
 PRODUCT_GUIDE_MISSING = _developer("product_guide_missing", product_wide=True)
+# Finding the main part or making a tiny product's guides failed; drawing goes on without.
+PRODUCT_GUIDE_FAILED = _developer("product_guide_failed")
 # The look line passed its test on two test pictures (jobs.product_look.LookTest).
 PRODUCT_LOOK_TESTED = _developer("product_look_tested", failure=False, product_wide=True)
 # No version of the look line passed its test, or the test could not run: a version was saved.

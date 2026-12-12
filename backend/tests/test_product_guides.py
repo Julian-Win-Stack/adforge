@@ -4,11 +4,14 @@ numbered line, after the other pictures of every drawing that sends a real photo
 product. Outside calls faked."""
 
 import io
+import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import PIL.Image
 import pytest
+from django.db import connection
 from rest_framework.test import APIClient
 
 from adforge import file_store
@@ -225,6 +228,7 @@ def test_a_failed_find_leaves_that_photo_out_and_a_failure_leaves_the_drawing_as
     fake_model: FakeModel,
     producer: ScriptedProducer,
     monkeypatch: pytest.MonkeyPatch,
+    api: APIClient,
 ) -> None:
     fake_model.answer_unscripted(
         FIND, finding({2: OutsideServiceDown("vision is down"), 1: box_of(1, 100)})
@@ -233,6 +237,9 @@ def test_a_failed_find_leaves_that_photo_out_and_a_failure_leaves_the_drawing_as
     [guide] = product_guides.of_job(Job.objects.get())
     assert (guide.photo, guide.true_colour) == (1, True)
     assert draw["pictures"][-1] == guide.file
+    assert any(
+        "main part in photo 2 failed" in text for _, text in recorded(api, producer.session_id)
+    )
 
     Product.objects.update(product_guides={})
 
@@ -243,6 +250,53 @@ def test_a_failed_find_leaves_that_photo_out_and_a_failure_leaves_the_drawing_as
     again = drawn_scene(producer, 2)
     assert again["pictures"] == sent_files(2)
     assert guide_lines(again["prompt"]) == []
+    assert any("the file store is down" in text for _, text in recorded(api, producer.session_id))
+
+
+def test_an_outage_on_every_photo_saves_nothing_and_the_next_drawing_tries_again(
+    tiny: Product, fake_model: FakeModel, producer: ScriptedProducer, api: APIClient
+) -> None:
+    down = OutsideServiceDown("vision is down")
+    fake_model.answer_unscripted(FIND, finding({1: down, 2: down}))
+    first = drawn_scene(producer)
+    assert first["pictures"] == sent_files()
+    assert Product.objects.get().product_guides == {}
+    texts = [text for _, text in recorded(api, producer.session_id)]
+    assert not any("No enlarged guide of the tiny product was made: its main" in t for t in texts)
+
+    fake_model.answer_unscripted(FIND, finding({2: box_of(2, 300), 1: box_of(1, 100)}))
+    second = drawn_scene(producer, 2)
+    assert len(guide_lines(second["prompt"])) == 2
+
+
+def test_a_box_not_given_in_shares_of_the_photo_counts_as_not_found(
+    tiny: Product, fake_model: FakeModel, producer: ScriptedProducer
+) -> None:
+    in_pixels = {"box": {"left": 190, "top": 140, "right": 210, "bottom": 160}}
+    fake_model.answer_unscripted(FIND, finding({2: in_pixels, 1: box_of(1, 100)}))
+    drawn_scene(producer)
+    assert [guide.photo for guide in product_guides.of_job(Job.objects.get())] == [1]
+
+
+def test_two_drawings_at_once_make_the_guides_once(tiny: Product, fake_model: FakeModel) -> None:
+    def slow(request: Any) -> dict[str, Any]:
+        time.sleep(0.3)
+        return finding({2: box_of(2, 300), 1: box_of(1, 100)})(request)
+
+    fake_model.answer_unscripted(FIND, slow)
+    Product.objects.update(longest_side_mm=9)
+    job = Job.objects.get()
+
+    def guides_of() -> list[product_guides.Guide]:
+        try:
+            return product_guides.of_job(Job.objects.get(pk=job.pk))
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(lambda _: guides_of(), range(2))
+    assert first == second and len(first) == 2
+    assert len(handoffs(FIND)) == 2
 
 
 def test_a_new_photo_from_the_owner_makes_the_guides_again(
@@ -289,6 +343,6 @@ def test_a_full_size_product_shot_carries_the_guides_and_the_wide_picture_none(
 
 
 def test_the_guide_is_a_square_four_times_the_part_kept_inside_the_photo() -> None:
-    box = product_guides.Box(left=0.9, top=0.0, right=1.0, bottom=0.05)
+    box = product_look.Box(left=0.9, top=0.0, right=1.0, bottom=0.05)
     assert product_guides.square((1000, 800), box) == (600, 0, 400)
     assert product_guides.square((200, 100), box) == (120, 0, 80)

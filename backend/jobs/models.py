@@ -201,8 +201,8 @@ class Product(models.Model):
         default=dict,
         db_default={},
         blank=True,
-        help_text="A tiny product's enlarged guides and the real photos they were cut from "
-        "(jobs.product_guides); made again when those photos change.",
+        help_text="A tiny product's enlarged guides, one list per set of real photos they were "
+        "cut from (jobs.product_guides).",
     )
     product_look_parts = models.JSONField(
         default=dict,

@@ -8,8 +8,10 @@ or a hole the real one does not have; with the main part sent enlarged (about 25
 of 10. A guide is a square CUT_TIMES the main part's longer side, centred on it, kept inside
 the photo, enlarged to SIDE.
 
-Other code asks for a job's guides with `of_job` (maybe none, never raising)."""
+Other code asks for a job's guides with `of_job` (maybe none, never raising). They are saved
+on the Product, one list per set of real photos, so a new photo makes them again."""
 
+import hashlib
 import io
 import logging
 from collections.abc import Iterable
@@ -17,7 +19,6 @@ from dataclasses import asdict, dataclass
 
 import PIL.Image
 import PIL.ImageOps
-from pydantic import BaseModel
 
 from adforge import file_store
 from gateway.gateway import call_model, charged_to
@@ -25,6 +26,7 @@ from gateway.types import Handoff, Image
 
 from . import as_the_product, job_locks, notices, tiny_product
 from .models import Job, Product
+from .product_look import Box, Found
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +39,6 @@ CUT_TIMES = 4
 # A photo whose main part has fewer real pixels than this on its longer side adds no shape
 # when enlarged (spec #1623: the test product's true-colour photo held it at 36 px).
 SMALLEST_PART = 60
-MOST_GUIDES = 2
 # The picture model takes at most this many pictures in one request; guides are left out first.
 MOST_PICTURES = 16
 
@@ -53,17 +54,6 @@ SHAPE_LINE = (
     "the product's true size is in the other photos."
 )
 COLOUR_NOTE = " It shows the product's true colour."
-
-
-class Box(BaseModel):
-    left: float
-    top: float
-    right: float
-    bottom: float
-
-
-class _Found(BaseModel):
-    box: Box
 
 
 class _FindHandoff(Handoff):
@@ -87,25 +77,30 @@ class Guide:
 
 
 def of_job(job: Job) -> list[Guide]:
-    """The job's product's guides, made once per product: none for a product that is not tiny,
-    and none when making them fails (the drawing goes on as before). Never raises."""
+    """The job's product's guides, made once per set of real photos: none for a product that
+    is not tiny, and none when making them fails (the drawing goes on as before). Never
+    raises."""
     try:
         if not _is_tiny(job):
             return []
         return _kept_or_made(job)
     except Exception as error:
-        logger.warning("Job %s: no product guide: %s", job.pk, error)
+        _failed(job, f"No enlarged guide of the tiny product was made: {error}")
         return []
 
 
 def for_drawing(job: Job, sent: Iterable[int | None], already: int) -> list[Guide]:
     """The guides to add to a drawing request that already holds `already` pictures, when the
     library numbers `sent` with it include a real photo of the product; as many as still fit
-    MOST_PICTURES, the first guide first."""
+    MOST_PICTURES, the first guide first. Never raises."""
     room = MOST_PICTURES - already
-    if room <= 0 or not _is_tiny(job):
+    try:
+        if room <= 0 or not _is_tiny(job):
+            return []
+        real = {item.number for item in as_the_product.real_photos(job)}
+    except Exception as error:
+        _failed(job, f"No enlarged guide of the tiny product was sent: {error}")
         return []
-    real = {item.number for item in as_the_product.real_photos(job)}
     if real.isdisjoint(sent):
         return []
     return of_job(job)[:room]
@@ -116,50 +111,72 @@ def lines(guides: list[Guide], first: int) -> list[str]:
     return [guide.line(number) for number, guide in enumerate(guides, first)]
 
 
+def _failed(job: Job, text: str) -> None:
+    logger.warning("Job %s: %s", job.pk, text)
+    notices.post_once(job, notices.PRODUCT_GUIDE_FAILED, text)
+
+
 def _is_tiny(job: Job) -> bool:
     """Read from the database: the look line that gives the size may have been written by
     another step since `job.product` was loaded."""
     return tiny_product.is_tiny(Product.objects.only("longest_side_mm").get(pk=job.product_id))
 
 
+def _photo_set(job: Job) -> str:
+    """A key for the job's real photos as a set. Ads of one product with different product
+    options can have different sets; each set keeps its own guides."""
+    files = sorted(item.file for item in as_the_product.real_photos(job))
+    return hashlib.sha256("\n".join(files).encode()).hexdigest()[:16]
+
+
 def _kept_or_made(job: Job) -> list[Guide]:
-    photos = sorted(item.file for item in as_the_product.real_photos(job))
+    photos = _photo_set(job)
     # Two ads of one product drawing at the same time make the guides once.
     with job_locks.one_at_a_time(job_locks.PRODUCT_GUIDES_LOCK, str(job.product_id)):
-        product = Product.objects.get(pk=job.product_id)
-        kept = _kept(product, photos)
-        if kept is not None:
-            return kept
+        saved = Product.objects.get(pk=job.product_id).product_guides or {}
+        if photos in saved:
+            return [Guide(**guide) for guide in saved[photos]]
         made = _make(job)
-        Product.objects.filter(pk=product.pk).update(
-            product_guides={"photos": photos, "guides": [asdict(guide) for guide in made]}
-        )
+        if made is None:
+            return []
+        saved[photos] = [asdict(guide) for guide in made]
+        Product.objects.filter(pk=job.product_id).update(product_guides=saved)
         return made
 
 
-def _kept(product: Product, photos: list[str]) -> list[Guide] | None:
-    """The saved guides, when they were cut from exactly these real photos."""
-    saved = product.product_guides or {}
-    if saved.get("photos") != photos:
-        return None
-    return [Guide(**guide) for guide in saved.get("guides", [])]
+@dataclass(frozen=True)
+class _Found:
+    """The main part found in one real photo, and its real pixels on its longer side."""
+
+    photo: int
+    file: str
+    box: Box
+    pixels: int
 
 
-def _make(job: Job) -> list[Guide]:
+def _make(job: Job) -> list[Guide] | None:
+    """The guides cut from the job's real photos; None when a find failed and none could be
+    cut, so they are tried again at the next drawing."""
     sent = as_the_product.chosen(job, job.product_photos).photos
     true_colour = sent[0].number if sent else None
-    found: list[tuple[int, str, Box, int]] = []
+    found: list[_Found] = []
+    failed: list[int] = []
     for item in as_the_product.real_photos(job):
         try:
             box = _find(job, item.file, item.number)
         except Exception as error:  # one photo's failed find leaves that photo out
-            logger.warning("Job %s: no main part found in photo %s: %s", job.pk, item.number, error)
+            _failed(
+                job, f"Finding the tiny product's main part in photo {item.number} failed: {error}"
+            )
+            failed.append(item.number)
             continue
         if box is not None:
-            found.append((item.number, item.file, box, _part_pixels(item.file, box)))
-    usable = [each for each in found if each[3] >= SMALLEST_PART]
+            found.append(_Found(item.number, item.file, box, _part_pixels(item.file, box)))
+    usable = [each for each in found if each.pixels >= SMALLEST_PART]
     if not usable:
-        counts = ", ".join(f"photo {number}: {pixels} px" for number, _, _, pixels in found)
+        if failed:
+            return None
+        counts = ", ".join(f"photo {each.photo}: {each.pixels} px" for each in found)
         notices.post_once(
             job,
             notices.PRODUCT_GUIDE_MISSING,
@@ -167,36 +184,42 @@ def _make(job: Job) -> list[Guide]:
             f"is under {SMALLEST_PART} px, in every real photo ({counts or 'none found'}).",
         )
         return []
-    chosen = [max(usable, key=lambda each: each[3])]
-    colour = next((each for each in usable if each[0] == true_colour), None)
-    if colour is not None and colour[0] != chosen[0][0]:
+    chosen = [max(usable, key=lambda each: each.pixels)]
+    colour = next((each for each in usable if each.photo == true_colour), None)
+    if colour is not None and colour != chosen[0]:
         chosen.append(colour)
     return [
         Guide(
-            file=_cut(file, box, f"products/{job.product_id}/guides/photo-{number}.png"),
-            photo=number,
-            part_pixels=pixels,
-            true_colour=number == true_colour,
+            file=_cut(
+                each.file, each.box, f"products/{job.product_id}/guides/photo-{each.photo}.png"
+            ),
+            photo=each.photo,
+            part_pixels=each.pixels,
+            true_colour=each.photo == true_colour,
         )
-        for number, file, box, pixels in chosen[:MOST_GUIDES]
+        for each in chosen
     ]
 
 
 def _find(job: Job, key: str, number: int) -> Box | None:
-    """The main part's box in real photo `number`, or None when it isn't there. Paid once per
-    product's photo, recorded against the job like the look line's calls."""
+    """The main part's box in real photo `number`, or None when it isn't there or the answer
+    isn't shares of the photo. Paid once per product's photo, recorded against the job like
+    the look line's calls."""
     with charged_to(None):
         box = call_model(
             job=job,
             purpose=PURPOSE,
             instructions=FIND_INSTRUCTIONS,
             handoff=_FindHandoff(product_name=job.product.product_name, photo=number),
-            output=_Found,
+            output=Found,
             images=[Image(f"Real photo {number}", key)],
             pay_once=True,
         ).box
-    left, right = sorted((max(0.0, box.left), min(1.0, box.right)))
-    top, bottom = sorted((max(0.0, box.top), min(1.0, box.bottom)))
+    edges = (box.left, box.top, box.right, box.bottom)
+    if not all(0.0 <= edge <= 1.0 for edge in edges):
+        return None
+    left, right = sorted((box.left, box.right))
+    top, bottom = sorted((box.top, box.bottom))
     if right - left < 0.002 or bottom - top < 0.002:
         return None
     return Box(left=left, top=top, right=right, bottom=bottom)

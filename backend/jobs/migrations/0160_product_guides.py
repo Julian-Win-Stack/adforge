@@ -17,7 +17,7 @@ class Migration(migrations.Migration):
                 blank=True,
                 db_default={},
                 default=dict,
-                help_text="A tiny product's enlarged guides and the real photos they were cut from (jobs.product_guides); made again when those photos change.",
+                help_text="A tiny product's enlarged guides, one list per set of real photos they were cut from (jobs.product_guides).",
             ),
         ),
     ]
