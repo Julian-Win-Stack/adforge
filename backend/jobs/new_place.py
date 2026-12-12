@@ -311,21 +311,38 @@ def make(
     matrix, warp, sized = found.matrix, None, ""
     true_at = float(start[0, 0]) if true_size else None
     person: dict[str, object] | None = None
+    by_person = False
+    about_right = False
     if measure_person is not None and mm:
         measured_key = save_picture(
             PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])), "new-place-measured.png"
         )
         scale_by = measure_person(measured_key)
         if scale_by is not None:
-            ys, xs = np.nonzero(body > 127)
-            longest = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+            # Prototype (X): with a person in the picture, a product drawn too big next to
+            # them is shrunk toward its true size by the body; otherwise only the frame-based
+            # grow back to the laid size is done (as before the body measure), never past the
+            # true size by the body, and never a frame-based shrink.
+            found_scale = float(np.hypot(found.matrix[0, 0], found.matrix[1, 0]))
+            frame_at = true_at
             person = {"measure": scale_by if isinstance(scale_by, str) else scale_by.form()}
-            true_at = None
+            body_at = None
             if not isinstance(scale_by, str):
-                true_at = mm / 10 * scale_by.per_cm / longest
-                found_scale = float(np.hypot(found.matrix[0, 0], found.matrix[1, 0]))
+                ys, xs = np.nonzero(body > 127)
+                longest = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+                body_at = mm / 10 * scale_by.per_cm / longest
                 person["true_px"] = round(mm / 10 * scale_by.per_cm, 1)
-                person["s_asked"] = round(true_at / found_scale, 3)
+                person["s_asked"] = round(body_at / found_scale, 3)
+            if body_at is not None and body_at / found_scale < 1 - BODY_TOLERANCE:
+                true_at, by_person = body_at, True
+            else:
+                about_right = body_at is not None and abs(body_at / found_scale - 1) <= (
+                    BODY_TOLERANCE
+                )
+                grow_to = frame_at
+                if grow_to is not None and body_at is not None:
+                    grow_to = min(grow_to, body_at)
+                true_at = grow_to if grow_to is not None and grow_to > found_scale else None
     if true_at is not None:
         sizing = to_true_size(
             own,
@@ -336,16 +353,18 @@ def make(
             found.matrix,
             true_at,
             loose=bool(loose),
-            by_person=person is not None,
+            by_person=by_person,
         )
         if isinstance(sizing, str):
             sized = sizing
         elif sizing is not None:
             pasted, matrix, warp, sized = sizing
-        elif person is not None:
+        elif about_right:
             sized = ABOUT_RIGHT
-        if person is not None:
-            person["s_done"] = warp[2] if warp else 1.0
+    elif about_right:
+        sized = ABOUT_RIGHT
+    if person is not None:
+        person["s_done"] = warp[2] if warp else 1.0
     file = save_picture(
         PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
         "new-place.png",

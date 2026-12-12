@@ -231,6 +231,11 @@ def size_drawn(job: Job, key: str, mm: float) -> DrawnSizing | None:
     record.update(true_px=round(true, 1), s_asked=round(true / now, 3), s_done=1.0)
     if abs(goal - 1) <= new_place.BODY_TOLERANCE:
         return DrawnSizing(key, f"In this picture {new_place.ABOUT_RIGHT}.", record)
+    if goal > 1:
+        # Prototype (X): a drawn product is only shrunk; one drawn too small stays as drawn
+        # and nothing is said, as before the body measure.
+        record["why_not"] = "drawn pictures are only shrunk"
+        return DrawnSizing(key, "", record)
     beside = " next to the person as drawn"
     rgb = np.asarray(picture, np.uint8)
     warped = new_place.warp_box(rgb, (left, top, right, bottom), goal)
