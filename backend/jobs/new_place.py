@@ -257,6 +257,8 @@ def make(
         ]
     )
     found, how = find_copy(own, body, scene, start)
+    if not isinstance(found, str):
+        found = _not_collapsed(found, start)
     loose = ""
     if isinstance(found, str) or found.error > most_error(body, found.matrix):
         why = found if isinstance(found, str) else f"line-up error {found.error:.1f} px"
@@ -844,6 +846,22 @@ def _matched_anywhere(photo: Pixels, body: Pixels, scene: Pixels) -> Floats | No
 
 # The whole-frame search tries the product at these sizes of where it was laid.
 ANYWHERE_SIZES = np.arange(0.6, 1.5, 0.02)
+
+
+# A line-up that lays the product under this share of the laid size has collapsed (few
+# matches close together): it is no line-up.
+LEAST_FIT_SHARE = 0.25
+
+
+def _not_collapsed(found: _Fit, start: Floats) -> _Fit | str:
+    """`found`, or why it is no line-up: one that shrinks the product to (nearly) a point
+    passes the error limit with every point mapped together, and can't be pasted."""
+    share = float(np.hypot(found.matrix[0, 0], found.matrix[1, 0])) / float(
+        np.hypot(start[0, 0], start[1, 0])
+    )
+    if share < LEAST_FIT_SHARE:
+        return f"the line-up shrank the product to {share:.2f} of the laid size"
+    return found
 
 
 def find_copy(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> tuple[_Fit | str, str]:
