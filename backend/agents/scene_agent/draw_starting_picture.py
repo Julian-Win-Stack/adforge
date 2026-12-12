@@ -38,7 +38,7 @@ from jobs.scene_details import BOX_STATES
 from jobs.scene_look import with_ad_look
 from jobs.scene_paths import can_redraw_shop_model
 
-from . import lifecycle, page_views, product_logo
+from . import lifecycle, page_views, product_logo, product_redraw
 from .photos import SelectedPhoto, edit_photos, evidence_photos
 from .picture_check import check
 
@@ -368,21 +368,27 @@ def draw_starting_picture(
                 "edited either; draw a fresh one."
             )
         raise Refused(refusal) from None
-    ruling = check(
-        scene.job,
-        key,
-        evidence,
-        scene_step=step,
-        colour=colour,
-        starting=scene,
-        making="edited picture" if editing else "starting picture",
+
+    def checked(picture: str) -> dict[str, Any]:
+        return check(
+            scene.job,
+            picture,
+            evidence,
+            scene_step=step,
+            colour=colour,
+            starting=scene,
+            making="edited picture" if editing else "starting picture",
+        )
+
+    redrawn = product_redraw.on_product_flag(
+        scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
     )
     return keep_picture(
         call,
-        key,
+        redrawn.file,
         prompt=prompt,
         window=window,
-        ruling=ruling,
+        ruling=redrawn.ruling,
         photos=photos,
         colour=colour,
         form=asdict(form) if isinstance(form, PictureEdit) else form.model_dump(),
@@ -394,8 +400,9 @@ def draw_starting_picture(
         shop_model_redraw=bool(
             shop_models or (editing and (editing.sent or {}).get(SHOP_MODEL_REDRAW))
         ),
-        code_changes=code_changes,
+        code_changes=code_changes + ((redrawn.line,) if redrawn.line else ()),
         packaging_left_out=packaging_left_out,
+        product_redraw=redrawn.record,
     )
 
 
@@ -417,8 +424,10 @@ def keep_picture(
     shop_model_redraw: bool = False,
     code_changes: tuple[str, ...] = (),
     packaging_left_out: str = "",
+    product_redraw: dict[str, Any] | None = None,
 ) -> ProducedItem:
-    """Keep this run's next starting picture and the evidence it was made from."""
+    """Keep this run's next starting picture and the evidence it was made from, and the
+    record of its product redraw (agents/scene_agent/product_redraw.py) when one was tried."""
     scene = step.scene
     description = step.note
     with transaction.atomic():
@@ -470,6 +479,7 @@ def keep_picture(
                 **({SHOP_MODEL_FALLBACK: shop_model_fallback} if shop_model_fallback else {}),
                 **({SHOP_MODEL_REDRAW: True} if shop_model_redraw else {}),
                 **({"code_changes": list(code_changes)} if code_changes else {}),
+                **({"product_redraw": product_redraw} if product_redraw else {}),
                 "form": form,
                 "scene": {
                     field: getattr(scene, field)

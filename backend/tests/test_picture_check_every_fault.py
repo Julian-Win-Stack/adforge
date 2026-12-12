@@ -33,6 +33,12 @@ END_FRAME = (
 )
 
 
+def still_flagged(answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """The check's answer, given again to the check after code redraws a flagged product
+    (agents/scene_agent/product_redraw.py), so the flag reaches the Producer."""
+    return [answer, answer] if answer["product_same"]["passes"] is False else [answer]
+
+
 def make_both_pictures(
     fake_model: FakeModel,
     producer: ScriptedProducer,
@@ -40,7 +46,9 @@ def make_both_pictures(
     end_answer: dict[str, Any],
 ) -> tuple[StepFinished, StepFinished]:
     """Film the first picture, then make an end picture to address the clip finding."""
-    fake_model.respond("check_scene_picture", starting_answer, end_answer)
+    fake_model.respond(
+        "check_scene_picture", *still_flagged(starting_answer), *still_flagged(end_answer)
+    )
     fake_model.respond("check_clip_product", product("fail", "The mug stays empty."))
     producer.told("Draw the starting picture.", page_draw())
     producer.steps.run_held()
@@ -101,7 +109,7 @@ def test_the_verdict_is_unchanged(
         answers[failing] = {"passes": False, "says": "The cap is still on in the first frame."}
     elif failing:
         answers[failing] = TWO_FAULTS
-    fake_model.respond("check_scene_picture", answers)
+    fake_model.respond("check_scene_picture", *still_flagged(answers))
     producer.told("Draw the starting picture.", page_draw())
     producer.steps.run_held()
 

@@ -581,6 +581,18 @@ _Avoid_: QA, review, gate
 The separate check on a scene's starting picture for product match and physics. It reviews the picture and its evidence separately from the Producer's conversation.
 _Avoid_: Clip judge, talking picture check
 
+**Product flag**:
+A picture check ruling whose `status` is `failed` and whose `product_same` answer does not pass: the check found the drawn product unlike the real one. Code acts on it with a product redraw.
+_Avoid_: product fail, bad product
+
+**Patch**:
+A square cut out of a drawn picture around the product's main part (the part that carries its shape, without any chain, cord or strap leading to it): 4 times the main part's longer side, at least 200 px, never larger than the picture.
+_Avoid_: crop, tile
+
+**Product redraw**:
+Code redrawing a picture's patch, enlarged to 1024x1024 beside up to 3 real photos and the look line, pasting it back with a soft edge, and running the picture check again. It runs once on every product flag on a drawn starting picture, product shot or end picture, uses none of the run's picture tries, and never blocks: when it can't be made, the picture and its first ruling are kept and a developer notice is recorded. See ADR 0032.
+_Avoid_: repair, fix pass
+
 **Auto-fix**:
 The Producer's next try after a picture or clip check finds a problem, in the same chat and within the run's allowance. Needs no owner approval.
 _Avoid_: Retry, redo (a redo is made for a fix), round (a round is one batch of owner notes)
