@@ -99,7 +99,9 @@ def run(picture: PIL.Image.Image) -> Pixels:
 def soft_mask(key: str) -> Pixels:
     """The cut-out model's soft mask of the photo stored at `key`, made once per photo."""
     data = file_store.read(key)
-    name = f"cut-outs/{hashlib.sha256(data).hexdigest()[:24]}.png"
+    # The model's file name is in the key, so a mask from an earlier model is not reused.
+    model = os.path.splitext(os.path.basename(settings.CUT_OUT_WEIGHTS))[0]
+    name = f"cut-outs/{model}-{hashlib.sha256(data).hexdigest()[:24]}.png"
     if file_store.exists(name):
         with PIL.Image.open(io.BytesIO(file_store.read(name))) as stored:
             return np.asarray(stored.convert("L"), np.uint8)

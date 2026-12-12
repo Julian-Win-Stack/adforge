@@ -88,7 +88,7 @@ def make_end_picture(
         else:
             key, pasted = made_again
     if isinstance(pasted, dict):
-        ruling, repaired = checked(key), None
+        ruling, repaired = new_place_photo.held(checked(key)), None
     else:
         key, ruling, repaired = product_repair.repair(
             scene.job,

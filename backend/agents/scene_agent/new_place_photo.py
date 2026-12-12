@@ -309,8 +309,9 @@ def make(
     if made.lined_up and made.body_box is not None:
         # Prototype: the pasted product's size in the frame is known from the paste, for the
         # video fact and the small-in-frame film rule (zoomed_guide).
+        told.append(pasted_fact(number, None if made.error is None else round(made.error, 1)))
         ruling = {
-            **ruling,
+            **held(ruling),
             "real_product": True,
             "product_height_px": made.body_box[3] - made.body_box[1],
             "picture_height_px": FRAME_HEIGHT,
@@ -425,6 +426,39 @@ def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str
         "pasted_photo": form["pasted_photo"],
         "found": how,
     }
+
+
+def pasted_fact(number: object, error: object = None) -> str:
+    """The told fact after the real product was pasted by code."""
+    off = f", lined up to {error} px" if error is not None else ""
+    photo = f"library photo {number}" if number is not None else "the shop photo"
+    return (
+        f"The product in this picture is {photo}'s own pixels, pasted by code "
+        f"over the picture model's copy, where the model drew it{off}. Its shape and details "
+        "are the photo's, not redrawn."
+    )
+
+
+def held(ruling: dict[str, object]) -> dict[str, object]:
+    """Prototype: a check of a picture whose product is pasted real pixels does not fail it
+    for the product looking unlike its photos; the check's words on it are kept."""
+    answers = ruling.get("answers")
+    if not isinstance(answers, dict) or not isinstance(answers.get("product_same"), dict):
+        return ruling
+    same = answers["product_same"]
+    if same.get("passes"):
+        return ruling
+    answers = {
+        **answers,
+        "product_same": {
+            "passes": True,
+            "says": "Passed by code: the product is the shop photo's own pixels pasted over "
+            f"the model's copy. The check had said: {same.get('says', '')}",
+        },
+    }
+    others = [a for k, a in answers.items() if k != "product_same" and isinstance(a, dict)]
+    status = "passed" if all(a.get("passes") for a in others) else ruling.get("status")
+    return {**ruling, "answers": answers, "status": status}
 
 
 def measured(form: dict[str, object]) -> dict[str, object]:

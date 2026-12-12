@@ -608,11 +608,20 @@ def _pasted(
     drawing's light underneath; with the share of the product where the drawing was kept."""
     height, width = scene.shape[:2]
     scale = float(np.hypot(matrix[0, 0], matrix[1, 0]))
-    flags = cv2.INTER_AREA if scale < 0.7 else cv2.INTER_LANCZOS4
-    warped = cv2.warpAffine(photo, matrix, (width, height), flags=flags)
     # The edge is pulled in a pixel, then softened.
     inner = cv2.erode(mask, np.ones((3, 3), np.uint8))
-    warped_mask = cv2.warpAffine(inner, matrix, (width, height), flags=cv2.INTER_AREA)
+    if scale < 1:
+        # warpAffine samples without averaging, so a product laid smaller is first shrunk with
+        # averaging (photo and mask), and only then moved: no jagged outline or grain.
+        photo = np.asarray(
+            cv2.resize(photo, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA), np.uint8
+        )
+        inner = np.asarray(
+            cv2.resize(inner, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA), np.uint8
+        )
+        matrix = _floats(np.hstack([matrix[:, :2] / scale, matrix[:, 2:]]))
+    warped = cv2.warpAffine(photo, matrix, (width, height), flags=cv2.INTER_LANCZOS4)
+    warped_mask = cv2.warpAffine(inner, matrix, (width, height), flags=cv2.INTER_LINEAR)
     alpha = (cv2.GaussianBlur(warped_mask, (0, 0), 1.0).astype(np.float32) / 255.0)[..., None]
 
     def low(values: Floats, spread: float) -> Floats:
