@@ -297,6 +297,14 @@ SHINY_FACT = (
 )
 
 
+class TinyFilmBlocked(Refused):
+    """Prototype (#1587): an unpinned film call for a tiny product small in its picture."""
+
+    def __init__(self, told: str, record: str) -> None:
+        super().__init__(told)
+        self.record = record
+
+
 class FilmScene(AdTool):
     __doc__ = (
         "Film from the scene's starting picture or example library pictures in the background. "
@@ -385,6 +393,15 @@ class FilmScene(AdTool):
             return STOPPED_BEFORE_FILMING
         try:
             return self._film(call)
+        except TinyFilmBlocked as blocked:
+            notices.post_notice(
+                _a_checked_scene(call, self.scene, ad=self.ad).job,
+                notices.TINY_FILM_BLOCKED,
+                blocked.record,
+                Message.Level.PROBLEM,
+                scene=self.scene,
+            )
+            raise
         except ClipTriesUsed as refusal:
             notices.post_notice(
                 _a_checked_scene(call, self.scene, ad=self.ad).job,
@@ -459,10 +476,20 @@ class FilmScene(AdTool):
                     pinned = end is not None or (
                         self.move == PUSH_IN and self.close_frame is not None
                     )
-                    if not pinned and (
-                        small := zoomed_guide.small_in_frame_refusal(scene.job, picture.ruling)
+                    if (
+                        settings.TINY_FILM_BLOCK
+                        and not pinned
+                        and (
+                            small := zoomed_guide.small_in_frame_refusal(scene.job, picture.ruling)
+                        )
                     ):
-                        raise Refused(small)
+                        raise TinyFilmBlocked(
+                            small,
+                            f"Chat {call.session_id}, scene {scene.number}: film call refused, "
+                            f"product {(picture.ruling or {}).get('product_height_px')} of "
+                            f"{(picture.ruling or {}).get('picture_height_px')} px tall in "
+                            f"starting picture {picture.pk}, no pinned last frame.",
+                        )
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
                     )

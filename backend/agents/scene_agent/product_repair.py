@@ -116,10 +116,25 @@ GUIDE_LINE = (
     "as wide and as thick as there, and no part that they do not show."
 )
 WORDS_LINE = "What must change in the product: {words}"
+WRONG_LINE = (
+    "A check of picture 1 against the real photos found this wrong: {says} Fix exactly that: "
+    "make those parts as wide and as thick as in pictures 2{more}."
+)
+# Prototype (#1587, Julian Dec 11 2026): a tiny product is redrawn again while the check still
+# fails it, up to this many redraws in all (hand test: 3 failed pictures of chat 60521465 passed
+# after 3, 1 and 1 more redraws).
+TINY_MOST_REDRAWS = 4
 
 
 def _prompt(
-    count: int, share: float, *, size_first: bool, look: str, guided: bool = False, words: str = ""
+    count: int,
+    share: float,
+    *,
+    size_first: bool,
+    look: str,
+    guided: bool = False,
+    words: str = "",
+    wrong: str = "",
 ) -> str:
     size = (
         "Keep the product exactly the same size as in picture 1: its height is "
@@ -135,6 +150,11 @@ def _prompt(
         *([GUIDE_LINE.format(more=f" to {count + 1}" if count > 1 else "")] if guided else []),
         *([WORDS_LINE.format(words=words)] if words else []),
         look,
+        *(
+            [WRONG_LINE.format(says=wrong, more=f" to {count + 1}" if count > 1 else "")]
+            if wrong
+            else []
+        ),
         "The product stays at the same place and the same angle as in picture 1.",
         *([] if size_first else [size]),
         "Skin, cloth, hands, light and everything else stay exactly as they are in picture 1.",
@@ -152,10 +172,55 @@ def repair(
     colour: str = "",
     asked: str | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    """`_repair_once`; for a tiny product, again from the redrawn picture with the check's own
+    words while the check still fails the product, up to TINY_MOST_REDRAWS redraws in all."""
+    key, ruling, record = _repair_once(
+        job, key, ruling, recheck=recheck, colour=colour, asked=asked
+    )
+    if record is None or record.get("skipped") or not zoomed_guide.is_tiny(job):
+        return key, ruling, record
+    chain = [record]
+    while is_product_flag(ruling) and len(chain) < TINY_MOST_REDRAWS:
+        says = str(ruling["answers"]["product_same"]["says"])
+        again_key, again_ruling, again = _repair_once(
+            job, key, ruling, recheck=recheck, colour=colour, asked=asked, wrong=says
+        )
+        if again is None or again.get("skipped") or again_key == key:
+            break
+        chain.append(again)
+        key, ruling = again_key, again_ruling
+    if len(chain) > 1:
+        last = (ruling.get("answers") or {}).get("product_same") or {}
+        record = {
+            **chain[-1],
+            "first_file": chain[0]["first_file"],
+            "first_ruling": chain[0]["first_ruling"],
+            "chain": [{k: each.get(k) for k in ("patch", "file", "ruling")} for each in chain],
+            "redraws": len(chain),
+            "line": (
+                f"Code redrew only the product's square {len(chain)} times, each time from the "
+                "last picture with the check's own words, "
+                + ("until the check passed it" if not is_product_flag(ruling) else "and stopped")
+                + f"; last check on the product: {last.get('says', '')}"
+            ),
+        }
+    return key, ruling, record
+
+
+def _repair_once(
+    job: Job,
+    key: str,
+    ruling: dict[str, Any],
+    *,
+    recheck: Callable[[str], dict[str, Any]],
+    colour: str = "",
+    asked: str | None = None,
+    wrong: str = "",
+) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     """The kept picture key, its kept ruling, and the repair's record (None when nothing was
     flagged on the product). Never raises: a failed repair keeps the first picture. `asked`
     (the agent's words, round 3) redraws without a flag."""
-    if asked is None and not is_product_flag(ruling):
+    if asked is None and not wrong and not is_product_flag(ruling):
         return key, ruling, None
     started = time.monotonic()
     name = f"product-repair/{job.pk}/{uuid.uuid4().hex[:12]}"
@@ -206,6 +271,7 @@ def repair(
                         look=look,
                         guided=bool(guided),
                         words=asked or "",
+                        wrong=wrong,
                     ),
                     pictures=[patch_key, *references],
                     size=f"{PATCH_SIDE}x{PATCH_SIDE}",
@@ -243,6 +309,7 @@ def repair(
                     look=look,
                     guided=bool(guided),
                     words=asked or "",
+                    wrong=wrong,
                 ),
                 pictures=[patch_key, *references],
                 size=f"{PATCH_SIDE}x{PATCH_SIDE}",

@@ -188,6 +188,9 @@ QUALITY_CHECKS = os.environ.get("QUALITY_CHECKS", "1") == "1"
 # for no clip and answers that the pictures are the result (agents/one_agent_filming.py). For
 # test machines only; never set where shop owners use the app.
 STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
+# Prototype (#1587): refuse an unpinned film call for a tiny product small in its starting
+# picture. TINY_FILM_BLOCK=0 turns it off.
+TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() == "1"
 
 # While the first Ideas card is written, the page shows its words as Claude writes them
 # (spec #1567): the card tool asks Claude to stream its input, and the words are saved as they
