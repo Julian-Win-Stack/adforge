@@ -47,7 +47,13 @@ hidden, turned well away from the camera, or cut off by the picture's edge.
 
 Also say whether that person is an adult or a child, where the product is on them, and give a
 tight box around the product's main part (leaving out a chain, cord or strap), in the same
-0-1000 numbers. If no person wears or holds the product, say person "none"."""
+0-1000 numbers.
+
+Then say whether the product's real longest side can be read off this picture: yes only when
+its whole main part is inside the picture with nothing in front of it, its longest side lies
+roughly flat to the camera (not pointing toward or away from it), and it keeps its own shape
+(not a soft thing whose shape comes from the body or hands wearing or holding it). Give a short
+reason either way. If no person wears or holds the product, say person "none"."""
 
 
 class Point(BaseModel):
@@ -71,6 +77,8 @@ class Measured(BaseModel):
     person: Literal["adult", "child", "none"]
     product_on: Literal["neck", "hand", "wrist", "finger", "ear", "face", "body", "none"]
     product_box: Box | None
+    longest_side_readable: bool
+    readable_why: str
     pupils: Pair | None
     neck: Pair | None
     knuckles: Pair | None
@@ -166,6 +174,13 @@ def measure(job: Job, picture_key: str, product_name: str) -> Measured:
     )
 
 
+def unreadable(measured: Measured) -> str:
+    """Why the product's real longest side can't be read off the picture; "" when it can."""
+    if measured.longest_side_readable:
+        return ""
+    return f"the product's longest side can't be read off this picture ({measured.readable_why})"
+
+
 def person_scale(job: Job, picture_key: str) -> BodyScale | str | None:
     """The scale of the person who wears or holds the product in the picture; why it can't
     be measured; or None when no person does. Never raises: a failed call is a reason."""
@@ -179,7 +194,7 @@ def person_scale(job: Job, picture_key: str) -> BodyScale | str | None:
         return f"the measure failed ({type(error).__name__})"
     if measured.person == "none":
         return None
-    return scale_of(measured, FRAME_WIDTH, FRAME_HEIGHT)
+    return unreadable(measured) or scale_of(measured, FRAME_WIDTH, FRAME_HEIGHT)
 
 
 @dataclass(frozen=True)
@@ -221,7 +236,7 @@ def size_drawn(job: Job, key: str, mm: float) -> DrawnSizing | None:
     now = max(right - left, bottom - top)
     if now < 2:
         return None
-    scale = scale_of(measured, width, height)
+    scale = unreadable(measured) or scale_of(measured, width, height)
     record: dict[str, object] = {"measure": scale if isinstance(scale, str) else scale.form()}
     record["product_px"] = round(now, 1)
     if isinstance(scale, str):
@@ -288,7 +303,11 @@ def size_from_photos(job: Job) -> tuple[float, list[dict[str, object]]] | None:
             logger.warning("Job %s: photo %s size measure failed: %s", job.pk, item.number, error)
             continue
         box = measured.product_box
-        scale = scale_of(measured, width, height) if box is not None else "no product found"
+        scale = (
+            (unreadable(measured) or scale_of(measured, width, height))
+            if box is not None
+            else "no product found"
+        )
         if isinstance(scale, str) or box is None:
             record.append({"photo": item.number, "measure": scale})
             continue
