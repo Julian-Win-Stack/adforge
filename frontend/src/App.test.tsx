@@ -1665,7 +1665,12 @@ test.each([
     field: "photos",
     reason: "wrong.txt isn't a JPEG, PNG, WebP or GIF image.",
   },
-  { name: "large.mp4", type: "video/mp4", field: "videos", reason: "large.mp4 is over 100 MB." },
+  {
+    name: "large.mp4",
+    type: "video/mp4",
+    field: "videos",
+    reason: "large.mp4 is over 2 GB, the most the app takes.",
+  },
 ])(
   "a refused scene note attachment keeps the note and shows the server's reason: $name",
   async ({ name, type, field, reason }) => {
