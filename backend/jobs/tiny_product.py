@@ -5,6 +5,8 @@ is told, with the Look line, what the picture and video models do to a product t
 
 from .models import Product
 
+# A starting number from one 9 mm product (spec #1623): its shape drifted in wide frames and
+# thinned on film. A hint, not a proof.
 TINY_MM = 30
 
 # What the video model does to a tiny product. Measured on one 9 mm product in filmed ads: thin

@@ -23,6 +23,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 LOOK = product_look.joined(product_look.LookParts.model_validate(LOOK_WRITTEN))
 LOOK_TOLD = product_card.LOOK_LINE.format(look=LOOK)
+TINY_START = tiny_product.TINY_LINE.split("{", 1)[0]
 
 
 def written(mm: float | None) -> dict[str, Any]:
@@ -50,8 +51,6 @@ def test_a_9_mm_product_is_told_tiny_right_after_its_look_line(
     told = told_text(handoffs("produce")[-1])
 
     assert f"{LOOK_TOLD}\n{tiny_told('9')}" in told
-    assert "about 9 mm at its longest" in told
-    assert "The picture model draws a product this small exactly only" in told
     assert tiny_product.VIDEO_FACT in told
 
 
@@ -73,7 +72,7 @@ def test_a_product_of_30_mm_or_more_or_of_no_known_size_is_told_as_before(
     say("What do you know about the product?")
     told = told_text(handoffs("produce")[-1])
     assert LOOK_TOLD in told
-    assert "Size in the picture" not in told
+    assert TINY_START not in told
     assert tiny_product.VIDEO_FACT not in told
 
 
@@ -165,4 +164,4 @@ def test_a_look_line_written_after_the_card_brings_the_tiny_line_as_a_new_fact_a
     new: list[Happened] = after[len(before) :]
     told = "\n".join(_texts(new))
     assert f"{LOOK_TOLD}\n{tiny_told('9')}" in told
-    assert "Size in the picture" not in "\n".join(_texts(before))
+    assert TINY_START not in "\n".join(_texts(before))
