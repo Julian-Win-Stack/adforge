@@ -38,6 +38,7 @@ from jobs import (
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.plan_form import PHOTO_DETAIL_FACT
 
 from . import zoomed_guide
 from .draw_starting_picture import current_picture, keep_picture
@@ -70,7 +71,7 @@ IN_SCENE_FACT = (
     "those with draw_scene_picture, where the model draws the product. The pasted product "
     "keeps the photo's own colour and light, so a photo where the product's colour looks "
     "different from the real product (warm light making silver look gold) gives a "
-    "wrong-colour product."
+    "wrong-colour product. " + PHOTO_DETAIL_FACT
 )
 LEAST_WIDTH = 30
 # A product laid in a scene with people may be small in the frame (a pendant on a neck).
@@ -149,6 +150,24 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
         ),
     )
     return original.model_copy(update={"file": key})
+
+
+def cut_product_height(original: library.LibraryEntry, share: float) -> int | None:
+    """For a worn or held photo's cut (`in_scene_entry`): how tall the product's main part is
+    in the frame when the cut is laid `share` of the frame's width; None for other photos."""
+    box = product_cut_out.saved_box(original.file)
+    if box is None:
+        return None
+    _, top, _, bottom = box
+    return round((bottom - top) * share * FRAME_WIDTH)
+
+
+CUT_WIDTH_FACT = (
+    "For a worn or held photo with real_product_in_scene, the photo laid is a square cut "
+    "around the product (its main part's longer side is about 60 percent of the cut), not the "
+    "whole photo, so photo_width sets the product's own size: at 10 percent of the frame's "
+    "width the main part is about 65 px long, at 30 percent about 195 px."
+)
 
 
 def is_plain(original: library.LibraryEntry) -> bool:

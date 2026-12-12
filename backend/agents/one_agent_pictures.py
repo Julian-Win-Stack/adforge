@@ -264,6 +264,19 @@ class UseShopPhoto(AdTool, PhotoFit):
                     f" Laid at {widest} percent of the frame's width or less in photo_width, it "
                     f"keeps {floor}."
                 )
+            tall = new_place_photo.cut_product_height(original, laid.share)
+            if tall is not None:
+                # Prototype: a worn or held photo is laid as a cut around the product.
+                kept = (
+                    new_place_photo.cut_product_height(original, widest / 100)
+                    if widest is not None
+                    else None
+                )
+                narrower += (
+                    f" This worn or held photo is laid as a cut around the product: at "
+                    f"{round(laid.share * 100)} percent its main part is about {tall} px tall"
+                    + (f"; at {widest} percent about {kept} px." if kept is not None else ".")
+                )
             reason = (
                 f"Library photo {self.library_item} would give {int(detail)} real pixels across "
                 f"the frame at {round(laid.share * 100)} percent of its width. A starting "

@@ -40,7 +40,7 @@ from jobs.models import (
     SceneStep,
 )
 from jobs.picture_rules import OPEN_RULE, PACKAGING_FACT, SIDE_RULE
-from jobs.plan_form import REAL_PRODUCT_FACT, CastName
+from jobs.plan_form import PHOTO_DETAIL_FACT, REAL_PRODUCT_FACT, CastName
 from jobs.scene_paths import can_redraw_shop_model
 
 from . import (
@@ -437,7 +437,7 @@ class DrawScenePicture(AdTool):
         default="",
         description="Only when the scene's plan names a shop photo whose real product goes "
         "into this shot (photo_showing_shot): why this picture is drawn instead of made with "
-        "use_shop_photo and real_product_in_scene from that photo.",
+        "use_shop_photo and real_product_in_scene from that photo. " + PHOTO_DETAIL_FACT,
     )
 
     _saved_before: frozenset[str] = PrivateAttr(default=frozenset())

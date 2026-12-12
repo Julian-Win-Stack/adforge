@@ -163,8 +163,16 @@ REAL_PRODUCT_FACT = (
     "photos shows it (alone, worn or held; same angle, whole, nothing covering it) gets the "
     "shop's real product in it, exact, people allowed; any other view is drawn by the picture "
     "model, which gets small details wrong. So prefer shots the shop's real product can go "
-    "into, and draw only when the story needs a view no photo has."
+    "into, and draw only when the story needs a view no photo has. " + "{detail}"
 )
+# Prototype (real product in scene): how a photo's sharpness is judged for a shot.
+PHOTO_DETAIL_FACT = (
+    "Whether a shop photo is sharp enough for the size the product is laid at is measured by "
+    "use_shop_photo when it is called, not by eye: a refusal costs nothing and gives the "
+    "numbers and the widest size that keeps the line. A small product laid small in the frame "
+    "needs few pixels, so how small the product looks in the photo does not tell."
+)
+REAL_PRODUCT_FACT = REAL_PRODUCT_FACT.format(detail=PHOTO_DETAIL_FACT)
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
 
@@ -212,7 +220,8 @@ class ProductShotChoices(BaseModel):
         default="",
         description="For a product shot: only when photo_showing_shot names a photo and "
         "start_photo is null, why this shot is drawn anyway. For a shot with people: when "
-        'photo_showing_shot is "none", why it is drawn rather than holding the real product.',
+        'photo_showing_shot is "none", why it is drawn rather than holding the real product. '
+        f"{PHOTO_DETAIL_FACT}",
     )
 
     @model_validator(mode="before")

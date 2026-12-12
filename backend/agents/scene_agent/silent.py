@@ -132,7 +132,7 @@ class PhotoFit(BaseModel):
         "product takes the share of the photo's width it takes in the photo. Narrower leaves "
         "more room for the place around the product and holds more of the photo's own pixels "
         "across the frame. A photo whose product reaches its left or right edge takes the full "
-        f"width. {VIDEO_FACT}",
+        f"width. {new_place_photo.CUT_WIDTH_FACT} {VIDEO_FACT}",
     )
     photo_middle: int | None = Field(
         default=None,
