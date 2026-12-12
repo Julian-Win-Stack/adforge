@@ -1465,6 +1465,60 @@ COVER_FEATHER = 2.0
 COVER_UNDER_EDGE = 3
 
 
+def _smoothed(scene: Pixels, hole: Pixels, keep_off: Pixels) -> Pixels:
+    """The cover on a smooth surface: `hole` filled from the picture around it, with the grain
+    of a nearby patch added back so skin or cloth doesn't go flat; `keep_off` (the real body
+    and the hole) is never a donor."""
+    filled = cv2.inpaint(scene, hole * 255, 5, cv2.INPAINT_TELEA).astype(np.float32)
+    grain = scene.astype(np.float32) - cv2.GaussianBlur(scene, (0, 0), 1.5).astype(np.float32)
+    ys, xs = np.nonzero(hole)
+    span = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+    blocked = cv2.dilate(np.maximum(keep_off, hole), np.ones((7, 7), np.uint8)) > 0
+    height, width = hole.shape
+    best, best_bad = None, None
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+        oy, ox = dy * span, dx * span
+        sy, sx = np.clip(ys + oy, 0, height - 1), np.clip(xs + ox, 0, width - 1)
+        bad = int(blocked[sy, sx].sum())
+        if best_bad is None or bad < best_bad:
+            best, best_bad = (sy, sx), bad
+    out = filled.copy()
+    if best is not None:
+        sy, sx = best
+        out[ys, xs] = filled[ys, xs] + grain[sy, sx]
+    return np.asarray(np.clip(out, 0, 255), np.uint8)
+
+
+# Prototype: the surface around a copy's leftover counts as textured (weave, knit, grain that
+# a smooth fill turns into streaks) when the mean size of its fine detail (the picture less a
+# blur of TEXTURE_BLUR) over a ring TEXTURE_RING_FROM to TEXTURE_RING_TO px outside the cover is
+# at least TEXTURE_LEAST grey levels; then the cover copies a patch of the surface, else the
+# smooth fill stays. Measured: woven linen 6.1; skin, plain knit and box card 1.8 to 2.9.
+TEXTURE_BLUR = 1.5
+TEXTURE_RING_FROM = 3
+TEXTURE_RING_TO = 16
+TEXTURE_LEAST = 4.5
+
+
+def textured(scene: Pixels, hole: Pixels, keep_off: Pixels) -> bool:
+    """Whether the surface around the cover (`hole`, beside `keep_off`) is textured."""
+    taken = (np.maximum(keep_off, hole) > 0).astype(np.uint8)
+
+    def disk(radius: int) -> Pixels:
+        return np.asarray(
+            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2), np.uint8
+        )
+
+    ring = (cv2.dilate(taken, disk(TEXTURE_RING_TO)) > 0) & (
+        cv2.dilate(taken, disk(TEXTURE_RING_FROM)) == 0
+    )
+    if not ring.any():
+        return False
+    grey = cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    detail = grey - cv2.GaussianBlur(grey, (0, 0), TEXTURE_BLUR)
+    return float(np.abs(detail[ring]).mean()) >= TEXTURE_LEAST
+
+
 def _covered(scene: Pixels, hole: Pixels, keep_off: Pixels) -> Pixels | None:
     """`hole` covered with the surface around it: under `keep_off` (the real body, pasted over
     it later) a smooth fill; each visible piece copied from a nearby patch of the same surface
@@ -1559,7 +1613,10 @@ def paste_anyway(
     if share > MOST_LEFTOVER_SHARE and _rim(hole, real) > MOST_RIM:
         return None, share
     # The fill is drawn from outside only: the copy under the real body is no source for it.
-    clean = _covered(scene, hole | real, real) if hole.any() else scene
+    clean: Pixels | None = scene
+    if hole.any():
+        cover = _covered if textured(scene, hole | real, real) else _smoothed
+        clean = cover(scene, hole | real, real)
     if clean is None:
         return None, share
     pasted, _ = _pasted(photo, body, clean, matrix, agree=False, light=scene)
