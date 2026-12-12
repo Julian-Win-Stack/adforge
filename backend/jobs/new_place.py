@@ -1022,9 +1022,9 @@ SHAPE_EDGE_LOW, SHAPE_EDGE_HIGH = 20, 60
 # An outline point farther than this from any edge counts as this far.
 SHAPE_FARTHEST = 10.0
 # Accepted when the outline lies on the drawing's edges this close on average (frame pixels;
-# the copies measured 0.29-0.47, wrong places 0.66 and more) and this share of the real
-# product's area falls on the copy's pixels (copies 0.93-0.98; wrong places 0.90 at most, and
-# those lay 2 px or more off the edges).
+# the copies measured 0.23-0.60, wrong places 0.66 and more) and this share of the real
+# product's area, less its outermost pixel, falls on the copy's pixels (copies 0.93-1.00 over two
+# cross chats; wrong places 0.58 at most, or 0.90 when 2 px or more off the edges).
 SHAPE_MOST_OFF = 1.0
 SHAPE_LEAST_COVER = 0.85
 
@@ -1131,7 +1131,10 @@ def _copy_cover(photo: Pixels, body: Pixels, scene: Pixels, matrix: Floats) -> f
     ring = (cv2.dilate(real.astype(np.uint8), disk) > 0) & ~real
     lab = cv2.cvtColor(scene, cv2.COLOR_BGR2LAB).astype(np.float32)
     surroundings = np.median(lab[ring], axis=0)
-    inside = lab[real]
+    # Measured on the body less its outermost frame pixel: a copy drawn a pixel smaller leaves
+    # that edge on the skin or cloth, a large share of a product only 20-40 px tall.
+    core = cv2.erode(real.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    inside = lab[core if core.any() else real]
     unlike = np.linalg.norm(inside - surroundings, axis=1) > LEFTOVER_FROM_SURROUNDINGS
     own = cv2.cvtColor(photo, cv2.COLOR_BGR2LAB).astype(np.float32)[body > 127]
     criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)

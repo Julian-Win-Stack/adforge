@@ -157,8 +157,8 @@ def starting_picture(scene: Scene, number: int | None) -> ProducedItem:
         if number is not None:
             raise Refused("Name a finished starting picture from this scene.")
         raise Refused("Draw or fit a starting picture for this scene first.")
-    if not scene_pictures.matches(picture, scene):
-        raise Refused("The starting picture is out of date. Draw or fit a new one.")
+    if why := scene_pictures.mismatch(picture, scene):
+        raise Refused(f"The starting picture is out of date: {why}. Draw or fit a new one.")
     return picture
 
 

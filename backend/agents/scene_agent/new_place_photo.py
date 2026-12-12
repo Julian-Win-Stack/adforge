@@ -28,6 +28,7 @@ from jobs import (
 from jobs import (
     cut_and_send,
     library,
+    library_items,
     new_place,
     notices,
     photo_quality,
@@ -151,6 +152,12 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
         ),
     )
     return original.model_copy(update={"file": key})
+
+
+def _library_file(job: Job, number: int, fallback: str) -> str:
+    """The file of library item `number` as the library holds it."""
+    held = {item.number: item.file for item in library_items.originals(job)}
+    return held.get(number, fallback)
 
 
 def cut_product_height(original: library.LibraryEntry, share: float) -> int | None:
@@ -374,7 +381,9 @@ def make(
             file=original.file,
             line="Image 1: the shop's own product photo",
             library_number=number,
-            original_file=original.file,
+            # The library's own file, also when a worn or held photo was used as a cut around
+            # the product (in_scene_entry): the picture stays current until that photo changes.
+            original_file=_library_file(scene.job, number, original.file),
         )
     ]
     colour = cut_and_send.planned_colour(scene)
