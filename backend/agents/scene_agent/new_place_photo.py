@@ -69,17 +69,20 @@ IN_SCENE_FACT = (
     "picture model draws the scene you write in place_and_light around it, and code pastes the "
     "photo's own pixels of the product's solid body back over the model's copy. A chain, cord or "
     "strap is drawn by the model so it fits the scene, and so are the person, pose, place and "
-    "light. So the photo's pose, place, chain length and who wears it do not matter: it fits "
+    "light. So the photo's pose, chain length and who wears it do not matter: it fits "
     "any shot that sees the product's main part from the same side as the photo does, whole, "
     "with nothing in front of it, such as a pendant on a neck or a bottle on a table. "
     "It does not fit a product that is used, bent, worn as cloth or held in a closed hand: draw "
     "those with draw_scene_picture, where the model draws the product. The picture model "
     "sees the cast portraits and, for scenes named in match_scenes, those shots' current "
     "pictures, so people, clothes, hair, room and light stay matched to other shots of the "
-    "ad by naming them there. The pasted product "
-    "keeps the photo's own colour and light, so a photo where the product's colour looks "
-    "different from the real product (warm light making silver look gold) gives a "
-    "wrong-colour product. " + PHOTO_DETAIL_FACT
+    "ad by naming them there. The pasted product keeps its photo's angle, light and "
+    "reflections: a polished product shows the place it was photographed in, a product "
+    "photographed at an angle stays at that angle, and light that changes its colour (warm "
+    "light making silver look gold) gives a wrong-colour product. So for a shot on a person, "
+    "a photo of the product straight-on in plain light (a white or studio background, a size "
+    "chart's product picture) pastes cleanly, and one taken at an angle or outdoors comes out "
+    "turned or pale. " + PHOTO_DETAIL_FACT
 )
 LEAST_WIDTH = 30
 # A product laid in a scene with people may be small in the frame (a pendant on a neck).
