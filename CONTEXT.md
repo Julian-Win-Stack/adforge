@@ -358,6 +358,14 @@ _Avoid_: Scale, dimensions, category
 **Tiny product**:
 A product whose main part's longest side, as the look line's **writer** read it from the page or the photos, is above 0 and under 30 mm (`jobs/tiny_product.py:is_tiny`). No number means not tiny. For a tiny product the Producer is told, right after the Look line, that the picture model draws it exactly only in a close frame and that the video model thins it within seconds unless it is bigger in the frame or the clip's last frame is pinned. Unlike **product size**, it is a measured number, not a judged class, and it does not decide the pose.
 
+**Main part**:
+The part of the product that carries its shape (a pendant, a charm, the head of a tool), without any chain, cord or strap that leads to it. A tiny product's size and its **guides** are about the main part.
+_Avoid_: Head, body
+
+**Guide** (of a tiny product):
+An enlarged cut of the **main part** from one **real photo**: a square four times the main part's longer side, centred on it, kept inside the photo, enlarged to 1024x1024 (`jobs/product_guides.py`). At most two per product, made once and shared by all its ads: the photo with the most pixels on the main part, and the true-colour photo when it is usable and different. A photo with under 60 px on the main part's longer side makes none. Made again when the product's real photos change. Sent last, each with its own numbered line, with every starting picture, edit and full-size product shot that sends a real photo as the product; never with the wide picture of product shots or an end picture. Not the wide picture of product shots, which is also called a guide in `draw_product_shots`.
+_Avoid_: Zoom, enlarged reference
+
 **Pose**:
 How the presenter is placed with the product in a scene's starting picture.
 _Avoid_: Framing, composition, blocking

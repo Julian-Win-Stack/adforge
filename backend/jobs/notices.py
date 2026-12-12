@@ -216,6 +216,9 @@ PRODUCT_CARD_FAILED = _developer("product_card_failed", product_wide=True)
 PRODUCT_LOOK_FAILED = _developer("product_look_failed", product_wide=True)
 # A look line step fell back: its measuring pick failed, or it couldn't be queued.
 PRODUCT_LOOK_FALLBACK = _developer("product_look_fallback", product_wide=True)
+# No enlarged guide of a tiny product could be made: its main part was not found, or too
+# small, in every real photo (jobs.product_guides). Drawing goes on without one.
+PRODUCT_GUIDE_MISSING = _developer("product_guide_missing", product_wide=True)
 # The look line passed its test on two test pictures (jobs.product_look.LookTest).
 PRODUCT_LOOK_TESTED = _developer("product_look_tested", failure=False, product_wide=True)
 # No version of the look line passed its test, or the test could not run: a version was saved.

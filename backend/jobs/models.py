@@ -197,6 +197,13 @@ class Product(models.Model):
         help_text="The main part's longest side in millimetres, as the look line's writer read it "
         "from the page or the photos; empty when neither says (jobs.tiny_product).",
     )
+    product_guides = models.JSONField(
+        default=dict,
+        db_default={},
+        blank=True,
+        help_text="A tiny product's enlarged guides and the real photos they were cut from "
+        "(jobs.product_guides); made again when those photos change.",
+    )
     product_look_parts = models.JSONField(
         default=dict,
         db_default={},

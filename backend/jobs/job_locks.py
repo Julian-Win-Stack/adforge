@@ -33,6 +33,8 @@ CLAUDE_FILE_LOCK = 16
 PRODUCT_LOOK_LOCK = 17
 # One wide picture of an ad's product shots (agents.product_shots): drawn once per group.
 PRODUCT_SHOTS_LOCK = 18
+# A tiny product's enlarged guides (jobs.product_guides): made once per product's photos.
+PRODUCT_GUIDES_LOCK = 19
 
 
 @contextmanager

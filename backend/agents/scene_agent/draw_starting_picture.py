@@ -25,6 +25,7 @@ from jobs import (
     library_items,
     notices,
     on_screen_check,
+    product_guides,
     product_look,
     scene_references,
     side_photos,
@@ -330,7 +331,14 @@ def draw_starting_picture(
                     first=2 if editing else 1,
                     picture_count=len(keys),
                 )
-                prompt = with_ad_look(scene.job, logo.add_to(prompt, keys))
+                prompt = logo.add_to(prompt, keys)
+                # A tiny product's enlarged real main part goes last, for its shape (#1625).
+                guides = product_guides.for_drawing(
+                    scene.job, (photo.library_number for photo in product_photos), len(keys)
+                )
+                prompt = "\n".join([prompt, *product_guides.lines(guides, len(keys) + 1)])
+                keys.extend(guide.file for guide in guides)
+                prompt = with_ad_look(scene.job, prompt)
                 logo_record = logo.model_dump(exclude_none=True, exclude_defaults=True)
                 if not SceneStep.objects.filter(
                     pk=step.pk, status=SceneStep.Status.RUNNING, taken_at=step.taken_at, prompt=""
