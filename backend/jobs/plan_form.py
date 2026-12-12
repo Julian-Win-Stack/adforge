@@ -224,6 +224,14 @@ class SceneWithPurpose(ScenePlan, ProductShotChoices):
     # Saved on scenes planned while an owner quote could allow a plain, repeated or still shot.
     owner_shot_quote: str = ""
     owner_shot_permissions: int = 0
+    owner_video: int | None = None
+
+
+OWNER_VIDEO_HELP = (
+    "For a shot that plays a stretch of a video the owner sent in this chat as it was filmed, "
+    'when the owner asked for it: that video\'s number ("owner video 2" is 2). Nothing is '
+    "drawn or filmed for it. Null for every other shot."
+)
 
 
 class FreeScenePlan(ProductShotChoices):
@@ -256,6 +264,7 @@ class FreeScenePlan(ProductShotChoices):
     text_only: bool = Field(
         description="True only for a words-page scene the owner asked to have no clip."
     )
+    owner_video: int | None = Field(default=None, ge=1, description=OWNER_VIDEO_HELP)
     product_motion: ProductMotion | None = Field(
         default=None,
         description='For a filmed scene. "not shown" when the product is absent. '
@@ -312,6 +321,7 @@ class FreeScenePlan(ProductShotChoices):
             draw_reason=self.draw_reason,
             owner_shot_quote=owner_shot_quote,
             owner_shot_permissions=owner_shot_permissions,
+            owner_video=None if self.text_only else self.owner_video,
             product_motion=None if self.text_only else self.product_motion,
         )
 

@@ -118,6 +118,7 @@ def _new_product_only_shot(
         or number in reused
         or number not in checking
         or ShotPermission(scene.owner_shot_permissions) & ShotPermission.SETTING
+        or scene.owner_video is not None
     ):
         return None
     return scene
@@ -163,6 +164,8 @@ def product_shot_problems(
             or scene.on_screen != "product"
             or scene.saved_person_in_shot
             or number in reused
+            # The owner's own footage is shown as it was filmed: no view or setting is drawn.
+            or scene.owner_video is not None
         ):
             continue
         permission = ShotPermission(scene.owner_shot_permissions)

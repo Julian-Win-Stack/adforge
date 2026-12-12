@@ -1860,7 +1860,7 @@ def _finished_steps(agent: Agent, session: Session) -> QuerySet[SceneStep]:
             tool_call__scene_steps__kind=SceneStep.Kind.FILM_SCENE,
         )
         .exclude(kind=SceneStep.Kind.DRAW_SCENE_PICTURE, result="")
-        .exclude(tool_call__tool="reuse_clip")
+        .exclude(tool_call__tool__in=("reuse_clip", "use_owner_footage"))
     )
 
 

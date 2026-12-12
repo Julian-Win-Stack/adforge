@@ -83,12 +83,18 @@ def current_clip(scene: Scene) -> ProducedItem | None:
             step__made_from__kind=ProducedItem.Kind.CLIP,
             step__tool_call__tool="reuse_clip",
         )
+        # The owner's own footage, placed as it was filmed, never had a picture.
+        owner_footage = Q(picture__isnull=True, step__tool_call__tool="use_owner_footage")
         # Going back can adopt an archived product clip made before it ever had a drawing.
         restored_without_picture = Q(
             picture__isnull=True, step__kind=SceneStep.Kind.CLIP, back_to__isnull=False
         )
         clips = clips.filter(
-            from_current_picture | examples | reused_without_picture | restored_without_picture
+            from_current_picture
+            | examples
+            | reused_without_picture
+            | owner_footage
+            | restored_without_picture
         )
     elif scene.shows and _finished(scene, SceneStep.Kind.STARTING_PICTURE):
         clips = clips.filter(picture__isnull=True)

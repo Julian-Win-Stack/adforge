@@ -7,6 +7,7 @@ from django.db import transaction
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from accounts import ad_limit
+from chat import messages
 from chat.models import Session
 from jobs import cast as ad_cast
 from jobs import colours, library_items, pace, plan_edits, product_options, stale, work
@@ -45,7 +46,7 @@ from . import free_ads, page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
-from .producer_common import AdTool, _with_its_page, whole_ad_reminder
+from .producer_common import AdTool, _with_its_page, owner_file_names, whole_ad_reminder
 from .replan_go import owner_wrote_since_first_plan
 
 
@@ -301,6 +302,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 checked.problems.extend(
                     real_photo_first_problems(planned, checking=photo_asked, reused=reused_views)
                 )
+            checked.problems.extend(_unknown_owner_videos(call, self.scenes))
             if own_length_advice:
                 checked.warnings.append(own_length_advice)
             key_moment = self._key_moment(job, kept, checked, key_moment)
@@ -951,6 +953,24 @@ class OneAgentWritePlan(_PlanTarget, AdPlanChoices, _PlanMessage):
         )
 
 
+def _unknown_owner_videos(call: ToolCall, scenes: Sequence[ScenePlan]) -> list[str]:
+    """A scene planned as owner footage names a video the owner sent in this chat."""
+    named = {
+        number: video
+        for number, scene in enumerate(scenes, 1)
+        if (video := getattr(scene, "owner_video", None)) is not None
+    }
+    if not named:
+        return []
+    videos = messages.owner_videos(call.session, through=call.read_up_to)
+    return [
+        f"Scene {number}: the chat has {owner_file_names('video', videos)}, not owner video "
+        f"{video}."
+        for number, video in named.items()
+        if video not in videos
+    ]
+
+
 def _stopped(call: ToolCall, session: Session) -> str:
     """Tell the owner and the Producer the free ad limit stopped this plan, and keep the answer
     on the call so a retried call tells the owner once."""
@@ -1063,6 +1083,7 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "distance": previous.distance or None,
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
             "draw_reason": previous.draw_reason,
+            "owner_video": previous.owner_video,
         }
     return choices
 

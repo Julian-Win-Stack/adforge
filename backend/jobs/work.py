@@ -108,7 +108,14 @@ from .checks import (
     line_seconds,
 )
 from .job_locks import one_job_at_a_time as _one_job_at_a_time
-from .library import Drawn, PictureLabel, SentList, lock_picture_positions, watch_of
+from .library import (
+    OWNER_FOOTAGE,
+    Drawn,
+    PictureLabel,
+    SentList,
+    lock_picture_positions,
+    watch_of,
+)
 from .models import (
     BROLL_FIELDS,
     CLIP_ONLY_INPUTS,
@@ -4970,7 +4977,11 @@ def ad_timeline(
                 f"Scene {scene.number}'s cut stays within its clean seconds "
                 f"{clean[0]:g} to {clean[1]:g}."
             )
-        sound = clip is not None and _keeps_clip_sound(scene)
+        sound = clip is not None and (
+            bool(footage["sound"])
+            if (footage := (clip.sent or {}).get(OWNER_FOOTAGE)) is not None
+            else _keeps_clip_sound(scene)
+        )
         sounded.append(sound)
         if sound:
             words = transcript.words if transcript is not None else []
