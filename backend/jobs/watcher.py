@@ -462,7 +462,7 @@ def _frame_parts(
     video: ProductVideo, seconds: float, folder: Path
 ) -> tuple[list[_FramePart], dict[float, Path]]:
     raw = folder / "video"
-    raw.write_bytes(file_store.read(video.file))
+    file_store.copy_to(video.file, raw)
     fps = clip_judge.FRAMES_PER_SECOND
     frames = clip_judge.cut_frames(
         raw,

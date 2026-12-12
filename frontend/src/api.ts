@@ -77,10 +77,24 @@ export type SentRecolour = {
   made: number | null;
 };
 
-/** What one clip was made from (backend jobs/library.py `SentList`): the pictures in the
- * order sent (Image 1, Image 2, ...), the pieces, the pictures that didn't fit, the
+/** A stretch of a video the owner attached in the chat, placed in the ad as it was filmed
+ * (spec #1608): the owner video's chat number, its seconds, the part of the picture kept, in
+ * plain words ("middle"), and whether its own sound plays. */
+export type OwnerFootage = {
+  video: number;
+  start: number;
+  end: number;
+  part: string;
+  sound: boolean;
+};
+
+/** What one clip was made from: the owner's own footage, or what was sent to the video API. */
+export type SentList = PicturesSentList | { owner_footage: OwnerFootage };
+
+/** What one filmed clip was made from (backend jobs/library.py `SentList`): the pictures in
+ * the order sent (Image 1, Image 2, ...), the pieces, the pictures that didn't fit, the
  * recolours, and the words sent with them. */
-export type SentList = {
+export type PicturesSentList = {
   starting_picture?: { file: string; url: string };
   colour: string;
   pictures: SentPicture[];

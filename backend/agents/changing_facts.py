@@ -31,7 +31,7 @@ from gateway.types import Happened, Said, StepFinished, ToolUse
 from jobs import ad_words, library_items, product_card, product_options
 from jobs.models import Job, Product
 
-from . import dropped_ads, gift_season
+from . import dropped_ads, free_ads, gift_season
 from .models import SystemNote
 
 # How a changed fact begins, so the Producer reads the earlier note as replaced.
@@ -75,8 +75,29 @@ def tell_changes(session: Session, conversation: Sequence[Happened], read_up_to:
                 session=session, kind=SystemNote.Kind.CHANGING_FACT, text=note[0], fact=note[1]
             )
             added = True
+    added = _tell_more_ads(session, shown) or added
     added = _tell_unsaid_chat_pictures(session, shown, read_up_to) or added
     return tell_the_ads_once_after_the_status_note(session, read_up_to, notes.values()) or added
+
+
+# The saved fact of the note telling a risen count of the ads this chat can start (#1607).
+ADS_LEFT = "ads_left"
+
+
+def _tell_more_ads(session: Session, shown: Sequence[Happened]) -> bool:
+    """Add a note when the account can now start more ads in this chat than the conversation
+    last told: staff added ads, a card was saved or paid, or the free number changed. A count
+    that went down, or was never told, gets no note. Says whether one was added."""
+    told = (_text(item) for item in shown if not isinstance(item, Said))
+    if not (now := free_ads.now_line(session, told)):
+        return False
+    SystemNote.objects.create(
+        session=session,
+        kind=SystemNote.Kind.CHANGING_FACT,
+        text=f"{REPLACES}\n{now}",
+        fact={"key": ADS_LEFT, "told": now},
+    )
+    return True
 
 
 # The saved fact of the note naming chat pictures no text in the conversation numbers.

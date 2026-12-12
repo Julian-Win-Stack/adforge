@@ -2391,6 +2391,20 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   max-width: 360px;
 }
 
+/* An owner footage clip says what plays, in the owner's words, under its scene. */
+.chat-media figcaption.with-footage {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+}
+
+.chat-media-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .clip-with-mark {
   display: flex;
   flex-direction: column;

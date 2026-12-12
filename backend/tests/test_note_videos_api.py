@@ -78,7 +78,7 @@ def test_scene_note_and_chat_reject_the_same_unsupported_files(
     name = "wrong.txt"
     if oversized:
         monkeypatch.setattr(
-            chat_api, "MAX_PHOTO_BYTES" if field == "photos" else "MAX_VIDEO_BYTES", 3
+            chat_api, "MAX_PHOTO_BYTES" if field == "photos" else "MOST_VIDEO_BYTES", 3
         )
         file_type = "image/png" if field == "photos" else "video/mp4"
         name = "large.png" if field == "photos" else "large.mp4"

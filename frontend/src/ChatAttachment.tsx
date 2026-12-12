@@ -1,5 +1,5 @@
 import { useRef, type ComponentProps, type ReactNode } from "react";
-import type { Attachment, DrawingPicture, Message } from "./api";
+import type { Attachment, DrawingPicture, Message, OwnerFootage } from "./api";
 import { AdReady } from "./FinishedAd";
 import {
   clipFixName,
@@ -67,6 +67,36 @@ export function attachmentFix(
   };
 }
 
+/** Seconds as a clock reads them: 0:12, 1:03.5. */
+function clock(seconds: number) {
+  const tenths = Math.round(seconds * 10);
+  const whole = Math.floor(tenths / 10);
+  const rest = tenths % 10 ? `.${tenths % 10}` : "";
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}${rest}`;
+}
+
+/** The kept part in plain words: "middle" as it comes, "center" as "middle", and a
+ * fraction across the picture (0 left, 1 right) as its side. */
+function partWords(part: string | number) {
+  const words = String(part).trim();
+  if (/^cent(er|re)$/i.test(words)) return "middle";
+  const across = Number(words);
+  if (words === "" || Number.isNaN(across)) return words || "middle";
+  return across < 1 / 3 ? "left side" : across > 2 / 3 ? "right side" : "middle";
+}
+
+/** An owner footage clip in the owner's words: "Your video 1 · 0:12 to 0:14 · middle of the
+ * picture · sound off". */
+export function ownerFootageLine({ video, start, end, part, sound }: OwnerFootage) {
+  const kept = /picture/i.test(part) ? part : `${partWords(part)} of the picture`;
+  return [
+    `Your video ${video}`,
+    `${clock(start)} to ${clock(end)}`,
+    kept,
+    `sound ${sound ? "on" : "off"}`,
+  ].join(" · ");
+}
+
 /** What a message carries: a picture shows, a sound plays, a video can be watched. A scene's
  * picture or clip shows its `label` under it, and a clip its starting picture (`cover`) until
  * played; a finished ad is drawn by the chat as a small card (`finished`) that opens the ads
@@ -95,13 +125,28 @@ export function AttachmentView({
   const look = usePlayThrough(player, attachment.url);
   const picture = pictureLook(look);
   const described = role === "user" ? "Photo you attached" : "Picture the agent made";
+  const footage =
+    attachment.sent && "owner_footage" in attachment.sent
+      ? ownerFootageLine(attachment.sent.owner_footage)
+      : null;
   const labelled = (media: ReactNode) =>
-    label === null ? (
+    label === null && footage === null ? (
       media
     ) : (
       <figure className="chat-media">
         {media}
-        <figcaption title={label}>{label}</figcaption>
+        {footage === null ? (
+          <figcaption title={label!}>{label}</figcaption>
+        ) : (
+          <figcaption className="with-footage">
+            {label !== null && (
+              <span className="chat-media-name" title={label}>
+                {label}
+              </span>
+            )}
+            <span>{footage}</span>
+          </figcaption>
+        )}
       </figure>
     );
 
