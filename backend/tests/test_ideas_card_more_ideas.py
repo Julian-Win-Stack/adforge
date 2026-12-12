@@ -124,25 +124,56 @@ def test_change_idea_after_the_answer_shows_a_card_of_the_ideas_not_made_and_mak
     assert PlanCard.objects.filter(session_id=session_id, answered_at=None).count() == 1
 
 
-def test_change_ideas_on_an_answered_card_names_only_ideas_not_made(
-    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
-) -> None:
-    _first_idea_made(producer, product_page_url, api, session_id)
-    rewrite = turn(
+def _rewrite(*ideas: tuple[int, dict[str, Any]], **more: Any) -> Any:
+    return turn(
         calls=[
             (
                 "change_ideas",
                 {
-                    "ideas": [{**FROST_AT_NIGHT, "replaces": 1}],
+                    "ideas": [{**idea, "replaces": number} for number, idea in ideas],
                     "ideas_pick": None,
                     "pick_why": "",
-                    "why": "Change the first.",
+                    "why": "The owner asked for changes.",
+                    **more,
                 },
             )
         ]
     )
 
-    producer.told("change the first idea", rewrite, "Sorry.")
 
-    assert "already has an ad" in results_of("change_ideas")[0]
+def test_a_rewrite_of_a_made_idea_alone_is_refused_and_shows_nothing(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _first_idea_made(producer, product_page_url, api, session_id)
+
+    producer.told("change the first idea", _rewrite((1, FROST_AT_NIGHT)), "Sorry.")
+
+    told = results_of("change_ideas")[0]
+    assert "idea 1 already has an ad" in told and "ideas 2 and 3" in told
     assert len(_cards(api, session_id)) == 1
+
+
+def test_a_made_idea_named_beside_one_not_made_is_left_off_and_said(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    _first_idea_made(producer, product_page_url, api, session_id)
+
+    producer.told(
+        "change ideas 1 and 3",
+        _rewrite(
+            (1, FROST_AT_NIGHT),
+            (3, {**FROST_AT_NIGHT, "title": "Packed at night"}),
+            ideas_pick=3,
+            pick_why="A night trip shows the warmth.",
+        ),
+    )
+
+    _, new = _cards(api, session_id)
+    ideas = new["questions"][0]["choices"]
+    assert [idea["title"] for idea in ideas] == [IDEAS[1]["title"], "Packed at night"]
+    assert new["ticked"] == [1]
+    # The pick names the idea as the answered card numbers it.
+    assert new["questions"][0]["pick"] == 1
+    assert new["pick_why"] == "A night trip shows the warmth."
+    told = results_of("change_ideas")[0]
+    assert "idea 1 already has an ad, so it was left off the new card" in told

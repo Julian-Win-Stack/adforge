@@ -278,3 +278,35 @@ test("with no free ads left Make this idea too is off and the stop box shows; Ch
   }
   expect(screen.getByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
 });
+
+test("an idea already asked for is not offered again while the agent takes it", async () => {
+  await chatWith([...answered(), VIDEO, said("user", "Make idea 2 too: He gives it to his diver")]);
+
+  expect((await screen.findByText(/from your card\.$/)).textContent).toBe(
+    "You have 1 more idea from your card.",
+  );
+});
+
+test("Enter in the change box sends it", async () => {
+  const sent = await chatWith(answered());
+  await userEvent.click(summary());
+  const row = ideasCard().getByText(TITLES[1]).closest(".plan-card-row") as HTMLElement;
+
+  await userEvent.click(within(row).getByRole("button", { name: "Change this idea" }));
+  await userEvent.type(
+    within(row).getByRole("textbox", { name: "What should change in this idea?" }),
+    "At night{Enter}",
+  );
+
+  await waitFor(() => expect(sent).toEqual(["Change idea 2 (He gives it to his diver): At night"]));
+});
+
+test("with no free ads left the opened card shows the stop box and its make buttons are off", async () => {
+  await chatWith(answered(), { ...LIMIT, left: 0, free_left: 0 });
+  await userEvent.click(summary());
+
+  for (const button of ideasCard().getAllByRole("button", { name: "Make this idea too" })) {
+    expect(button).toHaveProperty("disabled", true);
+  }
+  expect(await screen.findByText("You've used your 3 free ads. Want to make more?")).toBeTruthy();
+});

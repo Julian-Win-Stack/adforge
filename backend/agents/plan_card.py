@@ -821,8 +821,8 @@ class ChangeIdeas(Tool):
         + IDEAS_GUIDANCE.replace("Three ideas, each built", "Each idea is built", 1)
     )
     ideas_pick: int | None = Field(
-        description="When your pick changes, the number of the idea you now recommend, from 1. "
-        "Null to keep your pick."
+        description="When your pick changes, the number of the idea you now recommend, from 1, "
+        "as the card you are changing numbers it. Null to keep your pick."
     )
     pick_why: str = Field(
         description="When your pick changes or you rewrite the picked idea, why you recommend "
@@ -943,14 +943,20 @@ class ChangeIdeas(Tool):
                     f"the card has no idea {number}; its ideas are numbered 1 to "
                     f"{len(saved)}. Name the idea each rewrite replaces."
                 )
+        changed: list[str] = []
         if done := sorted({number for number in numbers if number - 1 in made}):
             free = _named([index + 1 for index in left]) if left else "none"
-            raise Refused(
-                f"{_named(done)} already has an ad, so it isn't offered again. The ideas with "
-                f"no ad yet: {free}. To change an ad being made, change its plan."
+            if not any(number - 1 not in made for number in numbers):
+                raise Refused(
+                    f"{_named(done)} already has an ad, so it isn't offered again. The ideas "
+                    f"with no ad yet: {free}. To change an ad being made, change its plan."
+                )
+            changed.append(
+                f"{_named(done)} already has an ad, so it was left off the new card; an ad "
+                "being made changes through its plan"
             )
-        changed: list[str] = []
-        last = {idea.replaces: idea for idea in self.ideas}
+            numbers = [number for number in numbers if number - 1 not in made]
+        last = {idea.replaces: idea for idea in self.ideas if idea.replaces in numbers}
         if len(last) != len(numbers):
             twice = sorted({n for n in numbers if numbers.count(n) > 1})
             changed.append(f"{_named(twice)} came more than once, so the last rewrite is kept")
@@ -1026,17 +1032,15 @@ class ChangeIdeas(Tool):
 
 def _kept(card: PlanCard) -> dict[str, Any]:
     """The owner's answers to an answered card's later questions, as a new card's draft keeps
-    them. The length step is left to the new card: it follows the idea."""
+    them."""
     first = owner_answer(card) or {}
     typed = {
-        key: words
-        for key, words in (first.get(TYPED) or {}).items()
-        if key != LENGTH and isinstance(words, str)
+        key: words for key, words in (first.get(TYPED) or {}).items() if isinstance(words, str)
     }
     chosen = {
         question["key"]: first[question["key"]]
         for question in card.card["questions"]
-        if question["key"] not in ("plan", LENGTH) and isinstance(first.get(question["key"]), int)
+        if question["key"] != "plan" and isinstance(first.get(question["key"]), int)
     }
     return {"answers": typed, CHOSEN: chosen, ANSWERED: sorted({*typed, *chosen})}
 
@@ -2133,9 +2137,10 @@ def made_ideas(card: PlanCard) -> list[int]:
     if MADE_IDEAS in card.card:
         return list(card.card[MADE_IDEAS])
     first = owner_answer(card)
-    if first is None or NO_PHOTO in first:
+    if first is None or card.answer is None or NO_PHOTO in card.answer:
         return []
-    return _plan_indexes(first.get("plan"))
+    # A card answered before the card kept them: the owner's answer and the latest take's.
+    return sorted({*_plan_indexes(first.get("plan")), *_plan_indexes(card.answer.get("plan"))})
 
 
 def _plan_indexes(plan: object) -> list[int]:

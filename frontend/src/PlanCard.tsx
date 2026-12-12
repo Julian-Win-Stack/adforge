@@ -124,8 +124,14 @@ export function ideasLeft(
   const plans = card.questions.find((question) => question.key === "plan");
   if (!plans) return null;
   const made = card.made ?? planIndexes((answers.get(card.id) ?? card.answer)?.plan);
+  // An idea the owner already asked for is not offered again while the agent takes it.
+  const shownAt = messages.findIndex((message) => message.plan_card?.id === card.id);
+  const asked = messages.slice(shownAt + 1).flatMap((message) => {
+    const number = message.role === "user" ? MAKE_IDEA.exec(message.text)?.[1] : undefined;
+    return number === undefined ? [] : [Number(number) - 1];
+  });
   const left = plans.choices.flatMap((choice, index) =>
-    choice.shots?.length && !made.includes(index) ? [index] : [],
+    choice.shots?.length && !made.includes(index) && !asked.includes(index) ? [index] : [],
   );
   return left.length ? { card, left } : null;
 }
@@ -134,6 +140,8 @@ function planIndexes(plan: unknown): number[] {
   if (Array.isArray(plan)) return plan.filter((index) => typeof index === "number");
   return typeof plan === "number" ? [plan] : [];
 }
+
+const MAKE_IDEA = /^Make idea (\d+) too: /;
 
 /** The owner's message a tap on "Make this idea too" posts; the agent numbers ideas from 1. */
 export function makeIdeaText(index: number, title: string): string {

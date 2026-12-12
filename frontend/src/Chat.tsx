@@ -487,7 +487,6 @@ export function Chat({
     if (limit) setFreeAds(limit);
   }
 
-  /** Answers a plan card, and shows the owner's message saying what was chosen at once. */
   /** A tap on an idea's button under an answered card posts the owner's own message. */
   const ideaAsks: IdeaAsks = { onMake: makeIdea, onChange: changeIdea };
   async function makeIdea(card: PlanCard, index: number) {
@@ -497,6 +496,7 @@ export function Chat({
     await send(changeIdeaText(index, ideaTitle(card, index), words), []);
   }
 
+  /** Answers a plan card, and shows the owner's message saying what was chosen at once. */
   async function answerCard(card: number, answer: PlanCardAnswer) {
     ownerSent();
     let sent;
