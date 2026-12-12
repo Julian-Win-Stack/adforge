@@ -224,21 +224,46 @@ def drawn_cut(job: Job, key: str, made: list[Guide], name: str) -> tuple[str, in
     return zoomed(key, box, name), height
 
 
+def _small(ruling: dict[str, object] | None) -> tuple[int, int] | None:
+    """The measured main part's height and the picture's, when under SMALL_IN_FRAME."""
+    px = (ruling or {}).get("product_height_px")
+    full = (ruling or {}).get("picture_height_px")
+    if not isinstance(px, int) or not isinstance(full, int) or not full:
+        return None
+    return (px, full) if px / full < SMALL_IN_FRAME else None
+
+
+def _measured(px: int, full: int) -> str:
+    share = f"{px / full:.1%}"
+    return f"The product's main part is about {px} px tall here ({share} of the picture's height)."
+
+
 def small_in_frame_line(ruling: dict[str, object] | None) -> str:
     """The video fact for a starting picture whose tiny product the check measured small."""
     from jobs.product_card import VIDEO_FACT
 
-    px = (ruling or {}).get("product_height_px")
-    full = (ruling or {}).get("picture_height_px")
-    if (
-        not isinstance(px, int)
-        or not isinstance(full, int)
-        or not full
-        or px / full >= SMALL_IN_FRAME
-    ):
+    small = _small(ruling)
+    if small is None:
         return ""
     return (
-        f" The product's main part is about {px} px tall here ({px / full:.1%} of the picture's "
-        f"height). {VIDEO_FACT} To pin it, film with end_picture, or with show_close_frame, its "
-        "close_frame and a push in."
+        f" {_measured(*small)} {VIDEO_FACT} To pin it, film with end_picture, or with "
+        "show_close_frame, its close_frame and a push in."
+    )
+
+
+def small_in_frame_refusal(job: Job, ruling: dict[str, object] | None) -> str:
+    """Why an unpinned clip of a tiny product measured small in its starting picture is refused
+    (prototype #1587, Julian Dec 11 2026: told the fact at planning and in the starting-picture
+    answer, the agent still filmed two such shots unpinned in test chat 60521465 and the product
+    thinned by 3 s); blank when it may be filmed."""
+    from jobs.product_card import VIDEO_FACT
+
+    small = _small(ruling)
+    if small is None or not is_tiny(job):
+        return ""
+    return (
+        f"Not filmed, nothing was charged. {_measured(*small)} {VIDEO_FACT} Film it one of two "
+        "ways: draw a starting picture with the product about twice as big in the frame, or pin "
+        "the last frame to a close picture of the product (end_picture, or show_close_frame with "
+        "its close_frame and a push in) with the action kept small."
     )

@@ -329,7 +329,7 @@ Evidence (R11 p03, p05 clip 4301, p09 clip 4239): the same picture retried faile
 - **Holding her body still** to stop flips or bends: replaced by the product lock and `product_move` (items 2, 3, 17).
 
 - **A shiny surface goes dark or black** for a moment or longer (polished metal mirrors what is in front of it and darkens when its light is blocked). Not a fault, no time limit (Julian, Dec 11 2026): the clip check lists it under "Not a fault" (`jobs/clip_judge.py:PRODUCT_CHECK`) and the agent is told so where it reads a finished clip (`agents/one_agent_filming.py:SHINY_FACT`). Prototype `prototype/tiny-product-redraw`; main gets it from its own ticket.
-- **A tiny product thins within seconds** (one cross necklace, Dec 11 2026: thinned at 36 to 73 px of 1920, held at 82 px and up, held with the last frame pinned to a close picture). Prototype only: told as a fact at planning (`jobs/product_card.py:VIDEO_FACT`) and in the starting-picture answer when the product is under 4.5% of the picture's height.
+- **A tiny product thins within seconds** (one cross necklace, Dec 11 2026: thinned at 36 to 73 px of 1920, held at 82 px and up, held with the last frame pinned to a close picture). Prototype only: told as a fact at planning (`jobs/product_card.py:VIDEO_FACT`) and in the starting-picture answer when the product is under 4.5% of the picture's height. Told twice, the agent still filmed two such shots unpinned (test chat 60521465, Dec 11) and the cross thinned by 3 s, so the film call is now refused for a tiny product under that line unless the last frame is pinned (end_picture, or close_frame + push in); the answer names both ways out (`agents/scene_agent/zoomed_guide.py:small_in_frame_refusal`).
 
 ## Still unsolved
 

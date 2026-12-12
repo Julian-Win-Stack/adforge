@@ -73,7 +73,7 @@ from .loop import Refused, ToolResult
 from .models import PLAN_DETAIL, ToolCall
 from .one_agent_scenes import ClipTriesUsed
 from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
-from .scene_agent import lifecycle
+from .scene_agent import lifecycle, zoomed_guide
 from .scene_agent.film import (
     judge_picture_references,
     note_a_judge_failed_pair,
@@ -91,6 +91,7 @@ from .scene_agent.keep_clip import (
 from .scene_agent.reference import holds_page_video, pieces_for
 from .scene_prompts import (
     PULL_BACK,
+    PUSH_IN,
     CameraSize,
     CameraTerm,
     ClipMove,
@@ -454,6 +455,14 @@ class FilmScene(AdTool):
                 source = None
                 if picture is not None:
                     _, _, end = self.frames(call, picture)
+                    # Prototype (#1587): a tiny product small in an unpinned clip thins.
+                    pinned = end is not None or (
+                        self.move == PUSH_IN and self.close_frame is not None
+                    )
+                    if not pinned and (
+                        small := zoomed_guide.small_in_frame_refusal(scene.job, picture.ruling)
+                    ):
+                        raise Refused(small)
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
                     )
