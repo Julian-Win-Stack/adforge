@@ -54,6 +54,10 @@ a pendant, a charm or the head of a tool), leaving out any chain, cord or strap 
 it. Give it in the picture (left, top, right, bottom as shares of the picture's width and
 height, 0 to 1). If it is not there, give a box of zero size."""
 
+FIRST_LINE = (
+    "Picture 1 is an enlarged part of a photo. Redraw the product in it so it is exactly the "
+    "real product shown in {shown}."
+)
 SIZE_LINE = (
     "Keep the product exactly the same size as in picture 1: its height is {share:.0%} of the "
     "picture's height there, and it stays {share:.0%}."
@@ -132,6 +136,9 @@ def redraw_product(
     """Redraw the product in the picture `key` once: its patch, enlarged, beside up to
     MOST_PHOTOS real photos, pasted back and checked again by `recheck`. `words` say what must
     change in the product, for a redraw asked for without a flag. Never raises."""
+    # Imported here: agents.pause imports the drawing modules that call this one.
+    from agents.pause import StoppedByPause
+
     started = time.monotonic()
     name = f"product-redraw/{job.pk}/{uuid.uuid4().hex[:12]}"
     record: dict[str, Any] = {"first_file": key, "first_ruling": ruling}
@@ -212,6 +219,9 @@ def redraw_product(
             line=FLAGGED_LINE.format(says=says) if is_product_flag(ruling) else ASKED_LINE,
         )
         return Redrawn(new_key, new_ruling, record)
+    except StoppedByPause:
+        # The owner paused or dropped the ad: the step stops, as before any paid request.
+        raise
     except Exception as error:
         why = str(error) if isinstance(error, _Skip) else f"{type(error).__name__}: {error}"
         logger.warning("Job %s: product redraw skipped: %s", job.pk, why)
@@ -263,8 +273,7 @@ def prompt(count: int, share: float, *, look: str, words: str = "", size_first: 
     shown = f"pictures 2 to {count + 1}" if count > 1 else "picture 2"
     size = SIZE_LINE.format(share=share)
     lines = [
-        "Picture 1 is an enlarged part of a photo. Redraw the product in it so it is exactly "
-        f"the real product shown in {shown}.",
+        FIRST_LINE.format(shown=shown),
         size if size_first else "",
         WORDS_LINE.format(words=words) if words else "",
         look,

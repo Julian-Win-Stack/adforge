@@ -15,15 +15,17 @@ from adforge import file_store
 from agents.scene_agent import product_redraw
 from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
 from agents.scene_prompts import PRODUCT_DESIGN_LINE
+from bench.resend import saved_call
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
 from jobs import as_the_product, notices, product_look
-from jobs.models import Job, ProducedItem, SceneAgentRun
+from jobs.models import Job, ProducedItem, SceneAgentRun, SceneStep
 
 from .conftest import DRAWN_PRODUCT_FOUND, HeldSteps, handoffs, recorded
 from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
 from .test_one_agent_scene_pictures import draw, recent_results
+from .test_pause import pause
 from .test_producer_broll import calling, checked, run  # noqa: F401
 from .test_scene_agent import scene_agent_ready  # noqa: F401
 from .test_scene_end_pictures import end_picture
@@ -144,13 +146,11 @@ def test_a_flagged_starting_picture_gets_its_product_redrawn_pasted_back_and_che
     assert request["size"] == "1024x1024"
     lines = request["prompt"].splitlines()
     shown = f"pictures 2 to {len(photos) + 1}" if len(photos) > 1 else "picture 2"
-    assert lines[0] == (
-        "Picture 1 is an enlarged part of a photo. Redraw the product in it so it is exactly "
-        f"the real product shown in {shown}."
-    )
-    assert product_look.drawing_line(job) in lines
+    size = product_redraw.SIZE_LINE.format(share=0.25)
+    look = product_look.drawing_line(job)
+    assert lines[0] == product_redraw.FIRST_LINE.format(shown=shown)
+    assert lines.index(look) < lines.index(size)
     assert lines[-1] == PRODUCT_DESIGN_LINE
-    assert "its height is 25% of the picture's height there" in request["prompt"]
 
     record = redraw_record(picture)
     assert record["first_file"] == first_drawn() != picture.file
@@ -164,10 +164,7 @@ def test_a_flagged_starting_picture_gets_its_product_redrawn_pasted_back_and_che
     assert len(handoffs("check_scene_picture")) == 2
 
     answer = recent_results(fake_model)[-1].text
-    assert (
-        "Code redrew the product once, enlarged, after the picture check flagged it (first "
-        f"check: {SAYS}); the check shown is on the redrawn picture."
-    ) in answer
+    assert product_redraw.FLAGGED_LINE.format(says=SAYS) in answer
 
 
 @pytest.mark.usefixtures("scene_agent_ready", "drawing")
@@ -222,8 +219,10 @@ def test_a_redraw_off_in_size_is_tried_again_with_the_size_sentence_second(
     picture = drawn_start(fake_model, say, steps, FLAGGED, PICTURE_PASSES)
 
     first, again = handoffs(product_redraw.PURPOSE)
-    assert not first["prompt"].splitlines()[1].startswith("Keep the product exactly the same")
-    assert again["prompt"].splitlines()[1].startswith("Keep the product exactly the same size")
+    size = product_redraw.SIZE_LINE.format(share=0.25)
+    look = product_look.drawing_line(Job.objects.get())
+    assert first["prompt"].splitlines().index(size) > first["prompt"].splitlines().index(look)
+    assert again["prompt"].splitlines().index(size) == 1
     assert first["pictures"] == again["pictures"]
     record = redraw_record(picture)
     assert record["kept_try"] == 1
@@ -287,7 +286,7 @@ def test_a_redraw_that_cannot_be_made_keeps_the_picture_and_its_first_ruling(
     [(level, text)] = skipped_notices(api, session_id)
     assert level == "problem" and "kept as drawn" in text
     assert SAYS in recent_results(fake_model)[-1].text
-    assert "Code redrew the product" not in recent_results(fake_model)[-1].text
+    assert product_redraw.FLAGGED_LINE.format(says=SAYS) not in recent_results(fake_model)[-1].text
 
 
 @pytest.mark.usefixtures("scene_agent_ready", "drawing")
@@ -306,7 +305,7 @@ def test_a_flagged_end_picture_is_redrawn_and_its_answer_says_so(
     assert record["patch"] == request["pictures"][0]
     assert end.file == record["file"] != record["first_file"]
     assert end.ruling == {"status": "passed", "answers": END_PICTURE_PASSES}
-    assert f"first check: {SAYS}" in recent_results(fake_model)[-1].text
+    assert product_redraw.FLAGGED_LINE.format(says=SAYS) in recent_results(fake_model)[-1].text
     run_window = SceneAgentRun.objects.get()
     assert (run_window.starting_pictures, run_window.end_pictures) == (1, 1)
 
@@ -325,4 +324,41 @@ def test_a_flagged_product_shot_is_redrawn(
     assert record["patch"] == request["pictures"][0]
     assert picture.file == record["file"]
     assert picture.ruling == {"status": "passed", "answers": PICTURE_PASSES}
-    assert any(f"first check: {SAYS}" in change for change in (picture.sent or {})["code_changes"])
+    assert product_redraw.FLAGGED_LINE.format(says=SAYS) in (picture.sent or {})["code_changes"]
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+def test_a_pause_during_the_redraw_stops_the_step_without_a_skip_notice(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    def paused_while_found(request: Any) -> dict[str, Any]:
+        if request.handoff.model_dump().get("searching") == product_redraw.DRAWN:
+            pause(api, session_id)
+            return {"box": DRAWN_BOX}
+        return DRAWN_PRODUCT_FOUND
+
+    fake_model.answer_unscripted(product_look.BOX_PURPOSE, paused_while_found)
+    fake_model.respond("check_scene_picture", FLAGGED)
+    calling(fake_model, say, draw(BROLL))
+    steps.run_held()
+
+    step = SceneStep.objects.get(kind=SceneStep.Kind.DRAW_SCENE_PICTURE)
+    assert step.status == SceneStep.Status.CANCELLED
+    assert not ModelCall.objects.filter(purpose=product_redraw.PURPOSE).exists()
+    assert not skipped_notices(api, session_id)
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+def test_the_bench_resends_the_drawing_a_redrawn_picture_was_made_from(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    picture = drawn_start(fake_model, say, steps, FLAGGED, PICTURE_PASSES)
+
+    call = saved_call(picture)
+
+    assert call.purpose == DRAW_PURPOSE
+    assert isinstance(call.output, dict) and call.output["file"] == first_drawn()
