@@ -19,8 +19,8 @@ from bench.resend import saved_call
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs import as_the_product, notices, product_look
-from jobs.models import Job, ProducedItem, SceneAgentRun, SceneStep
+from jobs import as_the_product, notices, product_guides, product_look
+from jobs.models import Job, ProducedItem, Product, SceneAgentRun, SceneStep
 
 from .conftest import DRAWN_PRODUCT_FOUND, HeldSteps, handoffs, recorded
 from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
@@ -362,3 +362,164 @@ def test_the_bench_resends_the_drawing_a_redrawn_picture_was_made_from(
 
     assert call.purpose == DRAW_PURPOSE
     assert isinstance(call.output, dict) and call.output["file"] == first_drawn()
+
+
+# A tiny product (#1628): redrawn again from the last picture with the check's own words while
+# the check still flags the product, up to MOST_TINY_REDRAWS redraws in all.
+WORDS = [
+    "The pendant has a ring above it that the real one does not have.",
+    "The pendant's arms are thinner than in the real photos.",
+    "A second chain is drawn inside the box.",
+    "The pendant's bail is missing.",
+    "The pendant's tip is rounded.",
+]
+FOUND_IN_PHOTO = {"box": {"left": 0.1, "top": 0.1, "right": 0.9, "bottom": 0.9}}
+NOT_IN_PHOTO = {"box": {"left": 0, "top": 0, "right": 0, "bottom": 0}}
+
+
+def flagged(says: str) -> dict[str, Any]:
+    return {**PICTURE_PASSES, "product_same": {"passes": False, "says": says}}
+
+
+@pytest.fixture
+def tiny(fake_model: FakeModel) -> None:
+    """A 9 mm product whose main part is found in every real photo, so it has guides."""
+    Product.objects.update(longest_side_mm=9)
+    fake_model.answer_unscripted(product_guides.PURPOSE, lambda _: FOUND_IN_PHOTO)
+
+
+def guide_files() -> list[str]:
+    return [guide.file for guide in product_guides.of_job(Job.objects.get())]
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny")
+def test_a_tiny_product_is_redrawn_from_the_last_picture_with_the_checks_words_until_it_passes(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    picture = drawn_start(
+        fake_model,
+        say,
+        steps,
+        flagged(WORDS[0]),
+        flagged(WORDS[1]),
+        flagged(WORDS[2]),
+        PICTURE_PASSES,
+    )
+
+    requests = handoffs(product_redraw.PURPOSE)
+    assert len(requests) == 3
+    guides = guide_files()
+    assert guides
+    for request in requests:
+        patch, *references = request["pictures"]
+        assert references == guides
+        lines = request["prompt"].splitlines()
+        assert lines[1].startswith("Picture") and "enlarged real photo" in lines[1]
+    assert "found this wrong" not in requests[0]["prompt"]
+    for n, request in enumerate(requests[1:], 1):
+        assert f'found this wrong: "{WORDS[n]}"' in request["prompt"]
+    record = redraw_record(picture)
+    redraws = record["redraws"]
+    assert [each["patch"] for each in redraws] == [r["pictures"][0] for r in requests]
+    # Each redraw is cut from the picture kept just before it: the faked redraw is all blue.
+    for each in redraws[1:]:
+        patch = pixels(each["patch"])
+        assert tuple(int(v) for v in patch[512, 512]) == REDRAWN_BLUE
+    assert picture.file == redraws[-1]["file"]
+    assert record["first_file"] == first_drawn()
+    assert record["first_ruling"]["answers"]["product_same"]["says"] == WORDS[0]
+    assert picture.ruling == {"status": "passed", "answers": PICTURE_PASSES}
+    answer = recent_results(fake_model)[-1].text
+    assert "3 times" in answer and product_redraw.PASSED in answer
+    assert len(handoffs("check_scene_picture")) == 4
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny")
+def test_a_tiny_product_the_check_never_passes_is_redrawn_four_times_and_kept(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    picture = drawn_start(fake_model, say, steps, *(flagged(words) for words in WORDS))
+
+    assert len(handoffs(product_redraw.PURPOSE)) == product_redraw.MOST_TINY_REDRAWS == 4
+    record = redraw_record(picture)
+    assert len(record["redraws"]) == 4
+    assert picture.file == record["redraws"][-1]["file"]
+    assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[4])}
+    answer = recent_results(fake_model)[-1].text
+    assert product_redraw.AT_LIMIT.format(most=4) in answer and WORDS[4] in answer
+    assert not skipped_notices(api, session_id)
+    assert ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).count() == 1
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny")
+def test_a_tiny_product_with_no_guide_is_redrawn_from_the_real_photos_and_still_repeated(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    fake_model.answer_unscripted(product_guides.PURPOSE, lambda _: NOT_IN_PHOTO)
+
+    picture = drawn_start(
+        fake_model, say, steps, flagged(WORDS[0]), flagged(WORDS[1]), PICTURE_PASSES
+    )
+
+    first, second = handoffs(product_redraw.PURPOSE)
+    job = Job.objects.get()
+    real = [as_the_product.sent_as(job, item).file for item in as_the_product.real_photos(job)]
+    for request in (first, second):
+        assert set(request["pictures"][1:]) <= set(real)
+        assert "enlarged real photo" not in request["prompt"]
+    assert f'"{WORDS[1]}"' in second["prompt"]
+    assert len(redraw_record(picture)["redraws"]) == 2
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+def test_a_product_that_is_not_tiny_gets_one_redraw_only(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    Product.objects.update(longest_side_mm=40)
+
+    picture = drawn_start(fake_model, say, steps, flagged(WORDS[0]), flagged(WORDS[1]))
+
+    assert len(handoffs(product_redraw.PURPOSE)) == 1
+    assert "redraws" not in redraw_record(picture)
+    assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[1])}
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny")
+def test_a_skipped_repeat_ends_the_repeats_and_keeps_the_last_kept_picture(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    made: list[int] = []
+
+    def two_then_broken(pictures: Any) -> bytes:
+        made.append(1)
+        if len(made) > 2:
+            raise RuntimeError("the provider broke")
+        return blue(pictures)
+
+    fake_model.draws(product_redraw.PURPOSE, two_then_broken)
+
+    picture = drawn_start(
+        fake_model, say, steps, flagged(WORDS[0]), flagged(WORDS[1]), flagged(WORDS[2])
+    )
+
+    record = redraw_record(picture)
+    assert len(record["redraws"]) == 2
+    assert picture.file == record["redraws"][-1]["file"]
+    assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[2])}
+    [(_level, text)] = skipped_notices(api, session_id)
+    assert "after 2 product redraws" in text
+    answer = recent_results(fake_model)[-1].text
+    assert "2 times" in answer and "stopped because the next redraw was skipped" in answer
+
+
+def test_the_line_with_the_checks_words_names_no_kind_of_fault() -> None:
+    line = product_redraw.CHECK_LINE.format(says="", shown="pictures 2 to 3")
+    assert not any(word in line for word in ("wide", "thick", "shape", "size", "part"))
