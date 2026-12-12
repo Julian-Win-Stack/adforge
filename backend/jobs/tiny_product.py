@@ -1,0 +1,40 @@
+"""A tiny product: one whose main part's longest side, as the look line's writer read it from
+the page or the photos (`Product.longest_side_mm`), is above 0 and under TINY_MM. The Producer
+is told, with the Look line, what the picture and video models do to a product that small
+(model facts with their reasons; see spec #1623)."""
+
+from .models import Product
+
+TINY_MM = 30
+
+# What the video model does to a tiny product. Measured on one 9 mm product in filmed ads: thin
+# and flat by about 3 s at 36 to 73 px tall in a 1920 px frame; it held at 82 px and up, and it
+# held with the clip's last frame pinned to a close picture of the product. Kept apart so other
+# steps can tell the same fact in the same words.
+VIDEO_FACT = (
+    "The video model redraws a small product in every frame and thins it within seconds. It "
+    "holds when the product is about twice as big in the frame, or when the clip's last frame is "
+    "pinned to a close picture of the product. With a pinned last frame, keep the action small: "
+    "everything that moves must end where that picture shows it."
+)
+
+TINY_LINE = (
+    "Size in the picture: this product is about {mm} mm at its longest. The picture model draws "
+    "a product this small exactly only when the frame is about a hand wide or closer, where it "
+    "gets enough pixels; in a wider frame it gets a few dozen pixels and its shape drifts (parts "
+    f"thinner, added or missing). {VIDEO_FACT} Wide shots still work for the moment between "
+    "people when the product is not what the shot is there to show."
+)
+
+
+def is_tiny(product: Product) -> bool:
+    """Whether the product is tiny; a product of no known size is not."""
+    mm = product.longest_side_mm
+    return mm is not None and 0 < mm < TINY_MM
+
+
+def tiny_line(product: Product) -> str:
+    """The tiny-product line the Producer reads after the Look line, or nothing."""
+    if not is_tiny(product):
+        return ""
+    return TINY_LINE.format(mm=f"{product.longest_side_mm:g}")

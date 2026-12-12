@@ -191,6 +191,12 @@ class Product(models.Model):
         db_default="",
         help_text="The look line's state: pending, ready or failed; blank before it is started.",
     )
+    longest_side_mm = models.FloatField(
+        null=True,
+        blank=True,
+        help_text="The main part's longest side in millimetres, as the look line's writer read it "
+        "from the page or the photos; empty when neither says (jobs.tiny_product).",
+    )
     product_look_parts = models.JSONField(
         default=dict,
         db_default={},
