@@ -1,4 +1,5 @@
-"""Optional page work that runs after the Product's accepted page is committed."""
+"""Optional work that runs after it is committed: the Product's page branding, and the smaller
+copy of a video the shop owner sent."""
 
 import asyncio
 import io
@@ -17,14 +18,23 @@ from playwright.async_api import Error as BrowserError
 
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
-from chat.models import Message
+from chat.models import Message, Session
 
-from . import branding_browser, notices, page, page_branding
+from . import branding_browser, notices, owner_video_shrink, page, page_branding
 from .models import Job, Product
 from .page_source import SavedPageMissing, current_source
 
 _LOGO_SIDE = 640
 _STALE_BRANDING = timedelta(minutes=10)
+
+
+@shared_task
+def shrink_owner_video(session_id: str, key: str) -> None:
+    """Store the video the shop owner sent at `key` as a smaller copy (spec #1612). A run lost
+    with its worker leaves the original, which still works."""
+    session = Session.objects.filter(pk=session_id).first()
+    if session is not None and file_store.exists(key):
+        owner_video_shrink.shrink(session, key)
 
 
 def queue_page_branding(job: Job, page_key: str, charset: str | None) -> None:

@@ -52,6 +52,10 @@ services:
 
   backend:
     <<: *backend
+    # --timeout is how long a worker may go without checking in, not how long a request may
+    # take: with --threads the worker checks in while a thread still reads a 2 GB chat video
+    # sent over many minutes (spec #1612). An upload is read to a temporary file, never whole
+    # into memory.
     command: >-
       sh -c "python manage.py migrate
       && gunicorn adforge.wsgi:application --bind 0.0.0.0:8000

@@ -51,6 +51,9 @@ def _developer(name: str, *, failure: bool = True, product_wide: bool = False) -
 
 
 WITHDRAWN_FILE_NOT_REMOVED = _developer("withdrawn_file_not_removed")
+# A video the shop owner sent couldn't be stored as a smaller copy (spec #1612): the original
+# is kept as it was sent, and the owner isn't told.
+OWNER_VIDEO_NOT_SHRUNK = _developer("owner_video_not_shrunk", product_wide=True)
 # The clip judge kept a clip it couldn't fully check, for the owner to judge on its scene
 # card. Never posted in the chat (Julian, Dec 8); its reasons are on the clip's ruling.
 CLIP_LEFT_TO_OWNER = _developer("clip_left_to_owner")
