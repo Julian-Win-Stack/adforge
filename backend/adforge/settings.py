@@ -194,10 +194,6 @@ STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
 # come. LIVE_CARD_WORDS=0 turns both off; the page then waits for the whole card.
 LIVE_CARD_WORDS = os.environ.get("LIVE_CARD_WORDS", "1").strip() != "0"
 
-# Prototype only (issue #1551): a pictures-only test. With STOP_BEFORE_FILMING=1 the Producer's
-# film tool pays for no clip and tells it the pictures are the result. Set only on the
-# prototype machine. On this prototype branch (#1587) it is on unless STOP_BEFORE_FILMING=0.
-STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "1").strip() == "1"
 
 # The sharpening model that enlarges a small shop photo before a close frame is cut from it
 # (jobs/sharpen.py). The backend image downloads its weights here; the threads it may use.
