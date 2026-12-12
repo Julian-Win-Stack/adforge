@@ -4,6 +4,7 @@ also shows the check an enlarged cut of it, then the enlarged real guides, with 
 paragraph. Never blocks. Through the chat, outside services faked."""
 
 import io
+import json
 from typing import Any
 
 import PIL.Image
@@ -11,17 +12,21 @@ import pytest
 from rest_framework.test import APIClient
 
 from adforge.retry import OutsideServiceDown
+from agents.pause import StoppedByPause
 from agents.scene_agent import picture_check, product_redraw
 from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
+from agents.scene_agent.photos import SelectedPhoto
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
+from gateway.types import BlockedBySafetyFilter
 from jobs import notices, product_guides, product_look
-from jobs.models import Job, ProducedItem, Product
+from jobs.models import Job, ProducedItem, Product, SceneStep
 
 from .conftest import DRAWN_PRODUCT_FOUND, ScriptedProducer, handoffs, recorded
 from .test_product_guides import FIND, box_of, drawn_scene, finding, size_of, sized, tiny
 from .test_product_guides import saved_plan as saved_plan
 from .test_scene_end_pictures import end_picture
+from .test_scene_pictures import PICTURE_PASSES
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -53,7 +58,7 @@ def checked_finds(fake_model: FakeModel, found: dict[str, Any] | Exception | Non
     def answer(request: Any) -> dict[str, Any]:
         if request.handoff.model_dump().get("searching") != product_redraw.CHECKED:
             return DRAWN_PRODUCT_FOUND
-        if isinstance(found, Exception):
+        if isinstance(found, BaseException):
             raise found
         return found or {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
 
@@ -199,3 +204,70 @@ def test_an_end_picture_is_measured_and_checked_enlarged_the_same_way(
     ruling = end.ruling or {}
     assert (ruling["product_height_px"], ruling["picture_height_px"]) == (60, 2048)
     assert len(checked_searches()) == 2
+
+
+@pytest.mark.usefixtures("drawing")
+def test_the_producer_is_not_told_the_measurement(
+    fake_model: FakeModel, producer: ScriptedProducer
+) -> None:
+    checked_finds(fake_model, tall(60))
+    drawn_scene(producer)
+
+    told = json.dumps(handoffs("produce"))
+    assert f"Starting picture {starting_picture().pk}" in told
+    assert picture_check.PRODUCT_HEIGHT not in told
+    assert picture_check.PICTURE_HEIGHT not in told
+    assert picture_check.PRODUCT_HEIGHT in (starting_picture().ruling or {})
+
+
+@pytest.mark.usefixtures("drawing")
+def test_a_check_refused_with_the_enlarged_cut_is_asked_again_without_it(
+    fake_model: FakeModel, producer: ScriptedProducer, api: APIClient, session_id: str
+) -> None:
+    checked_finds(fake_model, tall(60))
+    fake_model.respond(CHECK, BlockedBySafetyFilter("bare skin"), PICTURE_PASSES)
+    drawn_scene(producer)
+
+    refused, asked = ModelCall.objects.filter(purpose=CHECK).order_by("created_at", "id")
+    assert CUT_LABEL in labels(refused)
+    as_on_main(asked)
+    ruling = starting_picture().ruling or {}
+    assert ruling["status"] == "passed" and ruling["product_height_px"] == 60
+    [(_, text)] = recorded(api, session_id, kind=notices.ENLARGED_CHECK_SKIPPED.name)
+    assert "safety filter" in text
+
+
+@pytest.mark.usefixtures("drawing")
+def test_a_picture_not_drawn_or_checked_without_library_photos_is_not_measured(
+    fake_model: FakeModel, producer: ScriptedProducer
+) -> None:
+    checked_finds(fake_model, tall(60))
+    drawn_scene(producer)
+    searches = len(checked_searches())
+    picture = starting_picture()
+    step = SceneStep.objects.filter(scene=picture.scene).last()
+    assert step is not None
+    job = Job.objects.get()
+    library = [
+        SelectedPhoto(file=product_guides.of_job(job)[0].file, line="A photo", library_number=1)
+    ]
+    elsewhere = [SelectedPhoto(file=picture.file, line="A picture")]
+
+    for photos, drawn in ((library, False), (elsewhere, True)):
+        ruling = picture_check.check(
+            job, picture.file, photos, scene_step=step, starting=picture.scene, drawn=drawn
+        )
+        assert picture_check.PRODUCT_HEIGHT not in ruling
+        as_on_main(last_check())
+    assert len(checked_searches()) == searches
+
+
+@pytest.mark.usefixtures("drawing")
+def test_a_pause_while_finding_the_product_stops_the_step_unchecked(
+    fake_model: FakeModel, producer: ScriptedProducer, api: APIClient, session_id: str
+) -> None:
+    checked_finds(fake_model, StoppedByPause("paused while checking"))
+    drawn_scene(producer)
+
+    assert not ModelCall.objects.filter(purpose=CHECK).exists()
+    assert recorded(api, session_id, kind=notices.ENLARGED_CHECK_SKIPPED.name) == []

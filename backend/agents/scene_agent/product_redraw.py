@@ -295,6 +295,7 @@ def find(job: Job, key: str, references: list[str], searching: str) -> product_l
         instructions=FIND_INSTRUCTIONS,
         handoff=_FindHandoff(picture=key, searching=searching),
         output=product_look.Found,
+        pay_once=True,
         images=[
             *(Image(f"Reference photo {n}", ref) for n, ref in enumerate(references, 1)),
             Image("The picture", key),

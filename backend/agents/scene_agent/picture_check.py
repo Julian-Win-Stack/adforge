@@ -1,6 +1,7 @@
 """A separate, narrowly supplied check of one scene picture: a starting picture, or an end
 picture made from one."""
 
+import json
 import logging
 from dataclasses import dataclass, field
 
@@ -68,6 +69,11 @@ picture.
 # shown to the check enlarged beside its enlarged real guides (spec #1623: on one 9 mm product
 # the whole picture held it some 35 to 60 px, and the check missed added loops and holes).
 CHECK_BELOW = 150
+# The ruling's measurement of a tiny product, in pixels. Kept for code; not told to the
+# Producer (what it is told of the size is a later ticket's).
+PRODUCT_HEIGHT = "product_height_px"
+PICTURE_HEIGHT = "picture_height_px"
+MEASURED = (PRODUCT_HEIGHT, PICTURE_HEIGHT)
 ENLARGED_CUT_LABEL = "Enlarged cut of the product in the picture to check:"
 ENLARGED_GUIDE_LABEL = "Enlarged real photo of the product:"
 # Julian's approved wording, Dec 11 2026 (after a pickier first wording failed pictures for
@@ -96,6 +102,13 @@ def instructions(starting: bool, *, passed_start: bool = False) -> str:
     if starting:
         more = STARTING_PICTURE_CONTEXT
     return CHECK_INSTRUCTIONS.format(more=more)
+
+
+def told(ruling: dict[str, object] | None) -> str:
+    """The ruling as the Producer reads it: its measurement left out."""
+    return json.dumps(
+        ruling if ruling is None else {k: v for k, v in ruling.items() if k not in MEASURED}
+    )
 
 
 @dataclass(frozen=True)
@@ -131,13 +144,11 @@ def enlarged(job: Job, key: str, photos: list[SelectedPhoto], scene: int) -> Enl
             raise _NotFound("its main part was not found in the picture")
         picture = product_guides.open_picture(key)
         height = picture.size[1]
-        measured = {
-            "product_height_px": round((box.bottom - box.top) * height),
-            "picture_height_px": height,
-        }
-        if measured["product_height_px"] >= CHECK_BELOW:
+        measured = {PRODUCT_HEIGHT: round((box.bottom - box.top) * height), PICTURE_HEIGHT: height}
+        if measured[PRODUCT_HEIGHT] >= CHECK_BELOW:
             return Enlarged(measured)
-        # Named by its square, so a check asked again finds the same cut and pays nothing.
+        # Named by its square, so a check asked again (its find answered before) sends the same
+        # cut and its answer is reused.
         left, top, side = product_guides.square(picture.size, box)
         cut = file_store.save_once(
             f"{key.rsplit('.', 1)[0]}-enlarged-{left}-{top}-{side}.png",
@@ -244,9 +255,11 @@ def check(
     starting: Scene | None = None,
     passed_start: str | None = None,
     making: str = "",
+    drawn: bool = False,
 ) -> dict[str, object]:
     """Check a starting picture in the context of its scene, or check an end picture.
-    If an end picture was edited from a passed start, compare the product with that start."""
+    If an end picture was edited from a passed start, compare the product with that start.
+    A `drawn` picture of a tiny product is also measured and maybe checked enlarged."""
     assert starting is None or passed_start is None
     if not settings.QUALITY_CHECKS:
         return {"status": "passed", "answers": None}
@@ -282,44 +295,61 @@ def check(
             scene_action=scene_action(starting),
         )
     output = PictureCheckAnswers if starting is None else StartingPictureAnswers
-    tiny = enlarged(job, key, photos, scene)
+    tiny = enlarged(job, key, photos, scene) if drawn else Enlarged()
+
+    def asked(sent: Enlarged) -> PictureCheckAnswers:
+        return call_model(
+            job=job,
+            purpose="check_scene_picture",
+            instructions=instructions(starting is not None, passed_start=passed_start is not None)
+            + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else "")
+            + sent.paragraph,
+            handoff=handoff,
+            output=output,
+            pay_once=True,
+            images=[
+                Image(
+                    label="The starting picture to check:"
+                    if starting is not None
+                    else "The end picture to check:",
+                    key=key,
+                ),
+                *(
+                    [
+                        Image(
+                            label="The passed starting picture it was edited from:",
+                            key=passed_start,
+                        )
+                    ]
+                    if passed_start is not None
+                    else []
+                ),
+                *(
+                    Image(label=line, key=photo.file)
+                    for line, photo in zip(lines, photos, strict=True)
+                ),
+                *sent.images,
+            ],
+        )
+
     try:
         with step_lines.showing(job, step_lines.CHECKING_PICTURE, scene_step=scene_step):
-            answer = call_model(
-                job=job,
-                purpose="check_scene_picture",
-                instructions=instructions(
-                    starting is not None, passed_start=passed_start is not None
+            try:
+                answer = asked(tiny)
+            except BlockedBySafetyFilter:
+                if not tiny.images:
+                    raise
+                # The enlarged cut can be refused where the whole picture is not: check as
+                # for any product, keeping the measurement.
+                notices.post_notice(
+                    job,
+                    notices.ENLARGED_CHECK_SKIPPED,
+                    f"Scene {scene}'s picture was checked without the enlarged product: the "
+                    "safety filter refused the check with it.",
+                    Message.Level.PROBLEM,
+                    scene=scene,
                 )
-                + (f"\n\n{page_views.CHECK_COLOUR_RULE}" if page_views.has_views(photos) else "")
-                + tiny.paragraph,
-                handoff=handoff,
-                output=output,
-                pay_once=True,
-                images=[
-                    Image(
-                        label="The starting picture to check:"
-                        if starting is not None
-                        else "The end picture to check:",
-                        key=key,
-                    ),
-                    *(
-                        [
-                            Image(
-                                label="The passed starting picture it was edited from:",
-                                key=passed_start,
-                            )
-                        ]
-                        if passed_start is not None
-                        else []
-                    ),
-                    *(
-                        Image(label=line, key=photo.file)
-                        for line, photo in zip(lines, photos, strict=True)
-                    ),
-                    *tiny.images,
-                ],
-            )
+                answer = asked(Enlarged(tiny.measured))
     except (
         BlockedBySafetyFilter,
         UnusableReply,
