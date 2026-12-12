@@ -4,11 +4,14 @@ Film from one picture by default. Pinned zooms use a previewed crop as their oth
 The usual scene try (film.py) makes, judges and settles the clip.
 """
 
+import io
+import logging
 from functools import partial
 
 import PIL.Image
 from pydantic import BaseModel, Field
 
+from adforge import file_store
 from agents.loop import Refused
 from agents.models import ToolCall
 from chat import picture_progress
@@ -26,12 +29,15 @@ from jobs import (
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
+from jobs.product_card import VIDEO_FACT
 
 from . import new_place_photo
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
 from .picture_check import check
+
+logger = logging.getLogger(__name__)
 
 LOSES_DETAIL = sharpen.LOSES_DETAIL
 SHARPENED = sharpen.SHARPENED
@@ -61,6 +67,28 @@ class PhotoFitRefused(Refused):
         )
 
 
+def measured_real_product(job: Job, picture: str, photo: str) -> dict[str, object]:
+    """Prototype (real product in scene): a starting picture fitted from a shop photo holds the
+    shop's real product, so the small-in-frame film rule (zoomed_guide) also runs on it. Its
+    main part's height is measured by the box finder; nothing when it is not found."""
+    from .product_repair import find
+
+    try:
+        box = find(job, picture, [photo], "measure the real product")
+        if box is None:
+            return {}
+        with PIL.Image.open(io.BytesIO(file_store.read(picture))) as opened:
+            height = opened.size[1]
+    except Exception as error:
+        logger.warning("Real product not measured in %s: %s", picture, error)
+        return {}
+    return {
+        "real_product": True,
+        "product_height_px": round((box.bottom - box.top) * height),
+        "picture_height_px": height,
+    }
+
+
 class PhotoFit(BaseModel):
     """How a shop photo is fitted and checked for a scene."""
 
@@ -85,22 +113,31 @@ class PhotoFit(BaseModel):
     sharpen: bool = Field(default=True, description=SHARPEN_CHOICE)
     place_and_light: str | None = Field(
         default=None,
-        description="For a plain photo: the place and light drawn around the real product, in "
-        "your own words: the surface it sits on, what is around it, where the light comes from. "
-        f"Blank uses the scene's product_setting. {new_place_photo.FACT}",
+        description="For a plain photo or real_product_in_scene: the scene drawn around the real "
+        "product, in your own words: the surface it sits on or the person wearing it, what is "
+        "around it, where the light comes from. Blank uses the scene's product_setting. "
+        f"{new_place_photo.FACT}",
+    )
+    real_product_in_scene: bool = Field(
+        default=False,
+        description=f"{new_place_photo.IN_SCENE_FACT} Write the whole scene, people included, "
+        "in place_and_light.",
     )
     photo_width: int | None = Field(
         default=None,
-        description=f"For a plain photo: how much of the frame's width the photo takes, in "
-        f"percent ({new_place_photo.LEAST_WIDTH}-{new_place_photo.MOST_WIDTH}, default "
-        f"{new_place_photo.MOST_WIDTH}). Narrower leaves more room for the place around the "
-        "product and holds more of the photo's own pixels across the frame. A photo whose "
-        "product reaches its left or right edge takes the full width.",
+        description=f"For a plain photo or real_product_in_scene: how much of the frame's width "
+        f"the photo takes, in percent ({new_place_photo.LEAST_WIDTH}-{new_place_photo.MOST_WIDTH}"
+        f", down to {new_place_photo.LEAST_WIDTH_IN_SCENE} with real_product_in_scene; default "
+        f"{new_place_photo.MOST_WIDTH}). It sets how big the product is in the picture: the "
+        "product takes the share of the photo's width it takes in the photo. Narrower leaves "
+        "more room for the place around the product and holds more of the photo's own pixels "
+        "across the frame. A photo whose product reaches its left or right edge takes the full "
+        f"width. {VIDEO_FACT}",
     )
     photo_middle: int | None = Field(
         default=None,
-        description="For a plain photo: where the photo's middle sits, in percent of the "
-        "frame's height from the top (default 50).",
+        description="For a plain photo or real_product_in_scene: where the photo's middle sits, "
+        "in percent of the frame's height from the top (default 50).",
     )
 
     def focus(self) -> tuple[int, int]:
@@ -149,6 +186,15 @@ class PhotoFit(BaseModel):
             "light around it."
         )
 
+    def laid(self, original: library.LibraryEntry) -> new_place_photo.Laying | None:
+        """How the photo is laid for a new place, as the call asks."""
+        least = (
+            new_place_photo.LEAST_WIDTH_IN_SCENE
+            if self.real_product_in_scene
+            else new_place_photo.LEAST_WIDTH
+        )
+        return new_place_photo.laying(original, self.photo_width, self.photo_middle, least)
+
     def place(self, fallback: str) -> str:
         """The place and light to draw: the call's, else the scene's product setting."""
         return " ".join((self.place_and_light or "").split()) or " ".join(fallback.split())
@@ -188,7 +234,7 @@ class PhotoFit(BaseModel):
         photo is put in a new place instead (new_place_photo)."""
         scene = step.scene
         number = original.number
-        if new_place_photo.is_new_place(original, scene):
+        if new_place_photo.is_new_place(original, scene, self.real_product_in_scene):
             return self._in_new_place(call, window, original, step=step)
         above = " ".join((self.continues_above or "").split())
         below = " ".join((self.continues_below or "").split())
@@ -287,6 +333,7 @@ class PhotoFit(BaseModel):
             starting=scene,
             making="starting picture",
         )
+        ruling = {**ruling, **measured_real_product(scene.job, fitted.file, original.file)}
         return keep_picture(
             call,
             fitted.file,
@@ -320,7 +367,7 @@ class PhotoFit(BaseModel):
         """The plain photo's real product in the place and light the call writes."""
         scene = step.scene
         number = original.number
-        laid = new_place_photo.laying(original, self.photo_width, self.photo_middle)
+        laid = self.laid(original)
         try:
             if laid is None:
                 raise real_photo.PixelsNotPasted("the photo file could not be opened")
@@ -332,6 +379,7 @@ class PhotoFit(BaseModel):
                 laid,
                 asked_sharpen=self.sharpen,
                 step=step,
+                in_scene=self.real_product_in_scene,
             )
         except real_photo.PixelsNotPasted as error:
             raise PhotoFitRefused(

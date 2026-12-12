@@ -202,6 +202,9 @@ LIVE_CARD_WORDS = os.environ.get("LIVE_CARD_WORDS", "1").strip() != "0"
 # (jobs/sharpen.py). The backend image downloads its weights here; the threads it may use.
 SHARPEN_WEIGHTS = os.environ.get("SHARPEN_WEIGHTS", "/opt/models/RealESRGAN_x2plus.pth")
 SHARPEN_THREADS = int(os.environ.get("SHARPEN_THREADS", "2"))
+# Prototype (real product in scene): the cut-out model that finds the product in a shop photo
+# (jobs/product_cut_out.py, IS-Net general use, Apache 2.0). The backend image downloads it here.
+CUT_OUT_WEIGHTS = os.environ.get("CUT_OUT_WEIGHTS", "/opt/models/isnet-general-use.onnx")
 
 PRODUCER_HEARTBEAT_SECONDS = 30.0
 PRODUCER_DEAD_AFTER_SECONDS = 120.0

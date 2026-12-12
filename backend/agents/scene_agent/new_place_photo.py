@@ -18,11 +18,15 @@ from chat import picture_progress
 from chat.models import Message
 from gateway.types import BlockedBySafetyFilter
 from jobs import (
+    cast as ad_cast,
+)
+from jobs import (
     cut_and_send,
     library,
     new_place,
     notices,
     photo_quality,
+    product_cut_out,
     real_photo,
     sharpen,
     step_lines,
@@ -42,16 +46,48 @@ FACT = (
     "has it, the picture model draws the place and light you write around it, and code pastes "
     "the photo's own product pixels back. The product can only appear in the view the photo has."
 )
+# Prototype (real product in scene, Julian Dec 11 2026): the agent may ask for the real product
+# in any shot, people too, from a sharp photo of the product alone on any background.
+IN_SCENE_FACT = (
+    "real_product_in_scene puts the shop's real product into a scene the picture model draws "
+    "around it, people allowed: code cuts the product out of a sharp photo of the product alone "
+    "(any background), lays it in the frame where photo_width and photo_middle say, the picture "
+    "model draws the scene you write in place_and_light around it, and code pastes the photo's "
+    "own pixels of the product's solid body back over the model's copy. A chain, cord or strap "
+    "is drawn by the model so it fits the scene. The product can only appear in the view the "
+    "photo has: the same angle, whole, nothing covering it. So it fits a shot that shows the "
+    "product the way a shop photo shows it, such as a pendant on a neck or a bottle on a table. "
+    "It does not fit a product that is used, bent, worn as cloth or held in a closed hand: draw "
+    "those with draw_scene_picture, where the model draws the product."
+)
 LEAST_WIDTH = 30
+# A product laid in a scene with people may be small in the frame (a pendant on a neck).
+LEAST_WIDTH_IN_SCENE = 5
 MOST_WIDTH = 100
 
 
-def is_new_place(original: library.LibraryEntry, scene: Scene) -> bool:
+def is_new_place(original: library.LibraryEntry, scene: Scene, asked: bool = False) -> bool:
     """A plain photo whose product is clear of its top and bottom edges, starting a shot that
     shows the product with no person and no hand, is always put in a new place. One whose
-    product reaches those edges is cut, because the model would draw more product; a shot with
-    a person or a hand crops or extends its photo as before."""
+    product reaches those edges is cut, because the model would draw more product. Prototype:
+    when the call asks for the real product in the scene, a photo of the product alone on any
+    background whose product's body is clear of those edges is put in a new place too, people
+    allowed."""
+    if asked:
+        return in_scene_photo(original)
     return scene.on_screen == "product" and not scene.saved_person_in_shot and is_plain(original)
+
+
+def in_scene_photo(original: library.LibraryEntry) -> bool:
+    """A photo of the product alone (any background) whose product's solid body, as the cut-out
+    model finds it, is clear of the photo's top and bottom edges."""
+    if original.alone != "yes":
+        return False
+    try:
+        body = product_cut_out.rigid(product_cut_out.soft_mask(original.file))
+    except Exception:
+        return False
+    return bool(body.any()) and not product_cut_out.reaches_top_or_bottom(body)
 
 
 def is_plain(original: library.LibraryEntry) -> bool:
@@ -94,7 +130,12 @@ class Laying:
         return asked and width < self.placed.width and width * height <= sharpen.MOST_PIXELS
 
 
-def laying(original: library.LibraryEntry, width: int | None, middle: int | None) -> Laying | None:
+def laying(
+    original: library.LibraryEntry,
+    width: int | None,
+    middle: int | None,
+    least: int = LEAST_WIDTH,
+) -> Laying | None:
     """How the photo is laid for the call's `width` (percent of the frame's width) and `middle`
     (percent of its height); None when the photo cannot be opened (making it says why)."""
     try:
@@ -103,7 +144,7 @@ def laying(original: library.LibraryEntry, width: int | None, middle: int | None
         return None
     changed: list[str] = []
     asked = MOST_WIDTH if width is None else width
-    percent = min(max(asked, LEAST_WIDTH), MOST_WIDTH)
+    percent = min(max(asked, least), MOST_WIDTH)
     if percent != asked:
         changed.append(f"Code set photo_width to {percent}.")
     if percent < MOST_WIDTH and real_photo.touches_left_or_right(original.file):
@@ -125,6 +166,7 @@ def _drawn(
     photo: str,
     place_and_light: str,
     laid: Laying,
+    in_scene: bool = False,
 ) -> new_place.NewPlace:
     """The picture model's place drawn around `photo`, its product's own pixels pasted back;
     a drawing made for this step before a worker restart is reused, not paid for again."""
@@ -135,6 +177,19 @@ def _drawn(
         on_drawing = partial(
             picture_progress.start, call, f"{FRAME_WIDTH}x{FRAME_HEIGHT}", step=step
         )
+    people: list[tuple[str, str]] = []
+    if in_scene:
+        cast = {member.name: member for member in ad_cast.members(scene.job)}
+        for name, item in ad_cast.scene_portraits(scene).items():
+            member = cast.get(name)
+            identity = f" ({member.identity()})" if member is not None else ""
+            people.append(
+                (
+                    item.file,
+                    f"the face and appearance of {name}{identity}, who is in the scene; take "
+                    "only the person from it.",
+                )
+            )
     try:
         return new_place.make(
             scene.job,
@@ -142,6 +197,8 @@ def _drawn(
             place_and_light,
             laid.share,
             laid.centre_y,
+            people=people,
+            no_people=not in_scene,
             drawn_before=str(drawn.output["file"]) if drawn and drawn.output else None,
             before_drawing=partial(mark_picture_request, step),
             on_drawing=on_drawing,
@@ -173,6 +230,7 @@ def make(
     *,
     asked_sharpen: bool,
     step: SceneStep,
+    in_scene: bool = False,
 ) -> ProducedItem:
     """The starting picture: the shop photo (or its sharpened copy) in the drawn place and
     light, checked beside the shop photo and kept with how it was made. Raises
@@ -195,7 +253,7 @@ def make(
                     Message.Level.PROBLEM,
                     scene=scene.number,
                 )
-        made = _drawn(call, step, original, photo, place_and_light, laid)
+        made = _drawn(call, step, original, photo, place_and_light, laid, in_scene)
     told = [sharpen.SHARPENED] if sharpened else []
     if made.lined_up and made.note:
         told.append(
@@ -234,6 +292,15 @@ def make(
         making="starting picture",
     )
     placed = made.placed
+    if made.lined_up and made.body_box is not None:
+        # Prototype: the pasted product's size in the frame is known from the paste, for the
+        # video fact and the small-in-frame film rule (zoomed_guide).
+        ruling = {
+            **ruling,
+            "real_product": True,
+            "product_height_px": made.body_box[3] - made.body_box[1],
+            "picture_height_px": FRAME_HEIGHT,
+        }
     measurement = photo_quality.measure_file(scene.job, original.file)
     return keep_picture(
         call,
@@ -256,9 +323,60 @@ def make(
             "line_up_points": made.points,
             "sharpen": asked_sharpen,
             "sharpened": sharpened,
+            "in_scene": in_scene,
+            "matrix": made.matrix,
+            "body_mask": made.body_mask,
+            "pasted_photo": made.photo,
+            "body_box": made.body_box,
+            "found": made.found,
         },
         previous_picture=current_picture(call),
         window=window,
         step=step,
         code_changes=tuple(told),
     )
+
+
+def holds_paste(picture: ProducedItem | None) -> bool:
+    """Prototype: whether `picture`'s product is the shop's real pixels pasted by code."""
+    form = ((picture.sent or {}).get("form") or {}) if picture is not None else {}
+    return bool(form.get("matrix") and form.get("body_mask") and form.get("pasted_photo"))
+
+
+def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str, object]] | str:
+    """Prototype (real product in scene): a picture the model made from `source`, a picture
+    holding the pasted real product (an edit or an end picture), gets the real product pasted
+    again over the model's copy: the new key and the form keys that say where; or why not."""
+    import numpy as np
+
+    form = (source.sent or {}).get("form") or {}
+    found = new_place.find_and_paste(
+        str(form["pasted_photo"]),
+        str(form["body_mask"]),
+        key,
+        np.asarray(form["matrix"], np.float32),
+        name=name,
+    )
+    if isinstance(found, str):
+        return found
+    file, matrix, how = found
+    box = new_place.box_in_frame(product_cut_out.open_mask(str(form["body_mask"])), matrix)
+    return file, {
+        "body_box": box,
+        "matrix": [[float(v) for v in row] for row in matrix],
+        "body_mask": form["body_mask"],
+        "pasted_photo": form["pasted_photo"],
+        "found": how,
+    }
+
+
+def measured(form: dict[str, object]) -> dict[str, object]:
+    """The ruling keys that say how tall the pasted real product is in the frame."""
+    box = form.get("body_box")
+    if not isinstance(box, list | tuple) or len(box) != 4:
+        return {}
+    return {
+        "real_product": True,
+        "product_height_px": int(box[3]) - int(box[1]),
+        "picture_height_px": FRAME_HEIGHT,
+    }

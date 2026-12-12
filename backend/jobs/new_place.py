@@ -17,6 +17,7 @@ import PIL.Image
 from gateway.gateway import edit_picture
 from jobs.models import Job
 
+from . import product_cut_out
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
 from .real_photo import PixelsNotPasted, opened_or_raise, save_picture
 
@@ -32,6 +33,19 @@ PROMPT = (
     "Nothing covers any part of the product. No people, no hands, no text and no second "
     "product.\nScene: "
 )
+# Prototype (real product in scene): the product is cut out of its photo by the cut-out model, so
+# the photo's background can be any; people may be in the scene.
+CUT_OUT_PROMPT = (
+    "Image 1 is a tall frame with a real product cut out of its photo and placed on grey. Keep "
+    "the product exactly as it is: do not move, turn, resize or redraw it; keep every detail, "
+    "every printed word, every colour and every reflection. Replace all of the grey with the "
+    "scene below, so the whole frame reads as one real photograph taken in that place and light, "
+    "with the product resting or worn naturally in it and casting a soft shadow where it touches "
+    "something. Where a chain, cord or strap leaves the cut-out, continue it from where it ends, "
+    "in the same thickness and look, the way the scene needs it (around a neck, over a surface). "
+    "Nothing covers any part of the product. No text and no second product."
+)
+NO_PEOPLE = " No people and no hands."
 GREY = (128, 128, 128)
 # A photo pixel is product when its largest channel differs from the background colour by more.
 BACKGROUND_DIFFERENCE = 28
@@ -97,6 +111,14 @@ class NewPlace:
     points: int = 0
     drawn_share: float = 0.0
     note: str = ""
+    # Prototype (real product in scene): photo pixels to frame pixels where the real product was
+    # pasted, the pasted body's cut-out (a file key), the photo that was pasted, the body's box in
+    # the frame (left, top, right, bottom), and how its copy was found.
+    matrix: tuple[tuple[float, ...], ...] | None = None
+    body_mask: str = ""
+    photo: str = ""
+    body_box: tuple[int, int, int, int] | None = None
+    found: str = ""
 
 
 def placement(size: tuple[int, int], share: float, centre_y: int) -> Placed:
@@ -119,25 +141,39 @@ def make(
     share: float,
     centre_y: int,
     *,
+    people: Sequence[tuple[str, str]] = (),
+    no_people: bool = True,
     drawn_before: str | None = None,
     before_drawing: Callable[[str], None] | None = None,
     on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
 ) -> NewPlace:
-    """The plain photo at `photo` in a drawn `place_and_light`, laid as `placement` says.
-    `drawn_before` reuses a picture the model drew for this call before. `before_drawing` is
-    given the request just before the paid call and `on_drawing` called as it starts; the
-    result is saved once under `checkpoint_key` when one is given."""
+    """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
+    `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
+    the scene shows, sent after the frame; `no_people` asks for none. `drawn_before` reuses a
+    picture the model drew for this call before. `before_drawing` is given the request just
+    before the paid call and `on_drawing` called as it starts; the result is saved once under
+    `checkpoint_key` when one is given."""
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
     placed = placement(picture.size, share, centre_y)
-    prompt = PROMPT + " ".join(place_and_light.split())
+    soft = product_cut_out.soft_mask(photo)
+    body = product_cut_out.rigid(soft)
+    lines = "".join(f" Image {number}: {line}" for number, (_, line) in enumerate(people, start=2))
+    prompt = (
+        CUT_OUT_PROMPT
+        + (NO_PEOPLE if no_people else "")
+        + lines
+        + "\nScene: "
+        + " ".join(place_and_light.split())
+    )
     key = drawn_before
     if key is None:
         canvas = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), GREY)
-        canvas.paste(
-            picture.resize((placed.width, placed.height), PIL.Image.Resampling.LANCZOS),
-            (placed.left, placed.top),
+        laid = picture.resize((placed.width, placed.height), PIL.Image.Resampling.LANCZOS)
+        alpha = PIL.Image.fromarray(soft, mode="L").resize(
+            (placed.width, placed.height), PIL.Image.Resampling.LANCZOS
         )
+        canvas.paste(laid, (placed.left, placed.top), alpha)
         canvas_file = save_picture(canvas, "new-place-canvas.png")
         if before_drawing is not None:
             before_drawing(prompt)
@@ -147,7 +183,7 @@ def make(
             job=job,
             purpose=PURPOSE,
             prompt=prompt,
-            pictures=[canvas_file],
+            pictures=[canvas_file, *(each for each, _ in people)],
             keep_shape=True,
         )
     drawn = opened_or_raise(key, PixelsNotPasted, "the drawn picture")
@@ -159,8 +195,7 @@ def make(
 
     own = _bgr(picture)
     scene = _bgr(drawn)
-    mask = product_mask(own)
-    if not mask.any():
+    if not body.any():
         return as_drawn("no product found in the photo")
     start = _floats(
         [
@@ -168,12 +203,12 @@ def make(
             [0, placed.height / own.shape[0], placed.top],
         ]
     )
-    found = _line_up(own, mask, scene, start)
+    found, how = find_copy(own, body, scene, start)
     if isinstance(found, str):
         return as_drawn(found)
     if found.error > MOST_ERROR:
         return as_drawn(f"line-up error {found.error:.1f} px", found.error, found.points)
-    pasted, drawn_share = _pasted(own, mask, scene, found.matrix)
+    pasted, drawn_share = _pasted(own, body, scene, found.matrix)
     file = save_picture(
         PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
         "new-place.png",
@@ -196,7 +231,113 @@ def make(
         points=found.points,
         drawn_share=drawn_share,
         note=note,
+        matrix=_rows(found.matrix),
+        body_mask=product_cut_out.save_mask(body, "new-place-body.png"),
+        photo=photo,
+        body_box=box_in_frame(body, found.matrix),
+        found=how,
     )
+
+
+def _rows(matrix: Floats) -> tuple[tuple[float, ...], ...]:
+    return tuple(tuple(float(v) for v in row) for row in matrix)
+
+
+def box_in_frame(body: Pixels, matrix: Floats) -> tuple[int, int, int, int]:
+    """The product body's box (left, top, right, bottom) in the frame at `matrix`."""
+    ys, xs = np.nonzero(body)
+    corners = _floats(
+        [
+            [xs.min(), ys.min()],
+            [xs.max() + 1, ys.min()],
+            [xs.min(), ys.max() + 1],
+            [xs.max() + 1, ys.max() + 1],
+        ]
+    )
+    placed = corners @ matrix[:, :2].T + matrix[:, 2]
+    left, top = placed.min(axis=0)
+    right, bottom = placed.max(axis=0)
+    return round(float(left)), round(float(top)), round(float(right)), round(float(bottom))
+
+
+# The whole-frame search tries the product at these sizes of where it was laid.
+ANYWHERE_SIZES = np.arange(0.6, 1.5, 0.02)
+
+
+def find_copy(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> tuple[_Fit | str, str]:
+    """Where the drawing's copy of the product body lies: lined up near where it was laid
+    first; if that fails, searched over the whole frame at many sizes, then lined up again from
+    there. Also says how it was found."""
+    found = _line_up(photo, body, scene, start)
+    if not isinstance(found, str):
+        return found, "near where it was laid"
+    first = found
+    ys, xs = np.nonzero(body)
+    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    gray = cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY)
+    part = cv2.cvtColor(photo[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+    part_mask = body[y0:y1, x0:x1]
+    best_score, best = -1.0, None
+    for size in ANYWHERE_SIZES:
+        scale = float(start[0, 0]) * size
+        width, height = max(8, round((x1 - x0) * scale)), max(8, round((y1 - y0) * scale))
+        if height >= gray.shape[0] or width >= gray.shape[1]:
+            continue
+        template = cv2.resize(part, (width, height), interpolation=cv2.INTER_AREA)
+        template_mask = cv2.resize(part_mask, (width, height), interpolation=cv2.INTER_AREA)
+        if template.std() < 1:
+            continue
+        scores = cv2.matchTemplate(gray, template, cv2.TM_CCORR_NORMED, mask=template_mask)
+        scores[~np.isfinite(scores)] = -1
+        _, score, _, at = cv2.minMaxLoc(scores)
+        if score > best_score:
+            best_score = score
+            best = _floats([[scale, 0, at[0] - scale * x0], [0, scale, at[1] - scale * y0]])
+    if best is None:
+        return first, "not found"
+    again = _line_up(photo, body, scene, best)
+    if isinstance(again, str):
+        return f"{first}; over the whole frame: {again}", "not found"
+    return again, f"over the whole frame (score {best_score:.3f}), after: {first}"
+
+
+def paste_again(
+    photo_key: str, body_key: str, scene_key: str, matrix: Floats, *, name: str
+) -> tuple[str, float] | None:
+    """The photo's product body pasted over the picture at `scene_key` where `matrix` lays it
+    (a closer cut of a pasted picture): the new picture's key and the share of the product where
+    the picture was kept. None when a file can't be opened."""
+    try:
+        own = _bgr(opened_or_raise(photo_key, PixelsNotPasted, "the photo file"))
+        scene = _bgr(opened_or_raise(scene_key, PixelsNotPasted, "the picture"))
+        body = product_cut_out.open_mask(body_key)
+    except PixelsNotPasted, OSError:
+        return None
+    pasted, share = _pasted(own, body, scene, matrix)
+    return save_picture(PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])), name), share
+
+
+def find_and_paste(
+    photo_key: str, body_key: str, scene_key: str, near: Floats, *, name: str
+) -> tuple[str, Floats, str] | str:
+    """In a picture the model made from a pasted one (an edit or an end picture), find its copy
+    of the product body near `near` (else over the whole frame) and paste the real pixels over
+    it: the new key, the matrix and how it was found; or why not."""
+    try:
+        own = _bgr(opened_or_raise(photo_key, PixelsNotPasted, "the photo file"))
+        drawn = opened_or_raise(scene_key, PixelsNotPasted, "the picture")
+        body = product_cut_out.open_mask(body_key)
+    except PixelsNotPasted, OSError:
+        return "a file could not be opened"
+    scene = _bgr(drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS))
+    found, how = find_copy(own, body, scene, near)
+    if isinstance(found, str):
+        return found
+    if found.error > MOST_ERROR:
+        return f"line-up error {found.error:.1f} px"
+    pasted, _ = _pasted(own, body, scene, found.matrix)
+    picture = PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1]))
+    return save_picture(picture, name), found.matrix, how
 
 
 def product_mask(photo: Pixels) -> Pixels:

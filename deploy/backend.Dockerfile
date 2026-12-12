@@ -26,6 +26,14 @@ digest = hashlib.sha256(data).hexdigest(); \
 assert digest == '49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb', digest; \
 path = pathlib.Path('/opt/models/RealESRGAN_x2plus.pth'); \
 path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)"
+# Prototype (real product in scene): the cut-out model (backend/jobs/product_cut_out.py), IS-Net
+# general use from rembg's releases, Apache 2.0. The build fails if the file is not this one.
+RUN python -c "import hashlib, pathlib, urllib.request; \
+url = 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx'; \
+data = urllib.request.urlopen(url, timeout=300).read(); \
+digest = hashlib.sha256(data).hexdigest(); \
+assert digest == '60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a', digest; \
+pathlib.Path('/opt/models/isnet-general-use.onnx').write_bytes(data)"
 RUN uv pip install gunicorn==23.0.0
 # Compile librosa's beat tracking once here, so worker processes only read its cache:
 # processes compiling it at once can write a broken cache that crashes them (jobs/beat_tracking.py).

@@ -15,7 +15,7 @@ from jobs import cut_and_send, product_look
 from jobs.models import ProducedItem, SceneAgentRun, SceneStep
 from jobs.scene_look import with_ad_look
 
-from . import lifecycle, page_views, product_repair
+from . import lifecycle, new_place_photo, page_views, product_repair
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import edit_photos, evidence_photos
@@ -78,13 +78,25 @@ def make_end_picture(
             passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
         )
 
-    key, ruling, repaired = product_repair.repair(
-        scene.job,
-        key,
-        checked(key),
-        recheck=checked,
-        colour=cut_and_send.planned_colour(scene) or "",
-    )
+    # Prototype (real product in scene): an end picture of a picture holding the pasted real
+    # product gets the real product pasted again; the model redraw never runs on real pixels.
+    pasted: dict[str, object] | str | None = None
+    if new_place_photo.holds_paste(picture):
+        made_again = new_place_photo.paste_into(picture, key, "end-picture-real.png")
+        if isinstance(made_again, str):
+            pasted = made_again
+        else:
+            key, pasted = made_again
+    if isinstance(pasted, dict):
+        ruling, repaired = checked(key), None
+    else:
+        key, ruling, repaired = product_repair.repair(
+            scene.job,
+            key,
+            checked(key),
+            recheck=checked,
+            colour=cut_and_send.planned_colour(scene) or "",
+        )
     with transaction.atomic():
         version = (
             scene.produced.filter(kind=ProducedItem.Kind.END_PICTURE).aggregate(
@@ -108,6 +120,7 @@ def make_end_picture(
                 "form": asdict(form),
                 "photos": [photo.model_dump(exclude_none=True) for photo in sent],
                 **({"product_repair": repaired} if repaired else {}),
+                **({"real_product_pasted": pasted} if pasted else {}),
             },
         )
         SceneAgentRun.objects.filter(pk=window.pk).update(end_pictures=F("end_pictures") + 1)

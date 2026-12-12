@@ -1,0 +1,136 @@
+"""Prototype (real product in scene, never merged): cut the product out of a shop photo with a
+cut-out model that finds the object, not by colour difference from a plain background.
+
+The colour cut-out (new_place.product_mask) marks only a few percent of a polished silver
+product on white: its bright faces read as background. The cut-out model (IS-Net general use,
+the weights the backend image downloads) finds the whole object on any background.
+
+`rigid` keeps only the product's solid body for pasting: a chain, cord or strap is drawn by the
+picture model so it fits the neck or the surface, and only the solid body keeps its real pixels.
+"""
+
+import hashlib
+import io
+import threading
+from functools import cache
+
+import cv2
+import numpy as np
+import numpy.typing as npt
+import PIL.Image
+import PIL.ImageOps
+from django.conf import settings
+
+from adforge import file_store
+
+Pixels = npt.NDArray[np.uint8]
+
+SIDE = 1024
+MEAN = (0.485, 0.456, 0.406)
+# A soft mask value above this is product.
+SOLID = 127
+# A strand thinner than this share of the product's thickest part is a chain, cord or strap.
+STRAND_SHARE = 0.25
+# When the solid body left after the strands are dropped is under this share of the whole
+# cut-out, the product is all strands (a chain bracelet): the whole cut-out is kept.
+LEAST_BODY_SHARE = 0.2
+# Solid pieces smaller than this share of the largest are specks or a clasp.
+PIECE_SHARE = 0.1
+# A product's body within this many pixels of the photo's top or bottom edge reaches it.
+EDGE = 2
+
+_lock = threading.Lock()
+
+
+@cache
+def _session() -> object:
+    import onnxruntime  # type: ignore[import-untyped]
+
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = 2
+    return onnxruntime.InferenceSession(
+        settings.CUT_OUT_WEIGHTS, options, providers=["CPUExecutionProvider"]
+    )
+
+
+def _run(picture: PIL.Image.Image) -> Pixels:
+    """0-255 for each pixel of `picture`: how surely it is the object."""
+    small = np.asarray(
+        picture.convert("RGB").resize((SIDE, SIDE), PIL.Image.Resampling.LANCZOS), np.float32
+    )
+    small = small / max(float(small.max()), 1e-6)
+    small = (small - np.asarray(MEAN, np.float32)).transpose(2, 0, 1)[None]
+    session = _session()
+    with _lock:
+        out = session.run(None, {session.get_inputs()[0].name: small})  # type: ignore[attr-defined]
+    pred = np.asarray(out[0])[0, 0]
+    low, high = float(pred.min()), float(pred.max())
+    pred = (pred - low) / max(high - low, 1e-6)
+    mask = PIL.Image.fromarray((pred * 255).astype(np.uint8), mode="L").resize(
+        picture.size, PIL.Image.Resampling.LANCZOS
+    )
+    return np.asarray(mask, np.uint8)
+
+
+def soft_mask(key: str) -> Pixels:
+    """The cut-out model's soft mask of the photo stored at `key`, made once per photo."""
+    data = file_store.read(key)
+    name = f"cut-outs/{hashlib.sha256(data).hexdigest()[:24]}.png"
+    if file_store.exists(name):
+        with PIL.Image.open(io.BytesIO(file_store.read(name))) as stored:
+            return np.asarray(stored.convert("L"), np.uint8)
+    with PIL.Image.open(io.BytesIO(data)) as opened:
+        mask = _run(PIL.ImageOps.exif_transpose(opened))
+    buffer = io.BytesIO()
+    PIL.Image.fromarray(mask, mode="L").save(buffer, format="PNG")
+    file_store.save(name, buffer.getvalue())
+    return mask
+
+
+def rigid(soft: Pixels) -> Pixels:
+    """0 or 255: the product's solid body, without the thin strands (chain, cord, strap) that
+    lead to it. A strand is any part thinner than STRAND_SHARE of the product's thickest part;
+    the largest solid piece is kept, with its own edge pixels."""
+    solid = (soft > SOLID).astype(np.uint8)
+    if not solid.any():
+        return solid * 255
+    thickest = 2 * float(cv2.distanceTransform(solid, cv2.DIST_L2, 5).max())
+    size = max(3, int(round(thickest * STRAND_SHARE)) | 1)
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    opened = cv2.morphologyEx(solid, cv2.MORPH_OPEN, disk)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
+    if count <= 1:
+        return _largest(solid) * 255
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    # Every solid piece, not only the largest: a pendant of parts joined by thin links.
+    body = np.isin(labels, 1 + np.flatnonzero(areas >= PIECE_SHARE * areas.max())).astype(np.uint8)
+    if body.sum() < LEAST_BODY_SHARE * solid.sum():
+        return _largest(solid) * 255
+    # The body's own edge and short links between its pieces, which the opening took off,
+    # come back from the cut-out.
+    near = np.asarray(cv2.dilate(body, disk), np.uint8)
+    return np.asarray((solid & near) * 255, np.uint8)
+
+
+def _largest(mask: Pixels) -> Pixels:
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    if count <= 1:
+        return np.asarray(mask, np.uint8)
+    return np.asarray(labels == 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA])), np.uint8)
+
+
+def reaches_top_or_bottom(body: Pixels) -> bool:
+    """Whether the product's body reaches the photo's top or bottom edge (cut off there)."""
+    rows = np.flatnonzero(body.any(axis=1))
+    return bool(len(rows)) and (rows[0] <= EDGE or rows[-1] >= body.shape[0] - 1 - EDGE)
+
+
+def save_mask(mask: Pixels, name: str) -> str:
+    buffer = io.BytesIO()
+    PIL.Image.fromarray(mask.astype(np.uint8), mode="L").save(buffer, format="PNG")
+    return file_store.save(name, buffer.getvalue())
+
+
+def open_mask(key: str) -> Pixels:
+    with PIL.Image.open(io.BytesIO(file_store.read(key))) as stored:
+        return np.asarray(stored.convert("L"), np.uint8)

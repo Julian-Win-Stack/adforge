@@ -395,11 +395,37 @@ def draw_starting_picture(
             making="edited picture" if editing else "starting picture",
         )
 
-    key, ruling, repaired = product_repair.repair(
-        scene.job, key, checked(key), recheck=checked, colour=colour or ""
-    )
+    # Prototype (real product in scene): an edit of a picture holding the pasted real product
+    # gets the real product pasted again; the model redraw never runs on real pixels.
+    from .new_place_photo import holds_paste, measured, paste_into
+
+    pasted: dict[str, object] | None = None
+    if editing is not None and holds_paste(editing):
+        made_again = paste_into(editing, key, "edited-real.png")
+        if isinstance(made_again, str):
+            code_changes = (
+                *code_changes,
+                f"The product in this edit is the picture model's copy: code couldn't find it "
+                f"to paste the real product again ({made_again}).",
+            )
+        else:
+            key, pasted = made_again
+    if pasted is not None:
+        ruling, repaired = {**checked(key), **measured(pasted)}, None
+    else:
+        key, ruling, repaired = product_repair.repair(
+            scene.job, key, checked(key), recheck=checked, colour=colour or ""
+        )
     if repaired and repaired.get("line"):
         code_changes = (*code_changes, repaired["line"])
+    kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
+    if pasted is not None and editing is not None:
+        source_form = (editing.sent or {}).get("form") or {}
+        kept_form = {
+            **kept_form,
+            **{k: source_form[k] for k in ("how", "real_photo", "own_pixels") if k in source_form},
+            **pasted,
+        }
     return keep_picture(
         call,
         key,
@@ -408,7 +434,7 @@ def draw_starting_picture(
         ruling=ruling,
         photos=photos,
         colour=colour,
-        form=asdict(form) if isinstance(form, PictureEdit) else form.model_dump(),
+        form=kept_form,
         step=step,
         previous_picture=previous_picture,
         editing=editing,

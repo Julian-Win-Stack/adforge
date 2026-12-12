@@ -47,7 +47,8 @@ END = SceneStep.Kind.END_SCENE_PICTURE
 class UseShopPhoto(AdTool, PhotoFit):
     __doc__ = (
         "Start the scene from an original shop photo. "
-        f"{new_place_photo.FACT} A plain photo whose product reaches its top or bottom edge is "
+        f"{new_place_photo.FACT} {new_place_photo.IN_SCENE_FACT} "
+        "A plain photo whose product reaches its top or bottom edge is "
         "cut to the tall frame instead. Any other photo is cropped around a focus or its "
         "background extended to fit the tall frame: choose which in method. A photo needs 400 "
         "real pixels across the frame, counted before any sharpening. A photo below that line "
@@ -109,14 +110,22 @@ class UseShopPhoto(AdTool, PhotoFit):
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = self.photo(scene)
         laid = None
-        if new_place_photo.is_new_place(original, scene):
+        asked = self.real_product_in_scene
+        if asked and not new_place_photo.is_new_place(original, scene, asked):
+            return Refused(
+                f"Library photo {self.library_item} can't put the real product in the scene: "
+                "it needs a photo of the product alone whose product is whole in it (not cut "
+                "off at its top or bottom). Choose such a photo, or leave real_product_in_scene "
+                "off."
+            )
+        if new_place_photo.is_new_place(original, scene, asked):
             if not self.place(scene.product_setting):
                 return Refused(
-                    f"Library photo {self.library_item} is a plain photo, so code draws a place "
-                    "and light around the real product. Write them in place_and_light, or give "
-                    "the scene a product_setting."
+                    f"Library photo {self.library_item} is put in a scene drawn around the real "
+                    "product. Write the scene in place_and_light, or give the scene a "
+                    "product_setting."
                 )
-            laid = new_place_photo.laying(original, self.photo_width, self.photo_middle)
+            laid = self.laid(original)
             changes = [self.ignored_note(original), *(laid.changed if laid else ())]
         elif self.fit_used(original) is None:
             plain = new_place_photo.is_plain(original)
@@ -165,7 +174,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         # a new place, which is a paid picture.
         free = (
             not settings.QUALITY_CHECKS
-            and not new_place_photo.is_new_place(original, scene)
+            and not new_place_photo.is_new_place(original, scene, self.real_product_in_scene)
             and not (method is not None and real_photo.needs_extension(original.file, method))
             and not self.sharpens(scene.job, original)
         )
@@ -232,7 +241,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         method = self.fit_used(original)
         if laid is not None:
             detail: float = laid.own_pixels(measurement)
-        elif new_place_photo.is_new_place(original, scene):
+        elif new_place_photo.is_new_place(original, scene, self.real_product_in_scene):
             # A photo that can't be opened: making it gives the reason.
             return None
         else:

@@ -259,7 +259,10 @@ def small_in_frame_refusal(job: Job, ruling: dict[str, object] | None) -> str:
     from jobs.product_card import VIDEO_FACT
 
     small = _small(ruling)
-    if small is None or not is_tiny(job):
+    # Prototype (real product in scene, Julian Dec 11 2026): also for a starting picture that
+    # holds the shop's real product (pasted, or its own photo), whatever the product's size.
+    # Drawn pictures of products of 30 mm and more stay untouched.
+    if small is None or not (is_tiny(job) or (ruling or {}).get("real_product") is True):
         return ""
     return (
         f"Not filmed, nothing was charged. {_measured(*small)} {VIDEO_FACT} Film it one of two "

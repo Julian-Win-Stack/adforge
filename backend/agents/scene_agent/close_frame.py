@@ -2,9 +2,10 @@
 
 import io
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar
 
+import numpy as np
 import PIL.Image
 from pydantic import Field
 
@@ -16,7 +17,7 @@ from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.models import ModelCall
 from gateway.types import Image
-from jobs import notices, photo_quality, real_photo, sharpen
+from jobs import new_place, notices, photo_quality, real_photo, sharpen
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
 from . import lifecycle, new_place_photo
@@ -174,6 +175,7 @@ def _new_place_close_frame(
     cut = crop_with_pixels(
         picture.file, x, y, closeness=closeness, minimum_width=PORTRAIT_CLIP_WIDTH
     )
+    cut = _pasted_again(picture, form, x, y, closeness, cut)
     images = [whole, Image(label=_label(picture, x, y, closeness), key=cut.file)]
     if not (isinstance(own, int) and own > 0):
         return CloseFrame(images, _pixel_advice(cut, None))
@@ -185,6 +187,40 @@ def _new_place_close_frame(
     if across < PORTRAIT_CLIP_WIDTH:
         advice += " Small print and fine detail may be soft at that end of the move."
     return CloseFrame(images, advice + lowered)
+
+
+def _pasted_again(
+    picture: ProducedItem,
+    form: dict[str, object],
+    x: int,
+    y: int,
+    closeness: float,
+    cut: ClosePixels,
+) -> ClosePixels:
+    """Prototype (real product in scene): a closer cut of a picture holding the pasted real
+    product gets the real product pasted again at the larger size, from the photo's own pixels,
+    so it is not an enlarged, blurred copy. The cut as it is when the picture holds no paste."""
+    matrix, body, photo = form.get("matrix"), form.get("body_mask"), form.get("pasted_photo")
+    if not (matrix and isinstance(body, str) and body and isinstance(photo, str) and photo):
+        return cut
+    with PIL.Image.open(io.BytesIO(file_store.read(picture.file))) as opened:
+        size = opened.size
+    left, top, right, bottom = crop_box(size, x, y, closeness)
+    to_cut = np.asarray(
+        [
+            [size[0] / (right - left), 0, -left * size[0] / (right - left)],
+            [0, size[1] / (bottom - top), -top * size[1] / (bottom - top)],
+            [0, 0, 1],
+        ],
+        np.float32,
+    )
+    whole = np.vstack([np.asarray(matrix, np.float32), [0, 0, 1]])
+    again = new_place.paste_again(
+        photo, body, cut.file, (to_cut @ whole)[:2].astype(np.float32), name="close-frame-real.png"
+    )
+    if again is None:
+        return cut
+    return replace(cut, file=again[0])
 
 
 def _closest_keeping_own_pixels(

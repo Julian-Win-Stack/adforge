@@ -253,6 +253,11 @@ class CheckProductLook(AdTool):
         pictures: list[Image] = []
 
         def one(item: ProducedItem, starting: bool) -> dict[str, Any] | None:
+            from .scene_agent.new_place_photo import holds_paste
+
+            # Prototype (real product in scene): the model redraw never runs on real pixels.
+            if holds_paste(item):
+                return None
             step = item.step
             assert step is not None
             photos = evidence_photos(item if starting else item.made_from or item)
