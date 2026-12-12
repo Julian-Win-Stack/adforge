@@ -1414,26 +1414,86 @@ def _leftover(scene: Pixels, photo: Pixels, body: Pixels, real: Pixels) -> Pixel
     return np.asarray(grown & (real == 0), np.uint8)
 
 
-def _covered(scene: Pixels, hole: Pixels, keep_off: Pixels) -> Pixels:
-    """`hole` filled from the picture around it, with the grain of a nearby patch added back so
-    skin or cloth doesn't go flat; `keep_off` (the real body and the hole) is never a donor."""
+# A visible piece of the cover is copied from a patch of the same surface nearby, its weave or
+# grain lined up with the pixels around the piece, then shaded to the light there. Searched this
+# many times the piece's size away (at least COVER_LEAST_REACH px); compared over a ring this wide.
+COVER_REACH = 3
+COVER_LEAST_REACH = 40
+COVER_RING = 6
+# Shading (light and colour) is taken from the smooth fill at this blur; finer detail is the
+# donor patch's own.
+COVER_SHADE_BLUR = 4.0
+# The piece's outer pixels blend into the surface beside it over this many pixels.
+COVER_FEATHER = 2.0
+# The real body's soft edge lets this many pixels of what lies under it show: the texture
+# reaches this far under it.
+COVER_UNDER_EDGE = 3
+
+
+def _covered(scene: Pixels, hole: Pixels, keep_off: Pixels) -> Pixels | None:
+    """`hole` covered with the surface around it: under `keep_off` (the real body, pasted over
+    it later) a smooth fill; each visible piece copied from a nearby patch of the same surface
+    whose texture lines up with the ring around the piece, shaded like the smooth fill. None
+    when a visible piece has no clean patch near it (a smear would show)."""
     filled = cv2.inpaint(scene, hole * 255, 5, cv2.INPAINT_TELEA).astype(np.float32)
-    grain = scene.astype(np.float32) - cv2.GaussianBlur(scene, (0, 0), 1.5).astype(np.float32)
-    ys, xs = np.nonzero(hole)
-    span = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
-    blocked = cv2.dilate(np.maximum(keep_off, hole), np.ones((7, 7), np.uint8)) > 0
+    edge = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * COVER_UNDER_EDGE + 1,) * 2)
+    visible = (hole > 0) & (cv2.erode(keep_off, edge) == 0)
+    if not visible.any():
+        return np.asarray(np.clip(filled, 0, 255), np.uint8)
+    source = scene.astype(np.float32)
+    detail = source - cv2.GaussianBlur(source, (0, 0), COVER_SHADE_BLUR)
+    shade = cv2.GaussianBlur(filled, (0, 0), COVER_SHADE_BLUR)
+    taken = (np.maximum(keep_off, hole) > 0).astype(np.uint8)
+    blocked = cv2.dilate(taken, np.ones((3, 3), np.uint8)).astype(np.float32)
     height, width = hole.shape
-    best, best_bad = None, None
-    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (-1, -1), (1, -1), (-1, 1)):
-        oy, ox = dy * span, dx * span
-        sy, sx = np.clip(ys + oy, 0, height - 1), np.clip(xs + ox, 0, width - 1)
-        bad = int(blocked[sy, sx].sum())
-        if best_bad is None or bad < best_bad:
-            best, best_bad = (sy, sx), bad
     out = filled.copy()
-    if best is not None:
-        sy, sx = best
-        out[ys, xs] = filled[ys, xs] + grain[sy, sx]
+    ring_disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * COVER_RING + 1,) * 2)
+    count, labels = cv2.connectedComponents(visible.astype(np.uint8), connectivity=8)
+    for label in range(1, count):
+        piece = (labels == label).astype(np.uint8)
+        ys, xs = np.nonzero(piece)
+        top = max(0, int(ys.min()) - COVER_RING)
+        bottom = min(height, int(ys.max()) + COVER_RING + 1)
+        left = max(0, int(xs.min()) - COVER_RING)
+        right = min(width, int(xs.max()) + COVER_RING + 1)
+        box_piece = piece[top:bottom, left:right]
+        ring = (cv2.dilate(box_piece, ring_disk) > 0) & (taken[top:bottom, left:right] == 0)
+        used = ((box_piece > 0) | ring).astype(np.float32)
+        span = max(bottom - top, right - left)
+        reach = max(COVER_LEAST_REACH, COVER_REACH * span)
+        y0, y1 = max(0, top - reach), min(height, bottom + reach)
+        x0, x1 = max(0, left - reach), min(width, right + reach)
+        if y1 - y0 < bottom - top + 1 or x1 - x0 < right - left + 1:
+            return None
+        window = np.ascontiguousarray(detail[y0:y1, x0:x1])
+        if ring.any():
+            template = np.ascontiguousarray(detail[top:bottom, left:right])
+            mask = np.ascontiguousarray(np.repeat(ring.astype(np.float32)[:, :, None], 3, axis=2))
+            # Correlation, not difference: a flat patch would beat a textured one whose weave is
+            # a little off, and a flat cover is the smear this replaces.
+            likeness = cv2.matchTemplate(window, template, cv2.TM_CCORR_NORMED, mask=mask)
+            cost = 1.0 - np.nan_to_num(likeness, nan=-1.0)
+        else:
+            # A piece closed in by the product (a gap between its parts) has no surface around
+            # it to line up with: the nearest clean patch is taken.
+            rows = np.arange(y1 - y0 - (bottom - top) + 1, dtype=np.float32) + y0 - top
+            cols = np.arange(x1 - x0 - (right - left) + 1, dtype=np.float32) + x0 - left
+            cost = rows[:, None] ** 2 + cols[None, :] ** 2
+        overlap = cv2.matchTemplate(np.ascontiguousarray(blocked[y0:y1, x0:x1]), used, cv2.TM_CCORR)
+        cost[overlap > 0.5] = np.inf
+        if not np.isfinite(cost).any():
+            return None
+        dy, dx = np.unravel_index(int(np.argmin(cost)), cost.shape)
+        sy, sx = y0 + int(dy), x0 + int(dx)
+        patch = detail[sy : sy + bottom - top, sx : sx + right - left]
+        made = shade[top:bottom, left:right] + patch
+        # Distance from the surface left as it is (not from the product's side).
+        kept = (taken[top:bottom, left:right] == 0) & (box_piece == 0)
+        inside = cv2.distanceTransform((~kept).astype(np.uint8), cv2.DIST_L2, 3)
+        weight = np.clip(inside / COVER_FEATHER, 0.0, 1.0)[:, :, None]
+        here = out[top:bottom, left:right]
+        blend = weight * made + (1 - weight) * source[top:bottom, left:right]
+        out[top:bottom, left:right] = np.where(box_piece[:, :, None] > 0, blend, here)
     return np.asarray(np.clip(out, 0, 255), np.uint8)
 
 
@@ -1465,6 +1525,8 @@ def paste_anyway(
         return None, share
     # The fill is drawn from outside only: the copy under the real body is no source for it.
     clean = _covered(scene, hole | real, real) if hole.any() else scene
+    if clean is None:
+        return None, share
     pasted, _ = _pasted(photo, body, clean, matrix, agree=False, light=scene)
     return pasted, share
 
