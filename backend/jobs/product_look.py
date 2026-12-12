@@ -125,6 +125,8 @@ Answer each part from the photos and the page:
   measuring cut, each a share of the main part's longest side or of another named part, with
   a plain name that can be measured again on another picture ("arm width / cross height"),
   and its value as a number (0.24).
+- longest_side_mm: the main part's longest side in millimetres, as a number, from the page's
+  size or a size the photos make plain; null when neither says.
 
 Word rules: no soft or sales words (dainty, delicate, elegant, sleek and the like). For every
 shape fact say what it is and what it is not ("short and chunky, not slim"). Only what the
@@ -226,6 +228,7 @@ class WrittenLook(LookParts):
 
     use_line: str
     measures: list[Measure] = Field(default_factory=list)
+    longest_side_mm: float | None = None
 
 
 class _MeasureHandoff(Handoff):
@@ -515,7 +518,8 @@ def rewrite(
     job: Job, product: Product, photos: list[LibraryEntry], earlier: Written, differences: list[str]
 ) -> Written:
     """The look line written again from `earlier`'s parts and the differences its test
-    pictures showed, on the same measuring cut; the measures stay the first writing's."""
+    pictures showed, on the same measuring cut; the measures and the size stay the first
+    writing's."""
     again = _written(
         job,
         product,
@@ -526,7 +530,12 @@ def rewrite(
         earlier=earlier.parts,
         differences=differences,
     )
-    parts = again.parts.model_copy(update={"measures": earlier.parts.measures})
+    parts = again.parts.model_copy(
+        update={
+            "measures": earlier.parts.measures,
+            "longest_side_mm": earlier.parts.longest_side_mm,
+        }
+    )
     return Written(
         parts=parts,
         measuring=earlier.measuring,
@@ -693,7 +702,7 @@ class LookTest:
         self.error = ""
         self.real_cut = ""
 
-    def run(self) -> LookParts:
+    def run(self) -> WrittenLook:
         """The version to save: the first that passed; else, after an error in a test, the
         newest written; else the tested one with the fewest differences (the later one on a
         tie); with none tested, the first writing."""
@@ -979,14 +988,18 @@ def _measure_key(name: str) -> str:
     return " ".join(name.lower().replace("/", " / ").split())
 
 
-def _keep_unless_ready(product: Product, parts: LookParts) -> bool:
-    """Keep the parts and their look line as ready, never over a look line already ready
-    (the owner's correction may have saved one meanwhile). Whether they were kept."""
+def _keep_unless_ready(product: Product, written: WrittenLook) -> bool:
+    """Keep the written parts, their look line and the size as ready, never over a look line
+    already ready (the owner's correction may have saved one meanwhile). Whether they were
+    kept."""
     with transaction.atomic():
         kept = Product.objects.select_for_update().get(pk=product.pk)
         if kept.product_look_status == READY:
             return False
-        _keep(kept, LookParts.model_validate(parts.model_dump()))
+        kept.longest_side_mm = written.longest_side_mm
+        _keep(
+            kept, LookParts.model_validate(written.model_dump(include=set(LookParts.model_fields)))
+        )
     return True
 
 
@@ -1089,12 +1102,19 @@ def saved_parts(product: Product) -> LookParts | None:
 
 
 def _keep(product: Product, parts: LookParts) -> None:
-    """Save `parts` and the look line they join into, as ready. The look line is always the
-    saved parts joined."""
+    """Save `parts` and the look line they join into, as ready, with the size as it is on
+    `product`. The look line is always the saved parts joined."""
     product.product_look_parts = parts.model_dump()
     product.product_look = joined(parts)
     product.product_look_status = READY
-    product.save(update_fields=["product_look_parts", "product_look", "product_look_status"])
+    product.save(
+        update_fields=[
+            "product_look_parts",
+            "product_look",
+            "product_look_status",
+            "longest_side_mm",
+        ]
+    )
 
 
 def _failed(product: Product, why: str) -> None:
@@ -1114,4 +1134,5 @@ def clear(product: Product) -> list[str]:
     product.product_look = ""
     product.product_look_parts = {}
     product.product_look_status = ""
-    return ["product_look", "product_look_parts", "product_look_status"]
+    product.longest_side_mm = None
+    return ["product_look", "product_look_parts", "product_look_status", "longest_side_mm"]

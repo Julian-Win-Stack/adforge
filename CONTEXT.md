@@ -352,8 +352,11 @@ A member of the ad's cast. A voice change can require refilming the scenes that 
 _Avoid_: Avatar, actor, character, persona
 
 **Product size**:
-How big the product is, judged from the photos: tiny (fits on a fingertip), handheld, or large (can't be held). Decides the pose.
+How big the product is, judged from the photos: tiny (fits on a fingertip), handheld, or large (can't be held). Decides the pose. Not the same as a **tiny product**, which is decided by the look line writer's number in millimetres and decides what the Producer is told about the picture and video models.
 _Avoid_: Scale, dimensions, category
+
+**Tiny product**:
+A product whose main part's longest side, as the look line's **writer** read it from the page or the photos, is above 0 and under 30 mm (`jobs/tiny_product.py:is_tiny`). No number means not tiny. For a tiny product the Producer is told, right after the Look line, that the picture model draws it exactly only in a close frame and that the video model thins it within seconds unless it is bigger in the frame or the clip's last frame is pinned. Unlike **product size**, it is a measured number, not a judged class, and it does not decide the pose.
 
 **Pose**:
 How the presenter is placed with the product in a scene's starting picture.
