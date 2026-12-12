@@ -75,10 +75,20 @@ function clock(seconds: number) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}${rest}`;
 }
 
+/** The kept part in plain words: "middle" as it comes, "center" as "middle", and a
+ * fraction across the picture (0 left, 1 right) as its side. */
+function partWords(part: string | number) {
+  const words = String(part).trim();
+  if (/^cent(er|re)$/i.test(words)) return "middle";
+  const across = Number(words);
+  if (words === "" || Number.isNaN(across)) return words || "middle";
+  return across < 1 / 3 ? "left side" : across > 2 / 3 ? "right side" : "middle";
+}
+
 /** An owner footage clip in the owner's words: "Your video 1 · 0:12 to 0:14 · middle of the
  * picture · sound off". */
 export function ownerFootageLine({ video, start, end, part, sound }: OwnerFootage) {
-  const kept = /picture/i.test(part) ? part : `${part} of the picture`;
+  const kept = /picture/i.test(part) ? part : `${partWords(part)} of the picture`;
   return [
     `Your video ${video}`,
     `${clock(start)} to ${clock(end)}`,

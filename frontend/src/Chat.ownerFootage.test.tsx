@@ -74,4 +74,10 @@ test("the line follows the seconds, the part and the sound it was given", () => 
   expect(
     ownerFootageLine({ video: 1, start: 0, end: 4, part: "top of the picture", sound: false }),
   ).toBe("Your video 1 · 0:00 to 0:04 · top of the picture · sound off");
+  expect(ownerFootageLine({ video: 1, start: 1, end: 2, part: "center", sound: false })).toBe(
+    "Your video 1 · 0:01 to 0:02 · middle of the picture · sound off",
+  );
+  expect(ownerFootageLine({ video: 1, start: 1, end: 2, part: "0.2", sound: false })).toBe(
+    "Your video 1 · 0:01 to 0:02 · left side of the picture · sound off",
+  );
 });
