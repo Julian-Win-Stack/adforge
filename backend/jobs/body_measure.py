@@ -50,7 +50,8 @@ tight box around the product's main part (leaving out a chain, cord or strap), i
 0-1000 numbers.
 
 Then say whether the product's real longest side can be read off this picture: yes only when
-its whole main part is inside the picture with nothing in front of it, its longest side lies
+its whole main part is inside the picture with nothing hiding the ends of its longest side
+(a finger resting on it elsewhere is fine), its longest side lies
 roughly flat to the camera (not pointing toward or away from it), and it keeps its own shape
 (not a soft thing whose shape comes from the body or hands wearing or holding it). Give a short
 reason either way. If no person wears or holds the product, say person "none"."""
