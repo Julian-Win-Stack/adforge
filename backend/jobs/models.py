@@ -919,6 +919,12 @@ class Scene(models.Model):
         blank=True, help_text="Verified owner request for this shot."
     )
     owner_shot_permissions = models.PositiveSmallIntegerField(default=0, db_default=0)
+    owner_video = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="The chat number of the owner's video this scene plays a stretch of, as it "
+        "was filmed (an owner footage shot); null for a drawn or filmed scene.",
+    )
     reused_product_view = models.BooleanField(default=False, db_default=False)
     product_motion = models.CharField(max_length=9, blank=True, default="")
     silent = models.JSONField(

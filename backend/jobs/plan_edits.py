@@ -381,6 +381,7 @@ def scene_plan(scene: Scene) -> ScenePlan:
                 "draw_reason": scene.draw_reason,
                 "owner_shot_quote": scene.owner_shot_quote,
                 "owner_shot_permissions": scene.owner_shot_permissions,
+                "owner_video": scene.owner_video,
             }
         )
     return ScenePlan.model_validate(fields)

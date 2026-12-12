@@ -137,6 +137,7 @@ from .one_agent_pictures import (
     UseShopPhoto,
 )
 from .one_agent_scenes import DrawScenePicture, SetOwnerPart
+from .owner_footage import UseOwnerFootage
 from .plan_card import ChangeIdeas, OneAgentShowPlanCard, TakeOwnersIdea
 from .plan_tools import OneAgentWritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
@@ -329,6 +330,7 @@ PRODUCER = Agent(
         FilmScene,
         KeepSceneClip,
         ReuseSceneClip,
+        UseOwnerFootage,
         GiveUpScene,
         DropAd,
         BringBackAd,

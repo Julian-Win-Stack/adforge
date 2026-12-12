@@ -482,7 +482,9 @@ def _left_for_ad(session: Session, job: Job, *, numbered_ads: bool) -> _Left | N
         missing = [
             scene.number
             for scene in scenes
-            if scene.kind != Scene.Kind.TEXT and scene.current_picture() is None
+            if scene.kind != Scene.Kind.TEXT
+            and scene.owner_video is None
+            and scene.current_picture() is None
         ]
         prefix = f"{ad}, " if numbered_ads else ""
         if not missing:

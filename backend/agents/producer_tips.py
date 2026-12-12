@@ -19,7 +19,7 @@ from .plan_words import planned_lines
 
 PAGE_TOOLS = frozenset(("read_page", "use_photos", "see_page"))
 PLAN_TOOLS = frozenset(("write_plan", "edit_scene", "add_scene", "remove_scene"))
-SCENE_END_TOOLS = frozenset(("keep_clip", "give_up", "reuse_clip"))
+SCENE_END_TOOLS = frozenset(("keep_clip", "give_up", "reuse_clip", "use_owner_footage"))
 TIP_TOOLS = PAGE_TOOLS | PLAN_TOOLS | SCENE_END_TOOLS | {"show_plan_card", "change_ideas"}
 _ADVICE_HEADING = "\n\nAdvice for the step starting now\n\n"
 EARLY_SCENE_ADVICE: tuple[playbooks.Playbook, ...] = ("product-shot", "setting-the-scene")

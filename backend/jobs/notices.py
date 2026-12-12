@@ -327,6 +327,11 @@ TOO_FEW_FILMED_SCENES = _developer("too_few_filmed_scenes", failure=False)
 AD_LOUDNESS_NOT_MEASURED = _developer("ad_loudness_not_measured")
 # A product-shots clip shorter than its scene's planned length, so the ad is shorter.
 CLIP_SHORTER_THAN_PLANNED = _developer("clip_shorter_than_planned")
+# Code fitted an owner footage shot (spec #1608): its end to the video's length, or a part of
+# the picture the video has no room to move toward back to the middle.
+OWNER_FOOTAGE_FITTED = _developer("owner_footage_fitted", failure=False)
+# ffmpeg couldn't cut the stretch of the owner's video asked for.
+OWNER_FOOTAGE_CUT_FAILED = _developer("owner_footage_cut_failed")
 # No clear beat in a product-shots ad's music, so it is cut at the planned lengths (#773).
 BEATS_NOT_FOUND = _developer("beats_not_found")
 # An earlier track was too short for a music-only ad's full timeline.

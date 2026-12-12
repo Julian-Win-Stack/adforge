@@ -45,7 +45,7 @@ from . import free_ads, page_video_watch, plan_words
 from .loop import Refused
 from .models import PLAN_DETAIL, PLAN_SCENE_BOXES, REPLAN_GO, ToolCall
 from .plan_card import LENGTH_TARGET, OWNER_LENGTH, face_kind
-from .producer_common import AdTool, _with_its_page, whole_ad_reminder
+from .producer_common import AdTool, _with_its_page, unknown_owner_videos, whole_ad_reminder
 from .replan_go import owner_wrote_since_first_plan
 
 
@@ -301,6 +301,15 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 checked.problems.extend(
                     real_photo_first_problems(planned, checking=photo_asked, reused=reused_views)
                 )
+            checked.problems.extend(
+                unknown_owner_videos(
+                    call,
+                    {
+                        number: getattr(scene, "owner_video", None)
+                        for number, scene in enumerate(self.scenes, 1)
+                    },
+                )
+            )
             if own_length_advice:
                 checked.warnings.append(own_length_advice)
             key_moment = self._key_moment(job, kept, checked, key_moment)
@@ -1063,6 +1072,7 @@ def _earlier_choices(job: Job) -> dict[int, dict[str, Any]]:
             "distance": previous.distance or None,
             "photo_showing_shot": photo_showing_shot_saved(previous.photo_showing_shot),
             "draw_reason": previous.draw_reason,
+            "owner_video": previous.owner_video,
         }
     return choices
 

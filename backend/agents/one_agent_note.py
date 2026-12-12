@@ -8,6 +8,7 @@ from django.db.models import Q
 
 from jobs import auto_fix, cast, library_items, product_card, script_words, work
 from jobs.card_parts import CardParts, PartKind
+from jobs.library import OWNER_FOOTAGE
 from jobs.models import AgentFixTry, Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
 from . import reusable_media
@@ -222,6 +223,12 @@ def _scene_state(
                 )
                 if failure:
                     states.append(f"Try {attempt.number} failed: {_short(failure, words=12)}.")
+    if not states and scene.owner_video is not None:
+        # Planned as the owner's own footage: nothing is drawn or filmed for it.
+        return [
+            f"Plays owner video {scene.owner_video} as filmed: nothing is drawn or filmed for it.",
+            *saved_labels,
+        ]
     if not states:
         states.append("Not made.")
     states.extend(saved_labels)
@@ -306,6 +313,8 @@ def _tries_left(used: int, *, running: bool) -> str:
 
 
 def _clip_finding(clip: ProducedItem) -> str:
+    if OWNER_FOOTAGE in (clip.sent or {}):
+        return "the owner's own footage, not checked"
     ruling = clip.ruling or {}
     verdict = ruling.get("verdict")
     if verdict == "fail":

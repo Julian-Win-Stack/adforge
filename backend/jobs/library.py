@@ -522,6 +522,11 @@ class SentList(_Shape):
         return self
 
 
+# The sent list's one key for a clip cut from a video the owner sent, as it was filmed:
+# {"video", "start", "end", "part", "sound"} (agents/owner_footage.py).
+OWNER_FOOTAGE = "owner_footage"
+
+
 def keep_sent_list(item: ProducedItem, sent: SentList) -> None:
     """Keep `sent` on the clip `item`: every clip and every try carries its own. Each of its
     pictures gets a card-size copy, for the scene's card in the chat."""
@@ -536,8 +541,13 @@ def keep_sent_list(item: ProducedItem, sent: SentList) -> None:
 
 
 def sent_list_of(item: ProducedItem) -> SentList | None:
-    """What the clip `item` was sent, read back through its schema; None when not recorded."""
-    return None if item.sent is None else SentList.model_validate(item.sent, context=_STORED)
+    """What the clip `item` was sent, read back through its schema; None when not recorded,
+    and for the owner's own footage, which was sent to no model (OWNER_FOOTAGE)."""
+    return (
+        None
+        if item.sent is None or OWNER_FOOTAGE in item.sent
+        else SentList.model_validate(item.sent, context=_STORED)
+    )
 
 
 def lock_picture_positions(product_id: UUID) -> Product:
