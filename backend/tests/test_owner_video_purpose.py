@@ -12,6 +12,7 @@ from gateway.fake import FakeModel, turn
 from gateway.types import BlockedBySafetyFilter, ModelRequest
 from jobs.library import LookFrame, library_of, watch_of
 from jobs.models import Job
+from jobs.watcher import as_filmed
 
 from .conftest import handoffs, results_of
 from .test_product_videos import tiny_mp4  # noqa: F401
@@ -141,9 +142,10 @@ def test_an_owner_video_over_the_watch_limit_tells_the_owner_to_send_a_shorter_o
         "I'm carrying on without it."
     )
     assert notices == [expected]
+    attachment = Attachment.objects.get(kind=Attachment.Kind.VIDEO)
     assert results_of("add_to_library")[-1] == (
         "Failed: nothing was added to the library.\n"
-        f"Owner video 1: owner notice: {expected}\n"
+        f"Owner video 1: owner notice: {expected} {as_filmed(attachment, watched=False)}\n"
         "Owner video 1: their video is left out of the library: "
         "It is 2 s long, over the 1 s the app watches."
     )

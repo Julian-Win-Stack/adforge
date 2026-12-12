@@ -83,7 +83,6 @@ LIMIT_WORDS = [
     ("Exact length", ["seconds long", "length of the ad", "shorter ad", "longer ad"]),
     ("Stop a clip", ["stop filming", "stop a clip"]),
     ("Side-by-side", ["side-by-side", "side by side", "versions"]),
-    ("footage", ["footage", "my video"]),
     ("reference ad by link", ["reference ad link", "reference ad by link"]),
     ("more than five product links", ["more than five product links", "six product links"]),
 ]

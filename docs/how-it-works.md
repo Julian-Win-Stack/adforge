@@ -119,6 +119,7 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    words) or "action shot" (product moves freely, no end picture for the words). Only a blank is
    refused; a words shot's clip answer repeats the listed words and says to go closer or hold
    the camera still if letters slipped. A watched moment of a video the owner sent goes with the examples; the shop's page videos are for watching only and never reach filming.
+   **Owner footage shot.** When the owner asks for their own video in the ad, `use_owner_footage` skips drawing and filming: code cuts the stretch they named (or the Producer picked from the watched moments), fills the tall frame from the middle or the part asked for, keeps the video's own sound only when asked, and keeps the result as the scene's clip, with no paid call and no check (`backend/agents/owner_footage.py`, `backend/jobs/owner_footage.py`). The Producer learns it can do this where an owner video arrives: the `add_to_library` answer for a watched video, and for a video too long to watch, which still plays when the owner names the seconds (`backend/jobs/watcher.py:as_filmed`).
    Code builds every H3 request in three labeled parts. The shot starts with `[Shot 1]`
    and gives the starting description, camera term and framing when supplied, the
    continuous-shot instruction, actions, speech, and what must stay the same. The ad's
@@ -301,7 +302,7 @@ keeps its short reminders.
 | The Ideas card is shown | `show_plan_card` | Sound. If the full page did not bring them, people tips for ideas that show a person and talking-scene tips for ideas with a spoken line |
 | A plan is saved | `write_plan` | Checking, plus any people or talking-scene tips the chat has yet to receive for scenes with a person or a line |
 | An edit or addition introduces a new kind of scene | `edit_scene` or `add_scene` | The relevant scene tips the chat has yet to receive |
-| The last scene is kept, reused or given up | `keep_clip`, `reuse_clip` or `give_up` | Editing, plus sound if still due |
+| The last scene is kept, reused or given up | `keep_clip`, `reuse_clip`, `use_owner_footage` or `give_up` | Editing, plus sound if still due |
 | A saved plan or edit leaves every scene ready for editing | `write_plan`, `edit_scene`, `add_scene` or `remove_scene` | Editing, plus sound if still due |
 
 A summary keeps the tip pages that are still in view. Its recovery note restores any missing

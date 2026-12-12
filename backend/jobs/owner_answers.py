@@ -196,7 +196,15 @@ def _videos(
             if frames
             else ""
         )
-        said.append(f"Their video is page video {video.position}, watched: {moments}.{looks}")
+        attachment = watcher.owner_video_attachment(job, video.file)
+        filmed = (
+            f" {watcher.as_filmed(attachment, watched=True, moments=bool(watch.moments))}"
+            if attachment
+            else ""
+        )
+        said.append(
+            f"Their video is page video {video.position}, watched: {moments}.{looks}{filmed}"
+        )
         watched.append(video)
     return watched, said
 
