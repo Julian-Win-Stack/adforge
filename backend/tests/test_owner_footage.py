@@ -527,6 +527,6 @@ def test_a_watched_owner_video_comes_with_the_fact_that_it_can_play_as_filmed(
     told = results_of("add_to_library")[0]
     assert "watched: moments 1 to 1" in told
     assert "use_owner_footage with owner video 1" in told
-    assert "exactly as filmed" in told
+    assert "as it was filmed, cut to the tall frame" in told
     # The difference the Producer can tell the owner: a piece is only a movement reference.
     assert "movement reference" in told

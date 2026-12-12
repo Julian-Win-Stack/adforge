@@ -994,22 +994,22 @@ def _too_long(job: Job, video: ProductVideo) -> str:
     return f"The product's video {video.position} is {length} the app watches, so it is left out."
 
 
-def as_filmed(attachment: Attachment, *, watched: bool) -> str:
+def as_filmed(attachment: Attachment, *, watched: bool, moments: bool = True) -> str:
     """The Producer's fact, told when an owner video arrives (spec #1608): a stretch of it can
     play in the ad as it was filmed when the owner asks, which a movement reference can't."""
     tool = f"use_owner_footage with owner video {messages.owner_video_number(attachment)}"
-    if not watched:
+    if not watched or not moments:
         return (
-            "A stretch of it can still play in the ad exactly as filmed when the owner asks for "
-            f"it and names the seconds: {tool}. It has no moments to pick seconds from, so "
-            "without the owner's seconds, ask them which."
+            "A stretch of it can still play in the ad as it was filmed, cut to the tall frame, "
+            f"when the owner asks for it and names the seconds: {tool}. It has no moments to "
+            "pick seconds from, so without the owner's seconds, ask them which."
         )
     return (
-        "When the owner asks for their footage in the ad, a stretch of it can play exactly as "
-        f"filmed: {tool}, at the seconds the owner names, or ones you pick from its moments "
-        "and tell them. The video model isn't involved, so the frames are the owner's own. A "
-        "moment sent to the video model is different: only a movement reference, because the "
-        "model films a new clip that moves alike."
+        "When the owner asks for their footage in the ad, a stretch of it can play as it was "
+        f"filmed, cut to the tall frame: {tool}, at the seconds the owner names, or ones you "
+        "pick from its moments and tell them. The video model isn't involved, so the frames "
+        "are the owner's own. A moment sent to the video model is different: only a movement "
+        "reference, because the model films a new clip that moves alike."
     )
 
 
