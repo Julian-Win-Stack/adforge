@@ -188,6 +188,7 @@ NO_IDS_IN_JSON: set[tuple[Model, str]] = {
             "product_card_attempts",
             "product_card_corrected_lines",
             "product_look_parts",
+            "product_guides",
             "warnings",
             "legacy_job_inputs",
         )

@@ -27,6 +27,7 @@ from jobs import (
     job_locks,
     library_items,
     notices,
+    product_guides,
     product_look,
     step_lines,
 )
@@ -611,6 +612,12 @@ def draw_shot(step: SceneStep) -> ProducedItem:
             PANEL_LINE.format(number=len(photos) + 1),
             *(photo.line for photo in [*others, *cast]),
         ]
+        # A tiny product's enlarged real main part goes last, for its shape (#1625).
+        guides = product_guides.for_drawing(
+            scene.job, (photo.library_number for photo in photos), len(files)
+        )
+        lines.extend(product_guides.lines(guides, len(files) + 1))
+        files.extend(guide.file for guide in guides)
         description, *rest = _shot_lines(each, "shot")
         prompt = with_ad_look(
             scene.job,
