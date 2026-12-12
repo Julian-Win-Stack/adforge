@@ -39,6 +39,8 @@ CLIP_MOTION_NEW_PARAGRAPH = (
 # Changed on purpose for #658, approved by Julian Nov 14, 2026: a hidden or turned-away
 # part can look a different shape; only clearly visible faults fail the product check.
 # #708 (Julian Nov 17, 2026): shape, colour and extra pieces only; no print or behaviour check.
+# #1620 (Julian Dec 11, 2026): one "Not a fault" bullet added, a shiny surface turning dark or
+# black; every other line unchanged.
 def test_a_clip_with_its_sent_list_is_judged_with_the_judge_briefs_words() -> None:
     pinned = Path(__file__).parent / "fixtures" / "clip_judge_product_check.txt"
     assert clip_judge.PRODUCT_CHECK == pinned.read_text()
@@ -95,14 +97,15 @@ def test_everything_the_clip_judge_is_told_is_the_version_its_rulings_name() -> 
     # (Julian Oct 30 02:57): the first question's two "not shown" verdicts, DETAIL_LEFT_OUT.
     # #693 (Julian Nov 16, 2026): retire the owner-change question and MOTION call.
     # #708 (Julian Nov 17, 2026): narrow PRODUCT and its answer notes; keep PASS_THROUGH.
-    assert clip_judge.wording_version() == "e8caf3ccda"
+    # #1620 (Julian Dec 11, 2026): a shiny surface turning dark is not a fault.
+    assert clip_judge.wording_version() == "b2b2d12025"
     # #514 (#520): scene-agent reference labels and colour rule.
-    assert clip_judge.wording_version(scene=True) == "e832cb3ae4"
+    assert clip_judge.wording_version(scene=True) == "78d1d9a028"
     # #327: talking clips expect a moving mouth.
     assert clip_judge.TALKING_SCENE_CONTEXT == (
         "The woman talks on camera in this clip; her mouth moving is expected."
     )
-    assert clip_judge.wording_version(scene=True, talking=True) == "7dcbb1c8bb"
+    assert clip_judge.wording_version(scene=True, talking=True) == "7cf3047f56"
 
 
 # A table, chart or diagram is a chart, and a line-up shows this product itself as a picture

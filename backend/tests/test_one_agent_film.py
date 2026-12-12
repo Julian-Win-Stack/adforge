@@ -17,6 +17,7 @@ from agents.one_agent_filming import (
     FILM_PICTURE_HELP,
     FILM_SECONDS_HELP,
     REUSE_CLIP_RULE,
+    SHINY_DARK_FACT,
     FilmScene,
 )
 from agents.producer import PRODUCER
@@ -532,6 +533,7 @@ def test_clip_lengths_are_fitted_and_the_agent_can_end_a_run_with_no_clip(
     tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
     film_tool = tools["film"]
     assert FILM_FIRST_LOOK_RULE in film_tool.description
+    assert SHINY_DARK_FACT in film_tool.description
     assert "Start independent films in one turn." not in film_tool.description
     fields = film_tool.arguments.model_fields
     assert fields["picture"].description == FILM_PICTURE_HELP

@@ -287,14 +287,24 @@ STOPPED_BEFORE_FILMING = (
 )
 
 
+# Julian, Dec 11 2026 (#1620): told where the Producer reads a finished clip's frames.
+SHINY_DARK_FACT = (
+    "A shiny surface (polished metal, glass, a mirror finish) can turn dark or black in some "
+    "frames, even to the end of the clip, because it mirrors what is in front of it and goes "
+    "dark when the light on it is blocked. That is how a real one looks on camera, not "
+    "something wrong, so keep those seconds and don't film again for it. The shop owner's "
+    "words decide when they ask for it gone."
+)
+
+
 class FilmScene(AdTool):
     __doc__ = (
         "Film from the scene's starting picture or example library pictures in the background. "
         "A video moment chosen with set_references goes with example pictures. Code uses the "
         "boxes to write the request in the video model's labeled format. It adds the reference, "
         "product lock, the ad's clip look and the scene's speech or no-speech instructions. "
-        f"You'll see the frames, checks and words heard as each clip finishes. {SIDE_RULE} "
-        + FILM_FIRST_LOOK_RULE
+        f"You'll see the frames, checks and words heard as each clip finishes. {SHINY_DARK_FACT} "
+        f"{SIDE_RULE} " + FILM_FIRST_LOOK_RULE
     )
 
     name = "film"
@@ -1045,7 +1055,7 @@ class _SeenFirst(BaseModel):
         default="",
         description="Write what happens in the try you keep, second by second as seen in its "
         "frames. Say when the action starts, when it is over and what looks wrong. Fill the "
-        "boxes below from what you see here.",
+        f"boxes below from what you see here. {SHINY_DARK_FACT}",
     )
     action_over_at: FiniteFloat | None = Field(
         default=None,

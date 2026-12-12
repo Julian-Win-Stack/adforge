@@ -31,17 +31,29 @@ from evals.cases import FOLDER, BadCase, half_for, load
 
 QUESTION = "clip_product"
 MODEL = "gpt-6.2-sol"
-# #708 (Nov 17): only shape, colour and extra pieces; sha256, first 12. The saved ruling's
-# full wording version identifies this check, including talking and scene-reference variants.
-# When the check changes again, keep these versions mapped to this hash for saved exports.
-JUDGE = "PRODUCT_CHECK sha256:f3aefb7e2381"
+# #1620 (Dec 11): a shiny surface turning dark is not a fault; sha256, first 12. The saved
+# ruling's full wording version identifies this check, including talking and scene-reference
+# variants. When the check changes again, move these versions to EARLIER_JUDGES.
+JUDGE = "PRODUCT_CHECK sha256:09d46e924d64"
 JUDGE_WORDING_VERSIONS = {
-    "e8caf3ccda",
-    "8dd5dbe88d",
-    "a6b8a5d83d",
-    "e832cb3ae4",
-    "7dcbb1c8bb",
-    "e34d7516ea",
+    "14b9a3ee15",
+    "5a0a973c46",
+    "7302aeaa6f",
+    "78d1d9a028",
+    "7cf3047f56",
+    "b2b2d12025",
+}
+# Earlier checks, kept so saved exports name the words that judged them.
+EARLIER_JUDGES = {
+    # #708 (Nov 17): only shape, colour and extra pieces.
+    "PRODUCT_CHECK sha256:f3aefb7e2381": {
+        "e8caf3ccda",
+        "8dd5dbe88d",
+        "a6b8a5d83d",
+        "e832cb3ae4",
+        "7dcbb1c8bb",
+        "e34d7516ea",
+    },
 }
 # Keep historical exports' attribution when their ruling predates the smaller question.
 PREVIOUS_JUDGE = "PRODUCT_CHECK sha256:ba5257f30f47"
@@ -84,6 +96,16 @@ def build(
     return cases
 
 
+def _judge(wording: object) -> str:
+    """The product check's words named by a saved ruling's wording version."""
+    if wording in JUDGE_WORDING_VERSIONS:
+        return JUDGE
+    for judge, versions in EARLIER_JUDGES.items():
+        if wording in versions:
+            return judge
+    return PREVIOUS_JUDGE
+
+
 def _verdict(clip: dict[str, Any], day: str) -> dict[str, str] | None:
     """The product check's saved answer, or None when it never ran on this clip."""
     ruling = clip.get("ruling") or {}
@@ -95,7 +117,7 @@ def _verdict(clip: dict[str, Any], day: str) -> dict[str, str] | None:
     return {
         "verdict": said,
         "reason": " ".join(faults),
-        "judge": JUDGE if ruling.get("wording") in JUDGE_WORDING_VERSIONS else PREVIOUS_JUDGE,
+        "judge": _judge(ruling.get("wording")),
         "model": MODEL,
         "at": day,
     }

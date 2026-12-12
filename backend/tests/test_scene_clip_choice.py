@@ -12,7 +12,12 @@ from rest_framework.test import APIClient
 
 from agents import pause, tasks
 from agents.models import ToolCall
-from agents.one_agent_filming import GIVE_UP_ADVICE, KEEP_CLIP_RULE, KEY_MOMENT_HELP
+from agents.one_agent_filming import (
+    GIVE_UP_ADVICE,
+    KEEP_CLIP_RULE,
+    KEY_MOMENT_HELP,
+    SHINY_DARK_FACT,
+)
 from agents.scene_agent.keep_clip import CLEAN_SECONDS_HELP
 from chat.models import Attachment, Session
 from gateway.fake import FakeModel, turn
@@ -98,6 +103,8 @@ def test_the_producer_fits_clean_seconds_and_keeps_the_clip(
     tool = tools["keep_clip"]
     assert "clean_seconds" in tool.arguments.model_json_schema()["required"]
     fields = tool.arguments.model_fields
+    # A shiny surface going dark is told where the Producer says what looks wrong (#1620).
+    assert SHINY_DARK_FACT in (fields["seen_in_frames"].description or "")
     assert fields["clean_seconds"].description == CLEAN_SECONDS_HELP
     assert fields["key_moment_seconds"].description == KEY_MOMENT_HELP
     assert KEEP_CLIP_RULE in tool.description
