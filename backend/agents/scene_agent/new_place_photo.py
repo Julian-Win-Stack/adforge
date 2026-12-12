@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
+import numpy as np
 import PIL.Image
 
 from agents.loop import Refused
@@ -130,6 +131,17 @@ class Laying:
         return asked and width < self.placed.width and width * height <= sharpen.MOST_PIXELS
 
 
+def _reaches_sides(original: library.LibraryEntry, cut_out: bool) -> bool:
+    """Whether the product reaches the photo's left or right edge: by the cut-out model's body
+    for the real product in a scene (any background), else by the plain background."""
+    if not cut_out:
+        return real_photo.touches_left_or_right(original.file)
+    body = product_cut_out.rigid(product_cut_out.soft_mask(original.file))
+    columns = np.flatnonzero(body.any(axis=0))
+    edge = product_cut_out.EDGE
+    return bool(len(columns)) and (columns[0] <= edge or columns[-1] >= body.shape[1] - 1 - edge)
+
+
 def laying(
     original: library.LibraryEntry,
     width: int | None,
@@ -147,7 +159,7 @@ def laying(
     percent = min(max(asked, least), MOST_WIDTH)
     if percent != asked:
         changed.append(f"Code set photo_width to {percent}.")
-    if percent < MOST_WIDTH and real_photo.touches_left_or_right(original.file):
+    if percent < MOST_WIDTH and _reaches_sides(original, least < LEAST_WIDTH):
         percent = MOST_WIDTH
         changed.append(
             f"Code laid library photo {original.number} across the full width, because the "

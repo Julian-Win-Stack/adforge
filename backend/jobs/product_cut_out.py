@@ -34,6 +34,12 @@ STRAND_SHARE = 0.25
 # When the solid body left after the strands are dropped is under this share of the whole
 # cut-out, the product is all strands (a chain bracelet): the whole cut-out is kept.
 LEAST_BODY_SHARE = 0.2
+# A thin part shorter than this share of the body's longer side is a link, tail or prong.
+SHORT_SHARE = 0.5
+# A strand's width: the smallest disk that opens all but this share of it away.
+STRAND_LEFT = 0.1
+# A part of a strand this many times its width or more is a bail or a ring, kept as product.
+THICKER = 1.6
 # Solid pieces smaller than this share of the largest are specks or a clasp.
 PIECE_SHARE = 0.1
 # A product's body within this many pixels of the photo's top or bottom edge reaches it.
@@ -88,15 +94,19 @@ def soft_mask(key: str) -> Pixels:
 
 
 def rigid(soft: Pixels) -> Pixels:
-    """0 or 255: the product's solid body, without the thin strands (chain, cord, strap) that
-    lead to it. A strand is any part thinner than STRAND_SHARE of the product's thickest part;
-    the largest solid piece is kept, with its own edge pixels."""
+    """0 or 255: the product without the strand (chain, cord, strap) that leads out of it.
+
+    The body is every solid piece left when parts thinner than STRAND_SHARE of the product's
+    thickest part are opened away. A thin part that is short next to the body (a link between
+    parts, a tail, a prong) is product and kept whole. A long thin part is a strand: only its
+    part next to the body that is clearly thicker than the strand itself (a bail, a clasp
+    ring) is kept, up to where it thins to the strand."""
     solid = (soft > SOLID).astype(np.uint8)
     if not solid.any():
         return solid * 255
     thickest = 2 * float(cv2.distanceTransform(solid, cv2.DIST_L2, 5).max())
     size = max(3, int(round(thickest * STRAND_SHARE)) | 1)
-    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    disk = _disk(size)
     opened = cv2.morphologyEx(solid, cv2.MORPH_OPEN, disk)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
     if count <= 1:
@@ -106,10 +116,47 @@ def rigid(soft: Pixels) -> Pixels:
     body = np.isin(labels, 1 + np.flatnonzero(areas >= PIECE_SHARE * areas.max())).astype(np.uint8)
     if body.sum() < LEAST_BODY_SHARE * solid.sum():
         return _largest(solid) * 255
-    # The body's own edge and short links between its pieces, which the opening took off,
-    # come back from the cut-out.
-    near = np.asarray(cv2.dilate(body, disk), np.uint8)
-    return np.asarray((solid & near) * 255, np.uint8)
+    ys, xs = np.nonzero(body)
+    body_side = max(int(xs.max() - xs.min()), int(ys.max() - ys.min())) + 1
+    # The body's own edge, which the opening rounded off, comes back from the cut-out.
+    kept = np.asarray(solid & np.asarray(cv2.dilate(body, disk), np.uint8), np.uint8)
+    thin = np.asarray(solid & (1 - kept), np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(thin)
+    touching = np.asarray(cv2.dilate(kept, np.ones((3, 3), np.uint8)), np.uint8)
+    for label in range(1, count):
+        piece = (labels == label).astype(np.uint8)
+        if not (piece & touching).any():
+            continue
+        x, y, w, h = stats[label, :4]
+        if max(w, h) < SHORT_SHARE * body_side:
+            kept |= piece
+            continue
+        kept |= _thick_part(piece, touching)
+    return np.asarray(_largest(kept) * 255, np.uint8)
+
+
+def _disk(size: int) -> Pixels:
+    return np.asarray(cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)), np.uint8)
+
+
+def _thick_part(strand: Pixels, body: Pixels) -> Pixels:
+    """The part of a strand next to the body that is clearly thicker than the strand itself."""
+    width = 3
+    area = int(strand.sum())
+    while width < 101 and cv2.morphologyEx(strand, cv2.MORPH_OPEN, _disk(width)).sum() > (
+        STRAND_LEFT * area
+    ):
+        width += 2
+    wider = _disk(max(3, int(round(width * THICKER)) | 1))
+    thick = cv2.morphologyEx(strand, cv2.MORPH_OPEN, wider)
+    count, labels, _, _ = cv2.connectedComponentsWithStats(thick)
+    near = np.asarray(cv2.dilate(body, wider), np.uint8)
+    out = np.zeros_like(strand)
+    for label in range(1, count):
+        part = (labels == label).astype(np.uint8)
+        if (part & near).any():
+            out |= part
+    return np.asarray(strand & np.asarray(cv2.dilate(out, wider), np.uint8), np.uint8)
 
 
 def _largest(mask: Pixels) -> Pixels:

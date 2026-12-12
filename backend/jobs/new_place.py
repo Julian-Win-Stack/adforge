@@ -260,6 +260,43 @@ def box_in_frame(body: Pixels, matrix: Floats) -> tuple[int, int, int, int]:
     return round(float(left)), round(float(top)), round(float(right)), round(float(bottom))
 
 
+# A product drawn smaller than this share of its photo's size is lined up on an enlarged cut of
+# the drawing around it, so the matching finds enough points on it.
+SMALL_SCALE = 0.5
+MOST_ENLARGE = 4.0
+
+
+def _closer_line_up(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> _Fit | str:
+    """`_line_up`; for a product drawn small, again on an enlarged cut of the drawing around
+    where `start` lays it, the fit brought back to frame pixels."""
+    found = _line_up(photo, body, scene, start)
+    scale = float(np.hypot(start[0, 0], start[1, 0]))
+    if not isinstance(found, str) or scale >= SMALL_SCALE:
+        return found
+    ys, xs = np.nonzero(body)
+    corners = _floats([[xs.min(), ys.min()], [xs.max() + 1, ys.max() + 1]])
+    (left, top), (right, bottom) = corners @ start[:, :2].T + start[:, 2]
+    side = 3 * max(right - left, bottom - top)
+    middle_x, middle_y = (left + right) / 2, (top + bottom) / 2
+    height, width = scene.shape[:2]
+    x0, y0 = max(0, round(middle_x - side / 2)), max(0, round(middle_y - side / 2))
+    x1, y1 = min(width, round(middle_x + side / 2)), min(height, round(middle_y + side / 2))
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return found
+    times = min(MOST_ENLARGE, 1 / scale)
+    cut = cv2.resize(scene[y0:y1, x0:x1], None, fx=times, fy=times, interpolation=cv2.INTER_CUBIC)
+    to_cut = _floats([[times, 0, -times * x0], [0, times, -times * y0]])
+    near = _floats(to_cut[:, :2] @ start[:, :2])
+    start_cut = np.hstack([near, (to_cut[:, :2] @ start[:, 2] + to_cut[:, 2])[:, None]])
+    closer = _line_up(photo, body, np.ascontiguousarray(cut), _floats(start_cut))
+    if isinstance(closer, str):
+        return f"{found}; enlarged: {closer}"
+    back = _floats(
+        np.hstack([closer.matrix[:, :2] / times, (closer.matrix[:, 2] / times + [x0, y0])[:, None]])
+    )
+    return _Fit(back, closer.error / times, closer.points)
+
+
 # The whole-frame search tries the product at these sizes of where it was laid.
 ANYWHERE_SIZES = np.arange(0.6, 1.5, 0.02)
 
@@ -268,7 +305,7 @@ def find_copy(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> tupl
     """Where the drawing's copy of the product body lies: lined up near where it was laid
     first; if that fails, searched over the whole frame at many sizes, then lined up again from
     there. Also says how it was found."""
-    found = _line_up(photo, body, scene, start)
+    found = _closer_line_up(photo, body, scene, start)
     if not isinstance(found, str):
         return found, "near where it was laid"
     first = found
@@ -295,7 +332,7 @@ def find_copy(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> tupl
             best = _floats([[scale, 0, at[0] - scale * x0], [0, scale, at[1] - scale * y0]])
     if best is None:
         return first, "not found"
-    again = _line_up(photo, body, scene, best)
+    again = _closer_line_up(photo, body, scene, best)
     if isinstance(again, str):
         return f"{first}; over the whole frame: {again}", "not found"
     return again, f"over the whole frame (score {best_score:.3f}), after: {first}"
