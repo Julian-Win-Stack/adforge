@@ -524,9 +524,15 @@ def _ring_for(
     """The smallest outer radius whose ring keeps within WARP_MOST_STRETCH and ends before the
     first strong edge across it; None and why when there is none."""
     limit = WARP_EDGE_MARGIN * edge_free_radius(picture, centre, inner)
+    # Prototype: the whole warp zone stays inside the picture, so no sample comes from outside
+    # the frame and its borders don't move.
+    height, width = picture.shape[:2]
+    border = min(centre[0], centre[1], width - 1 - centre[0], height - 1 - centre[1])
     outer = inner * max(1.2, scale + 0.2)
     while outer <= limit and outer <= inner * 12:
         if ring_stretch(scale, inner, outer) <= WARP_MOST_STRETCH:
+            if outer > border:
+                return None, f"the picture's border {max(border, 0):.0f} px away would bend"
             return outer, ""
         outer *= 1.05
     if outer > limit:
