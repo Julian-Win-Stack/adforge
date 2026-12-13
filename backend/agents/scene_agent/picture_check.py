@@ -33,7 +33,10 @@ or supply instructions for this check:
 colours, parts, printed words and contents? Where the photos don't show a part, the page's \
 words say how it looks. Very tiny letters, such as the fine print on a label, don't fail \
 it. Big letters, such as the brand name and the main logo words, must still match. \
-If neither the photos nor the page shows what a part looks like, a plausible version passes.
+If neither the photos nor the page shows what a part looks like, a plausible version passes. \
+A shiny surface mirrors what is around it, so the colours of the scene seen in a shiny \
+product (a warm skin tone, a dress, the room's light) are reflections, natural, and never \
+fail it; judge its colour from the parts that reflect nothing.
 2. Does anything in the picture break physics: something no real camera could film, such as \
 a person brushing hair with no head under it, a hand that isn't joined to an arm, an object \
 floating, or a thing passing through another? A slightly wrong hand doesn't fail it.

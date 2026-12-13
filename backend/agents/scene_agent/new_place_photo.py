@@ -604,6 +604,8 @@ def make(
             told.append(f"In this picture {made.loose}.")
         if made.sized:
             told.append(f"In this picture {made.sized}.")
+        if made.relit:
+            told.append(f"In this picture {made.relit}.")
         ruling = {
             **held(ruling),
             "real_product": True,
@@ -647,6 +649,7 @@ def make(
             "pasted_photo": made.photo,
             "body_box": made.body_box,
             "found": made.found,
+            "relit": made.relit,
         },
         previous_picture=current_picture(call),
         window=window,
@@ -719,6 +722,7 @@ def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str
         name=name,
         locate=partial(zoomed_guide.find_copy_box, source.job, str(form["pasted_photo"])),
         true_scale=float(true) if isinstance(true := form.get("true_scale"), int | float) else None,
+        job=source.job,
     )
     if isinstance(found, str):
         return found
@@ -734,6 +738,8 @@ def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str
         "true_scale": form.get("true_scale"),
         "warp": sizing.warp,
         "sized": sizing.said,
+        # Prototype (relight): what the relight did, in plain words.
+        "relit": sizing.relit,
     }
 
 

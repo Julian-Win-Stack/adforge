@@ -6,6 +6,9 @@ product, cuts the real product out of the photo and pastes its own pixels over t
 shifted toward the copy's light so the room's warmth and soft shadows stay on it (#1506).
 """
 
+import dataclasses
+import logging
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -14,14 +17,18 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 import PIL.Image
+from django.conf import settings
 
+from chat.models import Message
 from gateway.gateway import edit_picture
 from jobs import body_measure
 from jobs.models import Job
 
-from . import product_cut_out, stand_in
+from . import notices, product_cut_out, relight, stand_in
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
 from .real_photo import PixelsNotPasted, opened_or_raise, save_picture
+
+logger = logging.getLogger(__name__)
 
 Pixels = npt.NDArray[np.uint8]
 Floats = npt.NDArray[np.float32]
@@ -141,6 +148,9 @@ class NewPlace:
     # Prototype (true size by the body): the person measure, the true length it gave and the
     # resize asked (true over the copy); None when no person was measured.
     person: dict[str, object] | None = None
+    # Prototype (relight): what the relight did to the pasted product, in plain words ("" when
+    # it didn't run).
+    relit: str = ""
     # Set when the copy didn't line up tightly and the real product was pasted at its best
     # same-shape fit anyway: what was off and what was covered, in plain words.
     loose: str = ""
@@ -267,6 +277,7 @@ def make(
         if isinstance(made, str):
             return as_drawn(f"{why}; {made}")
         pasted_in, done, said = made
+        pasted_in, relit = relit_or_plain(job, pasted_in, done.solid, done.matrix)
         file = save_picture(
             PIL.Image.fromarray(np.ascontiguousarray(pasted_in[:, :, ::-1])),
             "new-place.png",
@@ -287,6 +298,7 @@ def make(
             loose=said,
             pasted_scale=scale_done / float(start[0, 0]),
             true_scale=scale_done if done.how.startswith("true size") else None,
+            relit=relit,
         )
 
     if not body.any():
@@ -420,6 +432,7 @@ def make(
         sized = ABOUT_RIGHT
     if person is not None:
         person["s_done"] = warp[2] if warp else 1.0
+    pasted, relit = relit_or_plain(job, pasted, body, matrix)
     file = save_picture(
         PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
         "new-place.png",
@@ -453,6 +466,7 @@ def make(
         sized=sized,
         true_scale=true_at,
         person=person,
+        relit=relit,
     )
 
 
@@ -971,6 +985,7 @@ def _end_over_stand_in(
     true_scale: float | None,
     name: str,
     why: str,
+    job: Job | None = None,
 ) -> tuple[str, Floats, str, Sizing] | str:
     """Prototype (stand-in) for a picture made from a pasted one: the copy covered and the
     real product pasted over it, at `true_scale` when known; or why not."""
@@ -981,8 +996,14 @@ def _end_over_stand_in(
     if isinstance(made, str):
         return f"{why}; {made}"
     pasted, done, said = made
+    pasted, relit = relit_or_plain(job, pasted, done.solid, done.matrix)
     picture = PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1]))
-    return save_picture(picture, name), done.matrix, f"{STAND_IN}, after: {why}", Sizing(said=said)
+    return (
+        save_picture(picture, name),
+        done.matrix,
+        f"{STAND_IN}, after: {why}",
+        Sizing(said=said, relit=relit),
+    )
 
 
 def find_and_paste(
@@ -994,6 +1015,7 @@ def find_and_paste(
     name: str,
     locate: Locate | None = None,
     true_scale: float | None = None,
+    job: Job | None = None,
 ) -> tuple[str, Floats, str, Sizing] | str:
     """In a picture the model made from a pasted one (an edit or an end picture), find its copy
     of the product body near `near` (else over the whole frame) and paste the real pixels over
@@ -1031,6 +1053,7 @@ def find_and_paste(
                     true_scale,
                     name,
                     f"{why}; {shaped}",
+                    job,
                 )
             fit, fitted_how = shaped
             anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
@@ -1045,16 +1068,21 @@ def find_and_paste(
                     true_scale,
                     name,
                     f"{why}; the copy's leftover would be {leftover:.0%} of the product's area",
+                    job,
                 )
         out, matrix, sizing = _resized(
             photo_key, own, body, scene, anyway, fit.matrix, true_scale, loose=True
         )
+        out, relit = relit_or_plain(job, out, body, matrix)
+        sizing = dataclasses.replace(sizing, relit=relit)
         picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
         return save_picture(picture, name), matrix, f"{fitted_how}, after: {why}", sizing
     pasted, _ = _pasted(own, body, scene, found.matrix, whole=True)
     out, matrix, sizing = _resized(
         photo_key, own, body, scene, pasted, found.matrix, true_scale, loose=False
     )
+    out, relit = relit_or_plain(job, out, body, matrix)
+    sizing = dataclasses.replace(sizing, relit=relit)
     picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
     return save_picture(picture, name), matrix, how, sizing
 
@@ -1112,6 +1140,8 @@ class Sizing:
 
     warp: tuple[float, ...] | None = None
     said: str = ""
+    # Prototype (relight): what the relight did, in plain words ("" when it didn't run).
+    relit: str = ""
 
 
 def _resized(
@@ -2140,3 +2170,57 @@ def shape_fit(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> _Fit
         f"by shape, the closest outline was {off:.1f} px off the drawing's edges and "
         f"{cover:.0%} of it on the copy"
     )
+
+
+# Prototype (relight): the line told with a picture whose pasted product was relit.
+RELIT = (
+    "code relit the pasted product to this picture's light with a picture model, and laid the "
+    "photo's outline back on it to check that its shape, size and place did not move; colours "
+    "of the scene seen in its shiny surface are reflections, natural, not a colour fault"
+)
+
+
+def relit_or_plain(
+    job: Job | None, pasted: Pixels, solid: Pixels, matrix: Floats
+) -> tuple[Pixels, str]:
+    """Prototype (relight): `pasted` with its pasted product (the photo's `solid` laid by
+    `matrix`) relit to the picture's light (`relight.relight`), and what was done in plain
+    words; the plain paste whenever the relight can't run, fails or moves the outline, with a
+    notice. A picture is never lost because of the relight."""
+    if not settings.FAL_KEY or os.environ.get("RELIGHT", "1") == "0":
+        return pasted, ""
+    laid = cv2.warpAffine(
+        solid,
+        np.asarray(matrix, np.float32),
+        (pasted.shape[1], pasted.shape[0]),
+        flags=cv2.INTER_LINEAR,
+    )
+    laid = np.where(np.asarray(laid) > 127, 255, 0).astype(np.uint8)
+    look = (job.product.product_look if job is not None else "") or ""
+    try:
+        made = relight.relight(pasted, laid, relight.prompt_for(look))
+    except Exception as error:
+        logger.exception("Relight failed")
+        made = f"the relight failed ({type(error).__name__}: {error})"
+    if isinstance(made, str) or not made.kept:
+        why = (
+            made
+            if isinstance(made, str)
+            else f"the relight moved the outline or tinted the product: {made.said()}"
+        )
+        if job is not None:
+            notices.post_notice(
+                job,
+                notices.NEW_PLACE_RELIGHT_DROPPED,
+                f"The pasted product was not relit, the plain paste was kept: {why}.",
+                Message.Level.PROBLEM,
+            )
+        return pasted, f"not relit, plain paste kept: {why}"
+    if job is not None:
+        notices.post_notice(
+            job,
+            notices.NEW_PLACE_RELIT,
+            f"The pasted product was relit (${relight.COST_USD * made.tries:.2f}): {made.said()}.",
+            Message.Level.INFO,
+        )
+    return made.pixels, RELIT

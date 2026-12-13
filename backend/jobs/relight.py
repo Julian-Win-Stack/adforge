@@ -10,6 +10,7 @@ thrown away and the plain paste stays. Nothing here depends on the kind of produ
 """
 
 import base64
+import dataclasses
 import io
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -46,6 +47,18 @@ MOST_SHIFT = 2
 MEDIAN_SLACK = 1.0
 FAR = 4.0
 FAR_SLACK = 0.12
+# Tint test: a relight may mirror the scene in parts of a shiny surface, but may not tint the
+# whole product. Reflections fall in different colours on different parts and leave bright
+# neutral highlights, so the mean colour of the product's brightest TOP_SHARE barely moves; a
+# tint moves all of it. The test: how much more coloured (Lab a,b, length of their mean) those
+# brightest pixels are after the relight than in the paste. Tuned on 4 relights (Dec 12):
+# three judged good at 1.5-2.7, one judged tinted rose at 4.8.
+TOP_SHARE = 0.2
+TINT_MOST = 3.7
+# Said again on the one retry after a tint.
+KEEP_MATERIAL = (
+    " The product's own material colour stays exactly as it is; only reflections and shadow change."
+)
 
 PROMPT = (
     "This photo shows {product}. The {short} was photographed in a studio and pasted into this "
@@ -98,6 +111,20 @@ class Relit:
     box: tuple[int, int, int, int]
     sent: Pixels
     back: Pixels
+    # How much more coloured the product's brightest pixels came out (see TINT_MOST), and the
+    # paid relight calls made.
+    tint: float = 0.0
+    tries: int = 1
+
+    @property
+    def kept(self) -> bool:
+        return self.fit.kept and self.tint <= TINT_MOST
+
+    def said(self) -> str:
+        return (
+            f"{self.fit.said()}; highlight colour moved {self.tint:.1f} (most {TINT_MOST}); "
+            f"{self.tries} relight call(s)"
+        )
 
 
 def crop_box(solid: Pixels) -> tuple[int, int, int, int]:
@@ -139,9 +166,7 @@ def prompt_for(product: str) -> str:
     )
 
 
-def relight(
-    scene: Pixels, solid: Pixels, prompt: str, draw: Draw = fal_draw
-) -> Relit | str:
+def relight(scene: Pixels, solid: Pixels, prompt: str, draw: Draw = fal_draw) -> Relit | str:
     """`scene` (BGR, frame-sized) with the pasted product `solid` (0-255, frame-sized) relit;
     or why not. Only the product grown by its margin is taken back; the outline test decides
     whether the relight is kept at all."""
@@ -152,12 +177,20 @@ def relight(
     sent = cv2.resize(crop, SENT_SIZE, interpolation=cv2.INTER_LANCZOS4)
     buffer = io.BytesIO()
     PIL.Image.fromarray(np.ascontiguousarray(sent[:, :, ::-1])).save(buffer, "PNG")
-    try:
-        answer = draw(buffer.getvalue(), prompt)
-    except httpx.HTTPError as error:
-        return f"the relight model failed: {error}"
-    back = np.asarray(PIL.Image.open(io.BytesIO(answer)).convert("RGB"))[:, :, ::-1]
-    return take_back(scene, solid, (x0, y0, x1, y1), np.ascontiguousarray(back), sent)
+    made: Relit | None = None
+    for tries, asked in enumerate((prompt, prompt + KEEP_MATERIAL), start=1):
+        try:
+            answer = draw(buffer.getvalue(), asked)
+        except httpx.HTTPError as error:
+            return f"the relight model failed: {error}"
+        back = np.asarray(PIL.Image.open(io.BytesIO(answer)).convert("RGB"))[:, :, ::-1]
+        made = take_back(scene, solid, (x0, y0, x1, y1), np.ascontiguousarray(back), sent)
+        made = dataclasses.replace(made, tries=tries)
+        # Only a tint is asked again; a moved outline is the model redrawing the product.
+        if made.kept or not made.fit.kept:
+            break
+    assert made is not None
+    return made
 
 
 def take_back(
@@ -185,13 +218,31 @@ def take_back(
     ring &= grown <= 127
     relit_f = relit.astype(np.float32)
     if ring.any():
-        relit_f += (crop[ring].astype(np.float32).mean(0) - relit_f[ring].mean(0))
+        relit_f += crop[ring].astype(np.float32).mean(0) - relit_f[ring].mean(0)
     alpha = cv2.GaussianBlur(grown.astype(np.float32) / 255, (0, 0), max(1.0, FEATHER * margin))
     alpha = np.maximum(alpha, (mask > 127).astype(np.float32))[..., None]
     mixed = relit_f * alpha + crop.astype(np.float32) * (1 - alpha)
     out = scene.copy()
     out[y0:y1, x0:x1] = np.clip(mixed, 0, 255).astype(np.uint8)
-    return Relit(out, fit, box, sent if sent is not None else crop, relit)
+    return Relit(
+        out, fit, box, sent if sent is not None else crop, relit, tint=tint(scene, out, solid)
+    )
+
+
+def tint(before: Pixels, after: Pixels, solid: Pixels) -> float:
+    """How much more coloured the product's brightest TOP_SHARE of pixels is in `after` than
+    in `before` (Lab a,b, the length of their mean), inside `solid` less its edge."""
+    inside = cv2.erode((solid > 127).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    if not inside.any():
+        return 0.0
+
+    def colour(picture: Pixels) -> float:
+        lab = cv2.cvtColor(picture, cv2.COLOR_BGR2LAB)[inside].astype(np.float32)
+        top = lab[:, 0] >= np.percentile(lab[:, 0], 100 * (1 - TOP_SHARE))
+        a, b = lab[top, 1:].mean(0) - 128
+        return float(np.hypot(a, b))
+
+    return colour(after) - colour(before)
 
 
 def _edges(picture: Pixels) -> Pixels:

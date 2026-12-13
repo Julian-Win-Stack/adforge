@@ -168,6 +168,10 @@ NEW_PLACE_NOT_LINED_UP = _developer("new_place_not_lined_up")
 # Prototype (stand-in): the copy didn't line up, so it was covered and the real product pasted
 # over it (jobs/stand_in.py); the text gives the copy's size against the real one.
 NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
+# Prototype (relight): the pasted product was relit to the picture's light (jobs/relight.py), or
+# the relight couldn't run, failed or moved the outline and the plain paste was kept.
+NEW_PLACE_RELIT = _developer("new_place_relit", failure=False)
+NEW_PLACE_RELIGHT_DROPPED = _developer("new_place_relight_dropped")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
