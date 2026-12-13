@@ -157,7 +157,7 @@ def _make(job: Job) -> list[Guide] | None:
     failed: list[int] = []
     for item in as_the_product.real_photos(job):
         try:
-            box = _find(job, item.file, item.number)
+            box = find_main_part(job, item.file, item.number)
         except Exception as error:  # one photo's failed find leaves that photo out
             _failed(
                 job, f"Finding the tiny product's main part in photo {item.number} failed: {error}"
@@ -195,10 +195,10 @@ def _make(job: Job) -> list[Guide] | None:
     ]
 
 
-def _find(job: Job, key: str, number: int) -> Box | None:
-    """The main part's box in real photo `number`, or None when it isn't there or the answer
-    isn't shares of the photo. Paid once per product's photo, recorded against the job like
-    the look line's calls."""
+def find_main_part(job: Job, key: str, number: int) -> Box | None:
+    """The main part's box in real photo `number` at `key`, or None when it isn't there or the
+    answer isn't shares of the photo. Paid once per product's photo, recorded against the job
+    like the look line's calls. Raises when the call fails."""
     with charged_to(None):
         box = call_model(
             job=job,
