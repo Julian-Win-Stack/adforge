@@ -369,6 +369,14 @@ A **tiny product** whose **main part** the picture check measured under 4.5% of 
 The part of the product that carries its shape (a pendant, a charm, the head of a tool), without any chain, cord or strap that leads to it. A tiny product's size and its **guides** are about the main part.
 _Avoid_: Head, body
 
+**Solid body**:
+The part of a shop photo's product that code pastes into a drawn scene: what the cut-out model finds as product, its thin parts (a chain, cord or strap) left out, so the picture model draws those to fit the scene (`jobs/product_cut_out.py:body_of`). Close to the **main part**, but found in pixels by a model, not named by the look line.
+_Avoid_: Mask, cut-out (the cut-out is the model's whole answer, thin parts included)
+
+**Stand-in**:
+The picture model's copy of the product used only as a place-holder: when the copy can't be lined up with the shop photo, or can't be brought to its true size by a resize, code covers the copy with the surface around it and pastes the **solid body** over it at the copy's place, angle and join with its strand (`jobs/paste_over_copy.py`; ADR 0035). The Producer is told the product was "pasted over it" and at which size.
+_Avoid_: Replacement, swap
+
 **Guide** (of a tiny product):
 An enlarged cut of the **main part** from one **real photo**: a square four times the main part's longer side, centred on it, kept inside the photo, enlarged to 1024x1024 (`jobs/product_guides.py`). At most two per product, made once and shared by all its ads: the photo with the most pixels on the main part, and the true-colour photo when it is usable and different. A photo with under 60 px on the main part's longer side makes none. Made again when the product's real photos change. Sent last, each with its own numbered line, with every starting picture, edit and full-size product shot that sends a real photo as the product; never with the wide picture of product shots or an end picture. Not the wide picture of product shots, which is also called a guide in `draw_product_shots`.
 _Avoid_: Zoom, enlarged reference
