@@ -136,6 +136,21 @@ def newest_for(picture: ProducedItem) -> ProducedItem | None:
     )
 
 
+def _pasted_words(made: ProducedItem) -> str:
+    """Prototype (real product in scene): what code did to an end picture's product, told as
+    for a starting picture: the real product pasted (lined up or as a stand-in), its size, and
+    whether it was relit. Empty when nothing was pasted."""
+    pasted = (made.sent or {}).get("real_product_pasted")
+    if not isinstance(pasted, dict):
+        return ""
+    start_form = ((made.made_from.sent or {}).get("form") or {}) if made.made_from else {}
+    words = " " + new_place_photo.pasted_fact(start_form.get("real_photo"))
+    for key in ("sized", "relit"):
+        if pasted.get(key):
+            words += f" In this picture {pasted[key]}."
+    return words
+
+
 def result(made: ProducedItem) -> ToolResult:
     picture = made.made_from
     assert picture is not None
@@ -155,6 +170,7 @@ def result(made: ProducedItem) -> ToolResult:
                 if (line := ((made.sent or {}).get("product_repair") or {}).get("line"))
                 else ""
             )
+            + _pasted_words(made)
             + lifecycle.picture_words(made)
         ),
         pictures=[

@@ -28,12 +28,16 @@ MODEL = "fal-ai/nano-banana-pro/edit"
 COST_USD = 0.15
 # The crop sent: 2:3 upright, this many product heights tall (and at least this share wider
 # than the product), sent at SENT_SIZE.
-CROP_HEIGHTS = 2.5
+CROP_HEIGHTS = 4.0
+# A small product's crop is never smaller than this (frame px, wide x tall): sent from a tiny
+# crop upscaled many times, the model sees a blurry product on bare skin, redraws it loosely and
+# tints it all over (Dec 12 test chat: 168x252 crop, tint 12.2; 640x960, tint 2.8).
+LEAST_CROP = (640, 960)
 CROP_WIDER = 1.3
 SENT_SIZE = (1024, 1536)
 # What is taken back from the relit crop: the product grown by this share of its longest side
 # (its contact shadow and reflections at its edge), feathered over FEATHER of that.
-MARGIN_SHARE = 0.055
+MARGIN_SHARE = 0.11
 LEAST_MARGIN = 6
 FEATHER = 0.5
 # Outline test, in frame pixels. Scales and shifts searched; a relight passes when the best
@@ -59,10 +63,9 @@ FAR_SLACK = 0.12
 # three judged good at 1.5-2.7, one judged tinted rose at 4.8.
 TOP_SHARE = 0.2
 TINT_MOST = 3.7
-# Said again on the one retry after a tint.
-KEEP_MATERIAL = (
-    " The product's own material colour stays exactly as it is; only reflections and shadow change."
-)
+# The shares of the relight's colour change on the product tried, in order, until the tint is
+# within TINT_MOST.
+COLOUR_SHARES = (1.0, 0.75, 0.5, 0.3, 0.15)
 
 PROMPT = (
     "This photo shows {product}. The {short} was photographed in a studio and pasted into this "
@@ -126,6 +129,10 @@ class Relit:
     # paid relight calls made.
     tint: float = 0.0
     tries: int = 1
+    # The share of the relight's colour change kept on the product (1 = all of it).
+    colour: float = 1.0
+    # The crop sent and every answer, as files (keys in the file store), for checking by eye.
+    saved: tuple[str, ...] = ()
 
     @property
     def kept(self) -> bool:
@@ -133,8 +140,10 @@ class Relit:
 
     def said(self) -> str:
         return (
-            f"{self.fit.said()}; highlight colour moved {self.tint:.1f} (most {TINT_MOST}); "
+            f"{self.fit.said()}; highlight colour moved {self.tint:.1f} (most {TINT_MOST}) "
+            f"with {self.colour:.0%} of the relight's colour change kept; "
             f"{self.tries} relight call(s)"
+            + (f"; sent crop and answers: {', '.join(self.saved)}" if self.saved else "")
         )
 
 
@@ -145,6 +154,7 @@ def crop_box(solid: Pixels) -> tuple[int, int, int, int]:
     ys, xs = np.nonzero(solid > 127)
     tall = (int(ys.max()) - int(ys.min()) + 1) * CROP_HEIGHTS
     tall = max(tall, (int(xs.max()) - int(xs.min()) + 1) * CROP_WIDER * 1.5)
+    tall = max(tall, LEAST_CROP[1])
     tall = min(tall, height, width * 1.5)
     wide = tall / 1.5
     cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
@@ -191,20 +201,29 @@ def relight(scene: Pixels, solid: Pixels, prompt: str, draw: Draw | None = None)
     buffer = io.BytesIO()
     PIL.Image.fromarray(np.ascontiguousarray(sent[:, :, ::-1])).save(buffer, "PNG")
     draw = draw or fal_draw
+    saved = [_kept_file(buffer.getvalue(), "relight-sent.png")]
     made: Relit | None = None
-    for tries, asked in enumerate((prompt, prompt + KEEP_MATERIAL), start=1):
+    for tries, asked in enumerate((prompt,), start=1):
         try:
             answer = draw(buffer.getvalue(), asked)
         except httpx.HTTPError as error:
             return f"the relight model failed: {error}"
+        saved.append(_kept_file(answer, f"relight-answer-{tries}.png"))
         back = np.asarray(PIL.Image.open(io.BytesIO(answer)).convert("RGB"))[:, :, ::-1]
         made = take_back(scene, solid, (x0, y0, x1, y1), np.ascontiguousarray(back), sent)
-        made = dataclasses.replace(made, tries=tries)
-        # Only a tint is asked again; a moved outline is the model redrawing the product.
-        if made.kept or not made.fit.kept:
-            break
+        made = dataclasses.replace(made, tries=tries, saved=tuple(saved))
     assert made is not None
     return made
+
+
+def _kept_file(content: bytes, name: str) -> str:
+    """`content` kept in the file store; its key, or "" when it can't be kept."""
+    from adforge import file_store
+
+    try:
+        return str(file_store.save(name, content))
+    except Exception:
+        return ""
 
 
 def take_back(
@@ -237,11 +256,33 @@ def take_back(
         relit_f += crop[ring].astype(np.float32).mean(0) - relit_f[ring].mean(0)
     alpha = cv2.GaussianBlur(grown.astype(np.float32) / 255, (0, 0), max(1.0, FEATHER * margin))
     alpha = np.maximum(alpha, (mask > 127).astype(np.float32))[..., None]
-    mixed = relit_f * alpha + crop.astype(np.float32) * (1 - alpha)
+    relit_u = np.clip(relit_f, 0, 255).astype(np.uint8)
+    # A tint over the limit is not refused at once: the colour change on the product itself
+    # (Lab a,b against the paste) is scaled down until it is at the limit, keeping the relit
+    # brightness pattern and the shadow round it in full. Only when no share passes is the
+    # relight refused (by `kept`).
+    on_product = cv2.GaussianBlur((mask > 127).astype(np.float32), (0, 0), 1.5)[..., None]
     out = scene.copy()
-    out[y0:y1, x0:x1] = np.clip(mixed, 0, 255).astype(np.uint8)
+    colour = 1.0
+    for colour in COLOUR_SHARES:
+        mixed_lab = cv2.cvtColor(relit_u, cv2.COLOR_BGR2LAB).astype(np.float32)
+        paste_lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32)
+        kept_ab = paste_lab[..., 1:] + colour * (mixed_lab[..., 1:] - paste_lab[..., 1:])
+        mixed_lab[..., 1:] = on_product * kept_ab + (1 - on_product) * mixed_lab[..., 1:]
+        toned = cv2.cvtColor(np.clip(mixed_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+        mixed = toned.astype(np.float32) * alpha + crop.astype(np.float32) * (1 - alpha)
+        out[y0:y1, x0:x1] = np.clip(mixed, 0, 255).astype(np.uint8)
+        moved = tint(scene, out, solid)
+        if moved <= TINT_MOST:
+            break
     return Relit(
-        out, fit, box, sent if sent is not None else crop, relit, tint=tint(scene, out, solid)
+        out,
+        fit,
+        box,
+        sent if sent is not None else crop,
+        relit,
+        tint=moved,
+        colour=colour,
     )
 
 
