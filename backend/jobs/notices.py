@@ -177,6 +177,10 @@ NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
 # With real_product_in_scene: a photo couldn't be cut out (so it was refused as not fitting),
 # or the product couldn't be found in a worn or held photo (so the whole photo was used).
 IN_SCENE_PHOTO_FAILED = _developer("in_scene_photo_failed")
+# The pasted product was relit to the picture's light (jobs/paste_relight.py), with the outline
+# and tint tests' numbers; or the relight failed or was refused and the plain paste was kept.
+NEW_PLACE_RELIT = _developer("new_place_relit", failure=False)
+NEW_PLACE_RELIGHT_DROPPED = _developer("new_place_relight_dropped")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")

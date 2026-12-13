@@ -41,6 +41,7 @@ from gateway.gateway import (
     draw_picture,
     edit_picture,
     make_music,
+    relight_picture,
     submit_broll_clip,
     take_turn,
     transcribe,
@@ -57,6 +58,7 @@ from gateway.types import (
     PictureQuality,
     ReferenceVideo,
     RefusedForMoney,
+    RelightFailed,
     Said,
     Word,
 )
@@ -480,6 +482,83 @@ def test_music_is_made_through_fal_and_fetched_from_where_fal_keeps_it(
     assert made.audio_seconds == track.seconds
     assert made.cost_usd == Decimal("0.08")
     httpserver.check_assertions()
+
+
+def test_a_picture_is_relit_through_fal_once_and_fetched_from_where_fal_keeps_it(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("relight-sent.png", b"the crop")
+    httpserver.expect_oneshot_request(
+        "/fal-ai/nano-banana-pro/edit",
+        method="POST",
+        headers={"Authorization": "Key fal-test-key"},
+        json={
+            "prompt": "Relight it.",
+            "image_urls": ["data:image/png;base64," + base64.b64encode(b"the crop").decode()],
+            "num_images": 1,
+        },
+    ).respond_with_json({"images": [{"url": httpserver.url_for("/files/relit.png")}]})
+    httpserver.expect_oneshot_request("/files/relit.png", method="GET").respond_with_data(
+        b"relit", content_type="image/png"
+    )
+
+    with use_model(fal):
+        key = relight_picture(
+            job=None, purpose="relight_pasted_product", prompt="Relight it.", picture=sent
+        )
+
+    assert file_store.read(key) == b"relit"
+    assert "Authorization" not in httpserver.log[-1][0].headers
+    (made,) = ModelCall.objects.all()
+    assert (made.provider, made.model) == ("fal", "fal-ai/nano-banana-pro/edit")
+    assert made.cost_usd == Decimal("0.15")
+    httpserver.check_assertions()
+
+
+def test_a_relight_is_asked_once_even_when_fal_is_down(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("relight-sent.png", b"the crop")
+    httpserver.expect_request("/fal-ai/nano-banana-pro/edit").respond_with_data("busy", status=503)
+
+    with use_model(fal), pytest.raises(OutsideServiceDown):
+        relight_picture(job=None, purpose="relight_pasted_product", prompt="Relight.", picture=sent)
+
+    (made,) = ModelCall.objects.all()
+    assert (made.outcome, made.cost_usd) == ("failed", None)
+
+
+def test_a_relight_refused_by_fals_content_policy_is_recorded_with_its_cost(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("relight-sent.png", b"the crop")
+    httpserver.expect_oneshot_request("/fal-ai/nano-banana-pro/edit").respond_with_json(
+        {"detail": [{"type": "content_policy_violation", "msg": "flagged"}]},
+        status=422,
+        headers={"X-Fal-Billable-Units": "1"},
+    )
+
+    with use_model(fal), pytest.raises(RelightFailed):
+        relight_picture(job=None, purpose="relight_pasted_product", prompt="Relight.", picture=sent)
+
+    (made,) = ModelCall.objects.all()
+    assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.15"))
+
+
+def test_a_relit_picture_that_cannot_be_fetched_is_still_billed(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("relight-sent.png", b"the crop")
+    httpserver.expect_oneshot_request("/fal-ai/nano-banana-pro/edit").respond_with_json(
+        {"images": [{"url": httpserver.url_for("/files/relit.png")}]}
+    )
+    httpserver.expect_request("/files/relit.png").respond_with_data("gone", status=404)
+
+    with use_model(fal), pytest.raises(RelightFailed):
+        relight_picture(job=None, purpose="relight_pasted_product", prompt="Relight.", picture=sent)
+
+    (made,) = ModelCall.objects.all()
+    assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.15"))
 
 
 def test_fal_is_tried_again_when_it_is_down_and_every_try_is_recorded(

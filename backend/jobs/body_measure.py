@@ -10,19 +10,24 @@ show, and code turns each into pixels per centimetre with ordinary body sizes.
 `person_scale` is what the paste steps call: a scale, a sentence saying why a person in the
 picture gives none, or None when no person wears or holds the product. It never raises."""
 
+import io
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from statistics import median
 from typing import Literal
 
+import PIL.Image
 from pydantic import BaseModel
 
+from adforge import file_store
 from gateway.gateway import call_model
 from gateway.types import Handoff, Image
 
 from . import notices, product_card
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
-from .models import Job
+from .library import LibraryEntry
+from .models import Job, Product
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +140,10 @@ MOST_DISAGREE = 1.35
 # A part shorter than this many pixels is too short to measure (one pixel off is 10%).
 LEAST_PART_PX = 10.0
 
+# The most of the shop's photos measured for the product's size (`size_from_photos`).
+MOST_SIZE_PHOTOS = 4
+NO_PRODUCT = "no product found"
+
 NO_PERSON = "no person wears or holds the product"
 NO_PART = "no part of the person could be measured"
 DISAGREE = "the person's parts disagree on the scale"
@@ -245,3 +254,58 @@ def person_scale(job: Job, picture_key: str) -> BodyScale | str | None:
     if measured.person == "none":
         return None
     return unreadable(measured) or scale_of(measured, FRAME_WIDTH, FRAME_HEIGHT)
+
+
+def size_from_photos(
+    job: Job, photos: Sequence[LibraryEntry]
+) -> tuple[float, list[dict[str, object]]] | None:
+    """The product's main part's longest side in millimetres, read from the shop's own photos
+    of it worn or held (spec #1640 part 11.1): the person measure on each of the first
+    MOST_SIZE_PHOTOS of `photos` that are not the product alone and not a size chart, the
+    product box's longer side over that person's pixels per centimetre, and the median over the
+    photos that give one, rounded to 0.1 mm. With it, a record of each measured photo: what it
+    gave, or why it gave nothing. None when no photo gives a size. Never raises: a failed call
+    skips its photo, with a developer notice."""
+    worn = [item for item in photos if item.alone != "yes" and item.kind != "chart"]
+    found: list[float] = []
+    record: list[dict[str, object]] = []
+    for item in worn[:MOST_SIZE_PHOTOS]:
+        try:
+            with PIL.Image.open(io.BytesIO(file_store.read(item.file))) as opened:
+                width, height = opened.size
+            measured = measure(job, item.file)
+        except Exception as error:  # A measurement never stops the look line.
+            logger.warning("Job %s: photo %s size measure failed: %s", job.pk, item.number, error)
+            notices.post_once(
+                Product.objects.get(pk=job.product_id),
+                notices.PERSON_MEASURE_FAILED,
+                f"Measuring the person in the shop's photo {item.number} for the product's size "
+                f"failed ({type(error).__name__}: {error}); the photo is skipped.",
+            )
+            record.append(
+                {"photo": item.number, "measure": f"the measure failed ({type(error).__name__})"}
+            )
+            continue
+        box = measured.product_box
+        scale = (
+            NO_PRODUCT if box is None else unreadable(measured) or scale_of(measured, width, height)
+        )
+        if isinstance(scale, str) or box is None:
+            record.append({"photo": item.number, "measure": scale})
+            continue
+        product_px = max(
+            abs(box.right - box.left) / 1000 * width, abs(box.bottom - box.top) / 1000 * height
+        )
+        mm = product_px / scale.per_cm * 10
+        found.append(mm)
+        record.append(
+            {
+                "photo": item.number,
+                **scale.form(),
+                "product_px": round(product_px, 1),
+                "mm": round(mm, 1),
+            }
+        )
+    if not found:
+        return None
+    return round(float(median(found)), 1), record

@@ -194,6 +194,11 @@ STOP_BEFORE_FILMING = os.environ.get("STOP_BEFORE_FILMING", "0").strip() == "1"
 # in the starting picture's answer is told either way.
 TINY_FILM_BLOCK = os.environ.get("TINY_FILM_BLOCK", "1").strip() != "0"
 
+# A real product pasted into a drawn picture is relit once to the picture's light by a picture
+# model at fal (jobs/paste_relight.py, spec #1640 part 6). On unless RELIGHT=0; with it off, or
+# with no FAL_KEY, the plain paste is kept and nothing is said.
+RELIGHT = os.environ.get("RELIGHT", "1").strip() != "0"
+
 # While the first Ideas card is written, the page shows its words as Claude writes them
 # (spec #1567): the card tool asks Claude to stream its input, and the words are saved as they
 # come. LIVE_CARD_WORDS=0 turns both off; the page then waits for the whole card.
