@@ -4,7 +4,6 @@ the picture smoothly around it (spec #1640 part 5.8). Through the chat, the draw
 person measure faked."""
 
 import io
-import re
 from collections.abc import Callable
 from typing import Any
 
@@ -17,7 +16,8 @@ from adforge import file_store
 from agents.scene_agent.draw_starting_picture import DRAW_PURPOSE
 from gateway.fake import FakeModel
 from gateway.models import ModelCall
-from jobs import body_measure, notices, product_look
+from jobs import body_measure, drawn_size, notices, product_look, true_size
+from jobs.body_measure import Measured
 from jobs.models import ProducedItem, Product
 
 from .conftest import LOOK_WRITTEN, HeldSteps, recorded
@@ -130,6 +130,22 @@ def answer(fake_model: FakeModel) -> str:
     return recent_results(fake_model)[-1].text
 
 
+def says(line: str, *numbers: float) -> Callable[[str], bool]:
+    """Whether an answer holds `line` (made with `numbers` in it) once each number is left
+    out: the numbers are checked from the record, the words come from the code."""
+
+    def held(said: str) -> bool:
+        parts = [line]
+        for number in numbers:
+            parts = [piece for part in parts for piece in part.split(f"{number:.2f}")]
+        return all(part in said for part in parts if part)
+
+    return held
+
+
+BESIDE = true_size.beside_person(rough=False)
+
+
 def measures() -> int:
     return ModelCall.objects.filter(purpose=body_measure.PURPOSE).count()
 
@@ -144,12 +160,10 @@ def test_a_product_drawn_twice_too_big_next_to_a_person_is_shrunk_and_the_answer
     assert picture.file.endswith(".png") and "body-sized" in picture.file
     # Shrunk as far as a clean resize goes (0.6 of its size): about 0.36 of its area.
     assert 0.3 < dark_pixels(picture.file) / dark_pixels(first_drawn()) < 0.42
-    said = answer(fake_model)
-    assert (
-        "In this picture the model drew the product 2.00 times its true size next to the "
-        "person as drawn, so code resized the picture around it smoothly" in said
-    )
-    assert "it is still 1.20 times its true size, as far as a resize goes cleanly." in said
+    # Drawn 2.00 times its true size; 1.20 times it is still left after the clamped resize.
+    line = f"In this picture {true_size.resized_line(2.0, 0.5 / true_size.WARP_LEAST, BESIDE)}."
+    assert "2.00" in line and "1.20" in line
+    assert line in answer(fake_model)
     record = body_size(picture)
     assert record is not None
     assert set(record) == {"measure", "product_px", "true_px", "s_asked", "s_done", "warp"}
@@ -170,10 +184,7 @@ def test_a_product_about_its_real_size_is_left_and_the_answer_says_so(
     picture = drawn_start(fake_model, say, steps, wearer(ABOUT))
 
     assert picture.file == first_drawn()
-    assert (
-        "In this picture the product is about its real size next to the person as drawn."
-        in answer(fake_model)
-    )
+    assert f"In this picture {true_size.ABOUT_RIGHT}." in answer(fake_model)
     record = body_size(picture)
     assert record is not None and record["s_done"] == 1.0 and "warp" not in record
 
@@ -188,7 +199,7 @@ def test_a_product_drawn_too_small_is_left_and_nothing_is_said(
     assert "In this picture" not in answer(fake_model)
     record = body_size(picture)
     assert record is not None
-    assert record["why_not"] == "drawn pictures are only shrunk"
+    assert record["why_not"] == drawn_size.ONLY_SHRUNK
     assert record["s_done"] == 1.0
 
 
@@ -204,7 +215,7 @@ def test_a_person_who_cant_give_a_size_leaves_the_picture_and_says_nothing(
     assert "In this picture" not in answer(fake_model)
     record = body_size(picture)
     assert record is not None
-    assert "can't be read off this picture (it is side-on)" in record["measure"]
+    assert record["measure"] == body_measure.unreadable(Measured.model_validate(side_on))
     assert "true_px" not in record
 
 
@@ -242,16 +253,12 @@ def test_no_clean_resize_keeps_the_picture_and_says_why(
     picture = drawn_start(fake_model, say, steps, wearer(TWICE, NEAR_BORDER))
 
     assert picture.file == first_drawn()
-    said = answer(fake_model)
-    assert re.search(
-        r"In this picture the product is drawn about 2\.0\d times its real size next to the "
-        r"person as drawn; code can't resize it here without bending what is drawn close to "
-        r"it \(the picture's border \d+ px away would bend",
-        said,
-    )
-    assert "so it stays as drawn." in said
     record = body_size(picture)
     assert record is not None and "border" in record["why_not"] and record["s_done"] == 1.0
+    drawn_times = record["product_px"] / record["true_px"]
+    assert drawn_times == pytest.approx(2.0, abs=0.05)
+    line = true_size.cannot_line(drawn_times, record["why_not"], BESIDE)
+    assert says(f"In this picture {line}.", drawn_times)(answer(fake_model))
 
 
 @pytest.mark.usefixtures("scene_agent_ready", "sized")
@@ -304,9 +311,64 @@ def test_a_product_shot_drawn_too_big_next_to_a_person_is_shrunk(
     assert picture.file != shot_call.output["file"]
     record = body_size(picture)
     assert record is not None and record["s_done"] == 0.6
-    changes = (picture.sent or {})["code_changes"]
-    assert any(
-        change.startswith("In this picture the model drew the product 2.00 times")
-        for change in changes
-    )
+    line = f"In this picture {true_size.resized_line(2.0, 0.5 / true_size.WARP_LEAST, BESIDE)}."
+    assert line in (picture.sent or {})["code_changes"]
     assert (picture.sent or {})["form"]["wide"]["index"] == 0
+
+
+def thumbnail(per_cm: float) -> dict[str, Any]:
+    """Two points one thumbnail (1.4 cm) apart at `per_cm`."""
+    across = round(1.4 * per_cm / WIDTH * 1000)
+    return {"first": {"x": 100, "y": 300}, "second": {"x": 100 + across, "y": 300}}
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "sized")
+def test_a_size_measured_by_a_thumbnail_alone_says_so(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    by_thumbnail = wearer(TWICE, neck=None, thumbnail=thumbnail(TWICE))
+
+    picture = drawn_start(fake_model, say, steps, by_thumbnail)
+
+    assert picture.file != first_drawn()
+    record = body_size(picture)
+    assert record is not None and record["measure"]["picked"] == "thumbnail"
+    rough = true_size.beside_person(rough=True)
+    drawn_times = 1 / record["s_asked"]
+    left = record["s_asked"] / record["s_done"]
+    line = f"In this picture {true_size.resized_line(drawn_times, left, rough)}."
+    assert says(line, drawn_times, 1 / left)(answer(fake_model))
+
+
+@pytest.mark.usefixtures("scene_agent_ready", "sized")
+@pytest.mark.parametrize("why", ["no-part", "parts-disagree", "box-under-2-px"])
+def test_a_measure_that_gives_no_scale_leaves_the_picture_and_says_nothing(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, why: str
+) -> None:
+    outcome = {
+        "no-part": wearer(TWICE, neck=None),
+        "parts-disagree": wearer(
+            TWICE,
+            knuckles={"first": {"x": 100, "y": 600}, "second": {"x": 300, "y": 600}},
+        ),
+        "box-under-2-px": wearer(
+            TWICE, product_box={"left": 500, "top": 500, "right": 501, "bottom": 501}
+        ),
+    }[why]
+
+    picture = drawn_start(fake_model, say, steps, outcome)
+
+    assert picture.file == first_drawn()
+    assert "In this picture" not in answer(fake_model)
+    record = body_size(picture)
+    if why == "box-under-2-px":
+        assert record is None
+    else:
+        assert record is not None and "true_px" not in record
+        assert (
+            record["measure"]
+            == {
+                "no-part": body_measure.NO_PART,
+                "parts-disagree": body_measure.DISAGREE,
+            }[why]
+        )

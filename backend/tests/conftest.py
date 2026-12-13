@@ -817,8 +817,6 @@ LOOK_WRITTEN = {
     "use_line": "An adult holds it by the handle and drinks from it.",
     "measures": [{"name": "mug width / mug height", "share": 0.95}],
 }
-# The look test's calls, answered for every test that doesn't script them: the product fills
-# the test picture's middle and is drawn as it really is, so the first round passes.
 NO_PERSON_MEASURED = {
     "person": "none",
     "product_on": "none",
@@ -831,6 +829,8 @@ NO_PERSON_MEASURED = {
     "fingertip": None,
     "face": None,
 }
+# The look test's calls, answered for every test that doesn't script them: the product fills
+# the test picture's middle and is drawn as it really is, so the first round passes.
 DRAWN_PRODUCT_FOUND = {"box": {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}}
 LOOK_MATCHES = {
     **{part: {"same": True, "what_differs": ""} for part in product_look.COMPARED_PARTS},
