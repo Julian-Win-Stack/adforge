@@ -171,10 +171,12 @@ NEW_PLACE_NOT_LINED_UP = _developer("new_place_not_lined_up")
 # A step of pasting the real product over the picture model's copy (the loose paste, the
 # stand-in, the size step or the relight) raised: the picture was kept as it was before it.
 NEW_PLACE_STEP_FAILED = _developer("new_place_step_failed")
-# The picture model's copy of the product didn't line up, or the product's size couldn't be
-# set by a smooth resize, so the copy was covered and the real product pasted over its place
-# as a stand-in (spec #1640 part 4); posted by the step that made the picture.
+# The picture model's copy never lined up, so code covered it and pasted the real product over
+# it as a stand-in (spec #1640 parts 4 and 7.11).
 NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
+# With real_product_in_scene: a photo couldn't be cut out (so it was refused as not fitting),
+# or the product couldn't be found in a worn or held photo (so the whole photo was used).
+IN_SCENE_PHOTO_FAILED = _developer("in_scene_photo_failed")
 # The pasted product was relit to the picture's light (jobs/paste_relight.py), with the outline
 # and tint tests' numbers; or the relight failed or was refused and the plain paste was kept.
 NEW_PLACE_RELIT = _developer("new_place_relit", failure=False)
