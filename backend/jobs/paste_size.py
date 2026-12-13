@@ -107,7 +107,7 @@ def to_true_size(
         return Unchanged(true_scale=true_scale if later else laid if true_size else None)
     longest = _longest(body)
     found = scale_of(matrix)
-    resize = partial(_resized, photo, soft, body, scene, pasted, matrix, paste_again)
+    resize = partial(_resized, soft, body, scene, pasted, matrix, paste_again)
     if later:
         return _later(resize, longest, measure_person, mm, true_scale, drawing)
     true_at = laid if true_size else None
@@ -149,11 +149,11 @@ def to_true_size(
 
 # What `to_true_size` (5.6) gives: the resized picture, the product's new matrix, the warp and
 # what was done; None when near enough; or why it can't be resized.
-_Done = tuple[Pixels, Floats, Warp, str] | str | None
+_SizeStep = tuple[Pixels, Floats, Warp, str] | str | None
 
 
 def _later(
-    resize: Callable[..., _Done],
+    resize: Callable[..., _SizeStep],
     longest: int,
     measure_person: MeasurePerson | None,
     mm: float | None,
@@ -180,7 +180,6 @@ def _later(
 
 
 def _resized(
-    photo: Pixels,
     soft: Pixels,
     body: Pixels,
     scene: Pixels,
@@ -192,7 +191,7 @@ def _resized(
     by_person: bool,
     grow_back: bool,
     rough: bool,
-) -> _Done:
+) -> _SizeStep:
     """The picture resized smoothly around the product pasted at `matrix` until it is its true
     size (photo-to-frame `laid`), or as near as WARP_LEAST to WARP_MOST allows (5.6)."""
     found = scale_of(matrix)

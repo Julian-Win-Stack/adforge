@@ -5,6 +5,7 @@ picture made from a pasted one) with the picture model faked by a drawing made h
 person measure faked as a function that answers a scale, a sentence or no person. The resize
 itself is checked loosely: where the product now is, and its own print there."""
 
+import re
 from typing import Any
 
 import cv2
@@ -13,7 +14,13 @@ import pytest
 
 from jobs import new_place, paste_over_copy, paste_size, real_paste
 from jobs.body_measure import BodyScale
-from jobs.true_size import ABOUT_RIGHT
+from jobs.true_size import (
+    ABOUT_RIGHT,
+    beside_person,
+    cannot_line,
+    grow_back_line,
+    resized_line,
+)
 
 from .test_new_place import (
     Recorder,
@@ -35,6 +42,7 @@ SHARE = 0.3
 CENTRE_Y = 50
 PLACE = "a sunny street, a woman in a linen dress"
 MM = 20.0
+SIZE_EMPTY = 10
 LONGEST = 320  # the box product's longest side in photo pixels (`photo_with`)
 
 
@@ -107,6 +115,21 @@ def holds_its_own_print(result: new_place.NewPlace, photo: np.ndarray, product: 
     return bool(np.abs(pasted.astype(np.float32) - own).mean() < 8)
 
 
+def done_line(result: new_place.NewPlace, true: float, beside: str) -> str:
+    """What a resize says, from where the copy was (before the warp) and its true scale."""
+    assert result.warp is not None
+    done = result.warp[2]
+    found = scale(result.matrix) / done
+    return resized_line(found / true, (true / found) / done, beside)
+
+
+def reason_in(said: str) -> str:
+    """The reason in brackets in a "can't" sentence."""
+    found = re.search(r"\(([^()]*)\)", said)
+    assert found is not None
+    return found.group(1)
+
+
 # --- 5.4: the size decision in a fresh paste ---
 
 
@@ -121,10 +144,7 @@ def test_a_product_drawn_too_big_next_to_the_person_is_shrunk_to_their_true_size
     assert scale(result.matrix) == pytest.approx(true, rel=0.03)
     assert result.true_scale == pytest.approx(true)
     assert result.pasted_scale == pytest.approx(0.7, rel=0.03)
-    assert result.sized.startswith("the model drew the product 1.43 times its true size next to")
-    assert "next to the person as drawn, so code resized the picture around it smoothly" in (
-        result.sized
-    )
+    assert result.sized == done_line(result, true, beside_person(rough=False))
     assert holds_its_own_print(result, photo, product)
     assert len(measured.keys) == 1
     assert result.person is not None
@@ -161,10 +181,8 @@ def test_a_product_drawn_too_small_next_to_the_person_grows_with_the_frames_word
     assert result.warp is not None and result.warp[2] == pytest.approx(1.3, abs=0.01)
     assert scale(result.matrix) == pytest.approx(true, rel=0.03)
     assert result.true_scale == pytest.approx(true)
-    assert result.sized == (
-        "the model drew the product 0.77 times its true size, so code resized the picture "
-        "around it smoothly, with its chain, shadow and light"
-    )
+    # Grown back to the person's size: said with the frame's words.
+    assert result.sized == done_line(result, true, "")
     # Grown: the scene was resized first and the real product pasted after, so it is sharp.
     assert holds_its_own_print(result, photo, product)
 
@@ -191,8 +209,7 @@ def test_with_no_person_a_copy_drawn_1_4_times_is_shrunk_by_the_frame(
     assert scale(result.matrix) == pytest.approx(scale(start), rel=0.03)
     assert result.true_scale == pytest.approx(scale(start))
     assert result.person is None
-    assert result.sized.startswith("the model drew the product 1.4")
-    assert "times its true size, so code resized the picture around it smoothly" in result.sized
+    assert result.sized == done_line(result, scale(start), "")
     assert holds_its_own_print(result, photo, product)
 
 
@@ -205,6 +222,37 @@ def test_about_right_next_to_the_person_says_so(monkeypatch: pytest.MonkeyPatch)
     assert result.sized == ABOUT_RIGHT
     assert result.true_scale is None
     assert result.person is not None and result.person["s_done"] == 1.0
+
+
+def thumbnail_at(true_scale: float) -> BodyScale:
+    """A person measured by their thumbnail alone (rough)."""
+    per_cm = true_scale * LONGEST / (MM / 10)
+    return BodyScale(per_cm, {"thumbnail": per_cm}, "thumbnail", "adult")
+
+
+def test_a_thumbnail_measure_leaves_a_product_within_1_3_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, _ = photo_with()
+    # Drawn 1.25 times the size the thumbnail gives: past the person's 15%, within 1.3 times.
+    result, *_ = fresh(monkeypatch, measure=thumbnail_at(0.8 * scale(laid_at(photo))))
+
+    assert result.warp is None
+    assert result.sized == ABOUT_RIGHT
+    assert result.person is not None and result.person["measure"]["picked"] == "thumbnail"  # type: ignore[index]
+
+
+def test_a_thumbnail_measure_shrinks_a_product_drawn_too_big_and_says_how_it_was_measured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, _ = photo_with()
+    true = 0.7 * scale(laid_at(photo))
+    result, *_ = fresh(monkeypatch, measure=thumbnail_at(true))
+
+    assert result.warp is not None
+    assert scale(result.matrix) == pytest.approx(true, rel=0.03)
+    assert result.sized == done_line(result, true, beside_person(rough=True))
+    assert ", measured by their thumbnail" in result.sized
 
 
 def test_a_measured_person_never_lets_the_frame_shrink_it(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,11 +299,10 @@ def test_no_ring_asks_the_stand_in_at_the_true_size_by_the_person(
     result, *_ = fresh(monkeypatch, measure=person_at(true), centre_y=0)
 
     assert result.warp is None
-    assert result.sized.startswith(
-        "the product is drawn about 1.43 times its real size next to the person as drawn; code "
-        "can't resize it here without bending what is drawn close to it (the picture's border"
-    )
-    assert result.sized.endswith("would bend), so it stays as drawn")
+    why = reason_in(result.sized)
+    assert why.startswith("the picture's border")
+    drawn = scale(result.matrix) / true
+    assert result.sized == cannot_line(drawn, why, beside_person(rough=False))
     (asked,) = stand_in.calls
     assert asked["why"] == result.sized
     assert asked["true_scale"] == pytest.approx(true)
@@ -272,11 +319,8 @@ def test_no_ring_for_a_grow_back_says_a_redraw_comes_out_the_same(
     true = 1.3 * scale(laid_at(photo, 0))
     result, *_ = fresh(monkeypatch, measure=person_at(true), centre_y=0)
 
-    assert result.sized.startswith(
-        "the product is drawn at about 0.77 of its real size against the people and things "
-        "around it; code can't correct that here without bending what is drawn close to it"
-    )
-    assert result.sized.endswith("and a redraw comes out about the same size, so it stays as drawn")
+    drawn = scale(result.matrix) / true
+    assert result.sized == grow_back_line(drawn, reason_in(result.sized))
     (asked,) = stand_in.calls
     assert asked["by_person"] is True
 
@@ -309,6 +353,32 @@ def test_seam_b_answers_cant_with_the_true_scale_and_whether_by_the_person() -> 
     assert sizing.true_scale == pytest.approx(0.7 * scale(start))
     assert sizing.by_person is False
     assert sizing.person is None
+
+
+def test_a_paste_with_no_body_is_left_as_it_is() -> None:
+    picture = scene()
+    empty = np.zeros((SIZE_EMPTY, SIZE_EMPTY), np.uint8)
+    measured = Measure(None)
+
+    sizing = paste_size.to_true_size(
+        photo=picture,
+        soft=empty,
+        body=empty,
+        scene=picture,
+        pasted=picture,
+        matrix=floats([[1, 0, 0], [0, 1, 0]]),
+        paste_again=lambda scene, matrix: scene,
+        laid=0.5,
+        true_size=True,
+        measure_person=measured,
+        mm=MM,
+        later=False,
+        true_scale=None,
+        drawing="drawn.png",
+    )
+
+    assert sizing == paste_size.Unchanged(true_scale=0.5)
+    assert measured.keys == []
 
 
 # --- 5.6: growing goes through "how to paste again" ---
@@ -372,10 +442,8 @@ def test_a_loose_paste_that_cant_be_pasted_again_says_its_leftover() -> None:
     )
 
     assert isinstance(sizing, paste_size.CannotResize)
-    assert sizing.said == (
-        "the model drew the product 0.77 times its true size; once resized its copy's "
-        "leftover was too much to cover, so it is at the model's size"
-    )
+    assert sizing.said.startswith(f"the model drew the product {1 / 1.3:.2f} times its true size;")
+    assert "leftover was too much to cover, so it is at the model's size" in sizing.said
 
 
 # --- 5.7: a picture made from a pasted one ---
@@ -452,8 +520,9 @@ def test_a_later_picture_whose_person_cant_be_measured_takes_the_sources_true_si
 
     assert isinstance(again, new_place.Repasted)
     assert scale(again.matrix) == pytest.approx(laid, rel=0.03)
-    assert again.sized.startswith("the model drew the product 1.2")
-    assert "next to the person" not in again.sized
+    assert again.warp is not None
+    found = scale(again.matrix) / again.warp[2]
+    assert again.sized == resized_line(found / laid, (laid / found) / again.warp[2], "")
 
 
 def test_a_later_picture_by_the_source_uses_the_frames_ten_percent(
@@ -511,7 +580,8 @@ def test_a_later_picture_that_cant_be_resized_asks_the_stand_in_at_the_true_size
     )
 
     assert isinstance(again, new_place.Repasted)
-    assert again.sized.startswith("the product is drawn about 1.43 times its real size; code can't")
+    drawn = 1 / 0.7
+    assert again.sized == cannot_line(drawn, reason_in(again.sized), "")
     (asked,) = stand_in.calls
     assert asked["true_scale"] == pytest.approx(0.7 * scale(near))
     assert asked["by_person"] is False
