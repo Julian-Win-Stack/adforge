@@ -17,7 +17,13 @@ from .conftest import LABELLED, READABLE, REVIEW_FIRST_AD, ScriptedProducer, res
 from .test_picker_labels import labelled_page  # noqa: F401
 from .test_plan_card import WHICH_STONE, _answer, _option_card, _read_with_options, _the_card
 from .test_planner_reads_video import video
-from .test_write_plan import PRODUCT_SHOT, plan, with_plan_detail, write_through_chat
+from .test_write_plan import (
+    PRODUCT_SHOT,
+    people_shot_defaults,
+    plan,
+    with_plan_detail,
+    write_through_chat,
+)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -31,6 +37,8 @@ def free_scene(**changes: Any) -> dict[str, Any]:
         if not any(
             changes.get(key) for key in ("text_only", "people", "saved_person_in_shot", "same_as")
         )
+        else people_shot_defaults(changes)
+        if changes.get("people") or changes.get("saved_person_in_shot")
         else {}
     )
     return {

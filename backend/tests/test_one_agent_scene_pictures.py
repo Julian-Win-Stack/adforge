@@ -11,6 +11,7 @@ from agents import tasks
 from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from agents.one_agent_scenes import (
+    MATCH_FACT,
     NONE_IN_VIEW,
     PRODUCT_WORDS_BOX,
     PRODUCT_WORDS_LINE,
@@ -973,3 +974,77 @@ def test_planned_words_that_no_longer_match_the_scenes_are_not_repeated(
     [finished] = recent_results(fake_model)
     assert finished.pictures
     assert "Made for slow mornings" not in finished.text
+
+
+# --- A scene whose plan names the photo its real product comes from (#1656) --------------------
+
+UNEXPLAINED_DRAW = (
+    "Scene 1's plan puts the shop's real product in from library photo 2. Make it with "
+    "use_shop_photo, library_item 2 and real_product_in_scene, or fill drawn_because with why "
+    "this picture is drawn instead."
+)
+
+
+def test_a_scene_whose_plan_names_a_shop_photo_is_drawn_only_with_a_reason(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    Scene.objects.filter(number=1).update(photo_showing_shot="2", draw_reason="")
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("check_scene_picture", PICTURE_PASSES)
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Draw the first scene.")
+
+    [refused] = results_of("draw_scene_picture")
+    assert refused.startswith(f"Refused: {UNEXPLAINED_DRAW}")
+    assert not steps.held
+    assert not SceneStep.objects.exists()
+    assert not handoffs("draw_scene_picture")
+
+    fake_model.respond(
+        "produce", turn(calls=[draw(drawn_because="She holds it so its back faces the camera.")])
+    )
+    say("Draw it anyway.")
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+    steps.run_next()
+    assert len(handoffs("draw_scene_picture")) == 1
+
+
+@pytest.mark.parametrize(
+    ("shown_by", "reason"),
+    [("2", "The story needs the clasp side, which no photo shows."), ("none", "")],
+    ids=["plan-reason", "no-photo"],
+)
+def test_a_reason_in_the_plan_or_no_photo_named_lets_the_drawing_go_ahead(
+    shown_by: str, reason: str, fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    Scene.objects.filter(number=1).update(photo_showing_shot=shown_by, draw_reason=reason)
+    fake_model.answer_unscripted("produce", lambda _: turn())
+    fake_model.respond("produce", turn(calls=[draw()]))
+    say("Draw the first scene.")
+
+    assert results_of("draw_scene_picture")[-1].startswith("Started")
+
+
+def test_the_drawing_step_tells_when_a_shot_can_hold_the_real_product(
+    fake_model: FakeModel, say: Callable[..., None]
+) -> None:
+    fake_model.respond("produce", turn())
+    say("What picture can we draw?")
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    drawing = tools["draw_scene_picture"]
+    assert plan_form.REAL_PRODUCT_FACT in drawing.description
+    assert drawing.description.endswith(
+        f"{plan_form.REAL_PRODUCT_FACT} A shot that sees the product's main part from the same "
+        "side as a shop photo does (whole, nothing in front of it), people too, can hold the "
+        f"real product: use_shop_photo with real_product_in_scene. {MATCH_FACT}"
+    )
+    because = drawing.arguments.model_json_schema()["properties"]["drawn_because"]
+    assert because["description"] == (
+        "Only when the scene's plan names a shop photo whose real product goes into this shot "
+        "(photo_showing_shot): why this picture is drawn instead of made with use_shop_photo "
+        f"and real_product_in_scene from that photo. {plan_form.PHOTO_DETAIL_FACT}"
+    )
+    assert MATCH_FACT.startswith(
+        "Shots stay matched to each other in people, clothes, room and light whichever way they "
+        "are made:"
+    )

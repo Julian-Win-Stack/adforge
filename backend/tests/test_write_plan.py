@@ -87,6 +87,15 @@ PRODUCT_SHOT = {
     "distance": "close",
     "photo_showing_shot": "none",
 }
+# A new shot with people that shows the product names the photo its real product comes from,
+# or "none" with why it is drawn (spec #1640 part 10.2). Fixture shots are drawn.
+PEOPLE_SHOT = {"photo_showing_shot": "none", "draw_reason": "No shop photo shows this view."}
+
+
+def people_shot_defaults(scene: Mapping[str, Any]) -> dict[str, Any]:
+    if scene.get("text_only") or scene.get("same_as") or scene.get("product_motion") == "not shown":
+        return {}
+    return PEOPLE_SHOT
 
 
 def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
@@ -97,6 +106,8 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
             if not any(
                 scene.get(key) for key in ("text_only", "people", "saved_person_in_shot", "same_as")
             )
+            else people_shot_defaults(scene)
+            if scene.get("people") or scene.get("saved_person_in_shot")
             else {}
         )
         return defaults | dict(scene)
@@ -117,6 +128,8 @@ def free_scene_from(scene: Mapping[str, Any]) -> dict[str, Any]:
         choices["same_as"] = scene["same_as"]
     if not text_only and not scene.get("saved_person_in_shot") and not scene.get("same_as"):
         choices.update(PRODUCT_SHOT)
+    elif scene.get("saved_person_in_shot"):
+        choices.update(people_shot_defaults(choices | {"same_as": scene.get("same_as")}))
     return choices
 
 

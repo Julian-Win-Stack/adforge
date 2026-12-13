@@ -11,7 +11,12 @@ from gateway.fake import FakeModel, turn
 from jobs import plan_edits
 from jobs.library import library_of
 from jobs.models import Job
-from jobs.plan_form import REAL_PRODUCT_FACT, SceneWithPurpose
+from jobs.plan_form import (
+    PHOTO_DETAIL_FACT,
+    PRODUCT_MOTION_FACT,
+    REAL_PRODUCT_FACT,
+    SceneWithPurpose,
+)
 
 from .conftest import CLIP_PRODUCT_OK, ScriptedProducer, handoffs, recorded, results_of
 from .test_free_scene_plan import free_plan, free_scene
@@ -339,4 +344,133 @@ def test_the_producer_is_told_a_drawn_product_is_not_the_real_one(
     shown_by = boxes["photo_showing_shot"]["description"]
     assert REAL_PRODUCT_FACT in shown_by and "catalogue page" in shown_by
     assert "draw_reason" in boxes
-    assert tools["draw_scene_picture"].description.endswith(REAL_PRODUCT_FACT)
+    assert REAL_PRODUCT_FACT in tools["draw_scene_picture"].description
+
+
+# --- A shot with people names the photo whose real product goes into it (#1656) ----------------
+
+PERSON_REASON = "She turns the pendant in her fingers, a side no photo shows."
+MIA = {"name": "Mia", "gender": "woman", "looks": "Dark curls", "voice": ""}
+
+
+def person_scene(**changes: Any) -> dict[str, Any]:
+    return free_scene(
+        **(
+            {
+                "shows": "A woman wears the product by a window in morning light.",
+                "people": ["Mia"],
+                "photo_showing_shot": None,
+                "draw_reason": "",
+            }
+            | changes
+        )
+    )
+
+
+def test_a_new_shot_with_people_names_the_photo_its_real_product_comes_from_or_why_it_is_drawn(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(
+        producer, fake_model, product_page_url, free_plan(person_scene(), cast=[MIA])
+    )
+    [blank] = results_of("write_plan")
+    assert blank.startswith("Refused: the plan has problems:")
+    assert (
+        "Scene 1: Fill photo_showing_shot with the library number of the shop photo whose real "
+        'product goes into this shot (use_shop_photo with real_product_in_scene), or "none" '
+        "with draw_reason saying why it is drawn." in blank
+    )
+    job = Job.objects.get()
+    assert not job.scenes.exists()
+
+    producer.told(
+        "Draw it.",
+        ("write_plan", free_plan(person_scene(photo_showing_shot="none"), cast=[MIA])),
+        "Fixing.",
+    )
+    unexplained = results_of("write_plan")[-1]
+    assert unexplained.startswith("Refused: the plan has problems:")
+    assert (
+        "Scene 1: Fill draw_reason with why this shot is drawn rather than holding the shop's "
+        "real product." in unexplained
+    )
+    assert not job.scenes.exists()
+
+    producer.told(
+        "Draw it with a reason.",
+        (
+            "write_plan",
+            free_plan(
+                person_scene(photo_showing_shot="none", draw_reason=PERSON_REASON), cast=[MIA]
+            ),
+        ),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    assert (job.scenes.get().photo_showing_shot, job.scenes.get().draw_reason) == (
+        "none",
+        PERSON_REASON,
+    )
+
+    producer.told(
+        "Put the shop's real product in.",
+        ("write_plan", free_plan(person_scene(photo_showing_shot=2), cast=[MIA])),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 1 scene")
+    scene = job.scenes.get()
+    assert (scene.photo_showing_shot, scene.draw_reason, scene.start_photo) == ("2", "", None)
+
+
+def test_a_shot_with_people_and_no_product_or_a_reused_one_is_not_asked(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(
+        producer,
+        fake_model,
+        product_page_url,
+        free_plan(
+            person_scene(product_motion="not shown"),
+            person_scene(photo_showing_shot=2),
+            cast=[MIA],
+        ),
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+    job = Job.objects.get()
+    assert job.scenes.get(number=1).photo_showing_shot == ""
+    # A scene kept from the saved plan is not asked again, even with the box blank.
+    job.scenes.filter(number=2).update(photo_showing_shot="")
+    producer.told(
+        "Keep both scenes.",
+        (
+            "write_plan",
+            free_plan(
+                person_scene(product_motion="not shown", same_as=1),
+                person_scene(same_as=2),
+                cast=[MIA],
+            ),
+        ),
+        "The plan is saved.",
+    )
+    assert results_of("write_plan")[-1].startswith("Saved 2 scenes")
+
+
+def test_the_plan_tells_what_the_shops_real_product_can_do_where_it_names_a_photo(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    write_through_chat(producer, fake_model, product_page_url, free_plan(product_scene()))
+    tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
+    plan = tools["write_plan"].arguments.model_json_schema()["$defs"]["OneAgentReplannedScene"]
+    boxes = plan["properties"]
+    assert REAL_PRODUCT_FACT.endswith(f"{PRODUCT_MOTION_FACT} {PHOTO_DETAIL_FACT}")
+    assert REAL_PRODUCT_FACT.startswith(
+        "A drawn product is close to the real one and never the same, and shop owners notice; "
+        "a shop photo is the real product. Only the product's solid main part is taken from a "
+        "photo"
+    )
+    shown_by = boxes["photo_showing_shot"]["description"]
+    assert REAL_PRODUCT_FACT in shown_by
+    assert "For a shot with people that shows the product" in shown_by
+    assert boxes["draw_reason"]["description"].endswith(PHOTO_DETAIL_FACT)
+    assert "For a shot with people" in boxes["draw_reason"]["description"]
+    assert boxes["product_motion"]["description"].endswith(PRODUCT_MOTION_FACT)

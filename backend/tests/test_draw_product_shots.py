@@ -12,7 +12,7 @@ from django.db.models import F
 from rest_framework.test import APIClient
 
 from adforge import file_store
-from agents import product_shots
+from agents import one_agent_scenes, product_shots
 from agents.models import ToolCall
 from agents.one_agent_scenes import NONE_IN_VIEW
 from agents.producer import PRODUCER
@@ -33,6 +33,7 @@ from jobs.models import (
     SceneAgentRun,
     SceneStep,
 )
+from jobs.plan_form import PHOTO_DETAIL_FACT
 
 from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, handoffs, results_of
 from .test_one_agent_film import film
@@ -508,3 +509,87 @@ def test_a_pause_cancels_shots_not_yet_taken(
             "status", flat=True
         )
     ) == {SceneStep.Status.CANCELLED}
+
+
+# --- A shot whose plan names the photo its real product comes from (#1656) ---------------------
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_one_shot_of_three_without_its_reason_refuses_the_whole_call_naming_that_scene(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    Scene.objects.filter(number=2).update(photo_showing_shot="1", draw_reason="")
+
+    drawn(fake_model, say, steps, shots(1, 2, 3))
+
+    (answer,) = results_of("draw_product_shots")
+    assert answer.startswith(
+        "Refused: Scene 2's plan puts the shop's real product in from library photo 1. Make it "
+        "with use_shop_photo, library_item 1 and real_product_in_scene, or fill drawn_because "
+        "with why this picture is drawn instead."
+    )
+    assert sizes(fake_model, product_shots.WIDE_PURPOSE) == []
+    assert not ToolCall.objects.filter(tool=product_shots.SHOT_TOOL).exists()
+
+    reason = "The shot sees the back of the mug."
+    drawn(
+        fake_model,
+        say,
+        steps,
+        (
+            "draw_product_shots",
+            {
+                "people_place_light": PEOPLE,
+                "shots": [shot(1), shot(2, drawn_because=reason), shot(3)],
+            },
+        ),
+    )
+
+    assert set(starting_pictures()) == {1, 2, 3}
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_redo_of_a_shot_whose_plan_names_a_photo_needs_its_reason_too(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+) -> None:
+    drawn(fake_model, say, steps, shots(1, 2, 3))
+    before = starting_pictures()
+    Scene.objects.filter(number=2).update(photo_showing_shot="1", draw_reason="")
+
+    drawn(fake_model, say, steps, redo((2, "Turn the handle to the left.")))
+
+    *_, refused = results_of("draw_product_shots")
+    assert refused.startswith("Refused: Scene 2's plan puts the shop's real product in")
+    assert len(handoffs(product_shots.SHOT_PURPOSE)) == 3
+
+    drawn(
+        fake_model,
+        say,
+        steps,
+        (
+            "draw_product_shots",
+            {
+                "people_place_light": PEOPLE,
+                "redo": [
+                    {
+                        "scene": 2,
+                        "change": "Turn the handle to the left.",
+                        "drawn_because": "The handle side is not in any photo.",
+                    }
+                ],
+            },
+        ),
+    )
+
+    assert starting_pictures()[2].pk != before[2].pk
+
+
+def test_the_shots_tool_tells_how_shots_stay_matched_and_asks_why_a_named_photo_is_drawn() -> None:
+    tools = {tool.name: tool for tool in PRODUCER.tools}
+    told = str(tools["draw_product_shots"].__doc__)
+    assert f"{one_agent_scenes.MATCH_FACT} {one_agent_scenes.LOOK_FACT}" in told
+    schema = product_shots.DrawProductShots.model_json_schema()["$defs"]
+    for model in ("Shot", "Redo"):
+        because = schema[model]["properties"]["drawn_because"]["description"]
+        assert because.endswith(PHOTO_DETAIL_FACT)
+        assert because.startswith("Only when the scene's plan names a shop photo")

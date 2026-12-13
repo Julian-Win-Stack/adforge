@@ -76,6 +76,8 @@ def test_the_one_agent_makes_the_approved_ad_and_shows_the_reviewed_join(
             "people": [person["name"]],
             "speaker": person["name"],
             "line": line,
+            "photo_showing_shot": "none",
+            "draw_reason": "The mug is handled, which no shop photo shows.",
         }
         for purpose, shows, person, line in zip(
             purposes,
