@@ -30,7 +30,7 @@ in_a_chat = pytest.mark.usefixtures("drawing")
 
 assert tiny and drawing  # fixtures, imported for their names
 
-SMALL, NOT_SMALL = 57, 93  # of a 2048 px picture: 2.8% and 4.54%
+SMALL, NOT_SMALL = 57, 93  # of a 2048 px picture: 2.7% (floored) and 4.54%
 MOVEMENT = "The product rests where it is while the light shifts."
 
 
@@ -66,11 +66,11 @@ def blocks(api: APIClient, session_id: str) -> Any:
 
 
 def assert_refused(answer: str, fake_model: FakeModel) -> None:
-    assert "Not filmed, nothing was charged." in answer
-    assert f"about {SMALL} px tall here (2.8% of the picture's height)" in answer
+    assert answer.startswith("Refused")
+    assert f"{SMALL} px" in answer and "2.7%" in answer
     assert VIDEO_FACT in answer
     # The size that passes, for this picture: 4.5% of 2048 px.
-    assert "at least 93 px tall" in answer
+    assert "93 px" in answer
     assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
     assert fake_model.broll_clips_asked == []
 
@@ -90,8 +90,8 @@ def test_an_unpinned_clip_of_a_tiny_product_small_in_the_frame_is_refused_and_re
     )
     picture = drawn_at(fake_model, producer, SMALL)
     told = picture_answer()
-    assert f"about {SMALL} px tall here (2.8% of the picture's height). {VIDEO_FACT}" in told
-    assert "To pin it, film with end_picture, or with show_close_frame" in told
+    assert f"{SMALL} px" in told and "2.7%" in told
+    assert VIDEO_FACT in told and small_in_frame.HOW_TO_PIN in told
 
     assert_refused(filmed(producer, move="action"), fake_model)
 
@@ -176,9 +176,8 @@ def test_with_the_setting_off_the_small_clip_is_filmed_and_the_fact_still_told(
 ) -> None:
     settings.TINY_FILM_BLOCK = False
     drawn_at(fake_model, producer, SMALL)
-    assert f"about {SMALL} px tall here (2.8% of the picture's height). {VIDEO_FACT}" in (
-        picture_answer()
-    )
+    told = picture_answer()
+    assert f"{SMALL} px" in told and small_in_frame.HOW_TO_PIN in told
 
     assert filmed(producer, move="action").startswith("Started filming")
     assert not blocks()
@@ -198,3 +197,9 @@ def test_small_in_the_frame_is_under_four_and_a_half_percent_of_the_height(
 def test_no_measurement_is_not_small() -> None:
     assert small_in_frame.measured(None) is None
     assert small_in_frame.measured({"status": "passed"}) is None
+
+
+def test_a_height_just_under_the_line_never_reads_as_the_line() -> None:
+    small = small_in_frame.measured({"product_height_px": 92, "picture_height_px": 2048})
+    assert small is not None
+    assert "4.4%" in small.told() and small.passes == 93

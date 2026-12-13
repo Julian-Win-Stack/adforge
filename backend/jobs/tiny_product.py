@@ -3,7 +3,7 @@ the page or the photos (`Product.longest_side_mm`), is above 0 and under TINY_MM
 is told, with the Look line, what the picture and video models do to a product that small
 (model facts with their reasons; see spec #1623)."""
 
-from .models import Product
+from .models import Job, Product
 
 # A starting number from one 9 mm product (spec #1623): its shape drifted in wide frames and
 # thinned on film. A hint, not a proof.
@@ -33,6 +33,12 @@ def is_tiny(product: Product) -> bool:
     """Whether the product is tiny; a product of no known size is not."""
     mm = product.longest_side_mm
     return mm is not None and 0 < mm < TINY_MM
+
+
+def job_is_tiny(job: Job) -> bool:
+    """Whether the ad's product is tiny, read from the database: another step may have written
+    the product's size since `job.product` was loaded."""
+    return is_tiny(Product.objects.only("longest_side_mm").get(pk=job.product_id))
 
 
 def tiny_line(product: Product) -> str:

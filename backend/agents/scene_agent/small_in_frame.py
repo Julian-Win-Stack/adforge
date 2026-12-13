@@ -10,8 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from agents.scene_prompts import PUSH_IN, ClipMove
-from jobs.models import Job, Product
-from jobs.tiny_product import VIDEO_FACT, is_tiny
+from jobs.models import Job
+from jobs.tiny_product import VIDEO_FACT, job_is_tiny
 
 from .picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT
 
@@ -38,7 +38,8 @@ class Small:
         return math.ceil(self.picture * SMALL_IN_FRAME)
 
     def told(self) -> str:
-        share = f"{self.product / self.picture:.1%}"
+        # Floored to a tenth of a percent, so a height under the line never reads as 4.5%.
+        share = f"{math.floor(self.product * 1000 / self.picture) / 10:g}%"
         return (
             f"The product's main part is about {self.product} px tall here ({share} of the "
             "picture's height)."
@@ -62,8 +63,7 @@ def of_tiny(job: Job, ruling: dict[str, object] | None) -> Small | None:
     small = measured(ruling)
     if small is None:
         return None
-    product = Product.objects.only("longest_side_mm").get(pk=job.product_id)
-    return small if is_tiny(product) else None
+    return small if job_is_tiny(job) else None
 
 
 def pinned(move: ClipMove, has_end_picture: bool) -> bool:

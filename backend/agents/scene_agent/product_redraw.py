@@ -24,7 +24,7 @@ from gateway.gateway import call_model, edit_picture
 from gateway.types import BlockedBySafetyFilter, Handoff, Image
 from jobs import as_the_product, notices, product_guides, product_look, tiny_product
 from jobs.library import LibraryEntry
-from jobs.models import Job, ProducedItem, Product
+from jobs.models import Job, ProducedItem
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +148,11 @@ def on_product_flag(
     if not is_product_flag(ruling):
         return Redrawn(key, ruling)
     first = redraw_product(job, key, ruling, recheck=recheck, colour=colour, scene=scene)
-    if not is_product_flag(first.ruling) or "skipped" in (first.record or {}) or not _tiny(job):
+    if (
+        not is_product_flag(first.ruling)
+        or "skipped" in (first.record or {})
+        or not tiny_product.job_is_tiny(job)
+    ):
         return first
     return _repeat(job, first, recheck=recheck, colour=colour, scene=scene)
 
@@ -222,12 +226,6 @@ def _guides_in(job: Job, colour: str) -> list[product_guides.Guide]:
         item.number for item in as_the_product.real_photos(job) if item.colour in (colour, "none")
     }
     return [guide for guide in guides if guide.photo in shows]
-
-
-def _tiny(job: Job) -> bool:
-    """Read from the database: another step may have written the product's size since
-    `job.product` was loaded."""
-    return tiny_product.is_tiny(Product.objects.only("longest_side_mm").get(pk=job.product_id))
 
 
 def redraw_product(

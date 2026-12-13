@@ -527,7 +527,11 @@ class FilmScene(AdTool):
     ) -> None:
         """Refuse an unpinned clip of a tiny product small in its starting picture: the video
         model thins it within seconds (#1630)."""
-        if not settings.TINY_FILM_BLOCK or small_in_frame.pinned(self.move, end is not None):
+        if (
+            not settings.TINY_FILM_BLOCK
+            or small_in_frame.pinned(self.move, end is not None)
+            or key_moment.replaying_archived_clip()
+        ):
             return
         small = small_in_frame.of_tiny(scene.job, picture.ruling)
         if small is None:
