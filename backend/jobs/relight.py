@@ -262,6 +262,17 @@ def take_back(
     # brightness pattern and the shadow round it in full. Only when no share passes is the
     # relight refused (by `kept`).
     on_product = cv2.GaussianBlur((mask > 127).astype(np.float32), (0, 0), 1.5)[..., None]
+    # Outside the product the relight may only add shadow: the scene's own pixels darkened where
+    # the relit crop is darker, never a colour or a brightening (the model lights skin round a
+    # product too, which came back as a warm halo).
+    lit = cv2.cvtColor(relit_u, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    own = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    darker = np.clip(
+        cv2.GaussianBlur(lit, (0, 0), 1.0) / np.maximum(cv2.GaussianBlur(own, (0, 0), 1.0), 1.0),
+        0,
+        1,
+    )[..., None]
+    shadowed = crop.astype(np.float32) * darker
     out = scene.copy()
     colour = 1.0
     for colour in COLOUR_SHARES:
@@ -270,7 +281,9 @@ def take_back(
         kept_ab = paste_lab[..., 1:] + colour * (mixed_lab[..., 1:] - paste_lab[..., 1:])
         mixed_lab[..., 1:] = on_product * kept_ab + (1 - on_product) * mixed_lab[..., 1:]
         toned = cv2.cvtColor(np.clip(mixed_lab, 0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
-        mixed = toned.astype(np.float32) * alpha + crop.astype(np.float32) * (1 - alpha)
+        mixed = (
+            on_product * toned.astype(np.float32) + (1 - on_product) * shadowed
+        ) * alpha + crop.astype(np.float32) * (1 - alpha)
         out[y0:y1, x0:x1] = np.clip(mixed, 0, 255).astype(np.uint8)
         moved = tint(scene, out, solid)
         if moved <= TINT_MOST:
