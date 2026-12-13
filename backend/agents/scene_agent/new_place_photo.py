@@ -20,7 +20,6 @@ from functools import partial
 
 import numpy as np
 import PIL.Image
-import PIL.ImageOps
 
 from adforge import file_store
 from agents.loop import Refused
@@ -162,14 +161,15 @@ def is_new_place(original: library.LibraryEntry, scene: Scene, asked: bool = Fal
     product in the scene, a photo that fits it (`in_scene_photo`) is put in a new place, people
     allowed."""
     if asked:
-        return in_scene_photo(original)
+        return in_scene_photo(original, scene)
     return scene.on_screen == "product" and not scene.saved_person_in_shot and is_plain(original)
 
 
-def in_scene_photo(original: library.LibraryEntry) -> bool:
+def in_scene_photo(original: library.LibraryEntry, scene: Scene) -> bool:
     """A photo of the product alone (any background), or a worn or held photo's cut around its
     main part (`in_scene_entry`), whose solid body, as the cut-out model finds it, is clear of
-    the photo's top and bottom and has no thin part at the cut's edge. Any error is "no"."""
+    the photo's top and bottom and has no thin part at the cut's edge. Any error is "no", with
+    a notice."""
     try:
         if original.alone != "yes" and product_cut_out.saved_box(original.file) is None:
             return False
@@ -181,6 +181,12 @@ def in_scene_photo(original: library.LibraryEntry) -> bool:
         )
     except Exception as error:
         logger.warning("Photo %s not checked for the real product: %s", original.number, error)
+        notices.post_once(
+            scene.job,
+            notices.IN_SCENE_PHOTO_FAILED,
+            f"Scene {scene.number}: library photo {original.number} couldn't be cut out for the "
+            f"real product in the scene, so it was refused as not fitting ({error}).",
+        )
         return False
 
 
@@ -196,6 +202,12 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
         found = product_guides.find_main_part(job, original.file, original.number)
     except Exception as error:
         logger.warning("Main part not found in photo %s: %s", original.number, error)
+        notices.post_once(
+            job,
+            notices.IN_SCENE_PHOTO_FAILED,
+            f"Finding the product in library photo {original.number} to cut a worn or held "
+            f"photo around it failed, so the whole photo was used ({error}).",
+        )
         return original
     if found is None:
         return original
@@ -343,8 +355,10 @@ class Laying:
     centre_y: int
     size: tuple[int, int]
     changed: tuple[str, ...] = ()
-    # The frame's width in real cm when code set the size from frame_shows_cm (true size).
+    # The frame's width in real cm when code set the size from frame_shows_cm (true size), and
+    # the share of the frame's width its size wants before it is capped at the full width.
     frame_cm: float | None = None
+    wanted_share: float = 0.0
 
     @property
     def placed(self) -> new_place.Placed:
@@ -364,7 +378,7 @@ class Laying:
         return asked and width < self.placed.width and width * height <= sharpen.MOST_PIXELS
 
 
-def _reaches_sides(original: library.LibraryEntry, cut_out: bool) -> bool:
+def reaches_sides(original: library.LibraryEntry, cut_out: bool) -> bool:
     """Whether the product reaches the photo's left or right edge: by the cut-out model's body
     for the real product in a scene (any background), else by the plain background."""
     if not cut_out:
@@ -394,7 +408,7 @@ def laying(
     percent = min(max(asked, least), MOST_WIDTH)
     if percent != asked:
         changed.append(f"Code set photo_width to {percent}.")
-    if percent < MOST_WIDTH and _reaches_sides(original, least < LEAST_WIDTH):
+    if percent < MOST_WIDTH and reaches_sides(original, least < LEAST_WIDTH):
         percent = MOST_WIDTH
         changed.append(
             f"Code laid library photo {original.number} across the full width, because the "
@@ -434,6 +448,7 @@ def true_size_laying(
         )
     wanted = mm / 10 / cm * FRAME_WIDTH
     target = min(max(wanted, LEAST_PRODUCT_PX), FRAME_WIDTH)
+    wanted_share = wanted * size[0] / (longest * FRAME_WIDTH)
     share = min(target * size[0] / (longest * FRAME_WIDTH), MOST_WIDTH / 100)
     centre_y = 50 if middle is None else min(max(middle, 0), 100)
     if middle is not None and centre_y != middle:
@@ -460,7 +475,7 @@ def true_size_laying(
         )
     if width is not None:
         changed.append("photo_width was not used: frame_shows_cm sets the size.")
-    return Laying(share, centre_y, size, tuple(changed), cm)
+    return Laying(share, centre_y, size, tuple(changed), cm, wanted_share)
 
 
 def _drawn(
@@ -512,11 +527,13 @@ def _drawn(
         ) from error
 
 
-def widest_keeping(measurement: photo_quality.PhotoMeasure, floor: int) -> int | None:
+def widest_keeping(
+    measurement: photo_quality.PhotoMeasure, floor: int, least: int = LEAST_WIDTH
+) -> int | None:
     """The widest photo_width, in whole percent, that keeps `floor` own pixels across the
-    frame; None when even the narrowest does not."""
+    frame; None when even the narrowest, `least`, does not."""
     widest = min(MOST_WIDTH, int(own_detail(measurement) * 100 / floor))
-    return widest if widest >= LEAST_WIDTH else None
+    return widest if widest >= least else None
 
 
 def make(

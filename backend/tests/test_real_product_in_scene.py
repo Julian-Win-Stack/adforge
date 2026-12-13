@@ -457,6 +457,62 @@ def test_a_worn_photo_whose_product_is_not_found_is_refused(
     assert nothing_started(producer)
 
 
+def test_a_worn_photo_that_failed_the_on_screen_check_is_still_refused(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    job = in_chat(producer, fake_model, product_page_url, worn_photo(), alone="no")
+    the_part_is_boxed(fake_model)
+    job.product.library.filter(number=2).update(on_screen="no", on_screen_note="It is blurred.")
+
+    answer = used(producer, place_and_light=NECK, **ON)
+
+    assert answer.startswith("Refused: Library photo 2 failed the on-screen check")
+    assert nothing_started(producer)
+
+
+def test_a_failed_find_in_a_worn_photo_is_recorded(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    in_chat(producer, fake_model, product_page_url, worn_photo(), alone="no")
+
+    def fails(_: object) -> dict[str, Any]:
+        raise RuntimeError("the finder is down")
+
+    fake_model.answer_unscripted(product_guides.PURPOSE, fails)
+
+    answer = used(producer, place_and_light=NECK, **ON)
+
+    assert answer.startswith("Refused: Library photo 2 can't put the real product in the scene")
+    [(_, text)] = recorded(api, session_id, kind=notices.IN_SCENE_PHOTO_FAILED.name)
+    assert text.startswith("Finding the product in library photo 2 to cut a worn or held photo")
+
+
+def test_a_photo_the_cut_out_fails_on_is_refused_and_recorded(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    cut_out: StandInCutOut,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    in_chat(producer, fake_model, product_page_url, plain_photo())
+
+    def fails(_: PIL.Image.Image) -> np.ndarray:
+        raise RuntimeError("out of memory")
+
+    cut_out.answer = fails
+
+    answer = used(producer, place_and_light=NECK, **ON)
+
+    assert answer.startswith("Refused: Library photo 2 can't put the real product in the scene")
+    [(_, text)] = recorded(api, session_id, kind=notices.IN_SCENE_PHOTO_FAILED.name)
+    assert "couldn't be cut out for the real product in the scene" in text
+
+
 # --- the detail check's refusal ----------------------------------------------------------
 
 
@@ -472,6 +528,18 @@ def test_the_detail_refusal_offers_a_narrower_width(
         "of its width. A starting picture needs 400. Laid at 75 percent of the frame's width or "
         "less in photo_width, it keeps 400. Or use this photo as a drawing reference with "
         "draw_scene_picture."
+    )
+
+
+def test_the_detail_refusal_offers_widths_under_30_with_the_box_on(
+    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str
+) -> None:
+    in_chat(producer, fake_model, product_page_url, plain_photo(100))
+
+    answer = used(producer, place_and_light=NECK, **ON)
+
+    assert "Laid at 25 percent of the frame's width or less in photo_width, it keeps 400." in (
+        answer
     )
 
 
@@ -498,7 +566,7 @@ def test_the_detail_refusal_at_true_size_names_a_wider_framing(
 
     assert (
         "at 100 percent of its width. A starting picture needs 400. Code laid it at its true "
-        "size for frame_shows_cm 3; with frame_shows_cm 4 or more it keeps 400. Or use"
+        "size for frame_shows_cm 3; with frame_shows_cm 6 or more it keeps 400. Or use"
     ) in answer
     assert "photo_width" not in answer
 

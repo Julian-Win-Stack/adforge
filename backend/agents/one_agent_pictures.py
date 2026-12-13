@@ -109,7 +109,7 @@ class UseShopPhoto(AdTool, PhotoFit):
             )
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
-        original = self.photo(scene)
+        original = library_photo = self.photo(scene)
         asked = self.real_product_in_scene
         if asked:
             # A worn or held photo is used as a cut around the product.
@@ -148,7 +148,8 @@ class UseShopPhoto(AdTool, PhotoFit):
         if isinstance(override, Refused):
             return override
         # After the detail check, so a photo too small or unreadable is refused for that.
-        if not_on_screen := shop_photo_refusal(call, original, self.owner_photo_quote, scene):
+        # The library's own photo, not a cut of it: the on-screen verdict is kept for that.
+        if not_on_screen := shop_photo_refusal(call, library_photo, self.owner_photo_quote, scene):
             # Returned, not raised, so its notice is kept.
             return Refused(not_on_screen)
         try:
@@ -258,9 +259,11 @@ class UseShopPhoto(AdTool, PhotoFit):
         ):
             return detail
         if laid is not None:
-            widest = new_place_photo.widest_keeping(measurement, floor)
+            asked = self.real_product_in_scene
+            least = new_place_photo.LEAST_WIDTH_IN_SCENE if asked else new_place_photo.LEAST_WIDTH
+            widest = new_place_photo.widest_keeping(measurement, floor, least)
             narrower = ""
-            if widest is not None and not real_photo.touches_left_or_right(original.file):
+            if widest is not None and not new_place_photo.reaches_sides(original, asked):
                 narrower = (
                     f" Laid at {widest} percent of the frame's width or less in photo_width, it "
                     f"keeps {floor}."
@@ -270,8 +273,14 @@ class UseShopPhoto(AdTool, PhotoFit):
             if laid.frame_cm is not None:
                 # Laid at its true size: frame_shows_cm sets the width, not photo_width.
                 narrower = ""
-                if widest is not None:
-                    wider = math.ceil(laid.frame_cm * laid.share * 100 / widest)
+                # From the share the size wants before it is capped at the full width, so the
+                # framing named keeps the line; none past the widest framing there is.
+                wider = (
+                    math.ceil(laid.frame_cm * laid.wanted_share * 100 / widest)
+                    if widest is not None
+                    else None
+                )
+                if wider is not None and wider <= new_place_photo.MOST_FRAME_CM:
                     narrower = (
                         f" Code laid it at its true size for frame_shows_cm {laid.frame_cm:g}; "
                         f"with frame_shows_cm {wider} or more it keeps {floor}."

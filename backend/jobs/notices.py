@@ -174,6 +174,9 @@ NEW_PLACE_STEP_FAILED = _developer("new_place_step_failed")
 # The picture model's copy never lined up, so code covered it and pasted the real product over
 # it as a stand-in (spec #1640 parts 4 and 7.11).
 NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
+# With real_product_in_scene: a photo couldn't be cut out (so it was refused as not fitting),
+# or the product couldn't be found in a worn or held photo (so the whole photo was used).
+IN_SCENE_PHOTO_FAILED = _developer("in_scene_photo_failed")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
