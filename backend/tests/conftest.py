@@ -20,6 +20,8 @@ from uuid import UUID
 
 import anthropic
 import httpx2
+import numpy as np
+import numpy.typing as npt
 import PIL.Image
 import pytest
 from django.conf import settings
@@ -57,9 +59,11 @@ from jobs import (
     assembly,
     beat_tracking,
     body_measure,
+    new_place,
     notices,
     on_screen_check,
     product_card,
+    product_cut_out,
     product_look,
     sharpen,
 )
@@ -655,6 +659,53 @@ def sharpening(
     stand_in = StandInSharpening()
     if request.node.get_closest_marker("real_sharpening") is None:
         monkeypatch.setattr(sharpen, "enlarge", stand_in)
+    return stand_in
+
+
+class StandInCutOut:
+    """Takes the cut-out model's place: marks as product (255) what differs from the picture's
+    plain background colour, the way a plain photo was cut before the model, or gives what
+    `answer` gives for the picture. `sizes` lists the size of every picture it was given;
+    `held` when each run held the machine's lock (start, end); `hold_seconds` makes a run
+    last that long."""
+
+    def __init__(self) -> None:
+        self.sizes: list[tuple[int, int]] = []
+        self.held: list[tuple[float, float]] = []
+        self.hold_seconds = 0.0
+        self.answer: Callable[[PIL.Image.Image], npt.NDArray[np.uint8]] | None = None
+
+    def __call__(self, picture: PIL.Image.Image) -> npt.NDArray[np.uint8]:
+        start = time.monotonic()
+        self.sizes.append(picture.size)
+        if self.hold_seconds:
+            time.sleep(self.hold_seconds)
+        if self.answer is not None:
+            mask = self.answer(picture)
+        else:
+            bgr = np.ascontiguousarray(np.asarray(picture.convert("RGB"), np.uint8)[:, :, ::-1])
+            mask = np.where(new_place.product_mask(bgr) > 0, 255, 0).astype(np.uint8)
+        self.held.append((start, time.monotonic()))
+        return mask
+
+
+@pytest.fixture(scope="session")
+def _cut_out_lock(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A lock file for each test process, so test processes run side by side never wait on
+    each other's cut-out runs."""
+    return str(tmp_path_factory.mktemp("cut-out") / "cut-out.lock")
+
+
+@pytest.fixture(autouse=True)
+def cut_out(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, _cut_out_lock: str
+) -> StandInCutOut:
+    """The cut-out model never runs in tests, which have no weights file, but in tests marked
+    `real_cut_out`, which run only where the weights are."""
+    stand_in = StandInCutOut()
+    if request.node.get_closest_marker("real_cut_out") is None:
+        monkeypatch.setattr(product_cut_out, "infer", stand_in)
+        monkeypatch.setattr(product_cut_out, "LOCK_FILE", _cut_out_lock)
     return stand_in
 
 
