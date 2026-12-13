@@ -235,7 +235,9 @@ def test_the_person_measure_and_the_size_are_handed_to_the_core_flow(
 
     def spied(*args: Any, **kwargs: Any) -> new_place.NewPlace:
         given.update(kwargs)
-        return making(*args, **kwargs)
+        result = making(*args, **kwargs)
+        # What the size step measured of the person is kept with the picture.
+        return new_place.NewPlace(**{**result.__dict__, "person": {"neck_px": 300}})
 
     monkeypatch.setattr(new_place, "make", spied)
 
@@ -246,6 +248,7 @@ def test_the_person_measure_and_the_size_are_handed_to_the_core_flow(
     assert given["no_people"] is False
     assert given["measure_person"] is not None
     assert given["measure_person"].func is body_measure.person_scale
+    assert picture_of().sent["form"]["body_size"] == {"neck_px": 300}  # type: ignore[index]
 
 
 def test_the_which_product_line_leads_the_answer_when_the_copy_cannot_be_lined_up(
