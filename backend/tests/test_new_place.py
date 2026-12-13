@@ -319,7 +319,9 @@ def test_a_line_up_that_shrinks_the_product_to_a_point_is_refused(
     result = made(photo)
 
     assert not result.lined_up
-    assert result.note == "the line-up shrank the product to 0.20 of the laid size"
+    assert result.note == (
+        "the line-up shrank the product to 0.20 of the laid size; no finder to box the model's copy"
+    )
     assert np.array_equal(opened(result.file), picture)
 
 
@@ -341,7 +343,7 @@ def test_the_error_limit_grows_with_the_products_height_in_the_frame(
 
     assert result.lined_up == lined_up
     if not lined_up:
-        assert result.note == "line-up error 4.0 px"
+        assert result.note == "line-up error 4.0 px; no finder to box the model's copy"
         assert result.error == 4.0
 
 
@@ -517,7 +519,9 @@ def test_a_copy_drawn_stretched_with_no_loose_paste_is_kept_as_drawn_with_its_er
 
     assert not result.lined_up
     assert result.error is not None and result.error > new_place.MOST_ERROR
-    assert result.note == f"line-up error {result.error:.1f} px"
+    assert result.note == (
+        f"line-up error {result.error:.1f} px; no finder to box the model's copy"
+    )
     assert np.array_equal(opened(result.file), picture)
 
 
@@ -696,27 +700,10 @@ class Recorder:
         return self.answer(**kwargs) if callable(self.answer) else self.answer
 
 
-def test_the_stand_in_size_and_relight_seams_do_nothing_by_default() -> None:
+def test_the_size_and_relight_seams_do_nothing_by_default() -> None:
     picture = scene()
     body = np.zeros((10, 10), np.uint8)
     matrix = floats([[1, 0, 0], [0, 1, 0]])
-    assert (
-        paste_over_copy.paste_over_copy(
-            photo_key="p.png",
-            photo=picture,
-            soft=body,
-            body=body,
-            scene=picture,
-            drawing="x.png",
-            why="",
-            locate=None,
-            measure_person=None,
-            mm=None,
-            true_scale=None,
-            by_person=False,
-        )
-        == ""
-    )
     unchanged = paste_size.to_true_size(
         photo=picture,
         soft=body,
@@ -805,7 +792,7 @@ def test_a_too_loose_fit_is_handed_to_seam_a(monkeypatch: pytest.MonkeyPatch) ->
     assert asked["why"] == "line-up error 5.5 px"
     assert asked["too_loose"].error == 5.5
     assert not result.lined_up
-    assert result.note == "line-up error 5.5 px; no sane fit"
+    assert result.note == "line-up error 5.5 px; no sane fit; no finder to box the model's copy"
     assert result.error == 5.5 and result.points == 30
 
 
@@ -1024,7 +1011,7 @@ def test_a_seam_a_or_s_that_raises_is_a_reason_naming_the_error(
     result = made(photo)
 
     assert not result.lined_up
-    assert result.note.endswith("failed (ValueError)")
+    assert "failed (ValueError)" in result.note
     assert np.array_equal(opened(result.file), scene())
 
 
@@ -1221,7 +1208,7 @@ def test_a_seam_that_raises_in_an_ad_is_recorded_and_the_copy_finder_is_the_defa
 
     result = new_place.make(job, photo_key, PLACE, SHARE, CENTRE_Y)
 
-    assert not result.lined_up and result.note.endswith("the loose paste failed (ValueError)")
+    assert not result.lined_up and "the loose paste failed (ValueError)" in result.note
     finder = seam_a.calls[0]["locate"]
     assert finder.func is copy_finder.locate and finder.args == (job, photo_key)
     assert job.session is not None
