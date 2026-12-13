@@ -272,7 +272,7 @@ def test_a_drawn_product_shot_names_the_photo_that_shows_it_or_none() -> None:
 def test_shots_that_are_not_new_product_only_shots_are_not_asked() -> None:
     blank = _shot()
     scenes = [
-        _shot(people=["Mia"]),
+        _shot(people=["Mia"], photo_showing_shot=2),
         FreeScenePlan.model_validate(
             {"shows": "Words.", "seconds": 2, "text_only": True}
         ).for_storage(),
@@ -297,3 +297,26 @@ def test_a_plain_photo_start_is_asked_for_its_place_and_a_photo_in_a_place_is_no
     assert "place and light drawn around the real product" in problems[0]
     assert not any("starts from a plain shop photo" in problem for problem in problems)
     assert "place and light drawn around" not in problems[1]
+
+
+def test_a_new_shot_with_people_names_its_photo_or_why_it_is_drawn_and_footage_is_not_asked() -> (
+    None
+):
+    with_people = _shot(people=["Mia"])
+    scenes = [
+        with_people,
+        _shot(people=["Mia"], photo_showing_shot="none"),
+        _shot(people=["Mia"], photo_showing_shot="none", draw_reason="Her hand hides it."),
+        _shot(people=["Mia"], photo_showing_shot=2),
+        _shot(people=["Mia"], product_motion="not shown"),
+        with_people.model_copy(update={"owner_video": 1}),
+        with_people,
+    ]
+    problems = real_photo_first_problems(scenes, checking=range(1, 8), reused=(7,))
+    assert problems == [
+        "Scene 1: Fill photo_showing_shot with the library number of the shop photo whose real "
+        'product goes into this shot (use_shop_photo with real_product_in_scene), or "none" '
+        "with draw_reason saying why it is drawn.",
+        "Scene 2: Fill draw_reason with why this shot is drawn rather than holding the shop's "
+        "real product.",
+    ]

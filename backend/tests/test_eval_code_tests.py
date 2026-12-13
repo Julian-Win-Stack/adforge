@@ -20,7 +20,7 @@ from jobs.plan_form import EARLIER_PRESENTER
 
 from .conftest import NO_CHOICES, HeldSteps, checked_plan
 from .test_producer_assemble import assemble, finish
-from .test_write_plan import free_plan_from
+from .test_write_plan import PEOPLE_SHOT, free_plan_from
 
 # Each request commits on its own, as on the real server; the counting rules need no database.
 chat_test = pytest.mark.django_db(transaction=True)
@@ -35,6 +35,7 @@ def checked_demo(fake_model: FakeModel, page_read: str, say: Callable[..., None]
         people=[EARLIER_PRESENTER],
         speaker="Narrator",
         shows="The presenter turns the mug in their hands to show its shape and handle.",
+        **PEOPLE_SHOT,
     )
     fake_model.respond(
         "produce",
