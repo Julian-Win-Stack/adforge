@@ -389,14 +389,37 @@ def draw_starting_picture(
             drawn=True,
         )
 
-    redrawn = product_redraw.on_product_flag(
-        scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
-    )
     kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
+    # Imported here: new_place_photo imports this module.
+    from . import new_place_photo, real_product_again
+
+    # An edit of a picture holding the shop's real product gets it pasted again; the model's
+    # product redraw never runs on real pixels (spec #1640 part 8.3).
+    pasted = (
+        real_product_again.paste_into(editing, key, "edited-real.png")
+        if editing is not None and real_product_again.holds_real(editing)
+        else None
+    )
+    if isinstance(pasted, real_product_again.Pasted):
+        assert editing is not None
+        redrawn = product_redraw.Redrawn(
+            pasted.file,
+            {
+                **new_place_photo.held(checked(pasted.file)),
+                **real_product_again.measured(pasted.record),
+            },
+        )
+        kept_form = {**kept_form, **real_product_again.carried(editing, pasted.record)}
+        told = real_product_again.told(editing, pasted.record)
+    else:
+        redrawn = product_redraw.on_product_flag(
+            scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
+        )
+        told = (real_product_again.EDIT_COPY.format(why=pasted),) if pasted else ()
+        told += (redrawn.line,) if redrawn.line else ()
     # A fresh drawing next to a person is brought to the product's true size (spec #1640
     # part 5.8); an edit keeps the size of the picture it edits.
     sized = drawn_size.size_drawn(scene.job, redrawn.file) if editing is None else None
-    told: tuple[str, ...] = (redrawn.line,) if redrawn.line else ()
     if sized is not None:
         kept_form = {**kept_form, "body_size": sized.record}
         told += (sized.line,) if sized.line else ()

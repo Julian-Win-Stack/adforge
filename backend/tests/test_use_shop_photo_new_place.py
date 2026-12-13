@@ -427,7 +427,7 @@ def _previewed(
     return preview.result, list(preview.pictures)
 
 
-def test_a_push_in_on_a_new_place_picture_ends_on_a_plain_crop_of_it(
+def test_a_push_in_on_a_new_place_picture_ends_on_a_crop_of_it(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -440,10 +440,21 @@ def test_a_push_in_on_a_new_place_picture_ends_on_a_plain_crop_of_it(
     answer, [close] = _previewed(producer, fake_model, 2)
 
     whole = opened(start.file)
-    expected = PIL.Image.fromarray(whole[480:1440, 270:810]).resize(
-        (FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS
+    expected = np.asarray(
+        PIL.Image.fromarray(whole[480:1440, 270:810]).resize(
+            (FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS
+        ),
+        int,
     )
-    assert np.abs(opened(close.key).astype(int) - np.asarray(expected, int)).mean() < 2
+    # The drawn place is the plain crop; the product is pasted again from the photo at the
+    # crop's size (spec #1640 part 8.5), so only the place is compared.
+    left, top, right, bottom = starting_picture().sent["form"]["body_box"]  # type: ignore[index]
+    place = np.ones((FRAME_HEIGHT, FRAME_WIDTH), bool)
+    place[
+        max(0, (top - 480) * 2 - 8) : (bottom - 480) * 2 + 8,
+        max(0, (left - 270) * 2 - 8) : (right - 270) * 2 + 8,
+    ] = False
+    assert np.abs(opened(close.key).astype(int) - expected)[place].mean() < 2
     assert "600" in answer and "library photo 2's own pixels across" in answer
     assert sharpening.enlarged == []
     reference = int(answer.split()[2])
