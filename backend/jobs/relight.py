@@ -1,0 +1,254 @@
+"""Prototype (relight): the real product, once pasted into a drawn picture, is relit by a
+picture model to the picture's own light, then only the product and a margin round it (for its
+shadow) are taken back. Everything else stays the picture's own pixels.
+
+The model is asked for one thing: relight the product to the scene, with reflections of what is
+around it and a soft contact shadow where it rests, changing no shape, outline, size or
+position. Code then checks that: the real product's outline is laid on the relit picture and
+must sit on the relit product's own edges at scale 1 and no shift; otherwise the relight is
+thrown away and the plain paste stays. Nothing here depends on the kind of product.
+"""
+
+import base64
+import io
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import cv2
+import httpx
+import numpy as np
+import numpy.typing as npt
+import PIL.Image
+from django.conf import settings
+
+Pixels = npt.NDArray[np.uint8]
+
+MODEL = "fal-ai/nano-banana-pro/edit"
+COST_USD = 0.15
+# The crop sent: 2:3 upright, this many product heights tall (and at least this share wider
+# than the product), sent at SENT_SIZE.
+CROP_HEIGHTS = 2.5
+CROP_WIDER = 1.3
+SENT_SIZE = (1024, 1536)
+# What is taken back from the relit crop: the product grown by this share of its longest side
+# (its contact shadow and reflections at its edge), feathered over FEATHER of that.
+MARGIN_SHARE = 0.055
+LEAST_MARGIN = 6
+FEATHER = 0.5
+# Outline test, in frame pixels. Scales and shifts searched; a relight passes when the best
+# fit is within these of no change, and the outline sits on the relit product's edges.
+SCALES = tuple(round(0.94 + 0.01 * i, 2) for i in range(13))
+SHIFTS = range(-6, 7)
+MOST_SCALE_OFF = 0.02
+MOST_SHIFT = 2
+# The outline's points: their median distance to the nearest relit edge, and the share farther
+# than FAR, may not exceed what the plain paste itself scores by more than these.
+MEDIAN_SLACK = 1.0
+FAR = 4.0
+FAR_SLACK = 0.12
+
+PROMPT = (
+    "This photo shows {product}. The {short} was photographed in a studio and pasted into this "
+    "photo, so its light does not match the scene and it looks pasted on. Relight ONLY the "
+    "{short} so it truly belongs in this photo: the same light as falls on everything around "
+    "it, with reflections of the colours around it where its surface is shiny, and a natural "
+    "soft contact shadow where it rests or touches. Do NOT change the {short}'s shape, outline, "
+    "size, position, angle or design. Do not change anything else in the photo."
+)
+
+Draw = Callable[[bytes, str], bytes]
+
+
+@dataclass(frozen=True)
+class Fit:
+    """The real outline laid on the relit picture: the best scale and shift found, and how
+    well the outline sits on the relit product's edges at no change (median distance in frame
+    pixels and the share of outline points farther than FAR), against the plain paste's own."""
+
+    scale: float
+    dx: int
+    dy: int
+    median: float
+    far: float
+    paste_median: float
+    paste_far: float
+
+    @property
+    def kept(self) -> bool:
+        return (
+            abs(self.scale - 1) <= MOST_SCALE_OFF + 1e-6
+            and max(abs(self.dx), abs(self.dy)) <= MOST_SHIFT
+            and self.median <= self.paste_median + MEDIAN_SLACK
+            and self.far <= self.paste_far + FAR_SLACK
+        )
+
+    def said(self) -> str:
+        return (
+            f"outline best fit at scale {self.scale:.2f}, shift {self.dx},{self.dy} px; at no "
+            f"change {self.median:.1f} px median off the relit edges, {self.far:.0%} of it "
+            f"farther than {FAR:.0f} px (the plain paste: {self.paste_median:.1f} px, "
+            f"{self.paste_far:.0%})"
+        )
+
+
+@dataclass(frozen=True)
+class Relit:
+    pixels: Pixels
+    fit: Fit
+    box: tuple[int, int, int, int]
+    sent: Pixels
+    back: Pixels
+
+
+def crop_box(solid: Pixels) -> tuple[int, int, int, int]:
+    """A 2:3 upright box round the product in `solid` (frame-sized, 0 or 255), inside the
+    frame: about CROP_HEIGHTS product heights tall."""
+    height, width = solid.shape[:2]
+    ys, xs = np.nonzero(solid > 127)
+    tall = (int(ys.max()) - int(ys.min()) + 1) * CROP_HEIGHTS
+    tall = max(tall, (int(xs.max()) - int(xs.min()) + 1) * CROP_WIDER * 1.5)
+    tall = min(tall, height, width * 1.5)
+    wide = tall / 1.5
+    cx, cy = (xs.min() + xs.max()) / 2, (ys.min() + ys.max()) / 2
+    x0 = int(round(min(max(cx - wide / 2, 0), width - wide)))
+    y0 = int(round(min(max(cy - tall / 2, 0), height - tall)))
+    return x0, y0, x0 + int(round(wide)), y0 + int(round(tall))
+
+
+def fal_draw(picture: bytes, prompt: str) -> bytes:
+    """The relit picture from fal (a paid call, COST_USD)."""
+    uri = "data:image/png;base64," + base64.b64encode(picture).decode()
+    with httpx.Client(timeout=300) as client:
+        made = client.post(
+            f"https://fal.run/{MODEL}",
+            headers={"Authorization": f"Key {settings.FAL_KEY}"},
+            json={"prompt": prompt, "image_urls": [uri], "num_images": 1},
+        )
+        made.raise_for_status()
+        url = made.json()["images"][0]["url"]
+        return client.get(url, timeout=120).content
+
+
+def prompt_for(product: str) -> str:
+    """The relight prompt for a product described as `product` (the shop's look line, or
+    blank)."""
+    line = " ".join(product.split()).rstrip(".")
+    return PROMPT.format(
+        product=f"the shop's product ({line})" if line else "the shop's product",
+        short="product",
+    )
+
+
+def relight(
+    scene: Pixels, solid: Pixels, prompt: str, draw: Draw = fal_draw
+) -> Relit | str:
+    """`scene` (BGR, frame-sized) with the pasted product `solid` (0-255, frame-sized) relit;
+    or why not. Only the product grown by its margin is taken back; the outline test decides
+    whether the relight is kept at all."""
+    if not (solid > 127).any():
+        return "no pasted product to relight"
+    x0, y0, x1, y1 = crop_box(solid)
+    crop = scene[y0:y1, x0:x1]
+    sent = cv2.resize(crop, SENT_SIZE, interpolation=cv2.INTER_LANCZOS4)
+    buffer = io.BytesIO()
+    PIL.Image.fromarray(np.ascontiguousarray(sent[:, :, ::-1])).save(buffer, "PNG")
+    try:
+        answer = draw(buffer.getvalue(), prompt)
+    except httpx.HTTPError as error:
+        return f"the relight model failed: {error}"
+    back = np.asarray(PIL.Image.open(io.BytesIO(answer)).convert("RGB"))[:, :, ::-1]
+    return take_back(scene, solid, (x0, y0, x1, y1), np.ascontiguousarray(back), sent)
+
+
+def take_back(
+    scene: Pixels,
+    solid: Pixels,
+    box: tuple[int, int, int, int],
+    back: Pixels,
+    sent: Pixels | None = None,
+) -> Relit:
+    """The relit crop `back` (any size, the crop's shape) laid over `box` of `scene`: only the
+    product grown by its margin, feathered, after its broad colour round the product is matched
+    to the scene's. The outline fit is measured on the crop."""
+    x0, y0, x1, y1 = box
+    crop = scene[y0:y1, x0:x1]
+    relit = cv2.resize(back, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+    mask = solid[y0:y1, x0:x1]
+    fit = outline_fit(crop, relit, mask)
+    ys, xs = np.nonzero(mask > 127)
+    longest = max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+    margin = max(LEAST_MARGIN, round(MARGIN_SHARE * longest))
+    grown = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1,) * 2))
+    # The model may shift the whole crop's colour a little: match it to the scene's on a ring
+    # just outside what is taken back, so the feathered edge doesn't show.
+    ring = cv2.dilate(grown, np.ones((2 * margin + 1,) * 2, np.uint8)) > 127
+    ring &= grown <= 127
+    relit_f = relit.astype(np.float32)
+    if ring.any():
+        relit_f += (crop[ring].astype(np.float32).mean(0) - relit_f[ring].mean(0))
+    alpha = cv2.GaussianBlur(grown.astype(np.float32) / 255, (0, 0), max(1.0, FEATHER * margin))
+    alpha = np.maximum(alpha, (mask > 127).astype(np.float32))[..., None]
+    mixed = relit_f * alpha + crop.astype(np.float32) * (1 - alpha)
+    out = scene.copy()
+    out[y0:y1, x0:x1] = np.clip(mixed, 0, 255).astype(np.uint8)
+    return Relit(out, fit, box, sent if sent is not None else crop, relit)
+
+
+def _edges(picture: Pixels) -> Pixels:
+    """Edges of a colour picture: Canny on each channel, joined."""
+    soft = cv2.GaussianBlur(picture, (0, 0), 1.0)
+    found = np.zeros(picture.shape[:2], np.uint8)
+    for channel in cv2.split(soft):
+        found |= cv2.Canny(channel, 30, 90)
+    return found
+
+
+def _outline(mask: Pixels) -> npt.NDArray[np.float32]:
+    """The outer and inner outline points of a 0-255 mask, (x, y)."""
+    contours, _ = cv2.findContours(
+        (mask > 127).astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE
+    )
+    points = np.concatenate([each[:, 0, :] for each in contours]).astype(np.float32)
+    return points
+
+
+def _distances(edges: Pixels, points: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    far = cv2.distanceTransform((edges == 0).astype(np.uint8), cv2.DIST_L2, 3)
+    h, w = far.shape
+    xs = np.clip(np.round(points[:, 0]).astype(int), 0, w - 1)
+    ys = np.clip(np.round(points[:, 1]).astype(int), 0, h - 1)
+    return far[ys, xs]
+
+
+def outline_fit(before: Pixels, relit: Pixels, mask: Pixels) -> Fit:
+    """The real outline (`mask`'s) laid on `relit` at scales SCALES and shifts SHIFTS about its
+    centre: the best fit, and how well it sits at no change, against `before` (the paste)."""
+    points = _outline(mask)
+    centre = points.mean(0)
+    relit_edges = _edges(relit)
+    far = cv2.distanceTransform((relit_edges == 0).astype(np.uint8), cv2.DIST_L2, 3)
+    far = np.minimum(far, 10.0)
+    h, w = far.shape
+    best = (np.inf, 1.0, 0, 0)
+    for scale in SCALES:
+        scaled = (points - centre) * scale + centre
+        for dy in SHIFTS:
+            for dx in SHIFTS:
+                xs = np.clip(np.round(scaled[:, 0] + dx).astype(int), 0, w - 1)
+                ys = np.clip(np.round(scaled[:, 1] + dy).astype(int), 0, h - 1)
+                score = float(far[ys, xs].mean())
+                # Ties go to the smaller change.
+                score += 1e-3 * (abs(scale - 1) * 50 + abs(dx) + abs(dy))
+                if score < best[0]:
+                    best = (score, scale, dx, dy)
+    at_rest = _distances(relit_edges, points)
+    pasted = _distances(_edges(before), points)
+    return Fit(
+        scale=best[1],
+        dx=best[2],
+        dy=best[3],
+        median=float(np.median(at_rest)),
+        far=float((at_rest > FAR).mean()),
+        paste_median=float(np.median(pasted)),
+        paste_far=float((pasted > FAR).mean()),
+    )
