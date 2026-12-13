@@ -159,7 +159,7 @@ def paste_over_copy(
         matrix=done.matrix,
         solid=done.solid,
         loose=said,
-        true_size=done.how.startswith("true size"),
+        true_size=done.how != OWN_SIZE,
         covered=done.covered,
     )
 
@@ -256,8 +256,9 @@ def paste_over(
     Size: `true_longest_px` (the product's longest side in frame pixels), else `true_scale`
     (photo to frame), else the copy's own size. Or why not."""
     height, width = scene.shape[:2]
-    left, top = box[0] * width, box[1] * height
-    right, bottom = box[2] * width, box[3] * height
+    # A copy cut by the frame's edge has a box past it (a known place is not clipped).
+    left, right = (min(max(share, 0.0), 1.0) * width for share in (box[0], box[2]))
+    top, bottom = (min(max(share, 0.0), 1.0) * height for share in (box[1], box[3]))
     grow = max(right - left, bottom - top) * AROUND
     x0, y0 = int(max(0, left - grow)), int(max(0, top - grow))
     x1, y1 = int(min(width, right + grow)), int(min(height, bottom + grow))

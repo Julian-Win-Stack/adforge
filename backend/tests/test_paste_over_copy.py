@@ -55,27 +55,29 @@ def strand_lines(picture: np.ndarray, arm_top: int, colour: tuple[int, int, int]
     cv2.line(picture, SPLIT, (150 + rise, arm_top), colour, 3)
 
 
-def shop_photo() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def shop_photo(
+    colour: tuple[int, int, int] = COPY, strand: tuple[int, int, int] = STRAND
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The shop's photo (BGR), its cut-out's soft mask (block, bail and the arms' short ends) and
-    the product's body (the block)."""
+    the product's body (the block, printed around `colour`)."""
     photo = np.full((PHOTO, PHOTO, 3), WHITE, np.uint8)
     rng = np.random.default_rng(7)
     blocks = rng.integers(0, 90, size=(21, 11, 3)).astype(np.int16)
     print_ = np.repeat(np.repeat(blocks, 6, axis=0), 6, axis=1)[:120, :60]
-    red = np.asarray(COPY, np.int16) + print_ - 45
+    red = np.asarray(colour, np.int16) + print_ - 45
     photo[BLOCK] = np.clip(red, 0, 255).astype(np.uint8)
-    strand_lines(photo, 70, STRAND)
+    strand_lines(photo, 70, strand)
     soft = (np.abs(photo.astype(np.int16) - 255).max(axis=2) > 30).astype(np.uint8) * 255
     body = np.zeros((PHOTO, PHOTO), np.uint8)
     body[BLOCK] = 255
     return photo, soft, body
 
 
-def drawn_source() -> tuple[np.ndarray, np.ndarray]:
-    """The model's copy in photo coordinates: the same shape, flat red, its strand running far
-    up; and where the copy's block is."""
+def drawn_source(colour: tuple[int, int, int] = COPY) -> tuple[np.ndarray, np.ndarray]:
+    """The model's copy in photo coordinates: the same shape, flat `colour`, its strand running
+    far up; and where the copy's block is."""
     source = np.zeros((PHOTO, PHOTO, 3), np.uint8)
-    source[BLOCK] = COPY
+    source[BLOCK] = colour
     strand_lines(source, -60, STRAND)
     block = np.zeros((PHOTO, PHOTO), np.uint8)
     block[BLOCK] = 255
@@ -91,12 +93,17 @@ def copy_matrix(at: tuple[float, float], turn: float, size: float) -> np.ndarray
 
 
 def drawing(
-    matrix: np.ndarray, height: int = 700, width: int = 600, beside: bool = False
+    matrix: np.ndarray,
+    height: int = 700,
+    width: int = 600,
+    beside: bool = False,
+    colour: tuple[int, int, int] = COPY,
+    ground: np.ndarray | None = None,
 ) -> np.ndarray:
-    """The picture model's drawing: the grainy surface with its copy at `matrix`; `beside` puts
-    a blue square to the copy's left."""
-    out = surface(height, width)
-    source, _ = drawn_source()
+    """The picture model's drawing: the grainy surface (or `ground`) with its copy at `matrix`;
+    `beside` puts a blue square to the copy's left."""
+    out = surface(height, width) if ground is None else ground.copy()
+    source, _ = drawn_source(colour)
     drawn = np.zeros((PHOTO, PHOTO), np.uint8)
     drawn[np.any(source > 0, axis=2)] = 255
     where = cv2.warpAffine(drawn, matrix, (width, height), flags=cv2.INTER_NEAREST) > 0
@@ -162,8 +169,9 @@ def stood_in(
     mm: float | None = None,
     true_scale: float | None = None,
     by_person: bool = False,
+    shop: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> paste_over_copy.StandIn | str:
-    photo, soft, body = shop_photo()
+    photo, soft, body = shop or shop_photo()
     return paste_over_copy.paste_over_copy(
         photo_key="photo.png",
         photo=photo,
@@ -380,6 +388,67 @@ def test_with_no_donor_surface_the_cover_is_the_same_on_two_runs() -> None:
     assert isinstance(first, paste_over_copy.StandIn)
     assert isinstance(second, paste_over_copy.StandIn)
     assert np.array_equal(first.picture, second.picture)
+
+
+def test_the_drawn_strand_stays_on_top_of_the_product_at_the_join() -> None:
+    truth = copy_matrix((350, 500), 0, 2.0)
+    scene = drawing(truth, 900, 700)
+    gold = (40, 180, 220)
+
+    made = stood_in(scene, Finder(copy_box(truth, 900, 700)), shop=shop_photo(strand=gold))
+
+    assert isinstance(made, paste_over_copy.StandIn)
+    join = truth[:, :2] @ floats(SPLIT) + truth[:, 2]
+    ys, xs = np.mgrid[:900, :700]
+    # Just above the join, where the real product's top meets the strand's two arms (the walk
+    # up the bail stops a few pixels above where the arms part).
+    near = (np.hypot(xs - join[0], ys - (join[1] - 8)) < 6) & (ys <= join[1] - 8)
+    strand = near & (np.abs(scene.astype(np.int16) - 40).max(axis=2) < 10)
+    assert strand.sum() > 10
+    assert np.array_equal(made.picture[strand], scene[strand])
+
+
+def test_a_product_bigger_than_its_copy_takes_the_copys_light_not_the_surfaces() -> None:
+    grey = (128, 128, 128)
+    pink = np.full((700, 600, 3), (150, 110, 230), np.uint8)
+    truth = copy_matrix((300, 380), 0, 0.5)
+    scene = drawing(truth, colour=grey, ground=pink)
+    shop = shop_photo(colour=grey)
+
+    made = stood_in(scene, Finder(copy_box(truth, 700, 600)), true_scale=1.0, shop=shop)
+
+    assert isinstance(made, paste_over_copy.StandIn)
+    product = placed(made.matrix, shop[2], 700, 600).astype(np.uint8)
+    inside = cv2.erode(product, np.ones((9, 9), np.uint8)) > 0
+    red_over_blue = made.picture[inside][:, 2].astype(np.float32) - made.picture[inside][:, 0]
+    assert abs(float(red_over_blue.mean())) < 10
+
+
+def test_the_copys_shadow_beside_it_is_covered_too() -> None:
+    truth = copy_matrix((300, 380), 0, 0.7)
+    scene = drawing(truth)
+    box = copy_box(truth, 700, 600)
+    right, top, bottom = round(box.right * 600), round(box.top * 700), round(box.bottom * 700)
+    middle = (top + bottom) // 2
+    shade = (slice(middle, bottom), slice(right, right + 14))
+    scene[shade] = (scene[shade].astype(np.int16) - 35).clip(0, 255).astype(np.uint8)
+
+    made = stood_in(scene, Finder(box), true_scale=0.45)
+
+    assert isinstance(made, paste_over_copy.StandIn)
+    outer = (slice(middle, bottom), slice(right + 8, right + 14))
+    around = (slice(middle, bottom), slice(right + 40, right + 60))
+    assert abs(float(made.picture[outer].mean()) - float(scene[around].mean())) < 8
+
+
+def test_a_copy_cut_by_the_frames_edge_is_still_pasted_over() -> None:
+    truth = copy_matrix((15, 380), 0, 0.7)
+    scene = drawing(truth)
+    box = copy_box(truth, 700, 600)
+
+    made = stood_in(scene, Finder(box.model_copy(update={"left": -0.03})))
+
+    assert isinstance(made, paste_over_copy.StandIn)
 
 
 # --- The product's own parts ---
