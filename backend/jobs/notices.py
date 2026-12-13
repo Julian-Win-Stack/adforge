@@ -224,6 +224,10 @@ PRODUCT_GUIDE_FAILED = _developer("product_guide_failed")
 # A picture flagged on the product was kept as drawn: its product redraw was skipped or failed
 # (agents/scene_agent/product_redraw.py).
 PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
+# A tiny product's picture check ran as before, unmeasured and without the enlarged cut: its
+# main part was not found in the picture, or finding or cutting it failed
+# (agents/scene_agent/picture_check.py).
+ENLARGED_CHECK_SKIPPED = _developer("enlarged_check_skipped")
 # The look line passed its test on two test pictures (jobs.product_look.LookTest).
 PRODUCT_LOOK_TESTED = _developer("product_look_tested", failure=False, product_wide=True)
 # No version of the look line passed its test, or the test could not run: a version was saved.

@@ -387,11 +387,13 @@ def test_a_failed_enlarging_records_a_notice_and_hands_over_as_before(
 ) -> None:
     tiny_with_guides(fake_model)
 
+    drawn(fake_model, say, steps, shots(1, 2))
+
     def broken(*_args: Any) -> None:
         raise OSError("the file store broke")
 
-    monkeypatch.setattr(product_redraw, "find_drawn", broken)
-    filed_for_scene_2(fake_model, say, steps)
+    monkeypatch.setattr(product_redraw, "find", broken)
+    told(fake_model, say, OWNER, filed())
 
     [picture] = pictures_of(2)
     keys = [each["key"] for each in ToolCall.objects.get(tool="file_scene_change").pictures]

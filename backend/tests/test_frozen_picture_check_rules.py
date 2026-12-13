@@ -81,3 +81,35 @@ def test_the_picture_check_keeps_its_two_approved_questions_word_for_word() -> N
     )
     assert question_2 in end
     assert question_2 in starting
+
+
+# #1626 (spec #1623): Julian's wording of Dec 11 2026 for a tiny product checked enlarged,
+# after a pickier first wording failed pictures for differences that only show enlarged, and
+# for the warm light of a guide photo. Added only when the enlarged cut is sent.
+ENLARGED_CHECK_AS_APPROVED = (
+    "The last pictures are an enlarged cut of the product in the picture to check, then "
+    "enlarged real photos of the product at about the same scale. They are enlarged many times "
+    "beyond how the ad shows the product. Judge question 1's shape on them like this. Look over "
+    "the whole surface of the product in the cut first. Fail it for a part the real product "
+    "does not have, such as an added ring, loop, stub or stone, or a hole or dark dot on its "
+    "surface, even a small one; for a missing part; or for clearly different proportions: a "
+    "part about a fifth or more thinner, slimmer, shorter or wider than in the real photos, "
+    "such as a thin, wire-like piece where the real one is a solid block. Do not fail it for a "
+    "smaller difference in proportions that only shows at this enlargement: a part a little "
+    "slimmer, straighter, squarer or less tapered, or links a little bigger or smaller. A real "
+    "photo's light can shift its colour, so a slight tint does not fail it; a clearly "
+    "different colour or material than the other product photos show does."
+)
+
+
+def test_the_enlarged_check_paragraph_is_unchanged_from_the_one_approved() -> None:
+    from agents.scene_agent.picture_check import (
+        CHECK_BELOW,
+        ENLARGED_CHECK_PARAGRAPH,
+        instructions,
+    )
+
+    assert ENLARGED_CHECK_PARAGRAPH == ENLARGED_CHECK_AS_APPROVED
+    assert CHECK_BELOW == 150
+    for starting in (True, False):
+        assert ENLARGED_CHECK_PARAGRAPH not in instructions(starting)

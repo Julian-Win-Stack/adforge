@@ -21,6 +21,7 @@ from django.db.models import Max
 from django.utils import timezone
 from pydantic import Field
 
+from adforge import file_store
 from chat.models import Message
 from gateway.types import Image
 from jobs import as_the_product, cut_and_send, notices, product_guides, product_look
@@ -168,11 +169,14 @@ def enlarged(scene: Scene) -> Enlarged:
     if not guides or picture is None:
         return Enlarged(picture, [])
     try:
-        box = product_redraw.find_drawn(job, picture.file, [guide.file for guide in guides])
+        box = product_redraw.find(
+            job, picture.file, [guide.file for guide in guides], product_redraw.DRAWN
+        )
         if box is None:
             return Enlarged(picture, [])
-        zoomed = product_guides.enlarge(
-            picture.file, box, f"look-check/{job.pk}/scene-{scene.number}-{picture.pk}-zoom.png"
+        zoomed = file_store.save(
+            f"look-check/{job.pk}/scene-{scene.number}-{picture.pk}-zoom.png",
+            product_guides.enlarge(product_guides.open_picture(picture.file), box),
         )
     except Exception as error:
         logger.warning("Job %s: the starting picture wasn't enlarged: %s", job.pk, error)

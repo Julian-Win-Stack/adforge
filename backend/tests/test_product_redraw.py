@@ -42,6 +42,9 @@ BROLL = 2
 WIDTH, HEIGHT = 576, 1024
 DRAWN_BOX = {"left": 0.45, "top": 0.472, "right": 0.55, "bottom": 0.528}
 REDRAWN_BLUE = (10, 20, 240)
+# A tiny product's check measures its main part (#1626): the finder's default box holds 60%
+# of the 1024 px tall picture.
+MEASURED = {"product_height_px": 614, "picture_height_px": 1024}
 
 
 def patterned(width: int, height: int) -> Callable[[Any], bytes]:
@@ -437,7 +440,7 @@ def test_a_tiny_product_is_redrawn_from_the_last_picture_with_the_checks_words_u
     assert picture.file == redraws[-1]["file"]
     assert record["first_file"] == first_drawn()
     assert record["first_ruling"]["answers"]["product_same"]["says"] == WORDS[0]
-    assert picture.ruling == {"status": "passed", "answers": PICTURE_PASSES}
+    assert picture.ruling == {"status": "passed", "answers": PICTURE_PASSES, **MEASURED}
     answer = recent_results(fake_model)[-1].text
     assert (
         product_redraw.REPEATED_LINE.format(
@@ -462,7 +465,7 @@ def test_a_tiny_product_the_check_never_passes_is_redrawn_four_times_and_kept(
     record = redraw_record(picture)
     assert len(record["redraws"]) == 4
     assert picture.file == record["redraws"][-1]["file"]
-    assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[4])}
+    assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[4]), **MEASURED}
     answer = recent_results(fake_model)[-1].text
     ended = product_redraw.AT_LIMIT.format(most=4)
     assert product_redraw.REPEATED_LINE.format(times=4, ended=ended, says=WORDS[4]) in answer
@@ -529,7 +532,7 @@ def test_a_skipped_repeat_ends_the_repeats_and_keeps_the_last_kept_picture(
     record = redraw_record(picture)
     assert len(record["redraws"]) == 2
     assert picture.file == record["redraws"][-1]["file"]
-    assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[2])}
+    assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[2]), **MEASURED}
     [(_level, text)] = skipped_notices(api, session_id)
     assert "after 2 product redraws" in text
     answer = recent_results(fake_model)[-1].text

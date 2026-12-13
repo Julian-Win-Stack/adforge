@@ -1,6 +1,5 @@
 """Keep an action's result linked to the starting picture it was edited from."""
 
-import json
 from dataclasses import asdict
 from typing import Any
 
@@ -20,7 +19,7 @@ from . import lifecycle, page_views, product_redraw
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import edit_photos, evidence_photos
-from .picture_check import check
+from .picture_check import check, told
 
 
 def make_end_picture(
@@ -78,6 +77,7 @@ def make_end_picture(
             colour=colour,
             for_owner=False,
             passed_start=picture.file if (picture.ruling or {}).get("status") == "passed" else None,
+            drawn=True,
         )
 
     redrawn = product_redraw.on_product_flag(
@@ -129,7 +129,7 @@ def result(made: ProducedItem) -> ToolResult:
     starting, end = (run.starting_picture_limit, run.end_picture_limit) if run else (6, 6)
     return ToolResult(
         text=(
-            f"End picture {made.pk}: {json.dumps(made.ruling)}. "
+            f"End picture {made.pk}: {told(made.ruling)}. "
             "Say whether the end picture shows the ending you wanted, and whether only that "
             "changed; for a result, whether the product or hand sits on the spot that changed. "
             "You can make another end picture from the starting picture; each redo uses one "

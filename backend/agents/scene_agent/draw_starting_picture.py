@@ -1,6 +1,5 @@
 """Draw from explicit picks, then check against the picture's inherited evidence."""
 
-import json
 from dataclasses import asdict
 from typing import Any
 
@@ -41,7 +40,7 @@ from jobs.scene_paths import can_redraw_shop_model
 
 from . import lifecycle, page_views, product_logo, product_redraw
 from .photos import SelectedPhoto, edit_photos, evidence_photos
-from .picture_check import check
+from .picture_check import check, told
 
 SHOP_MODEL_FALLBACK = "shop_model_fallback"
 SHOP_MODEL_REDRAW = "shop_model_redraw"
@@ -386,6 +385,7 @@ def draw_starting_picture(
             colour=colour,
             starting=scene,
             making="edited picture" if editing else "starting picture",
+            drawn=True,
         )
 
     redrawn = product_redraw.on_product_flag(
@@ -649,14 +649,14 @@ def result(made: ProducedItem) -> ToolResult:
             0, Image(label=f"Previous starting picture {previous.pk}", key=previous.file)
         )
         comparison = (
-            f" Compared with starting picture {previous.pk}: {json.dumps(previous.ruling)}."
+            f" Compared with starting picture {previous.pk}: {told(previous.ruling)}."
             " Say whether the change you wanted actually shows before choosing a picture"
             " to film, or draw again without filming."
         )
     changes = " ".join((made.sent or {}).get("code_changes", ()))
     return ToolResult(
         text=(
-            f"Starting picture {made.pk}: {json.dumps(made.ruling)}{comparison}{dropped}"
+            f"Starting picture {made.pk}: {told(made.ruling)}{comparison}{dropped}"
             + lifecycle.picture_words(made)
             + (f" {changes}" if changes else "")
             + unused_starts(made)

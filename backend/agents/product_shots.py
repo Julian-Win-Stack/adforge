@@ -674,6 +674,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
             colour=colour,
             starting=scene,
             making="starting picture",
+            drawn=True,
         )
 
     redrawn = product_redraw.on_product_flag(
