@@ -26,6 +26,14 @@ digest = hashlib.sha256(data).hexdigest(); \
 assert digest == '49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb', digest; \
 path = pathlib.Path('/opt/models/RealESRGAN_x2plus.pth'); \
 path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)"
+# The cut-out model's weights (backend/jobs/product_cut_out.py): BiRefNet general lite, MIT,
+# from rembg's releases. The build fails if the file is not the one we chose.
+RUN python -c "import hashlib, pathlib, urllib.request; \
+url = 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx'; \
+data = urllib.request.urlopen(url, timeout=300).read(); \
+digest = hashlib.sha256(data).hexdigest(); \
+assert digest == '5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333', digest; \
+pathlib.Path('/opt/models/birefnet-general-lite.onnx').write_bytes(data)"
 RUN uv pip install gunicorn==23.0.0
 # Compile librosa's beat tracking once here, so worker processes only read its cache:
 # processes compiling it at once can write a broken cache that crashes them (jobs/beat_tracking.py).
