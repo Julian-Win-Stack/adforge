@@ -931,14 +931,17 @@ test("a rewritten idea is marked Changed and the owner's ticks come back", async
   );
 });
 
-test("an answered card has no change boxes", async () => {
+test("an answered card opens no change box, and its made idea offers no change", async () => {
   await session([
     LINK,
     said("agent", "", { plan_card: wholeAdCard({ state: "answered", answer: { plan: [0] } }) }),
   ]);
   await userEvent.click(screen.getByRole("button", { name: /You chose/ }));
 
-  expect(screen.queryByRole("button", { name: "Change this idea" })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "What should change in this idea?" })).toBeNull();
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+  const made = card.getByText(SCARF.title).closest(".plan-card-row") as HTMLElement;
+  expect(within(made).queryByRole("button", { name: "Change this idea" })).toBeNull();
 });
 
 test("on an Ideas card the own idea is kept beside the ticks and both are sent", async () => {
@@ -1023,7 +1026,9 @@ test("an answered card with ticks and an own idea names both", async () => {
   ]);
 
   expect(
-    screen.getByRole("button", { name: `You chose ${SCARF.title} · A mug on a train` }),
+    screen.getByRole("button", {
+      name: `You chose ${SCARF.title} · A mug on a train · 1 more idea you can still make`,
+    }),
   ).toBeTruthy();
 });
 
@@ -1103,7 +1108,9 @@ test("an answered card shows a typed answer in the owner's words", async () => {
   ]);
 
   expect(
-    screen.getByRole("button", { name: `You chose ${SCARF.title} · 15 seconds · Only a wrist` }),
+    screen.getByRole("button", {
+      name: `You chose ${SCARF.title} · 15 seconds · Only a wrist · 1 more idea you can still make`,
+    }),
   ).toBeTruthy();
 });
 

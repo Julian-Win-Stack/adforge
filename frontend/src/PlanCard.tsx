@@ -16,6 +16,7 @@ import {
   type CardPlan,
   type CardState,
   type CardQuestion,
+  type Message,
   type PlanCard,
   type PlanCardAnswer,
   type PlanCardChanges,
@@ -81,6 +82,159 @@ function lengthStep(question: LengthQuestion, seconds: number) {
   };
 }
 
+/** What the owner can still do with the ideas of the chat's newest answered Ideas card that
+ * have no ad yet (spec #1634): make one with a tap, or ask for it changed first. Both post the
+ * owner's own chat message. */
+export type MoreIdeas = IdeasLeft & {
+  onMake: (index: number) => Promise<void>;
+  onChange: (index: number, words: string) => Promise<void>;
+};
+
+/** The chat's newest answered Ideas card and its ideas with no ad yet. */
+export type IdeasLeft = {
+  card: PlanCard;
+  /** The indexes of the card's ideas with no ad yet, in card order. */
+  left: number[];
+};
+
+/** What the chat does when an idea's button is tapped: posts the owner's message. */
+export type IdeaAsks = {
+  onMake: (card: PlanCard, index: number) => Promise<void>;
+  onChange: (card: PlanCard, index: number, words: string) => Promise<void>;
+};
+
+/** The left ideas with what their buttons do. */
+export function withAsks(left: IdeasLeft, asks: IdeaAsks): MoreIdeas {
+  return {
+    ...left,
+    onMake: (index) => asks.onMake(left.card, index),
+    onChange: (index, words) => asks.onChange(left.card, index, words),
+  };
+}
+
+/** The ideas of the chat's newest Ideas card that have no ad yet, when that card is answered
+ * and shows whole ads; null while a card is open, or when every idea has an ad. */
+export function ideasLeft(
+  messages: Message[],
+  states: Map<number, CardState>,
+  answers: Map<number, PlanCard["answer"]>,
+): IdeasLeft | null {
+  const card = [...messages].reverse().find((message) => message.plan_card)?.plan_card;
+  if (!card || card.buy === undefined || states.get(card.id) !== "answered") return null;
+  const plans = card.questions.find((question) => question.key === "plan");
+  if (!plans) return null;
+  const made = card.made ?? planIndexes((answers.get(card.id) ?? card.answer)?.plan);
+  // An idea the owner already asked for is not offered again while the agent takes it.
+  const shownAt = messages.findIndex((message) => message.plan_card?.id === card.id);
+  const asked = messages.slice(shownAt + 1).flatMap((message) => {
+    const number = message.role === "user" ? MAKE_IDEA.exec(message.text)?.[1] : undefined;
+    return number === undefined ? [] : [Number(number) - 1];
+  });
+  const left = plans.choices.flatMap((choice, index) =>
+    choice.shots?.length && !made.includes(index) && !asked.includes(index) ? [index] : [],
+  );
+  return left.length ? { card, left } : null;
+}
+
+function planIndexes(plan: unknown): number[] {
+  if (Array.isArray(plan)) return plan.filter((index) => typeof index === "number");
+  return typeof plan === "number" ? [plan] : [];
+}
+
+const MAKE_IDEA = /^Make idea (\d+) too: /;
+
+/** The owner's message a tap on "Make this idea too" posts; the agent numbers ideas from 1. */
+export function makeIdeaText(index: number, title: string): string {
+  return `Make idea ${index + 1} too: ${title}`;
+}
+
+/** The owner's message the change box under an idea not made yet posts. */
+export function changeIdeaText(index: number, title: string, words: string): string {
+  return `Change idea ${index + 1} (${title}): ${words}`;
+}
+
+function moreIdeasLine(count: number): string {
+  return count === 1 ? "1 more idea" : `${count} more ideas`;
+}
+
+/** The two buttons on an idea with no ad yet, for one idea row. */
+function offerFor(
+  more: MoreIdeas,
+  index: number,
+  limit: FreeAdsLimit | null,
+): IdeaOffer | undefined {
+  const plans = more.card.questions.find((question) => question.key === "plan");
+  const title = plans?.choices[index]?.title;
+  if (title === undefined || !more.left.includes(index)) return undefined;
+  return {
+    makeOff: stopped(limit),
+    onMake: () => more.onMake(index),
+    onChange: (words) => more.onChange(index, words),
+  };
+}
+
+/** Under the Latest versions box: one line saying how many ideas of the answered card have no
+ * ad yet, with "See them" opening those ideas right there, each with the same buttons as on
+ * the card. */
+export function OtherIdeas({
+  ideas,
+  asks,
+  limit = null,
+}: {
+  ideas: IdeasLeft;
+  asks: IdeaAsks;
+  limit?: FreeAdsLimit | null;
+}) {
+  const more = withAsks(ideas, asks);
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const plans = more.card.questions.find((question) => question.key === "plan");
+  const asksLength = more.card.questions.some((question) => question.key === "length");
+  if (!plans) return null;
+  return (
+    <div className="other-ideas">
+      <p className="other-ideas-line">
+        <span>
+          You have <strong>{moreIdeasLine(more.left.length)}</strong> from your card.
+        </span>
+        <button
+          type="button"
+          className="plan-card-shots-toggle"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setOpen((was) => !was)}
+        >
+          See them
+        </button>
+      </p>
+      {open && (
+        <div id={listId} className="other-ideas-box" role="group" aria-label="Your other ideas">
+          <p className="plan-card-question">Your other ideas</p>
+          <div className="plan-card-rows">
+            {more.left.map((index) => (
+              <IdeaRow
+                key={index}
+                place={`other:${index}`}
+                choice={plans.choices[index]}
+                showLength={!asksLength}
+                why=""
+                several
+                picked={false}
+                recommended={false}
+                readOnly
+                disabled
+                onChoose={() => {}}
+                offer={offerFor(more, index, limit)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+      {open && stopped(limit) && !limit.paused && <LimitStop limit={limit} />}
+    </div>
+  );
+}
+
 /** The Ideas card (or an older Plan card): its opening as agent text, then one filled card
  * that asks one question at a time. The ideas are the first step, each other question one
  * more; once answered it folds to one line that opens again to read. */
@@ -95,6 +249,7 @@ export function PlanCardView({
   onHold = false,
   onDraft,
   limit = null,
+  more = null,
 }: {
   card: PlanCard;
   /** The enclosing chat message's latest revision from the poll. */
@@ -115,6 +270,9 @@ export function PlanCardView({
   /** What the chat's owner may still start in it under the free ad limit, or null when the
    * chat isn't limited: an open Ideas card ticks at most that many ideas. */
   limit?: FreeAdsLimit | null;
+  /** On the chat's newest answered Ideas card, its ideas with no ad yet and what their buttons
+   * do; null on any other card. */
+  more?: MoreIdeas | null;
 }) {
   const savedGiftBoxUrl = card.gift_box?.url ?? null;
   const [giftBox, setGiftBox] = useState({
@@ -279,6 +437,9 @@ export function PlanCardView({
     const index = answer?.[question.key];
     return typeof index === "number" && !savedTyped[question.key] ? index : undefined;
   };
+  // The ideas an ad was started from, by the card's answer or later in the chat.
+  const made = answered && modern ? (card.made ?? savedIdeas) : [];
+  const offering = answered && more !== null && more.card.id === card.id ? more : null;
   const ideasSummary = [...savedIdeas.map((index) => plans?.choices[index]?.title), savedIdea]
     .filter(Boolean)
     .join(" · ");
@@ -476,10 +637,24 @@ export function PlanCardView({
               <span className="plan-card-summary-check" aria-hidden="true">
                 <CheckIcon size={12} />
               </span>
-              {ideasSummary || answersSummary.length ? (
+              {ideasSummary || answersSummary.length || offering ? (
                 <span className="plan-card-summary-text">
-                  You chose <strong>{ideasSummary || answersSummary.join(" · ")}</strong>
-                  {ideasSummary && answersSummary.map((choice) => ` · ${choice}`).join("")}
+                  {ideasSummary || answersSummary.length ? (
+                    <>
+                      You chose <strong>{ideasSummary || answersSummary.join(" · ")}</strong>
+                      {ideasSummary && answersSummary.map((choice) => ` · ${choice}`).join("")}
+                    </>
+                  ) : (
+                    "Answered in the chat"
+                  )}
+                  {offering && (
+                    <>
+                      {" · "}
+                      <span className="plan-card-summary-more">
+                        {`${moreIdeasLine(offering.left.length)} you can still make`}
+                      </span>
+                    </>
+                  )}
                 </span>
               ) : (
                 "Answered in the chat"
@@ -554,6 +729,8 @@ export function PlanCardView({
                   several={modern}
                   picked={(answered ? savedIdeas : selectedIdeas).includes(index)}
                   recommended={index === plans.pick}
+                  made={made.includes(index)}
+                  offer={offering ? offerFor(offering, index, limit) : undefined}
                   readOnly={readOnly}
                   disabled={
                     sending ||
@@ -692,9 +869,18 @@ export function PlanCardView({
         )}
       </form>
       {stopped(counting) && !folded && <LimitStop limit={counting} />}
+      {offering && expanded && stopped(limit) && !limit.paused && <LimitStop limit={limit} />}
     </div>
   );
 }
+
+/** What the buttons on an idea with no ad yet do. */
+type IdeaOffer = {
+  /** No ad can start: "Make this idea too" is off. */
+  makeOff: boolean;
+  onMake: () => Promise<void>;
+  onChange: (words: string) => Promise<void>;
+};
 
 function IdeaRow({
   place,
@@ -704,11 +890,13 @@ function IdeaRow({
   several,
   picked,
   recommended,
+  made = false,
+  offer,
   readOnly,
   disabled,
   onChoose,
   fold,
-  note,
+  note: openNote,
   giftBox,
 }: {
   /** The row's place on the card: its question and choice. */
@@ -721,6 +909,11 @@ function IdeaRow({
   several: boolean;
   picked: boolean;
   recommended: boolean;
+  /** An ad was started from it: a quiet "Made" by its name. */
+  made?: boolean;
+  /** On an answered card, an idea with no ad yet: "Change this idea" and "Make this idea
+   * too". */
+  offer?: IdeaOffer;
   readOnly: boolean;
   disabled: boolean;
   onChoose: () => void;
@@ -734,6 +927,44 @@ function IdeaRow({
   const shotsListId = useId();
   const noteId = useId();
   const [shotsOpen, setShotsOpen] = useState(false);
+  // An offered idea keeps its own change box: what the owner types, or undefined while closed.
+  const [change, setChange] = useState<string | undefined>(undefined);
+  const [offerBusy, setOfferBusy] = useState(false);
+  const [offerProblem, setOfferProblem] = useState<string | null>(null);
+  async function act(run: () => Promise<void>, after?: () => void) {
+    if (offerBusy) return;
+    setOfferBusy(true);
+    setOfferProblem(null);
+    try {
+      await run();
+      after?.();
+    } catch (error) {
+      // No ad left: the chat's limit changes and the stop box says so.
+      if (!(error instanceof LimitReachedError && stopped(error.limit))) {
+        setOfferProblem(
+          error instanceof ApiError ? error.message : "That didn't go through. Try again.",
+        );
+      }
+    } finally {
+      setOfferBusy(false);
+    }
+  }
+  const sendChange = () => {
+    const words = change?.trim();
+    if (offer && words)
+      void act(
+        () => offer.onChange(words),
+        () => setChange(undefined),
+      );
+  };
+  const note: ChangeNote | undefined = offer
+    ? {
+        text: change,
+        disabled: offerBusy,
+        onChange: (text) => setChange(text ?? undefined),
+        onSend: sendChange,
+      }
+    : openNote;
   // An idea with shots tells the whole ad: its name, sentence, facts and what it sells, with
   // the shots behind a button. An older idea keeps its kind, length and first seconds.
   const wholeAd = Boolean(choice.shots?.length);
@@ -783,6 +1014,7 @@ function IdeaRow({
         </span>
         {recommended && <span className="plan-card-pick">Agent's pick</span>}
         {choice.changed && <span className="plan-card-changed">Changed</span>}
+        {made && <span className="plan-card-made">Made</span>}
       </span>
       {!wholeAd && (
         <span className="plan-card-kind">
@@ -853,6 +1085,16 @@ function IdeaRow({
                 Change this idea
               </button>
             )}
+            {offer && (
+              <button
+                type="button"
+                className="plan-card-shots-toggle plan-card-make-too"
+                disabled={offerBusy || offer.makeOff}
+                onClick={() => void act(offer.onMake)}
+              >
+                Make this idea too
+              </button>
+            )}
           </span>
           {shotsOpen && (
             <span id={shotsListId} className="plan-card-shots" role="list" aria-label="Shots">
@@ -897,20 +1139,43 @@ function IdeaRow({
             disabled={note.disabled}
             autoFocus
             onChange={(event) => note.onChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (!note.onSend || event.key !== "Enter" || event.shiftKey) return;
+              if (event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              note.onSend();
+            }}
           />
           <span className="plan-card-change-foot">
             <span className="plan-card-change-note">
               Only this idea is rewritten. The others stay word for word.
             </span>
-            <button
-              type="button"
-              className="plan-card-change-close"
-              disabled={note.disabled}
-              onClick={() => note.onChange(null)}
-            >
-              Don't change
-            </button>
+            <span className="plan-card-change-actions">
+              <button
+                type="button"
+                className="plan-card-change-close"
+                disabled={note.disabled}
+                onClick={() => note.onChange(null)}
+              >
+                Don't change
+              </button>
+              {note.onSend && (
+                <button
+                  type="button"
+                  className="plan-card-shots-toggle"
+                  disabled={note.disabled || !note.text?.trim()}
+                  onClick={note.onSend}
+                >
+                  Send
+                </button>
+              )}
+            </span>
           </span>
+        </span>
+      )}
+      {offerProblem && (
+        <span role="alert" className="plan-card-problem plan-card-offer-problem">
+          {offerProblem}
         </span>
       )}
       {giftBox && <GiftBoxAsk {...giftBox} />}
@@ -970,6 +1235,8 @@ type ChangeNote = {
   disabled: boolean;
   /** New text, "" to open the box, or null to close it and drop the note. */
   onChange: (text: string | null) => void;
+  /** On an answered card the box sends on its own; an open card's notes go with its button. */
+  onSend?: () => void;
 };
 
 type GiftBox = {

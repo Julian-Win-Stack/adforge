@@ -287,6 +287,9 @@ export type PlanCard = {
    * it replaced: those are listed as kept, not asked again. */
   answers_kept?: boolean;
   longer?: string;
+  /** On an answered Ideas card: the indexes of its ideas an ad was started from, by its answer
+   * or later in the chat. */
+  made?: number[];
   state: "open" | "answered" | "replaced";
   /** Choice indices by question, with a list for selected Ideas. A typed idea is under "idea",
    * and answers typed under questions, by key, under "typed". */

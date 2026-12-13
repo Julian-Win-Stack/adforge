@@ -108,6 +108,8 @@ const brandMarks = new Set([
   ".marked-fix-time", // the scene and time on a sent fix
   ".usage-meter-link", // See pricing on the free-ads meter
   ".usage-meter-fill", // the free-ads meter's bar
+  ".plan-card-shots-toggle.plan-card-make-too", // the words of Make this idea too on an answered Ideas card
+  ".plan-card-summary-more", // the count of ideas still to make on a folded Ideas card
 ]);
 const brandProperties =
   /^(?:color|background(?:-color)?|border(?:-(?:left|inline-start|top-color|bottom-color|left-color|color))?)$/;
@@ -132,6 +134,7 @@ const raisedBoxes = new Set([
   ".mark-fix-dialog",
   ".mark-fix-leave",
   ".gate-card", // the sign-in and invite card
+  ".other-ideas-box", // the ideas left on the card, under the Latest versions box
 ]);
 const emberShadows = new Map([
   [".brand-mark", "var(--shadow-ember-small)"],
