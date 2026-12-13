@@ -165,6 +165,9 @@ REAL_PHOTO_NOT_LINED_UP = _developer("real_photo_not_lined_up")
 # The picture model's copy of a plain photo's product, drawn in a new place, couldn't be lined up
 # with the photo, so its drawing was kept and the product in it is the model's copy (#1510).
 NEW_PLACE_NOT_LINED_UP = _developer("new_place_not_lined_up")
+# Prototype (stand-in): the copy didn't line up, so it was covered and the real product pasted
+# over it (jobs/stand_in.py); the text gives the copy's size against the real one.
+NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")

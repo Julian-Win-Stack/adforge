@@ -19,7 +19,7 @@ from gateway.gateway import edit_picture
 from jobs import body_measure
 from jobs.models import Job
 
-from . import product_cut_out
+from . import product_cut_out, stand_in
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
 from .real_photo import PixelsNotPasted, opened_or_raise, save_picture
 
@@ -248,6 +248,47 @@ def make(
 
     own = _bgr(picture)
     scene = _bgr(drawn)
+
+    def over_stand_in(why: str) -> NewPlace:
+        """Prototype (stand-in): the copy didn't line up, so it is covered and the real product
+        pasted over it (`stand_in.paste_over`); the drawing as it is when that can't be done."""
+        made = _stand_in_paste(
+            photo,
+            own,
+            soft,
+            body,
+            scene,
+            key,
+            locate,
+            measure_person,
+            mm,
+            float(start[0, 0]) if true_size else None,
+        )
+        if isinstance(made, str):
+            return as_drawn(f"{why}; {made}")
+        pasted_in, done, said = made
+        file = save_picture(
+            PIL.Image.fromarray(np.ascontiguousarray(pasted_in[:, :, ::-1])),
+            "new-place.png",
+            checkpoint_key=checkpoint_key,
+        )
+        scale_done = float(np.hypot(done.matrix[0, 0], done.matrix[1, 0]))
+        return NewPlace(
+            file,
+            prompt,
+            placed,
+            True,
+            scale=scale_done / float(start[0, 0]),
+            matrix=_rows(done.matrix),
+            body_mask=product_cut_out.save_mask(done.solid, "new-place-body.png"),
+            photo=photo,
+            body_box=box_in_frame(done.solid, done.matrix),
+            found=f"{STAND_IN}, after: {why}",
+            loose=said,
+            pasted_scale=scale_done / float(start[0, 0]),
+            true_scale=scale_done if done.how.startswith("true size") else None,
+        )
+
     if not body.any():
         return as_drawn("no product found in the photo")
     start = _floats(
@@ -277,7 +318,7 @@ def make(
             # whole frame): lined up by its outline instead.
             shaped = shape_or_boxed_fit(own, body, scene, start, locate, key)
             if isinstance(shaped, str):
-                return as_drawn(f"{why}; {shaped}")
+                return over_stand_in(f"{why}; {shaped}")
             fit, shaped_how = shaped
             where = (
                 ""
@@ -290,11 +331,9 @@ def make(
             )
             anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
         if anyway is None:
-            return as_drawn(
+            return over_stand_in(
                 f"{why}; the copy's leftover beside the real product would be "
-                f"{leftover:.0%} of its area and thicker than a thin rim, too much to cover",
-                None if isinstance(found, str) else found.error,
-                0 if isinstance(found, str) else found.points,
+                f"{leftover:.0%} of its area and thicker than a thin rim, too much to cover"
             )
         pasted = anyway
         assert fit is not None, "a paste was made, so a fit was found"
@@ -922,6 +961,30 @@ def paste_again(
     return save_picture(PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])), name), share
 
 
+def _end_over_stand_in(
+    photo_key: str,
+    own: Pixels,
+    body: Pixels,
+    scene: Pixels,
+    scene_key: str,
+    locate: Locate | None,
+    true_scale: float | None,
+    name: str,
+    why: str,
+) -> tuple[str, Floats, str, Sizing] | str:
+    """Prototype (stand-in) for a picture made from a pasted one: the copy covered and the
+    real product pasted over it, at `true_scale` when known; or why not."""
+    soft, _ = product_cut_out.body_of(photo_key)
+    made = _stand_in_paste(
+        photo_key, own, soft, body, scene, scene_key, locate, None, None, true_scale
+    )
+    if isinstance(made, str):
+        return f"{why}; {made}"
+    pasted, done, said = made
+    picture = PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1]))
+    return save_picture(picture, name), done.matrix, f"{STAND_IN}, after: {why}", Sizing(said=said)
+
+
 def find_and_paste(
     photo_key: str,
     body_key: str,
@@ -958,11 +1021,31 @@ def find_and_paste(
         else:
             shaped = shape_or_boxed_fit(own, body, scene, near, locate, scene_key)
             if isinstance(shaped, str):
-                return f"{why}; {shaped}"
+                return _end_over_stand_in(
+                    photo_key,
+                    own,
+                    body,
+                    scene,
+                    scene_key,
+                    locate,
+                    true_scale,
+                    name,
+                    f"{why}; {shaped}",
+                )
             fit, fitted_how = shaped
             anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
             if anyway is None:
-                return f"{why}; the copy's leftover would be {leftover:.0%} of the product's area"
+                return _end_over_stand_in(
+                    photo_key,
+                    own,
+                    body,
+                    scene,
+                    scene_key,
+                    locate,
+                    true_scale,
+                    name,
+                    f"{why}; the copy's leftover would be {leftover:.0%} of the product's area",
+                )
         out, matrix, sizing = _resized(
             photo_key, own, body, scene, anyway, fit.matrix, true_scale, loose=True
         )
@@ -974,6 +1057,52 @@ def find_and_paste(
     )
     picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
     return save_picture(picture, name), matrix, how, sizing
+
+
+# Prototype (stand-in): how a picture's product was found when the model's copy was covered and
+# the real product pasted over it.
+STAND_IN = "pasted over the picture model's copy as a stand-in"
+
+
+def _stand_in_paste(
+    photo_key: str,
+    own: Pixels,
+    soft: Pixels,
+    body: Pixels,
+    scene: Pixels,
+    scene_key: str,
+    locate: Locate | None,
+    measure_person: MeasurePerson | None,
+    mm: float | None,
+    true_scale: float | None,
+) -> tuple[Pixels, stand_in.Pasted, str] | str:
+    """The real product pasted over the model's copy (`stand_in.paste_over`): the picture,
+    how, and the plain-words line for the agent; or why not. Size: by the person in the
+    picture when one is measured and the product's real size is known, else `true_scale`,
+    else the copy's own size."""
+
+    if locate is None:
+        return "no finder to box the model's copy"
+    box = locate(scene_key)
+    if box is None:
+        return "the finder didn't see the model's copy"
+    longest_px = None
+    if measure_person is not None and mm:
+        scale_by = measure_person(scene_key)
+        if isinstance(scale_by, body_measure.BodyScale):
+            longest_px = mm / 10 * scale_by.per_cm
+    done = stand_in.paste_over(
+        own, soft, body, scene, box, true_longest_px=longest_px, true_scale=true_scale
+    )
+    if isinstance(done, str):
+        return done
+    ratio = done.copy_px / done.real_px
+    said = (
+        f"the model's copy didn't line up with the photo, so it was covered and the real "
+        f"product pasted over it at {done.how}; the copy was {ratio:.2f} of that size"
+        + (f" and turned {done.tilt:.0f} degrees" if done.tilt else "")
+    )
+    return done.pixels, done, said
 
 
 @dataclass(frozen=True)

@@ -553,6 +553,14 @@ def make(
         told.append(
             f"In this picture {made.note}, where the photo's pixels differed widely from it."
         )
+    if made.lined_up and made.found.startswith(new_place.STAND_IN):
+        notices.post_notice(
+            scene.job,
+            notices.NEW_PLACE_STAND_IN,
+            f"Scene {scene.number}: library item {number}: {made.loose} ({made.found}).",
+            Message.Level.PROBLEM,
+            scene=scene.number,
+        )
     if not made.lined_up:
         notices.post_notice(
             scene.job,
