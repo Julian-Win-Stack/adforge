@@ -15,11 +15,14 @@ from jobs import cut_and_send, product_look
 from jobs.models import ProducedItem, SceneAgentRun, SceneStep
 from jobs.scene_look import with_ad_look
 
-from . import lifecycle, page_views, product_redraw
+from . import lifecycle, new_place_photo, page_views, product_redraw, real_product_again
 from .draw_starting_picture import SHOP_MODEL_FALLBACK
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import edit_photos, evidence_photos
 from .picture_check import check, told
+
+# The end picture's record of the real product pasted again: its keys, or why it failed.
+PASTED = "real_product_pasted"
 
 
 def make_end_picture(
@@ -80,9 +83,20 @@ def make_end_picture(
             drawn=True,
         )
 
-    redrawn = product_redraw.on_product_flag(
-        scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
+    # An end picture of a picture holding the shop's real product gets it pasted again, so a
+    # clip pinned between the two holds it; the model's product redraw never runs on real
+    # pixels (spec #1640 part 8.4). The record keeps the paste's keys, or why it failed.
+    pasted = (
+        real_product_again.paste_into(picture, key, "end-picture-real.png")
+        if real_product_again.holds_real(picture)
+        else None
     )
+    if isinstance(pasted, real_product_again.Pasted):
+        redrawn = product_redraw.Redrawn(pasted.file, new_place_photo.held(checked(pasted.file)))
+    else:
+        redrawn = product_redraw.on_product_flag(
+            scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
+        )
     with transaction.atomic():
         version = (
             scene.produced.filter(kind=ProducedItem.Kind.END_PICTURE).aggregate(
@@ -106,10 +120,31 @@ def make_end_picture(
                 "form": asdict(form),
                 "photos": [photo.model_dump(exclude_none=True) for photo in sent],
                 **({"product_redraw": redrawn.record} if redrawn.record else {}),
+                **(
+                    {
+                        PASTED: pasted.record
+                        if isinstance(pasted, real_product_again.Pasted)
+                        else pasted
+                    }
+                    if pasted
+                    else {}
+                ),
             },
         )
         SceneAgentRun.objects.filter(pk=window.pk).update(end_pictures=F("end_pictures") + 1)
     return made
+
+
+def _pasted_words(made: ProducedItem) -> str:
+    """What code did to an end picture's product, told as for a starting picture: the real
+    product pasted again, its size and light; or that it is the picture model's copy, and why.
+    Empty when its starting picture holds no real product."""
+    pasted = (made.sent or {}).get(PASTED)
+    if isinstance(pasted, str):
+        return " " + real_product_again.END_COPY.format(why=pasted)
+    if not isinstance(pasted, dict) or made.made_from is None:
+        return ""
+    return "".join(f" {line}" for line in real_product_again.told(made.made_from, pasted))
 
 
 def newest_for(picture: ProducedItem) -> ProducedItem | None:
@@ -136,6 +171,7 @@ def result(made: ProducedItem) -> ToolResult:
             f"of the run's {end} end-picture tries, separate from its {starting} starting-picture "
             "tries."
             + (f" {line}" if (line := product_redraw.line_of(made)) else "")
+            + _pasted_words(made)
             + lifecycle.picture_words(made)
         ),
         pictures=[
