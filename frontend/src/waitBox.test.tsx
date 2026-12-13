@@ -26,11 +26,11 @@ function stages(): { name: string; state: string | null }[] {
 }
 
 test.each([
-  [1, "Your ad will be ready in about 8 minutes"],
-  [2, "Your 2 ads will be ready in about 12 minutes"],
-  [3, "Your 3 ads will be ready in about 15 minutes"],
-  [5, "Your 5 ads will be ready in about 20 minutes"],
-])("%i ads are told their time", (ads, line) => {
+  [1, "Your ad will be ready in about 7 minutes"],
+  [2, "Your 2 ads will be ready in about 11 minutes"],
+  [3, "Your 3 ads will be ready in about 14 minutes"],
+  [5, "Your 5 ads will be ready in about 19 minutes"],
+])("%i ads are told the minutes left, 1:10 after the pick", (ads, line) => {
   render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads })} />);
   expect(screen.getByText(line)).toBeTruthy();
 });
@@ -117,12 +117,39 @@ test("each stage marks the ones before it done and shows its own count", () => {
   expect(screen.getByText("Joining")).toBeTruthy();
 });
 
+test("the head line counts the minutes left down, rounded up", () => {
+  expect(waitHeadline(1, 0)).toBe("Your ad will be ready in about 8 minutes");
+  expect(waitHeadline(1, 59)).toBe("Your ad will be ready in about 8 minutes");
+  expect(waitHeadline(1, 60)).toBe("Your ad will be ready in about 7 minutes");
+  expect(waitHeadline(3, 4 * 60 + 30)).toBe("Your 3 ads will be ready in about 11 minutes");
+  expect(waitHeadline(1, 6 * 60 + 1)).toBe("Your ad will be ready in about 2 minutes");
+  expect(waitHeadline(1, 7 * 60)).toBe("Your ad will be ready in about 1 minute");
+  expect(waitHeadline(2, 11 * 60 + 59)).toBe("Your 2 ads will be ready in about 1 minute");
+});
+
+test("a browser clock behind the server's never tells more than the told minutes", () => {
+  expect(waitHeadline(1, -120)).toBe("Your ad will be ready in about 8 minutes");
+  expect(waitHeadline(3, -1)).toBe("Your 3 ads will be ready in about 15 minutes");
+});
+
+test("the box's head line goes down as the clock goes up", () => {
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads: 1 })} />);
+  expect(screen.getByText("Your ad will be ready in about 7 minutes")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(3 * 60 * 1000));
+  expect(screen.getByText("Your ad will be ready in about 4 minutes")).toBeTruthy();
+});
+
+test("at the told time the head line says it is almost ready", () => {
+  expect(waitHeadline(1, 8 * 60)).toBe("Almost ready");
+  expect(waitHeadline(3, 16 * 60)).toBe("Almost ready");
+});
+
 test("past the told time by a quarter the head line says it is taking longer", () => {
-  expect(waitHeadline(3, 18 * 60 + 45)).toBe("Your 3 ads will be ready in about 15 minutes");
+  expect(waitHeadline(3, 18 * 60 + 45)).toBe("Almost ready");
   expect(waitHeadline(3, 18 * 60 + 46)).toBe("Taking a bit longer than usual. Still working.");
   expect(waitHeadline(1, 10 * 60 + 1)).toBe("Taking a bit longer than usual. Still working.");
   expect(waitHeadline(2, 15 * 60 + 1)).toBe("Taking a bit longer than usual. Still working.");
-  expect(waitHeadline(4, 25 * 60)).toBe("Your 4 ads will be ready in about 20 minutes");
+  expect(waitHeadline(4, 25 * 60)).toBe("Almost ready");
   expect(waitHeadline(4, 25 * 60 + 1)).toBe("Taking a bit longer than usual. Still working.");
 
   render(
@@ -132,14 +159,25 @@ test("past the told time by a quarter the head line says it is taking longer", (
     />,
   );
   act(() => vi.advanceTimersByTime((10 * 60 - 70 + 1) * 1000));
-  expect(screen.getByText("Taking a bit longer than usual. Still working.")).toBeTruthy();
+  expect(
+    screen.getByText("Taking a bit longer than usual. Still working.", {
+      selector: ".wait-box-title",
+    }),
+  ).toBeTruthy();
   expect(screen.getByText("Filming · 2 of 4")).toBeTruthy();
 });
 
-test("the head line is announced politely", () => {
-  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait()} />);
-  const head = screen.getByText("Your 3 ads will be ready in about 15 minutes");
-  expect(head.getAttribute("aria-live")).toBe("polite");
+test("only Almost ready and the late line are announced, not each minute", () => {
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads: 1 })} />);
+  const head = screen.getByText("Your ad will be ready in about 7 minutes");
+  expect(head.getAttribute("aria-live")).toBeNull();
+  const live = screen.getByRole("group", { name: "Your wait" }).querySelector("[aria-live]");
+  expect(live?.getAttribute("aria-live")).toBe("polite");
+  expect(live?.textContent).toBe("");
+  act(() => vi.advanceTimersByTime((8 * 60 - 70) * 1000));
+  expect(live?.textContent).toBe("Almost ready");
+  act(() => vi.advanceTimersByTime(2 * 60 * 1000 + 1000));
+  expect(live?.textContent).toBe("Taking a bit longer than usual. Still working.");
 });
 
 test("the header is read only when it is a wait for ads", () => {
