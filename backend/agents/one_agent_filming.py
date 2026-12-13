@@ -73,7 +73,7 @@ from .loop import Refused, ToolResult
 from .models import PLAN_DETAIL, ToolCall
 from .one_agent_scenes import ClipTriesUsed
 from .producer_common import AdTool, _a_checked_scene, whole_ad_reminder
-from .scene_agent import lifecycle
+from .scene_agent import lifecycle, small_in_frame
 from .scene_agent.film import (
     judge_picture_references,
     note_a_judge_failed_pair,
@@ -297,6 +297,15 @@ SHINY_DARK_FACT = (
 )
 
 
+class TinyFilmBlocked(Refused):
+    """A film call refused for a tiny product small in its starting picture, with no pinned
+    last frame (#1630, ADR 0033). `record` is the developer notice's text."""
+
+    def __init__(self, told: str, record: str) -> None:
+        super().__init__(told)
+        self.record = record
+
+
 class FilmScene(AdTool):
     __doc__ = (
         "Film from the scene's starting picture or example library pictures in the background. "
@@ -385,6 +394,16 @@ class FilmScene(AdTool):
             return STOPPED_BEFORE_FILMING
         try:
             return self._film(call)
+        except TinyFilmBlocked as blocked:
+            # Recorded after the call's transaction rolled back: nothing of the call is kept.
+            notices.post_notice(
+                _a_checked_scene(call, self.scene, ad=self.ad).job,
+                notices.TINY_FILM_BLOCKED,
+                blocked.record,
+                Message.Level.INFO,
+                scene=self.scene,
+            )
+            raise
         except ClipTriesUsed as refusal:
             notices.post_notice(
                 _a_checked_scene(call, self.scene, ad=self.ad).job,
@@ -455,6 +474,7 @@ class FilmScene(AdTool):
                 source = None
                 if picture is not None:
                     _, _, end = self.frames(call, picture)
+                    self._refuse_a_thinning_clip(call, scene, picture, end)
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
                     )
@@ -501,6 +521,23 @@ class FilmScene(AdTool):
             call.result, call.answer = answer, "made"
             call.save(update_fields=["result", "answer"])
             return answer
+
+    def _refuse_a_thinning_clip(
+        self, call: ToolCall, scene: Scene, picture: ProducedItem, end: ProducedItem | None
+    ) -> None:
+        """Refuse an unpinned clip of a tiny product small in its starting picture: the video
+        model thins it within seconds (#1630)."""
+        if not settings.TINY_FILM_BLOCK or small_in_frame.pinned(self.move, end is not None):
+            return
+        small = small_in_frame.of_tiny(scene.job, picture.ruling)
+        if small is None:
+            return
+        raise TinyFilmBlocked(
+            small_in_frame.refusal(small),
+            f"Chat {call.session_id}, scene {scene.number}: film call refused, product "
+            f"{small.product} of {small.picture} px tall in starting picture {picture.pk}, "
+            f"move {self.move}, no pinned last frame.",
+        )
 
     def clip_seconds(self, scene: Scene) -> int:
         return self.seconds_and_note(scene)[0]
