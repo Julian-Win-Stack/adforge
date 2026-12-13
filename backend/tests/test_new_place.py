@@ -14,6 +14,7 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
+from agents.pause import StoppedByPause
 from chat.models import Session
 from gateway import catalog
 from jobs import (
@@ -1042,6 +1043,15 @@ def test_a_seam_c_that_raises_keeps_the_plain_paste(monkeypatch: pytest.MonkeyPa
 
     assert result.lined_up and result.relit == ""
     assert the_same_print(result, photo, product, truth)
+
+
+def test_a_pause_during_seam_c_stops_the_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    drawn_by(monkeypatch, drawing(photo, product, laid(photo)))
+    monkeypatch.setattr(paste_relight, "relit_or_plain", Recorder(StoppedByPause("Paused.")))
+
+    with pytest.raises(StoppedByPause):
+        made(photo)
 
 
 # --- A picture made from a pasted one, and pasting again at a known place ---

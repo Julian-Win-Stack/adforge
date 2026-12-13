@@ -69,7 +69,10 @@ def test_the_picture_check_keeps_its_two_approved_questions_word_for_word() -> N
         "colours, parts, printed words and contents? Where the photos don't show a part, the "
         "page's words say how it looks. Very tiny letters, such as the fine print on a label, "
         "don't fail it. Big letters, such as the brand name and the main logo words, must still "
-        "match."
+        "match. If neither the photos nor the page shows what a part looks like, a plausible "
+        "version passes. A shiny surface mirrors what is around it, so the colours of the scene "
+        "seen in a shiny product (a warm skin tone, a dress, the room's light) are reflections, "
+        "natural, and never fail it; judge its colour from the parts that reflect nothing."
     )
     assert question_1 in end
     assert question_1 in starting

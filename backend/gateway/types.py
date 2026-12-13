@@ -738,3 +738,31 @@ class MusicProvider(Protocol):
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
         """Return audio made from `prompt`. `seconds` is the app's target for the track."""
         ...
+
+
+class RelightHandoff(Handoff):
+    """A picture to relight: what to do, and the picture's key in the file store."""
+
+    prompt: str = Field(min_length=1)
+    picture: str = Field(min_length=1)
+
+
+class RelightFailed(Exception):
+    """A relight ended without a picture the app can use: the service refused it under its
+    content policy, or the picture it made couldn't be fetched. `billable_units` is what it
+    billed, when it did."""
+
+    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
+        super().__init__(message)
+        self.billable_units = billable_units
+
+
+class PictureRelighter(Protocol):
+    """Relights a picture as its prompt says. Raises OutsideServiceDown when the service
+    can't be reached or answers that it is busy or down."""
+
+    name: str
+
+    def relight(self, *, model: str, prompt: str, picture: bytes) -> bytes:
+        """Return the picture `picture` relit as `prompt` says."""
+        ...

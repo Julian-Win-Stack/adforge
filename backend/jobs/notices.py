@@ -175,6 +175,10 @@ NEW_PLACE_STEP_FAILED = _developer("new_place_step_failed")
 # set by a smooth resize, so the copy was covered and the real product pasted over its place
 # as a stand-in (spec #1640 part 4); posted by the step that made the picture.
 NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
+# The pasted product was relit to the picture's light (jobs/paste_relight.py), with the outline
+# and tint tests' numbers; or the relight failed or was refused and the plain paste was kept.
+NEW_PLACE_RELIT = _developer("new_place_relit", failure=False)
+NEW_PLACE_RELIGHT_DROPPED = _developer("new_place_relight_dropped")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")

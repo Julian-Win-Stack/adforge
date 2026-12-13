@@ -12,6 +12,9 @@ to make one fail (a picture made from other pictures also fails on one scripted 
 "transcribe_line", "transcribe_product_video" or "transcribe_reference_ad" to have something
 else heard. Script "label_reference_ad" with the hook, pace and the measured shots' labels.
 
+A picture to relight needs no script either: it comes back as sent, unless a test draws it
+for "relight_pasted_product" (see `draws`); script an error for that purpose to make it fail.
+
 Music needs no script either: each piece asked for is a low hum as long as was asked, with
 its number written into it so each is its own. Script an error for "make_music" to make one
 fail.
@@ -264,6 +267,8 @@ class FakeModel:
         self.clips: dict[str, bytes] = {}
         # Every piece of music made, in turn.
         self.music: list[bytes] = []
+        # The prompt and the picture of every picture asked to be relit, in turn.
+        self.relights_sent: list[tuple[str, bytes]] = []
         # Every turn an agent was asked to take, as it was sent, pictures and all.
         self.turns_taken: list[TurnRequest] = []
         # The summary of its reasoning every agent's turn comes with, as a real model gives
@@ -539,6 +544,14 @@ class FakeModel:
             self.clips[video_id] = _clip(video_id, self._clip_audio.get(video_id))
         return self.clips[video_id]
 
+    def relight(self, *, model: str, prompt: str, picture: bytes) -> bytes:
+        """The picture as it was sent, or as a test's drawing for "relight_pasted_product"
+        makes it from it (see `draws`)."""
+        self.relights_sent.append((prompt, picture))
+        self._fail_if_scripted(RELIGHT)
+        drawing = self._drawings.get(RELIGHT)
+        return drawing([picture]) if drawing is not None else picture
+
     def compose(self, *, model: str, prompt: str, seconds: int) -> bytes:
         self._fail_if_scripted("make_music")
         # A low hum, so a test can hear it under the voice's higher tone, but for its first
@@ -572,6 +585,10 @@ class FakeModel:
                 outcome()
             if isinstance(outcome, BaseException):
                 raise outcome
+
+
+# The purpose of relighting a pasted product (jobs/paste_relight.py).
+RELIGHT = "relight_pasted_product"
 
 
 # The colour of each clip made, in turn, so a test can see which clip plays where.
