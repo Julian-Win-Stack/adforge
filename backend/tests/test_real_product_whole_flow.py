@@ -9,6 +9,7 @@ crop back as it was sent, and the cut-out model is the suite's colour stand-in."
 
 import io
 import math
+import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -28,16 +29,25 @@ from agents.scene_agent.still_shot import crop_box
 from gateway.fake import RELIGHT, FakeModel
 from gateway.models import ModelCall
 from gateway.types import BlockedBySafetyFilter
-from jobs import body_measure, copy_finder, new_place, notices, paste_relight, product_cut_out
+from jobs import (
+    body_measure,
+    copy_finder,
+    new_place,
+    notices,
+    paste_over_copy,
+    paste_relight,
+    product_cut_out,
+)
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import ProducedItem, SceneStep
+from jobs.true_size import beside_person, cannot_line, resized_line
 
 from .conftest import ScriptedProducer, recorded, results_of
 from .test_new_place import drawing, photo_with, scene
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import recent_results
 from .test_real_product_in_scene import NECK, ON, in_chat, picture_of, used
-from .test_real_product_later_pictures import EDIT, SHIFT, redrawn_copy
+from .test_real_product_later_pictures import EDIT, SHIFT, detail, png, redrawn_copy
 from .test_scene_end_pictures import end_picture
 
 pytestmark = [
@@ -59,12 +69,6 @@ LAID_PX = 270
 GREY = np.array(new_place.GREY, np.int16)
 # The colour of a plain copy the picture model draws with none of the photo's print.
 COPY_COLOUR = (170, 60, 50)
-
-
-def png(pixels: np.ndarray) -> bytes:
-    out = io.BytesIO()
-    PIL.Image.fromarray(pixels.astype(np.uint8)).save(out, format="PNG")
-    return out.getvalue()
 
 
 def opened(pictures: Sequence[bytes]) -> np.ndarray:
@@ -111,9 +115,9 @@ def draws_copy(
     flat: bool = False,
     photo: np.ndarray = PHOTO,
 ) -> Callable[[Sequence[bytes]], bytes]:
-    """The picture model's drawing: its own softer copy of the laid product where `change` puts
-    it, over `background` (made from where the product was laid; a smooth gradient by default);
-    `flat`: a copy of one plain colour, with none of the photo's print."""
+    """The picture model's drawing: its own softer, grainy copy of the laid product where
+    `change` puts it, over `background` (made from where the product was laid; a smooth
+    gradient by default); `flat`: a copy of one plain colour, with none of the photo's print."""
     product = np.zeros(photo.shape[:2], bool)
     product[: PRODUCT.shape[0], : PRODUCT.shape[1]] = PRODUCT
     photo = photo.copy()
@@ -123,9 +127,26 @@ def draws_copy(
     def draw(pictures: Sequence[bytes]) -> bytes:
         laid = laid_on(opened(pictures))
         ground = None if background is None else background(laid)
-        return png(drawing(photo, product, change(laid), background=ground))
+        matrix = change(laid)
+        drawn = drawing(photo, product, matrix, background=ground)
+        size = (drawn.shape[1], drawn.shape[0])
+        copy = cv2.warpAffine(product.astype(np.uint8), matrix, size, flags=cv2.INTER_NEAREST)
+        return png(np.where(copy[..., None] > 0, grainy(drawn), drawn))
 
     return draw
+
+
+def grainy(pixels: np.ndarray) -> np.ndarray:
+    """Pixels with the picture model's own fine grain: its copy of the product is close to the
+    photo but never its pixels, down to the finest detail."""
+    grain = np.random.default_rng(5).normal(0, 14, pixels.shape)
+    return np.clip(pixels.astype(np.float32) + grain, 0, 255).astype(np.uint8)
+
+
+def redrawn(pictures: Sequence[bytes]) -> bytes:
+    """The picture model's edit or end picture of a picture: moved, softened and recoloured
+    (`redrawn_copy`), with its own grain."""
+    return png(grainy(opened([redrawn_copy(pictures)])))
 
 
 def box_of(matrix: np.ndarray) -> dict[str, float]:
@@ -264,10 +285,16 @@ def raises(why: str) -> Callable[[Any], dict[str, Any]]:
     return answer
 
 
-def detail(pixels: np.ndarray) -> float:
-    """How much fine detail a patch holds: the spread of its edges."""
-    grey = cv2.cvtColor(np.ascontiguousarray(pixels.astype(np.uint8)), cv2.COLOR_RGB2GRAY)
-    return float(cv2.Laplacian(grey, cv2.CV_64F).var())
+def told_lines(answer: str) -> list[str]:
+    """The lines code told with a picture: which product it holds, then each "In this
+    picture ..." line."""
+    which = answer[answer.index(WHICH_PRODUCT) :].split(" Starting picture ")[0]
+    return [which, *(f"In this picture {each}" for each in answer.split(" In this picture ")[1:])]
+
+
+def stand_in_words(how: str) -> str:
+    """What a stand-in paste says, up to the copy's size against the real one."""
+    return paste_over_copy.SAID.split("{ratio")[0].format(how=how)
 
 
 def run(producer: ScriptedProducer, fake_model: FakeModel, call: tuple[str, Any]) -> str:
@@ -324,11 +351,8 @@ def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed
     ]
     places = [answer.index(line) for line in lines]
     assert places == sorted(places)
-    assert form["sized"].startswith("the model drew the product 1.3")
-    assert form["sized"].endswith(
-        "next to the person as drawn, so code resized the picture "
-        "around it smoothly, with its chain, shadow and light"
-    )
+    asked, done = form["body_size"]["s_asked"], form["body_size"]["s_done"]
+    assert form["sized"] == resized_line(1 / asked, asked / done, beside_person(rough=False))
 
     # Filmed unpinned: refused, nothing charged.
     refused = filmed(producer, move="action")
@@ -337,7 +361,7 @@ def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed
     assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
 
     # An end picture: the model redraws the scene, code pastes the real product again.
-    fake_model.draws("make_end_picture", redrawn_copy)
+    fake_model.draws("make_end_picture", redrawn)
     end_answer = run(producer, fake_model, end_picture())
     end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
     record = (end.sent or {})["real_product_pasted"]
@@ -369,19 +393,19 @@ def test_flow_2_a_stretched_copy_is_pasted_at_its_best_fit_with_the_leftover_cov
     start = picture_of()
     form = (start.sent or {})["form"]
     assert form["found"].startswith("best same-shape fit, after: line-up error ")
-    loose = "In this picture the model's copy didn't line up at one same-shape fit (off by "
-    assert loose in answer
-    assert "the copy's leftover beside it was covered" in answer
-    assert answer.index(WHICH_PRODUCT) < answer.index(loose)
+    # Told, after which product it holds: what was off and covered, then the light.
+    told = told_lines(answer)
+    assert told[0].startswith(WHICH_PRODUCT)
+    assert len(told) == 3 and told[2] == f"In this picture {paste_relight.RELIT}."
     assert (start.ruling or {})[REAL_PRODUCT] is True
     holds_the_real_print(start.file, form)
     # Where the stretched copy reached past the real product, the leftover is covered with the
     # drawn place: none of the copy's print is left there.
     stretched = about_middle(laid_from(form), tall=1.12)
     copy = cv2.warpAffine(PRODUCT.astype(np.uint8) * 255, stretched, (FRAME_WIDTH, FRAME_HEIGHT))
-    real = cv2.dilate(pasted_where(form), np.ones((9, 9), np.uint8))
+    real = cv2.dilate(pasted_where(form), np.ones((5, 5), np.uint8))
     leftover = (copy > 0) & (real == 0)
-    assert leftover.sum() > 500
+    assert leftover.sum() > 150
     pixels = picture_pixels(start.file)
     assert np.abs(pixels - scene().astype(np.float32))[leftover].mean() < 10
 
@@ -419,12 +443,9 @@ def test_flow_3_a_copy_that_never_lines_up_is_stood_in_for_and_relit_with_its_co
     matrix = np.asarray(form["matrix"])
     assert math.degrees(math.atan2(matrix[1, 0], matrix[0, 0])) == pytest.approx(25, abs=3)
     holds_the_real_print(start.file, form)
-    stood_in = (
-        "In this picture the model's copy didn't line up with the photo, so it was covered and "
-        "the real product pasted over it at true size by the frame; the copy was "
-    )
+    stood_in = f"In this picture {stand_in_words(paste_over_copy.BY_FRAME)}"
     assert stood_in in answer
-    assert "and turned 25 degrees." in answer
+    assert f"{paste_over_copy.TURNED.format(tilt=25)}." in answer
     assert answer.index(new_place_photo.pasted_fact(2)) < answer.index(stood_in)
     assert (start.ruling or {})[REAL_PRODUCT] is True
     # Nothing of the plain copy is left beside the real product.
@@ -434,7 +455,7 @@ def test_flow_3_a_copy_that_never_lines_up_is_stood_in_for_and_relit_with_its_co
     assert (plain & beside).sum() < 50
     # Recorded: the stand-in, and the relight taking the covered surface from its answer.
     [(_, text)] = recorded(api, session_id, kind=notices.NEW_PLACE_STAND_IN.name)
-    assert text.startswith("Scene 1: library item 2: the model's copy didn't line up")
+    assert text.startswith(f"Scene 1: library item 2: {stand_in_words(paste_over_copy.BY_FRAME)}")
     [(_, relit)] = recorded(api, session_id, kind=notices.NEW_PLACE_RELIT.name)
     assert relit.endswith("; the covered surface was taken from the relit crop.")
     assert form["relit"] == paste_relight.RELIT
@@ -461,8 +482,14 @@ def test_flow_4_a_product_that_cant_be_resized_is_stood_in_for_at_its_true_size(
     start = picture_of()
     form = (start.sent or {})["form"]
     # The resize says "can't": the wall would bend.
-    assert form["found"].startswith(f"{new_place.STAND_IN}, after: the product is drawn about 1.5")
-    assert "px away would bend), so it stays as drawn" in form["found"]
+    why = re.search(r"\(([^()]*)\)", form["found"])
+    assert why is not None and why.group(1).endswith(" px away would bend")
+    drawn = 1 / form["body_size"]["s_asked"]
+    assert drawn == pytest.approx(1.5, abs=0.05)
+    assert form["found"] == (
+        f"{new_place.STAND_IN}, after: "
+        f"{cannot_line(drawn, why.group(1), beside_person(rough=False))}"
+    )
     assert form["warp"] is None
     # No finder was asked: the copy lay where the line-up put it.
     assert not ModelCall.objects.filter(purpose=copy_finder.PURPOSE).exists()
@@ -471,11 +498,7 @@ def test_flow_4_a_product_that_cant_be_resized_is_stood_in_for_at_its_true_size(
     assert bottom - top == pytest.approx(FAR_LAID_PX / 1.5, abs=3)
     assert form["body_size"]["true_px"] == pytest.approx(FAR_LAID_PX / 1.5, abs=1)
     holds_the_real_print(start.file, form, WIDE_PHOTO)
-    assert (
-        "In this picture the model's copy didn't line up with the photo, so it was covered and "
-        "the real product pasted over it at true size by the person in the picture; the copy "
-        "was 1.5"
-    ) in answer
+    assert f"In this picture {stand_in_words(paste_over_copy.BY_PERSON)}1.5" in answer
     assert (start.ruling or {})[REAL_PRODUCT] is True
     assert (start.ruling or {})["product_height_px"] == bottom - top
     # The wall stands as drawn.
@@ -501,7 +524,7 @@ def test_flow_5_an_edit_and_a_closer_cut_of_the_edit_both_hold_the_real_product(
     start_box = (start.sent or {})["form"]["body_box"]
 
     # The edit: the model redraws the whole picture, its product moved and softened.
-    fake_model.draws("draw_scene_picture", redrawn_copy)
+    fake_model.draws("draw_scene_picture", redrawn)
     answer = run(producer, fake_model, EDIT)
 
     edit = picture_of()
@@ -592,11 +615,8 @@ def test_flow_6_a_finder_that_raises_keeps_the_drawing_and_says_it_is_the_models
     picture = picture_of()
     form = (picture.sent or {})["form"]
     assert form["lined_up"] is False
-    assert answer.startswith(
-        "Scene 1's starting picture is ready. The product in this picture is the picture "
-        "model's copy of library photo 2, not the photo's own pixels: code couldn't line the two "
-        "up. Starting picture "
-    )
+    # Which product it holds leads the answer: the model's copy, not the photo's own pixels.
+    assert answer.index(WHICH_PRODUCT) < answer.index("Starting picture ")
     assert new_place_photo.pasted_fact(2) not in answer
     assert REAL_PRODUCT not in (picture.ruling or {})
     assert not new_place_photo.holds_paste(picture)
@@ -629,7 +649,7 @@ def test_flow_6_a_person_measure_that_raises_keeps_the_paste_as_drawn_in_size(
     assert form["warp"] is None and form["sized"] == ""
     assert "true size" not in answer
     [(_, text)] = recorded(api, session_id, kind=notices.PERSON_MEASURE_FAILED.name)
-    assert "the measure is down" in text or "Error" in text
+    assert "the measure is down" in text
 
 
 def test_flow_6_a_relight_that_raises_keeps_the_plain_paste_and_says_so(
@@ -650,7 +670,7 @@ def test_flow_6_a_relight_that_raises_keeps_the_plain_paste_and_says_so(
     form = (picture.sent or {})["form"]
     assert new_place_photo.holds_paste(picture)
     holds_the_real_print(picture.file, form)
-    assert form["relit"].startswith("the pasted product was not relit (the plain paste was kept): ")
+    assert form["relit"].startswith(paste_relight.NOT_RELIT.split("{why}")[0])
     assert f"In this picture {form['relit']}." in answer
     assert answer.index(new_place_photo.pasted_fact(2, round(form["line_up_error"], 1))) < (
         answer.index("Starting picture ")

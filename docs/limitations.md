@@ -61,7 +61,10 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   it has in the shop photo: code may turn it in the frame to follow the model's copy, but never
   shows another side of it. A stand-in covers the model's copy with the surface beside it, which can
   show on a busy surface (a pattern, a weave). The relight was kept on 7 of 10 measured pictures;
-  on the rest the plain paste stays, with the photo's own light. Clips pinned to a close picture
+  on the rest the plain paste stays, with the photo's own light. The relight's outline test can also refuse a
+  relight that moved nothing when the product has a busy print and is about 270 px or more tall
+  (edges inside the print fit a slightly smaller outline better); found Dec 13, held for
+  Julian's call. Clips pinned to a close picture
   made from the real product held it in 8 of 10, not 10 of 10. A product used, bent, worn as
   cloth or held in a closed hand stays drawn. (Spec #1640, ADR 0035, 2026-12-13.)
 
