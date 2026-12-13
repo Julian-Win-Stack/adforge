@@ -68,7 +68,7 @@ class FileSceneChange(AdTool):
         return handler(data)
 
     def run(self, call: ToolCall) -> str | ToolResult:
-        from .look_check import hand_over
+        from .look_check import enlarged, hand_over
         from .one_agent_scenes import locked_scene
 
         if call.answer == "made" and call.result:
@@ -79,15 +79,21 @@ class FileSceneChange(AdTool):
             raise Refused("Say what the changed scene should do.")
         if self.product_looks_wrong:
             # A look line still being written is waited for out of the ad's lock.
-            job = _a_planned_scene(call, self.scene, ad=self.ad).job
-            if product_look.still_to_write(job):
-                product_look.ensure(job)
+            planned = _a_planned_scene(call, self.scene, ad=self.ad)
+            if product_look.still_to_write(planned.job):
+                product_look.ensure(planned.job)
         try:
             owner_quotes.check_session_quotes(call.session, self.quotes, through=call.read_up_to)
         except owner_quotes.QuoteNotFound as error:
             raise Refused(
                 f"The quote {error.quote!r} wasn't found in the owner's messages. Quote it exactly."
             ) from error
+        # Out of the ad's lock: finding the product in the picture is a model call.
+        shown = (
+            enlarged(_a_planned_scene(call, self.scene, ad=self.ad))
+            if self.product_looks_wrong
+            else None
+        )
         with transaction.atomic():
             scene = locked_scene(call, self.scene, ad=self.ad)
             filing = asked_changes.file_note(
@@ -120,10 +126,10 @@ class FileSceneChange(AdTool):
             if self.asked_change is not None and (history := asked_changes.repeat_history(filing)):
                 answer += "\n" + history
             pictures: list[Image] = []
-            if self.product_looks_wrong:
+            if shown is not None:
                 filing.product_looks_wrong = True
                 filing.save(update_fields=["product_looks_wrong"])
-                told, pictures = hand_over(scene)
+                told, pictures = hand_over(scene, shown)
                 answer += "\n\n" + told
             return _checkpoint(call, answer, pictures)
 

@@ -50,6 +50,9 @@ MOST_PHOTOS = 3
 # redraw passed after 3, 1 and 1 more, each from the last picture with the check's words).
 MOST_TINY_REDRAWS = 4
 
+# Why a redraw was skipped when the product isn't in the picture.
+NOT_FOUND = "the product was not found in the picture"
+
 # What the box finder is searching: kept on its call's handoff.
 DRAWN = "drawn picture"
 REDRAWN = "redrawn patch"
@@ -269,7 +272,7 @@ def redraw_product(
         )
         box = find(job, key, references, DRAWN)
         if box is None:
-            raise _Skip("the product was not found in the picture")
+            raise _Skip(NOT_FOUND)
         record["box"] = box.model_dump()
         picture = _open(key)
         record["refused"] = []
@@ -353,11 +356,11 @@ def redraw_product(
             if after
             else "as drawn, with its first check"
         )
+        what = "flagged on the product" if is_product_flag(ruling) else "whose redraw was asked"
         notices.post_notice(
             job,
             notices.PRODUCT_REDRAW_SKIPPED,
-            f"A picture flagged on the product was kept {kept_as}: the product redraw was skipped "
-            f"({why}).",
+            f"A picture {what} was kept {kept_as}: the product redraw was skipped ({why}).",
             Message.Level.PROBLEM,
             scene=scene,
         )
