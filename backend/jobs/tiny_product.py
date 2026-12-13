@@ -29,6 +29,15 @@ TINY_LINE = (
 )
 
 
+# `Product.longest_side_from` when the size was read from the shop's own photos of the product
+# worn or held (jobs.body_measure.size_from_photos), and the words the tiny line then says it with.
+FROM_PHOTOS = "photos"
+AT_ITS_LONGEST = "at its longest."
+FROM_PHOTOS_WORDS = (
+    "at its longest, read from the shop's own photos of it worn (the page gives no size)."
+)
+
+
 def is_tiny(product: Product) -> bool:
     """Whether the product is tiny; a product of no known size is not."""
     mm = product.longest_side_mm
@@ -45,4 +54,7 @@ def tiny_line(product: Product) -> str:
     """The tiny-product line the Producer reads after the Look line, or nothing."""
     if not is_tiny(product):
         return ""
-    return TINY_LINE.format(mm=f"{product.longest_side_mm:g}")
+    line = TINY_LINE.format(mm=f"{product.longest_side_mm:g}")
+    if product.longest_side_from == FROM_PHOTOS:
+        line = line.replace(AT_ITS_LONGEST, FROM_PHOTOS_WORDS, 1)
+    return line

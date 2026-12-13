@@ -749,10 +749,15 @@ def _relit(
     what: str,
     covered: Floats | None,
 ) -> tuple[Pixels, str]:
+    from agents.pause import StoppedByPause
+
     try:
         return paste_relight.relit_or_plain(
             job=job, picture=picture, solid=solid, matrix=matrix, what=what, covered=covered
         )
+    except StoppedByPause:
+        # The owner paused or dropped the ad during the relight: the step stops.
+        raise
     except Exception as error:  # A seam never loses the picture.
         _failed(job, "relight", error)
         return picture, ""

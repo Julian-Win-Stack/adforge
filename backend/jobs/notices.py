@@ -171,6 +171,10 @@ NEW_PLACE_NOT_LINED_UP = _developer("new_place_not_lined_up")
 # A step of pasting the real product over the picture model's copy (the loose paste, the
 # stand-in, the size step or the relight) raised: the picture was kept as it was before it.
 NEW_PLACE_STEP_FAILED = _developer("new_place_step_failed")
+# The pasted product was relit to the picture's light (jobs/paste_relight.py), with the outline
+# and tint tests' numbers; or the relight failed or was refused and the plain paste was kept.
+NEW_PLACE_RELIT = _developer("new_place_relit", failure=False)
+NEW_PLACE_RELIGHT_DROPPED = _developer("new_place_relight_dropped")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
