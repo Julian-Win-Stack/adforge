@@ -221,6 +221,9 @@ PRODUCT_LOOK_FALLBACK = _developer("product_look_fallback", product_wide=True)
 PRODUCT_GUIDE_MISSING = _developer("product_guide_missing", product_wide=True)
 # Finding the main part or making a tiny product's guides failed; drawing goes on without.
 PRODUCT_GUIDE_FAILED = _developer("product_guide_failed")
+# The vision call measuring the person who wears or holds the product failed
+# (jobs/body_measure.py): the picture goes on without a measure, and the caller says why.
+PERSON_MEASURE_FAILED = _developer("person_measure_failed")
 # A picture flagged on the product was kept as drawn: its product redraw was skipped or failed
 # (agents/scene_agent/product_redraw.py).
 PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
