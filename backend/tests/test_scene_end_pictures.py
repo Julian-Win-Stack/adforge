@@ -317,9 +317,7 @@ def test_end_checks_compare_only_with_a_passed_start_and_ignore_readiness(
         **END_PICTURE_PASSES,
         "product_ready": {"passes": False, "says": "The pack is sealed."},
     }
-    # A failed start stays flagged after code redraws its product (ADR 0032).
-    rechecks = [checks[start]] if start == "failed" else []
-    fake_model.respond("check_scene_picture", checks[start], *rechecks, end_with_readiness)
+    fake_model.respond("check_scene_picture", checks[start], end_with_readiness)
     made(producer, draw())
     made(producer, end_picture())
     original = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)

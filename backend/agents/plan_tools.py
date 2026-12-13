@@ -233,6 +233,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                 library,
                 listed_options=job.product.product_options,
                 owner_option=product_options.owner_choice(job),
+                owner_option_in_words=product_options.chosen_in_words(job),
                 suggested_option=(job.chosen_plan or {}).get("product_option"),
                 listed_colours=job.product.colours,
                 target_seconds=target,

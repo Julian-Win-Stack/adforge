@@ -39,6 +39,7 @@ from adforge import celery_app, file_store
 from agents import producer_page, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
+from agents.scene_agent import small_in_frame
 from chat.models import Session
 from gateway import catalog, gateway
 from gateway.fake import PREFILL_REFUSED, FakeModel, ends_on_the_user_side, turn
@@ -59,6 +60,7 @@ from gateway.types import (
 from jobs import (
     assembly,
     beat_tracking,
+    body_measure,
     notices,
     on_screen_check,
     product_card,
@@ -863,8 +865,10 @@ def fake_model(
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
     fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
     fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
-    fake.answer_unscripted(product_look.BOX_PURPOSE, lambda _: DRAWN_PRODUCT_FOUND)
+    fake.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
     fake.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
+    # No person wears or holds the product in a picture, unless a test says.
+    fake.answer_unscripted(body_measure.PURPOSE, lambda _: NO_PERSON_MEASURED)
     with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
@@ -911,9 +915,36 @@ LOOK_WRITTEN = {
     "use_line": "An adult holds it by the handle and drinks from it.",
     "measures": [{"name": "mug width / mug height", "share": 0.95}],
 }
+NO_PERSON_MEASURED = {
+    "person": "none",
+    "product_on": "none",
+    "product_box": None,
+    "longest_side_readable": False,
+    "readable_why": "no person wears or holds the product",
+    "pupils": None,
+    "neck": None,
+    "knuckles": None,
+    "fingertip": None,
+    "face": None,
+}
 # The look test's calls, answered for every test that doesn't script them: the product fills
 # the test picture's middle and is drawn as it really is, so the first round passes.
 DRAWN_PRODUCT_FOUND = {"box": {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}}
+NOTHING_FOUND = {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
+
+
+def drawn_product_found(request: Any) -> dict[str, Any]:
+    """The drawn-product finder's default answer: found, but not in a fitted shop photo, so a
+    shop photo start is not marked as holding the real product (and refused an unpinned clip,
+    #1646) unless a test scripts the finder (tests/test_real_product_film_block.py).
+    Deliberately unlike live, where a crop's product is almost always found: the older tests
+    film shop-photo starts unpinned to test other things."""
+    searching = request.handoff.model_dump().get("searching")
+    if searching == small_in_frame.SEARCHING_REAL_PRODUCT:
+        return NOTHING_FOUND
+    return DRAWN_PRODUCT_FOUND
+
+
 LOOK_MATCHES = {
     **{part: {"same": True, "what_differs": ""} for part in product_look.COMPARED_PARTS},
     "measures": [{"name": "mug width / mug height", "share": 0.95}],
@@ -1783,7 +1814,7 @@ class OpenAIText(FakeModel):
         self.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
         self.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
         self.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
-        self.answer_unscripted(product_look.BOX_PURPOSE, lambda _: DRAWN_PRODUCT_FOUND)
+        self.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
         self.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
 
     def complete[Out: BaseModel](

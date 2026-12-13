@@ -1218,6 +1218,7 @@ def test_a_seam_that_raises_in_an_ad_is_recorded_and_the_copy_finder_is_the_defa
     assert not result.lined_up and result.note.endswith("the loose paste failed (ValueError)")
     finder = seam_a.calls[0]["locate"]
     assert finder.func is copy_finder.locate and finder.args == (job, photo_key)
+    assert job.session is not None
     (said,) = recorded(signed_in_client(), str(job.session.pk), kind="new_place_step_failed")
     assert said[1] == (
         "Pasting the real product: the loose paste failed (ValueError: bad fit); the picture "

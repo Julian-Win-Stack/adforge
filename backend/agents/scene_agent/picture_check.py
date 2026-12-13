@@ -74,7 +74,10 @@ CHECK_BELOW = 150
 # (`small_in_frame.line`).
 PRODUCT_HEIGHT = "product_height_px"
 PICTURE_HEIGHT = "picture_height_px"
-MEASURED = (PRODUCT_HEIGHT, PICTURE_HEIGHT)
+# Set by code only, on a picture holding the shop's real product (`small_in_frame`); left out
+# of the ruling the Producer reads like the heights, and told in words.
+REAL_PRODUCT = "real_product"
+MEASURED = (PRODUCT_HEIGHT, PICTURE_HEIGHT, REAL_PRODUCT)
 ENLARGED_CUT_LABEL = "Enlarged cut of the product in the picture to check:"
 ENLARGED_GUIDE_LABEL = "Enlarged real photo of the product:"
 # Julian's approved wording, Dec 11 2026 (after a pickier first wording failed pictures for
@@ -106,7 +109,7 @@ def instructions(starting: bool, *, passed_start: bool = False) -> str:
 
 
 def told(ruling: dict[str, object] | None) -> str:
-    """The ruling as the Producer reads it: its measurement left out."""
+    """The ruling as the Producer reads it: its measurement and real-product mark left out."""
     return json.dumps(
         ruling if ruling is None else {k: v for k, v in ruling.items() if k not in MEASURED}
     )
