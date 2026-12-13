@@ -17,7 +17,8 @@ export const STAGES: readonly { stage: AdsStage; label: string }[] = [
 export function waitHeadline(ads: number, seconds: number): string {
   const minutes = adsReadyMinutes(ads);
   if (runsLate(minutes, seconds)) return LATE_LINE;
-  const left = Math.ceil(minutes - seconds / 60);
+  // A browser clock behind the server's never tells more than the told minutes.
+  const left = Math.min(minutes, Math.ceil(minutes - seconds / 60));
   if (left <= 0) return ALMOST_READY;
   const time = left === 1 ? "about 1 minute" : `about ${left} minutes`;
   return ads === 1
@@ -61,11 +62,15 @@ export function WaitBox({ wait, otherwise }: { wait: AdsWait; otherwise: ReactNo
   if (leftBehind(adsReadyMinutes(wait.ads), seconds)) return otherwise;
   const current = STAGES.findIndex(({ stage }) => stage === wait.stage);
   const one = wait.ads === 1;
+  const headline = waitHeadline(wait.ads, seconds);
   return (
     <div className="wait-box" role="group" aria-label="Your wait">
       <div className="wait-box-head">
-        <p className="wait-box-title" aria-live="polite" aria-atomic="true">
-          {waitHeadline(wait.ads, seconds)}
+        <p className="wait-box-title">{headline}</p>
+        {/* Screen readers hear the change to "Almost ready" or the late line, not every
+            minute of the countdown. */}
+        <p className="visually-hidden" aria-live="polite" aria-atomic="true">
+          {headline === ALMOST_READY || headline === LATE_LINE ? headline : ""}
         </p>
         <span className="working-clock" role="timer">
           {clockText(seconds)}

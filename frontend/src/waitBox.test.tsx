@@ -127,6 +127,11 @@ test("the head line counts the minutes left down, rounded up", () => {
   expect(waitHeadline(2, 11 * 60 + 59)).toBe("Your 2 ads will be ready in about 1 minute");
 });
 
+test("a browser clock behind the server's never tells more than the told minutes", () => {
+  expect(waitHeadline(1, -120)).toBe("Your ad will be ready in about 8 minutes");
+  expect(waitHeadline(3, -1)).toBe("Your 3 ads will be ready in about 15 minutes");
+});
+
 test("the box's head line goes down as the clock goes up", () => {
   render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads: 1 })} />);
   expect(screen.getByText("Your ad will be ready in about 7 minutes")).toBeTruthy();
@@ -154,14 +159,25 @@ test("past the told time by a quarter the head line says it is taking longer", (
     />,
   );
   act(() => vi.advanceTimersByTime((10 * 60 - 70 + 1) * 1000));
-  expect(screen.getByText("Taking a bit longer than usual. Still working.")).toBeTruthy();
+  expect(
+    screen.getByText("Taking a bit longer than usual. Still working.", {
+      selector: ".wait-box-title",
+    }),
+  ).toBeTruthy();
   expect(screen.getByText("Filming · 2 of 4")).toBeTruthy();
 });
 
-test("the head line is announced politely", () => {
-  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait()} />);
-  const head = screen.getByText("Your 3 ads will be ready in about 14 minutes");
-  expect(head.getAttribute("aria-live")).toBe("polite");
+test("only Almost ready and the late line are announced, not each minute", () => {
+  render(<WaitBox otherwise={<p>The agent is working</p>} wait={wait({ ads: 1 })} />);
+  const head = screen.getByText("Your ad will be ready in about 7 minutes");
+  expect(head.getAttribute("aria-live")).toBeNull();
+  const live = screen.getByRole("group", { name: "Your wait" }).querySelector("[aria-live]");
+  expect(live?.getAttribute("aria-live")).toBe("polite");
+  expect(live?.textContent).toBe("");
+  act(() => vi.advanceTimersByTime((8 * 60 - 70) * 1000));
+  expect(live?.textContent).toBe("Almost ready");
+  act(() => vi.advanceTimersByTime(2 * 60 * 1000 + 1000));
+  expect(live?.textContent).toBe("Taking a bit longer than usual. Still working.");
 });
 
 test("the header is read only when it is a wait for ads", () => {
