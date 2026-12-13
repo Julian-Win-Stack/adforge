@@ -1,5 +1,7 @@
 """Fit, edit and preview a starting picture or make the scene's end frame."""
 
+import math
+
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -47,11 +49,11 @@ END = SceneStep.Kind.END_SCENE_PICTURE
 class UseShopPhoto(AdTool, PhotoFit):
     __doc__ = (
         "Start the scene from an original shop photo. "
-        f"{new_place_photo.FACT} A plain photo whose product reaches its top or bottom edge is "
-        "cut to the tall frame instead. Any other photo is cropped around a focus or its "
-        "background extended to fit the tall frame: choose which in method. A photo needs 400 "
-        "real pixels across the frame, counted before any sharpening. A photo below that line "
-        "can still be a reference in draw_scene_picture."
+        f"{new_place_photo.FACT} {new_place_photo.IN_SCENE_FACT} A plain photo whose product "
+        "reaches its top or bottom edge is cut to the tall frame instead. Any other photo is "
+        "cropped around a focus or its background extended to fit the tall frame: choose which "
+        "in method. A photo needs 400 real pixels across the frame, counted before any "
+        "sharpening. A photo below that line can still be a reference in draw_scene_picture."
     )
 
     name = "use_shop_photo"
@@ -108,15 +110,26 @@ class UseShopPhoto(AdTool, PhotoFit):
 
         scene = one_agent_scenes.locked_scene(call, self.scene, ad=self.ad, needs_clip=False)
         original = self.photo(scene)
+        asked = self.real_product_in_scene
+        if asked:
+            # A worn or held photo is used as a cut around the product.
+            original = new_place_photo.in_scene_entry(scene.job, original)
+            if not new_place_photo.is_new_place(original, scene, asked):
+                return Refused(new_place_photo.NOT_IN_SCENE.format(number=self.library_item))
+        elif self.match_scenes:
+            return Refused(new_place_photo.MATCH_WITHOUT_BOX)
+        if asked and (
+            why := new_place_photo.matched_refusal(scene.job, self.scene, self.match_scenes)
+        ):
+            return Refused(why)
         laid = None
-        if new_place_photo.is_new_place(original, scene):
+        if new_place_photo.is_new_place(original, scene, asked):
             if not self.place(scene.product_setting):
-                return Refused(
-                    f"Library photo {self.library_item} is a plain photo, so code draws a place "
-                    "and light around the real product. Write them in place_and_light, or give "
-                    "the scene a product_setting."
-                )
-            laid = new_place_photo.laying(original, self.photo_width, self.photo_middle)
+                return Refused(new_place_photo.NO_PLACE.format(number=self.library_item))
+            mm = self.true_size(scene.job)
+            if mm is not None and self.frame_shows_cm is None:
+                return Refused(new_place_photo.FRAME_CM_BLANK.format(mm=mm))
+            laid = self.laid(original, scene.job)
             changes = [self.ignored_note(original), *(laid.changed if laid else ())]
         elif self.fit_used(original) is None:
             plain = new_place_photo.is_plain(original)
@@ -165,7 +178,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         # a new place, which is a paid picture.
         free = (
             not settings.QUALITY_CHECKS
-            and not new_place_photo.is_new_place(original, scene)
+            and not new_place_photo.is_new_place(original, scene, self.real_product_in_scene)
             and not (method is not None and real_photo.needs_extension(original.file, method))
             and not self.sharpens(scene.job, original)
         )
@@ -232,7 +245,7 @@ class UseShopPhoto(AdTool, PhotoFit):
         method = self.fit_used(original)
         if laid is not None:
             detail: float = laid.own_pixels(measurement)
-        elif new_place_photo.is_new_place(original, scene):
+        elif new_place_photo.is_new_place(original, scene, self.real_product_in_scene):
             # A photo that can't be opened: making it gives the reason.
             return None
         else:
@@ -251,6 +264,28 @@ class UseShopPhoto(AdTool, PhotoFit):
                 narrower = (
                     f" Laid at {widest} percent of the frame's width or less in photo_width, it "
                     f"keeps {floor}."
+                )
+            share = round(laid.share * 100)
+            tall = new_place_photo.cut_product_height(original, laid.share)
+            if laid.frame_cm is not None:
+                # Laid at its true size: frame_shows_cm sets the width, not photo_width.
+                narrower = ""
+                if widest is not None:
+                    wider = math.ceil(laid.frame_cm * laid.share * 100 / widest)
+                    narrower = (
+                        f" Code laid it at its true size for frame_shows_cm {laid.frame_cm:g}; "
+                        f"with frame_shows_cm {wider} or more it keeps {floor}."
+                    )
+            elif tall is not None:
+                kept = (
+                    new_place_photo.cut_product_height(original, widest / 100)
+                    if widest is not None
+                    else None
+                )
+                narrower += (
+                    " This worn or held photo is laid as a cut around the product: at "
+                    f"{share} percent its main part is about {tall} px tall"
+                    + (f"; at {widest} percent about {kept} px." if kept is not None else ".")
                 )
             reason = (
                 f"Library photo {self.library_item} would give {int(detail)} real pixels across "

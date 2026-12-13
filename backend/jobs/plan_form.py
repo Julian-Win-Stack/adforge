@@ -157,6 +157,14 @@ CLOSE_VIEW_FACT = (
 )
 
 
+# Spec #1640 part 10.1, word for word. Read at the end of use_shop_photo's IN_SCENE_FACT.
+PHOTO_DETAIL_FACT = (
+    "Whether a shop photo is sharp enough for the size the product is laid at is measured by "
+    "use_shop_photo when it is called, not by eye: a refusal costs nothing and gives the "
+    "numbers and the widest size that keeps the line. A small product laid small in the frame "
+    "needs few pixels, so how small the product looks in the photo does not tell."
+)
+
 REAL_PRODUCT_FACT = (
     "A drawn product is close to the real one and never the same, and shop owners notice; "
     "a shop photo is the real product."

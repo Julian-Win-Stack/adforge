@@ -638,6 +638,11 @@ def unused_starts(made: ProducedItem) -> str:
     )
 
 
+# How the facts on which product a picture holds begin (new_place_photo): such a fact leads the
+# picture's answer.
+WHICH_PRODUCT = "The product in this picture is "
+
+
 def result(made: ProducedItem) -> ToolResult:
     assert made.scene_id is not None
     previous_id = (made.sent or {}).get("compared_with")
@@ -662,10 +667,15 @@ def result(made: ProducedItem) -> ToolResult:
             " Say whether the change you wanted actually shows before choosing a picture"
             " to film, or draw again without filming."
         )
-    changes = " ".join((made.sent or {}).get("code_changes", ()))
+    code_changes = list((made.sent or {}).get("code_changes", ()))
+    # Which product the picture holds (the shop photo's own pixels or the picture model's copy,
+    # new_place_photo) is the first thing the Producer reads.
+    first = " ".join(each for each in code_changes if each.startswith(WHICH_PRODUCT))
+    changes = " ".join(each for each in code_changes if not each.startswith(WHICH_PRODUCT))
     return ToolResult(
         text=(
-            f"Starting picture {made.pk}: {told(made.ruling)}{comparison}{dropped}"
+            (f"{first} " if first else "")
+            + f"Starting picture {made.pk}: {told(made.ruling)}{comparison}{dropped}"
             + small_in_frame.line(made.job, made.ruling)
             + lifecycle.picture_words(made)
             + (f" {changes}" if changes else "")
