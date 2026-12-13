@@ -197,6 +197,22 @@ class Product(models.Model):
         help_text="The main part's longest side in millimetres, as the look line's writer read it "
         "from the page or the photos; empty when neither says (jobs.tiny_product).",
     )
+    longest_side_from = models.CharField(
+        max_length=10,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Where the longest side came from: photos when it was read from the shop's own "
+        "photos of the product worn or held (jobs.body_measure.size_from_photos); blank when the "
+        "look line's writer gave it or there is none.",
+    )
+    longest_side_photos = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text="When the longest side was read from the shop's photos: what each measured "
+        "photo gave (its scale, the product's pixels and millimetres) or why it gave nothing.",
+    )
     product_guides = models.JSONField(
         default=dict,
         db_default={},
