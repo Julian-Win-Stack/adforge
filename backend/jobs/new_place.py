@@ -1113,7 +1113,12 @@ def _stand_in_paste(
 
     if locate is None:
         return "no finder to box the model's copy"
-    box = locate(scene_key)
+    try:
+        box = locate(scene_key)
+    except Exception as error:
+        # Prototype (stand-in): a finder that fails keeps the drawing, never loses the picture.
+        logger.exception("Stand-in finder failed")
+        return f"the finder failed ({type(error).__name__})"
     if box is None:
         return "the finder didn't see the model's copy"
     longest_px = None
