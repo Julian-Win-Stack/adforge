@@ -262,6 +262,17 @@ def make(
     def over_stand_in(why: str) -> NewPlace:
         """Prototype (stand-in): the copy didn't line up, so it is covered and the real product
         pasted over it (`stand_in.paste_over`); the drawing as it is when that can't be done."""
+        made = stand_in_or_why(why)
+        return as_drawn(made) if isinstance(made, str) else made
+
+    def stand_in_or_why(
+        why: str,
+        at: Floats | None = None,
+        true_scale: float | None = None,
+        by_person: bool = False,
+    ) -> NewPlace | str:
+        """The real product pasted over the model's copy (found by the finder, or known to lie
+        at `at`), at `true_scale` when given (set by the person when `by_person`); or why not."""
         made = _stand_in_paste(
             photo,
             own,
@@ -269,13 +280,14 @@ def make(
             body,
             scene,
             key,
-            locate,
-            measure_person,
+            locate if at is None else known_box(body, at),
+            measure_person if true_scale is None else None,
             mm,
-            float(start[0, 0]) if true_size else None,
+            true_scale if true_scale is not None else float(start[0, 0]) if true_size else None,
+            by_person=by_person,
         )
         if isinstance(made, str):
-            return as_drawn(f"{why}; {made}")
+            return f"{why}; {made}"
         pasted_in, done, said = made
         pasted_in, relit = relit_or_plain(
             job, pasted_in, done.solid, done.matrix, "starting picture"
@@ -386,7 +398,6 @@ def make(
             # product drawn smaller than laid grows back to the laid size (as before the body
             # measure), never past its true size by the body; never a frame-based shrink.
             found_scale = float(np.hypot(found.matrix[0, 0], found.matrix[1, 0]))
-            frame_at = true_at
             person = {"measure": scale_by if isinstance(scale_by, str) else scale_by.form()}
             body_at = None
             if not isinstance(scale_by, str):
@@ -406,8 +417,9 @@ def make(
                 about_right = body_at is not None and near_enough(
                     body_at / found_scale, by_person=True, rough=rough
                 )
-                # A person who can't be measured: left as drawn, nothing said.
-                grow_to = None if body_at is None or frame_at is None else min(frame_at, body_at)
+                # A person who can't be measured: left as drawn, nothing said. A measured
+                # person sets the size; the frame only when nothing in the picture gives scale.
+                grow_to = body_at if body_at is not None else None
                 true_at = grow_to if grow_to is not None and grow_to > found_scale else None
                 grow_back = true_at is not None
     if true_at is not None:
@@ -425,6 +437,13 @@ def make(
             rough=rough,
         )
         if isinstance(sizing, str):
+            # Prototype (stand-in): the copy can't be brought to the product's true size where
+            # it is drawn, so it is covered and the real product pasted over it at that size.
+            instead = stand_in_or_why(
+                sizing, at=found.matrix, true_scale=true_at, by_person=by_person or grow_back
+            )
+            if not isinstance(instead, str):
+                return dataclasses.replace(instead, person=person)
             sized = sizing
         elif sizing is not None:
             pasted, matrix, warp, sized = sizing
@@ -977,6 +996,19 @@ def paste_again(
     return save_picture(PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])), name), share
 
 
+def _longest(body: Pixels) -> int:
+    """The longest side of the product body's box, in its photo's pixels."""
+    ys, xs = np.nonzero(body > 127)
+    return max(int(ys.max() - ys.min()), int(xs.max() - xs.min())) + 1
+
+
+def known_box(body: Pixels, matrix: Floats) -> Locate:
+    """A finder that answers where the body lies at `matrix`, as shares of the frame."""
+    left, top, right, bottom = box_in_frame(body, matrix)
+    box = (left / FRAME_WIDTH, top / FRAME_HEIGHT, right / FRAME_WIDTH, bottom / FRAME_HEIGHT)
+    return lambda _key: box
+
+
 def _end_over_stand_in(
     photo_key: str,
     own: Pixels,
@@ -988,16 +1020,34 @@ def _end_over_stand_in(
     name: str,
     why: str,
     job: Job | None = None,
+    *,
+    by_person: bool = False,
 ) -> tuple[str, Floats, str, Sizing] | str:
     """Prototype (stand-in) for a picture made from a pasted one: the copy covered and the
-    real product pasted over it, at `true_scale` when known; or why not."""
+    real product pasted over it, at `true_scale` when known (set by the person in this
+    picture when `by_person`); or why not."""
     soft, _ = product_cut_out.body_of(photo_key)
     made = _stand_in_paste(
-        photo_key, own, soft, body, scene, scene_key, locate, None, None, true_scale
+        photo_key,
+        own,
+        soft,
+        body,
+        scene,
+        scene_key,
+        locate,
+        None,
+        None,
+        true_scale,
+        by_person=by_person,
     )
     if isinstance(made, str):
         return f"{why}; {made}"
     pasted, done, said = made
+    if not by_person:
+        # The size came from the picture this one was made from, however that was set.
+        said = said.replace(
+            "true size by the frame", "the true size of the picture it was made from"
+        )
     pasted, relit = relit_or_plain(job, pasted, done.solid, done.matrix, name)
     picture = PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1]))
     return (
@@ -1018,20 +1068,32 @@ def find_and_paste(
     locate: Locate | None = None,
     true_scale: float | None = None,
     job: Job | None = None,
+    measure_person: MeasurePerson | None = None,
+    mm: float | None = None,
 ) -> tuple[str, Floats, str, Sizing] | str:
     """In a picture the model made from a pasted one (an edit or an end picture), find its copy
     of the product body near `near` (else over the whole frame) and paste the real pixels over
     it: the new key, the matrix, how it was found and what code did about its size; or why
     not. With `true_scale` (the product's photo-to-frame scale at its true size) the picture
-    is brought to that size the same way as the picture it was made from."""
+    is brought to that size the same way as the picture it was made from. `measure_person`
+    (with the product's longest side `mm`) measures the person in this picture: when it
+    gives a scale, that sets the true size instead (the camera may have moved)."""
     try:
         own = _bgr(opened_or_raise(photo_key, PixelsNotPasted, "the photo file"))
         drawn = opened_or_raise(scene_key, PixelsNotPasted, "the picture")
         body = product_cut_out.open_mask(body_key)
     except PixelsNotPasted, OSError:
         return "a file could not be opened"
+    by_person = False
+    if measure_person is not None and mm:
+        scale_by = measure_person(scene_key)
+        if isinstance(scale_by, body_measure.BodyScale):
+            true_scale, by_person = mm / 10 * scale_by.per_cm / _longest(body), True
     scene = _bgr(drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS))
     found, how = find_copy(own, body, scene, near)
+    if not isinstance(found, str):
+        # A line-up that shrinks the product to a point is no line-up (as for a fresh paste).
+        found = _not_collapsed(found, near)
     if isinstance(found, str) or found.error > most_error(body, found.matrix):
         # Not lined up tightly: the same path as a fresh paste. The best same-shape fit (when
         # sane), else the outline; the copy's leftover covered either way.
@@ -1056,6 +1118,7 @@ def find_and_paste(
                     name,
                     f"{why}; {shaped}",
                     job,
+                    by_person=by_person,
                 )
             fit, fitted_how = shaped
             anyway, leftover = paste_anyway(own, body, scene, fit.matrix)
@@ -1071,18 +1134,70 @@ def find_and_paste(
                     name,
                     f"{why}; the copy's leftover would be {leftover:.0%} of the product's area",
                     job,
+                    by_person=by_person,
                 )
         out, matrix, sizing = _resized(
-            photo_key, own, body, scene, anyway, fit.matrix, true_scale, loose=True
+            photo_key,
+            own,
+            body,
+            scene,
+            anyway,
+            fit.matrix,
+            true_scale,
+            loose=True,
+            by_person=by_person,
         )
+        if sizing.said and sizing.warp is None and true_scale is not None:
+            # Prototype (stand-in): no warp brings it to its true size, so the copy is covered
+            # and the real product pasted over it at that size.
+            instead = _end_over_stand_in(
+                photo_key,
+                own,
+                body,
+                scene,
+                scene_key,
+                known_box(body, fit.matrix),
+                true_scale,
+                name,
+                sizing.said,
+                job,
+                by_person=by_person,
+            )
+            if not isinstance(instead, str):
+                return instead
         out, relit = relit_or_plain(job, out, body, matrix, name)
         sizing = dataclasses.replace(sizing, relit=relit)
         picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
         return save_picture(picture, name), matrix, f"{fitted_how}, after: {why}", sizing
     pasted, _ = _pasted(own, body, scene, found.matrix, whole=True)
     out, matrix, sizing = _resized(
-        photo_key, own, body, scene, pasted, found.matrix, true_scale, loose=False
+        photo_key,
+        own,
+        body,
+        scene,
+        pasted,
+        found.matrix,
+        true_scale,
+        loose=False,
+        by_person=by_person,
     )
+    if sizing.said and sizing.warp is None and true_scale is not None:
+        # Prototype (stand-in): as above, for a copy that lined up.
+        instead = _end_over_stand_in(
+            photo_key,
+            own,
+            body,
+            scene,
+            scene_key,
+            known_box(body, found.matrix),
+            true_scale,
+            name,
+            sizing.said,
+            job,
+            by_person=by_person,
+        )
+        if not isinstance(instead, str):
+            return instead
     out, relit = relit_or_plain(job, out, body, matrix, name)
     sizing = dataclasses.replace(sizing, relit=relit)
     picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
@@ -1105,11 +1220,13 @@ def _stand_in_paste(
     measure_person: MeasurePerson | None,
     mm: float | None,
     true_scale: float | None,
+    *,
+    by_person: bool = False,
 ) -> tuple[Pixels, stand_in.Pasted, str] | str:
     """The real product pasted over the model's copy (`stand_in.paste_over`): the picture,
     how, and the plain-words line for the agent; or why not. Size: by the person in the
-    picture when one is measured and the product's real size is known, else `true_scale`,
-    else the copy's own size."""
+    picture when one is measured and the product's real size is known, else `true_scale`
+    (set by the person in this picture when `by_person`), else the copy's own size."""
 
     if locate is None:
         return "no finder to box the model's copy"
@@ -1126,6 +1243,8 @@ def _stand_in_paste(
         scale_by = measure_person(scene_key)
         if isinstance(scale_by, body_measure.BodyScale):
             longest_px = mm / 10 * scale_by.per_cm
+    if longest_px is None and by_person and true_scale is not None:
+        longest_px = true_scale * _longest(body)
     done = stand_in.paste_over(
         own, soft, body, scene, box, true_longest_px=longest_px, true_scale=true_scale
     )
@@ -1161,12 +1280,15 @@ def _resized(
     true_scale: float | None,
     *,
     loose: bool,
+    by_person: bool = False,
 ) -> tuple[Pixels, Floats, Sizing]:
     """`pasted` brought to the product's true size (`to_true_size`) when it is known."""
     if true_scale is None:
         return pasted, matrix, Sizing()
     soft, _ = product_cut_out.body_of(photo_key)
-    sizing = to_true_size(own, soft, body, scene, pasted, matrix, true_scale, loose=loose)
+    sizing = to_true_size(
+        own, soft, body, scene, pasted, matrix, true_scale, loose=loose, by_person=by_person
+    )
     if sizing is None:
         return pasted, matrix, Sizing()
     if isinstance(sizing, str):

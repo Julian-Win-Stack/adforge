@@ -723,6 +723,12 @@ def paste_into(source: ProducedItem, key: str, name: str) -> tuple[str, dict[str
         locate=partial(zoomed_guide.find_copy_box, source.job, str(form["pasted_photo"])),
         true_scale=float(true) if isinstance(true := form.get("true_scale"), int | float) else None,
         job=source.job,
+        # Prototype (true size by the body): with people in the scene, this picture's person
+        # sets the product's true size (the camera may have moved since the starting picture).
+        measure_person=partial(body_measure.person_scale, source.job)
+        if form.get("in_scene")
+        else None,
+        mm=product_mm(source.job),
     )
     if isinstance(found, str):
         return found
