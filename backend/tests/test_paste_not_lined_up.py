@@ -448,7 +448,7 @@ def test_with_no_finder_the_outline_reason_is_given() -> None:
     assert isinstance(result, str) and "copy finder" not in result
 
 
-def test_a_fit_inside_a_bigger_copy_is_refused_or_refitted_to_the_whole_copy() -> None:
+def test_a_fit_only_inside_a_bigger_copy_is_refused() -> None:
     photo, body = flat_photo("disk")
     start = at_scale(0.4, 540, 960)
     picture = scene()
@@ -460,13 +460,103 @@ def test_a_fit_inside_a_bigger_copy_is_refused_or_refitted_to_the_whole_copy() -
 
     result = shape_fit(photo, body, picture, start)
 
-    if isinstance(result, str):
-        assert result.startswith("its outline fitted only inside a bigger copy (")
-        assert result.endswith(" px of the copy past it), and no fit covered the whole copy")
-    else:
-        left, top, right, bottom = real_paste.box_in_frame(body, result.matrix)
-        allowed = max(3.0, 0.12 * max(right - left, bottom - top))
-        assert copy_past(photo, body, picture, result.matrix)[0] <= allowed
+    assert isinstance(result, str)
+    assert result.startswith("its outline fitted only inside a bigger copy (")
+    assert result.endswith(" px of the copy past it), and no fit covered the whole copy")
+
+
+def test_a_fit_inside_a_bigger_copy_of_the_same_shape_is_refitted_to_the_whole_copy() -> None:
+    photo, body = flat_photo("shield")
+    # The model's copy drawn at 0.9 in a lighter red, with a shield at 0.7 inside it: the
+    # outline first fits the inner shield, then again the whole copy.
+    whole, inner = at_scale(0.9, 300, 1400), at_scale(0.7, 300, 1400)
+    picture = scene()
+    lighter = photo.copy()
+    lighter[body > 0] = (60, 60, 230)
+    picture = drawn(photo, body, inner, drawn(lighter, body, whole, picture))
+
+    result = shape_fit(photo, body, picture, at_scale(1.0, 540, 700))
+
+    assert not isinstance(result, str)
+    assert lands_on(body, result.matrix, whole)
+
+
+def turned_at(scale: float, turn: float, x: float, y: float, size: int = 300) -> np.ndarray:
+    """Photo pixels to frame pixels: the photo's middle at (x, y), turned `turn` degrees."""
+    angle = np.deg2rad(turn)
+    turned = floats([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]) * scale
+    shift = floats([x, y]) - turned @ floats([size / 2, size / 2])
+    return floats(np.hstack([turned, shift[:, None]]))
+
+
+def test_a_product_laid_turned_is_found_by_its_outline_at_that_turn() -> None:
+    photo, body = flat_photo("shield")
+    truth = turned_at(0.7, 20, 300, 1400)
+
+    result = shape_fit(photo, body, drawn(photo, body, truth), turned_at(1.0, 20, 540, 700))
+
+    assert not isinstance(result, str) and lands_on(body, result.matrix, truth)
+
+
+def test_a_product_laid_on_its_side_is_found_in_the_finders_box_at_that_turn() -> None:
+    photo, body = flat_photo("shield")
+    truth = turned_at(0.7, 90, 300, 1400)
+
+    result = shape_or_boxed_fit(
+        photo,
+        body,
+        drawn(photo, body, truth),
+        turned_at(1.0, 90, 540, 700),
+        lambda _key: box_of(body, truth),
+        "d.png",
+    )
+
+    assert not isinstance(result, str)
+    fit, how = result
+    assert how == "by its outline inside the box where the copy finder saw it"
+    assert lands_on(body, fit.matrix, truth)
+
+
+def test_an_outline_fit_with_too_much_leftover_round_it_gives_the_reason() -> None:
+    photo, body = flat_photo("shield")
+    truth = at_scale(0.7, 300, 1400)
+    picture = scene()
+    # A thick band of the copy's colour a little apart from the copy, all round it.
+    picture[ring_around(warped(body, truth), 3, 17)] = RED
+    picture = drawn(photo, body, truth, picture)
+
+    result = seam_a(photo, body, picture, start=at_scale(1.0, 540, 700))
+
+    assert isinstance(result, str)
+    assert result.startswith("the copy's leftover beside the real product would be ")
+    assert result.endswith("% of its area and thicker than a thin rim, too much to cover")
+
+
+def small_cloth(side: int) -> np.ndarray:
+    ys, xs = np.mgrid[:side, :side]
+    threads = 14 * np.sin(xs * 2 * np.pi / 6) * np.sign(np.sin(ys * 2 * np.pi / 12))
+    return np.asarray(
+        np.clip(140 + threads[..., None] + np.zeros((side, side, 3)), 0, 255), np.uint8
+    )
+
+
+def test_a_textured_cover_with_no_clean_patch_near_gives_no_picture() -> None:
+    photo, body = flat_photo("disk", size=100)
+    # A 100 px picture the product fills: no patch of cloth beside it is free to copy from.
+    cloth = small_cloth(100)
+    picture = cloth.copy()
+    cv2.circle(picture, (50, 50), 43, RED, -1)
+    cv2.rectangle(picture, (85, 35), (98, 65), RED, -1)
+
+    fit = at_scale(1.0, 50, 50, size=100)
+    smooth = np.full_like(cloth, 140)
+    smooth[np.any(picture != cloth, axis=2)] = RED
+
+    out, share = paste_anyway(photo, body, picture, fit)
+
+    assert out is None and 0 < share <= 0.5
+    # On a smooth surface the same leftover is filled from around it.
+    assert paste_anyway(photo, body, smooth, fit)[0] is not None
 
 
 # --- Through the flow ---

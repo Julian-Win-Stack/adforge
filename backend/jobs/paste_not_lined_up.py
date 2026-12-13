@@ -15,6 +15,7 @@ covered by the surface around it (`paste_anyway`). When no fit is found, or the 
 much to cover, it gives the reason and the flow hands over to the stand-in (seam S).
 """
 
+import logging
 from dataclasses import dataclass
 from functools import partial
 
@@ -23,7 +24,19 @@ import numpy as np
 import numpy.typing as npt
 
 from .product_look import Box
-from .real_paste import Fit, Floats, Locate, PasteAgain, Pixels, box_in_frame, floats, pasted
+from .real_paste import (
+    Fit,
+    Floats,
+    Locate,
+    PasteAgain,
+    Pixels,
+    box_in_frame,
+    floats,
+    pasted,
+    scale_of,
+)
+
+logger = logging.getLogger(__name__)
 
 # The best same-shape fit (part 3.2): SIFT on the photo inside the body and on the picture; a
 # match counts under LOOSE_RATIO of the second best; RANSAC partial affine.
@@ -267,17 +280,13 @@ def loose_insane(photo: Pixels, body: Pixels, scene: Pixels, start: Floats, fit:
     """Why a loose same-shape fit is no fit, or "": a size outside the look search's sizes of
     where it was laid (a few chance matches on a pendant's tip gave 0.01 to 0.02 of it), or the
     copy left reaching past it (the copy is bigger than the fit)."""
-    size = _scale(fit.matrix) / _scale(start)
+    size = scale_of(fit.matrix) / scale_of(start)
     if not SHAPE_SIZES.min() <= size <= SHAPE_SIZES.max():
         return f"was {size:.2f} of the laid size"
     past, _ = copy_past(photo, body, scene, fit.matrix)
     if past > _allowed(body, fit.matrix):
         return f"left the copy reaching {past:.0f} px past it"
     return ""
-
-
-def _scale(matrix: Floats) -> float:
-    return float(np.hypot(matrix[0, 0], matrix[1, 0]))
 
 
 def _allowed(body: Pixels, matrix: Floats) -> float:
@@ -530,10 +539,11 @@ def shape_or_boxed_fit(
     try:
         box = locate(drawing)
     except Exception as error:  # The finder is extra: a failed call never loses the picture.
+        logger.exception("The copy finder failed on %s", drawing)
         return f"{shaped}; the copy finder failed ({type(error).__name__})"
     if box is None:
         return f"{shaped}; the copy finder saw no copy"
-    boxed = boxed_fit(photo, body, scene, box)
+    boxed = boxed_fit(photo, body, scene, box, turn=_turn(start))
     if isinstance(boxed, str):
         return f"{shaped}; {boxed}"
     return boxed, IN_THE_BOX
@@ -545,26 +555,22 @@ def shape_fit(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> Fit 
     turn). The fit (error = the outline's mean distance off the edges, points = outline points)
     or why it was not accepted."""
     outline = _outline(body)
+    turn = _turn(start)
     tried: list[tuple[Floats, float, float]] = []
     for scale, x, y in _look_places(photo, body, scene, start):
-        matrix, off = _outline_fit(outline, body, scene, scale, x, y)
+        matrix, off = _outline_fit(outline, body, scene, scale, x, y, turn)
         tried.append((matrix, off, _copy_cover(photo, body, scene, matrix)))
-    good = [t for t in tried if t[1] <= SHAPE_MOST_OFF and t[2] >= SHAPE_LEAST_COVER]
-    if good:
-        return _covering(photo, body, scene, outline, good)
     if not tried:
         return "no copy of its shape found"
-    _, off, cover = min(tried, key=lambda t: t[1])
-    return (
-        f"by shape, the closest outline was {off:.1f} px off the drawing's edges and "
-        f"{cover:.0%} of it on the copy"
-    )
+    return _passing(photo, body, scene, outline, tried, turn, "by shape")
 
 
-def boxed_fit(photo: Pixels, body: Pixels, scene: Pixels, box: Box) -> Fit | str:
+def boxed_fit(
+    photo: Pixels, body: Pixels, scene: Pixels, box: Box, *, turn: float = 0.0
+) -> Fit | str:
     """The outline lined up on the drawing's edges inside `box` (shares of the frame), where
-    the copy finder saw the model's copy; accepted on the same terms as `shape_fit`. The fit,
-    or why not."""
+    the copy finder saw the model's copy, turned about `turn` degrees as the product was laid;
+    accepted on the same terms as `shape_fit`. The fit, or why not."""
     height, width = scene.shape[:2]
     left, top = box.left * width, box.top * height
     right, bottom = box.right * width, box.bottom * height
@@ -575,7 +581,7 @@ def boxed_fit(photo: Pixels, body: Pixels, scene: Pixels, box: Box) -> Fit | str
     tried: list[tuple[Floats, float, float]] = []
     for size in BOXED_SIZES:
         matrix, off = _outline_fit(
-            outline, body, scene, side / _longest(body) * size, middle_x, middle_y
+            outline, body, scene, side / _longest(body) * size, middle_x, middle_y, turn
         )
         x0, y0, x1, y1 = box_in_frame(body, matrix)
         fitted_x, fitted_y = (x0 + x1) / 2, (y0 + y1) / 2
@@ -584,16 +590,37 @@ def boxed_fit(photo: Pixels, body: Pixels, scene: Pixels, box: Box) -> Fit | str
         ):
             continue
         tried.append((matrix, off, _copy_cover(photo, body, scene, matrix)))
-    good = [t for t in tried if t[1] <= SHAPE_MOST_OFF and t[2] >= SHAPE_LEAST_COVER]
-    if good:
-        return _covering(photo, body, scene, outline, good)
     if not tried:
         return "in the box where the copy was seen, no outline fit stayed inside it"
+    return _passing(photo, body, scene, outline, tried, turn, "in the box where the copy was seen")
+
+
+def _passing(
+    photo: Pixels,
+    body: Pixels,
+    scene: Pixels,
+    outline: Floats,
+    tried: list[tuple[Floats, float, float]],
+    turn: float,
+    where: str,
+) -> Fit | str:
+    """Of the outline fits `tried` (matrix, off, cover), the one `_covering` keeps among those
+    that pass; else why none passed, `where` they were tried."""
+    good = [t for t in tried if t[1] <= SHAPE_MOST_OFF and t[2] >= SHAPE_LEAST_COVER]
+    if good:
+        return _covering(photo, body, scene, outline, good, turn)
     _, off, cover = min(tried, key=lambda t: t[1])
+    if not np.isfinite(off):
+        return f"{where}, no outline fit could be tried"
     return (
-        f"in the box where the copy was seen, the closest outline was {off:.1f} px off the "
-        f"drawing's edges and {cover:.0%} of it on the copy"
+        f"{where}, the closest outline was {off:.1f} px off the drawing's edges and "
+        f"{cover:.0%} of it on the copy"
     )
+
+
+def _turn(start: Floats) -> float:
+    """The turn (degrees) of the matrix the product was laid or last pasted at."""
+    return float(np.degrees(np.arctan2(start[1, 0], start[0, 0])))
 
 
 def _longest(body: Pixels) -> float:
@@ -613,6 +640,7 @@ def _look_places(
 ) -> list[tuple[float, float, float]]:
     """The best places (scale, middle x, middle y) of the photo's product over the whole
     drawing by its look, at SHAPE_SIZES of where it was laid, best first and apart."""
+    photo, body = _turned(photo, body, _turn(start))
     ys, xs = np.nonzero(body > 127)
     x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
     grey = cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY)
@@ -620,7 +648,7 @@ def _look_places(
     part_mask = np.asarray((body[y0:y1, x0:x1] > 127) * 255, np.uint8)
     found: list[tuple[float, float, float, float]] = []
     for size in SHAPE_SIZES:
-        scale = float(start[0, 0]) * size
+        scale = scale_of(start) * size
         width, height = max(8, round((x1 - x0) * scale)), max(8, round((y1 - y0) * scale))
         if height >= grey.shape[0] or width >= grey.shape[1]:
             continue
@@ -647,11 +675,35 @@ def _look_places(
     return [(scale, x, y) for _, scale, x, y in kept]
 
 
+def _turned(photo: Pixels, body: Pixels, turn: float) -> tuple[Pixels, Pixels]:
+    """The photo and its body turned `turn` degrees (as a matrix with that turn lays them in
+    the frame) on a canvas big enough to hold them; as they are when not turned."""
+    if abs(turn) < 0.5:
+        return photo, body
+    height, width = body.shape
+    side = int(np.ceil(np.hypot(height, width)))
+    # The frame's y axis points down, so a matrix's turn of +t degrees is OpenCV's -t.
+    matrix = cv2.getRotationMatrix2D((width / 2, height / 2), -turn, 1.0)
+    matrix[:, 2] += [(side - width) / 2, (side - height) / 2]
+    size = (side, side)
+    return (
+        np.asarray(cv2.warpAffine(photo, matrix, size, flags=cv2.INTER_LINEAR), np.uint8),
+        np.asarray(cv2.warpAffine(body, matrix, size, flags=cv2.INTER_NEAREST), np.uint8),
+    )
+
+
 def _outline_fit(
-    outline: Floats, body: Pixels, scene: Pixels, scale: float, x: float, y: float
+    outline: Floats,
+    body: Pixels,
+    scene: Pixels,
+    scale: float,
+    x: float,
+    y: float,
+    turn: float = 0.0,
 ) -> tuple[Floats, float]:
-    """The outline's best shift, size and turn on the drawing's edges around (x, y): the fit
-    (photo to frame pixels) and the outline's mean distance to the edges in frame pixels."""
+    """The outline's best shift, size and turn (within SHAPE_TURNS of `turn` degrees) on the
+    drawing's edges around (x, y): the fit (photo to frame pixels) and the outline's mean
+    distance to the edges in frame pixels (infinite when no try fitted in the cut)."""
     side = (_longest(body) - 1) * scale
     height, width = scene.shape[:2]
     x0, y0 = int(max(0, x - side)), int(max(0, y - side))
@@ -668,8 +720,8 @@ def _outline_fit(
     ).astype(np.float32)
     middle = outline.mean(axis=0)
     for size in SHAPE_NEAR_SIZES:
-        for turn in SHAPE_TURNS:
-            angle = np.deg2rad(turn)
+        for near_turn in SHAPE_TURNS:
+            angle = np.deg2rad(turn + near_turn)
             turned = floats([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]) * (
                 scale * size * times
             )
@@ -719,6 +771,7 @@ def _covering(
     scene: Pixels,
     outline: Floats,
     good: list[tuple[Floats, float, float]],
+    turn: float,
 ) -> Fit | str:
     """Of the outline fits that pass, the closest one that covers the whole copy; else the
     outline fitted again at the size and place of the copy it lay inside, when that passes;
@@ -735,7 +788,7 @@ def _covering(
         left, top, right, bottom = copy_box
         scale = max((right - left) / body_w, (bottom - top) / body_h)
         again, again_off = _outline_fit(
-            outline, body, scene, scale, (left + right) / 2, (top + bottom) / 2
+            outline, body, scene, scale, (left + right) / 2, (top + bottom) / 2, turn
         )
         if again_off > SHAPE_MOST_OFF or _copy_cover(photo, body, scene, again) < SHAPE_LEAST_COVER:
             continue
