@@ -1,8 +1,9 @@
 """Find the product in a shop photo with a cut-out model, and its solid body to paste (spec
 #1640 part 1).
 
-The colour cut (`new_place.product_mask`) works only on a plain photo, and even there it marks
-only a few percent of a polished silver product on white: its bright faces read as background.
+The colour cut it replaced (by difference from the photo's background) worked only on a plain
+photo, and even there it marked only a few percent of a polished silver product on white: its
+bright faces read as background.
 The cut-out model finds the object whole, gaps between its parts open, on any background, and
 for a photo where the product is worn or held it runs on a square cut around the product's box.
 

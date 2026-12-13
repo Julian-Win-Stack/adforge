@@ -94,8 +94,8 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    alone on a plain background) is always put in a new place: it is laid in the tall frame
    (`photo_width` 30-100% of the width, full width when its product reaches its left or right
    edge; `photo_middle`), the picture model draws the `place_and_light` the Producer writes
-   (blank: the scene's `product_setting`) around it, and code pastes the photo's own product
-   pixels back with the room's light (`backend/jobs/new_place.py`,
+   (blank: the scene's `product_setting`) around it, and code pastes the photo's own pixels of
+   the product's solid body (found by the cut-out model) back with the room's light (`backend/jobs/new_place.py`,
    `backend/agents/scene_agent/new_place_photo.py`). It counts the photo's own pixels across
    the frame at that width, runs in the background as a paid picture, and is checked beside the
    shop photo. When the picture model's copy can't be lined up, its drawing is kept and the
