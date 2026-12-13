@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 import PIL.Image
 import pytest
+from rest_framework.test import APIClient
 
 from adforge import file_store
 from agents import look_check
@@ -30,11 +31,11 @@ from agents.scene_agent import (
 from agents.scene_agent.picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT, REAL_PRODUCT
 from agents.scene_agent.still_shot import crop_box
 from gateway.fake import FakeModel
-from jobs import new_place
+from jobs import new_place, notices
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem
 
-from .conftest import ScriptedProducer, StandInCutOut, results_of
+from .conftest import ScriptedProducer, StandInCutOut, recorded, results_of
 from .test_close_frame_sharpening import _shop_photo_in_chat
 from .test_one_agent_scene_pictures import recent_results
 from .test_real_product_in_scene import NECK, ON, in_chat, made
@@ -190,7 +191,12 @@ def test_an_edit_of_a_pasted_picture_gets_the_real_product_pasted_again(
 
 
 def test_an_edit_whose_copy_is_not_found_keeps_the_drawing_and_says_why(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, redraws: list[str]
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    redraws: list[str],
+    api: APIClient,
+    session_id: str,
 ) -> None:
     pasted_start(producer, fake_model, product_page_url)
     drawing(fake_model, without_product)
@@ -199,13 +205,13 @@ def test_an_edit_whose_copy_is_not_found_keeps_the_drawing_and_says_why(
     answer = run(producer, fake_model, EDIT)
 
     edit = latest(ProducedItem.Kind.STARTING_PICTURE)
-    told = [line for line in (edit.sent or {})["code_changes"] if "edit is the picture" in line]
-    [line] = told
-    assert line.startswith(
-        "The product in this edit is the picture model's copy: code couldn't find it to paste "
-        "the real product again ("
-    )
+    told = (edit.sent or {})["code_changes"]
+    [line] = [each for each in told if each.startswith(real_product_again.EDIT_COPY[:40])]
+    why = line.removeprefix(real_product_again.EDIT_COPY.split("{why}")[0]).removesuffix(").")
+    assert line == real_product_again.EDIT_COPY.format(why=why)
     assert line in answer
+    [(_, text)] = recorded(api, session_id, kind=notices.REAL_PRODUCT_NOT_PASTED_AGAIN.name)
+    assert "edited-real.png" in text and why in text
     assert new_place_photo.pasted_fact(2) not in answer
     assert opened(edit.file)[960, 540].tolist() == [90, 120, 150]
     assert REAL_PRODUCT not in (edit.ruling or {})
@@ -309,10 +315,7 @@ def test_an_end_picture_whose_copy_is_not_found_says_it_is_the_models_copy(
     end = latest(ProducedItem.Kind.END_PICTURE)
     why = (end.sent or {})["real_product_pasted"]
     assert isinstance(why, str) and why
-    assert (
-        " The product in this end picture is the picture model's copy: code couldn't find it "
-        f"to paste the real product again ({why})."
-    ) in answer
+    assert f" {real_product_again.END_COPY.format(why=why)}" in answer
     assert new_place_photo.pasted_fact(2) not in answer
     assert redraws == [end.file]
 
@@ -419,7 +422,7 @@ def test_a_fitted_photo_whose_cut_out_covers_most_of_the_frame_is_not_pasted_fro
 
     answer = run(producer, fake_model, EDIT)
 
-    assert real_product_again.EDIT_COPY.format(why=real_product_again.NOT_HELD) in answer
+    assert real_product_again.EDIT_COPY.format(why=real_product_again.TOO_BIG) in answer
     assert "matrix" not in (latest(ProducedItem.Kind.STARTING_PICTURE).sent or {})["form"]
 
 
@@ -479,7 +482,12 @@ def look_checked(fix: str) -> tuple[str, dict[str, Any]]:
 
 @pytest.mark.parametrize("edited", [False, True], ids=["pasted", "edit of a pasted one"])
 def test_a_pasted_picture_is_answered_as_a_picture_not_drawn(
-    producer: ScriptedProducer, fake_model: FakeModel, product_page_url: str, edited: bool
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    edited: bool,
+    api: APIClient,
+    session_id: str,
 ) -> None:
     pasted_start(producer, fake_model, product_page_url)
     if edited:
@@ -494,8 +502,32 @@ def test_a_pasted_picture_is_answered_as_a_picture_not_drawn(
     product_only, whole = results_of("check_product_look")[-2:]
     why = look_check.NOT_DRAWN.format(scene=1)
     assert look_check.NOT_FIXED.format(scene=1, why=why, saved="") in product_only
-    assert (
-        "Scene 1's starting picture wasn't drawn by draw_scene_picture or draw_product_shots, "
-        "so code redrew nothing. Draw it again yourself."
-    ) in whole
+    # "Draw the picture again" redoes nothing for a picture not drawn, and records it.
+    [(_, text)] = recorded(api, session_id, kind=notices.LOOK_CHECK_REDO_NOT_STARTED.name)
+    assert text in whole
     assert latest(ProducedItem.Kind.STARTING_PICTURE).pk == picture.pk
+
+
+def test_a_closer_cut_of_an_edited_fitted_photo_is_pasted_again_with_no_failure(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    cut_out: StandInCutOut,
+    api: APIClient,
+    session_id: str,
+) -> None:
+    fitted_start(producer, fake_model, product_page_url, cut_out)
+    drawing(fake_model, redrawn_copy)
+    run(producer, fake_model, EDIT)
+    edit = latest(ProducedItem.Kind.STARTING_PICTURE)
+    assert new_place_photo.holds_paste(edit)
+
+    producer.told(
+        "Show me closer.",
+        ("show_close_frame", {"scene": 1, "crop_x": 50, "crop_y": 50, "closeness": 2}),
+        "Here.",
+    )
+
+    _, close = ToolCall.objects.filter(tool="show_close_frame").latest("pk").pictures
+    assert "close-frame-real" in close["key"]
+    assert not recorded(api, session_id, kind=notices.REAL_PHOTO_DETAIL_FELL_BACK.name)

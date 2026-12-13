@@ -20,7 +20,7 @@ from gateway.types import Image
 from jobs import new_place, notices, photo_quality, real_photo, sharpen
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
-from . import lifecycle, new_place_photo
+from . import lifecycle, new_place_photo, real_product_again
 from .photos import SelectedPhoto, evidence_photos
 from .silent import LOSES_DETAIL, SHARPEN_CHOICE
 from .still_shot import (
@@ -95,7 +95,9 @@ def close_frame_images(
     out follows the starting picture's fit."""
     whole = Image(label=f"Whole starting picture {picture.pk}", key=picture.file)
     form = (picture.sent or {}).get("form") or {}
-    if form.get("how") == new_place_photo.HOW:
+    # A pasted picture, or an edit of a fitted shop photo that got the real product pasted
+    # again, is cut plainly and pasted again (spec #1640 part 8.5).
+    if form.get("how") == new_place_photo.HOW or new_place_photo.holds_paste(picture):
         return _new_place_close_frame(picture, form, whole, x, y, closeness)
     if sharpen is None:
         sharpen = form.get("sharpen") is not False
@@ -225,7 +227,10 @@ def _pasted_again(
         (to_cut @ laid)[:2].astype(np.float32),
         name="close-frame-real.png",
     )
-    return cut if again is None else replace(cut, file=again[0])
+    if again is None:
+        real_product_again.not_pasted(picture, "the close frame", "a file could not be opened")
+        return cut
+    return replace(cut, file=again[0])
 
 
 def _closest_keeping_own_pixels(

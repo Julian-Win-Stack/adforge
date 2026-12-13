@@ -18,7 +18,8 @@ import numpy as np
 import PIL.Image
 
 from adforge import file_store
-from jobs import body_measure, new_place, product_cut_out, real_photo
+from chat.models import Message
+from jobs import body_measure, new_place, notices, product_cut_out, real_photo
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.drawn_size import product_mm
 from jobs.models import ProducedItem
@@ -34,7 +35,11 @@ FITTED = ("cropped", "extended")
 MOST_BODY_SHARE = 0.5
 NO_MOVE = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
 
-NOT_HELD = "the picture it was edited from holds no shop photo of the product alone"
+NOT_HELD = "the picture it was made from holds no shop photo of the product alone"
+NO_BODY = "the cut-out found no product in the fitted shop photo"
+TOO_BIG = (
+    "the cut-out of the fitted shop photo covers more than half the frame, so it is not one product"
+)
 EDIT_COPY = (
     "The product in this edit is the picture model's copy: code couldn't find it to paste the "
     "real product again ({why})."
@@ -82,8 +87,8 @@ def paste_into(source: ProducedItem, key: str, name: str) -> Pasted | str:
     form = (source.sent or {}).get("form") or {}
     if not new_place_photo.holds_paste(source):
         fitted = _own_photo_paste(source)
-        if fitted is None:
-            return NOT_HELD
+        if isinstance(fitted, str):
+            return not_pasted(source, name, fitted)
         form = fitted
     job = source.job
     true_scale = form.get("true_scale")
@@ -101,7 +106,7 @@ def paste_into(source: ProducedItem, key: str, name: str) -> Pasted | str:
         mm=product_mm(job),
     )
     if isinstance(found, str):
-        return found
+        return not_pasted(source, name, found)
     return Pasted(
         file=found.file,
         record={
@@ -149,13 +154,27 @@ def carried(source: ProducedItem, record: dict[str, object]) -> dict[str, object
     return {**{key: form[key] for key in CARRIED if key in form}, **record}
 
 
-def _own_photo_paste(source: ProducedItem) -> dict[str, object] | None:
+def not_pasted(source: ProducedItem, name: str, why: str) -> str:
+    """Record that the real product wasn't pasted again into `name`, made from `source`, and
+    give why."""
+    notices.post_notice(
+        source.job,
+        notices.REAL_PRODUCT_NOT_PASTED_AGAIN,
+        f"Scene {source.scene.number if source.scene else '?'}: {name} made from picture "
+        f"{source.pk} didn't get the real product pasted again: {why}.",
+        Message.Level.PROBLEM,
+        scene=source.scene.number if source.scene else None,
+    )
+    return why
+
+
+def _own_photo_paste(source: ProducedItem) -> dict[str, object] | str:
     """For a shop photo of the product alone fitted to the frame: the picture itself as the
     photo to paste from, its product's body as the cut-out model finds it, laid where it is (no
-    move). None when it isn't such a picture, or its body is empty or too big to be one
+    move). Why not when it isn't such a picture, or its body is empty or too big to be one
     product."""
     if not holds_own_photo(source):
-        return None
+        return NOT_HELD
     try:
         with PIL.Image.open(io.BytesIO(file_store.read(source.file))) as opened:
             frame = opened.convert("RGB").resize(
@@ -163,11 +182,13 @@ def _own_photo_paste(source: ProducedItem) -> dict[str, object] | None:
             )
         key = real_photo.save_picture(frame, "fitted-before-edit.png")
         _, body = product_cut_out.body_of(key)
-    except Exception:  # The model's drawing is kept, with the reason.
+    except Exception as error:  # The model's drawing is kept, with the reason.
         logger.exception("The fitted shop photo's product could not be cut out")
-        return None
-    if not body.any() or body.mean() / 255 > MOST_BODY_SHARE:
-        return None
+        return f"the fitted shop photo's product could not be cut out ({type(error).__name__})"
+    if not body.any():
+        return NO_BODY
+    if body.mean() / 255 > MOST_BODY_SHARE:
+        return TOO_BIG
     return {
         "pasted_photo": key,
         "body_mask": product_cut_out.save_mask(body, "fitted-body.png"),
