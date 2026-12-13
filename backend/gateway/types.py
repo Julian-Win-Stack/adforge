@@ -747,6 +747,16 @@ class RelightHandoff(Handoff):
     picture: str = Field(min_length=1)
 
 
+class RelightFailed(Exception):
+    """A relight ended without a picture the app can use: the service refused it under its
+    content policy, or the picture it made couldn't be fetched. `billable_units` is what it
+    billed, when it did."""
+
+    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
+        super().__init__(message)
+        self.billable_units = billable_units
+
+
 class PictureRelighter(Protocol):
     """Relights a picture as its prompt says. Raises OutsideServiceDown when the service
     can't be reached or answers that it is busy or down."""

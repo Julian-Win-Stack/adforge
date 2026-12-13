@@ -24,8 +24,8 @@ from django.conf import settings
 from adforge import file_store
 from adforge.retry import OutsideServiceDown
 from chat.models import Message
-from gateway import gateway
-from gateway.types import RefusedForMoney
+from gateway import catalog, gateway
+from gateway.types import RefusedForMoney, RelightFailed
 
 from . import notices
 from .models import Job
@@ -34,7 +34,6 @@ from .real_paste import Floats, Pixels
 logger = logging.getLogger(__name__)
 
 PURPOSE = "relight_pasted_product"
-COST_USD = 0.15
 
 # The crop sent: upright 2:3, CROP_HEIGHTS product heights tall and at least CROP_WIDER times
 # as wide as the product, sent at SENT_SIZE. It is never smaller than LEAST_CROP (frame pixels,
@@ -163,16 +162,14 @@ class Relit:
     def kept(self) -> bool:
         return self.fit.kept and self.tint <= TINT_MOST
 
-    def said(self) -> str:
+    def said(self, *, cover_taken: bool) -> str:
+        """The tests' numbers; `cover_taken` when the picture kept has the covered surface
+        taken from the answer."""
         return (
             f"{self.fit.said()}; highlight colour moved {self.tint:.1f} (most {TINT_MOST}) "
             f"with {self.colour:.0%} of the relight's colour change kept; 1 relight call(s); "
             f"sent crop and answers: {', '.join(self.saved)}"
-            + (
-                "; the covered surface was taken from the relit crop"
-                if self.cover_only is not None
-                else ""
-            )
+            + ("; the covered surface was taken from the relit crop" if cover_taken else "")
         )
 
 
@@ -198,31 +195,38 @@ def relit_or_plain(
     )
     mask: Pixels = np.where(np.asarray(laid) > 127, 255, 0).astype(np.uint8)
     look = (job.product.product_look if job is not None else "") or ""
+    from agents.pause import StoppedByPause
+
     made: Relit | str
     try:
         made = _relight(job, picture, mask, prompt_for(look), covered)
-    except (httpx.HTTPError, OutsideServiceDown, RefusedForMoney) as error:
+    except StoppedByPause:
+        # The owner paused or dropped the ad: the step stops, as before any paid request.
+        raise
+    except (httpx.HTTPError, OutsideServiceDown, RefusedForMoney, RelightFailed) as error:
         made = f"the relight model failed: {error}"
     except Exception as error:  # A picture is never lost because of the relight.
         logger.exception("The relight failed")
         made = f"the relight failed ({type(error).__name__}: {error})"
     if isinstance(made, Relit) and made.kept:
         if job is not None:
+            cost = catalog.relight_cost_usd(catalog.MODEL_FOR_PURPOSE[PURPOSE])
             notices.post_notice(
                 job,
                 notices.NEW_PLACE_RELIT,
-                f"{what}: the pasted product was relit (${COST_USD:.2f}): {made.said()}.",
+                f"{what}: the pasted product was relit (${cost:.2f}): "
+                f"{made.said(cover_taken=made.cover_only is not None)}.",
                 Message.Level.INFO,
             )
         return made.pixels, RELIT
     kept, why = picture, made
     if isinstance(made, Relit):
         if not made.fit.kept:
-            why = f"refused by the outline test: {made.said()}"
+            why = f"refused by the outline test: {made.said(cover_taken=False)}"
         else:
-            why = f"refused by the tint test: {made.said()}"
             if made.cover_only is not None:
                 kept = made.cover_only
+            why = f"refused by the tint test: {made.said(cover_taken=kept is not picture)}"
     if job is not None:
         notices.post_notice(
             job,

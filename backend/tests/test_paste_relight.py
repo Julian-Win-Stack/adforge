@@ -14,11 +14,13 @@ import PIL.Image
 import pytest
 from pytest_django import Settings
 
+from adforge.retry import OutsideServiceDown
+from agents.pause import StoppedByPause
 from chat.models import Session
-from gateway import catalog
 from gateway.fake import FakeModel
+from gateway.gateway import checked_before_paid_work
 from gateway.models import ModelCall
-from gateway.types import ModelRequestFailed, RefusedForMoney
+from gateway.types import RefusedForMoney
 from jobs import paste_relight
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job
@@ -235,7 +237,6 @@ def test_one_recorded_paid_call_on_its_own_purpose_with_the_request_word_for_wor
 
     (call,) = ModelCall.objects.filter(purpose=PURPOSE)
     assert call.model == "fal-ai/nano-banana-pro/edit"
-    assert catalog.MODEL_FOR_PURPOSE[PURPOSE] == "fal-ai/nano-banana-pro/edit"
     assert call.cost_usd == Decimal("0.15")
     assert call.job == job
     (prompt, pictures) = relighting.relights_sent[0]
@@ -397,18 +398,42 @@ def test_the_tint_of_a_neutral_change_is_near_zero() -> None:
 # A failed call (no retry anywhere)
 
 
-def test_a_call_that_raises_keeps_the_plain_paste_once(relighting: FakeModel, job: Job) -> None:
-    relighting.respond(PURPOSE, ModelRequestFailed("fal answered 500"))
+def test_a_call_that_fails_keeps_the_plain_paste_and_is_not_asked_again(
+    relighting: FakeModel, job: Job
+) -> None:
+    relighting.respond(PURPOSE, OutsideServiceDown("fal answered 503"))
     picture = pasted_picture()
 
     out, words = relit(picture, job=job)
 
     assert out is picture
-    assert words.startswith(NOT_RELIT + "the relight")
-    assert "fal answered 500" in words
+    assert words == NOT_RELIT + "the relight model failed: fal answered 503"
     assert ModelCall.objects.filter(purpose=PURPOSE).count() == 1
     (notice,) = said(job, "new_place_relight_dropped")
-    assert "fal answered 500" in notice
+    assert notice == (
+        "starting picture: the pasted product was not relit, the plain paste was kept: "
+        "the relight model failed: fal answered 503."
+    )
+
+
+def test_anything_else_that_raises_keeps_the_plain_paste(relighting: FakeModel) -> None:
+    relighting.respond(PURPOSE, ValueError("odd answer"))
+    picture = pasted_picture()
+
+    out, words = relit(picture)
+
+    assert out is picture
+    assert words == NOT_RELIT + "the relight failed (ValueError: odd answer)"
+
+
+def test_a_pause_before_the_call_stops_the_step(relighting: FakeModel) -> None:
+    def paused(purpose: str) -> None:
+        raise StoppedByPause("It stopped before its next paid request.")
+
+    with checked_before_paid_work(paused), pytest.raises(StoppedByPause):
+        relit(pasted_picture())
+
+    assert relighting.relights_sent == []
 
 
 def test_the_money_check_refuses_the_call_and_the_plain_paste_is_kept(
@@ -542,7 +567,7 @@ def test_a_tint_refusal_with_a_cover_map_gives_the_cover_only(
 
 
 def test_an_outline_refusal_with_a_cover_map_gives_the_plain_paste_untouched(
-    relighting: FakeModel,
+    relighting: FakeModel, job: Job
 ) -> None:
     def moved_and_grain(sent: np.ndarray, product: np.ndarray) -> np.ndarray:
         return grainy(moving(covered_map())(sent, product), cover_in_sent() & ~product)
@@ -550,10 +575,12 @@ def test_an_outline_refusal_with_a_cover_map_gives_the_plain_paste_untouched(
     answering(relighting, moved_and_grain, covered=covered_map())
     picture = flat_cover_picture()
 
-    out, words = relit(picture, covered=covered_map())
+    out, words = relit(picture, job=job, covered=covered_map())
 
     assert words.startswith(NOT_RELIT + "refused by the outline test: ")
     assert np.array_equal(out, picture)
+    (notice,) = said(job, "new_place_relight_dropped")
+    assert "covered surface" not in notice
 
 
 # What the Producer is told
@@ -580,7 +607,7 @@ def test_a_pasted_starting_picture_tells_the_relit_line(
 
 @CHAT
 @pytest.mark.usefixtures("producer_starts_page_read")
-def test_a_pasted_starting_picture_whose_relight_failed_tells_the_plain_paste_was_kept(
+def test_a_pasted_starting_picture_whose_relight_was_refused_tells_the_plain_paste_was_kept(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
@@ -588,9 +615,14 @@ def test_a_pasted_starting_picture_whose_relight_failed_tells_the_plain_paste_wa
 ) -> None:
     settings.FAL_KEY = "fal-test-key"
     plain_photo_in_chat(producer, fake_model, product_page_url, plain_photo())
-    fake_model.respond(PURPOSE, ModelRequestFailed("fal answered 500"))
+
+    def moved_off(pictures: Sequence[bytes]) -> bytes:
+        # The product redrawn far from where it was pasted.
+        return encoded(np.roll(decoded(pictures[0]), 600, axis=1))
+
+    fake_model.draws(PURPOSE, moved_off)
 
     _, answer = made(producer, fake_model, place_and_light=PLACE_AND_LIGHT)
 
-    assert f"In this picture {NOT_RELIT}the relight failed (" in answer
+    assert f"In this picture {NOT_RELIT}refused by the outline test: " in answer
     assert paste_relight.RELIT not in answer

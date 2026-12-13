@@ -10,7 +10,7 @@ from django.conf import settings
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
 from .money import refuse_if_out_of_money
-from .types import MusicDownloadFailed, MusicRefused
+from .types import MusicDownloadFailed, MusicRefused, RelightFailed
 
 
 class FalProvider:
@@ -41,10 +41,27 @@ class FalProvider:
     def relight(self, *, model: str, prompt: str, picture: bytes) -> bytes:
         # fal.run answers once the picture is made, with a link to it.
         uri = "data:image/png;base64," + base64.b64encode(picture).decode()
-        made = self._post(f"/{model}", {"prompt": prompt, "image_urls": [uri], "num_images": 1})
-        return _fetched(str(made["images"][0]["url"]))
+        made = self._post(
+            f"/{model}",
+            {"prompt": prompt, "image_urls": [uri], "num_images": 1},
+            refused=RelightFailed,
+        )
+        # A picture has been billed: one that can't be fetched is still paid for.
+        try:
+            return _download(str(made["images"][0]["url"]), what="picture", timeout=FETCH_SECONDS)
+        except (OutsideServiceDown, httpx.HTTPStatusError) as error:
+            raise RelightFailed(
+                f"fal relit the picture, but it could not be fetched: {error}",
+                billable_units=Decimal(1),
+            ) from error
 
-    def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    def _post(
+        self,
+        path: str,
+        body: dict[str, Any],
+        *,
+        refused: type[MusicRefused] | type[RelightFailed] = MusicRefused,
+    ) -> dict[str, Any]:
         try:
             response = self._client.post(path, json=body)
         except httpx.TransportError as error:
@@ -55,8 +72,9 @@ class FalProvider:
                 f"fal answered {response.status_code}", retry_after=retry_after(response.headers)
             )
         if response.status_code == 422 and _content_policy_refusal(response):
-            raise MusicRefused(
-                "fal rejected the music request under its content policy",
+            raise refused(
+                f"fal rejected the {'music' if refused is MusicRefused else 'relight'} request "
+                "under its content policy",
                 billable_units=_billable_units(response),
             )
         response.raise_for_status()
@@ -90,26 +108,17 @@ def _billable_units(response: httpx.Response) -> Decimal | None:
 FETCH_SECONDS = 120.0
 
 
-def _fetched(url: str) -> bytes:
-    """A picture fal made, from its link: somewhere other than fal's API, so it isn't sent the
-    API key."""
-    try:
-        response = httpx.get(url, timeout=FETCH_SECONDS, follow_redirects=True)
-    except httpx.TransportError as error:
-        raise OutsideServiceDown(f"fal's picture could not be fetched: {error}") from error
-    response.raise_for_status()
-    return response.content
-
-
-def _download(url: str) -> bytes:
+def _download(url: str, *, what: str = "music", timeout: float | None = None) -> bytes:
     # Somewhere other than fal's API, so it isn't sent the API key.
     try:
-        response = httpx.get(url, timeout=settings.FAL_TIMEOUT_SECONDS, follow_redirects=True)
+        response = httpx.get(
+            url, timeout=timeout or settings.FAL_TIMEOUT_SECONDS, follow_redirects=True
+        )
     except httpx.TransportError as error:
-        raise OutsideServiceDown(f"fal's music could not be fetched: {error}") from error
+        raise OutsideServiceDown(f"fal's {what} could not be fetched: {error}") from error
     if response.status_code == 429 or response.status_code >= 500:
         raise OutsideServiceDown(
-            f"fal's music link answered {response.status_code}",
+            f"fal's {what} link answered {response.status_code}",
             retry_after=retry_after(response.headers),
         )
     response.raise_for_status()

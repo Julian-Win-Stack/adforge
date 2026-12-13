@@ -71,6 +71,7 @@ from .types import (
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
+    RelightFailed,
     RelightHandoff,
     ToolInputSoFar,
     ToolRequest,
@@ -269,7 +270,7 @@ def _music() -> MusicProvider:
     return cast(MusicProvider, _override) if _override is not None else _fal()
 
 
-def _relighters() -> PictureRelighter:
+def _relighter() -> PictureRelighter:
     return cast(PictureRelighter, _override) if _override is not None else _fal()
 
 
@@ -1398,7 +1399,7 @@ def relight_picture(*, job: Job | None, purpose: str, prompt: str, picture: str)
     before_paying(purpose)
     handoff = RelightHandoff(prompt=prompt, picture=picture)
     model = catalog.MODEL_FOR_PURPOSE[purpose]
-    provider = _relighters()
+    provider = _relighter()
 
     def relight() -> _Made[str]:
         relit = provider.relight(
@@ -1738,6 +1739,8 @@ def _recorded[Result](
                     cost = catalog.cost_usd(model, *billed) if billed else None
                 if isinstance(error, MusicRequestFailed) and error.billable_units is not None:
                     cost = catalog.music_cost_usd(model) * error.billable_units
+                if isinstance(error, RelightFailed) and error.billable_units is not None:
+                    cost = catalog.relight_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",
