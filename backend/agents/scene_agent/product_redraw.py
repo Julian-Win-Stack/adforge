@@ -1,9 +1,11 @@
-"""The product redraw (ADR 0032): when the picture check flags the product in a drawn picture,
-code redraws only a square around the product (the patch), enlarged beside the real photos (or
-a tiny product's enlarged guides), pastes it back and checks the picture again. A tiny product
-is redrawn again from the last picture, with the check's own words, while the check still flags
-it, up to MOST_TINY_REDRAWS. Never blocks: any skip or error keeps the last kept picture and
-its ruling."""
+"""The product redraw (ADR 0032): when the picture check flags a tiny product in a drawn
+picture, code redraws only a square around the product (the patch), enlarged beside the real
+photos (or the product's enlarged guides), pastes it back and checks the picture again, and
+again from the last picture, with the check's own words, while the check still flags it, up to
+MOST_TINY_REDRAWS. A product that is not tiny, or of unknown size, keeps its picture as drawn
+with its first ruling (#1643). The redraw the Producer asks for itself (`check_product_look`,
+fix only the product) calls `redraw_product` for any product. Never blocks: any skip or error
+keeps the last kept picture and its ruling."""
 
 import io
 import logging
@@ -146,16 +148,14 @@ def on_product_flag(
     colour: str = "",
     scene: int | None = None,
 ) -> Redrawn:
-    """The picture `key` with its product redrawn when `ruling` is a product flag; else as it
-    is, at no cost."""
-    if not is_product_flag(ruling):
+    """The picture `key` with its product redrawn when `ruling` is a product flag on a tiny
+    product; else as it is, with its ruling, at no cost (#1643: on a product that is not tiny
+    the redraw rarely passed the second check and left a see-through second copy, so the
+    Producer decides what to do with the flag)."""
+    if not is_product_flag(ruling) or not tiny_product.job_is_tiny(job):
         return Redrawn(key, ruling)
     first = redraw_product(job, key, ruling, recheck=recheck, colour=colour, scene=scene)
-    if (
-        not is_product_flag(first.ruling)
-        or "skipped" in (first.record or {})
-        or not tiny_product.job_is_tiny(job)
-    ):
+    if not is_product_flag(first.ruling) or "skipped" in (first.record or {}):
         return first
     return _repeat(job, first, recheck=recheck, colour=colour, scene=scene)
 

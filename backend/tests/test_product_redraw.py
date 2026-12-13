@@ -1,5 +1,6 @@
-"""A product flag (the picture check fails `product_same`) makes code redraw only a square
-around the product, enlarged, paste it back and check the picture again (#1627, ADR 0032).
+"""A product flag (the picture check fails `product_same`) on a tiny product makes code redraw
+only a square around the product, enlarged, paste it back and check the picture again (#1627,
+ADR 0032). A product that is not tiny, or of unknown size, keeps its picture as drawn (#1643).
 Through the chat, outside services faked."""
 
 import io
@@ -22,7 +23,7 @@ from gateway.types import BlockedBySafetyFilter
 from jobs import as_the_product, cut_and_send, notices, product_guides, product_look
 from jobs.models import Job, ProducedItem, Product, SceneAgentRun, SceneStep
 
-from .conftest import DRAWN_PRODUCT_FOUND, HeldSteps, handoffs, recorded
+from .conftest import DRAWN_PRODUCT_FOUND, LOOK_WRITTEN, HeldSteps, handoffs, recorded
 from .test_draw_product_shots import drawn, shots, six_scenes  # noqa: F401
 from .test_one_agent_scene_pictures import draw, recent_results
 from .test_pause import pause
@@ -98,6 +99,22 @@ def same_size(scale_height: float = 1.0, scale_width: float = 1.0) -> dict[str, 
     }
 
 
+def sized(fake_model: FakeModel, mm: float | None) -> None:
+    """The product's longest side is `mm`, now and as the look line's writer reads it later."""
+    Product.objects.update(longest_side_mm=mm)
+    fake_model.answer_unscripted(
+        product_look.PURPOSE, lambda _: {**LOOK_WRITTEN, "longest_side_mm": mm}
+    )
+
+
+@pytest.fixture
+def tiny_unguided(fake_model: FakeModel) -> None:
+    """A 9 mm product not found in any real photo: it has no guides, so its redraw is drawn from
+    the real photos, as the redraw's own steps below expect."""
+    sized(fake_model, 9)
+    fake_model.answer_unscripted(product_guides.PURPOSE, lambda _: NOT_IN_PHOTO)
+
+
 @pytest.fixture
 def drawing(fake_model: FakeModel) -> None:
     fake_model.draws(DRAW_PURPOSE, patterned(WIDTH, HEIGHT))
@@ -135,7 +152,7 @@ def skipped_notices(api: APIClient, session_id: str) -> list[tuple[str, str]]:
     return recorded(api, session_id, kind=notices.PRODUCT_REDRAW_SKIPPED.name)
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 def test_a_flagged_starting_picture_gets_its_product_redrawn_pasted_back_and_checked_again(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
@@ -186,7 +203,7 @@ def test_a_picture_without_a_product_flag_is_left_alone(
     assert "product_redraw" not in (picture.sent or {})
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 def test_every_pixel_outside_the_square_is_kept_and_the_tries_are_not_used(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
@@ -205,7 +222,7 @@ def test_every_pixel_outside_the_square_is_kept_and_the_tries_are_not_used(
     assert SceneAgentRun.objects.get().starting_pictures == 1
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 @pytest.mark.parametrize(
     "first_try",
     [same_size(scale_height=1.4), same_size(scale_width=0.6), None],
@@ -232,7 +249,7 @@ def test_a_redraw_off_in_size_is_tried_again_with_the_size_sentence_second(
     assert len(record["tries"]) == 2
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 def test_the_closer_try_is_kept_when_the_second_is_further_off(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
@@ -245,7 +262,7 @@ def test_the_closer_try_is_kept_when_the_second_is_further_off(
     assert record["size_off"] == [pytest.approx(0.4, abs=0.01), pytest.approx(0.6, abs=0.01)]
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 def test_a_safety_refusal_is_tried_once_more_with_a_wider_patch(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
@@ -259,7 +276,7 @@ def test_a_safety_refusal_is_tried_once_more_with_a_wider_patch(
     assert record["file"] == picture.file != first_drawn()
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 @pytest.mark.parametrize("why", ["refused-twice", "not-found", "no-real-photo", "error"])
 def test_a_redraw_that_cannot_be_made_keeps_the_picture_and_its_first_ruling(
     fake_model: FakeModel,
@@ -292,7 +309,7 @@ def test_a_redraw_that_cannot_be_made_keeps_the_picture_and_its_first_ruling(
     assert product_redraw.FLAGGED_LINE.format(says=SAYS) not in recent_results(fake_model)[-1].text
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 def test_a_flagged_end_picture_is_redrawn_and_its_answer_says_so(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
@@ -313,7 +330,7 @@ def test_a_flagged_end_picture_is_redrawn_and_its_answer_says_so(
     assert (run_window.starting_pictures, run_window.end_pictures) == (1, 1)
 
 
-@pytest.mark.usefixtures("six_scenes", "drawing")
+@pytest.mark.usefixtures("six_scenes", "drawing", "tiny_unguided")
 def test_a_flagged_product_shot_is_redrawn(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
@@ -330,7 +347,7 @@ def test_a_flagged_product_shot_is_redrawn(
     assert product_redraw.FLAGGED_LINE.format(says=SAYS) in (picture.sent or {})["code_changes"]
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 def test_a_pause_during_the_redraw_stops_the_step_without_a_skip_notice(
     fake_model: FakeModel,
     say: Callable[..., None],
@@ -355,7 +372,7 @@ def test_a_pause_during_the_redraw_stops_the_step_without_a_skip_notice(
     assert not skipped_notices(api, session_id)
 
 
-@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+@pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny_unguided")
 def test_the_bench_resends_the_drawing_a_redrawn_picture_was_made_from(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
@@ -494,17 +511,88 @@ def test_a_tiny_product_with_no_guide_is_redrawn_from_the_real_photos_and_still_
     assert len(redraw_record(picture)["redraws"]) == 2
 
 
+# A product that is not tiny, or of unknown size (#1643): the picture is kept as drawn with its
+# first check's ruling, and the Producer decides what to do with the flag.
+NOT_TINY = pytest.mark.parametrize("longest_side_mm", [40, None], ids=["not-tiny", "unknown-size"])
+
+
+def assert_kept_as_drawn(picture: ProducedItem, purpose: str, ruling: dict[str, Any]) -> None:
+    assert not ModelCall.objects.filter(purpose=product_redraw.PURPOSE).exists()
+    assert not ModelCall.objects.filter(
+        purpose=product_look.BOX_PURPOSE, handoff__has_key="searching"
+    ).exists()
+    drawn_calls = ModelCall.objects.filter(purpose=purpose).order_by("pk")
+    assert picture.file == drawn_calls.last().output["file"]  # type: ignore[index, union-attr]
+    assert picture.ruling == {"status": "failed", "answers": ruling}
+    assert "product_redraw" not in (picture.sent or {})
+
+
+@NOT_TINY
 @pytest.mark.usefixtures("scene_agent_ready", "drawing")
-def test_a_product_that_is_not_tiny_gets_one_redraw_only(
-    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
+def test_a_flagged_starting_picture_of_a_product_not_tiny_is_kept_as_drawn(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, longest_side_mm: int | None
 ) -> None:
-    Product.objects.update(longest_side_mm=40)
+    sized(fake_model, longest_side_mm)
 
-    picture = drawn_start(fake_model, say, steps, flagged(WORDS[0]), flagged(WORDS[1]))
+    picture = drawn_start(fake_model, say, steps, FLAGGED, PICTURE_PASSES)
 
-    assert len(handoffs(product_redraw.PURPOSE)) == 1
-    assert "redraws" not in redraw_record(picture)
-    assert picture.ruling == {"status": "failed", "answers": flagged(WORDS[1])}
+    assert_kept_as_drawn(picture, DRAW_PURPOSE, FLAGGED)
+    assert len(handoffs("check_scene_picture")) == 1
+    answer = recent_results(fake_model)[-1].text
+    assert SAYS in answer
+    assert "Code redrew" not in answer
+
+
+@NOT_TINY
+@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+def test_a_flagged_edit_of_a_product_not_tiny_is_kept_as_drawn(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, longest_side_mm: int | None
+) -> None:
+    sized(fake_model, longest_side_mm)
+    drawn_start(fake_model, say, steps, PICTURE_PASSES)
+    fake_model.respond("check_scene_picture", FLAGGED, PICTURE_PASSES)
+    calling(
+        fake_model,
+        say,
+        ("edit_scene_picture", {"scene": BROLL, "change": "Move the mug closer.", "keep": []}),
+    )
+    run(fake_model, steps)
+
+    edited = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).latest("pk")
+    assert_kept_as_drawn(edited, DRAW_PURPOSE, FLAGGED)
+    assert "Code redrew" not in recent_results(fake_model)[-1].text
+
+
+@NOT_TINY
+@pytest.mark.usefixtures("scene_agent_ready", "drawing")
+def test_a_flagged_end_picture_of_a_product_not_tiny_is_kept_as_drawn(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, longest_side_mm: int | None
+) -> None:
+    sized(fake_model, longest_side_mm)
+    drawn_start(fake_model, say, steps, PICTURE_PASSES)
+    end_flagged = {**END_PICTURE_PASSES, "product_same": FLAGGED["product_same"]}
+    fake_model.respond("check_scene_picture", end_flagged, END_PICTURE_PASSES)
+    calling(fake_model, say, end_picture(scene=BROLL))
+    run(fake_model, steps)
+
+    end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
+    assert_kept_as_drawn(end, "make_end_picture", end_flagged)
+    assert "Code redrew" not in recent_results(fake_model)[-1].text
+
+
+@NOT_TINY
+@pytest.mark.usefixtures("six_scenes", "drawing")
+def test_a_flagged_product_shot_of_a_product_not_tiny_is_kept_as_drawn(
+    fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps, longest_side_mm: int | None
+) -> None:
+    sized(fake_model, longest_side_mm)
+    fake_model.respond("check_scene_picture", FLAGGED, PICTURE_PASSES)
+
+    drawn(fake_model, say, steps, shots(1))
+
+    picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
+    assert_kept_as_drawn(picture, "draw_product_shot", FLAGGED)
+    assert "Code redrew" not in str((picture.sent or {}).get("code_changes", ""))
 
 
 @pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny")
