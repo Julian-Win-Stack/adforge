@@ -1,46 +1,88 @@
-"""New place: a plain shop photo's real product in a place and light the picture model draws.
+"""New place: a shop photo's real product in a scene the picture model draws (spec #1640 part 2).
 
-The photo is laid in the tall frame on grey and the picture model draws a place and light
-around the product while keeping it where it is. Code then finds the model's copy of the
-product, cuts the real product out of the photo and pastes its own pixels over that copy,
-shifted toward the copy's light so the room's warmth and soft shadows stay on it (#1506).
+The product is cut out of its photo by the cut-out model (`jobs.product_cut_out`) and laid in
+the tall frame on grey; the picture model draws the scene around it, people too when asked,
+while keeping it where it is. Code then finds the model's copy of the product (near where it
+was laid, then by matching points over the whole frame, then by its look at many sizes) and
+pastes the photo's own pixels of the product's solid body over that copy, shifted toward the
+copy's light so the room's warmth and soft shadows stay on it.
+
+Four steps plug into this flow at one place each, as **seams**, each in its own module with a
+default that does nothing (part 2.11): A `paste_not_lined_up` (the copy didn't line up), S
+`paste_over_copy` (the stand-in), B `paste_size` (true size) and C `paste_relight` (light).
+Every branch ends in a saved picture, at worst the drawing as the model drew it, with the
+reason in words; a seam that raises never loses the picture.
 """
 
+import dataclasses
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 
 import cv2
 import numpy as np
-import numpy.typing as npt
 import PIL.Image
 
+from chat.models import Message
 from gateway.gateway import edit_picture
 from jobs.models import Job
 
+from . import (
+    copy_finder,
+    notices,
+    paste_not_lined_up,
+    paste_over_copy,
+    paste_relight,
+    paste_size,
+    product_cut_out,
+)
 from .assembly import FRAME_HEIGHT, FRAME_WIDTH
+from .real_paste import (
+    Fit,
+    Floats,
+    Locate,
+    MeasurePerson,
+    PasteAgain,
+    Pixels,
+    as_picture,
+    at,
+    bgr,
+    box_in_frame,
+    floats,
+    known_box,
+    pasted,
+    rows,
+    scale_of,
+)
 from .real_photo import PixelsNotPasted, opened_or_raise, save_picture
 
-Pixels = npt.NDArray[np.uint8]
-Floats = npt.NDArray[np.float32]
+logger = logging.getLogger(__name__)
 
 PURPOSE = "new_place_real_photo"
-PROMPT = (
-    "Image 1 is a tall frame with a real product photo placed in it, on grey. Keep the product "
-    "exactly as it is: the same position, size and angle, every detail, every printed word and "
-    "every colour. Replace the photo's plain background and all of the grey with the scene "
-    "below, so the whole frame reads as one real photograph taken in that place and light. "
-    "Nothing covers any part of the product. No people, no hands, no text and no second "
-    "product.\nScene: "
+CUT_OUT_PROMPT = (
+    "Image 1 is a tall frame with a real product cut out of its photo and placed on grey. Keep "
+    "the product exactly as it is: do not move, turn, resize or redraw it; keep every detail, "
+    "every printed word, every colour and every reflection. Replace all of the grey with the "
+    "scene below, so the whole frame reads as one real photograph taken in that place and "
+    "light, with the product resting or worn naturally in it and casting a soft shadow where it "
+    "touches something. A chain, cord or strap joins the product exactly as the cut-out shows: "
+    "continue it from its ends in the same thickness and look, the way the scene needs it "
+    "(around a neck, over a surface), and add no ring, loop or connector the cut-out doesn't "
+    "show. Nothing covers any part of the product. No text and no second product."
+)
+NO_PEOPLE = " No people and no hands."
+# With people in the scene and the product's size known, so they are drawn to scale.
+REAL_SIZE = (
+    " The product is about {mm:g} mm at its longest; draw any person, hand or face at the real "
+    "size that goes with it."
 )
 GREY = (128, 128, 128)
-# A photo pixel is product when its largest channel differs from the background colour by more.
-BACKGROUND_DIFFERENCE = 28
-# Neighbouring pixels this close (per channel) are one smooth stretch of background or shadow.
-FLOOD_STEP = 3
-# Pieces of the cut-out smaller than this share of its largest piece are specks.
-SPECK_SHARE = 0.03
-# Background-coloured spots inside the product smaller than this share of the photo are product.
-SMALL_HOLE_SHARE = 0.002
+# How a picture's product was found when the model's copy was covered and the real product
+# pasted over it (seam S).
+STAND_IN = "pasted over the picture model's copy as a stand-in"
+# The step's name a fresh paste's relight notice gives.
+STARTING_PICTURE = "starting picture"
 # Lining up: the sizes tried, how far the copy may have slid (pixels), and how much smaller the
 # coarse search runs.
 SIZES = np.arange(0.80, 1.41, 0.02)
@@ -55,14 +97,23 @@ SIFT_CONTRAST = 0.015
 # A photo point and a drawing point further apart than this (SIFT descriptor distance) differ.
 MOST_DESCRIPTOR_DISTANCE = 300
 LEAST_POINTS = 12
+# The largest line-up error: this many pixels, or this share of the body's height in the frame
+# when that is more.
 MOST_ERROR = 3.0
-# The room's light is carried onto the pasted pixels over this share of the frame's width.
-LIGHT_SPREAD = 0.04
-LIGHT_STRENGTH = 0.85
-# Where the lit pixels and the drawing differ by more than this (Lab units) on average over this
-# many pixels, the drawing stays: that is the photo's leftover shadow, not product.
-AGREE_SPREAD = 6.0
-MOST_UNLIKE = 30.0
+ERROR_SHARE = 0.01
+# A product laid smaller than this share of its photo's size is lined up again on an enlarged
+# cut of the drawing around it, so the matching finds enough points on it.
+SMALL_SCALE = 0.5
+MOST_ENLARGE = 4.0
+# Matching points anywhere in the frame: a match counts when its best scene point is clearly
+# closer than the second best (Lowe's ratio), and the fit allows this many pixels off.
+RATIO = 0.8
+ANYWHERE_THRESHOLD = 10.0
+# The look search over the whole frame tries the product at these sizes of where it was laid.
+ANYWHERE_SIZES = np.arange(0.6, 1.5, 0.02)
+# A line-up that lays the product under this share of the laid size has collapsed (a few
+# matches close together map everything to one point and pass the error limit).
+LEAST_FIT_SHARE = 0.25
 # The result says so when the drawing was kept over more than this share of the product.
 NOTED_DRAWN_SHARE = 0.03
 
@@ -84,7 +135,16 @@ class NewPlace:
     `shift_y` (frame pixels) and `scale` say where the copy sat against where the photo was laid;
     `error` is the line-up's median error in pixels and `points` the matches it rests on.
     `drawn_share`: the share of the product where the drawing was kept because it differed
-    widely from the photo (said in `note` when large)."""
+    widely from the photo (said in `note` when large).
+
+    When the real product was pasted: `matrix` lays the photo's pixels where it was pasted
+    (after any resize), `body_mask` is the pasted body's mask (a file key), `photo` the photo
+    pasted, `body_box` the body's box in the frame (left, top, right, bottom) and `found` how
+    its copy was found. `loose`: what was off and what was covered (seams A and S). Size (seam
+    B): `pasted_scale` is the pasted size against the laid size, `warp` the smooth resize
+    (centre x, centre y, scale, inner and outer radius), `sized` what was done in words,
+    `true_scale` the photo-to-frame scale at the product's true size, and `person` the person
+    measure's record. `relit`: what the relight did (seam C)."""
 
     file: str
     prompt: str
@@ -97,6 +157,34 @@ class NewPlace:
     points: int = 0
     drawn_share: float = 0.0
     note: str = ""
+    matrix: tuple[tuple[float, ...], ...] | None = None
+    body_mask: str = ""
+    photo: str = ""
+    body_box: tuple[int, int, int, int] | None = None
+    found: str = ""
+    loose: str = ""
+    pasted_scale: float = 1.0
+    warp: tuple[float, ...] | None = None
+    sized: str = ""
+    true_scale: float | None = None
+    person: dict[str, object] | None = None
+    relit: str = ""
+
+
+@dataclass(frozen=True)
+class Repasted:
+    """The real product pasted again into a picture made from a pasted one: the saved file,
+    photo pixels to frame pixels where it was pasted, the pasted body's mask (a file key) and
+    its box in the frame, how the copy was found, and what was done about size and light."""
+
+    file: str
+    matrix: Floats
+    body_mask: str
+    body_box: tuple[int, int, int, int]
+    found: str
+    warp: tuple[float, ...] | None = None
+    sized: str = ""
+    relit: str = ""
 
 
 def placement(size: tuple[int, int], share: float, centre_y: int) -> Placed:
@@ -112,33 +200,69 @@ def placement(size: tuple[int, int], share: float, centre_y: int) -> Placed:
     return Placed(left, min(max(top, 0), FRAME_HEIGHT - height), width, height)
 
 
+def request(
+    place_and_light: str,
+    *,
+    people: Sequence[tuple[str, str]] = (),
+    no_people: bool = True,
+    scale: str | None = None,
+    mm: float | None = None,
+) -> str:
+    """What the picture model is asked: keep the laid product, draw the scene around it; no
+    people, or people drawn to the `scale` sentence or the product's real size `mm`; each cast
+    or matched picture's line."""
+    if no_people:
+        size = NO_PEOPLE
+    elif scale:
+        size = scale
+    elif mm is not None and mm > 0:
+        size = REAL_SIZE.format(mm=round(float(mm), 1))
+    else:
+        size = ""
+    lines = "".join(f" Image {number}: {line}" for number, (_, line) in enumerate(people, start=2))
+    return CUT_OUT_PROMPT + size + lines + "\nScene: " + " ".join(place_and_light.split())
+
+
 def make(
-    job: Job,
+    job: Job | None,
     photo: str,
     place_and_light: str,
     share: float,
     centre_y: int,
     *,
+    people: Sequence[tuple[str, str]] = (),
+    no_people: bool = True,
+    scale: str | None = None,
+    true_size: bool = False,
+    locate: Locate | None = None,
+    measure_person: MeasurePerson | None = None,
+    mm: float | None = None,
     drawn_before: str | None = None,
     before_drawing: Callable[[str], None] | None = None,
     on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
 ) -> NewPlace:
-    """The plain photo at `photo` in a drawn `place_and_light`, laid as `placement` says.
-    `drawn_before` reuses a picture the model drew for this call before. `before_drawing` is
-    given the request just before the paid call and `on_drawing` called as it starts; the
-    result is saved once under `checkpoint_key` when one is given."""
+    """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
+    `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
+    or matched scenes the picture shows, sent after the frame; `no_people` asks for none, else
+    the `scale` sentence (the frame's real scale) or the product's real size `mm` is told.
+    `true_size`: the photo was laid at the product's true size. `locate` boxes the model's copy
+    when nothing else finds it (by default the copy finder, for an ad). `measure_person` (with
+    `mm`) measures the person in the picture for its size. `drawn_before` reuses a picture the
+    model drew for this call before. `before_drawing` is given the request just before the
+    paid call and `on_drawing` called as it starts; the result is saved once under
+    `checkpoint_key` when one is given."""
+    if locate is None and job is not None:
+        locate = partial(copy_finder.locate, job, photo)
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
     placed = placement(picture.size, share, centre_y)
-    prompt = PROMPT + " ".join(place_and_light.split())
+    soft, body = product_cut_out.body_of(photo)
+    prompt = request(place_and_light, people=people, no_people=no_people, scale=scale, mm=mm)
     key = drawn_before
     if key is None:
-        canvas = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), GREY)
-        canvas.paste(
-            picture.resize((placed.width, placed.height), PIL.Image.Resampling.LANCZOS),
-            (placed.left, placed.top),
+        canvas_file = save_picture(
+            _canvas(photo, picture, soft, body, placed), "new-place-canvas.png"
         )
-        canvas_file = save_picture(canvas, "new-place-canvas.png")
         if before_drawing is not None:
             before_drawing(prompt)
         if on_drawing is not None:
@@ -147,122 +271,563 @@ def make(
             job=job,
             purpose=PURPOSE,
             prompt=prompt,
-            pictures=[canvas_file],
+            pictures=[canvas_file, *(each for each, _ in people)],
             keep_shape=True,
         )
     drawn = opened_or_raise(key, PixelsNotPasted, "the drawn picture")
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
+    record = partial(NewPlace, prompt=prompt, placed=placed)
+
+    def save(pixels: Pixels) -> str:
+        return save_picture(as_picture(pixels), "new-place.png", checkpoint_key=checkpoint_key)
 
     def as_drawn(note: str, error: float | None = None, points: int = 0) -> NewPlace:
         file = save_picture(drawn, "new-place-drawn.png", checkpoint_key=checkpoint_key)
-        return NewPlace(file, prompt, placed, False, error=error, points=points, note=note)
+        return record(file=file, lined_up=False, error=error, points=points, note=note)
 
-    own = _bgr(picture)
-    scene = _bgr(drawn)
-    mask = product_mask(own)
-    if not mask.any():
+    if not body.any():
         return as_drawn("no product found in the photo")
-    start = _floats(
+    own = bgr(picture)
+    scene = bgr(drawn)
+    start = floats(
         [
             [placed.width / own.shape[1], 0, placed.left],
             [0, placed.height / own.shape[0], placed.top],
         ]
     )
-    found = _line_up(own, mask, scene, start)
-    if isinstance(found, str):
-        return as_drawn(found)
-    if found.error > MOST_ERROR:
-        return as_drawn(f"line-up error {found.error:.1f} px", found.error, found.points)
-    pasted, drawn_share = _pasted(own, mask, scene, found.matrix)
-    file = save_picture(
-        PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
-        "new-place.png",
-        checkpoint_key=checkpoint_key,
+    laid = scale_of(start)
+
+    def stand_in(
+        why: str,
+        *,
+        finder: Locate | None,
+        person: MeasurePerson | None,
+        true_scale: float | None,
+        by_person: bool,
+    ) -> NewPlace | str:
+        """The stand-in (seam S) relit and saved as the result, or its reason."""
+        made = _guarded(
+            job,
+            "stand-in paste",
+            partial(
+                paste_over_copy.paste_over_copy,
+                photo_key=photo,
+                photo=own,
+                soft=soft,
+                body=body,
+                scene=scene,
+                drawing=key,
+                why=why,
+                locate=finder,
+                measure_person=person,
+                mm=mm,
+                true_scale=true_scale,
+                by_person=by_person,
+            ),
+        )
+        if isinstance(made, str):
+            return made
+        out, relit = _relit(
+            job, made.picture, made.solid, made.matrix, STARTING_PICTURE, made.covered
+        )
+        done = scale_of(made.matrix)
+        return record(
+            file=save(out),
+            lined_up=True,
+            scale=done / laid,
+            matrix=rows(made.matrix),
+            body_mask=product_cut_out.save_mask(made.solid, "new-place-body.png"),
+            photo=photo,
+            body_box=box_in_frame(made.solid, made.matrix),
+            found=f"{STAND_IN}, after: {why}",
+            loose=made.loose,
+            pasted_scale=done / laid,
+            true_scale=done if made.true_size else None,
+            relit=relit,
+        )
+
+    found, how = find_copy(own, body, scene, start)
+    if not isinstance(found, str):
+        found = _not_collapsed(found, start)
+    paste_again: PasteAgain = partial(_tight_again, own, body)
+    loose = ""
+    drawn_share = 0.0
+    if isinstance(found, str) or found.error > most_error(body, found.matrix):
+        too_loose = None if isinstance(found, str) else found
+        why = found if isinstance(found, str) else f"line-up error {found.error:.1f} px"
+        made = _guarded(
+            job,
+            "loose paste",
+            partial(
+                paste_not_lined_up.paste_not_lined_up,
+                photo=own,
+                body=body,
+                scene=scene,
+                start=start,
+                too_loose=too_loose,
+                why=why,
+                locate=locate,
+                drawing=key,
+            ),
+        )
+        if isinstance(made, str):
+            why = _joined(why, made)
+            instead = stand_in(
+                why,
+                finder=locate,
+                person=measure_person,
+                true_scale=laid if true_size else None,
+                by_person=False,
+            )
+            if isinstance(instead, NewPlace):
+                return instead
+            error = None if too_loose is None else too_loose.error
+            points = 0 if too_loose is None else too_loose.points
+            return as_drawn(_joined(why, instead), error, points)
+        out, fit, how, loose = made.picture, made.fit, made.found, made.loose
+        paste_again = made.paste_again
+    else:
+        fit = found
+        out, drawn_share = pasted(own, body, scene, fit.matrix, whole=True)
+    matrix: Floats = fit.matrix
+    sizing = _guarded(
+        job,
+        "size step",
+        partial(
+            paste_size.to_true_size,
+            photo=own,
+            soft=soft,
+            body=body,
+            scene=scene,
+            pasted=out,
+            matrix=matrix,
+            paste_again=paste_again,
+            laid=laid,
+            true_size=true_size,
+            measure_person=measure_person,
+            mm=mm,
+            later=False,
+            true_scale=None,
+            drawing=key,
+        ),
     )
-    middle = _floats([own.shape[1] / 2, own.shape[0] / 2])
-    shift = _at(found.matrix, middle) - _at(start, middle)
+    if isinstance(sizing, str):
+        sizing = paste_size.Unchanged()
+    warp: tuple[float, ...] | None = None
+    if isinstance(sizing, paste_size.CannotResize):
+        instead = stand_in(
+            sizing.said,
+            finder=known_box(body, matrix),
+            person=None,
+            true_scale=sizing.true_scale,
+            by_person=sizing.by_person,
+        )
+        if isinstance(instead, NewPlace):
+            return dataclasses.replace(instead, person=sizing.person)
+    elif isinstance(sizing, paste_size.Resized):
+        out, matrix, warp = sizing.picture, sizing.matrix, sizing.warp
+    out, relit = _relit(job, out, body, matrix, STARTING_PICTURE, None)
+    middle = floats([own.shape[1] / 2, own.shape[0] / 2])
+    shift = at(fit.matrix, middle) - at(start, middle)
     note = ""
     if drawn_share > NOTED_DRAWN_SHARE:
         note = f"{drawn_share:.0%} of the product kept the picture model's copy"
-    return NewPlace(
-        file,
-        prompt,
-        placed,
-        True,
+    return record(
+        file=save(out),
+        lined_up=True,
         shift_x=float(shift[0]),
         shift_y=float(shift[1]),
-        scale=float(np.hypot(found.matrix[0, 0], found.matrix[1, 0]) / start[0, 0]),
-        error=found.error,
-        points=found.points,
+        scale=scale_of(fit.matrix) / laid,
+        error=fit.error,
+        points=fit.points,
         drawn_share=drawn_share,
         note=note,
+        matrix=rows(matrix),
+        body_mask=product_cut_out.save_mask(body, "new-place-body.png"),
+        photo=photo,
+        body_box=box_in_frame(body, matrix),
+        found=how,
+        loose=loose,
+        pasted_scale=scale_of(matrix) / laid,
+        warp=warp,
+        sized=sizing.said,
+        true_scale=sizing.true_scale,
+        person=sizing.person,
+        relit=relit,
     )
 
 
-def product_mask(photo: Pixels) -> Pixels:
-    """0 or 255 for each pixel of a plain photo (BGR): 255 where it is product. The photo's own
-    soft cast shadow, specks, and background the product encloses (inside a ring) are not."""
-    background = _background_colour(photo)
-    unlike = np.abs(photo.astype(np.float32) - background).max(axis=2) > BACKGROUND_DIFFERENCE
-    # A cast shadow fades smoothly out of the background while a product's edge is sharp, so
-    # everything reached from the photo's corners by small steps is background.
-    height, width = photo.shape[:2]
-    reached = np.zeros((height + 2, width + 2), np.uint8)
-    blurred = cv2.GaussianBlur(photo, (0, 0), 1.0)
-    step = (FLOOD_STEP,) * 3
-    for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
-        if not reached[y + 1, x + 1]:
-            flags = 4 | cv2.FLOODFILL_MASK_ONLY | (255 << 8)
-            cv2.floodFill(blurred, reached, (x, y), (0, 0, 0), step, step, flags)
-    unlike &= reached[1:-1, 1:-1] == 0
-    mask = cv2.morphologyEx(
-        unlike.astype(np.uint8) * 255, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)
+def find_and_paste(
+    photo_key: str,
+    body_key: str,
+    scene_key: str,
+    near: Floats,
+    *,
+    name: str,
+    locate: Locate | None = None,
+    true_scale: float | None = None,
+    job: Job | None = None,
+    measure_person: MeasurePerson | None = None,
+    mm: float | None = None,
+) -> Repasted | str:
+    """In a picture the model made from a pasted one (an edit, an end picture, at
+    `scene_key`), find its copy of the product body (`body_key`, of the photo at `photo_key`)
+    near `near` (the matrix the product had in the picture it was made from), else over the
+    whole frame, and paste the real pixels over it, saved as `name`; or why not (the caller
+    then keeps the model's drawing). The same flow as `make`, its seams included: `true_scale`
+    is the true size of the picture it was made from, `measure_person` (with `mm`) measures
+    this picture's own person, `locate` boxes the copy when nothing else finds it (by default
+    the copy finder, for an ad)."""
+    if locate is None and job is not None:
+        locate = partial(copy_finder.locate, job, photo_key)
+    try:
+        own = bgr(opened_or_raise(photo_key, PixelsNotPasted, "the photo file"))
+        drawn = opened_or_raise(scene_key, PixelsNotPasted, "the picture")
+        body = product_cut_out.open_mask(body_key)
+    except PixelsNotPasted, OSError:
+        return "a file could not be opened"
+    soft, _ = product_cut_out.body_of(photo_key)
+    scene = bgr(drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS))
+
+    def kept(
+        out: Pixels,
+        matrix: Floats,
+        solid: Pixels,
+        found: str,
+        covered: Floats | None,
+        *,
+        warp: tuple[float, ...] | None = None,
+        sized: str = "",
+    ) -> Repasted:
+        out, relit = _relit(job, out, solid, matrix, name, covered)
+        return Repasted(
+            file=save_picture(as_picture(out), name),
+            matrix=matrix,
+            body_mask=product_cut_out.save_mask(solid, "repasted-body.png"),
+            body_box=box_in_frame(solid, matrix),
+            found=found,
+            warp=warp,
+            sized=sized,
+            relit=relit,
+        )
+
+    def stand_in(
+        why: str,
+        *,
+        finder: Locate | None,
+        person: MeasurePerson | None,
+        scale: float | None,
+        by_person: bool,
+    ) -> Repasted | str:
+        made = _guarded(
+            job,
+            "stand-in paste",
+            partial(
+                paste_over_copy.paste_over_copy,
+                photo_key=photo_key,
+                photo=own,
+                soft=soft,
+                body=body,
+                scene=scene,
+                drawing=scene_key,
+                why=why,
+                locate=finder,
+                measure_person=person,
+                mm=mm,
+                true_scale=scale,
+                by_person=by_person,
+            ),
+        )
+        if isinstance(made, str):
+            return made
+        # The size came from the picture this one was made from, however that was set.
+        said = made.loose.replace(
+            "true size by the frame", "the true size of the picture it was made from"
+        )
+        return kept(
+            made.picture,
+            made.matrix,
+            made.solid,
+            f"{STAND_IN}, after: {why}",
+            made.covered,
+            sized=said,
+        )
+
+    found, how = find_copy(own, body, scene, near)
+    if not isinstance(found, str):
+        found = _not_collapsed(found, near)
+    paste_again: PasteAgain = partial(_tight_again, own, body)
+    if isinstance(found, str) or found.error > most_error(body, found.matrix):
+        why = found if isinstance(found, str) else f"line-up error {found.error:.1f} px"
+        made = _guarded(
+            job,
+            "loose paste",
+            partial(
+                paste_not_lined_up.paste_not_lined_up,
+                photo=own,
+                body=body,
+                scene=scene,
+                start=near,
+                too_loose=None if isinstance(found, str) else found,
+                why=why,
+                locate=locate,
+                drawing=scene_key,
+            ),
+        )
+        if isinstance(made, str):
+            why = _joined(why, made)
+            instead = stand_in(
+                why, finder=locate, person=measure_person, scale=true_scale, by_person=False
+            )
+            return instead if isinstance(instead, Repasted) else _joined(why, instead)
+        out, matrix, how, paste_again = made.picture, made.fit.matrix, made.found, made.paste_again
+    else:
+        matrix = found.matrix
+        out, _ = pasted(own, body, scene, matrix, whole=True)
+    sizing = _guarded(
+        job,
+        "size step",
+        partial(
+            paste_size.to_true_size,
+            photo=own,
+            soft=soft,
+            body=body,
+            scene=scene,
+            pasted=out,
+            matrix=matrix,
+            paste_again=paste_again,
+            laid=scale_of(near),
+            true_size=False,
+            measure_person=measure_person,
+            mm=mm,
+            later=True,
+            true_scale=true_scale,
+            drawing=scene_key,
+        ),
     )
-    count, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8))
-    if count <= 1:
-        return np.asarray(mask, np.uint8)
-    areas = stats[1:, cv2.CC_STAT_AREA]
-    kept = np.isin(labels, 1 + np.flatnonzero(areas > SPECK_SHARE * areas.max()))
-    holes = (~kept).astype(np.uint8)
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
-    for label in range(1, count):
-        x, y, w, h, area = stats[label]
-        enclosed = x > 0 and y > 0 and x + w < width and y + h < height
-        if enclosed and area < SMALL_HOLE_SHARE * kept.size:
-            kept[labels == label] = True
-    return kept.astype(np.uint8) * 255
+    if isinstance(sizing, str):
+        sizing = paste_size.Unchanged()
+    warp: tuple[float, ...] | None = None
+    if isinstance(sizing, paste_size.CannotResize):
+        instead = stand_in(
+            sizing.said,
+            finder=known_box(body, matrix),
+            person=None,
+            scale=sizing.true_scale,
+            by_person=sizing.by_person,
+        )
+        if isinstance(instead, Repasted):
+            return instead
+    elif isinstance(sizing, paste_size.Resized):
+        out, matrix, warp = sizing.picture, sizing.matrix, sizing.warp
+    return kept(out, matrix, body, how, None, warp=warp, sized=sizing.said)
 
 
-def _floats(values: object) -> Floats:
-    return np.asarray(values, np.float32)
+def paste_again(
+    photo_key: str, body_key: str, scene_key: str, matrix: Floats, *, name: str
+) -> tuple[str, float] | None:
+    """The photo's product body pasted over the picture at `scene_key` where `matrix` lays it
+    (a closer cut of a pasted picture): the new picture's key and the share of the product where
+    the picture was kept. None when a file can't be opened."""
+    try:
+        own = bgr(opened_or_raise(photo_key, PixelsNotPasted, "the photo file"))
+        scene = bgr(opened_or_raise(scene_key, PixelsNotPasted, "the picture"))
+        body = product_cut_out.open_mask(body_key)
+    except PixelsNotPasted, OSError:
+        return None
+    out, share = pasted(own, body, scene, matrix, whole=True)
+    return save_picture(as_picture(out), name), share
 
 
-def _bgr(picture: PIL.Image.Image) -> Pixels:
-    return np.ascontiguousarray(np.asarray(picture.convert("RGB"), np.uint8)[:, :, ::-1])
+def most_error(body: Pixels, matrix: Floats) -> float:
+    """The largest line-up error a paste of `body` at `matrix` may have: MOST_ERROR, or
+    ERROR_SHARE of the body's height in the frame when that is more."""
+    _, top, _, bottom = box_in_frame(body, matrix)
+    return max(MOST_ERROR, ERROR_SHARE * (bottom - top))
 
 
-def _at(matrix: Floats, point: Floats) -> Floats:
-    return np.asarray(matrix[:, :2] @ point + matrix[:, 2], np.float32)
+def find_copy(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> tuple[Fit | str, str]:
+    """Where the drawing's copy of the product body lies, and how it was found: lined up near
+    where `start` lays it first; if that fails, matched by points over the whole frame, then
+    searched by its look over it at many sizes, each lined up again from there. When nothing
+    is found, why, and "not found"."""
+    found = _closer_line_up(photo, body, scene, start)
+    if not isinstance(found, str):
+        return found, "near where it was laid"
+    first = found
+    matched = _matched_anywhere(photo, body, scene)
+    if matched is not None:
+        again = _closer_line_up(photo, body, scene, matched)
+        if not isinstance(again, str):
+            return again, f"by matching points over the whole frame, after: {first}"
+    ys, xs = np.nonzero(body)
+    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    gray = cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY)
+    part = cv2.cvtColor(photo[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+    part_mask = body[y0:y1, x0:x1]
+    best_score, best = -1.0, None
+    for size in ANYWHERE_SIZES:
+        scale = float(start[0, 0]) * size
+        width, height = max(8, round((x1 - x0) * scale)), max(8, round((y1 - y0) * scale))
+        if height >= gray.shape[0] or width >= gray.shape[1]:
+            continue
+        template = cv2.resize(part, (width, height), interpolation=cv2.INTER_AREA)
+        template_mask = cv2.resize(part_mask, (width, height), interpolation=cv2.INTER_AREA)
+        if template.std() < 1:
+            continue
+        scores = cv2.matchTemplate(gray, template, cv2.TM_CCORR_NORMED, mask=template_mask)
+        scores[~np.isfinite(scores)] = -1
+        _, score, _, where = cv2.minMaxLoc(scores)
+        if score > best_score:
+            best_score = score
+            best = floats([[scale, 0, where[0] - scale * x0], [0, scale, where[1] - scale * y0]])
+    if best is None:
+        return first, "not found"
+    again = _closer_line_up(photo, body, scene, best)
+    if isinstance(again, str):
+        return f"{first}; over the whole frame: {again}", "not found"
+    return again, f"over the whole frame (score {best_score:.3f}), after: {first}"
 
 
-def _background_colour(photo: Pixels) -> Floats:
-    corners = photo[[0, 0, -1, -1], [0, -1, 0, -1]].astype(np.float32)
-    return np.asarray(np.median(corners, axis=0), np.float32)
+def _canvas(
+    key: str, picture: PIL.Image.Image, soft: Pixels, body: Pixels, placed: Placed
+) -> PIL.Image.Image:
+    """The grey frame with the product laid where `placed` says: its body and its own strand
+    ends (`laying_mask`), the photo's background taken out of the thin laid parts."""
+    canvas = PIL.Image.new("RGB", (FRAME_WIDTH, FRAME_HEIGHT), GREY)
+    lay = product_cut_out.laying_mask(key, soft, body)
+    clean = PIL.Image.fromarray(
+        product_cut_out.without_fringe(np.asarray(picture.convert("RGB")), lay, body)
+    )
+    size = (placed.width, placed.height)
+    alpha = PIL.Image.fromarray(lay, mode="L").resize(size, PIL.Image.Resampling.LANCZOS)
+    canvas.paste(clean.resize(size, PIL.Image.Resampling.LANCZOS), (placed.left, placed.top), alpha)
+    return canvas
 
 
-@dataclass(frozen=True)
-class _Fit:
-    """Photo pixels to frame pixels (a 2x3 matrix), the median distance in pixels between
-    where it sends each matched photo point and where that point was found in the drawing, and
-    how many matches the fit rests on."""
-
-    matrix: Floats
-    error: float
-    points: int
+def _tight_again(photo: Pixels, body: Pixels, scene: Pixels, matrix: Floats) -> Pixels:
+    """The tight paste at another matrix (how a tight paste is pasted again)."""
+    return pasted(photo, body, scene, matrix, whole=True)[0]
 
 
-def _line_up(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> _Fit | str:
-    """Where the drawing's copy of the product lies, or why it can't be found."""
+def _joined(why: str, reason: str) -> str:
+    return f"{why}; {reason}" if reason else why
+
+
+def _failed(job: Job | None, step: str, error: Exception) -> str:
+    """A seam that raised: logged, recorded, and said as a reason naming the error's type."""
+    logger.exception("The paste's %s failed", step)
+    if job is not None:
+        notices.post_notice(
+            job,
+            notices.NEW_PLACE_STEP_FAILED,
+            f"Pasting the real product: the {step} failed ({type(error).__name__}: {error}); "
+            "the picture was kept as it was before that step.",
+            Message.Level.PROBLEM,
+        )
+    return f"the {step} failed ({type(error).__name__})"
+
+
+def _guarded[T](job: Job | None, step: str, seam: Callable[[], T]) -> T | str:
+    """What the seam gives, or a reason naming the error it raised: a seam never loses the
+    picture."""
+    try:
+        return seam()
+    except Exception as error:  # A seam never loses the picture.
+        return _failed(job, step, error)
+
+
+def _relit(
+    job: Job | None,
+    picture: Pixels,
+    solid: Pixels,
+    matrix: Floats,
+    what: str,
+    covered: Floats | None,
+) -> tuple[Pixels, str]:
+    try:
+        return paste_relight.relit_or_plain(
+            job=job, picture=picture, solid=solid, matrix=matrix, what=what, covered=covered
+        )
+    except Exception as error:  # A seam never loses the picture.
+        _failed(job, "relight", error)
+        return picture, ""
+
+
+def _not_collapsed(found: Fit, start: Floats) -> Fit | str:
+    """`found`, or why it is no line-up: one that shrinks the product to (nearly) a point."""
+    share = scale_of(found.matrix) / scale_of(start)
+    if share < LEAST_FIT_SHARE:
+        return f"the line-up shrank the product to {share:.2f} of the laid size"
+    return found
+
+
+def _closer_line_up(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> Fit | str:
+    """`_line_up`; for a product laid small, again on an enlarged cut of the drawing around
+    where `start` lays it, the fit brought back to frame pixels."""
+    found = _line_up(photo, body, scene, start)
+    scale = scale_of(start)
+    if not isinstance(found, str) or scale >= SMALL_SCALE:
+        return found
+    ys, xs = np.nonzero(body)
+    corners = floats([[xs.min(), ys.min()], [xs.max() + 1, ys.max() + 1]])
+    (left, top), (right, bottom) = corners @ start[:, :2].T + start[:, 2]
+    side = 3 * max(right - left, bottom - top)
+    middle_x, middle_y = (left + right) / 2, (top + bottom) / 2
+    height, width = scene.shape[:2]
+    x0, y0 = max(0, round(middle_x - side / 2)), max(0, round(middle_y - side / 2))
+    x1, y1 = min(width, round(middle_x + side / 2)), min(height, round(middle_y + side / 2))
+    if x1 - x0 < 16 or y1 - y0 < 16:
+        return found
+    times = min(MOST_ENLARGE, 1 / scale)
+    cut = cv2.resize(scene[y0:y1, x0:x1], None, fx=times, fy=times, interpolation=cv2.INTER_CUBIC)
+    to_cut = floats([[times, 0, -times * x0], [0, times, -times * y0]])
+    start_cut = np.hstack(
+        [to_cut[:, :2] @ start[:, :2], (to_cut[:, :2] @ start[:, 2] + to_cut[:, 2])[:, None]]
+    )
+    closer = _line_up(photo, body, np.ascontiguousarray(cut), floats(start_cut))
+    if isinstance(closer, str):
+        return f"{found}; enlarged: {closer}"
+    back = floats(
+        np.hstack([closer.matrix[:, :2] / times, (closer.matrix[:, 2] / times + [x0, y0])[:, None]])
+    )
+    return Fit(back, closer.error / times, closer.points)
+
+
+def _matched_anywhere(photo: Pixels, body: Pixels, scene: Pixels) -> Floats | None:
+    """A rough fit of the photo's product body anywhere in the drawing from matching points,
+    with no guess of where it was laid; None when too few points agree."""
+    sift = cv2.SIFT.create(nfeatures=MOST_SIFT_POINTS, contrastThreshold=SIFT_CONTRAST)
+    photo_points, photo_descriptors = sift.detectAndCompute(
+        cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY), cv2.dilate(body, np.ones((25, 25), np.uint8))
+    )
+    scene_points, scene_descriptors = sift.detectAndCompute(
+        cv2.cvtColor(scene, cv2.COLOR_BGR2GRAY), None
+    )
+    if photo_descriptors is None or scene_descriptors is None or len(scene_points) < 2:
+        return None
+    pairs = cv2.BFMatcher().knnMatch(photo_descriptors, scene_descriptors, k=2)
+    good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < RATIO * p[1].distance]
+    if len(good) < LEAST_POINTS:
+        return None
+    sources = floats([photo_points[m.queryIdx].pt for m in good])
+    targets = floats([scene_points[m.trainIdx].pt for m in good])
+    matrix, inliers = cv2.estimateAffinePartial2D(
+        sources,
+        targets,
+        method=cv2.RANSAC,
+        ransacReprojThreshold=ANYWHERE_THRESHOLD,
+        maxIters=20000,
+        confidence=0.999,
+    )
+    if matrix is None or inliers is None or int(inliers.sum()) < LEAST_POINTS:
+        return None
+    return floats(matrix)
+
+
+def _line_up(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> Fit | str:
+    """Where the drawing's copy of the product lies near where `start` lays it, or why it can't
+    be found."""
     coarse = _coarse_place(photo, mask, scene, start)
     if coarse is None:
         return "no copy of the product found in the drawing"
@@ -277,11 +842,11 @@ def _line_up(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> _Fit 
         return "no matching points on the photo's product"
     if scene_descriptors is None or not scene_points:
         return "no matching points in the drawing"
-    where = _floats([point.pt for point in scene_points])
+    where = floats([point.pt for point in scene_points])
     sources: list[Sequence[float]] = []
     targets: list[Floats] = []
     for point, descriptor in zip(photo_points, photo_descriptors, strict=True):
-        near = np.flatnonzero(np.linalg.norm(where - _at(coarse, _floats(point.pt)), axis=1) < NEAR)
+        near = np.flatnonzero(np.linalg.norm(where - at(coarse, floats(point.pt)), axis=1) < NEAR)
         if len(near) == 0:
             continue
         distances = np.linalg.norm(scene_descriptors[near] - descriptor, axis=1)
@@ -292,7 +857,7 @@ def _line_up(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> _Fit 
         targets.append(where[near[nearest]])
     if len(sources) < LEAST_POINTS:
         return f"only {len(sources)} matching points"
-    source_array, target_array = _floats(sources), _floats(targets)
+    source_array, target_array = floats(sources), floats(targets)
     matrix, inliers = cv2.estimateAffinePartial2D(
         source_array,
         target_array,
@@ -303,11 +868,11 @@ def _line_up(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> _Fit 
     )
     if matrix is None or inliers is None or int(inliers.sum()) < LEAST_POINTS:
         return "the matching points fit no single shift and size"
-    fitted = _floats(matrix)
+    fitted = floats(matrix)
     # Over every match, not just the fit's own points, so a copy the model drew bent or
     # stretched shows as a large error.
     errors = np.linalg.norm(source_array @ fitted[:, :2].T + fitted[:, 2] - target_array, axis=1)
-    return _Fit(fitted, float(np.median(errors)), int(inliers.sum()))
+    return Fit(fitted, float(np.median(errors)), int(inliers.sum()))
 
 
 def _coarse_place(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> Floats | None:
@@ -321,13 +886,13 @@ def _coarse_place(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> 
         fy=1 / COARSE,
         interpolation=cv2.INTER_AREA,
     )
-    middle = _floats([photo.shape[1] / 2, photo.shape[0] / 2])
-    centre = _at(start, middle)
+    middle = floats([photo.shape[1] / 2, photo.shape[0] / 2])
+    centre = at(start, middle)
     reach = SLIDE // COARSE
     best_score, best = -1.0, None
     for size in SIZES:
         scale = float(start[0, 0]) * size
-        trial = _floats(
+        trial = floats(
             [
                 [scale, 0, centre[0] - scale * middle[0]],
                 [0, scale, centre[1] - scale * middle[1]],
@@ -364,45 +929,10 @@ def _coarse_place(photo: Pixels, mask: Pixels, scene: Pixels, start: Floats) -> 
             continue
         scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED, mask=template_mask)
         scores[~np.isfinite(scores)] = -1
-        _, score, _, at = cv2.minMaxLoc(scores)
+        _, score, _, where = cv2.minMaxLoc(scores)
         if score > best_score:
             best_score = score
             best = trial.copy()
-            best[0, 2] += (at[0] + x0) * COARSE - left
-            best[1, 2] += (at[1] + y0) * COARSE - top
+            best[0, 2] += (where[0] + x0) * COARSE - left
+            best[1, 2] += (where[1] + y0) * COARSE - top
     return best
-
-
-def _pasted(photo: Pixels, mask: Pixels, scene: Pixels, matrix: Floats) -> tuple[Pixels, float]:
-    """The photo's product pixels laid over the drawing at `matrix`, shifted toward the
-    drawing's light underneath; with the share of the product where the drawing was kept."""
-    height, width = scene.shape[:2]
-    scale = float(np.hypot(matrix[0, 0], matrix[1, 0]))
-    flags = cv2.INTER_AREA if scale < 0.7 else cv2.INTER_LANCZOS4
-    warped = cv2.warpAffine(photo, matrix, (width, height), flags=flags)
-    # The edge is pulled in a pixel, then softened.
-    inner = cv2.erode(mask, np.ones((3, 3), np.uint8))
-    warped_mask = cv2.warpAffine(inner, matrix, (width, height), flags=cv2.INTER_AREA)
-    alpha = (cv2.GaussianBlur(warped_mask, (0, 0), 1.0).astype(np.float32) / 255.0)[..., None]
-
-    def low(values: Floats, spread: float) -> Floats:
-        blurred = np.asarray(cv2.GaussianBlur(values, (0, 0), spread), np.float32)
-        return blurred if blurred.ndim == 3 else blurred[..., None]
-
-    spread = max(10.0, FRAME_WIDTH * LIGHT_SPREAD)
-    weight = low(alpha, spread) + 1e-3
-    scene_lab = cv2.cvtColor(scene, cv2.COLOR_BGR2LAB).astype(np.float32)
-    photo_lab = cv2.cvtColor(warped, cv2.COLOR_BGR2LAB).astype(np.float32)
-    shift = (low(scene_lab * alpha, spread) - low(photo_lab * alpha, spread)) / weight
-    lit_lab = np.clip(photo_lab + LIGHT_STRENGTH * shift, 0, 255)
-    lit = cv2.cvtColor(lit_lab.astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
-    unlike = cv2.GaussianBlur(np.abs(lit_lab - scene_lab).mean(axis=2), (0, 0), AGREE_SPREAD)
-    agree = cv2.morphologyEx(
-        (unlike < MOST_UNLIKE).astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)
-    )
-    kept = (cv2.GaussianBlur(agree, (0, 0), 2.0).astype(np.float32) / 255.0)[..., None]
-    product = alpha[..., 0] > 0.5
-    drawn_share = float((kept[..., 0][product] < 0.5).mean()) if product.any() else 0.0
-    alpha = alpha * kept
-    out = lit * alpha + scene.astype(np.float32) * (1 - alpha)
-    return np.asarray(np.clip(out, 0, 255), np.uint8), drawn_share

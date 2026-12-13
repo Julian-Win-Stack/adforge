@@ -19,6 +19,7 @@ from unittest.mock import DEFAULT, MagicMock
 from uuid import UUID
 
 import anthropic
+import cv2
 import httpx2
 import numpy as np
 import numpy.typing as npt
@@ -58,7 +59,6 @@ from gateway.types import (
 from jobs import (
     assembly,
     beat_tracking,
-    new_place,
     notices,
     on_screen_check,
     product_card,
@@ -661,6 +661,52 @@ def sharpening(
     return stand_in
 
 
+# The colour cut the cut-out model's stand-in makes: a pixel is product when its largest channel
+# differs from the background colour (the corners') by more than this.
+BACKGROUND_DIFFERENCE = 28
+# Neighbouring pixels this close (per channel) are one smooth stretch of background or shadow.
+FLOOD_STEP = 3
+# Pieces smaller than this share of the largest piece are specks.
+SPECK_SHARE = 0.03
+# Background-coloured spots inside the product smaller than this share of the picture are product.
+SMALL_HOLE_SHARE = 0.002
+
+
+def colour_cut(photo: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
+    """0 or 255 for each pixel of a plain picture (BGR): 255 where it differs from the plain
+    background. Its soft cast shadow, specks, and background enclosed by the product (inside a
+    ring) are not product."""
+    background = np.median(photo[[0, 0, -1, -1], [0, -1, 0, -1]].astype(np.float32), axis=0)
+    unlike = np.abs(photo.astype(np.float32) - background).max(axis=2) > BACKGROUND_DIFFERENCE
+    # A cast shadow fades smoothly out of the background while a product's edge is sharp, so
+    # everything reached from the picture's corners by small steps is background.
+    height, width = photo.shape[:2]
+    reached = np.zeros((height + 2, width + 2), np.uint8)
+    blurred = cv2.GaussianBlur(photo, (0, 0), 1.0)
+    step = (FLOOD_STEP,) * 3
+    for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
+        if not reached[y + 1, x + 1]:
+            flags = 4 | cv2.FLOODFILL_MASK_ONLY | (255 << 8)
+            cv2.floodFill(blurred, reached, (x, y), (0, 0, 0), step, step, flags)
+    unlike &= reached[1:-1, 1:-1] == 0
+    mask = cv2.morphologyEx(
+        unlike.astype(np.uint8) * 255, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)
+    )
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8))
+    if count <= 1:
+        return np.asarray(mask, np.uint8)
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    kept = np.isin(labels, 1 + np.flatnonzero(areas > SPECK_SHARE * areas.max()))
+    holes = (~kept).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
+    for label in range(1, count):
+        x, y, w, h, area = stats[label]
+        enclosed = x > 0 and y > 0 and x + w < width and y + h < height
+        if enclosed and area < SMALL_HOLE_SHARE * kept.size:
+            kept[labels == label] = True
+    return kept.astype(np.uint8) * 255
+
+
 class StandInCutOut:
     """Takes the cut-out model's place: marks as product (255) what differs from the picture's
     plain background colour, the way a plain photo was cut before the model, or gives what
@@ -683,7 +729,7 @@ class StandInCutOut:
             mask = self.answer(picture)
         else:
             bgr = np.ascontiguousarray(np.asarray(picture.convert("RGB"), np.uint8)[:, :, ::-1])
-            mask = np.where(new_place.product_mask(bgr) > 0, 255, 0).astype(np.uint8)
+            mask = colour_cut(bgr)
         self.held.append((start, time.monotonic()))
         return mask
 
