@@ -42,6 +42,10 @@ SCALES = tuple(round(0.94 + 0.01 * i, 2) for i in range(13))
 SHIFTS = range(-6, 7)
 MOST_SCALE_OFF = 0.02
 MOST_SHIFT = 2
+# A product with print or texture inside has edges everywhere, so a shifted outline can sit on
+# edges as well as the true one: a best fit away from no change still passes when no change
+# fits within this (mean outline distance, px) of it.
+SCORE_SLACK = 0.15
 # The outline's points: their median distance to the nearest relit edge, and the share farther
 # than FAR, may not exceed what the plain paste itself scores by more than these.
 MEDIAN_SLACK = 1.0
@@ -85,19 +89,26 @@ class Fit:
     far: float
     paste_median: float
     paste_far: float
+    # Mean outline distance (px, capped) at the best fit and at no change.
+    best_score: float = 0.0
+    rest_score: float = 0.0
 
     @property
     def kept(self) -> bool:
-        return (
+        near = (
             abs(self.scale - 1) <= MOST_SCALE_OFF + 1e-6
             and max(abs(self.dx), abs(self.dy)) <= MOST_SHIFT
+        )
+        return (
+            (near or self.rest_score - self.best_score <= SCORE_SLACK)
             and self.median <= self.paste_median + MEDIAN_SLACK
             and self.far <= self.paste_far + FAR_SLACK
         )
 
     def said(self) -> str:
         return (
-            f"outline best fit at scale {self.scale:.2f}, shift {self.dx},{self.dy} px; at no "
+            f"outline best fit at scale {self.scale:.2f}, shift {self.dx},{self.dy} px "
+            f"(mean {self.best_score:.2f} px, no change {self.rest_score:.2f}); at no "
             f"change {self.median:.1f} px median off the relit edges, {self.far:.0%} of it "
             f"farther than {FAR:.0f} px (the plain paste: {self.paste_median:.1f} px, "
             f"{self.paste_far:.0%})"
@@ -166,7 +177,7 @@ def prompt_for(product: str) -> str:
     )
 
 
-def relight(scene: Pixels, solid: Pixels, prompt: str, draw: Draw = fal_draw) -> Relit | str:
+def relight(scene: Pixels, solid: Pixels, prompt: str, draw: Draw | None = None) -> Relit | str:
     """`scene` (BGR, frame-sized) with the pasted product `solid` (0-255, frame-sized) relit;
     or why not. Only the product grown by its margin is taken back; the outline test decides
     whether the relight is kept at all."""
@@ -174,9 +185,12 @@ def relight(scene: Pixels, solid: Pixels, prompt: str, draw: Draw = fal_draw) ->
         return "no pasted product to relight"
     x0, y0, x1, y1 = crop_box(solid)
     crop = scene[y0:y1, x0:x1]
-    sent = cv2.resize(crop, SENT_SIZE, interpolation=cv2.INTER_LANCZOS4)
+    sent: Pixels = np.asarray(
+        cv2.resize(crop, SENT_SIZE, interpolation=cv2.INTER_LANCZOS4), np.uint8
+    )
     buffer = io.BytesIO()
     PIL.Image.fromarray(np.ascontiguousarray(sent[:, :, ::-1])).save(buffer, "PNG")
+    draw = draw or fal_draw
     made: Relit | None = None
     for tries, asked in enumerate((prompt, prompt + KEEP_MATERIAL), start=1):
         try:
@@ -205,7 +219,9 @@ def take_back(
     to the scene's. The outline fit is measured on the crop."""
     x0, y0, x1, y1 = box
     crop = scene[y0:y1, x0:x1]
-    relit = cv2.resize(back, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+    relit: Pixels = np.asarray(
+        cv2.resize(back, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA), np.uint8
+    )
     mask = solid[y0:y1, x0:x1]
     fit = outline_fit(crop, relit, mask)
     ys, xs = np.nonzero(mask > 127)
@@ -250,7 +266,7 @@ def _edges(picture: Pixels) -> Pixels:
     soft = cv2.GaussianBlur(picture, (0, 0), 1.0)
     found = np.zeros(picture.shape[:2], np.uint8)
     for channel in cv2.split(soft):
-        found |= cv2.Canny(channel, 30, 90)
+        found |= np.asarray(cv2.Canny(channel, 30, 90), np.uint8)
     return found
 
 
@@ -268,7 +284,7 @@ def _distances(edges: Pixels, points: npt.NDArray[np.float32]) -> npt.NDArray[np
     h, w = far.shape
     xs = np.clip(np.round(points[:, 0]).astype(int), 0, w - 1)
     ys = np.clip(np.round(points[:, 1]).astype(int), 0, h - 1)
-    return far[ys, xs]
+    return np.asarray(far[ys, xs], np.float32)
 
 
 def outline_fit(before: Pixels, relit: Pixels, mask: Pixels) -> Fit:
@@ -294,7 +310,10 @@ def outline_fit(before: Pixels, relit: Pixels, mask: Pixels) -> Fit:
                     best = (score, scale, dx, dy)
     at_rest = _distances(relit_edges, points)
     pasted = _distances(_edges(before), points)
+    rest = float(np.minimum(at_rest, 10.0).mean())
     return Fit(
+        best_score=float(best[0]),
+        rest_score=rest,
         scale=best[1],
         dx=best[2],
         dy=best[3],

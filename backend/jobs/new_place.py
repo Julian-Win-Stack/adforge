@@ -277,7 +277,9 @@ def make(
         if isinstance(made, str):
             return as_drawn(f"{why}; {made}")
         pasted_in, done, said = made
-        pasted_in, relit = relit_or_plain(job, pasted_in, done.solid, done.matrix)
+        pasted_in, relit = relit_or_plain(
+            job, pasted_in, done.solid, done.matrix, "starting picture"
+        )
         file = save_picture(
             PIL.Image.fromarray(np.ascontiguousarray(pasted_in[:, :, ::-1])),
             "new-place.png",
@@ -432,7 +434,7 @@ def make(
         sized = ABOUT_RIGHT
     if person is not None:
         person["s_done"] = warp[2] if warp else 1.0
-    pasted, relit = relit_or_plain(job, pasted, body, matrix)
+    pasted, relit = relit_or_plain(job, pasted, body, matrix, "starting picture")
     file = save_picture(
         PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1])),
         "new-place.png",
@@ -996,7 +998,7 @@ def _end_over_stand_in(
     if isinstance(made, str):
         return f"{why}; {made}"
     pasted, done, said = made
-    pasted, relit = relit_or_plain(job, pasted, done.solid, done.matrix)
+    pasted, relit = relit_or_plain(job, pasted, done.solid, done.matrix, name)
     picture = PIL.Image.fromarray(np.ascontiguousarray(pasted[:, :, ::-1]))
     return (
         save_picture(picture, name),
@@ -1073,7 +1075,7 @@ def find_and_paste(
         out, matrix, sizing = _resized(
             photo_key, own, body, scene, anyway, fit.matrix, true_scale, loose=True
         )
-        out, relit = relit_or_plain(job, out, body, matrix)
+        out, relit = relit_or_plain(job, out, body, matrix, name)
         sizing = dataclasses.replace(sizing, relit=relit)
         picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
         return save_picture(picture, name), matrix, f"{fitted_how}, after: {why}", sizing
@@ -1081,7 +1083,7 @@ def find_and_paste(
     out, matrix, sizing = _resized(
         photo_key, own, body, scene, pasted, found.matrix, true_scale, loose=False
     )
-    out, relit = relit_or_plain(job, out, body, matrix)
+    out, relit = relit_or_plain(job, out, body, matrix, name)
     sizing = dataclasses.replace(sizing, relit=relit)
     picture = PIL.Image.fromarray(np.ascontiguousarray(out[:, :, ::-1]))
     return save_picture(picture, name), matrix, how, sizing
@@ -2181,7 +2183,7 @@ RELIT = (
 
 
 def relit_or_plain(
-    job: Job | None, pasted: Pixels, solid: Pixels, matrix: Floats
+    job: Job | None, pasted: Pixels, solid: Pixels, matrix: Floats, what: str
 ) -> tuple[Pixels, str]:
     """Prototype (relight): `pasted` with its pasted product (the photo's `solid` laid by
     `matrix`) relit to the picture's light (`relight.relight`), and what was done in plain
@@ -2195,32 +2197,34 @@ def relit_or_plain(
         (pasted.shape[1], pasted.shape[0]),
         flags=cv2.INTER_LINEAR,
     )
-    laid = np.where(np.asarray(laid) > 127, 255, 0).astype(np.uint8)
+    laid_mask: Pixels = np.where(np.asarray(laid) > 127, 255, 0).astype(np.uint8)
     look = (job.product.product_look if job is not None else "") or ""
     try:
-        made = relight.relight(pasted, laid, relight.prompt_for(look))
+        made = relight.relight(pasted, laid_mask, relight.prompt_for(look))
     except Exception as error:
         logger.exception("Relight failed")
         made = f"the relight failed ({type(error).__name__}: {error})"
     if isinstance(made, str) or not made.kept:
-        why = (
-            made
-            if isinstance(made, str)
-            else f"the relight moved the outline or tinted the product: {made.said()}"
-        )
+        if isinstance(made, str):
+            why = made
+        elif not made.fit.kept:
+            why = f"refused by the outline test: {made.said()}"
+        else:
+            why = f"refused by the tint test: {made.said()}"
         if job is not None:
             notices.post_notice(
                 job,
                 notices.NEW_PLACE_RELIGHT_DROPPED,
-                f"The pasted product was not relit, the plain paste was kept: {why}.",
+                f"{what}: the pasted product was not relit, the plain paste was kept: {why}.",
                 Message.Level.PROBLEM,
             )
-        return pasted, f"not relit, plain paste kept: {why}"
+        return pasted, f"the pasted product was not relit (the plain paste was kept): {why}"
     if job is not None:
         notices.post_notice(
             job,
             notices.NEW_PLACE_RELIT,
-            f"The pasted product was relit (${relight.COST_USD * made.tries:.2f}): {made.said()}.",
+            f"{what}: the pasted product was relit (${relight.COST_USD * made.tries:.2f}): "
+            f"{made.said()}.",
             Message.Level.INFO,
         )
     return made.pixels, RELIT
