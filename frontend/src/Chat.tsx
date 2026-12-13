@@ -19,6 +19,7 @@ import {
   type Attachment,
   type Message,
   type CardState,
+  type PlanCard,
   type PlanCardAnswer,
   type PlanCardChanges,
   type PlanCardDraft,
@@ -30,6 +31,7 @@ import {
 } from "./api";
 import { AdsPanel, isNarrow, type EarlierAsk, type PanelAd } from "./AdsPanel";
 import { LatestVersionsBox, ideaTitles } from "./FinishedAd";
+import { OtherIdeas, changeIdeaText, ideasLeft, makeIdeaText, type IdeaAsks } from "./PlanCard";
 import { latestVersions, onlyInBox } from "./latestVersions";
 import { MarkFixPanel, type MarkFixSource } from "./MarkFixPanel";
 import { MorePhotosPanel, PagePanel } from "./PagePanel";
@@ -485,6 +487,15 @@ export function Chat({
     if (limit) setFreeAds(limit);
   }
 
+  /** A tap on an idea's button under an answered card posts the owner's own message. */
+  const ideaAsks: IdeaAsks = { onMake: makeIdea, onChange: changeIdea };
+  async function makeIdea(card: PlanCard, index: number) {
+    await send(makeIdeaText(index, ideaTitle(card, index)), []);
+  }
+  async function changeIdea(card: PlanCard, index: number, words: string) {
+    await send(changeIdeaText(index, ideaTitle(card, index), words), []);
+  }
+
   /** Answers a plan card, and shows the owner's message saying what was chosen at once. */
   async function answerCard(card: number, answer: PlanCardAnswer) {
     ownerSent();
@@ -547,6 +558,9 @@ export function Chat({
   // last words are still the newest; a scene still being made means the run goes on.
   const makingScene = cards.some((card) => card.making !== null);
   const unansweredPlan = [...cardStates.values()].includes("open");
+  // The newest answered Ideas card's ideas with no ad yet (spec #1634): each button posts the
+  // owner's own message, which the agent reads like a typed one.
+  const leftIdeas = ideasLeft(messages, cardStates, cardAnswers);
   const openCard = [...messages]
     .reverse()
     .find((message) => message.plan_card && cardStates.get(message.plan_card.id) === "open");
@@ -724,7 +738,7 @@ export function Chat({
     cards.flatMap((card) => card.clips.map((clip) => [clip.file, clip.picture])),
   );
 
-  const latestBox = latest && (
+  const latestBox = latest && [
     <li key={`latest-versions-${latest.newest}`} className="message latest-versions-message">
       <LatestVersionsBox
         box={latest}
@@ -735,8 +749,14 @@ export function Chat({
           onOpen: () => openAds(ad),
         })}
       />
-    </li>
-  );
+    </li>,
+    // The ideas left on the card, where the owner is once an ad is done.
+    leftIdeas && (
+      <li key={`other-ideas-${leftIdeas.card.id}`} className="message other-ideas-message">
+        <OtherIdeas ideas={leftIdeas} asks={ideaAsks} limit={freeAds} />
+      </li>
+    ),
+  ];
   // A message whose only video is in the box leaves no row; it is dropped after notices are
   // joined and grouped, so the notices on either side of it stay apart as before.
   const onlyBoxed = new Set(
@@ -814,6 +834,8 @@ export function Chat({
         }}
         onRefresh={() => pollNow.current()}
         freeAds={freeAds}
+        ideasLeft={message.plan_card?.id === leftIdeas?.card.id ? leftIdeas : null}
+        ideaAsks={ideaAsks}
       />
     );
   };
@@ -894,7 +916,7 @@ export function Chat({
 
               <ol aria-label="Conversation" className="messages">
                 {conversation.flatMap((entry, at) => [
-                  ...(at === boxAt ? [latestBox] : []),
+                  ...(at === boxAt && latestBox ? latestBox : []),
                   entryRow(entry),
                 ])}
                 {boxAt === -1 && latestBox}
@@ -1044,6 +1066,10 @@ export function Chat({
       </OpenOfferPage.Provider>
     </AskForMoreAds.Provider>
   );
+}
+
+function ideaTitle(card: PlanCard, index: number): string {
+  return card.questions.find((question) => question.key === "plan")?.choices[index]?.title ?? "";
 }
 
 /** How each plan card stands, by its id, from the whole chat rather than from when its

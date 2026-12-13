@@ -10,7 +10,7 @@ import {
   type PlanCardDraft,
   type FreeAdsLimit,
 } from "./api";
-import { PlanCardView } from "./PlanCard";
+import { PlanCardView, withAsks, type IdeaAsks, type IdeasLeft } from "./PlanCard";
 import { wordCount } from "./PagePanel";
 import { useWaitingLook, WaitingMessage } from "./WaitingMessage";
 import { AgentProse } from "./AgentProse";
@@ -38,6 +38,8 @@ export function ChatMessage({
   freeAds = null,
   handedOver = false,
   onHandedOver,
+  ideasLeft = null,
+  ideaAsks,
 }: {
   message: Message;
   sessionId: string | null;
@@ -57,6 +59,10 @@ export function ChatMessage({
   onRefresh: () => void;
   /** What the chat's owner may still start in it under the free ad limit, or null. */
   freeAds?: FreeAdsLimit | null;
+  /** The ideas of the chat's newest answered Ideas card that have no ad yet, on its message,
+   * and what their buttons do. */
+  ideasLeft?: IdeasLeft | null;
+  ideaAsks?: IdeaAsks;
   /** This message's Ideas card takes the place of the card the agent was writing: its words
    * stay put and only its controls fade in. */
   handedOver?: boolean;
@@ -123,6 +129,7 @@ export function ChatMessage({
                 onChangeIdeas={(changes) => changeCard(message.plan_card!.id, changes)}
                 onDraft={(draft) => keepCardDraft?.(message.plan_card!.id, draft)}
                 limit={freeAds}
+                more={ideasLeft && ideaAsks ? withAsks(ideasLeft, ideaAsks) : null}
                 onGiftBox={
                   sessionId === null
                     ? undefined

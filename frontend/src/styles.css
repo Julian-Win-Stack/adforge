@@ -1746,6 +1746,27 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   font-weight: 500;
 }
 
+/* An idea an ad was started from, on an answered card: quiet, beside its name. */
+.plan-card-made {
+  color: var(--text-3);
+  font-size: var(--font-size-12);
+}
+
+/* On an idea with no ad yet: the main of its two buttons reads in Ember words, its edge and
+   ground stay as the other pills. */
+.plan-card-shots-toggle.plan-card-make-too {
+  color: var(--accent-text);
+}
+
+.plan-card-shots-toggle.plan-card-make-too:disabled {
+  color: var(--text-3);
+  opacity: 0.7;
+}
+
+.plan-card-offer-problem {
+  grid-column: 2 / -1;
+}
+
 .plan-card-change {
   display: grid;
   grid-column: 2 / -1;
@@ -1777,6 +1798,12 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   align-items: center;
   justify-content: space-between;
   gap: 4px 12px;
+}
+
+.plan-card-change-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .plan-card-change-close {
@@ -2155,6 +2182,47 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
 .plan-card-summary strong {
   color: var(--text);
   font-weight: 500;
+}
+
+.plan-card-summary-more {
+  color: var(--accent-text);
+}
+
+/* Under the Latest versions box (spec #1634): one line saying how many ideas of the answered
+   card have no ad yet, and those ideas in the card's frame once opened. */
+.other-ideas {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 600px;
+  min-width: 0;
+}
+
+.other-ideas-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 2px;
+  color: var(--text-2);
+  font-size: var(--font-size-14);
+}
+
+.other-ideas-line strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.other-ideas-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-18);
+  background: var(--box-ground);
+  box-shadow: var(--shadow-box);
 }
 
 .plan-card-replaced {
