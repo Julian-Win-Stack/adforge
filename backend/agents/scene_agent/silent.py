@@ -291,7 +291,9 @@ class PhotoFit(BaseModel):
         # rule (#1646), when the finder finds it.
         ruling = {
             **ruling,
-            **small_in_frame.measured_real_product(scene.job, fitted.file, original.file),
+            **small_in_frame.measured_real_product(
+                scene.job, fitted.file, original.file, scene.number
+            ),
         }
         return keep_picture(
             call,

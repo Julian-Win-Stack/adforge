@@ -13,7 +13,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from agents.scene_prompts import PUSH_IN, ClipMove
-from jobs import product_guides
+from chat.models import Message
+from jobs import notices, product_guides
 from jobs.models import Job
 from jobs.tiny_product import VIDEO_FACT, job_is_tiny
 
@@ -97,10 +98,11 @@ def holds_real_product(ruling: Mapping[str, object] | None) -> bool:
     return (ruling or {}).get(REAL_PRODUCT) is True
 
 
-def measured_real_product(job: Job, picture: str, photo: str) -> dict[str, object]:
-    """The ruling keys for a starting picture fitted from the shop photo `photo`: the real
-    product's mark and its main part's height, found by the drawn-product finder (paid once).
-    Empty when it is not found or the finder fails; never raises but on a pause."""
+def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dict[str, object]:
+    """The ruling keys for scene `scene`'s starting picture fitted from the shop photo `photo`:
+    the real product's mark and its main part's height, found by the drawn-product finder (paid
+    once). Empty when it is not found, or the finder fails (with a notice); never raises but on
+    a pause."""
     # Imported here: agents.pause imports the drawing modules that call this one.
     from agents.pause import StoppedByPause
 
@@ -113,6 +115,14 @@ def measured_real_product(job: Job, picture: str, photo: str) -> dict[str, objec
         raise
     except Exception as error:
         logger.warning("Real product not measured in %s: %s", picture, error)
+        notices.post_notice(
+            job,
+            notices.REAL_PRODUCT_NOT_MEASURED,
+            f"Scene {scene}'s fitted shop photo wasn't measured for the real product, so it is "
+            f"not refused an unpinned clip: {error}.",
+            Message.Level.PROBLEM,
+            scene=scene,
+        )
         return {}
     return {
         REAL_PRODUCT: True,

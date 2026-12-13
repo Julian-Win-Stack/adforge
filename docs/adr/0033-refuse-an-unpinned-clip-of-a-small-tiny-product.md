@@ -14,7 +14,7 @@ such shots unpinned (45 and 57 px of a 2048 px picture), and the cross was thin 
 in both.
 
 Now `film` refuses that call, before anything is sent, paid or counted as a try, when all of
-these hold (`backend/agents/one_agent_filming.py:FilmScene._refuse_a_thinning_clip`):
+these hold (`backend/agents/one_agent_filming.py:FilmScene._refuse_an_unpinned_clip`):
 
 - the product is tiny (main part under 30 mm, `jobs/tiny_product.py:is_tiny`);
 - the starting picture's kept ruling measures the main part under 4.5% of the picture's height

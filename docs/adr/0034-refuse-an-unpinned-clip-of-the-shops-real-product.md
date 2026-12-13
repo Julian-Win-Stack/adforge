@@ -17,7 +17,7 @@ Now a starting picture whose ruling has `real_product: true` gets, with its answ
 of the tiny-product line, the fact (`agents/scene_agent/small_in_frame.py:REAL_PRODUCT_FILM_FACT`).
 `film` from it with no **pinned last frame** is refused before anything is sent, paid or
 counted as a try, with "Not filmed, nothing was charged." and the fact
-(`agents/one_agent_filming.py:FilmScene._refuse_a_thinning_clip`). The size of the product
+(`agents/one_agent_filming.py:FilmScene._refuse_an_unpinned_clip`). The size of the product
 doesn't matter, and neither does whether it is tiny. The ways around are ADR 0033's: a pinned
 last frame (an end picture, or a push in to a close frame), `TINY_FILM_BLOCK=0` (turns both
 refusals off; the fact stays), and an archived-clip replay. Every refusal is recorded as the
@@ -28,7 +28,8 @@ Producer reads (`picture_check.told`). Today one kind of picture gets it: a shop
 the frame by `use_shop_photo` (crop or extend) in which the drawn-product finder finds the
 product, with the shop photo as its reference (`small_in_frame.measured_real_product`). The
 same call keeps the main part's height and the picture's on the ruling. Not found, or a failed
-find, marks nothing and fails nothing. Pasted pictures and their edits get the mark with the
+find, marks nothing and fails nothing; a failed find is recorded as the developer notice
+`real_product_not_measured`. Pasted pictures and their edits get the mark with the
 rest of spec #1640.
 
 This refusal is in the truth group of AGENTS.md ("What the Producer is told or refused"): the
@@ -40,7 +41,9 @@ ways out.
 
 - **Only for tiny products**, as ADR 0033: the real product turned into a look-alike in 2 of 2
   unpinned clips whatever its size.
-- **Telling only**: the tiny rule showed the Producer films unpinned after being told twice.
+- **Telling only**: no real-product run tested telling alone. The tiny rule's runs showed the
+  Producer films unpinned after being told twice, and here an unpinned clip costs the very
+  thing the shot is for.
 
 ## What would change our mind
 

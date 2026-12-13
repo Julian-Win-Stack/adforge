@@ -824,7 +824,9 @@ NOTHING_FOUND = {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
 def drawn_product_found(request: Any) -> dict[str, Any]:
     """The drawn-product finder's default answer: found, but not in a fitted shop photo, so a
     shop photo start is not marked as holding the real product (and refused an unpinned clip,
-    #1646) unless a test scripts the finder (tests/test_real_product_film_block.py)."""
+    #1646) unless a test scripts the finder (tests/test_real_product_film_block.py).
+    Deliberately unlike live, where a crop's product is almost always found: the older tests
+    film shop-photo starts unpinned to test other things."""
     searching = request.handoff.model_dump().get("searching")
     if searching == small_in_frame.SEARCHING_REAL_PRODUCT:
         return NOTHING_FOUND

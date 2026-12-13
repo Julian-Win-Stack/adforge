@@ -19,7 +19,7 @@ from jobs.models import Job, ProducedItem, Product, SceneStep
 from jobs.tiny_product import VIDEO_FACT
 
 from .conftest import ScriptedProducer, picture, recorded, results_of
-from .test_close_frame_sharpening import _shop_photo_in_chat
+from .test_close_frame_sharpening import EXTEND, _shop_photo_in_chat
 from .test_one_agent_film import film
 from .test_one_agent_scene_pictures import recent_results
 from .test_scene_end_pictures import end_picture
@@ -75,11 +75,13 @@ def fitted(
     fake_model: FakeModel,
     link: str,
     found: dict[str, Any] | Exception = FOUND,
+    fit: dict[str, Any] = CROP,
 ) -> tuple[ProducedItem, str]:
-    """Library photo 2 cropped to start scene 1; the picture and the answer the Producer read."""
+    """Library photo 2 fitted (cropped by default) to start scene 1; the picture and the answer
+    the Producer read."""
     _shop_photo_in_chat(producer, fake_model, link, picture(1200, 1600, (90, 110, 130)))
     finder(fake_model, found)
-    producer.told("Use the shop photo for the scene.", ("use_shop_photo", CROP), "Fitting.")
+    producer.told("Use the shop photo for the scene.", ("use_shop_photo", fit), "Fitting.")
     if producer.steps.held:
         producer.steps.run_next()
     made = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
@@ -97,14 +99,17 @@ def blocks(api: APIClient, session_id: str) -> Any:
     return lambda: recorded(api, session_id, kind=notices.TINY_FILM_BLOCKED.name)
 
 
+@pytest.mark.parametrize("fit", [CROP, EXTEND], ids=["crop", "extend"])
 def test_a_fitted_shop_photo_is_measured_told_and_refused_an_unpinned_clip(
     producer: ScriptedProducer,
     fake_model: FakeModel,
     product_page_url: str,
     blocks: Any,
     session_id: str,
+    fit: dict[str, Any],
 ) -> None:
-    made, answer = fitted(producer, fake_model, product_page_url)
+    made, answer = fitted(producer, fake_model, product_page_url, fit=fit)
+    assert (made.sent or {})["form"]["how"] == ("cropped" if fit is CROP else "extended")
     ruling = made.ruling or {}
     assert ruling["real_product"] is True
     assert ruling["picture_height_px"] == 1920
@@ -150,11 +155,21 @@ def test_a_fitted_photo_whose_product_is_not_found_is_kept_untold_and_filmed(
     product_page_url: str,
     blocks: Any,
     found: dict[str, Any] | Exception,
+    api: APIClient,
+    session_id: str,
 ) -> None:
     made, answer = fitted(producer, fake_model, product_page_url, found)
     ruling = made.ruling or {}
     assert "real_product" not in ruling and "product_height_px" not in ruling
     assert FACT not in answer
+    # A failed find is recorded; not found is a plain answer, recorded by nothing.
+    failures = recorded(api, session_id, kind=notices.REAL_PRODUCT_NOT_MEASURED.name)
+    if isinstance(found, Exception):
+        [(_, text)] = failures
+        assert "Scene 1's fitted shop photo wasn't measured" in text
+        assert "the finder failed" in text
+    else:
+        assert not failures
 
     assert filmed(producer, move="action").startswith("Started filming")
     assert not blocks()
