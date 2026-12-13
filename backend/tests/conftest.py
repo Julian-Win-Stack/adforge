@@ -56,6 +56,7 @@ from gateway.types import (
 from jobs import (
     assembly,
     beat_tracking,
+    body_measure,
     notices,
     on_screen_check,
     product_card,
@@ -768,6 +769,8 @@ def fake_model(
     fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
     fake.answer_unscripted(product_look.BOX_PURPOSE, lambda _: DRAWN_PRODUCT_FOUND)
     fake.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
+    # No person wears or holds the product in a picture, unless a test says.
+    fake.answer_unscripted(body_measure.PURPOSE, lambda _: NO_PERSON_MEASURED)
     with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
 
@@ -816,6 +819,18 @@ LOOK_WRITTEN = {
 }
 # The look test's calls, answered for every test that doesn't script them: the product fills
 # the test picture's middle and is drawn as it really is, so the first round passes.
+NO_PERSON_MEASURED = {
+    "person": "none",
+    "product_on": "none",
+    "product_box": None,
+    "longest_side_readable": False,
+    "readable_why": "no person wears or holds the product",
+    "pupils": None,
+    "neck": None,
+    "knuckles": None,
+    "fingertip": None,
+    "face": None,
+}
 DRAWN_PRODUCT_FOUND = {"box": {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}}
 LOOK_MATCHES = {
     **{part: {"same": True, "what_differs": ""} for part in product_look.COMPARED_PARTS},

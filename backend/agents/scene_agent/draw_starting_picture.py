@@ -20,6 +20,7 @@ from gateway.types import BlockedBySafetyFilter, Image
 from jobs import (
     as_the_product,
     cut_and_send,
+    drawn_size,
     face_swap,
     library_items,
     notices,
@@ -391,15 +392,23 @@ def draw_starting_picture(
     redrawn = product_redraw.on_product_flag(
         scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
     )
+    kept_form = asdict(form) if isinstance(form, PictureEdit) else form.model_dump()
+    # A fresh drawing next to a person is brought to the product's true size (spec #1640
+    # part 5.8); an edit keeps the size of the picture it edits.
+    sized = drawn_size.size_drawn(scene.job, redrawn.file) if editing is None else None
+    told: tuple[str, ...] = (redrawn.line,) if redrawn.line else ()
+    if sized is not None:
+        kept_form = {**kept_form, "body_size": sized.record}
+        told += (sized.line,) if sized.line else ()
     return keep_picture(
         call,
-        redrawn.file,
+        sized.file if sized is not None else redrawn.file,
         prompt=prompt,
         window=window,
         ruling=redrawn.ruling,
         photos=photos,
         colour=colour,
-        form=asdict(form) if isinstance(form, PictureEdit) else form.model_dump(),
+        form=kept_form,
         step=step,
         previous_picture=previous_picture,
         editing=editing,
@@ -408,7 +417,7 @@ def draw_starting_picture(
         shop_model_redraw=bool(
             shop_models or (editing and (editing.sent or {}).get(SHOP_MODEL_REDRAW))
         ),
-        code_changes=code_changes + ((redrawn.line,) if redrawn.line else ()),
+        code_changes=code_changes + told,
         packaging_left_out=packaging_left_out,
         product_redraw=redrawn.record,
     )

@@ -253,6 +253,10 @@ def recorded(cx: float, cy: float, scale: float, inner: float, outer: float) -> 
     return (round(cx, 1), round(cy, 1), round(scale, 3), round(inner, 1), round(outer, 1))
 
 
+# Said when the product is within the tolerance of its true size next to the person as drawn.
+ABOUT_RIGHT = "the product is about its real size next to the person as drawn"
+
+
 def beside_person(*, rough: bool) -> str:
     """How a size next to the person is said."""
     return " next to the person as drawn" + (", measured by their thumbnail" if rough else "")
