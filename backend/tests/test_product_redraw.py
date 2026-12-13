@@ -540,7 +540,7 @@ def test_a_flagged_starting_picture_of_a_product_not_tiny_is_kept_as_drawn(
     assert len(handoffs("check_scene_picture")) == 1
     answer = recent_results(fake_model)[-1].text
     assert SAYS in answer
-    assert "Code redrew" not in answer
+    assert product_redraw.FLAGGED_LINE.format(says=SAYS) not in answer
 
 
 @NOT_TINY
@@ -560,7 +560,7 @@ def test_a_flagged_edit_of_a_product_not_tiny_is_kept_as_drawn(
 
     edited = ProducedItem.objects.filter(kind=ProducedItem.Kind.STARTING_PICTURE).latest("pk")
     assert_kept_as_drawn(edited, DRAW_PURPOSE, FLAGGED)
-    assert "Code redrew" not in recent_results(fake_model)[-1].text
+    assert product_redraw.FLAGGED_LINE.format(says=SAYS) not in recent_results(fake_model)[-1].text
 
 
 @NOT_TINY
@@ -577,7 +577,7 @@ def test_a_flagged_end_picture_of_a_product_not_tiny_is_kept_as_drawn(
 
     end = ProducedItem.objects.get(kind=ProducedItem.Kind.END_PICTURE)
     assert_kept_as_drawn(end, "make_end_picture", end_flagged)
-    assert "Code redrew" not in recent_results(fake_model)[-1].text
+    assert product_redraw.FLAGGED_LINE.format(says=SAYS) not in recent_results(fake_model)[-1].text
 
 
 @NOT_TINY
@@ -592,7 +592,7 @@ def test_a_flagged_product_shot_of_a_product_not_tiny_is_kept_as_drawn(
 
     picture = ProducedItem.objects.get(kind=ProducedItem.Kind.STARTING_PICTURE)
     assert_kept_as_drawn(picture, "draw_product_shot", FLAGGED)
-    assert "Code redrew" not in str((picture.sent or {}).get("code_changes", ""))
+    assert "code_changes" not in (picture.sent or {})
 
 
 @pytest.mark.usefixtures("scene_agent_ready", "drawing", "tiny")
