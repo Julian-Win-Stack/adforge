@@ -81,7 +81,7 @@ def of_job(job: Job) -> list[Guide]:
     is not tiny, and none when making them fails (the drawing goes on as before). Never
     raises."""
     try:
-        if not _is_tiny(job):
+        if not tiny_product.job_is_tiny(job):
             return []
         return _kept_or_made(job)
     except Exception as error:
@@ -95,7 +95,7 @@ def for_drawing(job: Job, sent: Iterable[int | None], already: int) -> list[Guid
     MOST_PICTURES, the first guide first. Never raises."""
     room = MOST_PICTURES - already
     try:
-        if room <= 0 or not _is_tiny(job):
+        if room <= 0 or not tiny_product.job_is_tiny(job):
             return []
         real = {item.number for item in as_the_product.real_photos(job)}
     except Exception as error:
@@ -114,12 +114,6 @@ def lines(guides: list[Guide], first: int) -> list[str]:
 def _failed(job: Job, text: str) -> None:
     logger.warning("Job %s: %s", job.pk, text)
     notices.post_once(job, notices.PRODUCT_GUIDE_FAILED, text)
-
-
-def _is_tiny(job: Job) -> bool:
-    """Read from the database: the look line that gives the size may have been written by
-    another step since `job.product` was loaded."""
-    return tiny_product.is_tiny(Product.objects.only("longest_side_mm").get(pk=job.product_id))
 
 
 def _photo_set(job: Job) -> str:

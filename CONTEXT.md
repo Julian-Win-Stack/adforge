@@ -358,6 +358,13 @@ _Avoid_: Scale, dimensions, category
 **Tiny product**:
 A product whose main part's longest side, as the look line's **writer** read it from the page or the photos, is above 0 and under 30 mm (`jobs/tiny_product.py:is_tiny`). No number means not tiny. For a tiny product the Producer is told, right after the Look line, that the picture model draws it exactly only in a close frame and that the video model thins it within seconds unless it is bigger in the frame or the clip's last frame is pinned. Unlike **product size**, it is a measured number, not a judged class, and it does not decide the pose.
 
+**Pinned last frame**:
+The clip ends on a given picture: an end picture (`film`'s `end_picture`), or a push in to a close frame previewed with `show_close_frame` (`film`'s `move` "push in" with `close_frame`). A pull back is not one: it ends on the wide starting picture.
+_Avoid_: Locked end, fixed ending
+
+**Small in the frame**:
+A **tiny product** whose **main part** the picture check measured under 4.5% of the starting picture's height (`agents/scene_agent/small_in_frame.py`). No measurement means not small. The picture's answer tells the Producer the size, and `film` refuses a clip of it with no **pinned last frame** (ADR 0033; `TINY_FILM_BLOCK=0` turns the refusal off).
+
 **Main part**:
 The part of the product that carries its shape (a pendant, a charm, the head of a tool), without any chain, cord or strap that leads to it. A tiny product's size and its **guides** are about the main part.
 _Avoid_: Head, body

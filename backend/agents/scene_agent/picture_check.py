@@ -69,8 +69,9 @@ picture.
 # shown to the check enlarged beside its enlarged real guides (spec #1623: on one 9 mm product
 # the whole picture held it some 35 to 60 px, and the check missed added loops and holes).
 CHECK_BELOW = 150
-# The ruling's measurement of a tiny product, in pixels. Kept for code; not told to the
-# Producer (what it is told of the size is a later ticket's).
+# The ruling's measurement of a tiny product, in pixels. Kept for code; the raw numbers are
+# left out of the ruling the Producer reads (`told`), and a small one is told in words
+# (`small_in_frame.line`).
 PRODUCT_HEIGHT = "product_height_px"
 PICTURE_HEIGHT = "picture_height_px"
 MEASURED = (PRODUCT_HEIGHT, PICTURE_HEIGHT)

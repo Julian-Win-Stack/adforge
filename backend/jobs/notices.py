@@ -228,6 +228,9 @@ PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
 # main part was not found in the picture, or finding or cutting it failed
 # (agents/scene_agent/picture_check.py).
 ENLARGED_CHECK_SKIPPED = _developer("enlarged_check_skipped")
+# A film call refused for a tiny product small in its starting picture with no pinned last frame
+# (#1630, ADR 0033): a record of the rule working, so the shots it stopped can be listed.
+TINY_FILM_BLOCKED = _developer("tiny_film_blocked", failure=False)
 # The look line passed its test on two test pictures (jobs.product_look.LookTest).
 PRODUCT_LOOK_TESTED = _developer("product_look_tested", failure=False, product_wide=True)
 # No version of the look line passed its test, or the test could not run: a version was saved.
