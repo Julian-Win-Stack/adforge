@@ -26,7 +26,16 @@ from chat.models import Message, Session
 from gateway.gateway import call_model, charged_to, edit_picture, text_step
 from gateway.types import Handoff, Image
 
-from . import job_locks, library_items, notices, page, product_card, product_options
+from . import (
+    body_measure,
+    job_locks,
+    library_items,
+    notices,
+    page,
+    product_card,
+    product_options,
+    tiny_product,
+)
 from .library import LibraryEntry, library_of
 from .models import Job, PlanCard, ProducedItem, Product, SceneStep
 from .threads import closing_its_connection
@@ -107,7 +116,9 @@ Answer each part from the photos and the page:
   "tall" or "thick".
 - proportions: the measured proportions, each as a share in words a person would use ("each
   arm is about a quarter of the height").
-- depth: a flat sheet, thin, or a solid block; how much of the side shows when it turns. When
+- depth: a flat sheet, thin, or a solid block; how much of the side shows when it turns. A
+  side face that shows in a photo taken from the front means the piece is thick: say how thick
+  against its width (as a share, "about a third of the arm's width"), not flat or thin. When
   no real photo shows a side, say that no photo shows it and write only what the photos allow.
 - edges_and_surface: the shape of ends and corners, finish, texture.
 - joins: how the parts join, every joint said exactly.
@@ -489,9 +500,32 @@ def ensure(job: Job) -> str:
             parts = test.run()
         kept = _keep_unless_ready(product, parts)
         test.report(kept)
+        if kept:
+            _size_from_photos(job)
     # A plan card shown while it was written left the owner's message to whoever saves it.
     _shown_once_planned(job)
     return look_of(Product.objects.get(pk=job.product_id))
+
+
+def _size_from_photos(job: Job) -> None:
+    """With no size from the page, keep the size read from the shop's own photos of the
+    product worn or held (`body_measure.size_from_photos`), marked as read from the photos,
+    unless a size was kept meanwhile. Not charged to an ad."""
+    if Product.objects.get(pk=job.product_id).longest_side_mm is not None:
+        return
+    with charged_to(None):
+        read = body_measure.size_from_photos(job, real_photos(job))
+    if read is None:
+        return
+    mm, record = read
+    with transaction.atomic():
+        kept = Product.objects.select_for_update().get(pk=job.product_id)
+        if kept.longest_side_mm is not None:
+            return
+        kept.longest_side_mm = mm
+        kept.longest_side_from = tiny_product.FROM_PHOTOS
+        kept.longest_side_photos = record
+        kept.save(update_fields=["longest_side_mm", "longest_side_from", "longest_side_photos"])
 
 
 def _now() -> float:
@@ -1135,4 +1169,13 @@ def clear(product: Product) -> list[str]:
     product.product_look_parts = {}
     product.product_look_status = ""
     product.longest_side_mm = None
-    return ["product_look", "product_look_parts", "product_look_status", "longest_side_mm"]
+    product.longest_side_from = ""
+    product.longest_side_photos = []
+    return [
+        "product_look",
+        "product_look_parts",
+        "product_look_status",
+        "longest_side_mm",
+        "longest_side_from",
+        "longest_side_photos",
+    ]
