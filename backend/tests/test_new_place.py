@@ -14,8 +14,10 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
+from chat.models import Session
 from gateway import catalog
 from jobs import (
+    copy_finder,
     new_place,
     paste_not_lined_up,
     paste_over_copy,
@@ -25,7 +27,10 @@ from jobs import (
     real_paste,
 )
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
+from jobs.models import Job
 from jobs.product_look import Box
+
+from .conftest import recorded, shop_owner, signed_in_client
 
 WHITE = (255, 255, 255)
 SIZE = 600
@@ -1035,6 +1040,8 @@ def test_a_seam_b_that_raises_keeps_the_paste(monkeypatch: pytest.MonkeyPatch) -
     result = made(photo, true_size=True)
 
     assert result.lined_up and result.sized == "" and result.warp is None
+    # The size the photo was laid at is still its true size.
+    assert result.true_scale == pytest.approx(truth[0, 0])
     assert the_same_print(result, photo, product, truth)
 
 
@@ -1191,3 +1198,46 @@ def test_paste_again_pastes_the_saved_body_at_a_given_place(
     assert (
         new_place.paste_again("missing.png", source.body_mask, file, closer, name="x.png") is None
     )
+
+
+@pytest.fixture
+def job(db: None) -> Job:
+    return Job.start(Session.objects.create(owner=shop_owner()))
+
+
+def test_a_seam_that_raises_in_an_ad_is_recorded_and_the_copy_finder_is_the_default(
+    monkeypatch: pytest.MonkeyPatch, job: Job
+) -> None:
+    photo, _ = nothing_lines_up(monkeypatch)
+    seam_a = Recorder(ValueError("bad fit"))
+    monkeypatch.setattr(paste_not_lined_up, "paste_not_lined_up", seam_a)
+    photo_key = saved(photo)
+
+    result = new_place.make(job, photo_key, PLACE, SHARE, CENTRE_Y)
+
+    assert not result.lined_up and result.note.endswith("the loose paste failed (ValueError)")
+    finder = seam_a.calls[0]["locate"]
+    assert finder.func is copy_finder.locate and finder.args == (job, photo_key)
+    (said,) = recorded(signed_in_client(), str(job.session.pk), kind="new_place_step_failed")
+    assert said[1] == (
+        "Pasting the real product: the loose paste failed (ValueError: bad fit); the picture "
+        "was kept as it was before that step."
+    )
+
+
+def test_a_later_picture_whose_photo_cant_be_cut_out_gives_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, source = a_pasted_source(monkeypatch)
+
+    def broken(_: Any) -> Any:
+        raise MemoryError("no room")
+
+    monkeypatch.setattr(product_cut_out, "infer", broken)
+    monkeypatch.setattr(product_cut_out, "soft_mask", lambda _key: broken(None))
+
+    again = new_place.find_and_paste(
+        source.photo, source.body_mask, saved(scene()), floats(source.matrix), name="x.png"
+    )
+
+    assert again == "the photo's product could not be cut out (MemoryError)"

@@ -412,7 +412,7 @@ def make(
         ),
     )
     if isinstance(sizing, str):
-        sizing = paste_size.Unchanged()
+        sizing = paste_size.Unchanged(true_scale=laid if true_size else None)
     warp: tuple[float, ...] | None = None
     if isinstance(sizing, paste_size.CannotResize):
         instead = stand_in(
@@ -486,7 +486,11 @@ def find_and_paste(
         body = product_cut_out.open_mask(body_key)
     except PixelsNotPasted, OSError:
         return "a file could not be opened"
-    soft, _ = product_cut_out.body_of(photo_key)
+    try:
+        soft, _ = product_cut_out.body_of(photo_key)
+    except Exception as error:  # The model's drawing is kept, with the reason.
+        logger.exception("The photo's cut-out failed")
+        return f"the photo's product could not be cut out ({type(error).__name__})"
     scene = bgr(drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS))
 
     def kept(
@@ -606,7 +610,7 @@ def find_and_paste(
         ),
     )
     if isinstance(sizing, str):
-        sizing = paste_size.Unchanged()
+        sizing = paste_size.Unchanged(true_scale=true_scale)
     warp: tuple[float, ...] | None = None
     if isinstance(sizing, paste_size.CannotResize):
         instead = stand_in(
