@@ -164,6 +164,8 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "make_end_picture": "gpt-image-2.5-sunburst",
     "collect_broll_clip": "creatify/boreal-h3",
     "make_music": "fal-ai/lyria3/pro",
+    # The real product pasted into a drawn picture, relit to the picture's light (#1640 part 6).
+    "relight_pasted_product": "fal-ai/nano-banana-pro/edit",
 }
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it
@@ -326,6 +328,16 @@ def example_pictures_cost_usd(model: str, pictures: int, free: int) -> Decimal:
 
 def music_cost_usd(model: str) -> Decimal:
     return PRICE_PER_MUSIC_TRACK[model]
+
+
+# US dollars per picture relit, from fal's Nano Banana Pro edit model page.
+PRICE_PER_RELIT_PICTURE: dict[str, Decimal] = {
+    "fal-ai/nano-banana-pro/edit": Decimal("0.15"),
+}
+
+
+def relight_cost_usd(model: str) -> Decimal:
+    return PRICE_PER_RELIT_PICTURE[model]
 
 
 # The picture model draws at any size whose sides are multiples of this, no longer than

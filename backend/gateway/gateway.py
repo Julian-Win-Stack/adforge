@@ -67,9 +67,12 @@ from .types import (
     PictureEditHandoff,
     PictureProvider,
     PictureQuality,
+    PictureRelighter,
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
+    RelightFailed,
+    RelightHandoff,
     ToolInputSoFar,
     ToolRequest,
     ToolSpec,
@@ -265,6 +268,10 @@ _CLIP_SERVICES: dict[str, Callable[[], ClipCollector]] = {
 
 def _music() -> MusicProvider:
     return cast(MusicProvider, _override) if _override is not None else _fal()
+
+
+def _relighter() -> PictureRelighter:
+    return cast(PictureRelighter, _override) if _override is not None else _fal()
 
 
 @cache
@@ -1385,6 +1392,29 @@ def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> S
     return _recorded(job, purpose, model, provider.name, handoff, compose)
 
 
+def relight_picture(*, job: Job | None, purpose: str, prompt: str, picture: str) -> str:
+    """Have a model relight the picture whose key in the file store is `picture`, as `prompt`
+    says. Asked once: neither a failure nor a refusal is asked again. Returns the relit
+    picture's key in the file store."""
+    before_paying(purpose)
+    handoff = RelightHandoff(prompt=prompt, picture=picture)
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    provider = _relighter()
+
+    def relight() -> _Made[str]:
+        relit = provider.relight(
+            model=model, prompt=handoff.prompt, picture=file_store.read(handoff.picture)
+        )
+        key = file_store.save("relight-answer-1.png", relit)
+        return _Made(
+            result=key, output={"file": key}, bill=_Bill(cost_usd=catalog.relight_cost_usd(model))
+        )
+
+    return _recorded(
+        job, purpose, model, provider.name, handoff, relight, remake=False, retry=False
+    )
+
+
 @dataclass(frozen=True)
 class _Bill:
     """What one call was billed for."""
@@ -1709,6 +1739,8 @@ def _recorded[Result](
                     cost = catalog.cost_usd(model, *billed) if billed else None
                 if isinstance(error, MusicRequestFailed) and error.billable_units is not None:
                     cost = catalog.music_cost_usd(model) * error.billable_units
+                if isinstance(error, RelightFailed) and error.billable_units is not None:
+                    cost = catalog.relight_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",
