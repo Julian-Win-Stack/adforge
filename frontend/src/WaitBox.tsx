@@ -1,6 +1,6 @@
 import type { AdsStage, AdsWait } from "./api";
 import type { ReactNode } from "react";
-import { LATE_LINE, adsReadyMinutes, leftBehind, runsLate } from "./ownerWait";
+import { ALMOST_READY, LATE_LINE, adsReadyMinutes, leftBehind, runsLate } from "./ownerWait";
 import { clockText, useNow } from "./Working";
 
 /** The four stages of making the picked ads, in order, as the owner reads them. */
@@ -11,14 +11,18 @@ export const STAGES: readonly { stage: AdsStage; label: string }[] = [
   { stage: "joining", label: "Joining" },
 ];
 
-/** The head line: the told time for `ads` ads, or the late line once the clock passes it by
- * a quarter. */
+/** The head line: the minutes left of the told time for `ads` ads, rounded up, then "Almost
+ * ready" once they run out, and the late line once the clock passes the told time by a
+ * quarter. */
 export function waitHeadline(ads: number, seconds: number): string {
   const minutes = adsReadyMinutes(ads);
   if (runsLate(minutes, seconds)) return LATE_LINE;
+  const left = Math.ceil(minutes - seconds / 60);
+  if (left <= 0) return ALMOST_READY;
+  const time = left === 1 ? "about 1 minute" : `about ${left} minutes`;
   return ads === 1
-    ? `Your ad will be ready in about ${minutes} minutes`
-    : `Your ${ads} ads will be ready in about ${minutes} minutes`;
+    ? `Your ad will be ready in ${time}`
+    : `Your ${ads} ads will be ready in ${time}`;
 }
 
 /** A stage's words: the current one carries its count, joining only with more than one ad. */

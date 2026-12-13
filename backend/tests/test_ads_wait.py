@@ -75,7 +75,7 @@ def _scene(job: Job, number: int, *, kind: str = Scene.Kind.SILENT) -> Scene:
     return Scene.objects.create(job=job, number=number, line=f"Scene {number}.", kind=kind)
 
 
-def _started(scene: Scene, kind: str) -> SceneStep:
+def _started(scene: Scene, kind: str, *, status: str = SceneStep.Status.FINISHED) -> SceneStep:
     session = scene.job.session
     assert session is not None
     call = ToolCall.objects.create(
@@ -86,7 +86,7 @@ def _started(scene: Scene, kind: str) -> SceneStep:
         arguments={},
     )
     return SceneStep.objects.create(
-        scene=scene, kind=kind, tool_call=call, line=scene.line, status=SceneStep.Status.FINISHED
+        scene=scene, kind=kind, tool_call=call, line=scene.line, status=status
     )
 
 
@@ -170,6 +170,37 @@ def test_three_picked_ads_go_from_writing_through_pictures_filming_and_joining(
     # A fix on a finished ad is later work: no wait box.
     _started(one, SceneStep.Kind.CLIP)
     assert the_wait(api, session_id) is None
+
+
+def test_a_clip_still_being_checked_or_filmed_again_keeps_the_round_filming(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    # The scene agent saves each try's clip on the scene as soon as it is fetched, then
+    # checks it and may film another try; its scene step runs until it keeps one.
+    _card_shown(producer, product_page_url, card=_three_ideas_card())
+    _pick(producer, api, session_id, [0])
+    [job] = _ads(session_id)
+    scenes = [_scene(job, number) for number in (1, 2, 3, 4)]
+    _started(scenes[1], SceneStep.Kind.FILM_SCENE)
+    _made(scenes[1], ProducedItem.Kind.CLIP)
+    running = [
+        _started(scene, SceneStep.Kind.FILM_SCENE, status=SceneStep.Status.RUNNING)
+        for scene in (scenes[0], scenes[2], scenes[3])
+    ]
+    for scene in (scenes[0], scenes[2], scenes[3]):
+        _made(scene, ProducedItem.Kind.CLIP)  # a try's clip, not kept yet
+
+    wait = the_wait(api, session_id)
+    assert wait is not None and wait["stage"] == "filming"
+
+    for step in running[:2]:
+        SceneStep.objects.filter(pk=step.pk).update(status=SceneStep.Status.FINISHED)
+    wait = the_wait(api, session_id)
+    assert wait is not None and wait["stage"] == "filming"
+
+    SceneStep.objects.filter(pk=running[2].pk).update(status=SceneStep.Status.FINISHED)
+    wait = the_wait(api, session_id)
+    assert wait is not None and (wait["stage"], wait["done"], wait["of"]) == ("joining", 0, 1)
 
 
 def test_an_ad_finished_first_leaves_the_round_filming_while_another_ad_films(

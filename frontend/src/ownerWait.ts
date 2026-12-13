@@ -10,6 +10,9 @@ export const IDEAS_LATE_SECONDS = 150;
 
 export const LATE_LINE = "Taking a bit longer than usual. Still working.";
 
+/** The ads wait's head line once its told minutes have run out, before it runs late. */
+export const ALMOST_READY = "Almost ready";
+
 /** The wait the header names, or null for none, an older server, or a wait this page
  * doesn't know. */
 export function ownerWaitOf(header: string | null): OwnerWait | null {

@@ -5,7 +5,8 @@ text, so the page can say it whatever the agent wrote.
 
 The round is the picked ads in the chat that had no finished video when the newest pick was
 made. Its clock starts at that pick. Counts never go down: a remade picture or clip still
-counts its scene. A fixed number of
+counts its scene. A scene's clip is saved before the scene agent checks it, and the agent may
+film another try, so the round is joining only once no clip step is running. A fixed number of
 queries answers, whatever the number of scenes."""
 
 from datetime import datetime
@@ -83,6 +84,7 @@ def ads_wait(session: Session) -> dict[str, object] | None:
         .aggregate(
             pictures=Count("pk", filter=Q(kind__in=PICTURE_STEPS)),
             clips=Count("pk", filter=Q(kind__in=CLIP_STEPS)),
+            filming=Count("pk", filter=Q(kind__in=CLIP_STEPS, status=SceneStep.Status.RUNNING)),
         )
     )
     filmed_scenes = [scene for scene in scenes if scene["kind"] != Scene.Kind.TEXT]
@@ -93,7 +95,11 @@ def ads_wait(session: Session) -> dict[str, object] | None:
         stage = "writing"
     elif not started["clips"]:
         stage = "pictures"
-    elif written != set(ids) or not all(scene["filmed"] for scene in filmed_scenes):
+    elif (
+        written != set(ids)
+        or started["filming"]
+        or not all(scene["filmed"] for scene in filmed_scenes)
+    ):
         stage = "filming"
     else:
         stage = "joining"
