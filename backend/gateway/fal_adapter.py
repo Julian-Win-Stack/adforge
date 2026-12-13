@@ -1,5 +1,6 @@
-"""Makes background music through fal's HTTP API."""
+"""Makes background music, and relights pictures, through fal's HTTP API."""
 
+import base64
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -36,6 +37,12 @@ class FalProvider:
                 "fal made the music, but the file could not be fetched",
                 billable_units=Decimal(1),
             ) from error
+
+    def relight(self, *, model: str, prompt: str, picture: bytes) -> bytes:
+        # fal.run answers once the picture is made, with a link to it.
+        uri = "data:image/png;base64," + base64.b64encode(picture).decode()
+        made = self._post(f"/{model}", {"prompt": prompt, "image_urls": [uri], "num_images": 1})
+        return _fetched(str(made["images"][0]["url"]))
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -77,6 +84,21 @@ def _billable_units(response: httpx.Response) -> Decimal | None:
     except InvalidOperation:
         return None
     return units if units.is_finite() and units > 0 else None
+
+
+# How long a relit picture's link may take to answer, in seconds.
+FETCH_SECONDS = 120.0
+
+
+def _fetched(url: str) -> bytes:
+    """A picture fal made, from its link: somewhere other than fal's API, so it isn't sent the
+    API key."""
+    try:
+        response = httpx.get(url, timeout=FETCH_SECONDS, follow_redirects=True)
+    except httpx.TransportError as error:
+        raise OutsideServiceDown(f"fal's picture could not be fetched: {error}") from error
+    response.raise_for_status()
+    return response.content
 
 
 def _download(url: str) -> bytes:

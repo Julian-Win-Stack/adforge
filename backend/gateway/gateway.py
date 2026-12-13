@@ -67,9 +67,11 @@ from .types import (
     PictureEditHandoff,
     PictureProvider,
     PictureQuality,
+    PictureRelighter,
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
+    RelightHandoff,
     ToolInputSoFar,
     ToolRequest,
     ToolSpec,
@@ -265,6 +267,10 @@ _CLIP_SERVICES: dict[str, Callable[[], ClipCollector]] = {
 
 def _music() -> MusicProvider:
     return cast(MusicProvider, _override) if _override is not None else _fal()
+
+
+def _relighters() -> PictureRelighter:
+    return cast(PictureRelighter, _override) if _override is not None else _fal()
 
 
 @cache
@@ -1383,6 +1389,29 @@ def make_music(*, job: Job | None, purpose: str, prompt: str, seconds: int) -> S
         )
 
     return _recorded(job, purpose, model, provider.name, handoff, compose)
+
+
+def relight_picture(*, job: Job | None, purpose: str, prompt: str, picture: str) -> str:
+    """Have a model relight the picture whose key in the file store is `picture`, as `prompt`
+    says. Asked once: neither a failure nor a refusal is asked again. Returns the relit
+    picture's key in the file store."""
+    before_paying(purpose)
+    handoff = RelightHandoff(prompt=prompt, picture=picture)
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    provider = _relighters()
+
+    def relight() -> _Made[str]:
+        relit = provider.relight(
+            model=model, prompt=handoff.prompt, picture=file_store.read(handoff.picture)
+        )
+        key = file_store.save("relight-answer-1.png", relit)
+        return _Made(
+            result=key, output={"file": key}, bill=_Bill(cost_usd=catalog.relight_cost_usd(model))
+        )
+
+    return _recorded(
+        job, purpose, model, provider.name, handoff, relight, remake=False, retry=False
+    )
 
 
 @dataclass(frozen=True)

@@ -201,6 +201,8 @@ def make(
         told.append(
             f"In this picture {made.note}, where the photo's pixels differed widely from it."
         )
+    if made.lined_up and made.relit:
+        told.append(f"In this picture {made.relit}.")
     if not made.lined_up:
         notices.post_notice(
             scene.job,
