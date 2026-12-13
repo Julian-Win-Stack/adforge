@@ -612,5 +612,8 @@ def test_through_make_a_finder_that_raises_keeps_the_drawing_with_the_reasons(
     result = made(photo, locate=Recorder(RuntimeError("down")))
 
     assert not result.lined_up
-    assert result.note.endswith("; the copy finder failed (RuntimeError)")
+    # Seam A's reason, then the stand-in's (seam S asks the same finder).
+    assert result.note.endswith(
+        "; the copy finder failed (RuntimeError); the finder failed (RuntimeError)"
+    )
     assert np.array_equal(opened(result.file), picture)
