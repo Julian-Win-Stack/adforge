@@ -33,7 +33,7 @@ class _Handoff(Handoff):
     product_name: str
 
 
-def find_copy(job: Job, photo_key: str, drawing_key: str) -> Box | None:
+def locate(job: Job, photo_key: str, drawing_key: str) -> Box | None:
     """The box, as shares of the drawing at `drawing_key`, of the main part of the product's
     copy the picture model drew there, from the shop photo at `photo_key`; None when it isn't
     there. Raises when the call fails: the caller says why."""

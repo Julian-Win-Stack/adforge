@@ -51,7 +51,7 @@ def found(
     fake_model: FakeModel, job: Job, photo: str, drawing: str, answer: dict[str, Any]
 ) -> Box | None:
     fake_model.respond(copy_finder.PURPOSE, answer)
-    return copy_finder.find_copy(job, photo, drawing)
+    return copy_finder.locate(job, photo, drawing)
 
 
 def test_the_copy_is_boxed_in_shares_of_the_drawing(
@@ -90,7 +90,7 @@ def test_the_same_drawing_is_searched_once_and_recorded_against_the_ad(
     job: Job, photo: str, drawing: str, fake_model: FakeModel
 ) -> None:
     first = found(fake_model, job, photo, drawing, boxed(0.4, 0.3, 0.5, 0.45))
-    assert copy_finder.find_copy(job, photo, drawing) == first
+    assert copy_finder.locate(job, photo, drawing) == first
     [call] = ModelCall.objects.filter(
         purpose=copy_finder.PURPOSE, outcome=ModelCall.Outcome.SUCCEEDED
     )
