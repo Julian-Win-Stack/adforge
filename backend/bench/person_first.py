@@ -54,7 +54,8 @@ EDIT_PROMPT = (
 )
 # Where the pendant hangs: the top of its loop this many cm below the hollow of the throat, for
 # an 18-inch chain on an adult (it falls just below the collarbones).
-DROP_CM = {18: 6.0}
+DROP_CM = {18: 6.0, 16: 3.0}
+WORN_WORDS = ("chain", "pendant", "necklace", "cross")
 CHAIN_INCHES = 18
 # Mask B: the band round the pendant and the chain's path, in cm.
 BAND_CM = 1.2
@@ -141,14 +142,14 @@ def bare_scene(words: str) -> str:
     kept: list[str] = []
     for sentence in sentences:
         low = sentence.lower()
-        if "chain" in low or "pendant" in low or "necklace" in low:
+        if any(w in low for w in WORN_WORDS):
             # Keep the pose, without the necklace.
             sentence = re.sub(r"^She has just fastened the necklace: both", "Both", sentence)
             sentence = sentence.replace(", just letting go of the fastened chain", ", fingers under her hair")
             sentence = re.sub(r"toward the pendant", "toward the centre of her chest", sentence)
             sentence = re.sub(r"a few centimetres below the bottom ray", "a few centimetres below the centre of her chest", sentence)
             low = sentence.lower()
-            if "chain" in low or "pendant" in low or "necklace" in low:
+            if any(w in low for w in WORN_WORDS):
                 continue
         kept.append(sentence)
     return " ".join(kept) + " " + BARE
@@ -200,6 +201,7 @@ def measure(job: Job, key: str) -> Hollow:
         handoff=_Handoff(what="a person"),
         output=Hollow,
         images=[Image("The picture", key)],
+        pay_once=True,
     )
 
 
@@ -231,9 +233,11 @@ class Cut:
     top: int
     loop_x: float
     height: int
+    solid: np.ndarray | None = None  # body and its tall bail post (255), the paste mask
+    rays_top: int = 0  # the top ray's top, below the bail post
 
 
-def cut_of(photo: str) -> Cut:
+def cut_of(photo: str, bail: bool = True) -> Cut:
     picture = _open(photo)
     soft, body = product_cut_out.body_of(photo)
     ys, xs = np.nonzero(body > 127)
@@ -254,11 +258,15 @@ def cut_of(photo: str) -> Cut:
     near = cv2.dilate(keep.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     only = np.where(near, soft, 0).astype(np.uint8)
     clean = product_cut_out.without_fringe(np.asarray(picture), only, body)
+    rays_top = top
+    if not bail:
+        # A bead-like product (the chain runs through its own top): the body alone.
+        keep = body > 127
     kys, kxs = np.nonzero(keep)
     top = int(kys.min())
     band = kys <= top + 3
     loop_x = float(kxs[band].mean())
-    return Cut(photo, _bgr(picture), body, clean, only, top, loop_x, bottom - top + 1)
+    return Cut(photo, _bgr(picture), body, clean, only, top, loop_x, bottom - top + 1, (keep * 255).astype(np.uint8), rays_top)
 
 
 def lay(bare: str, cut: Cut, true_px: float, hollow_xy: tuple[float, float], drop_px: float) -> tuple[str, np.ndarray]:
@@ -275,6 +283,18 @@ def lay(bare: str, cut: Cut, true_px: float, hollow_xy: tuple[float, float], dro
 
 
 def mask_b(cut: Cut, matrix: np.ndarray, hollow: Hollow, cm: float) -> bytes:
+    return _png(_editable(cut, matrix, hollow, cm, protect=True))
+
+
+def _png(editable: np.ndarray) -> bytes:
+    rgba = np.zeros((FRAME_HEIGHT, FRAME_WIDTH, 4), np.uint8)
+    rgba[:, :, 3] = np.where(editable > 0, 0, 255).astype(np.uint8)
+    buffer = io.BytesIO()
+    PIL.Image.fromarray(rgba, mode="RGBA").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _editable(cut: Cut, matrix: np.ndarray, hollow: Hollow, cm: float, *, protect: bool) -> np.ndarray:
     """PNG the size of the frame: transparent (editable) on a band round the pendant and the
     chain's path from both sides of the neck to the loop; opaque elsewhere."""
     size = (FRAME_WIDTH, FRAME_HEIGHT)
@@ -287,12 +307,42 @@ def mask_b(cut: Cut, matrix: np.ndarray, hollow: Hollow, cm: float) -> bytes:
         neck_pt = (round(side.x / 1000 * FRAME_WIDTH), round(side.y / 1000 * FRAME_HEIGHT))
         cv2.line(editable, neck_pt, loop, 1, max(2, round(CHAIN_PATH_CM * cm)))
     # The pendant itself stays protected: only round it and the chain's path may change.
-    editable[placed > 127] = 0
-    rgba = np.zeros((FRAME_HEIGHT, FRAME_WIDTH, 4), np.uint8)
-    rgba[:, :, 3] = np.where(editable > 0, 0, 255).astype(np.uint8)
-    buffer = io.BytesIO()
-    PIL.Image.fromarray(rgba, mode="RGBA").save(buffer, format="PNG")
-    return buffer.getvalue()
+    if protect:
+        editable[placed > 127] = 0
+    return editable
+
+
+DISC_CM = 0.4
+CORRIDOR_CM = 1.0
+
+
+def _editable_plus(cut: Cut, matrix: np.ndarray, hollow: Hollow, cm: float, *, protect: bool) -> np.ndarray:
+    """B+ mask: two thin corridors from the sides of her neck ending in a small disc at the
+    bail's top; a shadow band beside and below the three rays only (none beside the bail post
+    above the top ray). With `protect`, the pendant and its bail stay out of it."""
+    assert cut.solid is not None and hollow.neck is not None
+    size = (FRAME_WIDTH, FRAME_HEIGHT)
+    rays = cv2.warpAffine(cut.body, matrix, size, flags=cv2.INTER_NEAREST) > 127
+    solid = cv2.warpAffine(cut.solid, matrix, size, flags=cv2.INTER_NEAREST) > 127
+    band = round(BAND_CM * cm)
+    editable = cv2.dilate(rays.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * band + 1, 2 * band + 1)))
+    rays_top_y = int(round(float(matrix[1, 1]) * cut.rays_top + float(matrix[1, 2])))
+    editable[:rays_top_y, :] = 0
+    tip = tuple(int(round(v)) for v in (matrix @ np.float32([cut.loop_x, cut.top, 1])))
+    for side in (hollow.neck.first, hollow.neck.second):
+        neck_pt = (round(side.x / 1000 * FRAME_WIDTH), round(side.y / 1000 * FRAME_HEIGHT))
+        cv2.line(editable, neck_pt, tip, 1, max(2, round(CORRIDOR_CM * cm)))
+    cv2.circle(editable, tip, max(2, round(DISC_CM * cm)), 1, -1)
+    if protect:
+        editable[solid] = 0
+    return editable
+
+
+EDIT_PROMPT_PLUS = EDIT_PROMPT + (
+    " The chain passes through the small eye at the very top of the pendant's tall thin bail "
+    "post, so the chain's lowest point is the top of that post, well above the top ray; the "
+    "post stays whole and visible below the chain."
+)
 
 
 def edit(job: Job, laid: str, mask: bytes | None) -> tuple[str, float]:
@@ -542,3 +592,325 @@ def run_c(scene: str, chat_job: str, bare: str, photo: str, mm: float, out: Path
     (out / "tries.jsonl").open("a").write(json.dumps(asdict(t)) + "\n")
     print(json.dumps({k: v for k, v in asdict(t).items() if "matrix" not in k}))
     return t
+
+
+FEATHER_PX = 3
+
+
+def merge_masked(bare: str, edited: str, region: np.ndarray) -> tuple[np.ndarray, int]:
+    """B+: the edit's pixels only inside `region` (feathered a few px), the bare picture's own
+    pixels everywhere else. The merged picture (BGR) and the largest difference from the bare
+    picture outside the feathered region (0 when nothing outside changed)."""
+    a = _bgr(_open(bare)).astype(np.float32)
+    b = _bgr(_open(edited)).astype(np.float32)
+    reach = cv2.dilate(region.astype(np.uint8), np.ones((2 * 3 * FEATHER_PX + 1,) * 2, np.uint8)) > 0
+    weight = cv2.GaussianBlur(region.astype(np.float32), (0, 0), FEATHER_PX)
+    weight = np.where(reach, np.maximum(weight, region.astype(np.float32)), 0)[:, :, None]
+    merged = (b * weight + a * (1 - weight)).clip(0, 255).astype(np.uint8)
+    outside = int(np.abs(merged.astype(np.int16) - a.astype(np.int16))[~reach].max())
+    return merged, outside
+
+
+def run_bplus(scene: str, chat_job: str, tool_call: int, photo: str, mm: float, plan: list[str], out: Path, light_pair: bool = False, chain_inches: int = CHAIN_INCHES, bail: bool = True) -> list[Try]:
+    """B+ tries. `plan`: for each try, "reuse" (the scene's first bare-neck drawing, given as
+    plan[0] = its key) or "fresh" (a new drawing)."""
+    job = Job.objects.get(pk=chat_job)
+    saved = ModelCall.objects.filter(tool_call_id=tool_call, purpose=new_place.PURPOSE).order_by("id").first()
+    assert saved is not None
+    cut = cut_of(photo, bail=bail)
+    out.mkdir(parents=True, exist_ok=True)
+    reused = plan[0]
+    done: list[Try] = []
+    for number, how in enumerate(plan[1:], start=1):
+        before = _spent(job)
+        bare = reused if how == "reuse" else draw_bare(job, saved)[0]
+        hollow = measure(job, bare)
+        cm = per_cm(hollow)
+        t = Try(scene, "B+", number, bare=bare, note=f"bare: {how}")
+        t.cost = round(_spent(job) - before, 4)
+        done.append(t)
+        if hollow.throat_hollow is None or cm is None or hollow.neck is None:
+            t.note += f"; not measured: {hollow.model_dump_json()}"
+            continue
+        t.per_cm, t.true_px = round(cm, 2), round(mm / 10 * cm, 1)
+        t.hollow = (hollow.throat_hollow.x / 1000 * FRAME_WIDTH, hollow.throat_hollow.y / 1000 * FRAME_HEIGHT)
+        laid, matrix = lay(bare, cut, t.true_px, t.hollow, DROP_CM[chain_inches] * cm)
+        t.laid, t.laid_px = laid, t.true_px
+        try:
+            global EDIT_PROMPT
+            kept_prompt = EDIT_PROMPT
+            EDIT_PROMPT = EDIT_PROMPT_PLUS
+            try:
+                t.edited, cost = edit(job, laid, _png(_editable_plus(cut, matrix, hollow, cm, protect=True)))
+            finally:
+                EDIT_PROMPT = kept_prompt
+        except Exception as error:
+            t.note += f"; edit failed: {type(error).__name__}: {str(error)[:200]}"
+            continue
+        t.cost = round(t.cost + cost, 4)
+        region = _editable_plus(cut, matrix, hollow, cm, protect=False) > 0
+        merged, outside = merge_masked(bare, t.edited, region)
+        t.note += f"; max diff outside mask vs bare = {outside}"
+        m32 = matrix.astype(np.float32)
+        # The laid place: the edit's copy under it, against the laid picture.
+        placed = cv2.warpAffine(cut.body, m32, (FRAME_WIDTH, FRAME_HEIGHT), flags=cv2.INTER_NEAREST) > 127
+        lb = _bgr(_open(laid)).astype(np.float32)
+        eb = _bgr(_open(t.edited)).astype(np.float32)
+        t.laid_diff = round(float(np.abs(lb - eb)[placed].mean()), 1)
+        t.moved_px = _shift_of(cut, laid, t.edited, m32)
+        edit_bgr = _bgr(_open(t.edited))
+        pasted, _ = new_place._pasted(cut.own, cut.solid, merged, m32, whole=True, light=edit_bgr)
+        t.final = save_picture(_rgb(pasted), "pf-bplus-final.png")
+        if light_pair and number == 1:
+            kept = new_place.LIGHT_STRENGTH
+            new_place.LIGHT_STRENGTH = 0.0
+            try:
+                plain, _ = new_place._pasted(cut.own, cut.solid, merged, m32, whole=True, light=edit_bgr)
+            finally:
+                new_place.LIGHT_STRENGTH = kept
+            t.note += "; no-light version: " + save_picture(_rgb(plain), "pf-bplus-nolight.png")
+        t.lined_up, t.pasted_at = True, "laid place (app _pasted, light from the edit)"
+        # The chain's lowest point against the bail's top; and whether the whole post shows.
+        tip = matrix @ np.float32([cut.loop_x, cut.top, 1])
+        corridors = (_editable_plus(cut, matrix, hollow, cm, protect=True) > 0)
+        corridors[int(tip[1]) + round(DISC_CM * cm) + 1 :, :] = False
+        changed = (np.abs(eb - lb).max(axis=2) > 40) & corridors
+        changed = cv2.morphologyEx(changed.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0
+        ys, xs = np.nonzero(changed)
+        if len(ys):
+            low_y = int(ys.max()); low_x = float(xs[ys >= low_y - 2].mean())
+            t.chain_low = (int(low_x), low_y)
+            t.chain_off_px = round(float(np.hypot(low_x - tip[0], low_y - tip[1])), 1)
+        post = (cv2.warpAffine(cut.solid, m32, (FRAME_WIDTH, FRAME_HEIGHT), flags=cv2.INTER_NEAREST) > 127) & ~placed
+        post_diff = float(np.abs(_bgr(_open(laid)).astype(np.float32) - pasted.astype(np.float32))[post].mean()) if post.any() else -1
+        t.note += f"; post pixels {int(post.sum())}, post diff final vs laid {post_diff:.1f} (full post shows: {'yes' if 0 <= post_diff < 35 else 'no'})"
+        t.laid_matrix = t.matrix = matrix.tolist()
+        t.body_box = t.laid_box = new_place.box_in_frame(cut.body, m32)
+        t.pendant_px = round(float(matrix[0, 0]) * cut.height, 1)
+        t.ratio_to_true = round(t.pendant_px / t.true_px, 3)
+        ring = cv2.dilate(placed.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool) & ~placed
+        f = cv2.cvtColor(pasted, cv2.COLOR_BGR2HSV)
+        w = cv2.cvtColor(_bgr(_open(laid)), cv2.COLOR_BGR2HSV)
+        silver = (f[:, :, 1] < 40) & (f[:, :, 2] > 170)
+        was = (w[:, :, 1] < 40) & (w[:, :, 2] > 170)
+        t.leftover_share = round(float((silver & ~was & ring).sum() / max(1, ring.sum())), 3)
+        (out / "tries.jsonl").open("a").write(json.dumps(asdict(t)) + "\n")
+        print(json.dumps({k: v for k, v in asdict(t).items() if "matrix" not in k}))
+    return done
+
+
+def _shift_of(cut: Cut, laid: str, edited: str, matrix: np.ndarray) -> float:
+    """How far (px) the edit's pendant sits from the laid one: masked template match in a
+    window round the laid place, sizes 0.85-1.15."""
+    lay_g = cv2.cvtColor(np.asarray(_open(laid)), cv2.COLOR_RGB2GRAY)
+    ed_g = cv2.cvtColor(np.asarray(_open(edited)), cv2.COLOR_RGB2GRAY)
+    l, t, r, b = new_place.box_in_frame(cut.body, matrix)
+    mask = (cv2.warpAffine(cut.body, matrix, (FRAME_WIDTH, FRAME_HEIGHT), flags=cv2.INTER_NEAREST) > 127).astype(np.uint8)
+    tpl, tm = lay_g[t:b, l:r], mask[t:b, l:r]
+    reach = 60
+    x0, y0 = max(0, l - reach), max(0, t - reach)
+    area = ed_g[y0 : b + reach, x0 : r + reach]
+    best: tuple[float, float] | None = None
+    for size in np.arange(0.85, 1.16, 0.03):
+        t2 = cv2.resize(tpl, None, fx=size, fy=size)
+        m2 = cv2.resize(tm, None, fx=size, fy=size, interpolation=cv2.INTER_NEAREST)
+        res = cv2.matchTemplate(area, t2, cv2.TM_SQDIFF, mask=m2)
+        value, _, loc, _ = cv2.minMaxLoc(res)
+        score = -value / max(1, int(m2.sum()))
+        if best is None or score > best[0]:
+            cx, cy = loc[0] + t2.shape[1] / 2 + x0, loc[1] + t2.shape[0] / 2 + y0
+            best = (score, float(np.hypot(cx - (l + r) / 2, cy - (t + b) / 2)))
+    assert best is not None
+    return round(best[1], 1)
+
+
+TONE_SIGMA_CM = 1.5
+
+
+def repaste(cut: Cut, t: dict, hollow: Hollow, cm: float, *, tone: bool = True) -> tuple[np.ndarray, int]:
+    """B+ again from a try's saved pictures (free): the edit's pixels only in the mask, its
+    broad skin tone brought back to the bare picture's (the chain and the shadow stay), then
+    the real pendant and its whole bail pasted at the laid place with the app's paste, the
+    real shape kept everywhere (agree off, so the drawn skin over the post can't hide it)."""
+    matrix = np.float32(t["laid_matrix"])
+    region = _editable_plus(cut, matrix, hollow, cm, protect=False) > 0
+    bare = _bgr(_open(t["bare"])).astype(np.float32)
+    edited = _bgr(_open(t["edited"])).astype(np.float32)
+    if tone:
+        sigma = TONE_SIGMA_CM * cm
+        # Tone stats on skin only: not the pendant (with a margin) and not silver-looking pixels.
+        solid = cv2.warpAffine(cut.solid, matrix, (FRAME_WIDTH, FRAME_HEIGHT), flags=cv2.INTER_NEAREST)
+        near = cv2.dilate(solid, np.ones((round(0.6 * cm) * 2 + 1,) * 2, np.uint8)) > 127
+        hsv = cv2.cvtColor(edited.clip(0, 255).astype(np.uint8), cv2.COLOR_BGR2HSV)
+        silver = (hsv[:, :, 1] < 50) & (hsv[:, :, 2] > 150)
+        w = (region & ~near & ~silver).astype(np.float32)
+        wb = cv2.GaussianBlur(w, (0, 0), sigma)[:, :, None] + 1e-4
+        mean_bare = cv2.GaussianBlur(bare * w[:, :, None], (0, 0), sigma) / wb
+        mean_edit = cv2.GaussianBlur(edited * w[:, :, None], (0, 0), sigma) / wb
+        edited = np.where(region[:, :, None], edited + (mean_bare - mean_edit), edited)
+    tuned = save_picture(_rgb(edited.clip(0, 255).astype(np.uint8)), "pf-tuned.png")
+    merged, outside = merge_masked(t["bare"], tuned, region)
+    pasted, _ = new_place._pasted(cut.own, cut.solid, merged, matrix, whole=True, agree=False, light=_bgr(_open(t["edited"])))
+    return pasted, outside
+
+
+# ---- Variant S, "stand-in": the real product pasted over the picture model's own copy, at the
+# true size by the body, its attach point on the copy's. Nothing here names a kind of product:
+# with no strand, the attach point falls back to the copy's centre.
+
+
+@dataclass
+class Stand:
+    scene: str
+    drawing: str
+    final: str = ""
+    covered: str = ""
+    box: tuple[float, float, float, float] | None = None
+    stand_px: float | None = None
+    true_px: float | None = None
+    ratio: float | None = None
+    per_cm: float | None = None
+    tilt_deg: float | None = None
+    attach: tuple[float, float] | None = None
+    attach_how: str = ""
+    leftover_before: float | None = None
+    leftover_after_cover: str = ""
+    gap_px: float | None = None
+    matrix: list[list[float]] = field(default_factory=list)
+    body_box: tuple[int, int, int, int] | None = None
+    note: str = ""
+
+
+def _attach_of(soft: np.ndarray, body: np.ndarray) -> tuple[tuple[float, float] | None, str]:
+    """Where a strand meets the body: going up from the body's top, the strand's single run
+    just below the row where it first splits in two; None when no strand touches the body."""
+    strand = (soft > 127) & ~(body > 127)
+    ys, xs = np.nonzero(body > 127)
+    top = int(ys.min())
+    cx = float(xs[ys <= top + 3].mean())
+    count, labels = cv2.connectedComponents(((soft > 127)).astype(np.uint8))
+    joined = labels == labels[ys[0], xs[0]]
+    strand &= joined
+    last = None
+    for y in range(top, max(0, top - soft.shape[0]), -1):
+        row = np.nonzero(strand[y])[0]
+        if len(row) == 0:
+            break
+        runs = np.split(row, np.nonzero(np.diff(row) > 2)[0] + 1)
+        near = [r for r in runs if abs(r.mean() - cx) < soft.shape[1] * 0.25]
+        if len(near) >= 2:
+            break
+        if near:
+            last = (float(near[0].mean()), float(y))
+    if last is None:
+        return None, "no strand"
+    return last, "strand meets the copy"
+
+
+def run_stand_in(scene: str, chat_job: str, drawing: str, photo: str, mm: float, out: Path, bail: bool = True) -> Stand:
+    from agents.scene_agent import zoomed_guide
+
+    job = Job.objects.get(pk=chat_job)
+    cut = cut_of(photo, bail=bail)
+    assert cut.solid is not None
+    picture = _open(drawing).resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
+    key = save_picture(picture, "pf-stand-drawing.png")
+    s = Stand(scene, key)
+    box = zoomed_guide.find_copy_box(job, photo, key)
+    if box is None:
+        s.note = "copy finder found nothing"
+        return s
+    s.box = box
+    W, H = FRAME_WIDTH, FRAME_HEIGHT
+    l, t, r, b = box[0] * W, box[1] * H, box[2] * W, box[3] * H
+    side = max(r - l, b - t)
+    # A square round the box, grown so the strand above shows.
+    cx, cy = (l + r) / 2, (t + b) / 2
+    half = side * 0.9
+    x0, y0 = int(max(0, cx - half)), int(max(0, cy - half))
+    x1, y1 = int(min(W, cx + half)), int(min(H, cy + half))
+    crop = picture.crop((x0, y0, x1, y1))
+    soft = product_cut_out.run(crop)
+    if soft.shape[:2] != (y1 - y0, x1 - x0):
+        soft = cv2.resize(soft, (x1 - x0, y1 - y0))
+    body = product_cut_out.rigid(soft)
+    # Keep the body piece inside the finder's box.
+    inbox = np.zeros(body.shape, bool)
+    inbox[int(t - y0) : int(b - y0), int(l - x0) : int(r - x0)] = True
+    count, labels = cv2.connectedComponents((body > 127).astype(np.uint8))
+    best = max(range(1, count), key=lambda i: int(((labels == i) & inbox).sum()), default=None)
+    if best is None:
+        s.note = "no copy in the box"
+        return s
+    body = ((labels == best) * 255).astype(np.uint8)
+    ys, xs = np.nonzero(body > 127)
+    s.stand_px = float(ys.max() - ys.min() + 1)
+    attach, how = _attach_of(soft, body)
+    if attach is None:
+        attach = (float(xs.mean()), float(ys.mean()))
+        how = "no strand: the copy's centre"
+    s.attach = (attach[0] + x0, attach[1] + y0)
+    s.attach_how = how
+    # Tilt: the line from the attach point to the copy's centre against the same line in the
+    # real cut-out.
+    centre = np.array([xs.mean() + x0, ys.mean() + y0])
+    ry, rx = np.nonzero(cut.solid > 127)
+    real_centre = np.array([rx.mean(), ry.mean()])
+    if how.startswith("no strand"):
+        tilt = 0.0
+        real_attach = real_centre
+    else:
+        real_attach = np.array([cut.loop_x, float(cut.top)])
+        a1 = np.degrees(np.arctan2(*(centre - np.array(s.attach))[::-1]))
+        a0 = np.degrees(np.arctan2(*(real_centre - real_attach)[::-1]))
+        tilt = float(a1 - a0)
+    s.tilt_deg = round(tilt, 1)
+    # Size: the true size by the person as drawn; the copy's size when nobody is measured.
+    scale = body_measure.person_scale(job, key)
+    if isinstance(scale, body_measure.BodyScale):
+        s.per_cm = round(scale.per_cm, 2)
+        s.true_px = round(mm / 10 * scale.per_cm, 1)
+    else:
+        s.note += f"no body measure ({scale}); sized to the copy; "
+        s.true_px = s.stand_px * cut.height / max(1, (np.nonzero(cut.body > 127)[0].ptp() + 1))
+    s.ratio = round(s.true_px / s.stand_px, 3) if s.stand_px else None
+    k = s.true_px / cut.height
+    rot = cv2.getRotationMatrix2D((0, 0), -tilt, k)  # rotate + scale about the origin
+    moved = rot[:, :2] @ real_attach
+    rot[:, 2] = np.array(s.attach) - moved
+    matrix = rot.astype(np.float32)
+    s.matrix = matrix.tolist()
+    s.body_box = new_place.box_in_frame(cut.solid, matrix)
+    scene_bgr = _bgr(picture)
+    # Leftover before the cover: the copy's area outside the real product, against the real area.
+    copy_full = np.zeros((H, W), bool)
+    copy_full[y0:y1, x0:x1] = body > 127
+    real = cv2.warpAffine(cut.solid, matrix, (W, H), flags=cv2.INTER_LINEAR) > 127
+    s.leftover_before = round(float((copy_full & ~real).sum() / max(1, real.sum())), 3)
+    pasted, leftover = new_place.paste_anyway(cut.own, cut.solid, scene_bgr, matrix)
+    if pasted is None:
+        s.leftover_after_cover = f"refused by paste_anyway (leftover {leftover:.0%}); plain _pasted used, no cover"
+        pasted, _ = new_place._pasted(cut.own, cut.solid, scene_bgr, matrix, whole=True, agree=False)
+    else:
+        s.leftover_after_cover = f"covered ({leftover:.0%} of the real area)"
+    # A few px of the drawn strand stay over the attach point (the strand wraps over the metal).
+    if not how.startswith("no strand"):
+        strand_full = np.zeros((H, W), bool)
+        strand_full[y0:y1, x0:x1] = (soft > 127) & ~(body > 127)
+        keep = np.zeros((H, W), np.uint8)
+        cv2.circle(keep, (int(s.attach[0]), int(s.attach[1])), max(2, round(0.12 * (s.per_cm or 20))), 1, -1)
+        keep = (keep > 0) & strand_full
+        pasted[keep] = scene_bgr[keep]
+        # Gap: drawn strand's lowest point near the attach against the real loop's top.
+        sy, sx = np.nonzero(strand_full)
+        if len(sy):
+            near = np.hypot(sx - s.attach[0], sy - s.attach[1]) < 3 * (s.per_cm or 20)
+            if near.any():
+                i = np.argmax(np.where(near, sy, -1))
+                loop_top = matrix @ np.float32([cut.loop_x, cut.top, 1])
+                s.gap_px = round(float(np.hypot(sx[i] - loop_top[0], sy[i] - loop_top[1])), 1)
+    s.final = save_picture(_rgb(pasted), "pf-stand-final.png")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "stand.jsonl").open("a").write(json.dumps(asdict(s)) + "\n")
+    print(json.dumps({k: v for k, v in asdict(s).items() if k != "matrix"}))
+    return s
