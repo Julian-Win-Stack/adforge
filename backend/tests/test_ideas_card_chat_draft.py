@@ -235,7 +235,10 @@ def test_later_questions_left_untapped_are_answered_in_the_chat(
                 "idea": None,
                 "idea_number": 1,
                 "option_named": "",
-                "question_answers": [{"question": 1, "choice": 3}, {"question": 2, "choice": 1}],
+                "question_answers": [
+                    {"question": "length", "choice": 3},
+                    {"question": 1, "choice": 1},
+                ],
             },
         ),
         "Planning it now.",

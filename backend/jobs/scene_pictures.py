@@ -63,18 +63,20 @@ def current(scene: Scene) -> ProducedItem | None:
 
 
 def matches(picture: ProducedItem, scene: Scene) -> bool:
-    if scene.on_screen and (
-        picture.step is None
-        or any(
-            picture.step.plan_choices.get(field) != getattr(scene, field)
-            for field in PICTURE_PLAN_CHOICES
-        )
-        or any(
-            (picture.step.plan_choices.get(field) or None) != (getattr(scene, field) or None)
-            for field in PRODUCT_FRAME_CHOICES
-        )
-    ):
-        return False
+    return not mismatch(picture, scene)
+
+
+def mismatch(picture: ProducedItem, scene: Scene) -> str:
+    """Why `picture` is not made for `scene` as it stands, in plain words; blank when it is."""
+    if scene.on_screen:
+        if picture.step is None:
+            return "it has no record of the plan it was made for"
+        for field in PICTURE_PLAN_CHOICES:
+            if picture.step.plan_choices.get(field) != getattr(scene, field):
+                return f"the plan's {field} changed since it was made"
+        for field in PRODUCT_FRAME_CHOICES:
+            if (picture.step.plan_choices.get(field) or None) != (getattr(scene, field) or None):
+                return f"the plan's {field} changed since it was made"
     record = picture.sent or {}
     if scene.people is not None:
         from .cast import portrait_keys
@@ -82,26 +84,29 @@ def matches(picture: ProducedItem, scene: Scene) -> bool:
         if picture.step is None or picture.step.plan_choices.get("cast_portraits") != portrait_keys(
             scene
         ):
-            return False
-    if any(getattr(scene, field) != value for field, value in record.get("scene", {}).items()):
-        return False
+            return "a person's portrait in the scene changed since it was made"
+    for field, value in record.get("scene", {}).items():
+        if getattr(scene, field) != value:
+            return f"the scene's {field} changed since it was made"
     if "planned_colour" in record and record["planned_colour"] != cut_and_send.planned_colour(
         scene
     ):
-        return False
+        return "the planned product colour changed since it was made"
     drawn_from = _place_inputs(picture)
     if drawn_from:
         from .work import place_inputs_now
 
         if drawn_from not in place_inputs_now(scene):
-            return False
+            return "the place picture it was drawn from changed"
     entries = library_items.originals(scene.job)
     originals = {item.number: item.file for item in entries}
     page_photos = dict(scene.job.product.photos.values_list("position", "file"))
     for item in entries:
         if isinstance(item.source, PagePhoto) and page_photos.get(item.source.photo) != item.file:
             originals.pop(item.number, None)
-    return _photos_match(picture, originals)
+    if not _photos_match(picture, originals):
+        return "a library photo it was made from changed or is no longer in the library"
+    return ""
 
 
 def _photos_match(picture: ProducedItem, originals: dict[int, str]) -> bool:

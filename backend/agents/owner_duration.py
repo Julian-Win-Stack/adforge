@@ -5,14 +5,16 @@ import re
 _AMOUNT = r"(\d{1,5})"
 _UNITS = r"[ -]*(?:seconds?|secs?|s)\b"
 _MEDIA = r"(?:ad|advertisement|video|cut|clip)"
-_ACTION = r"(?:make|create|shoot|record|film|produce|want|need|would like|i['’]d like|give)"
+_ACTION = r"(?:make|create|shoot|record|film|produce|plan|want|need|would like|i['’]d like|give)"
+# A word or two about the video's shape between its length and the word for it.
+_SHAPE = r"(?:(?:vertical|horizontal|square|short|long|quick|social|product|video)\s+){0,2}"
 _APPROX = r"(?:(?:about|around)\s+)?"
 _DIRECTIVE = rf"\b(?:make|keep|set)\s+(?:it|that|(?:the|this|our)\s+{_MEDIA})\s+(?:to\s+)?{_APPROX}"
 _REQUESTED = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
         rf"(?<!\w){_ACTION}\s+(?:(?:me|us)\s+)?(?:an?\s+)?"
-        rf"{_APPROX}{_AMOUNT}{_UNITS}\s+{_MEDIA}\b",
+        rf"{_APPROX}{_AMOUNT}{_UNITS}\s+{_SHAPE}{_MEDIA}\b",
         rf"(?<!\w){_ACTION}\s+{_APPROX}{_AMOUNT}{_UNITS}\s+for\s+(?:this|the|our)\s+{_MEDIA}\b",
         rf"\b{_MEDIA}\s+(?:(?:should|must|needs? to|has to)\s+(?:be|last|run for))\s+"
         rf"{_APPROX}{_AMOUNT}{_UNITS}",
