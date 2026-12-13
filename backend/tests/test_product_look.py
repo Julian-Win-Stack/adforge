@@ -912,3 +912,16 @@ def test_test_pictures_still_drawing_at_the_time_limit_save_the_newest_version_a
         time.sleep(0.05)
     assert not ModelCall.objects.filter(purpose=product_look.BOX_PURPOSE).exists()
     assert not ModelCall.objects.filter(purpose=product_look.COMPARE_PURPOSE).exists()
+
+
+def test_the_writer_is_told_a_side_face_seen_from_the_front_means_a_thick_piece() -> None:
+    # Spec #1640 part 11.2: a solid piece is no longer called flat or thin when a front photo
+    # shows its side face.
+    bullet = (
+        "- depth: a flat sheet, thin, or a solid block; how much of the side shows when it "
+        "turns. A side face that shows in a photo taken from the front means the piece is "
+        "thick: say how thick against its width (as a share, \"about a third of the arm's "
+        'width"), not flat or thin. When no real photo shows a side, say that no photo shows '
+        "it and write only what the photos allow."
+    )
+    assert bullet in " ".join(product_look.WRITER_INSTRUCTIONS.split())
