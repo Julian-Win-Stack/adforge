@@ -24,6 +24,7 @@ from gateway.types import BlockedBySafetyFilter
 from jobs import (
     as_the_product,
     cut_and_send,
+    drawn_size,
     job_locks,
     library_items,
     notices,
@@ -680,9 +681,14 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     redrawn = product_redraw.on_product_flag(
         scene.job, key, checked(key), recheck=checked, colour=colour or "", scene=scene.number
     )
+    # A shot drawn next to a person is brought to the product's true size (spec #1640 part 5.8).
+    sized = drawn_size.size_drawn(scene.job, redrawn.file)
+    told = [redrawn.line] if redrawn.line else []
+    if sized is not None and sized.line:
+        told.append(sized.line)
     return keep_picture(
         call,
-        redrawn.file,
+        sized.file if sized is not None else redrawn.file,
         prompt=prompt,
         window=window,
         ruling=redrawn.ruling,
@@ -701,9 +707,10 @@ def draw_shot(step: SceneStep) -> ProducedItem:
                 "panel_key": panel_key,
                 "redo_change": tool.change or None,
             },
+            **({"body_size": sized.record} if sized is not None else {}),
         },
         step=step,
         previous_picture=current_picture(call),
-        code_changes=(*changes, *([redrawn.line] if redrawn.line else [])),
+        code_changes=(*changes, *told),
         product_redraw=redrawn.record,
     )
