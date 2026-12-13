@@ -88,6 +88,7 @@ from .scene_agent.keep_clip import (
     record_repairs,
     restore_earlier,
 )
+from .scene_agent.picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT
 from .scene_agent.reference import holds_page_video, pieces_for
 from .scene_prompts import (
     PULL_BACK,
@@ -474,7 +475,7 @@ class FilmScene(AdTool):
                 source = None
                 if picture is not None:
                     _, _, end = self.frames(call, picture)
-                    self._refuse_a_thinning_clip(call, scene, picture, end)
+                    self._refuse_an_unpinned_clip(call, scene, picture, end)
                     reusable_media.check_ancestry(
                         scene, [picture.file, *([end.file] if end else [])]
                     )
@@ -522,18 +523,29 @@ class FilmScene(AdTool):
             call.save(update_fields=["result", "answer"])
             return answer
 
-    def _refuse_a_thinning_clip(
+    def _refuse_an_unpinned_clip(
         self, call: ToolCall, scene: Scene, picture: ProducedItem, end: ProducedItem | None
     ) -> None:
-        """Refuse an unpinned clip of a tiny product small in its starting picture: the video
-        model thins it within seconds (#1630)."""
+        """Refuse an unpinned clip of a starting picture holding the shop's real product, whatever
+        its size: the video model redraws its small parts within a second (#1646). Then of a
+        tiny product small in its starting picture: the video model thins it within seconds
+        (#1630)."""
         if (
             not settings.TINY_FILM_BLOCK
             or small_in_frame.pinned(self.move, end is not None)
             or key_moment.replaying_archived_clip()
         ):
             return
-        small = small_in_frame.of_tiny(scene.job, picture.ruling)
+        ruling = picture.ruling or {}
+        if small_in_frame.holds_real_product(ruling):
+            raise TinyFilmBlocked(
+                small_in_frame.REAL_PRODUCT_REFUSAL,
+                f"Chat {call.session_id}, scene {scene.number}: film call refused, the starting "
+                f"picture holds the shop's real product, product {ruling.get(PRODUCT_HEIGHT)} of "
+                f"{ruling.get(PICTURE_HEIGHT)} px tall in starting picture {picture.pk}, move "
+                f"{self.move}, no pinned last frame.",
+            )
+        small = small_in_frame.of_tiny(scene.job, ruling)
         if small is None:
             return
         raise TinyFilmBlocked(

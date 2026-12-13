@@ -136,6 +136,13 @@ press again. Pressing twice never charges a card twice.
 - The backend image downloads the sharpening model's weights (`RealESRGAN_x2plus.pth`, 67 MB)
   from Real-ESRGAN's GitHub release and fails the build if its SHA-256 differs; it also holds
   CPU PyTorch (about 0.8 GB). `SHARPEN_THREADS` (default 2) bounds the CPU threads it uses.
+- The backend image downloads the cut-out model's weights (BiRefNet general lite,
+  `birefnet-general-lite.onnx`, 224 MB) from rembg's GitHub release and fails the build if its
+  SHA-256 differs; `CUT_OUT_WEIGHTS` names the file. **Memory:** one cut-out run peaks near
+  7 GB and is slow on a small machine (a whole paste step, with its several runs, took 3 to 4
+  minutes of CPU in a small test container). Runs take turns on the machine (a file lock across
+  worker processes) and give their memory back after. Before the first live deploy of a build
+  that uses it, check the live machine's memory against this with ads running.
 - Logs: `docker compose -f deploy/compose.yml logs -f worker` (or `backend`, `web`, ...).
 - What `deploy.sh` does, in order: leave at once (exit 75) if another deploy is running;
   fetch and check out the branch; build the new images while the old ones keep running; stop

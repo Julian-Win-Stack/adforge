@@ -19,7 +19,10 @@ from unittest.mock import DEFAULT, MagicMock
 from uuid import UUID
 
 import anthropic
+import cv2
 import httpx2
+import numpy as np
+import numpy.typing as npt
 import PIL.Image
 import pytest
 from django.conf import settings
@@ -36,6 +39,7 @@ from adforge import celery_app, file_store
 from agents import producer_page, tasks
 from agents.models import ToolCall
 from agents.page_for_producer import PAGE_HEADING
+from agents.scene_agent import small_in_frame
 from chat.models import Session
 from gateway import catalog, gateway
 from gateway.fake import PREFILL_REFUSED, FakeModel, ends_on_the_user_side, turn
@@ -60,6 +64,7 @@ from jobs import (
     notices,
     on_screen_check,
     product_card,
+    product_cut_out,
     product_look,
     sharpen,
 )
@@ -658,6 +663,99 @@ def sharpening(
     return stand_in
 
 
+# The colour cut the cut-out model's stand-in makes: a pixel is product when its largest channel
+# differs from the background colour (the corners') by more than this.
+BACKGROUND_DIFFERENCE = 28
+# Neighbouring pixels this close (per channel) are one smooth stretch of background or shadow.
+FLOOD_STEP = 3
+# Pieces smaller than this share of the largest piece are specks.
+SPECK_SHARE = 0.03
+# Background-coloured spots inside the product smaller than this share of the picture are product.
+SMALL_HOLE_SHARE = 0.002
+
+
+def colour_cut(photo: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
+    """0 or 255 for each pixel of a plain picture (BGR): 255 where it differs from the plain
+    background. Its soft cast shadow, specks, and background enclosed by the product (inside a
+    ring) are not product."""
+    background = np.median(photo[[0, 0, -1, -1], [0, -1, 0, -1]].astype(np.float32), axis=0)
+    unlike = np.abs(photo.astype(np.float32) - background).max(axis=2) > BACKGROUND_DIFFERENCE
+    # A cast shadow fades smoothly out of the background while a product's edge is sharp, so
+    # everything reached from the picture's corners by small steps is background.
+    height, width = photo.shape[:2]
+    reached = np.zeros((height + 2, width + 2), np.uint8)
+    blurred = cv2.GaussianBlur(photo, (0, 0), 1.0)
+    step = (FLOOD_STEP,) * 3
+    for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
+        if not reached[y + 1, x + 1]:
+            flags = 4 | cv2.FLOODFILL_MASK_ONLY | (255 << 8)
+            cv2.floodFill(blurred, reached, (x, y), (0, 0, 0), step, step, flags)
+    unlike &= reached[1:-1, 1:-1] == 0
+    mask = cv2.morphologyEx(
+        unlike.astype(np.uint8) * 255, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)
+    )
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0).astype(np.uint8))
+    if count <= 1:
+        return np.asarray(mask, np.uint8)
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    kept = np.isin(labels, 1 + np.flatnonzero(areas > SPECK_SHARE * areas.max()))
+    holes = (~kept).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(holes, connectivity=4)
+    for label in range(1, count):
+        x, y, w, h, area = stats[label]
+        enclosed = x > 0 and y > 0 and x + w < width and y + h < height
+        if enclosed and area < SMALL_HOLE_SHARE * kept.size:
+            kept[labels == label] = True
+    return kept.astype(np.uint8) * 255
+
+
+class StandInCutOut:
+    """Takes the cut-out model's place: marks as product (255) what differs from the picture's
+    plain background colour, the way a plain photo was cut before the model, or gives what
+    `answer` gives for the picture. `sizes` lists the size of every picture it was given;
+    `held` when each run held the machine's lock (start, end); `hold_seconds` makes a run
+    last that long."""
+
+    def __init__(self) -> None:
+        self.sizes: list[tuple[int, int]] = []
+        self.held: list[tuple[float, float]] = []
+        self.hold_seconds = 0.0
+        self.answer: Callable[[PIL.Image.Image], npt.NDArray[np.uint8]] | None = None
+
+    def __call__(self, picture: PIL.Image.Image) -> npt.NDArray[np.uint8]:
+        start = time.monotonic()
+        self.sizes.append(picture.size)
+        if self.hold_seconds:
+            time.sleep(self.hold_seconds)
+        if self.answer is not None:
+            mask = self.answer(picture)
+        else:
+            bgr = np.ascontiguousarray(np.asarray(picture.convert("RGB"), np.uint8)[:, :, ::-1])
+            mask = colour_cut(bgr)
+        self.held.append((start, time.monotonic()))
+        return mask
+
+
+@pytest.fixture(scope="session")
+def _cut_out_lock(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A lock file for each test process, so test processes run side by side never wait on
+    each other's cut-out runs."""
+    return str(tmp_path_factory.mktemp("cut-out") / "cut-out.lock")
+
+
+@pytest.fixture(autouse=True)
+def cut_out(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, _cut_out_lock: str
+) -> StandInCutOut:
+    """The cut-out model never runs in tests, which have no weights file, but in tests marked
+    `real_cut_out`, which run only where the weights are."""
+    stand_in = StandInCutOut()
+    if request.node.get_closest_marker("real_cut_out") is None:
+        monkeypatch.setattr(product_cut_out, "infer", stand_in)
+        monkeypatch.setattr(product_cut_out, "LOCK_FILE", _cut_out_lock)
+    return stand_in
+
+
 def signed_in_client(user: User | None = None) -> APIClient:
     """An API client signed in as `user`, or as the shop owner every chat test uses (an
     ordinary account, made on first use)."""
@@ -767,10 +865,9 @@ def fake_model(
     fake.answer_unscripted("check_clip_product", lambda _: CLIP_PRODUCT_OK)
     fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
     fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
-    fake.answer_unscripted(product_look.BOX_PURPOSE, lambda _: DRAWN_PRODUCT_FOUND)
+    fake.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
     fake.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
-    # The size read from the shop's photos (jobs.body_measure.size_from_photos): no person
-    # wears or holds the product, unless a test says.
+    # No person wears or holds the product in a picture, unless a test says.
     fake.answer_unscripted(body_measure.PURPOSE, lambda _: NO_PERSON_MEASURED)
     with use_model(fake), _product_card_workers(monkeypatch):
         yield fake
@@ -818,7 +915,7 @@ LOOK_WRITTEN = {
     "use_line": "An adult holds it by the handle and drinks from it.",
     "measures": [{"name": "mug width / mug height", "share": 0.95}],
 }
-NO_PERSON_MEASURED: dict[str, Any] = {
+NO_PERSON_MEASURED = {
     "person": "none",
     "product_on": "none",
     "product_box": None,
@@ -833,6 +930,21 @@ NO_PERSON_MEASURED: dict[str, Any] = {
 # The look test's calls, answered for every test that doesn't script them: the product fills
 # the test picture's middle and is drawn as it really is, so the first round passes.
 DRAWN_PRODUCT_FOUND = {"box": {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}}
+NOTHING_FOUND = {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
+
+
+def drawn_product_found(request: Any) -> dict[str, Any]:
+    """The drawn-product finder's default answer: found, but not in a fitted shop photo, so a
+    shop photo start is not marked as holding the real product (and refused an unpinned clip,
+    #1646) unless a test scripts the finder (tests/test_real_product_film_block.py).
+    Deliberately unlike live, where a crop's product is almost always found: the older tests
+    film shop-photo starts unpinned to test other things."""
+    searching = request.handoff.model_dump().get("searching")
+    if searching == small_in_frame.SEARCHING_REAL_PRODUCT:
+        return NOTHING_FOUND
+    return DRAWN_PRODUCT_FOUND
+
+
 LOOK_MATCHES = {
     **{part: {"same": True, "what_differs": ""} for part in product_look.COMPARED_PARTS},
     "measures": [{"name": "mug width / mug height", "share": 0.95}],
@@ -1702,7 +1814,7 @@ class OpenAIText(FakeModel):
         self.answer_unscripted(product_card.PURPOSE, product_card_from_the_fixture)
         self.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
         self.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
-        self.answer_unscripted(product_look.BOX_PURPOSE, lambda _: DRAWN_PRODUCT_FOUND)
+        self.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
         self.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
 
     def complete[Out: BaseModel](

@@ -282,6 +282,11 @@ _WEB_LINK = re.compile(
 )
 
 
+def owners_length(text: str) -> int | None:
+    """The ad length the owner's message asks for, its links taken out first."""
+    return owner_ad_duration(_WEB_LINK.sub(" ", text))
+
+
 def owner_web_links(text: str) -> list[str]:
     """Keep each web link in order, including links next to commas and Markdown links."""
     return [_unpunctuated_link(link) for link in _WEB_LINK.findall(text)]
@@ -326,7 +331,7 @@ def start_owner_link(session: Session) -> ToolCall | None:
             tool = ReadPage.name
             arguments = {
                 "link": links[0],
-                "target_seconds": owner_ad_duration(_WEB_LINK.sub(" ", message.text)),
+                "target_seconds": owners_length(message.text),
             }
             why = "I’m reading the product link the owner sent."
         else:

@@ -1,6 +1,8 @@
-"""New place: a plain photo's own product pixels in a place and light the picture model drew
-around it (#1507). The picture model is faked by a drawing made here: the photo's product
-moved and resized a little, softer and in the scene's light, on a new background."""
+"""New place: a shop photo's real product pasted over the picture model's copy of it (spec #1640
+part 2). The picture model is faked by a drawing made here: the photo's product moved and
+resized a little, softer and in the scene's light, on a new background. The cut-out model is
+faked (tests/conftest.py): it marks what differs from the picture's plain background colour.
+The four seams (not lined up, stand-in, size, relight) are faked here at their own modules."""
 
 import io
 from collections.abc import Callable
@@ -12,15 +14,41 @@ import PIL.Image
 import pytest
 
 from adforge import file_store
+from chat.models import Session
 from gateway import catalog
-from jobs import new_place
+from jobs import (
+    copy_finder,
+    new_place,
+    paste_not_lined_up,
+    paste_over_copy,
+    paste_relight,
+    paste_size,
+    product_cut_out,
+    real_paste,
+)
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
+from jobs.models import Job
+from jobs.product_look import Box
+
+from .conftest import recorded, shop_owner, signed_in_client
 
 WHITE = (255, 255, 255)
 SIZE = 600
 # The photo is laid half the frame's width wide, its middle halfway down.
 SHARE = 0.5
 CENTRE_Y = 50
+PLACE = "a wooden table by a window, warm morning light"
+CUT_OUT_PROMPT = (
+    "Image 1 is a tall frame with a real product cut out of its photo and placed on grey. Keep "
+    "the product exactly as it is: do not move, turn, resize or redraw it; keep every detail, "
+    "every printed word, every colour and every reflection. Replace all of the grey with the "
+    "scene below, so the whole frame reads as one real photograph taken in that place and "
+    "light, with the product resting or worn naturally in it and casting a soft shadow where it "
+    "touches something. A chain, cord or strap joins the product exactly as the cut-out shows: "
+    "continue it from its ends in the same thickness and look, the way the scene needs it "
+    "(around a neck, over a surface), and add no ring, loop or connector the cut-out doesn't "
+    "show. Nothing covers any part of the product. No text and no second product."
+)
 
 
 def floats(values: object) -> np.ndarray:
@@ -46,14 +74,22 @@ def printed(height: int, width: int, seed: int = 7) -> np.ndarray:
 
 
 def photo_with(
-    shape: str = "box", *, shadow: bool = False, spots: bool = False
+    shape: str = "box",
+    *,
+    shadow: bool = False,
+    spots: bool = False,
+    background: tuple[int, int, int] = WHITE,
+    size: tuple[int, int] = (SIZE, SIZE),
 ) -> tuple[np.ndarray, np.ndarray]:
-    """A plain photo (the product alone on white) and where the product is in it."""
-    photo = np.full((SIZE, SIZE, 3), WHITE, np.uint8)
-    product = np.zeros((SIZE, SIZE), bool)
-    ys, xs = np.mgrid[:SIZE, :SIZE]
+    """A photo of the product alone on a plain `background`, and where the product is in it."""
+    height, width = size
+    photo = np.full((height, width, 3), background, np.uint8)
+    product = np.zeros((height, width), bool)
+    ys, xs = np.mgrid[:height, :width]
     if shape == "box":
         product[140:460, 170:430] = True
+    elif shape == "tall":  # a narrow product most of the photo's height
+        product[40 : height - 40, width // 2 - 80 : width // 2 + 80] = True
     else:  # a ring: a broad band round a large opening
         distance = np.hypot(ys - 300, xs - 300)
         product[(distance > 110) & (distance < 210)] = True
@@ -61,7 +97,7 @@ def photo_with(
         # A soft cast shadow to the right of the product, fading smoothly into the white.
         fade = np.exp(-(((xs - 470) / 30.0) ** 2) - ((ys - 300) / 120.0) ** 2)
         photo = (photo.astype(np.float32) * (1 - 0.35 * fade[..., None])).astype(np.uint8)
-    photo[product] = printed(SIZE, SIZE)[product]
+    photo[product] = printed(height, width)[product]
     if spots:
         for y, x in ((200, 220), (300, 300), (400, 380)):
             photo[y : y + 15, x : x + 15] = WHITE
@@ -76,11 +112,11 @@ def scene(light: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> np.ndarray:
     return np.asarray(np.clip(pixels, 0, 255), np.uint8)
 
 
-def laid(photo: np.ndarray) -> np.ndarray:
+def laid(photo: np.ndarray, share: float = SHARE, centre_y: int = CENTRE_Y) -> np.ndarray:
     """Photo pixels to frame pixels, where the canvas lays the photo."""
-    placed = new_place.placement((SIZE, SIZE), SHARE, CENTRE_Y)
-    scale = placed.width / SIZE
-    return floats([[scale, 0, placed.left], [0, scale, placed.top]])
+    height, width = photo.shape[:2]
+    placed = new_place.placement((width, height), share, centre_y)
+    return floats([[placed.width / width, 0, placed.left], [0, placed.height / height, placed.top]])
 
 
 def moved(matrix: np.ndarray, dx: float, dy: float, size: float) -> np.ndarray:
@@ -125,8 +161,8 @@ def drawn_by(monkeypatch: pytest.MonkeyPatch, picture: np.ndarray) -> list[dict[
     return calls
 
 
-def made(photo: np.ndarray, place: str = "a wooden table by a window, warm morning light") -> Any:
-    return new_place.make(None, saved(photo), place, SHARE, CENTRE_Y)  # type: ignore[arg-type]
+def made(photo: np.ndarray, place: str = PLACE, **kwargs: Any) -> new_place.NewPlace:
+    return new_place.make(None, saved(photo), place, SHARE, CENTRE_Y, **kwargs)
 
 
 def own_pixels(photo: np.ndarray, matrix: np.ndarray) -> np.ndarray:
@@ -145,41 +181,166 @@ def middle_of(product: np.ndarray, matrix: np.ndarray, margin: int = 30) -> tupl
     return slice(ys.min() + margin, ys.max() - margin), slice(xs.min() + margin, xs.max() - margin)
 
 
-def test_the_photos_own_print_is_pasted_where_the_model_drew_its_copy(
+def the_same_print(
+    result: new_place.NewPlace, photo: np.ndarray, product: np.ndarray, truth: np.ndarray
+) -> bool:
+    rows, columns = middle_of(product, truth)
+    pasted = opened(result.file)[rows, columns].astype(np.float32)
+    own = own_pixels(photo, truth)[rows, columns].astype(np.float32)
+    return bool(np.abs(pasted - own).mean() < 6)
+
+
+# --- Finding the copy and the tight paste ---
+
+
+def test_a_copy_drawn_where_it_was_laid_is_pasted_with_the_photos_own_print(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     photo, product = photo_with()
-    truth = moved(laid(photo), dx=9, dy=-6, size=1.04)
+    truth = laid(photo)
     drawn_by(monkeypatch, drawing(photo, product, truth))
 
     result = made(photo)
 
     assert result.lined_up
-    assert result.shift_x == pytest.approx(9, abs=2)
-    assert result.shift_y == pytest.approx(-6, abs=2)
-    assert result.scale == pytest.approx(1.04, abs=0.01)
+    assert result.found == "near where it was laid"
+    assert result.scale == pytest.approx(1.0, abs=0.01)
     assert result.error is not None and result.error <= 2
     assert result.points >= new_place.LEAST_POINTS
-    rows, columns = middle_of(product, truth)
-    pasted = opened(result.file)[rows, columns].astype(np.float32)
-    own = own_pixels(photo, truth)[rows, columns].astype(np.float32)
-    # The same print, pixel for pixel, once the light shift (here none) is allowed for.
-    assert np.abs(pasted - own).mean() < 6
+    assert the_same_print(result, photo, product, truth)
 
 
-def test_the_result_says_where_the_photo_was_laid_and_what_was_asked(
+def test_a_copy_slid_and_drawn_bigger_is_found_near_where_it_was_laid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     photo, product = photo_with()
-    drawn_by(monkeypatch, drawing(photo, product, moved(laid(photo), 4, 3, 1.0)))
+    truth = moved(laid(photo), dx=40, dy=-30, size=1.15)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
 
-    result = made(photo, place="a  stone   ledge,\nlate sun")
+    result = made(photo)
 
-    assert result.placed == new_place.placement((SIZE, SIZE), SHARE, CENTRE_Y)
-    assert result.placed.width == FRAME_WIDTH // 2
-    assert result.placed.left == (FRAME_WIDTH - result.placed.width) // 2
-    assert result.placed.top + result.placed.height // 2 == pytest.approx(FRAME_HEIGHT / 2, abs=1)
-    assert result.prompt.endswith("a stone ledge, late sun")
+    assert result.lined_up
+    assert result.found == "near where it was laid"
+    assert result.shift_x == pytest.approx(40, abs=2)
+    assert result.shift_y == pytest.approx(-30, abs=2)
+    assert result.scale == pytest.approx(1.15, abs=0.01)
+    assert result.pasted_scale == pytest.approx(1.15, abs=0.01)
+    assert the_same_print(result, photo, product, truth)
+
+
+def test_a_copy_on_the_other_side_of_the_frame_is_found_by_points_over_the_whole_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    truth = moved(laid(photo), dx=0, dy=-600, size=0.9)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+
+    result = made(photo)
+
+    assert result.lined_up
+    assert result.found.startswith("by matching points over the whole frame, after: ")
+    assert result.shift_y == pytest.approx(-600, abs=2)
+    assert the_same_print(result, photo, product, truth)
+
+
+def test_a_small_product_laid_under_half_its_photo_size_is_found_and_pasted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    share = 0.25
+    truth = moved(laid(photo, share), dx=6, dy=4, size=1.05)
+    assert truth[0, 0] < new_place.SMALL_SCALE
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+
+    result = new_place.make(None, saved(photo), PLACE, share, CENTRE_Y)
+
+    assert result.lined_up
+    assert result.scale == pytest.approx(1.05, abs=0.02)
+    assert result.body_box is not None
+    left, top, right, bottom = result.body_box
+    expected = real_paste.box_in_frame(product.astype(np.uint8) * 255, truth)
+    assert abs(left - expected[0]) <= 3 and abs(top - expected[1]) <= 3
+    assert abs(right - expected[2]) <= 3 and abs(bottom - expected[3]) <= 3
+
+
+def test_the_enlarged_cut_lines_up_a_small_product_the_plain_line_up_misses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    share = 0.25
+    truth = moved(laid(photo, share), dx=6, dy=4, size=1.05)
+    picture = drawing(photo, product, truth)
+    body = product.astype(np.uint8) * 255
+    tried: list[int] = []
+    line_up = new_place._line_up
+
+    def only_enlarged(photo: Any, mask: Any, scene: Any, start: Any) -> Any:
+        tried.append(scene.shape[0])
+        if scene.shape[0] == FRAME_HEIGHT:
+            return "only 3 matching points"
+        return line_up(photo, mask, scene, start)
+
+    monkeypatch.setattr(new_place, "_line_up", only_enlarged)
+    bgr = np.ascontiguousarray(photo[:, :, ::-1])
+
+    found = new_place._closer_line_up(bgr, body, picture[:, :, ::-1].copy(), laid(photo, share))
+
+    assert not isinstance(found, str)
+    assert len(tried) == 2 and tried[1] != FRAME_HEIGHT
+    assert found.matrix[0, 0] == pytest.approx(truth[0, 0], rel=0.02)
+    assert found.matrix[0, 2] == pytest.approx(truth[0, 2], abs=2)
+
+
+def fake_found(
+    monkeypatch: pytest.MonkeyPatch, matrix: np.ndarray, error: float, points: int = 40
+) -> None:
+    def find_copy(*_: Any) -> tuple[real_paste.Fit, str]:
+        return real_paste.Fit(floats(matrix), error, points), "near where it was laid"
+
+    monkeypatch.setattr(new_place, "find_copy", find_copy)
+
+
+def test_a_line_up_that_shrinks_the_product_to_a_point_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    picture = drawing(photo, product, laid(photo))
+    drawn_by(monkeypatch, picture)
+    fake_found(monkeypatch, moved(laid(photo), 0, 0, 0.2), error=0.5)
+
+    result = made(photo)
+
+    assert not result.lined_up
+    assert result.note == "the line-up shrank the product to 0.20 of the laid size"
+    assert np.array_equal(opened(result.file), picture)
+
+
+@pytest.mark.parametrize(("shape", "lined_up"), [("tall", True), ("box", False)])
+def test_the_error_limit_grows_with_the_products_height_in_the_frame(
+    monkeypatch: pytest.MonkeyPatch, shape: str, lined_up: bool
+) -> None:
+    size = (1200, 600) if shape == "tall" else (SIZE, SIZE)
+    photo, product = photo_with(shape, size=size)
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    fake_found(monkeypatch, truth, error=4.0)
+    body = product.astype(np.uint8) * 255
+    _, top, _, bottom = real_paste.box_in_frame(body, truth)
+    assert (0.01 * (bottom - top) > 4.0) == lined_up
+
+    result = made(photo)
+
+    assert result.lined_up == lined_up
+    if not lined_up:
+        assert result.note == "line-up error 4.0 px"
+        assert result.error == 4.0
+
+
+def test_most_error_is_three_px_or_one_percent_of_the_bodys_height() -> None:
+    body = np.zeros((1000, 200), np.uint8)
+    body[100:900, 50:150] = 255
+    assert new_place.most_error(body, floats([[1, 0, 0], [0, 1, 0]])) == pytest.approx(8.0)
+    assert new_place.most_error(body, floats([[0.2, 0, 0], [0, 0.2, 0]])) == 3.0
 
 
 def test_the_inside_of_a_ring_shows_the_drawing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -209,6 +370,24 @@ def test_the_photos_own_soft_shadow_is_not_pasted(monkeypatch: pytest.MonkeyPatc
     x, y = (truth[:, :2] @ floats([470, 300]) + truth[:, 2]).round().astype(int)
     beside = opened(result.file)[y - 25 : y + 25, x - 8 : x + 8].astype(np.float32)
     assert np.abs(beside - picture[y - 25 : y + 25, x - 8 : x + 8]).max() < 3
+
+
+def test_no_colour_of_the_photos_background_is_pasted_round_the_product(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pink = (235, 120, 170)
+    photo, product = photo_with(background=pink)
+    truth = moved(laid(photo), 6, -4, 1.0)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+
+    result = made(photo)
+
+    assert result.lined_up
+    size = (FRAME_WIDTH, FRAME_HEIGHT)
+    inside = cv2.warpAffine(product.astype(np.uint8), truth, size, flags=cv2.INTER_NEAREST)
+    ring = (cv2.dilate(inside, np.ones((7, 7), np.uint8)) > 0) & (inside == 0)
+    near_pink = np.abs(opened(result.file)[ring].astype(int) - pink).max(axis=1) < 40
+    assert not near_pink.any()
 
 
 def test_small_background_coloured_spots_inside_the_product_are_product(
@@ -250,15 +429,25 @@ def test_a_part_the_model_redrew_keeps_the_drawing_and_is_said(
     assert "of the product kept the picture model's copy" in result.note
 
 
-def test_a_cleanly_pasted_product_says_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_cleanly_pasted_product_says_nothing_and_records_where_it_was_pasted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     photo, product = photo_with()
-    drawn_by(monkeypatch, drawing(photo, product, moved(laid(photo), 4, 2, 1.0)))
+    truth = moved(laid(photo), 4, 2, 1.0)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    photo_key = saved(photo)
 
-    result = made(photo)
+    result = new_place.make(None, photo_key, PLACE, SHARE, CENTRE_Y)
 
     assert result.lined_up
     assert result.drawn_share < new_place.NOTED_DRAWN_SHARE
     assert result.note == ""
+    assert result.photo == photo_key
+    assert result.matrix is not None
+    assert np.allclose(floats(result.matrix), truth, atol=1.0)
+    assert np.array_equal(product_cut_out.open_mask(result.body_mask) > 0, product)
+    assert result.loose == "" and result.sized == "" and result.relit == ""
+    assert result.warp is None and result.person is None and result.true_scale is None
 
 
 @pytest.mark.parametrize(
@@ -345,6 +534,30 @@ def test_the_pasted_product_takes_the_drawings_warm_dim_light_and_stays_sharp(
     assert sharpness(pasted) > 1.5 * sharpness(picture[rows, columns])
 
 
+def test_a_much_smaller_paste_is_not_grainy(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    small = moved(laid(photo), 0, 0, 0.5)
+    picture = drawing(photo, product, small)
+    bgr = np.ascontiguousarray(photo[:, :, ::-1])
+    body = product.astype(np.uint8) * 255
+
+    pasted, _ = real_paste.pasted(bgr, body, picture[:, :, ::-1].copy(), small)
+
+    rows, columns = middle_of(product, small, margin=12)
+    averaged = cv2.resize(bgr, None, fx=small[0, 0], fy=small[0, 0], interpolation=cv2.INTER_AREA)
+    shrunk = cv2.warpAffine(
+        averaged,
+        floats([[1, 0, small[0, 2]], [0, 1, small[1, 2]]]),
+        (FRAME_WIDTH, FRAME_HEIGHT),
+        flags=cv2.INTER_LANCZOS4,
+    )
+    difference = np.abs(pasted[rows, columns].astype(int) - shrunk[rows, columns]).mean()
+    assert difference < 6
+
+
+# --- The request, the canvas and the drawing call ---
+
+
 def test_one_picture_call_on_its_own_purpose_and_a_drawn_answer_is_reused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -366,15 +579,666 @@ def test_one_picture_call_on_its_own_purpose_and_a_drawn_answer_is_reused(
     assert tuple(opened(canvas)[5, 5]) == (128, 128, 128)
     assert call["prompt"] == first.prompt
 
-    again = new_place.make(
-        None,  # type: ignore[arg-type]
-        saved(photo),
-        "a wooden table by a window, warm morning light",
-        SHARE,
-        CENTRE_Y,
-        drawn_before=saved(picture),
-    )
+    again = made(photo, drawn_before=saved(picture))
 
     assert len(calls) == 1
     assert again.lined_up
     assert np.array_equal(opened(again.file), opened(first.file))
+
+
+def test_the_canvas_lays_only_the_product_never_the_photos_background(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with(background=(235, 120, 170))
+    truth = laid(photo)
+    calls = drawn_by(monkeypatch, drawing(photo, product, truth))
+
+    made(photo)
+
+    canvas = opened(calls[0]["pictures"][0])
+    size = (FRAME_WIDTH, FRAME_HEIGHT)
+    inside = cv2.warpAffine(product.astype(np.uint8), truth, size, flags=cv2.INTER_NEAREST) > 0
+    outside = ~(cv2.dilate(inside.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
+    assert (canvas[outside] == 128).all()
+    rows, columns = middle_of(product, truth)
+    assert (
+        np.abs(canvas[rows, columns].astype(int) - own_pixels(photo, truth)[rows, columns]).mean()
+        < 6
+    )
+
+
+def test_the_request_with_no_people(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    calls = drawn_by(monkeypatch, drawing(photo, product, laid(photo)))
+
+    result = made(photo, place="a  stone   ledge,\nlate sun", mm=24.0)
+
+    assert result.prompt == (
+        CUT_OUT_PROMPT + " No people and no hands.\nScene: a stone ledge, late sun"
+    )
+    assert calls[0]["prompt"] == result.prompt
+
+
+def test_the_request_with_people_and_a_known_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    drawn_by(monkeypatch, drawing(photo, product, laid(photo)))
+
+    result = made(photo, place="a sunny street", no_people=False, mm=24.04)
+
+    assert result.prompt == (
+        CUT_OUT_PROMPT + " The product is about 24 mm at its longest; draw any person, hand or "
+        "face at the real size that goes with it.\nScene: a sunny street"
+    )
+
+
+def test_the_request_with_people_and_a_scale_sentence(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    drawn_by(monkeypatch, drawing(photo, product, laid(photo)))
+    scale = " The frame shows about 30 cm across: a neck and shoulders."
+
+    result = made(photo, place="a sunny street", no_people=False, mm=24.0, scale=scale)
+
+    assert result.prompt == CUT_OUT_PROMPT + scale + "\nScene: a sunny street"
+
+
+def test_the_request_with_two_cast_pictures_sends_them_after_the_canvas(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    calls = drawn_by(monkeypatch, drawing(photo, product, laid(photo)))
+    woman, room = saved(scene()), saved(scene((0.9, 0.9, 0.9)))
+
+    result = made(
+        photo,
+        place="a sunny street",
+        no_people=False,
+        people=[(woman, "the woman to show"), (room, "the room to match")],
+    )
+
+    assert result.prompt == (
+        CUT_OUT_PROMPT
+        + " Image 2: the woman to show Image 3: the room to match\nScene: a sunny street"
+    )
+    assert calls[0]["pictures"][1:] == [woman, room]
+
+
+# --- The four seams, faked at their own modules ---
+
+
+def nothing_lines_up(monkeypatch: pytest.MonkeyPatch) -> tuple[np.ndarray, np.ndarray]:
+    """A photo whose copy is nowhere to be found in a plain drawing."""
+    photo, product = photo_with()
+    drawn_by(monkeypatch, scene())
+    return photo, product
+
+
+class Recorder:
+    """A fake seam function: records what it was given and answers `answer` (or raises it)."""
+
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(self, *_: Any, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer(**kwargs) if callable(self.answer) else self.answer
+
+
+def test_the_seams_do_nothing_by_default() -> None:
+    picture = scene()
+    body = np.zeros((10, 10), np.uint8)
+    matrix = floats([[1, 0, 0], [0, 1, 0]])
+    assert (
+        paste_not_lined_up.paste_not_lined_up(
+            photo=picture,
+            body=body,
+            scene=picture,
+            start=matrix,
+            too_loose=None,
+            why="",
+            locate=None,
+            drawing="x.png",
+        )
+        == ""
+    )
+    assert (
+        paste_over_copy.paste_over_copy(
+            photo_key="p.png",
+            photo=picture,
+            soft=body,
+            body=body,
+            scene=picture,
+            drawing="x.png",
+            why="",
+            locate=None,
+            measure_person=None,
+            mm=None,
+            true_scale=None,
+            by_person=False,
+        )
+        == ""
+    )
+    unchanged = paste_size.to_true_size(
+        photo=picture,
+        soft=body,
+        body=body,
+        scene=picture,
+        pasted=picture,
+        matrix=matrix,
+        paste_again=lambda scene, matrix: scene,
+        laid=0.5,
+        true_size=True,
+        measure_person=None,
+        mm=None,
+        later=False,
+        true_scale=None,
+        drawing="x.png",
+    )
+    assert unchanged == paste_size.Unchanged(true_scale=0.5)
+    out, words = paste_relight.relit_or_plain(
+        job=None, picture=picture, solid=body, matrix=matrix, what="starting picture", covered=None
+    )
+    assert out is picture and words == ""
+
+
+def test_a_loose_paste_from_seam_a_is_the_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    truth = moved(laid(photo), 3, 3, 1.0)
+    drawn_by(monkeypatch, scene())
+    loose_picture = np.full((FRAME_HEIGHT, FRAME_WIDTH, 3), 77, np.uint8)
+    again = Recorder(None)
+    seam_a = Recorder(
+        paste_not_lined_up.LoosePaste(
+            picture=loose_picture,
+            fit=real_paste.Fit(truth, 2.5, 9),
+            found="best same-shape fit, after: why",
+            loose="the model's copy didn't line up",
+            paste_again=lambda scene, matrix: again(scene=scene, matrix=matrix),
+        )
+    )
+    seam_b = Recorder(paste_size.Unchanged())
+    seam_s = Recorder("")
+    monkeypatch.setattr(paste_not_lined_up, "paste_not_lined_up", seam_a)
+    monkeypatch.setattr(paste_size, "to_true_size", seam_b)
+    monkeypatch.setattr(paste_over_copy, "paste_over_copy", seam_s)
+    photo_key = saved(photo)
+
+    result = new_place.make(
+        None,
+        photo_key,
+        PLACE,
+        SHARE,
+        CENTRE_Y,
+        locate=lambda _key: None,
+    )
+
+    (asked,) = seam_a.calls
+    assert asked["too_loose"] is None
+    assert "no matching points in the drawing" in asked["why"]
+    assert asked["drawing"] != photo_key and np.array_equal(opened(asked["drawing"]), scene())
+    assert asked["locate"] is not None
+    assert np.allclose(asked["start"], laid(photo))
+    assert result.lined_up
+    assert result.found == "best same-shape fit, after: why"
+    assert result.loose == "the model's copy didn't line up"
+    assert result.drawn_share == 0.0
+    assert result.error == 2.5 and result.points == 9
+    assert np.array_equal(opened(result.file), loose_picture)
+    # Seam B is handed the loose paste and its own way of pasting again.
+    (sized,) = seam_b.calls
+    assert sized["pasted"] is loose_picture
+    sized["paste_again"](scene(), truth)
+    assert len(again.calls) == 1
+    assert seam_s.calls == []
+
+
+def test_a_too_loose_fit_is_handed_to_seam_a(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    fake_found(monkeypatch, truth, error=5.5, points=30)
+    seam_a = Recorder("no sane fit")
+    monkeypatch.setattr(paste_not_lined_up, "paste_not_lined_up", seam_a)
+
+    result = made(photo)
+
+    (asked,) = seam_a.calls
+    assert asked["why"] == "line-up error 5.5 px"
+    assert asked["too_loose"].error == 5.5
+    assert not result.lined_up
+    assert result.note == "line-up error 5.5 px; no sane fit"
+    assert result.error == 5.5 and result.points == 30
+
+
+def stand_in_answer(scale: float = 0.4) -> paste_over_copy.StandIn:
+    solid = np.zeros((SIZE, SIZE), np.uint8)
+    solid[150:450, 180:420] = 255
+    covered = np.zeros((FRAME_HEIGHT, FRAME_WIDTH), np.float32)
+    covered[900:1000, 500:600] = 1.0
+    return paste_over_copy.StandIn(
+        picture=np.full((FRAME_HEIGHT, FRAME_WIDTH, 3), 99, np.uint8),
+        matrix=floats([[scale, 0, 400], [0, scale, 800]]),
+        solid=solid,
+        loose="the model's copy didn't line up with the photo, so it was covered",
+        true_size=True,
+        covered=covered,
+    )
+
+
+def test_seam_a_giving_a_reason_asks_the_stand_in_and_its_paste_is_relit_with_the_cover(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, _ = nothing_lines_up(monkeypatch)
+    standing = stand_in_answer()
+    monkeypatch.setattr(paste_not_lined_up, "paste_not_lined_up", Recorder("no outline fit"))
+    seam_s = Recorder(standing)
+    seam_c = Recorder(lambda **kwargs: (kwargs["picture"], "relit to the scene"))
+    seam_b = Recorder(paste_size.Unchanged())
+    monkeypatch.setattr(paste_over_copy, "paste_over_copy", seam_s)
+    monkeypatch.setattr(paste_relight, "relit_or_plain", seam_c)
+    monkeypatch.setattr(paste_size, "to_true_size", seam_b)
+    measure = Recorder(None)
+
+    result = made(photo, measure_person=measure, mm=20.0, true_size=True)
+
+    (asked,) = seam_s.calls
+    assert asked["why"].endswith("; no outline fit")
+    assert asked["measure_person"] is measure and asked["mm"] == 20.0
+    assert asked["true_scale"] == pytest.approx(laid(photo)[0, 0])
+    assert asked["by_person"] is False
+    assert result.lined_up
+    assert result.found == f"{new_place.STAND_IN}, after: {asked['why']}"
+    assert result.loose == standing.loose
+    laid_scale = float(laid(photo)[0, 0])
+    assert result.scale == pytest.approx(0.4 / laid_scale)
+    assert result.pasted_scale == pytest.approx(0.4 / laid_scale)
+    assert result.true_scale == pytest.approx(0.4)
+    assert np.array_equal(product_cut_out.open_mask(result.body_mask), standing.solid)
+    assert result.relit == "relit to the scene"
+    (relit,) = seam_c.calls
+    assert relit["covered"] is standing.covered
+    assert relit["solid"] is standing.solid
+    assert relit["what"] == "starting picture"
+    assert seam_b.calls == []
+
+
+def test_seam_a_and_the_stand_in_both_giving_reasons_keep_the_drawing_with_both(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, _ = nothing_lines_up(monkeypatch)
+    monkeypatch.setattr(paste_not_lined_up, "paste_not_lined_up", Recorder("no outline fit"))
+    monkeypatch.setattr(paste_over_copy, "paste_over_copy", Recorder("the finder saw nothing"))
+    seam_c = Recorder(lambda **kwargs: (kwargs["picture"], "relit"))
+    monkeypatch.setattr(paste_relight, "relit_or_plain", seam_c)
+
+    result = made(photo)
+
+    assert not result.lined_up
+    assert result.note.endswith("; no outline fit; the finder saw nothing")
+    assert "no matching points in the drawing" in result.note
+    assert np.array_equal(opened(result.file), scene())
+    assert seam_c.calls == []
+
+
+def test_seam_b_resizing_the_picture_is_the_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    resized_picture = np.full((FRAME_HEIGHT, FRAME_WIDTH, 3), 55, np.uint8)
+    smaller = moved(truth, 0, 0, 0.8)
+    seam_b = Recorder(
+        paste_size.Resized(
+            picture=resized_picture,
+            matrix=smaller,
+            warp=(540.0, 960.0, 0.8, 200.0, 400.0),
+            said="the model drew the product 1.25 times its true size",
+            true_scale=float(smaller[0, 0]),
+            person={"measure": "x"},
+        )
+    )
+    monkeypatch.setattr(paste_size, "to_true_size", seam_b)
+    measure = Recorder(None)
+
+    result = made(photo, true_size=True, measure_person=measure, mm=30.0)
+
+    (asked,) = seam_b.calls
+    assert asked["laid"] == pytest.approx(truth[0, 0])
+    assert asked["true_size"] is True and asked["later"] is False
+    assert asked["measure_person"] is measure and asked["mm"] == 30.0
+    assert np.allclose(asked["matrix"], truth, atol=1.0)
+    assert np.allclose(floats(result.matrix), smaller)
+    assert result.warp == (540.0, 960.0, 0.8, 200.0, 400.0)
+    assert result.sized == "the model drew the product 1.25 times its true size"
+    assert result.true_scale == pytest.approx(smaller[0, 0])
+    assert result.pasted_scale == pytest.approx(0.8, abs=0.01)
+    assert result.person == {"measure": "x"}
+    assert np.array_equal(opened(result.file), resized_picture)
+    assert result.body_box == real_paste.box_in_frame(product.astype(np.uint8) * 255, smaller)
+
+
+def test_the_tight_paste_again_pastes_the_real_product_at_a_new_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    seam_b = Recorder(paste_size.Unchanged())
+    monkeypatch.setattr(paste_size, "to_true_size", seam_b)
+    made(photo)
+    elsewhere = moved(truth, 30, 30, 0.9)
+
+    again = seam_b.calls[0]["paste_again"](scene()[:, :, ::-1].copy(), elsewhere)
+
+    rows, columns = middle_of(product, elsewhere)
+    own = own_pixels(photo, elsewhere)[rows, columns][:, :, ::-1].astype(np.float32)
+    assert np.abs(again[rows, columns].astype(np.float32) - own).mean() < 8
+
+
+def cannot(true_scale: float = 0.3, by_person: bool = True) -> paste_size.CannotResize:
+    return paste_size.CannotResize(
+        said="the product is drawn about 1.40 times its real size; code can't resize it here",
+        true_scale=true_scale,
+        by_person=by_person,
+        person={"measure": "by the neck"},
+    )
+
+
+def test_seam_b_unable_to_resize_asks_the_stand_in_at_the_true_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    monkeypatch.setattr(paste_size, "to_true_size", Recorder(cannot()))
+    standing = stand_in_answer()
+    seam_s = Recorder(standing)
+    monkeypatch.setattr(paste_over_copy, "paste_over_copy", seam_s)
+    finder = Recorder(None)
+
+    result = made(photo, measure_person=Recorder(None), mm=20.0, locate=finder)
+
+    (asked,) = seam_s.calls
+    assert asked["why"] == cannot().said
+    assert asked["true_scale"] == 0.3 and asked["by_person"] is True
+    assert asked["measure_person"] is None
+    box = asked["locate"]("any.png")
+    left, top, right, bottom = real_paste.box_in_frame(product.astype(np.uint8) * 255, truth)
+    assert box == Box(
+        left=left / FRAME_WIDTH,
+        top=top / FRAME_HEIGHT,
+        right=right / FRAME_WIDTH,
+        bottom=bottom / FRAME_HEIGHT,
+    )
+    assert finder.calls == []
+    assert result.found == f"{new_place.STAND_IN}, after: {cannot().said}"
+    assert result.person == {"measure": "by the neck"}
+    assert np.array_equal(opened(result.file), standing.picture)
+
+
+def test_seam_b_unable_to_resize_and_no_stand_in_keeps_the_paste_with_the_sentence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product = photo_with()
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    monkeypatch.setattr(paste_size, "to_true_size", Recorder(cannot()))
+    monkeypatch.setattr(paste_over_copy, "paste_over_copy", Recorder("no copy in the box"))
+
+    result = made(photo)
+
+    assert result.lined_up
+    assert result.found == "near where it was laid"
+    assert result.sized == cannot().said
+    assert result.true_scale == 0.3
+    assert result.person == {"measure": "by the neck"}
+    assert the_same_print(result, photo, product, truth)
+
+
+def test_seam_c_runs_last_and_its_words_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    relit_picture = np.full((FRAME_HEIGHT, FRAME_WIDTH, 3), 33, np.uint8)
+    seam_c = Recorder((relit_picture, "code relit the pasted product"))
+    monkeypatch.setattr(paste_relight, "relit_or_plain", seam_c)
+
+    result = made(photo)
+
+    (asked,) = seam_c.calls
+    assert asked["covered"] is None and asked["what"] == "starting picture"
+    assert np.array_equal(asked["solid"] > 0, product)
+    assert result.relit == "code relit the pasted product"
+    assert np.array_equal(opened(result.file), relit_picture)
+
+
+@pytest.mark.parametrize("seam", ["a", "s"])
+def test_a_seam_a_or_s_that_raises_is_a_reason_naming_the_error(
+    monkeypatch: pytest.MonkeyPatch, seam: str
+) -> None:
+    photo, _ = nothing_lines_up(monkeypatch)
+    broken = Recorder(ValueError("bad"))
+    if seam == "a":
+        monkeypatch.setattr(paste_not_lined_up, "paste_not_lined_up", broken)
+    else:
+        monkeypatch.setattr(paste_over_copy, "paste_over_copy", broken)
+
+    result = made(photo)
+
+    assert not result.lined_up
+    assert result.note.endswith("failed (ValueError)")
+    assert np.array_equal(opened(result.file), scene())
+
+
+def test_a_seam_b_that_raises_keeps_the_paste(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    monkeypatch.setattr(paste_size, "to_true_size", Recorder(RuntimeError("no")))
+
+    result = made(photo, true_size=True)
+
+    assert result.lined_up and result.sized == "" and result.warp is None
+    # The size the photo was laid at is still its true size.
+    assert result.true_scale == pytest.approx(truth[0, 0])
+    assert the_same_print(result, photo, product, truth)
+
+
+def test_a_seam_c_that_raises_keeps_the_plain_paste(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product = photo_with()
+    truth = laid(photo)
+    drawn_by(monkeypatch, drawing(photo, product, truth))
+    monkeypatch.setattr(paste_relight, "relit_or_plain", Recorder(RuntimeError("no")))
+
+    result = made(photo)
+
+    assert result.lined_up and result.relit == ""
+    assert the_same_print(result, photo, product, truth)
+
+
+# --- A picture made from a pasted one, and pasting again at a known place ---
+
+
+def a_pasted_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[np.ndarray, np.ndarray, new_place.NewPlace]:
+    photo, product = photo_with()
+    drawn_by(monkeypatch, drawing(photo, product, laid(photo)))
+    return photo, product, made(photo)
+
+
+def test_a_product_moved_30_px_in_a_new_drawing_is_found_and_pasted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product, source = a_pasted_source(monkeypatch)
+    near = floats(source.matrix)
+    truth = moved(near, 30, -10, 1.0)
+    edited = saved(drawing(photo, product, truth, light=(0.9, 0.85, 0.8)))
+
+    again = new_place.find_and_paste(
+        source.photo, source.body_mask, edited, near, name="edited-real.png"
+    )
+
+    assert isinstance(again, new_place.Repasted)
+    assert again.found == "near where it was laid"
+    assert np.allclose(again.matrix, truth, atol=1.0)
+    assert again.body_box == real_paste.box_in_frame(product.astype(np.uint8) * 255, again.matrix)
+    assert again.warp is None and again.sized == "" and again.relit == ""
+    rows, columns = middle_of(product, truth)
+    own = own_pixels(photo, truth)[rows, columns].astype(np.float32)
+    assert sharpness(opened(again.file)[rows, columns]) > 0.6 * sharpness(own.astype(np.uint8))
+
+
+def test_an_unreadable_file_gives_the_reason() -> None:
+    near = floats([[1, 0, 0], [0, 1, 0]])
+
+    again = new_place.find_and_paste(
+        "missing.png", "missing-body.png", "missing-drawing.png", near, name="edited-real.png"
+    )
+
+    assert again == "a file could not be opened"
+
+
+def test_a_handed_in_true_scale_reaches_seam_b(monkeypatch: pytest.MonkeyPatch) -> None:
+    photo, product, source = a_pasted_source(monkeypatch)
+    near = floats(source.matrix)
+    edited = saved(drawing(photo, product, moved(near, 10, 10, 1.0)))
+    seam_b = Recorder(paste_size.Unchanged(said="about right", true_scale=0.42))
+    monkeypatch.setattr(paste_size, "to_true_size", seam_b)
+    measure = Recorder(None)
+
+    again = new_place.find_and_paste(
+        source.photo,
+        source.body_mask,
+        edited,
+        near,
+        name="end-picture-real.png",
+        true_scale=0.42,
+        measure_person=measure,
+        mm=12.0,
+    )
+
+    (asked,) = seam_b.calls
+    assert asked["later"] is True and asked["true_scale"] == 0.42
+    assert asked["drawing"] == edited and asked["measure_person"] is measure
+    assert isinstance(again, new_place.Repasted)
+    assert again.sized == "about right"
+
+
+def test_a_later_stand_in_says_the_size_came_from_the_picture_it_was_made_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product, source = a_pasted_source(monkeypatch)
+    edited = saved(scene())
+    standing = stand_in_answer()
+    standing = paste_over_copy.StandIn(
+        picture=standing.picture,
+        matrix=standing.matrix,
+        solid=standing.solid,
+        loose="the real product pasted over it at true size by the frame",
+        true_size=True,
+        covered=standing.covered,
+    )
+    seam_s = Recorder(standing)
+    monkeypatch.setattr(paste_over_copy, "paste_over_copy", seam_s)
+    seam_c = Recorder(lambda **kwargs: (kwargs["picture"], "relit"))
+    monkeypatch.setattr(paste_relight, "relit_or_plain", seam_c)
+
+    again = new_place.find_and_paste(
+        source.photo,
+        source.body_mask,
+        edited,
+        floats(source.matrix),
+        name="edited-real.png",
+        true_scale=0.3,
+    )
+
+    assert isinstance(again, new_place.Repasted)
+    assert again.found.startswith(f"{new_place.STAND_IN}, after: ")
+    assert again.sized == (
+        "the real product pasted over it at the true size of the picture it was made from"
+    )
+    assert again.relit == "relit"
+    assert seam_s.calls[0]["true_scale"] == 0.3
+    assert seam_c.calls[0]["what"] == "edited-real.png"
+    assert np.array_equal(product_cut_out.open_mask(again.body_mask), standing.solid)
+
+
+def test_a_later_picture_with_nothing_found_and_no_stand_in_gives_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, source = a_pasted_source(monkeypatch)
+
+    again = new_place.find_and_paste(
+        source.photo, source.body_mask, saved(scene()), floats(source.matrix), name="x.png"
+    )
+
+    assert isinstance(again, str) and "no matching points in the drawing" in again
+
+
+def test_paste_again_pastes_the_saved_body_at_a_given_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    photo, product, source = a_pasted_source(monkeypatch)
+    closer = moved(floats(source.matrix), 0, 0, 1.6)
+
+    again = new_place.paste_again(
+        source.photo,
+        source.body_mask,
+        saved(drawing(photo, product, closer)),
+        closer,
+        name="close-frame-real.png",
+    )
+
+    assert again is not None
+    file, drawn_share = again
+    assert drawn_share < new_place.NOTED_DRAWN_SHARE
+    assert the_same_print(new_place.NewPlace(file, "", source.placed, True), photo, product, closer)
+    assert (
+        new_place.paste_again("missing.png", source.body_mask, file, closer, name="x.png") is None
+    )
+
+
+@pytest.fixture
+def job(db: None) -> Job:
+    return Job.start(Session.objects.create(owner=shop_owner()))
+
+
+def test_a_seam_that_raises_in_an_ad_is_recorded_and_the_copy_finder_is_the_default(
+    monkeypatch: pytest.MonkeyPatch, job: Job
+) -> None:
+    photo, _ = nothing_lines_up(monkeypatch)
+    seam_a = Recorder(ValueError("bad fit"))
+    monkeypatch.setattr(paste_not_lined_up, "paste_not_lined_up", seam_a)
+    photo_key = saved(photo)
+
+    result = new_place.make(job, photo_key, PLACE, SHARE, CENTRE_Y)
+
+    assert not result.lined_up and result.note.endswith("the loose paste failed (ValueError)")
+    finder = seam_a.calls[0]["locate"]
+    assert finder.func is copy_finder.locate and finder.args == (job, photo_key)
+    assert job.session is not None
+    (said,) = recorded(signed_in_client(), str(job.session.pk), kind="new_place_step_failed")
+    assert said[1] == (
+        "Pasting the real product: the loose paste failed (ValueError: bad fit); the picture "
+        "was kept as it was before that step."
+    )
+
+
+def test_a_later_picture_whose_photo_cant_be_cut_out_gives_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, source = a_pasted_source(monkeypatch)
+
+    def broken(_: Any) -> Any:
+        raise MemoryError("no room")
+
+    monkeypatch.setattr(product_cut_out, "infer", broken)
+    monkeypatch.setattr(product_cut_out, "soft_mask", lambda _key: broken(None))
+
+    again = new_place.find_and_paste(
+        source.photo, source.body_mask, saved(scene()), floats(source.matrix), name="x.png"
+    )
+
+    assert again == "the photo's product could not be cut out (MemoryError)"

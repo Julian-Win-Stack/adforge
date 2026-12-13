@@ -1,19 +1,27 @@
-"""A tiny product small in its starting picture (spec #1623, #1630). The picture check keeps
-the main part's measured height and the picture's on the ruling (`picture_check.enlarged`).
-Under SMALL_IN_FRAME of the height, the Producer is told the size and the video fact with the
-picture, and `film` refuses a clip of it with no pinned last frame (ADR 0033)."""
+"""A tiny product small in its starting picture (spec #1623, #1630), and a starting picture
+holding the shop's real product (#1646). The picture check keeps a tiny product's measured
+height and the picture's on the ruling (`picture_check.enlarged`). Under SMALL_IN_FRAME of the
+height, the Producer is told the size and the video fact with the picture, and `film` refuses a
+clip of it with no pinned last frame (ADR 0033). A picture whose ruling has `real_product` is
+told and refused the same way whatever the product's size, with its own fact."""
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from agents.scene_prompts import PUSH_IN, ClipMove
+from chat.models import Message
+from jobs import notices, product_guides
 from jobs.models import Job
 from jobs.tiny_product import VIDEO_FACT, job_is_tiny
 
-from .picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT
+from . import product_redraw
+from .picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT, REAL_PRODUCT
+
+logger = logging.getLogger(__name__)
 
 # One 9 mm product in filmed ads (spec #1623): 36 to 73 px tall in a 1920 px frame (1.9% to
 # 3.8%) thinned and flattened by about 3 s; 82 px (4.3%) and up held. A starting number from
@@ -23,6 +31,19 @@ SMALL_IN_FRAME = 0.045
 HOW_TO_PIN = (
     "To pin it, film with end_picture, or with show_close_frame, its close_frame and a push in."
 )
+
+# Measured on the real-product prototype (spec #1640 part 9): unpinned clips from a starting
+# picture holding the shop's real product kept it in 0 of 2; clips pinned to a close last frame
+# made from it kept it in 6 of 6, then 8 of 10. Word for word from the spec.
+REAL_PRODUCT_FILM_FACT = (
+    "This picture holds the shop's real product. The video model redraws the product's small "
+    "parts within a second unless the clip's last frame is pinned to a close picture made from "
+    "the real product, so film it pinned: with end_picture, or with show_close_frame, its "
+    "close_frame and a push in, the action kept small."
+)
+REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
+# What the drawn-product finder is told it is looking for in a fitted shop photo.
+SEARCHING_REAL_PRODUCT = "the shop's real product in a fitted shop photo"
 
 
 @dataclass(frozen=True)
@@ -72,8 +93,49 @@ def pinned(move: ClipMove, has_end_picture: bool) -> bool:
     return has_end_picture or move == PUSH_IN
 
 
+def holds_real_product(ruling: Mapping[str, object] | None) -> bool:
+    """Whether code marked the picture as holding the shop's real product."""
+    return (ruling or {}).get(REAL_PRODUCT) is True
+
+
+def measured_real_product(job: Job, picture: str, photo: str, scene: int) -> dict[str, object]:
+    """The ruling keys for scene `scene`'s starting picture fitted from the shop photo `photo`:
+    the real product's mark and its main part's height, found by the drawn-product finder (paid
+    once). Empty when it is not found, or the finder fails (with a notice); never raises but on
+    a pause."""
+    # Imported here: agents.pause imports the drawing modules that call this one.
+    from agents.pause import StoppedByPause
+
+    try:
+        box = product_redraw.find(job, picture, [photo], SEARCHING_REAL_PRODUCT)
+        if box is None:
+            return {}
+        height = product_guides.open_picture(picture).size[1]
+    except StoppedByPause:
+        raise
+    except Exception as error:
+        logger.warning("Real product not measured in %s: %s", picture, error)
+        notices.post_notice(
+            job,
+            notices.REAL_PRODUCT_NOT_MEASURED,
+            f"Scene {scene}'s fitted shop photo wasn't measured for the real product, so it is "
+            f"not refused an unpinned clip: {error}.",
+            Message.Level.PROBLEM,
+            scene=scene,
+        )
+        return {}
+    return {
+        REAL_PRODUCT: True,
+        PRODUCT_HEIGHT: round((box.bottom - box.top) * height),
+        PICTURE_HEIGHT: height,
+    }
+
+
 def line(job: Job, ruling: dict[str, object] | None) -> str:
-    """What the starting picture's answer adds when its tiny product is small in the frame."""
+    """What the starting picture's answer adds when it holds the shop's real product, else when
+    its tiny product is small in the frame."""
+    if holds_real_product(ruling):
+        return f" {REAL_PRODUCT_FILM_FACT}"
     small = of_tiny(job, ruling)
     if small is None:
         return ""

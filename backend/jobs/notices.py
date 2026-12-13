@@ -168,6 +168,9 @@ REAL_PHOTO_NOT_LINED_UP = _developer("real_photo_not_lined_up")
 # The picture model's copy of a plain photo's product, drawn in a new place, couldn't be lined up
 # with the photo, so its drawing was kept and the product in it is the model's copy (#1510).
 NEW_PLACE_NOT_LINED_UP = _developer("new_place_not_lined_up")
+# A step of pasting the real product over the picture model's copy (the loose paste, the
+# stand-in, the size step or the relight) raised: the picture was kept as it was before it.
+NEW_PLACE_STEP_FAILED = _developer("new_place_step_failed")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
@@ -231,6 +234,10 @@ PRODUCT_REDRAW_SKIPPED = _developer("product_redraw_skipped")
 # main part was not found in the picture, or finding or cutting it failed
 # (agents/scene_agent/picture_check.py).
 ENLARGED_CHECK_SKIPPED = _developer("enlarged_check_skipped")
+# A shop photo fitted to the frame couldn't be measured for the real product: the finder failed
+# (agents/scene_agent/small_in_frame.py:measured_real_product, #1646). Unmarked, the picture is
+# not refused an unpinned clip.
+REAL_PRODUCT_NOT_MEASURED = _developer("real_product_not_measured")
 # A film call refused for a tiny product small in its starting picture with no pinned last frame
 # (#1630, ADR 0033): a record of the rule working, so the shots it stopped can be listed.
 TINY_FILM_BLOCKED = _developer("tiny_film_blocked", failure=False)
