@@ -18,6 +18,7 @@ from pydantic import (
     BeforeValidator,
     Field,
     ModelWrapValidatorHandler,
+    PrivateAttr,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -343,6 +344,9 @@ class ShowPlanCard(Tool):
     name = "show_plan_card"
     ends_the_turn = True
     runs_while_paused = True
+    # The Producer's own number for each question left after tidying, so a question code
+    # drops never renumbers the ones after it.
+    _numbers: list[int] | None = PrivateAttr(default=None)
     # The page shows the first card's words as they are written (agents/card_words.py).
     streams_input = True
 
@@ -471,6 +475,7 @@ class ShowPlanCard(Tool):
                 "option_named": option_named,
             }
         )
+        tidy._numbers = [number for number, _ in questions]
         return tidy, changed
 
     def _tidied_questions(
@@ -577,7 +582,8 @@ class ShowPlanCard(Tool):
                 "pick": self.ideas_pick - 1,
             }
         ]
-        for number, question in enumerate(self.questions, start=1):
+        numbers = self._numbers or range(1, len(self.questions) + 1)
+        for number, question in zip(numbers, self.questions, strict=True):
             kept: dict[str, object] = {
                 "key": f"question_{number}",
                 "asks": question.asks,
@@ -1240,8 +1246,8 @@ def _shots_problem(idea: OneAgentIdea, given: int | None) -> str | None:
 
 
 def _page_length(job: Job) -> int | None:
-    """The length the owner gave for a draft: the latest of their messages that states one,
-    with the link or after it, else the length saved when their page was read."""
+    """The length the owner gave for a draft: the latest of their own typed messages that
+    states one, else the length saved when their page was read."""
     if job.status == Job.Status.PAGE_READ and (
         job.chosen_plan is None or NO_PHOTO in job.chosen_plan
     ):
@@ -1252,13 +1258,13 @@ def _page_length(job: Job) -> int | None:
 def _owners_latest_length(job: Job) -> int | None:
     """The length in the latest of the owner's own typed messages that states one, links
     taken out first. A pasted page is not their words."""
-    from .producer_page import _WEB_LINK
+    from .producer_page import owners_length
 
     if job.session is None:
         return None
     said = job.session.messages.filter(role=Message.Role.USER, pasted_page=False).order_by("-seq")
     for message in said:
-        if (seconds := owner_ad_duration(_WEB_LINK.sub(" ", message.text))) is not None:
+        if (seconds := owners_length(message.text)) is not None:
             return seconds
     return None
 
@@ -2469,7 +2475,9 @@ class TakeOwnersIdea(AdTool):
                             "the owner chose once, the same in both, or in one of them only."
                         )
                 # The option this call sets from the owner's words, not from a tap on the card.
-                in_words = bool(option) or answered_option is not None
+                words_option = option or (
+                    _option(job, answered_option, in_words=True) if answered_option else ""
+                )
                 kept: dict[str, Any] = {}
                 if titles := (card.answer or {}).get(AD_TITLES):
                     kept[AD_TITLES] = titles
@@ -2478,7 +2486,8 @@ class TakeOwnersIdea(AdTool):
                         card, first, choices, changed, stand=reads_answer
                     )
                     has_option_answer |= tapped_option
-                    in_words = in_words and not (tapped_option and reads_answer)
+                    if tapped_option and reads_answer:
+                        words_option = ""
                     kept[FIRST_ANSWER] = first
                 if self.changed_ideas:
                     kept[CHANGED_IDEAS] = self._changed_ideas(card, changed, left_out)
@@ -2504,8 +2513,7 @@ class TakeOwnersIdea(AdTool):
                     raise Refused(str(wrong)) from wrong
                 if reads_answer:
                     _picked_at(ads, card.answered_at, since=started_at)
-                if in_words:
-                    _option_in_words(ads)
+                _option_in_words(ads, words_option)
             else:
                 missing = _keep_choice(
                     session,
@@ -2514,6 +2522,7 @@ class TakeOwnersIdea(AdTool):
                     owner_selected=True if option else None,
                     count=True,
                 )
+                _option_in_words([job], option)
             if missing:
                 receipt = _tell_no_photo(job, missing)
                 if receipt is not None and card is not None:
@@ -2636,12 +2645,15 @@ class TakeOwnersIdea(AdTool):
         return choices or None, has_option, answered_option
 
 
-def _option_in_words(ads: list[Job]) -> None:
-    """Mark the option a take saved from the owner's words, so it is never told later as a
-    tap on the card."""
+def _option_in_words(ads: list[Job], option: str) -> None:
+    """Mark each ad whose saved option is `option`, the one a take read from the owner's
+    words, so it is never told later as a tap on the card."""
+    if not option:
+        return
     for ad in ads:
+        ad.refresh_from_db(fields=["chosen_plan"])
         plan = ad.chosen_plan or {}
-        if plan.get("product_option") and not plan.get(product_options.OPTION_IN_WORDS):
+        if plan.get("product_option") == option and not plan.get(product_options.OPTION_IN_WORDS):
             ad.chosen_plan = {**plan, product_options.OPTION_IN_WORDS: True}
             ad.save(update_fields=["chosen_plan"])
 
@@ -2712,7 +2724,7 @@ def _with_tapped_answers(
         if key in merged and merged[key] != first[key]:
             changed.append(f"question {number} was already answered on the card, so that stands")
         merged[key] = first[key]
-        has_option |= "product_options" in question or key == "product_option"
+        has_option |= _asks_option(question)
     return merged, has_option
 
 

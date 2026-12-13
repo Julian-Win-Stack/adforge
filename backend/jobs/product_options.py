@@ -80,6 +80,11 @@ def owner_choice(job: Job) -> str | None:
     return option
 
 
+def chosen_in_words(job: Job) -> bool:
+    """Whether the ad's option was taken from the owner's own words, not a tap on the card."""
+    return bool((job.chosen_plan or {}).get(OPTION_IN_WORDS))
+
+
 def named(job: Job, said: object) -> str:
     """The option of `job` that `said` names, ignoring case, as the job names it; "" for
     anything else, such as "all" of them or nothing."""

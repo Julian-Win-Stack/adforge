@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 from chat import messages
 from chat.models import Message, Session
 from gateway.fake import turn
-from jobs import product_options
+from jobs import plan_edits, product_options
 from jobs.models import Job, PlanCard
 
 from .conftest import READABLE, ScriptedProducer, results_of
@@ -324,3 +324,122 @@ def test_a_pasted_page_that_names_a_length_does_not_set_it(
 
     latest = _plan_cards(api, session_id)[-1]
     assert [question["key"] for question in latest["questions"]] == ["plan", "length"]
+
+
+def test_a_question_code_drops_keeps_the_producers_numbers_for_the_rest(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811
+    api: APIClient,
+    session_id: str,
+) -> None:
+    blank = {"asks": "", "choices": ["Yes"], "pick": 1, "product_options": None}
+    card = {**_option_card(WHICH_STONE), "questions": [blank, WHICH_STONE, SHOW_A_HAND]}
+    _read_with_options(
+        producer,
+        labelled_page,
+        ["Jade", "Rose quartz"],
+        turn(calls=[("show_plan_card", {**card, "why": "Read."})]),
+    )
+    keys = [question["key"] for question in _the_card(api, session_id)["questions"]]
+    assert keys == ["plan", "length", "question_2", "question_3"]
+
+    producer.told("Rose quartz, and show a hand", _take("", (2, 2), (3, 1)), "Planning it.")
+
+    [ad] = Job.objects.filter(session_id=session_id)
+    assert ad.chosen_plan is not None
+    assert ad.chosen_plan["product_option"] == "Rose quartz"
+    assert ad.chosen_plan["question_3"] == "Yes"
+
+
+def test_an_option_named_with_no_card_is_told_as_their_words(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811
+) -> None:
+    _read_with_options(producer, labelled_page, ["Jade", "Rose quartz"])
+    own_idea = {
+        "title": "A calm morning",
+        "kind": "Product in use",
+        "built_on": "The stone's colour in morning light.",
+        "why": "The owner asked for it.",
+        "opens": "A hand lifts the pendant from a dish.",
+        "story": "Someone gets ready slowly.",
+        "seconds": 15,
+    }
+    producer.told(
+        "Make one with rose quartz, someone getting ready slowly",
+        (
+            "take_owners_idea",
+            {"idea": own_idea, "idea_number": None, "option_named": "rose quartz"},
+        ),
+        "Planning it.",
+    )
+    [take] = results_of("take_owners_idea")
+    assert not take.startswith("Refused"), take
+    ad = Job.objects.get()
+    assert ad.chosen_plan is not None
+    assert ad.chosen_plan[product_options.OPTION_IN_WORDS] is True
+
+    producer.told("Plan it", _write_plan(product_option="Jade"), "Fixing it.")
+
+    [refused] = results_of("write_plan")
+    assert 'The shop owner chose "Rose quartz" in their words.' in refused
+
+
+def test_a_tap_that_stands_over_a_typed_option_is_not_told_as_their_words(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811
+    api: APIClient,
+    session_id: str,
+) -> None:
+    _card_with_stones(producer, labelled_page)
+    card = _the_card(api, session_id)
+    producer.fake_model.respond(
+        "produce", turn(calls=[_take("Rose quartz")]), turn(says="Planning it.")
+    )
+
+    # The owner taps Jade on the card; the Producer names another option for the same ad.
+    answered = _answer(api, session_id, card["id"], choices={"plan": 0, "question_1": 0})
+    assert answered.status_code == 201, answered.json()
+
+    ads = Job.objects.filter(session_id=session_id)
+    assert results_of("take_owners_idea")
+    assert [(ad.chosen_plan or {}).get("product_option") for ad in ads] == ["Jade", "Jade"]
+    assert not any(product_options.OPTION_IN_WORDS in (ad.chosen_plan or {}) for ad in ads)
+
+
+def test_the_latest_of_two_lengths_the_owner_gave_is_the_one_kept(
+    producer: ScriptedProducer, product_page_url: str, api: APIClient, session_id: str
+) -> None:
+    card = {**CARD, "ideas": [at_length(idea, 15) for idea in IDEAS]}
+    _card_shown(producer, product_page_url, card=card)
+    at_ten = {**CARD, "ideas": [at_length(idea, 10) for idea in IDEAS]}
+    producer.told(
+        "Plan a 10-second vertical video",
+        turn(calls=[("show_plan_card", {**card, "why": "First length."})]),
+        turn(calls=[("show_plan_card", {**at_ten, "why": "At their 10 seconds."})]),
+    )
+    producer.told(
+        "Actually make a 15 second video",
+        turn(calls=[("show_plan_card", {**card, "why": "The owner changed the length."})]),
+    )
+
+    [first_refusal] = [r for r in results_of("show_plan_card") if r.startswith("Refused")][:1]
+    assert "asked for 10" in first_refusal
+    latest = _plan_cards(api, session_id)[-1]
+    assert [question["key"] for question in latest["questions"]] == ["plan"]
+    assert [idea["seconds"] for idea in latest["questions"][0]["choices"]] == [15, 15, 15]
+
+
+def test_a_plan_edit_tells_an_option_from_words_as_their_words(
+    producer: ScriptedProducer,
+    labelled_page: str,  # noqa: F811
+) -> None:
+    _card_with_stones(producer, labelled_page)
+    producer.told("Rose quartz please", _take("Rose quartz"), "Planning it.")
+    ad = Job.objects.get()
+    # A saved plan whose option differs from the owner's, as an edit checks it.
+    ad.product_option = "Jade"
+    ad.save(update_fields=["product_option"])
+
+    with pytest.raises(plan_edits.CantEdit, match='chose "Rose quartz" in their words.'):
+        plan_edits._check_form(ad, [])
