@@ -291,6 +291,12 @@ def test_the_enlarged_cut_lines_up_a_small_product_the_plain_line_up_misses(
     assert found.matrix[0, 2] == pytest.approx(truth[0, 2], abs=2)
 
 
+def seam_a_gives_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Seam A (a loose paste, tests/test_paste_not_lined_up.py) adds no paste and no reason, so
+    the flow's own handling of a copy that isn't lined up is seen."""
+    monkeypatch.setattr(paste_not_lined_up, "paste_not_lined_up", Recorder(""))
+
+
 def fake_found(
     monkeypatch: pytest.MonkeyPatch, matrix: np.ndarray, error: float, points: int = 40
 ) -> None:
@@ -303,6 +309,7 @@ def fake_found(
 def test_a_line_up_that_shrinks_the_product_to_a_point_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    seam_a_gives_nothing(monkeypatch)
     photo, product = photo_with()
     picture = drawing(photo, product, laid(photo))
     drawn_by(monkeypatch, picture)
@@ -319,6 +326,7 @@ def test_a_line_up_that_shrinks_the_product_to_a_point_is_refused(
 def test_the_error_limit_grows_with_the_products_height_in_the_frame(
     monkeypatch: pytest.MonkeyPatch, shape: str, lined_up: bool
 ) -> None:
+    seam_a_gives_nothing(monkeypatch)
     size = (1200, 600) if shape == "tall" else (SIZE, SIZE)
     photo, product = photo_with(shape, size=size)
     truth = laid(photo)
@@ -492,9 +500,10 @@ def test_a_photo_with_no_product_on_it_is_kept_as_drawn_and_said(
     assert result.note == "no product found in the photo"
 
 
-def test_a_copy_drawn_stretched_is_kept_as_drawn_with_its_error(
+def test_a_copy_drawn_stretched_with_no_loose_paste_is_kept_as_drawn_with_its_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    seam_a_gives_nothing(monkeypatch)
     photo, product = photo_with()
     stretched = laid(photo)
     middle = stretched[1, 1] * SIZE / 2 + stretched[1, 2]
@@ -686,23 +695,10 @@ class Recorder:
         return self.answer(**kwargs) if callable(self.answer) else self.answer
 
 
-def test_the_seams_do_nothing_by_default() -> None:
+def test_the_stand_in_size_and_relight_seams_do_nothing_by_default() -> None:
     picture = scene()
     body = np.zeros((10, 10), np.uint8)
     matrix = floats([[1, 0, 0], [0, 1, 0]])
-    assert (
-        paste_not_lined_up.paste_not_lined_up(
-            photo=picture,
-            body=body,
-            scene=picture,
-            start=matrix,
-            too_loose=None,
-            why="",
-            locate=None,
-            drawing="x.png",
-        )
-        == ""
-    )
     assert (
         paste_over_copy.paste_over_copy(
             photo_key="p.png",
