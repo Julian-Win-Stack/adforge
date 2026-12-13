@@ -24,13 +24,14 @@ refusals off; the fact stays), and an archived-clip replay. Every refusal is rec
 developer notice `tiny_film_blocked`, its text saying the picture holds the shop's real product.
 
 `real_product` is set by code only, never by a model, and is left out of the ruling the
-Producer reads (`picture_check.told`). Today one kind of picture gets it: a shop photo fitted to
-the frame by `use_shop_photo` (crop or extend) in which the drawn-product finder finds the
-product, with the shop photo as its reference (`small_in_frame.measured_real_product`). The
-same call keeps the main part's height and the picture's on the ruling. Not found, or a failed
-find, marks nothing and fails nothing; a failed find is recorded as the developer notice
-`real_product_not_measured`. Pasted pictures and their edits get the mark with the
-rest of spec #1640.
+Producer reads (`picture_check.told`). A shop photo fitted to the frame by `use_shop_photo`
+(crop or extend) gets it when the drawn-product finder finds the product, with the shop photo as
+its reference (`small_in_frame.measured_real_product`). The same call keeps the main part's
+height and the picture's on the ruling. Not found, or a failed find, marks nothing and fails
+nothing; a failed find is recorded as the developer notice `real_product_not_measured`. A
+picture with the shop photo's own pixels pasted in gets it too, and so does an edit of one once
+code pastes the real product again
+([ADR 0035](0035-paste-the-shops-real-product-into-drawn-scenes.md)).
 
 This refusal is in the truth group of AGENTS.md ("What the Producer is told or refused"): the
 ad would show a look-alike where the plan says the shop's real product. The Producer is told

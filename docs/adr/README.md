@@ -38,6 +38,7 @@ so you can follow how the design changed.
 | [0032](0032-code-redraws-the-product-patch-on-a-product-flag.md) | Dec 11 | Code redraws the product's patch on a product flag | |
 | [0033](0033-refuse-an-unpinned-clip-of-a-small-tiny-product.md) | Dec 11 | An unpinned clip of a tiny product small in the frame is refused | |
 | [0034](0034-refuse-an-unpinned-clip-of-the-shops-real-product.md) | Dec 13 | An unpinned clip of a picture holding the shop's real product is refused | |
+| [0035](0035-paste-the-shops-real-product-into-drawn-scenes.md) | Dec 13 | The shop's real product is pasted into drawn scenes, never only drawn | |
 
 All dates are 2026. "Since" is when the page first appears in this repository. The repository's
 history starts on Oct 19, so a decision made before then shows "Oct 19 or earlier".

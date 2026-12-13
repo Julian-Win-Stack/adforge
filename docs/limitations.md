@@ -57,6 +57,17 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 
 - **A plain shop photo's new place keeps the photo's view.** The product appears only in the view a shop photo has, so a shop with few photos gets few different product views. Product areas the same colour as the photo's background (a white label on white) are not pasted and stay the picture model's copy there. Words or a logo the shop printed over the photo's background may be pasted back as if they were product. Only the first frame and a pinned last frame are real pixels; the video model draws the product in between. (#1506, #1510, 2026-12-10.)
 
+- **The shop's real product pasted into a scene keeps some of its photo.** It keeps the view
+  it has in the shop photo: code may turn it in the frame to follow the model's copy, but never
+  shows another side of it. A stand-in covers the model's copy with the surface beside it, which can
+  show on a busy surface (a pattern, a weave). The relight was kept on 7 of 10 measured pictures;
+  on the rest the plain paste stays, with the photo's own light. The relight's outline test can also refuse a
+  relight that moved nothing when the product has a busy print and is about 270 px or more tall
+  (edges inside the print fit a slightly smaller outline better); found Dec 13, held for
+  Julian's call. Clips pinned to a close picture
+  made from the real product held it in 8 of 10, not 10 of 10. A product used, bent, worn as
+  cloth or held in a closed hand stays drawn. (Spec #1640, ADR 0035, 2026-12-13.)
+
 - **A checked take can still have findings.** The Producer can keep an imperfect clip and
   report the finding with the clean seconds. Each direct run has six starting pictures,
   six end pictures and up to four filmed tries. [H3 limits](h3-limits.md)
