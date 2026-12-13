@@ -318,6 +318,13 @@ limits.
 - **Proof:** One 9 mm cross in filmed ads: 36 to 73 px tall in a 1920 px frame turned thin and flat by about 3 s; 82 px and up held; with the last frame pinned to a close picture it held. Told twice (at planning and with each small starting picture), the Producer still filmed 2 of 4 such shots unpinned (45 and 57 px of 2048) and the cross was thin and flat by 3 s in both. With the refusal: one test ad had 2 refused calls on one shot (39 px, then 66 px after a closer redraw), then an end picture; two more ads had 1 refused call in 9; the cross kept its shape to the last frame in all 9 shots that show it (spec #1623).
 - **Status:** Told to the Producer, and refused when unpinned (#1630). Tested on one product only; 4.5% is a starting number.
 
+## 27. The shop's real product turns into a look-alike within a second
+
+- **What H3 does:** It redraws a product's small parts within about a second of a clip whose last frame is not fixed. A starting picture holding the shop's real product ends as a drawing close to it, whatever the product's size.
+- **How we get around it:** A starting picture whose ruling has `real_product: true` (set by code only, left out of the ruling the Producer reads) adds the fact to its answer, in place of the tiny-product line (`agents/scene_agent/small_in_frame.py:REAL_PRODUCT_FILM_FACT`, `line`). A `film` call from it with no pinned last frame is refused before anything is sent, paid or counted as a try (`agents/one_agent_filming.py:FilmScene._refuse_a_thinning_clip`, checked before the tiny rule), recorded as `tiny_film_blocked`. `TINY_FILM_BLOCK=0` and an archived-clip replay film it, as for section 26. Today the mark is set on a shop photo fitted to the frame by crop or extend in which the drawn-product finder finds the product, with the shop photo as its reference (`small_in_frame.measured_real_product`); not found or a failed find marks nothing. See ADR 0034.
+- **Proof:** On the real-product prototype (spec #1640 part 9): unpinned clips from a starting picture holding the shop's real product kept it in 0 of 2; clips pinned to a close last frame made from the real product kept it in 6 of 6, and in a later round 8 of 10.
+- **Status:** Told to the Producer, and refused when unpinned (#1646).
+
 ## How to fix a failed clip (Julian, R11)
 
 - The Producer reads the check's findings and can try a simpler action or a different picture. A changed scene still serves the same purpose (`agents/one_agent_filming.py:finished`).

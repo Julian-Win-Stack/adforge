@@ -2,6 +2,8 @@
 
 Decided by Julian on Dec 11, 2026. [Spec #1623](https://github.com/Julian-Win-Stack/adforge/issues/1623), [ticket #1630](https://github.com/Julian-Win-Stack/adforge/issues/1630)
 
+Widened by [ADR 0034](0034-refuse-an-unpinned-clip-of-the-shops-real-product.md) to a picture holding the shop's real product, whatever its size.
+
 The video model redraws the product in every frame, and a small product thins within seconds.
 On one 9 mm cross in filmed ads, 36 to 73 px tall in a 1920 px frame turned thin and flat by
 about 3 s; 82 px and up held; with the clip's last frame pinned to a close picture it held.
@@ -47,8 +49,9 @@ cross kept its shape to the last frame in all 9 shots that show it.
 - **Telling only**: told twice, the Producer still filmed 2 of 4 small shots unpinned.
 - **"About twice as big" as the way out**: the Producer redrew a shot from 39 px to 66 px,
   still under the line, and was refused again. The answer now gives the passing height.
-- **Widening it** to products of 30 mm or more, by kind of product, or by the Producer's or a
-  model's opinion of who cares about accuracy.
+- **Widening it** to drawn products of 30 mm or more, by kind of product, or by the Producer's or
+  a model's opinion of who cares about accuracy. (A picture holding the shop's real product is
+  refused whatever its size: ADR 0034.)
 
 ## What would change our mind
 

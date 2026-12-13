@@ -27,7 +27,7 @@ from jobs import (
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.models import Job, ProducedItem, Scene, SceneAgentRun, SceneStep
 
-from . import new_place_photo
+from . import new_place_photo, small_in_frame
 from .draw_starting_picture import current_picture, keep_picture
 from .paid_picture import mark_picture_request, recover_picture
 from .photos import SelectedPhoto
@@ -287,6 +287,12 @@ class PhotoFit(BaseModel):
             starting=scene,
             making="starting picture",
         )
+        # The fitted picture holds the shop's own product: marked and measured for the film
+        # rule (#1646), when the finder finds it.
+        ruling = {
+            **ruling,
+            **small_in_frame.measured_real_product(scene.job, fitted.file, original.file),
+        }
         return keep_picture(
             call,
             fitted.file,
