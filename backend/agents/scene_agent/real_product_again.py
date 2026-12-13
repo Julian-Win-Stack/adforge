@@ -1,0 +1,196 @@
+"""The shop's real product stays real in every later picture (spec #1640 part 8).
+
+An edit or an end picture is a new drawing the picture model makes from a starting picture: it
+redraws the whole frame, so a pasted real product becomes the model's copy again, and a clip
+pinned between a real first frame and a look-alike last frame morphs. So when the picture it is
+made from holds the shop's real product (a pasted picture, or a shop photo of the product alone
+fitted to the frame), code finds the model's copy in the new drawing and pastes the real product
+over it again (`jobs/new_place.py:find_and_paste`). When that can't be done the model's drawing
+is kept and the Producer is told why.
+"""
+
+import io
+import logging
+from dataclasses import dataclass
+from functools import partial
+
+import numpy as np
+import PIL.Image
+
+from adforge import file_store
+from chat.models import Message
+from jobs import body_measure, new_place, notices, product_cut_out, real_photo
+from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
+from jobs.drawn_size import product_mm
+from jobs.models import ProducedItem
+
+from . import new_place_photo
+from .picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT, REAL_PRODUCT
+
+logger = logging.getLogger(__name__)
+
+# How a shop photo was fitted to the frame (silent.PhotoFit's `how`), not put in a new place.
+FITTED = ("cropped", "extended")
+# A cut-out covering more of the frame than this is not one product (a person, a scene).
+MOST_BODY_SHARE = 0.5
+NO_MOVE = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+
+NOT_HELD = "the picture it was made from holds no shop photo of the product alone"
+NO_BODY = "the cut-out found no product in the fitted shop photo"
+TOO_BIG = (
+    "the cut-out of the fitted shop photo covers more than half the frame, so it is not one product"
+)
+EDIT_COPY = (
+    "The product in this edit is the picture model's copy: code couldn't find it to paste the "
+    "real product again ({why})."
+)
+END_COPY = (
+    "The product in this end picture is the picture model's copy: code couldn't find it to "
+    "paste the real product again ({why})."
+)
+# The record keys an edit carries over from the picture it edits, so it is known for the same
+# shop photo (`real_photo`), made the same way (`how`) and with as many of its own pixels.
+CARRIED = ("how", "real_photo", "own_pixels")
+
+
+@dataclass(frozen=True)
+class Pasted:
+    """The real product pasted again: the new picture's key and the record keys that say where
+    (`holds_paste` then sees it), how the copy was found, and what was done about size and
+    light."""
+
+    file: str
+    record: dict[str, object]
+
+
+def holds_real(picture: ProducedItem | None) -> bool:
+    """Whether `picture` holds the shop's real product: pasted by code, or a shop photo of the
+    product alone fitted to the frame."""
+    return new_place_photo.holds_paste(picture) or holds_own_photo(picture)
+
+
+def holds_own_photo(picture: ProducedItem | None) -> bool:
+    """Whether `picture` is a shop photo the library marks as the product alone, fitted to the
+    frame by crop or extend."""
+    if picture is None:
+        return False
+    form = (picture.sent or {}).get("form") or {}
+    if form.get("how") not in FITTED or form.get("real_photo") is None:
+        return False
+    return picture.job.product.library.filter(number=form["real_photo"], alone="yes").exists()
+
+
+def paste_into(source: ProducedItem, key: str, name: str) -> Pasted | str:
+    """The picture at `key`, which the model made from `source` (an edit or an end picture),
+    with the real product `source` holds pasted again over the model's copy, saved as `name`;
+    or why not (the caller then keeps the model's drawing)."""
+    form = (source.sent or {}).get("form") or {}
+    if not new_place_photo.holds_paste(source):
+        fitted = _own_photo_paste(source)
+        if isinstance(fitted, str):
+            return not_pasted(source, name, fitted)
+        form = fitted
+    job = source.job
+    true_scale = form.get("true_scale")
+    found = new_place.find_and_paste(
+        str(form["pasted_photo"]),
+        str(form["body_mask"]),
+        key,
+        np.asarray(form["matrix"], np.float32),
+        name=name,
+        true_scale=float(true_scale) if isinstance(true_scale, int | float) else None,
+        job=job,
+        # With people in the scene, this picture's person sets the product's true size: the
+        # camera may have moved since the picture it was made from.
+        measure_person=partial(body_measure.person_scale, job) if form.get("in_scene") else None,
+        mm=product_mm(job),
+    )
+    if isinstance(found, str):
+        return not_pasted(source, name, found)
+    return Pasted(
+        file=found.file,
+        record={
+            "body_box": [int(edge) for edge in found.body_box],
+            "matrix": [[float(value) for value in row] for row in found.matrix],
+            "body_mask": found.body_mask,
+            "pasted_photo": form["pasted_photo"],
+            "found": found.found,
+            # Kept so every later picture is brought to the same size.
+            "true_scale": form.get("true_scale"),
+            "warp": list(found.warp) if found.warp is not None else None,
+            "sized": found.sized,
+            "relit": found.relit,
+        },
+    )
+
+
+def told(source: ProducedItem, record: dict[str, object]) -> tuple[str, ...]:
+    """What the Producer is told after the real product was pasted again into a picture made
+    from `source`: the pasted fact, then what was done about its size and light."""
+    number = ((source.sent or {}).get("form") or {}).get("real_photo")
+    return (
+        new_place_photo.pasted_fact(number),
+        *(f"In this picture {record[key]}." for key in ("sized", "relit") if record.get(key)),
+    )
+
+
+def measured(record: dict[str, object]) -> dict[str, object]:
+    """The ruling keys that mark the picture as holding the real product and say how tall it
+    is in the frame (read by the film rule, small_in_frame)."""
+    box = record.get("body_box")
+    if not isinstance(box, list | tuple) or len(box) != 4:
+        return {}
+    return {
+        REAL_PRODUCT: True,
+        PRODUCT_HEIGHT: int(box[3]) - int(box[1]),
+        PICTURE_HEIGHT: FRAME_HEIGHT,
+    }
+
+
+def carried(source: ProducedItem, record: dict[str, object]) -> dict[str, object]:
+    """The record keys an edit keeps from `source` and from its paste, so it counts as
+    holding the real product for every later step."""
+    form = (source.sent or {}).get("form") or {}
+    return {**{key: form[key] for key in CARRIED if key in form}, **record}
+
+
+def not_pasted(source: ProducedItem, name: str, why: str) -> str:
+    """Record that the real product wasn't pasted again into `name`, made from `source`, and
+    give why."""
+    notices.post_notice(
+        source.job,
+        notices.REAL_PRODUCT_NOT_PASTED_AGAIN,
+        f"Scene {source.scene.number if source.scene else '?'}: {name} made from picture "
+        f"{source.pk} didn't get the real product pasted again: {why}.",
+        Message.Level.PROBLEM,
+        scene=source.scene.number if source.scene else None,
+    )
+    return why
+
+
+def _own_photo_paste(source: ProducedItem) -> dict[str, object] | str:
+    """For a shop photo of the product alone fitted to the frame: the picture itself as the
+    photo to paste from, its product's body as the cut-out model finds it, laid where it is (no
+    move). Why not when it isn't such a picture, or its body is empty or too big to be one
+    product."""
+    if not holds_own_photo(source):
+        return NOT_HELD
+    try:
+        with PIL.Image.open(io.BytesIO(file_store.read(source.file))) as opened:
+            frame = opened.convert("RGB").resize(
+                (FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS
+            )
+        key = real_photo.save_picture(frame, "fitted-before-edit.png")
+        _, body = product_cut_out.body_of(key)
+    except Exception as error:  # The model's drawing is kept, with the reason.
+        logger.exception("The fitted shop photo's product could not be cut out")
+        return f"the fitted shop photo's product could not be cut out ({type(error).__name__})"
+    if not body.any():
+        return NO_BODY
+    if body.mean() / 255 > MOST_BODY_SHARE:
+        return TOO_BIG
+    return {
+        "pasted_photo": key,
+        "body_mask": product_cut_out.save_mask(body, "fitted-body.png"),
+        "matrix": NO_MOVE,
+    }

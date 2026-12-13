@@ -2,9 +2,10 @@
 
 import io
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar
 
+import numpy as np
 import PIL.Image
 from pydantic import Field
 
@@ -16,10 +17,10 @@ from chat.models import Message
 from gateway.creatify_adapter import PORTRAIT_CLIP_WIDTH
 from gateway.models import ModelCall
 from gateway.types import Image
-from jobs import notices, photo_quality, real_photo, sharpen
+from jobs import new_place, notices, photo_quality, real_photo, sharpen
 from jobs.models import ProducedItem, Scene, SceneAgentRun
 
-from . import lifecycle, new_place_photo
+from . import lifecycle, new_place_photo, real_product_again
 from .photos import SelectedPhoto, evidence_photos
 from .silent import LOSES_DETAIL, SHARPEN_CHOICE
 from .still_shot import (
@@ -94,7 +95,9 @@ def close_frame_images(
     out follows the starting picture's fit."""
     whole = Image(label=f"Whole starting picture {picture.pk}", key=picture.file)
     form = (picture.sent or {}).get("form") or {}
-    if form.get("how") == new_place_photo.HOW:
+    # A pasted picture, or an edit of a fitted shop photo that got the real product pasted
+    # again, is cut plainly and pasted again (spec #1640 part 8.5).
+    if form.get("how") == new_place_photo.HOW or new_place_photo.holds_paste(picture):
         return _new_place_close_frame(picture, form, whole, x, y, closeness)
     if sharpen is None:
         sharpen = form.get("sharpen") is not False
@@ -171,8 +174,15 @@ def _new_place_close_frame(
                 "Use this frame's number in film."
             )
             closeness = closest
-    cut = crop_with_pixels(
-        picture.file, x, y, closeness=closeness, minimum_width=PORTRAIT_CLIP_WIDTH
+    cut = _pasted_again(
+        picture,
+        form,
+        x,
+        y,
+        closeness,
+        crop_with_pixels(
+            picture.file, x, y, closeness=closeness, minimum_width=PORTRAIT_CLIP_WIDTH
+        ),
     )
     images = [whole, Image(label=_label(picture, x, y, closeness), key=cut.file)]
     if not (isinstance(own, int) and own > 0):
@@ -185,6 +195,42 @@ def _new_place_close_frame(
     if across < PORTRAIT_CLIP_WIDTH:
         advice += " Small print and fine detail may be soft at that end of the move."
     return CloseFrame(images, advice + lowered)
+
+
+def _pasted_again(
+    picture: ProducedItem,
+    form: dict[str, object],
+    x: int,
+    y: int,
+    closeness: float,
+    cut: ClosePixels,
+) -> ClosePixels:
+    """The crop of a picture holding the pasted real product, with the real product pasted
+    again over it at the crop's larger size from the photo's own pixels, so it is not an
+    enlarged, blurred copy (spec #1640 part 8.5). The place is known exactly, so there is no
+    finder, size step or relight. The crop as it is when the picture holds no paste or a file
+    can't be opened."""
+    if not new_place_photo.holds_paste(picture):
+        return cut
+    with PIL.Image.open(io.BytesIO(file_store.read(picture.file))) as opened:
+        size = opened.size
+    left, top, right, bottom = crop_box(size, x, y, closeness)
+    across, down = size[0] / (right - left), size[1] / (bottom - top)
+    to_cut = np.asarray(
+        [[across, 0, -left * across], [0, down, -top * down], [0, 0, 1]], np.float32
+    )
+    laid = np.vstack([np.asarray(form["matrix"], np.float32), [0, 0, 1]])
+    again = new_place.paste_again(
+        str(form["pasted_photo"]),
+        str(form["body_mask"]),
+        cut.file,
+        (to_cut @ laid)[:2].astype(np.float32),
+        name="close-frame-real.png",
+    )
+    if again is None:
+        real_product_again.not_pasted(picture, "the close frame", "a file could not be opened")
+        return cut
+    return replace(cut, file=again[0])
 
 
 def _closest_keeping_own_pixels(

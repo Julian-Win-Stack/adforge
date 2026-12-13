@@ -174,6 +174,10 @@ NEW_PLACE_STEP_FAILED = _developer("new_place_step_failed")
 # The picture model's copy never lined up, so code covered it and pasted the real product over
 # it as a stand-in (spec #1640 parts 4 and 7.11).
 NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
+# An edit, end picture or closer cut of a picture holding the shop's real product couldn't get
+# the real product pasted again, so it holds the picture model's copy (or an enlarged crop of
+# the real product) instead (spec #1640 part 8, agents/scene_agent/real_product_again.py).
+REAL_PRODUCT_NOT_PASTED_AGAIN = _developer("real_product_not_pasted_again")
 # With real_product_in_scene: a photo couldn't be cut out (so it was refused as not fitting),
 # or the product couldn't be found in a worn or held photo (so the whole photo was used).
 IN_SCENE_PHOTO_FAILED = _developer("in_scene_photo_failed")
