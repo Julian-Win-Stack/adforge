@@ -38,7 +38,7 @@ from jobs.pace import h3_clip_seconds
 from jobs.work import why_the_checks_havent_passed
 
 from .conftest import READABLE, FakeFirecrawl, photo, shampoo_picked, shots_for
-from .test_write_plan import with_plan_detail
+from .test_write_plan import PEOPLE_SHOT, with_plan_detail
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -155,6 +155,7 @@ def eval_plan() -> dict[str, Any]:
                 "text_only": False,
                 "product_motion": "still" if number == 2 else "moved",
                 "seconds": h3_clip_seconds(len(DIALOGUE[number - 1].split())),
+                **PEOPLE_SHOT,
             }
             for number, (shows, purpose) in enumerate(
                 (
