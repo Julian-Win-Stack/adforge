@@ -516,6 +516,61 @@ def test_the_models_session_is_made_once_and_gives_memory_back(
     assert options.enable_mem_pattern is False  # type: ignore[attr-defined]
 
 
+# The model's own run is replaced in every test; kept here before that, to run it on a session
+# that gives back what the test chose.
+_REAL_INFER = product_cut_out.infer
+
+
+class _Input:
+    name = "input_image"
+
+
+class _FakeSession:
+    """Takes the model's session's place: keeps what it was given, gives back `logits`."""
+
+    def __init__(self, logits: npt.NDArray[np.float32]) -> None:
+        self.logits = logits
+        self.given: dict[str, npt.NDArray[np.float32]] = {}
+
+    def get_inputs(self) -> list[_Input]:
+        return [_Input()]
+
+    def run(self, _: None, feed: dict[str, npt.NDArray[np.float32]]) -> list[object]:
+        self.given = feed
+        return [self.logits]
+
+
+def test_the_model_reads_the_picture_normalised_and_its_answer_becomes_a_soft_mask(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    logits = np.full((1, 1, 1024, 1024), -6.0, np.float32)
+    logits[..., 512:] = 6.0  # Sure the right half is the object.
+    fake = _FakeSession(logits)
+    monkeypatch.setattr(product_cut_out, "session", lambda: fake)
+    picture = PIL.Image.new("RGB", (200, 100), (255, 128, 0))
+
+    mask = _REAL_INFER(picture)
+
+    [batch] = fake.given.values()
+    assert list(fake.given) == ["input_image"]
+    assert batch.shape == (1, 3, 1024, 1024) and batch.dtype == np.float32
+    # Divided by its own largest value, then by ImageNet's mean and spread, channel first.
+    expected = (np.asarray([1.0, 128 / 255, 0.0]) - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)
+    assert np.allclose(batch[0, :, 500, 500], expected, atol=0.01)
+    assert mask.shape == (100, 200) and mask.dtype == np.uint8
+    assert mask[50, 10] == 0 and mask[50, 190] == 255
+
+
+def test_a_remembered_box_that_cant_be_read_is_no_box() -> None:
+    photo = _photo(_canvas(100, 100))
+    product_cut_out.remember_box(photo, (0.1, 0.2, 0.3, 0.4))
+    name = f"cut-outs/box-{_sha24(photo)}.json"
+    file_store.delete(name)
+    file_store.save(name, b"[0.1, 0.2")  # A save cut off.
+
+    assert product_cut_out.saved_box(photo) is None
+
+
 # The real model (only where its weights file is).
 
 

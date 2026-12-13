@@ -21,6 +21,7 @@ import fcntl
 import hashlib
 import io
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -37,6 +38,8 @@ from django.conf import settings
 from adforge import file_store
 
 from . import real_photo
+
+logger = logging.getLogger(__name__)
 
 Pixels = npt.NDArray[np.uint8]
 Box = tuple[float, float, float, float]
@@ -184,15 +187,23 @@ def remember_box(key: str, box: Box) -> None:
     name = _box_name(key)
     if file_store.exists(name):
         file_store.delete(name)
-    file_store.save(name, json.dumps(list(box)).encode())
+    stored = file_store.save(name, json.dumps(list(box)).encode())
+    if stored != name:
+        # Another save took the name first (the store never overwrites): that box stands.
+        file_store.delete(stored)
 
 
 def saved_box(key: str) -> Box | None:
-    """The box remembered for the photo at `key`, or for another photo with the same content."""
+    """The box remembered for the photo at `key`, or for another photo with the same content.
+    A box file that can't be read (a save cut off) is no box: the photo is cut whole."""
     name = _box_name(key)
     if not file_store.exists(name):
         return None
-    left, top, right, bottom = (float(share) for share in json.loads(file_store.read(name)))
+    try:
+        left, top, right, bottom = (float(share) for share in json.loads(file_store.read(name)))
+    except (OSError, ValueError, TypeError) as error:
+        logger.warning("The remembered box %s can't be read (%r)", name, error)
+        return None
     return left, top, right, bottom
 
 

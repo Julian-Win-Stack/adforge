@@ -688,17 +688,23 @@ class StandInCutOut:
         return mask
 
 
+@pytest.fixture(scope="session")
+def _cut_out_lock(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A lock file for each test process, so test processes run side by side never wait on
+    each other's cut-out runs."""
+    return str(tmp_path_factory.mktemp("cut-out") / "cut-out.lock")
+
+
 @pytest.fixture(autouse=True)
-def cut_out(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> StandInCutOut:
+def cut_out(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, _cut_out_lock: str
+) -> StandInCutOut:
     """The cut-out model never runs in tests, which have no weights file, but in tests marked
-    `real_cut_out`, which run only where the weights are. Its lock is a file of the test's own,
-    so tests run side by side never wait on each other."""
+    `real_cut_out`, which run only where the weights are."""
     stand_in = StandInCutOut()
     if request.node.get_closest_marker("real_cut_out") is None:
         monkeypatch.setattr(product_cut_out, "infer", stand_in)
-        monkeypatch.setattr(
-            product_cut_out, "LOCK_FILE", str(request.getfixturevalue("tmp_path") / "cut-out.lock")
-        )
+        monkeypatch.setattr(product_cut_out, "LOCK_FILE", _cut_out_lock)
     return stand_in
 
 
