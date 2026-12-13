@@ -140,6 +140,11 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "draw_product_shot": "gpt-image-2.5-sunburst",
     # A tiny product's main part in each real photo, once per product (jobs.product_guides).
     "find_product_in_photo": "gpt-6.2-sol",
+    # The picture model's copy of the product boxed in a drawing, from the shop photo it was
+    # pasted from (jobs.copy_finder).
+    "find_copy_in_drawing": "gpt-6.2-sol",
+    # The person who wears or holds the product measured in a picture (jobs.body_measure).
+    "measure_person_in_picture": "gpt-6.2-sol",
     # A drawn picture's product patch redrawn, enlarged, after a product flag (ADR 0032).
     "redraw_product_patch": "gpt-image-2.5-sunburst",
     # The B-roll clip judge's two checks (jobs/clip_judge.py). Tested on sol; the model check
