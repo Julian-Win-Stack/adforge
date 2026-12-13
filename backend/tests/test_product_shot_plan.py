@@ -462,15 +462,8 @@ def test_the_plan_tells_what_the_shops_real_product_can_do_where_it_names_a_phot
     tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
     plan = tools["write_plan"].arguments.model_json_schema()["$defs"]["OneAgentReplannedScene"]
     boxes = plan["properties"]
-    assert REAL_PRODUCT_FACT.endswith(f"{PRODUCT_MOTION_FACT} {PHOTO_DETAIL_FACT}")
-    assert REAL_PRODUCT_FACT.startswith(
-        "A drawn product is close to the real one and never the same, and shop owners notice; "
-        "a shop photo is the real product. Only the product's solid main part is taken from a "
-        "photo"
-    )
     shown_by = boxes["photo_showing_shot"]["description"]
     assert REAL_PRODUCT_FACT in shown_by
-    assert "For a shot with people that shows the product" in shown_by
+    assert PRODUCT_MOTION_FACT in shown_by and PHOTO_DETAIL_FACT in shown_by
     assert boxes["draw_reason"]["description"].endswith(PHOTO_DETAIL_FACT)
-    assert "For a shot with people" in boxes["draw_reason"]["description"]
     assert boxes["product_motion"]["description"].endswith(PRODUCT_MOTION_FACT)

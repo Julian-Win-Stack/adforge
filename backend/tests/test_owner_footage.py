@@ -530,3 +530,40 @@ def test_a_watched_owner_video_comes_with_the_fact_that_it_can_play_as_filmed(
     assert "as it was filmed, cut to the tall frame" in told
     # The difference the Producer can tell the owner: a piece is only a movement reference.
     assert "movement reference" in told
+
+
+def test_a_scene_with_people_from_the_owners_footage_is_not_asked_for_a_shop_photo(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    api: APIClient,
+    tmp_path: Path,
+) -> None:
+    # Spec #1640 part 10.2: nothing is drawn for the owner's footage, so a shot with people
+    # that shows the product is not asked which photo its real product comes from.
+    fake_model.respond("check_page", READABLE)
+    member = {"name": "Mia", "gender": "woman", "looks": "Dark curls", "voice": ""}
+    footage = {
+        "purpose": "Open on the owner wearing the pendant on the dive boat.",
+        "shows": "A woman on a boat wears the pendant.",
+        "seconds": 2,
+        "people": ["Mia"],
+        "text_only": False,
+        "product_motion": "moved",
+        "owner_video": 1,
+    }
+    told_with_video(
+        producer,
+        fake_model,
+        api,
+        f"Plan an ad for {product_page_url} that opens with my dive video.",
+        dive_video(tmp_path),
+        ("read_page", {"link": product_page_url, "target_seconds": None}),
+        ("write_plan", free_plan(footage, free_scene(seconds=3), cast=[member])),
+        "Here is the plan.",
+    )
+
+    [saved] = results_of("write_plan")
+    assert saved.startswith("Saved 2 scenes"), saved
+    scene = Job.objects.get().scenes.get(number=1)
+    assert (scene.owner_video, scene.photo_showing_shot) == (1, "")

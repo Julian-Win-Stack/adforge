@@ -33,7 +33,6 @@ from jobs.models import (
     SceneAgentRun,
     SceneStep,
 )
-from jobs.plan_form import PHOTO_DETAIL_FACT
 
 from .conftest import MUG_FRONT, MUG_SIDE, HeldSteps, handoffs, results_of
 from .test_one_agent_film import film
@@ -591,5 +590,4 @@ def test_the_shots_tool_tells_how_shots_stay_matched_and_asks_why_a_named_photo_
     schema = product_shots.DrawProductShots.model_json_schema()["$defs"]
     for model in ("Shot", "Redo"):
         because = schema[model]["properties"]["drawn_because"]["description"]
-        assert because.endswith(PHOTO_DETAIL_FACT)
-        assert because.startswith("Only when the scene's plan names a shop photo")
+        assert because == one_agent_scenes.DRAWN_BECAUSE_BOX

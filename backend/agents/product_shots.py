@@ -159,7 +159,8 @@ class DrawProductShots(AdTool):
     def run(self, call: ToolCall) -> str:
         if bool(self.shots) == bool(self.redo):
             raise Refused(EITHER)
-        scenes = [each.scene for each in (self.shots or self.redo)]
+        named = self.shots or self.redo
+        scenes = [each.scene for each in named]
         if len(set(scenes)) != len(scenes):
             raise Refused(NAMED_TWICE)
         changes: list[str] = []
@@ -169,7 +170,7 @@ class DrawProductShots(AdTool):
                 session=call.session, call_id__startswith=f"{call.call_id}~"
             ).exists():
                 return call.result
-            for each in self.shots or self.redo:
+            for each in named:
                 locked = one_agent_scenes.locked_scene(
                     call, each.scene, ad=self.ad, needs_clip=False
                 )

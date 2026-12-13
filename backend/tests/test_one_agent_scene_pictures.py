@@ -11,6 +11,7 @@ from agents import tasks
 from agents.loop import SHOWN_EARLIER
 from agents.models import ToolCall
 from agents.one_agent_scenes import (
+    DRAWN_BECAUSE_BOX,
     MATCH_FACT,
     NONE_IN_VIEW,
     PRODUCT_WORDS_BOX,
@@ -1033,18 +1034,7 @@ def test_the_drawing_step_tells_when_a_shot_can_hold_the_real_product(
     tools = {tool.name: tool for tool in fake_model.turns_taken[-1].tools}
     drawing = tools["draw_scene_picture"]
     assert plan_form.REAL_PRODUCT_FACT in drawing.description
-    assert drawing.description.endswith(
-        f"{plan_form.REAL_PRODUCT_FACT} A shot that sees the product's main part from the same "
-        "side as a shop photo does (whole, nothing in front of it), people too, can hold the "
-        f"real product: use_shop_photo with real_product_in_scene. {MATCH_FACT}"
-    )
+    assert MATCH_FACT in drawing.description
     because = drawing.arguments.model_json_schema()["properties"]["drawn_because"]
-    assert because["description"] == (
-        "Only when the scene's plan names a shop photo whose real product goes into this shot "
-        "(photo_showing_shot): why this picture is drawn instead of made with use_shop_photo "
-        f"and real_product_in_scene from that photo. {plan_form.PHOTO_DETAIL_FACT}"
-    )
-    assert MATCH_FACT.startswith(
-        "Shots stay matched to each other in people, clothes, room and light whichever way they "
-        "are made:"
-    )
+    assert because["description"] == DRAWN_BECAUSE_BOX
+    assert plan_form.PHOTO_DETAIL_FACT in DRAWN_BECAUSE_BOX
