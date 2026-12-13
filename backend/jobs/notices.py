@@ -171,6 +171,10 @@ NEW_PLACE_NOT_LINED_UP = _developer("new_place_not_lined_up")
 # A step of pasting the real product over the picture model's copy (the loose paste, the
 # stand-in, the size step or the relight) raised: the picture was kept as it was before it.
 NEW_PLACE_STEP_FAILED = _developer("new_place_step_failed")
+# The picture model's copy of the product didn't line up, or the product's size couldn't be
+# set by a smooth resize, so the copy was covered and the real product pasted over its place
+# as a stand-in (spec #1640 part 4); posted by the step that made the picture.
+NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
 REAL_PHOTO_SAVED_PERSON_UNAVAILABLE = _developer("real_photo_saved_person_unavailable")
 # The photo's own pixels couldn't be pasted back over its extended background (#772).
 PIXELS_NOT_PASTED_BACK = _developer("pixels_not_pasted_back")
