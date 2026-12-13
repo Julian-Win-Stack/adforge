@@ -25,8 +25,26 @@ Floats = npt.NDArray[np.float32]
 # The finder's box is grown to this share of its size on each side before the copy is cut out of
 # the drawing, so a strand leading out of it is seen too.
 AROUND = 0.6
-# The copy is covered this share of its height past its own edge (its soft edge and shadow).
-COVER_GROW = 0.02
+# The copy is covered this share of its longest side past its soft outline (its rim, the light
+# it throws and its shadow); the outer half of that fades into the surface.
+COVER_GROW = 0.04
+# The copy's own marks on the surface (its shadow, the light it throws) are looked for this share
+# of its longest side around it; a mark differs from the surface's smooth colour by more than
+# MARK_SPREAD times the surface's own spread, and at least MARK_LEAST levels.
+MARK_REACH = 0.2
+MARK_SPREAD = 2.5
+MARK_LEAST = 5.0
+# The surface whose grain is copied into the cover differs from the cover's own shading by at
+# most this many levels on average (else it is another surface, like cloth beside skin).
+SOURCE_MOST_OFF = 12.0
+# The grain copied into the cover is what differs from the surface's colour within this many
+# pixels; larger shading comes from the surface right round the cover.
+DETAIL_SIZE = 6.0
+# What the cut-out sees at this strength or more counts as the copy, its soft rim included.
+COVER_SOFT = 24
+# Parts the cut-out sees joined to the copy count as the copy within this share of its longest
+# side of its body (thin links between parts, a soft rim), never anything further.
+COVER_NEAR = 0.15
 # A strand's own pixels are kept on top of the real product within this share of the product's
 # height of the join (the strand passes over the product there).
 STRAND_OVER = 0.03
@@ -44,6 +62,8 @@ RUN_GAP = 2
 MOST_OUTSIDE = 0.6
 # The last covered picture, for a bench sheet.
 LAST_COVERED: Pixels | None = None
+# How much of each pixel the last cover replaced, for a bench sheet.
+LAST_HOLE: Pixels | None = None
 
 
 @dataclass(frozen=True)
@@ -190,20 +210,18 @@ def paste_over(
     # of the join, so what leads out of the product stays as drawn.
     copy_full = np.zeros((height, width), np.uint8)
     copy_full[y0:y1, x0:x1] = copy.solid
-    reach = max(3, round(COVER_GROW * copy_px))
-    hole = cv2.dilate(copy_full, np.ones((2 * reach + 1,) * 2, np.uint8))
+    cut = None
     if both:
         assert copy.join is not None
-        strand_side = copy.join[1] + y0
-        if strand_side <= copy.centre[1] + y0:
-            hole[: int(strand_side), :] = 0
-        else:
-            hole[int(strand_side) + 1 :, :] = 0
+        join_y = int(copy.join[1] + y0)
+        cut = (join_y, join_y <= copy.centre[1] + y0)
+    hole, unclean = _cover_area(scene, copy_soft, copy_full, (x0, y0), copy_px, cut)
     placed = cv2.warpAffine(real.solid, matrix, (width, height), flags=cv2.INTER_LINEAR) > 127
     leftover = float(((copy_full > 127) & ~placed).sum() / max(1, placed.sum()))
-    covered = _filled(scene, hole)
-    global LAST_COVERED
+    covered = _filled(scene, hole, unclean)
+    global LAST_COVERED, LAST_HOLE
     LAST_COVERED = covered
+    LAST_HOLE = (hole * 255).astype(np.uint8)
     # A soft contact shadow under the real product.
     alpha = (
         cv2.warpAffine(real.solid, matrix, (width, height), flags=cv2.INTER_LINEAR).astype(
@@ -240,46 +258,144 @@ def paste_over(
     return Pasted(pasted, matrix, real.solid, copy_px, real_px, tilt, leftover, how)
 
 
-def _filled(scene: Pixels, hole: Pixels) -> Pixels:
-    """The hole filled from the surface round it: its broad shading from the surface's own
-    smooth colour (hole left out), its fine grain from the surface beside the hole, on the
-    side whose surface is most like the hole's edge."""
-    inside = hole > 0
-    ys, xs = np.nonzero(inside)
-    span = int(xs.max() - xs.min()) + 1
-    sigma = max(4.0, span / 3)
-    keep = (~inside).astype(np.float32)
-    picture = scene.astype(np.float32)
+def _cover_area(
+    scene: Pixels,
+    copy_soft: Pixels,
+    copy_full: Pixels,
+    at: tuple[int, int],
+    copy_px: int,
+    cut: tuple[int, bool] | None,
+) -> tuple[Floats, npt.NDArray[np.bool_]]:
+    """How much of each pixel the cover replaces (1 over the copy, fading to 0 at the cover's
+    edge), and every pixel that is not plain surface (the copy, the strand, their rims). The
+    copy is its body plus every part the cut-out sees joined to it near the body (thin links, a
+    soft rim) and its marks on the surface beside it, grown past its outline. With `cut` (the
+    join's row, and whether the strand is above it) nothing on the strand's side of the join is
+    touched."""
+    height, width = copy_full.shape
+    x0, y0 = at
+    seen = np.zeros((height, width), np.uint8)
+    seen[y0 : y0 + copy_soft.shape[0], x0 : x0 + copy_soft.shape[1]] = copy_soft >= COVER_SOFT
+    body = copy_full > 127
+    count, labels = cv2.connectedComponents(seen)
+    ids = np.unique(labels[body & (seen > 0)])
+    near_px = max(3, round(COVER_NEAR * copy_px))
+    near = cv2.dilate(body.astype(np.uint8), np.ones((2 * near_px + 1,) * 2, np.uint8)) > 0
+    whole = (np.isin(labels, ids[ids > 0]) & near) | body
+    whole |= _marks_beside(scene, whole, seen > 0, copy_px)
+    reach = max(4, round(COVER_GROW * copy_px))
+    round_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1,) * 2)
+    solid_cover = cv2.dilate(whole.astype(np.uint8), round_kernel)
+    # Full cover out to the reach, then a fade over as much again.
+    grown = cv2.dilate(solid_cover, round_kernel)
+    away_from = cv2.distanceTransform(1 - solid_cover, cv2.DIST_L2, 5)
+    share = np.clip(1 - away_from / (reach + 1), 0, 1).astype(np.float32)
+    share[grown == 0] = 0
+    if cut is not None:
+        # Nothing on the strand's side of the join is touched; beside the copy the cover fades
+        # in from the join over the fade's width, so no straight seam shows along it.
+        row, strand_above = cut
+        rows = np.arange(height, dtype=np.float32)[:, None]
+        away = (rows - row) if strand_above else (row - rows)
+        fade = np.clip((away + 1) / (reach + 1), 0, 1)
+        share = np.where(whole, share, np.minimum(share, fade))
+        if strand_above:
+            share[:row, :] = 0
+        else:
+            share[row + 1 :, :] = 0
+    wide = max(reach, round(MARK_REACH * copy_px / 2))
+    unclean = cv2.dilate(seen, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * wide + 1,) * 2))
+    return share, (unclean > 0) | (grown > 0)
+
+
+def _marks_beside(
+    scene: Pixels, whole: npt.NDArray[np.bool_], seen: npt.NDArray[np.bool_], copy_px: int
+) -> npt.NDArray[np.bool_]:
+    """The copy's marks on the surface right beside it (the shadow it casts, the light it
+    throws): what touches the copy and stands out from the surface's smooth colour by far more
+    than the surface's own spread."""
+    reach = max(4, round(MARK_REACH * copy_px))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1,) * 2)
+    beside = cv2.dilate(whole.astype(np.uint8), kernel) > 0
+    further = cv2.dilate(beside.astype(np.uint8), kernel) > 0
+    picture = cv2.GaussianBlur(scene.astype(np.float32), (0, 0), 3.0)
+    keep = (~(beside | seen)).astype(np.float32)
+    sigma = max(4.0, 2.0 * reach)
     weight = cv2.GaussianBlur(keep, (0, 0), sigma)[..., None] + 1e-4
     broad = cv2.GaussianBlur(picture * keep[..., None], (0, 0), sigma) / weight
-    fine_all = picture - cv2.GaussianBlur(picture, (0, 0), 2)
-    best: tuple[float, npt.NDArray[np.float32]] | None = None
-    for dx in (-1.3 * span, 1.3 * span, -2.0 * span, 2.0 * span):
-        shift = np.float32([[1, 0, dx], [0, 1, 0]])
-        moved_hole = cv2.warpAffine(hole, shift, hole.shape[::-1], borderValue=255) > 0
-        source = cv2.warpAffine(fine_all, shift, hole.shape[::-1], borderMode=cv2.BORDER_REFLECT)
-        overlap = float((moved_hole & inside).sum())
-        spread = float(np.abs(source[inside]).mean())
-        score = overlap * 1000 + abs(spread - float(np.abs(fine_all[~inside & (cv2.dilate(hole, np.ones((15, 15), np.uint8)) > 0)]).mean()))
-        if best is None or score < best[0]:
-            best = (score, source)
-    assert best is not None
-    filled = broad + best[1]
-    soft = cv2.GaussianBlur(inside.astype(np.float32), (0, 0), 1.5)[..., None]
-    soft = np.maximum(soft, inside[..., None].astype(np.float32))
-    out = filled * soft + picture * (1 - soft)
-    return np.clip(out, 0, 255).astype(np.uint8)
+    off = np.linalg.norm(picture - broad, axis=2)
+    surface = further & ~beside & ~seen
+    if not surface.any():
+        return np.zeros_like(whole)
+    spread = float(np.median(off[surface])) * 1.4826
+    marks = beside & ~whole & ~seen & (off > max(MARK_LEAST, MARK_SPREAD * spread))
+    count, labels = cv2.connectedComponents(marks.astype(np.uint8))
+    touching = cv2.dilate(whole.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    ids = np.unique(labels[touching & marks])
+    return np.isin(labels, ids[ids > 0])
 
 
-def _with_grain(covered: Pixels, scene: Pixels, hole: Pixels) -> Pixels:
-    """The covered patch given the fine grain of the surface around it."""
-    ring = cv2.dilate(hole, np.ones((15, 15), np.uint8)).astype(bool) & ~hole.astype(bool)
-    if not ring.any():
-        return covered
-    fine = scene.astype(np.float32) - cv2.GaussianBlur(scene, (0, 0), 2).astype(np.float32)
-    spread = float(fine[ring].std())
-    noise = np.random.default_rng(0).normal(0, spread, covered.shape[:2])[..., None]
-    out = covered.astype(np.float32) + noise * (hole[..., None] > 0)
+def _filled(scene: Pixels, share: Floats, unclean: npt.NDArray[np.bool_]) -> Pixels:
+    """The cover laid over the picture by `share`: the surface's broad shading from the plain
+    surface around it (what is not plain surface left out), and its own detail (grain, pores,
+    weave) copied from the nearest stretch of plain surface that looks most like the rim."""
+    inside = share > 0
+    ys, xs = np.nonzero(inside)
+    if not len(ys):
+        return scene.copy()
+    left, right, top, bottom = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
+    span_x, span_y = right - left, bottom - top
+    sigma = max(4.0, min(span_x, span_y) / 3)
+    picture = scene.astype(np.float32)
+    keep = (~unclean).astype(np.float32)
+    weight = cv2.GaussianBlur(keep, (0, 0), sigma)[..., None] + 1e-4
+    broad = cv2.GaussianBlur(picture * keep[..., None], (0, 0), sigma) / weight
+    # The surface's own fine detail (grain, pores, weave): what differs from its colour a few
+    # pixels round, so no larger shading or mark from elsewhere comes along with it.
+    near_weight = cv2.GaussianBlur(keep, (0, 0), DETAIL_SIZE)[..., None] + 1e-4
+    near = cv2.GaussianBlur(picture * keep[..., None], (0, 0), DETAIL_SIZE) / near_weight
+    detail = (picture - near) * keep[..., None]
+    rim = (cv2.dilate(inside.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0) & ~unclean
+    rim_spread = float(np.abs(detail[rim]).mean()) if rim.any() else 0.0
+    rim_peak = float(np.percentile(np.abs(detail[rim]), 99)) if rim.any() else 0.0
+    height, width = inside.shape
+    best: tuple[float, int, int] | None = None
+    for fx in (0.0, 0.6, 1.15, 1.5, 2.0, 2.6):
+        for fy in (0.0, -0.5, 0.5, -1.0, 1.0, -1.5, 1.5):
+            for side in (-1, 1):
+                dx, dy = round(side * fx * span_x), round(fy * span_y)
+                if not (0 <= left + dx and right + dx <= width and 0 <= top + dy):
+                    continue
+                if bottom + dy > height:
+                    continue
+                source = np.zeros_like(inside)
+                source[ys + dy, xs + dx] = True
+                if (source & unclean).any():
+                    continue
+                part = np.abs(detail[ys + dy, xs + dx])
+                peak = float(np.percentile(part, 99))
+                colour = float(np.abs(broad[ys + dy, xs + dx] - broad[ys, xs]).mean())
+                if peak > 1.5 * rim_peak + 2 or colour > SOURCE_MOST_OFF:
+                    # An edge or a mark (a seam, a mole, another thing) lies there, or another
+                    # surface (cloth beside skin).
+                    continue
+                score = (
+                    abs(float(part.mean()) - rim_spread)
+                    + 0.25 * max(0.0, peak - rim_peak)
+                    + 0.1 * colour
+                    + 0.01 * (abs(dx) + abs(dy)) / max(span_x, span_y)
+                )
+                if best is None or score < best[0]:
+                    best = (score, dx, dy)
+    cover = broad.copy()
+    if best is not None:
+        _, dx, dy = best
+        cover[ys, xs] += detail[ys + dy, xs + dx]
+    else:
+        spread = float(detail[rim].std()) if rim.any() else 0.0
+        cover[ys, xs] += np.random.default_rng(0).normal(0, spread, (len(ys), 1))
+    blend = share[..., None]
+    out = cover * blend + picture * (1 - blend)
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
