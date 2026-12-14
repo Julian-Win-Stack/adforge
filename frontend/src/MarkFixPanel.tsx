@@ -9,6 +9,8 @@ import { useUnsentWork } from "./newVersion";
 import { sceneAt, stepTime, timelineParts } from "./markFixTimeline";
 import { attachmentPreviewUrl, pastedPhotos, PHOTO_TYPES, Thumb } from "./photos";
 import { MOST_NOTE_PHOTOS } from "./sceneWork";
+import { enterActs } from "./enterKey";
+import { isTouchScreen } from "./touchScreen";
 
 export type MarkFixSource = {
   label: string;
@@ -468,9 +470,7 @@ export function MarkFixPanel({
                 setWords(event.target.value);
               }}
               onKeyDown={(event) => {
-                // Safari sends the Enter that confirms typed characters with keyCode 229.
-                const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-                if (event.key !== "Enter" || event.shiftKey || composing) return;
+                if (!enterActs(event)) return;
                 event.preventDefault();
                 if (canAdd) addFix();
               }}
@@ -544,7 +544,7 @@ export function MarkFixPanel({
               </button>
               <button type="button" className="mark-fix-add" disabled={!canAdd} onClick={addFix}>
                 Add fix
-                <kbd aria-hidden="true">Enter</kbd>
+                {!isTouchScreen() && <kbd aria-hidden="true">Enter</kbd>}
               </button>
             </div>
             {atLimit && <p className="mark-fix-limit">10 fixes is the most for one send.</p>}

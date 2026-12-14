@@ -1257,3 +1257,62 @@ test("replanning an ad drops its scene notes but keeps its whole-ad notes and dr
   expect(result.current.byAd.get(2)!.wholeAd.draft).toBe("Price at the end.");
   expect(result.current.byAd.get(2)!.wholeAd.added).toBe(1);
 });
+
+/** A phone or tablet: the browser's main pointer is a finger. */
+function onATouchScreen() {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+}
+
+test("on a touch screen Return in the Mark a fix note starts a line, and Add fix adds it", async () => {
+  onATouchScreen();
+  const { sent } = await renderMarkableAd();
+  const { inPanel, player } = openMarkFix();
+  markTime(player, 5);
+  const field = noteBox(inPanel);
+  fireEvent.change(field, { target: { value: "Show the handle." } });
+
+  expect(fireEvent.keyDown(field, { key: "Enter" })).toBe(true);
+  expect(inPanel.queryByRole("list", { name: "Marked fixes" })).toBeNull();
+  expect(field.value).toBe("Show the handle.");
+
+  fireEvent.click(inPanel.getByRole("button", { name: "Add fix" }));
+  expect(inPanel.getByRole("heading", { name: "Fixes · 1" })).toBeTruthy();
+  expect(sent).toEqual([]);
+});
+
+test("the Enter hint on Add fix shows with a keyboard and not on a touch screen", async () => {
+  await renderMarkableAd();
+  let { inPanel } = openMarkFix();
+  expect(inPanel.getByRole("button", { name: "Add fix" }).querySelector("kbd")?.textContent).toBe(
+    "Enter",
+  );
+  cleanup();
+
+  onATouchScreen();
+  await renderMarkableAd();
+  ({ inPanel } = openMarkFix());
+  expect(inPanel.getByRole("button", { name: "Add fix" }).querySelector("kbd")).toBeNull();
+});
+
+test("on a touch screen Return in the scene and whole-ad notes starts a line, and Add adds each", async () => {
+  onATouchScreen();
+  const sent = await renderFinishedAds(2);
+
+  const whole = wholeAdBox(1);
+  fireEvent.change(whole.box, { target: { value: "Make it happier." } });
+  expect(fireEvent.keyDown(whole.box, { key: "Enter" })).toBe(true);
+  expect(wholeAdBox().box.value).toBe("Make it happier.");
+  expect(wholeAdBox().status()).toBeNull();
+  fireEvent.click(whole.add);
+  expect(wholeAdBox().status()).toBe("1 note added to your message");
+
+  const scene = openScene(1, 2);
+  const sceneBox = scene.getByRole("textbox", { name: "Note for scene 2" }) as HTMLTextAreaElement;
+  fireEvent.change(sceneBox, { target: { value: "Warmer light." } });
+  expect(fireEvent.keyDown(sceneBox, { key: "Enter" })).toBe(true);
+  expect(sceneBox.value).toBe("Warmer light.");
+  expect(noteListRows()).toHaveLength(1);
+  fireEvent.click(scene.getByRole("button", { name: "Add" }));
+  expect(noteListRows()).toHaveLength(2);
+  expect(sent).toEqual([]);
+});
