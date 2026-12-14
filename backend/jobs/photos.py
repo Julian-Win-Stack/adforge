@@ -84,7 +84,8 @@ two products together, keep the pictures of both. Keep pictures that show what t
 sells next to other items and label them as a line-up, with where it stands (see target below).
 
 Leave out cards made of words alone and distractions: rows sending the shopper to other \
-products, any picture linking to another product's page, ads for something else, the shop logo, \
+products, any picture linking to another product's page, ads for something else, sale, \
+discount and offer banners (a picture whose main point is a price cut or a deal), the shop logo, \
 icons, badges, payment marks, and pictures in pop-ups and sign-up forms. If you're unsure \
 whether a photo is a distraction, keep it.
 
