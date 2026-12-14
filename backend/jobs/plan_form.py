@@ -188,7 +188,10 @@ SHOTS_FROM_PHOTOS = (
     "bag with a drawn piece), or the change happens out of frame or between shots. When the "
     "shop owner asks for something no photo shows, first find the shot that gives them what "
     "they asked for with the product as photographed, and say in one line what you did; when "
-    "no such shot exists, their words win and that shot is drawn."
+    "no such shot exists, their words win and that shot is drawn. The shop's product is also "
+    "what is inside its package and how it looks served, when a shop photo shows that (the "
+    "food itself, the food on a plate): such a photo's real product is pasted as it is, the "
+    "same way, so a shot of the food without its package names that photo."
 )
 
 

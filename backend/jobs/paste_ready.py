@@ -155,39 +155,21 @@ def _kept(job: Job, number: int) -> dict[str, object] | None:
 
 
 def _table(job: Job) -> str:
-    from agents.scene_agent import new_place_photo
-
-    lines = []
-    for item in _photos(job, chosen_option=True):
-        kept = _kept(job, item.number)
-        if kept is None:
-            lines.append(
-                f"Library photo {item.number}: not tested yet; use_shop_photo with "
-                "real_product_in_scene tests it when called."
-            )
-            continue
-        verdict = str(kept["verdict"])
-        if verdict.startswith(new_place_photo.BLOCKS) and not verdict.endswith(
-            new_place_photo.NOTHING_CUT
-        ):
-            # Not judged (finder missed, cut-out failed, test crashed): still usable.
-            lines.append(
-                f"Library photo {item.number}: not judged yet; use_shop_photo with "
-                "real_product_in_scene tests it again when called."
-            )
-            continue
-        if verdict.startswith(new_place_photo.BLOCKS):
-            said = f"can't hold the real product: {new_place_photo.verdict_words(verdict)}."
-        elif verdict:
-            said = f"can hold the real product: {new_place_photo.verdict_words(verdict)}."
-        else:
-            said = "can hold the real product, whole, in any shot that sees it from this side."
-        lines.append(f"Library photo {item.number}: {said}")
+    """Every original shop photo of the chosen option as usable, with what it shows, at once:
+    the background test only makes the paste faster (Julian Dec 14, edge case 8); a photo whose
+    product can't be cut is told when use_shop_photo is called."""
+    lines = [
+        f"Library photo {item.number}: usable; shows {item.label.rstrip('.')}."
+        for item in _photos(job, chosen_option=True)
+    ]
     if not lines:
         return ""
     return (
-        "Code cut the product out of every shop photo when the page was read and tested it "
-        "for use_shop_photo with real_product_in_scene. Before writing the shots: a shot that "
-        "shows the product holds the shop's real product when it sees the product from the "
-        "side one of these photos shows. " + plan_form.SHOTS_FROM_PHOTOS + "\n" + "\n".join(lines)
+        "Every shop photo below can hold the shop's real product in a shot "
+        "(use_shop_photo with real_product_in_scene; code cuts the product out of it when the "
+        "picture is made). Before writing the shots: a shot that shows the product holds the "
+        "shop's real product when it sees the product the way one of these photos shows it. "
+        + plan_form.SHOTS_FROM_PHOTOS
+        + "\n"
+        + "\n".join(lines)
     )
