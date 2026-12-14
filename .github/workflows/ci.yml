@@ -56,6 +56,20 @@ jobs:
           name: shard-seconds
           path: backend/tests/test_seconds.json
           retention-days: 7
+      # The test ids of the same main run, so a PR run can tell which of its tests are new.
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: backend/main-test-ids.json
+          key: test-ids-${{ github.run_id }}
+          restore-keys: test-ids-
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-test-ids
+          path: backend/main-test-ids.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The whole suite, split by file into 24 shards on 24 machines, evened out by how long each
   # file took on a recent run (tests/shards.py).
@@ -214,6 +228,63 @@ jobs:
         with:
           path: backend/tests/test_seconds.json
           key: test-seconds-${{ github.run_id }}
+      - run: python3 -m tests.added_time save main-test-ids.json ../reports/*/test-report.xml
+      - uses: actions/cache/save@v4
+        with:
+          path: backend/main-test-ids.json
+          key: test-ids-${{ github.run_id }}
+
+  # The test-seconds a PR adds to every later run: in the run's summary always, and in one PR
+  # comment (kept up to date) when it is a lot (tests/added_time.py). Never fails anything.
+  added-test-time:
+    if: always() && github.event_name == 'pull_request' && needs.backend-tests.result != 'cancelled'
+    needs: backend-tests
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: backend/tests
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-report-*
+          path: reports
+      - id: main-ids
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: main-test-ids
+          path: backend
+      - id: report
+        if: steps.main-ids.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          gh api --paginate "$FILES" --jq '.[].filename' > changed.txt
+          python3 -m tests.added_time report main-test-ids.json comment.md changed.txt \
+            ../reports/*/test-report.xml >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.main-ids.outcome != 'success'
+        run: echo "No test ids from a green main run yet, so no count of added test time." >> "$GITHUB_STEP_SUMMARY"
+      # A PR from a fork gets a read-only token: no comment there.
+      - if: steps.report.outcome == 'success' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORTH_IT: ${{ steps.report.outputs.comment }}
+          COMMENTS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments
+        run: |
+          earlier=$(gh api --paginate "$COMMENTS" --jq '[.[] | select(.body | startswith("<!-- added-test-time -->")) | .id][0] // empty' | head -n 1)
+          if [ -n "$earlier" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$earlier" -F body=@comment.md > /dev/null
+          elif [ "$WORTH_IT" = true ]; then
+            gh api "$COMMENTS" -F body=@comment.md > /dev/null
+          fi
 
   web-image:
     runs-on: ubuntu-latest
