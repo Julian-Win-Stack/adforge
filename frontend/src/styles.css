@@ -6448,6 +6448,15 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   background: var(--main-button-hover);
 }
 
+/* Download while it gets the video for the phone's share menu: grey, as a disabled main
+   button is. */
+.results-panel-download[aria-disabled="true"],
+.watch-download[aria-disabled="true"] {
+  background: var(--surface-3);
+  color: var(--text-3);
+  cursor: default;
+}
+
 .watch-said {
   max-width: 400px;
   margin: 0;
