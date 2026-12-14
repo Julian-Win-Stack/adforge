@@ -39,7 +39,14 @@ from .conftest import (
     photo,
     recorded,
 )
-from .test_picker_labels import LABELS, labelled_page, notices  # noqa: F401 (a fixture)
+from .test_picker_labels import (  # noqa: F401 (a fixture)
+    LABELS,
+    labelled_page,
+    notices,
+    other_labelling,
+    others_labelled,
+    picked_fields,
+)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -76,10 +83,15 @@ OWNER_ALONE: dict[str, Any] = {
 
 
 def first_message(
-    fake_model: FakeModel, say: Say, link: str, labelled: dict[str, Any] | None = OWNER_LABEL
+    fake_model: FakeModel,
+    say: Say,
+    link: str,
+    labelled: dict[str, Any] | None = OWNER_LABEL,
+    *again: dict[str, Any],
 ) -> None:
     """The owner's first message: the page's link and one photo of theirs, read and added,
-    the photo `labelled` by the labelling call (or as the test answers it, for None)."""
+    the photo `labelled` by the labelling call, then `again` if it is asked again (or as the
+    test answers it, for None). The page's photos are labelled as the picker labelled them."""
     fake_model.respond(
         "produce",
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),
@@ -89,7 +101,7 @@ def first_message(
     fake_model.respond("check_page", READABLE)
     fake_model.respond("pick_photos", FIVE_PICKED)
     if labelled is not None:
-        fake_model.respond("label_photo", labelled)
+        others_labelled(fake_model, labelled, *again)
     say(f"Make an ad for {link}, and use my photo too.", OWNER_PHOTO)
 
 
@@ -202,6 +214,9 @@ def test_the_labelling_call_is_given_the_pickers_label_rules_and_the_photo(
     asked: list[ModelRequest[Any]] = []
 
     def labelling(request: ModelRequest[Any]) -> dict[str, Any]:
+        page_photo = picked_fields(request)
+        if page_photo is not None:
+            return page_photo
         asked.append(request)
         return OWNER_ALONE
 
@@ -245,10 +260,9 @@ def test_a_labelling_answer_that_breaks_the_fields_rules_leaves_the_photo_out_in
 ) -> None:
     broken = {**OWNER_LABEL, **changed}
     # Told why and asked again, the labelling breaks the same rule again.
-    fake_model.respond("label_photo", broken)
-    first_message(fake_model, say, labelled_page, broken)
+    first_message(fake_model, say, labelled_page, broken, broken)
 
-    labelling = ModelCall.objects.filter(purpose="label_photo")
+    labelling = other_labelling()
     assert [call.outcome for call in labelling] == [ModelCall.Outcome.FAILED] * 2
     assert [item.source.came_from for item in library_of(Job.objects.get())] == ["page_photo"] * 5
     (problem,) = [text for level, text in recorded(api, session_id) if level == "problem"]
@@ -263,6 +277,7 @@ def test_a_labelling_answer_that_breaks_the_fields_rules_leaves_the_photo_out_in
     assert [level for level, _ in notices(api, session_id)].count("problem") == 0
     assert ("info", asked) in notices(api, session_id)
     assert [warning["kind"] for warning in developer_warnings(Job.objects.get())] == [
+        "labelled_from_file",
         "shop_logo_missing",
         "photo_not_labelled",
         "owner_file_unusable",
@@ -276,8 +291,7 @@ def test_a_photo_whose_labelling_answer_broke_the_rules_is_asked_again_when_phot
 ) -> None:
     no_label = {**OWNER_LABEL, "label": " "}
     # Told why and asked again, the labelling breaks the same rule again.
-    fake_model.respond("label_photo", no_label)
-    first_message(fake_model, say, labelled_page, no_label)
+    first_message(fake_model, say, labelled_page, no_label, no_label)
     fake_model.respond(
         "produce",
         turn(
@@ -287,7 +301,7 @@ def test_a_photo_whose_labelling_answer_broke_the_rules_is_asked_again_when_phot
         ),
         turn(says="Added."),
     )
-    fake_model.respond("label_photo", OWNER_ALONE)
+    others_labelled(fake_model, OWNER_ALONE)
 
     say("Here's one more of mine.", ("my-other-bottle.png", photo(202)))
 
@@ -296,7 +310,7 @@ def test_a_photo_whose_labelling_answer_broke_the_rules_is_asked_again_when_phot
         (6, OWNER_ALONE["label"]),
         (7, LABELLED["label"]),
     ]
-    assert ModelCall.objects.filter(purpose="label_photo").count() == 4
+    assert len(other_labelling()) == 4
 
 
 def test_a_colour_of_two_words_from_the_labelling_call_is_kept_joined_by_a_hyphen(
@@ -348,7 +362,7 @@ def test_an_owner_photo_added_later_joins_at_the_next_number_and_the_others_keep
     )
     # Labelled by the default answer: only the new photo was asked about.
     assert seventh.label == LABELLED["label"]
-    assert ModelCall.objects.filter(purpose="label_photo").count() == 2
+    assert len(other_labelling()) == 2
 
 
 def test_a_page_photo_the_picker_gave_no_fields_is_labelled_by_the_call_and_said_so(
@@ -373,8 +387,12 @@ def test_a_page_photo_the_picker_gave_no_fields_is_labelled_by_the_call_and_said
     side = job.product.photos.get(source_url__endswith="102.png")
     assert listed(job)[2] == (3, "page_photo", "side", LABELLED["label"])
     assert library_of(job)[2].source == PagePhoto(photo=side.position)
-    (labelling,) = ModelCall.objects.filter(purpose="label_photo")
-    assert labelling.handoff["photo"] == side.source_url
+    # The others are labelled again as the picker labelled them; the side photo by the call.
+    (labelling,) = [
+        call
+        for call in ModelCall.objects.filter(purpose="label_photo")
+        if call.handoff["photo"] == side.source_url
+    ]
     # Labelled while the page is read, before its text is kept, it is still given that text.
     assert job.product.page_text
     assert labelling.handoff["product_text"] == job.product.page_text[:MOST_PRODUCT_TEXT]
@@ -404,7 +422,7 @@ def test_a_page_read_again_puts_a_photo_its_labelling_left_out_into_the_library(
     )
     fake_model.respond("check_page", READABLE)
     fake_model.respond("pick_photos", {**FIVE_PICKED, "pictures": without_the_side})
-    fake_model.respond("label_photo", *[OutsideServiceDown("503 from the provider")] * 3)
+    others_labelled(fake_model, *[OutsideServiceDown("503 from the provider")] * 3)
     say(f"Make an ad for {labelled_page}")
     assert [item.number for item in library_of(Job.objects.get())] == [1, 2, 3, 4]
 

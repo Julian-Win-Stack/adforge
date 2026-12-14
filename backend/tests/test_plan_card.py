@@ -1653,12 +1653,14 @@ def test_page_options_with_punctuation_keep_their_names_in_photos_and_the_plan_c
     )
 
     def labelled(request: ModelRequest[Any]) -> dict[str, Any]:
-        photo = int(request.handoff.model_dump()["photo"].rsplit("/", 1)[-1].split(".")[0])
+        name = request.handoff.model_dump()["photo"].rsplit("/", 1)[-1].split(".")[0]
+        # Every kept photo is labelled from its own file (#1689): the front photo I8 too.
+        photo = int(name) if name.isdigit() else 8
         return {
             **LABELLED,
             "label": f"Labelled photo {photo}.",
             "colour": 1,
-            "option": thumbnails[photo],
+            "option": thumbnails.get(photo, 0),
         }
 
     producer.fake_model.answer_unscripted("label_photo", labelled)
@@ -1676,7 +1678,7 @@ def test_page_options_with_punctuation_keep_their_names_in_photos_and_the_plan_c
 
     requests = producer.fake_model.asked
     labelling = [request for request in requests if request.purpose == "label_photo"]
-    assert len(labelling) == len(options)
+    assert len(labelling) == len(options) + 1
     for request in labelling:
         schema = request.output.model_json_schema()["properties"]
         assert schema["option"]["enum"] == [*range(1, len(options) + 1), 0]
@@ -1696,7 +1698,7 @@ def test_page_options_with_punctuation_keep_their_names_in_photos_and_the_plan_c
     assert list(
         job.product.library.order_by("number").values_list("label", "option", "colour")
     ) == [
-        ("Photo 8.", "", '"amber"'),
+        ("Labelled photo 8.", "", '"amber"'),
         *(
             (f"Labelled photo {photo}.", option, '"amber"')
             for photo, option in zip(thumbnails, options, strict=True)

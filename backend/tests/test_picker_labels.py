@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 
 from gateway.fake import FakeModel, turn
 from gateway.models import ModelCall
-from jobs import work
+from jobs import photos, work
 from jobs.library import PictureLabel
 from jobs.models import Job, ProductPhoto
 
@@ -32,6 +32,7 @@ from .conftest import (
     picture,
     producer_turns,
     recorded,
+    relabelled,
 )
 
 pytestmark = [
@@ -116,10 +117,75 @@ GALLERY = [8, 16, 101, 106, 102, 103, 104, 105, 107]
 PICKED = {**SHAMPOO_PICKED, "gallery_images": GALLERY, "pictures": LABELS}
 
 
+def picked_fields(request: Any) -> dict[str, Any] | None:
+    """The labelling call's answer for a page photo of the labelled page: each kept page photo
+    is labelled again from its own file (#1689), and here sees what the picker saw, so the call
+    gives the fields the picker last gave that picture. None for any other photo, or when the
+    picker's fields break the label's rules, which the labelling call never does."""
+    name = str(request.handoff.model_dump()["photo"]).rsplit("/", 1)[-1].split("?")[0]
+    mark = "I8" if name == SHAMPOO_PHOTO_PATH.rsplit("/", 1)[-1] else f"I{name.split('.')[0]}"
+    pick = ModelCall.objects.filter(purpose="pick_photos", output__isnull=False).last()
+    pictures = (pick.output or {}).get("pictures", []) if pick is not None else []
+    given = next((entry for entry in pictures if entry.get("picture") == mark), None)
+    if given is None:
+        return None
+    answer = {**LABELLED, **{key: given[key] for key in LABELLED if key in given}}
+    try:
+        photos.PhotoLabel.model_validate(answer)
+        photos.PickedPicture.model_validate(given).label_of(
+            (pick.output or {}).get("colours", []) if pick is not None else []
+        )
+    except ValueError:
+        return None
+    return answer
+
+
+def as_picked(request: Any) -> dict[str, Any]:
+    """The labelling call's answer: picked_fields for a page photo the picker labelled,
+    LABELLED for any other."""
+    return picked_fields(request) or LABELLED
+
+
+def others_labelled(fake_model: FakeModel, *answers: dict[str, Any] | Exception) -> None:
+    """The labelling call answering as_picked for the page photos the picker labelled, and
+    `answers` in turn for every other photo (an exception is raised), then LABELLED."""
+    waiting = list(answers)
+
+    def answer(request: Any) -> dict[str, Any]:
+        found = picked_fields(request)
+        if found is not None:
+            return found
+        if not waiting:
+            return LABELLED
+        given = waiting.pop(0)
+        if isinstance(given, Exception):
+            raise given
+        return given
+
+    fake_model.answer_unscripted("label_photo", answer)
+
+
+def other_labelling() -> list[ModelCall]:
+    """The labelling calls for photos not off the page: the shop owner's, or a cut-out."""
+    off_the_page = ProductPhoto.objects.exclude(source_url="")
+    page_photos = {
+        *off_the_page.values_list("file", flat=True),
+        *off_the_page.values_list("source_url", flat=True),
+    }
+    return [
+        call
+        for call in ModelCall.objects.filter(purpose="label_photo").order_by("id")
+        if (call.handoff or {}).get("photo") not in page_photos
+    ]
+
+
 @pytest.fixture
-def labelled_page(httpserver: HTTPServer, firecrawl: FakeFirecrawl, shampoo_page_url: str) -> str:
-    """The shampoo's page with the pictures in ADDED in its gallery, each served. Gives the
-    page's link."""
+def labelled_page(
+    httpserver: HTTPServer, firecrawl: FakeFirecrawl, fake_model: FakeModel, shampoo_page_url: str
+) -> str:
+    """The shampoo's page with the pictures in ADDED in its gallery, each served, the labelling
+    call answering as the picker labelled each picture (as_picked). Gives the page's link."""
+    fake_model.answer_unscripted("label_photo", as_picked)
     returns = firecrawl.marked["data"]["actions"]["javascriptReturns"]
     marks = json.loads(returns[3]["value"])
     marks["imgs"] += [
@@ -276,8 +342,10 @@ def test_every_kept_page_photo_carries_the_pickers_fixed_fields_and_one_label(
     for fields in kept(Job.objects.get()):
         PictureLabel.model_validate({key: fields[key] for key in fields if key != "from"})
     assert notices(api, session_id) == []
+    # Every kept page photo is labelled again from its own file (#1689), which is said.
     assert [warning["kind"] for warning in developer_warnings(Job.objects.get())] == [
-        "shop_logo_missing"
+        "labelled_from_file",
+        "shop_logo_missing",
     ]
 
 
@@ -355,8 +423,10 @@ def test_a_picture_whose_fields_break_their_rules_is_kept_unlabelled_and_named_i
     }
     text = unlabelled_notice("picture I102")
     # The labelling call labels it for the library instead, which is said too.
+    # The others are labelled again from their own files (#1689).
     assert recorded(api, session_id) == [
         ("problem", text),
+        relabelled(1, 2, 4, 5, 6, 7),
         ("info", labelled_by_the_call(1)),
         MISSING_SHOP_LOGO,
     ]
@@ -364,6 +434,7 @@ def test_a_picture_whose_fields_break_their_rules_is_kept_unlabelled_and_named_i
     assert notices(api, session_id) == []
     assert [warning["text"] for warning in developer_warnings(Job.objects.get())] == [
         text,
+        relabelled(1, 2, 4, 5, 6, 7)[1],
         labelled_by_the_call(1),
         MISSING_SHOP_LOGO[1],
     ]
@@ -431,6 +502,7 @@ def test_a_picked_picture_the_picker_gave_no_fields_is_kept_and_named_in_red(
     text = unlabelled_notice("pictures I102 and I104")
     assert recorded(api, session_id) == [
         ("problem", text),
+        relabelled(1, 2, 4, 6, 7),
         ("info", labelled_by_the_call(2)),
         MISSING_SHOP_LOGO,
     ]
@@ -438,6 +510,7 @@ def test_a_picked_picture_the_picker_gave_no_fields_is_kept_and_named_in_red(
     assert notices(api, session_id) == []
     assert [warning["text"] for warning in developer_warnings(Job.objects.get())] == [
         text,
+        relabelled(1, 2, 4, 6, 7)[1],
         labelled_by_the_call(2),
         MISSING_SHOP_LOGO[1],
     ]

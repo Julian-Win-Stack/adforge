@@ -76,3 +76,24 @@ def test_review_app_image_is_recognized_by_host(host: str) -> None:
 )
 def test_etsy_review_path_is_distinct_from_a_shop_photo(url: str, review: bool) -> None:
     assert photo_urls.from_reviews(url) is review
+
+
+@pytest.mark.parametrize(
+    ("link", "original"),
+    [
+        (
+            "https://static.wixstatic.com/media/a1_b2~mv2.jpg/v1/fill/w_488,h_488/a1_b2~mv2.jpg?x=1",
+            "https://static.wixstatic.com/media/a1_b2~mv2.jpg",
+        ),
+        (
+            "https://static.wixstatic.com/media/a1_b2~mv2.jpg",
+            "https://static.wixstatic.com/media/a1_b2~mv2.jpg",
+        ),
+        (
+            "https://shop.example.com/media/a1_b2.jpg/v1/fill/w_488/a1_b2.jpg",
+            "https://shop.example.com/media/a1_b2.jpg/v1/fill/w_488/a1_b2.jpg",
+        ),
+    ],
+)
+def test_a_wix_sized_link_gives_the_uploaded_photo(link: str, original: str) -> None:
+    assert photo_urls.full_size(link) == original

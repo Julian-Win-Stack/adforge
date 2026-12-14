@@ -45,7 +45,6 @@ from .conftest import (
     READABLE,
     SHAMPOO_PHOTO,
     SHAMPOO_PHOTO_PATH,
-    SHAMPOO_RECORD_PHOTO_PATH,
     FakeDns,
     FakeFirecrawl,
     checked_plan,
@@ -59,6 +58,7 @@ from .conftest import (
     photo,
     picture,
     recorded,
+    relabelled,
     results_of,
     shampoo_picked,
 )
@@ -800,6 +800,11 @@ CONDITIONER_PATH = (
 )
 
 
+# The shampoo's official photo, the one its page declares: kept first whatever the picker
+# picks (#1689).
+OFFICIAL_PHOTO = "{shop}" + SHAMPOO_PHOTO_PATH + "?v=1783623478"
+
+
 def serve_the_other_photos(httpserver: HTTPServer) -> None:
     def splash(request: Request) -> Response:
         small = "width" in request.args
@@ -843,8 +848,8 @@ def test_a_product_page_leaves_out_its_cross_sells(
         (f"{shop}{SPLASH_PATH}?v=1782764654", SPLASH),
         (f"{shop}{LATHER_PATH}?v=1782764664", LATHER),
     ]
-    # The picker saw the screenshot top to bottom, then the record's official photo in a grid:
-    # its second, which the shop's CDN doesn't have, is left out.
+    # The picker saw the screenshot top to bottom, then the official photo in a grid: the
+    # shop's own list, the photo the page declares, stands in for Firecrawl's record (#1689).
     (picker,) = ModelCall.objects.filter(purpose="pick_photos")
     assert [image["label"] for image in picker.images] == [
         "Part 1 of 3 (from 0 px down the page):",
@@ -855,7 +860,7 @@ def test_a_product_page_leaves_out_its_cross_sells(
     # Each official photo is named by its link, cut to 120 characters.
     assert (
         picker.handoff["official_photos"]
-        == (f"R1: {firecrawl.shop}{SHAMPOO_RECORD_PHOTO_PATH}?v=1783623478"[:124])
+        == (f"R1: {firecrawl.shop}{SHAMPOO_PHOTO_PATH}?v=1783623478&width=1920"[:124])
     )
     assert "Detox Clarifying Hair Shampoo" in picker.handoff["page_title"]
     assert 'I23: alt="An ivory OUAI Fine Hair Conditioner' in picker.handoff["numbered_pictures"]
@@ -891,13 +896,21 @@ def test_a_product_page_leaves_out_its_cross_sells(
     assert "![" not in blocks and ".jpg" not in blocks
     assert "[TRAVEL (3 OZ)](/products/detox-shampoo-travel)" in blocks
     assert "[Fine Hair Conditioner](/products/fine-hair-conditioner)" in blocks
+    # Each kept photo is labelled from its own file (#1689). The official photo shares its
+    # link with a page picture, so it keeps the picker's face note and needs no call of its own.
     assert sorted(paid_for(including_card=False)) == [
         "check_page",
         "filter_page_text",
+        "label_photo",
+        "label_photo",
+        "label_photo",
         "pick_photos",
     ]
     assert notices(api, session_id) == []
-    assert [warning["kind"] for warning in developer_warnings(job)] == ["shop_logo_missing"]
+    assert [warning["kind"] for warning in developer_warnings(job)] == [
+        "labelled_from_file",
+        "shop_logo_missing",
+    ]
 
 
 def _firecrawl_is_down(firecrawl: FakeFirecrawl, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -964,6 +977,7 @@ def test_firecrawl_being_down_reads_the_page_plainly_and_says_so(
             "instead, so text that needs JavaScript or sits in closed tabs may be missing from "
             "the ad.",
         ),
+        relabelled(1),
         MISSING_SHOP_LOGO,
     ]
 
@@ -1242,6 +1256,8 @@ def test_a_page_with_no_product_record_is_picked_without_one(
     goes_wrong: Callable[[FakeFirecrawl], None],
     notice: tuple[str, str],
 ) -> None:
+    # The shop gives no gallery list of its own either.
+    firecrawl.gives_no_shop_list()
     goes_wrong(firecrawl)
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
@@ -1258,7 +1274,7 @@ def test_a_page_with_no_product_record_is_picked_without_one(
     ]
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
-    assert recorded(api, session_id) == [notice, MISSING_SHOP_LOGO]
+    assert recorded(api, session_id) == [notice, relabelled(1), MISSING_SHOP_LOGO]
     # With no record the price is the one the page declares.
     assert (
         f"{PRICES_HEADING}34.00 USD{DECLARED_DATA_HEADING}" in Job.objects.get().product.page_text
@@ -1303,6 +1319,10 @@ def test_a_picker_that_fails_or_picks_nothing_falls_back_to_the_declared_photos(
     picker_answers: list[Outcome],
     why: str,
 ) -> None:
+    # Neither the shop nor Firecrawl lists the product's photos: official photos are kept
+    # whatever the picker answers (#1689), so only a page without them falls back.
+    firecrawl.gives_no_shop_list()
+    _no_record(firecrawl)
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
     fake_model.respond("pick_photos", *picker_answers)
@@ -1311,12 +1331,17 @@ def test_a_picker_that_fails_or_picks_nothing_falls_back_to_the_declared_photos(
 
     assert "Kept 1 product photo." in read_page_result()
     shop = firecrawl.shop
+    # The photo the page declares in its og:image.
     [photo] = Job.objects.get().product.photos.all()
-    assert photo.source_url == f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478&width=1920"
-    assert f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478" in photo.copy_links
+    assert photo.source_url == f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478"
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
     assert recorded(api, session_id) == [
+        (
+            "info",
+            "Firecrawl found no record of the product on the page, as on many pages, so the "
+            "picker had no official gallery photos to add.",
+        ),
         ("problem", why + DECLARED_INSTEAD),
         ("info", labelled_by_the_call(1)),
         MISSING_SHOP_LOGO,
@@ -1324,11 +1349,11 @@ def test_a_picker_that_fails_or_picks_nothing_falls_back_to_the_declared_photos(
 
 
 @pytest.mark.parametrize(
-    ("picked", "kept", "kept_paths", "notice"),
+    ("picked", "official", "kept_paths", "notice"),
     [
         pytest.param(
             {"gallery_images": [8, 10], "more_images": [15]},
-            "Kept 1 product photo.",
+            True,
             [f"{SHAMPOO_PHOTO_PATH}?v=1783623478"],
             "2 product photos picked off the page couldn't be kept, so the ad is made without "
             "them; the rest were kept:",
@@ -1336,9 +1361,10 @@ def test_a_picker_that_fails_or_picks_nothing_falls_back_to_the_declared_photos(
         ),
         pytest.param(
             {"gallery_images": [10, 15]},
-            "Kept 1 product photo.",
-            # The two declared sizes serve identical bytes, so the first link is kept.
-            [f"{SHAMPOO_PHOTO_PATH}?v=1783623478&width=1920"],
+            # Official photos are kept whatever the picker picks (#1689): only a page without
+            # them falls back to the photo it declares, here its og:image.
+            False,
+            [f"{SHAMPOO_PHOTO_PATH}?v=1783623478"],
             "None of the 2 product photos picked off the page could be kept. " + DECLARED_INSTEAD,
             id="all fail, so the declared photos are used instead",
         ),
@@ -1353,10 +1379,13 @@ def test_picked_photos_that_wont_download_are_named_and_the_rest_or_the_declared
     session_id: str,
     say: Callable[..., None],
     picked: dict[str, list[int]],
-    kept: str,
+    official: bool,
     kept_paths: list[str],
     notice: str,
 ) -> None:
+    if not official:
+        firecrawl.gives_no_shop_list()
+        _no_record(firecrawl)
     httpserver.expect_request(SPLASH_PATH).respond_with_data("Not here", status=404)
     httpserver.expect_request(LATHER_PATH).respond_with_data(
         "<html>Summer sale!</html>", content_type="text/html"
@@ -1367,7 +1396,7 @@ def test_picked_photos_that_wont_download_are_named_and_the_rest_or_the_declared
 
     say(f"Make an ad for {shampoo_page_url}")
 
-    assert kept in read_page_result()
+    assert "Kept 1 product photo." in read_page_result()
     shop = firecrawl.shop
     assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
         f"{shop}{path}" for path in kept_paths
@@ -1375,15 +1404,15 @@ def test_picked_photos_that_wont_download_are_named_and_the_rest_or_the_declared
     splash, lather = f"{shop}{SPLASH_PATH}?v=1782764654", f"{shop}{LATHER_PATH}?v=1782764664"
     # Only recorded for the developer: the shop owner's chat doesn't show it.
     assert notices(api, session_id) == []
-    assert recorded(api, session_id) == [
+    assert recorded(api, session_id)[(not official) :] == [
         (
             "problem",
             f"{notice}\n"
             f"- {splash}: {splash} answered 404 NOT FOUND, so trying again won't help.\n"
             f"- {lather}: It came back as text/html, not a PNG, JPEG, WebP or GIF image.",
         ),
-        # A separate call labels the declared photo.
-        *([("info", labelled_by_the_call(1))] if DECLARED_INSTEAD in notice else []),
+        # A separate call labels the declared photo; a kept one is labelled again from its file.
+        ("info", labelled_by_the_call(1)) if DECLARED_INSTEAD in notice else relabelled(1),
         MISSING_SHOP_LOGO,
     ]
 
@@ -1395,7 +1424,9 @@ def test_a_record_that_arrives_when_the_page_is_read_again_is_shown_to_the_picke
     say: Callable[..., None],
     interrupt_first_page_save: None,
 ) -> None:
-    # The first read gets no record, then storage fails before the page is kept.
+    # The first read gets no record, then storage fails before the page is kept. The shop
+    # gives no gallery list of its own.
+    firecrawl.gives_no_shop_list()
     firecrawl.answers_first(400, "Product extraction failed", call="product")
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
@@ -1444,7 +1475,11 @@ def test_more_than_50_picked_photos_keeps_the_first_50(
 
     assert read_page_result().endswith("Kept 50 product photos.")
     kept = [photo.source_url for photo in Job.objects.get().product.photos.all()]
-    assert kept == [f"{firecrawl.shop}/cdn/many/{n}.png" for n in [*gallery, *more][:50]]
+    # The shop's own photo first, then the page's in order.
+    assert kept == [
+        OFFICIAL_PHOTO.format(shop=firecrawl.shop),
+        *(f"{firecrawl.shop}/cdn/many/{n}.png" for n in [*gallery, *more][:49]),
+    ]
 
 
 def test_a_picture_under_100_px_on_a_side_is_never_offered_to_the_picker(
@@ -1488,7 +1523,10 @@ def test_a_picture_under_100_px_on_a_side_is_never_offered_to_the_picker(
     assert "I200:" not in picker.handoff["numbered_pictures"]
     assert "I201:" in picker.handoff["numbered_pictures"]
     kept = [photo.source_url for photo in Job.objects.get().product.photos.all()]
-    assert kept == [f"{firecrawl.shop}/cdn/sized/201.png"]
+    assert kept == [
+        OFFICIAL_PHOTO.format(shop=firecrawl.shop),
+        f"{firecrawl.shop}/cdn/sized/201.png",
+    ]
 
 
 def test_a_picture_of_unknown_size_is_measured_and_never_offered_to_the_picker_if_small(
@@ -1540,7 +1578,10 @@ def test_a_picture_of_unknown_size_is_measured_and_never_offered_to_the_picker_i
     # I302 can't be fetched at either link: of unknown size still, it is listed, as before.
     assert "I302:" in picker.handoff["numbered_pictures"]
     kept = [photo.source_url for photo in Job.objects.get().product.photos.all()]
-    assert kept == [f"{firecrawl.shop}/cdn/shop/files/unsized-301.png"]
+    assert kept == [
+        OFFICIAL_PHOTO.format(shop=firecrawl.shop),
+        f"{firecrawl.shop}/cdn/shop/files/unsized-301.png",
+    ]
     # Nothing is said too small after the download.
     job = Job.objects.get()
     assert not [w for w in warnings_for_ad(job) if "too small" in w["text"]]

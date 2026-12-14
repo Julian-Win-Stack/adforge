@@ -7,8 +7,9 @@ of the job:
   so a photo added later joins at the next number. A page photo (off the page at its link, or
   a photo of the page pasted in the page panel) enters as the page's photo, with the picker's
   fields, or, when the picker gave it none, the labelling call's, said in a notice. A page
-  photo the picker saw only small (ProductPhoto.seen_small) is labelled again by the
-  labelling call from its own file, its picker fields standing only when that fails. A photo
+  photo flagged ProductPhoto.seen_small (since #1689 every page photo the picker keeps) is
+  labelled again by the labelling call from its own file, its picker fields standing only
+  when that fails. A photo
   the shop owner sent (use_photos) enters as theirs, labelled by the labelling call.
 - `add_owner_photo(job, original, file, shows)`: one photo the shop owner sent, as `file`
   (the clean picture drawn from it, or the photo itself), labelled by the labelling call.
