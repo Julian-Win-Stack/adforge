@@ -344,7 +344,7 @@ def make(
         if looked.near_hand and (matrix is None or solid is None):
             trail.append("hand fix not run: the product was resized after the line-up")
         elif looked.near_hand and matrix is not None and solid is not None:
-            fix = _guarded(
+            fix = _unless_paused(
                 job,
                 "hand fix",
                 partial(
@@ -947,10 +947,13 @@ def _on_product(
     if not settings.FAL_KEY or not body.any():
         return _OnProduct(near, None, False, ())
     scene = bgr(drawn)
-    covered = _looked(job, scene_number, partial(hand_front.covered_mask, job, scene, near, name))
-    if no_people:
+    covered, failed = _looked(
+        job, scene_number, partial(hand_front.covered_mask, job, scene, near, name)
+    )
+    if no_people or failed:
+        # A look that failed once is not asked again for the hands: one notice says it.
         return _OnProduct(near, covered, False, ())
-    hand = _looked(job, scene_number, partial(hand_front.hand_at_product, job, scene, near))
+    hand, _ = _looked(job, scene_number, partial(hand_front.hand_at_product, job, scene, near))
     if hand is None:
         return _OnProduct(near, covered, False, ("no drawn hand at the product",))
     if covered is None:
@@ -960,13 +963,13 @@ def _on_product(
 
 def _looked(
     job: Job | None, scene_number: int | None, look: Callable[[], Pixels | None]
-) -> Pixels | None:
-    """What `look` finds; None, recorded, when it fails."""
+) -> tuple[Pixels | None, bool]:
+    """What `look` finds, and False; (None, True), recorded, when it fails."""
     from agents.pause import StoppedByPause
 
     said_scene = f"Scene {scene_number}: " if scene_number is not None else ""
     try:
-        return look()
+        return look(), False
     except StoppedByPause:
         raise
     except Exception as error:  # A look never loses the picture.
@@ -981,7 +984,19 @@ def _looked(
                 Message.Level.PROBLEM,
                 scene=scene_number,
             )
-        return None
+        return None, True
+
+
+def _unless_paused[T](job: Job | None, step: str, seam: Callable[[], T]) -> T | str:
+    """`_guarded`, but a pause or drop the gateway raised before a paid call stops the step."""
+    from agents.pause import StoppedByPause
+
+    try:
+        return seam()
+    except StoppedByPause:
+        raise
+    except Exception as error:  # A seam never loses the picture.
+        return _failed(job, step, error)
 
 
 def _relit(
