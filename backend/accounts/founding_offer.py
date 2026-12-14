@@ -256,7 +256,8 @@ def _taken() -> Q:
 
 
 def spots_taken() -> int:
-    """Accounts with a card on file or that have paid; a removed card frees its spot."""
+    """Accounts with a card on file or that have paid, for staff to read; a removed card
+    isn't counted. Nothing is gated on it."""
     return Card.objects.filter(_taken()).values("user").distinct().count()
 
 
@@ -454,7 +455,7 @@ def open_pay_page(user: User, chat: Session | None, site: str) -> str:
 
 def _record_payment(page_id: str) -> Card | None:
     """Keeps the payment a finished pay page took, once: a failed charge's card is paid; a
-    new shop gets a card that is paid, which takes its spot. A second payment keeps the
+    new shop gets a card that is paid. A second payment keeps the
     first and tells staff. Answers the card, or None while the page isn't paid."""
     paid = payments.payment(page_id)
     if paid is None:
@@ -589,10 +590,10 @@ def mail_receipt(card: Card) -> None:
 
 
 def remove_card(user: User, by: User) -> bool | None:
-    """Staff remove the account's card: its month ends now, its spot is free, and it is
-    never charged. The card is taken off Stripe after it is removed here, so Stripe can
-    never hold the removal up. Answers None when it has no card on file (or it was already
-    charged), else whether Stripe took it off too."""
+    """Staff remove the account's card: its month ends now and it is never charged. The
+    card is taken off Stripe after it is removed here, so Stripe can never hold the removal
+    up. Answers None when it has no card on file (or it was already charged), else whether
+    Stripe took it off too."""
     with transaction.atomic():
         card = Card.objects.select_for_update().filter(user=user, removed_at=None).first()
         if card is None or card.paid_at is not None:

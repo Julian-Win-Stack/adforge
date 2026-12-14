@@ -1,5 +1,6 @@
 """A shop adds a card and gets its ads a month (spec #1544, ticket #1546): the offer in the
-chat's limit, the Stripe card page and its return, months, spots, and People's Remove card.
+chat's limit, the Stripe card page and its return, months, the offer staying
+open past its spots number, and People's Remove card.
 Stripe is faked at accounts/payments.py; no test calls it."""
 
 from collections.abc import Iterator

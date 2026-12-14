@@ -631,8 +631,8 @@ class StripeWebhook(APIView):
 
 
 class RemoveCard(APIView):
-    """Staff remove an account's card: it is never charged, its month ends and its spot is
-    free. Always done here; when Stripe fails to take it off, the answer says so."""
+    """Staff remove an account's card: it is never charged, its month ends.
+    Always done here; when Stripe fails to take it off, the answer says so."""
 
     permission_classes = [permissions.IsAdminUser]
 
