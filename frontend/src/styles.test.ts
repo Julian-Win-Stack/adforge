@@ -2,12 +2,12 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parse } from "postcss";
+import { type AtRule, type Container, parse, type Rule } from "postcss";
 import { expect, test } from "vitest";
 import { readsLikeAnAdvert } from "./advertNames";
 
 const fontSizes = new Map(
-  [12, 13, 14, 15, 17, 20, 32, 52].map((size) => [`--font-size-${size}`, `${size}px`]),
+  [12, 13, 14, 15, 16, 17, 20, 32, 52].map((size) => [`--font-size-${size}`, `${size}px`]),
 );
 const corners = new Map([
   ["--radius-6", "6px"],
@@ -22,6 +22,29 @@ const fontShorthand = new RegExp(
     fontSizeToken.source +
     String.raw`(?=[\s/])`,
 );
+// Rule 1: 16 is for text boxes on touch screens only, so iPhone Safari does not zoom on a tap.
+const touchTextBoxSize = "var(--font-size-16)";
+const touchMedia = "(pointer: coarse)";
+const textBoxes = [
+  "textarea",
+  "input:not([type])",
+  ...["text", "email", "password", "search", "url", "number", "tel"].map(
+    (type) => `input[type="${type}"]`,
+  ),
+];
+const touchTextBoxSelectors = new Set(textBoxes.flatMap((box) => [box, `${box}::placeholder`]));
+
+/** Whether a declaration sits in the one touch-screen text-box rule. */
+function inTouchTextBoxRule(parent: Container | undefined): boolean {
+  if (parent?.type !== "rule") return false;
+  const media = parent.parent;
+  if (media?.type !== "atrule" || (media as AtRule).params !== touchMedia) return false;
+  const selectors = (parent as Rule).selectors;
+  return (
+    selectors.length === touchTextBoxSelectors.size &&
+    selectors.every((selector) => touchTextBoxSelectors.has(selector))
+  );
+}
 const cornerToken = /^var\(--radius-(?:6|8|12|18|pill)\)$/;
 
 const circles = new Set([
@@ -169,7 +192,9 @@ function violations(css: string): string[] {
       (prop === "filter" && value.toLowerCase().includes("drop-shadow("));
 
     let valid = true;
-    if (permittedTokenValue) {
+    if (value.includes("--font-size-16") && !prop.startsWith("--")) {
+      valid = prop === "font-size" && value === touchTextBoxSize && inTouchTextBoxRule(parent);
+    } else if (permittedTokenValue) {
       valid = value === permittedTokenValue;
     } else if (isSize) {
       valid =
@@ -214,6 +239,35 @@ function violations(css: string): string[] {
 test("the app stylesheet keeps to the style rules' sizes, corners, shadows and brand colour", () => {
   const css = readFileSync(resolve("src/styles.css"), "utf8");
   expect(violations(css)).toEqual([]);
+});
+
+test("on a touch screen every text box and its placeholder is 16 px, so iPhone Safari does not zoom", () => {
+  const css = parse(readFileSync(resolve("src/styles.css"), "utf8"));
+  const sized = new Set<string>();
+  css.walkAtRules("media", (media) => {
+    if (media.params !== touchMedia) return;
+    media.walkDecls("font-size", (declaration) => {
+      if (declaration.value !== touchTextBoxSize || !declaration.important) return;
+      (declaration.parent as Rule).selectors.forEach((selector) => sized.add(selector));
+    });
+  });
+  expect([...sized].sort()).toEqual([...touchTextBoxSelectors].sort());
+});
+
+test("16 px is refused anywhere but the touch-screen text-box rule", () => {
+  expect(
+    violations(`
+      .label { font-size: var(--font-size-16); }
+      @media (pointer: coarse) { .chip { font-size: var(--font-size-16); } }
+      @media (max-width: 640px) { textarea { font-size: var(--font-size-16); } }
+      .title { font: 600 var(--font-size-16)/1.2 var(--font); }
+    `),
+  ).toEqual([
+    ".label { font-size: var(--font-size-16) }",
+    ".chip { font-size: var(--font-size-16) }",
+    "textarea { font-size: var(--font-size-16) }",
+    ".title { font: 600 var(--font-size-16)/1.2 var(--font) }",
+  ]);
 });
 
 test("forced colors disable both decorative layers behind the chat", () => {

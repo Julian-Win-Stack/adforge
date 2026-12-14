@@ -25,6 +25,7 @@ import {
 import { videoSeconds } from "./videoLength";
 import { lengthWords, videoLimits, videoRefusal } from "./videoLimits";
 import { ArrowUpIcon, ChatIcon, CloseIcon, PlusIcon, ReturnIcon, SquareIcon } from "./icons";
+import { enterActs } from "./enterKey";
 
 /** The keys that send with Send now while the agent works, as this computer names them. */
 const SEND_NOW_KEYS =
@@ -177,7 +178,7 @@ export function Composer({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (enterActs(event)) {
       event.preventDefault();
       // Cmd+Enter (Mac) or Ctrl+Enter while the agent works: Send now. Plain Enter queues.
       void submit(undefined, working && (event.metaKey || event.ctrlKey));

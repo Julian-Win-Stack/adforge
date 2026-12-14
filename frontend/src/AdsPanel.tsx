@@ -12,10 +12,12 @@ import { CloseIcon } from "./icons";
 import type { MarkFixSource } from "./MarkFixPanel";
 import { SceneCardView } from "./ScenePanel";
 import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
+import { DownloadVideo } from "./DownloadVideo";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { ShareBox, ShareButton, useShare } from "./ShareVideo";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { cancelPreparing, usePlayThrough } from "./usePlayThrough";
+import { enterActs } from "./enterKey";
 
 /** One ad as the panel shows it: its name, its scenes' work, and its finished videos, oldest
  * first (none while it is still being made). `cut` says whether the newest video's scene times
@@ -198,14 +200,12 @@ function EarlierVersion({
       >
         Play
       </button>
-      <a
+      <DownloadVideo
         className="tap-area"
-        href={video.attachment.url}
-        download
-        aria-label={`Download version ${number}`}
-      >
-        Download
-      </a>
+        url={video.attachment.url}
+        early={false}
+        label={`Download version ${number}`}
+      />
       {sessionId !== null && (
         <>
           <ShareButton share={share} label={`Share version ${number}`} />
@@ -290,7 +290,7 @@ function AdView({
 
   return (
     <div className="results-panel-item">
-      {showing ? (
+      {showing && newest ? (
         <>
           <FullscreenFrame
             video={video}
@@ -324,9 +324,12 @@ function AdView({
             </p>
           )}
           <div className="results-panel-actions">
-            <a className="results-panel-download tap-area" href={newest?.attachment.url} download>
-              Download
-            </a>
+            <DownloadVideo
+              key={newest.attachment.url}
+              className="results-panel-download tap-area"
+              url={newest.attachment.url}
+              early
+            />
             {sessionId !== null && <ShareButton share={newestShare} />}
             <button
               type="button"
@@ -466,7 +469,7 @@ function WholeAdBox({ work }: { work: SceneWork }) {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (enterActs(event)) {
               event.preventDefault();
               addNote();
             }

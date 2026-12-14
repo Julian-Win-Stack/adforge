@@ -28,6 +28,7 @@ import { CheckIcon, ChevronIcon } from "./icons";
 import { useUnsentWork } from "./newVersion";
 import { PickedWords } from "./Passages";
 import { PHOTO_TYPES } from "./photos";
+import { enterActs } from "./enterKey";
 
 type OtherQuestion = Exclude<CardQuestion, { key: "plan" }>;
 
@@ -599,7 +600,7 @@ export function PlanCardView({
   }
 
   function ideaKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (!enterActs(event)) return;
     event.preventDefault();
     goOn();
   }
@@ -1142,8 +1143,7 @@ function IdeaRow({
             autoFocus
             onChange={(event) => note.onChange(event.target.value)}
             onKeyDown={(event) => {
-              if (!note.onSend || event.key !== "Enter" || event.shiftKey) return;
-              if (event.nativeEvent.isComposing) return;
+              if (!note.onSend || !enterActs(event)) return;
               event.preventDefault();
               note.onSend();
             }}
@@ -1469,7 +1469,7 @@ function Question({
             value={typed}
             disabled={disabled}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+              if (!enterActs(event)) return;
               event.preventDefault();
               onEnter();
             }}

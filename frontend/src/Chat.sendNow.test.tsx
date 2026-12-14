@@ -152,3 +152,32 @@ test("Ctrl+Enter is a plain send while the agent isn't working", async () => {
 
   expect(sent.map((body) => [body.text, body.send_now ?? false])).toEqual([["Use red.", false]]);
 });
+
+test("on a touch screen Return in the message box starts a line; the send button sends both lines", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  const sent = chatThatRecordsSends(false);
+  await screen.findByText("Make my ad.");
+  const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+
+  await userEvent.type(box, "Use red.{Enter}Keep it short.");
+  expect(box.value).toBe("Use red.\nKeep it short.");
+  expect(sent).toEqual([]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(box.value).toBe(""));
+  expect(sent.map((body) => body.text)).toEqual(["Use red.\nKeep it short."]);
+});
+
+test("with a keyboard Enter sends and Shift+Enter starts a line", async () => {
+  const sent = chatThatRecordsSends(false);
+  await screen.findByText("Make my ad.");
+  const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+
+  await userEvent.type(box, "Use red.{Shift>}{Enter}{/Shift}Keep it short.");
+  expect(box.value).toBe("Use red.\nKeep it short.");
+  expect(sent).toEqual([]);
+
+  await userEvent.type(box, "{Enter}");
+  await waitFor(() => expect(box.value).toBe(""));
+  expect(sent.map((body) => body.text)).toEqual(["Use red.\nKeep it short."]);
+});

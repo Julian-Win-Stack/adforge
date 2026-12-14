@@ -1524,3 +1524,29 @@ test("a whole new card that kept answers asks only the rest and shows every idea
   expect(card.queryByRole("button", { name: "Show" })).toBeNull();
   expect(card.getAllByText(SCARF.opens)).toHaveLength(2);
 });
+
+test("on a touch screen Return in each Ideas card box starts a line; the buttons still move on and send", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  const posted = await session([LINK, said("agent", "", { plan_card: askingCard() })]);
+  const card = within(screen.getByRole("form", { name: "Ideas card" }));
+
+  const own = card.getByRole("textbox", { name: "Or describe your own idea" });
+  await userEvent.type(own, "A mug{Enter}on a train");
+  expect((own as HTMLTextAreaElement).value).toBe("A mug\non a train");
+  expect(card.queryByRole("textbox", { name: "Or type your answer" })).toBeNull();
+  await userEvent.click(card.getByRole("button", { name: "Next" }));
+
+  const answer = card.getByRole("textbox", { name: "Or type your answer" });
+  await userEvent.type(answer, "20 s{Enter}or less");
+  expect((answer as HTMLTextAreaElement).value).toBe("20 s\nor less");
+  expect(card.getByRole("button", { name: "Next question" })).toBeTruthy();
+  await userEvent.click(card.getByRole("button", { name: "Next question" }));
+  await userEvent.click(card.getByRole("button", { name: "Make this ad" }));
+
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted[0].body).toEqual({
+    choices: { question_1: 0 },
+    idea: "A mug\non a train",
+    answers: { length: "20 s\nor less" },
+  });
+});
