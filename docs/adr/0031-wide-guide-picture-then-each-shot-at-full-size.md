@@ -1,3 +1,5 @@
+Superseded by [ADR 0037](0037-draw-a-product-shot-bare-first-with-no-wide-guide.md): no wide picture is drawn any more.
+
 # The wide picture is a guide; each product shot is drawn alone at full size
 
 Decided by Julian on Dec 10, 2026. [Spec #1554](https://github.com/Julian-Win-Stack/adforge/issues/1554), [ticket #1559](https://github.com/Julian-Win-Stack/adforge/issues/1559)

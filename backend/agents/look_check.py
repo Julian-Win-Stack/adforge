@@ -415,7 +415,7 @@ class CheckProductLook(AdTool):
         try:
             with transaction.atomic():
                 if root.tool == product_shots.SHOT_TOOL:
-                    how = "from its same panel of the wide guide picture"
+                    how = "from its saved shot, with the product bare first"
                     earlier = str(root.arguments.get("change") or "").strip()
                     _shot(call, self.ad, scene, root, " ".join(filter(None, [earlier, change])))
                 else:
@@ -550,10 +550,9 @@ def drawn_from(picture: ProducedItem) -> tuple[ToolCall, list[str]] | None:
 
 
 def _shot(call: ToolCall, ad: int | None, scene: Scene, root: ToolCall, change: str) -> None:
-    """Redo a product shot from its same panel, as draw_product_shots' redo does."""
+    """Redo a product shot from its saved group and index with the change, as
+    draw_product_shots' redo does."""
     group: dict[str, Any] = root.arguments["wide"]
-    if product_shots.drawn_wide(group["group"]) is None:
-        raise Refused(product_shots.NOT_DRAWN.format(scenes=scene.number))
     product_shots._start_shot(call, ad, group, int(root.arguments["index"]), change)
 
 

@@ -33,7 +33,7 @@ from .conftest import (
     results_of,
 )
 from .library_photos import label, page_photo
-from .test_draw_product_shots import drawn, shots
+from .test_draw_product_shots import drawn, touched
 from .test_draw_product_shots import six_scenes as six_scenes
 from .test_one_agent_scene_pictures import draw as draw_scene
 from .test_one_agent_scene_pictures import saved_plan as saved_plan
@@ -321,18 +321,21 @@ def test_a_new_photo_from_the_owner_makes_the_guides_again(
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_a_full_size_product_shot_carries_the_guides_and_the_wide_picture_none(
+def test_a_product_shots_bare_call_carries_the_guides_last_and_its_add_call_none(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     sized(fake_model, 9)
     fake_model.answer_unscripted(FIND, finding({2: box_of(2, 300), 1: box_of(1, 100)}))
-    drawn(fake_model, say, steps, shots(1, 2))
+    hand = "A hand holds the mug by its handle."
+    drawn(fake_model, say, steps, touched(hand, hand))
 
     made = product_guides.of_job(Job.objects.get())
     files = [guide.file for guide in made]
-    [wide] = handoffs(product_shots.WIDE_PURPOSE)
-    assert set(files).isdisjoint(wide["pictures"])
-    assert SHAPE not in wide["prompt"]
+    adds = handoffs(product_shots.ADD_PURPOSE)
+    assert len(adds) == 2
+    for add in adds:
+        assert set(files).isdisjoint(add["pictures"])
+        assert SHAPE not in add["prompt"]
     for request in handoffs(product_shots.SHOT_PURPOSE):
         assert request["pictures"][-2:] == files
         count = len(request["pictures"])
