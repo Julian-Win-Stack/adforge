@@ -6,8 +6,13 @@ picture edit that keeps the product as drawn (ADR 0037). No wide guide picture i
 Each shot is code's own call (`SHOT_TOOL`, agent `PRODUCT_SHOT_AGENT`) with a starting-picture
 step of its scene, so it is checked, kept and given to the Producer as any drawn picture is; the
 call itself never enters the Producer's conversation, which holds only its one draw_product_shots
-call."""
+call.
 
+Without a wide picture, what the words leave open (the table, loose props, the light) would
+drift from shot to shot, so every later shot of a call also sends the first shot's final picture
+to match those only, waiting for it while it is drawn (spec #1688 part 16.7)."""
+
+from time import monotonic, sleep
 from typing import Any, Literal
 
 from django.db import transaction
@@ -111,6 +116,17 @@ NOTHING_ON = frozenset({"", "nothing", "none", "no", "n/a", "nothing touches it"
 ENDS = " \t\n\"'\u201c\u201d\u2018\u2019"
 # Saved between call 1's request and call 2's in the picture's saved request.
 THEN_EDITED = "--- then, as an edit of that picture ---"
+# Sent last to a later shot's first call: the call's first shot's final picture (part 16.7).
+MATCH_LINE = (
+    "Image {number}: an earlier shot of this same ad. Match its table, background props, "
+    "cloth, loose things and light only. The product comes from the shop's real photos and "
+    "the written look, not from this picture."
+)
+# A later shot looks for the first shot's final picture every MATCH_LOOK_SECONDS, at most
+# MATCH_WAIT_SECONDS, then draws without it. All shots start together; the worker runs many
+# steps at once, so a waiting shot does not hold the first one back.
+MATCH_LOOK_SECONDS = 3
+MATCH_WAIT_SECONDS = 420
 PIECE_PHOTO_LINE = "{line} It is the piece in library photo {number}."
 PIECE_LINE = " This {what} shows the piece in library photo {number}."
 
@@ -489,6 +505,13 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         )
         lines.extend(product_guides.lines(guides, len(files) + 1))
         files.extend(guide.file for guide in guides)
+        # A later shot matches the first shot's table, props and light; left out, never
+        # refused, when the picture model's reference limit is already reached.
+        if tool.index and len(files) < page_views.MOST_PICTURES:
+            match = _first_shot_picture(call, group)
+            if match is not None:
+                files.append(match)
+                lines.append(MATCH_LINE.format(number=len(files)))
         description, *rest = _shot_lines(each)
         prompt = with_ad_look(
             scene.job,
@@ -581,6 +604,58 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         code_changes=(*changes, *told),
         product_redraw=redrawn.record,
     )
+
+
+def _first_shot_picture(call: ToolCall, group: dict[str, Any]) -> str | None:
+    """The final picture of the group's first shot (call 2's when its on_product names
+    something, else call 1's): the newest succeeded one, so a redo of a later shot takes the
+    first shot's newest picture and does not wait for a redo of it still running. While it is
+    drawn, looked for every MATCH_LOOK_SECONDS; None once its draw step ended without a picture
+    or MATCH_WAIT_SECONDS are up."""
+    first = group["shots"][0]
+    purpose = ADD_PURPOSE if adds_on_product(str(first.get("on_product") or "")) else SHOT_PURPOSE
+    # Narrowed to this ad's calls (an indexed key) before the details are read, every look.
+    of_the_first = {
+        "job": call.job_id,
+        "handoff__details__group": group["group"],
+        "handoff__details__scene": first["scene"],
+    }
+    deadline = monotonic() + MATCH_WAIT_SECONDS
+    while True:
+        found = (
+            ModelCall.objects.filter(
+                purpose=purpose,
+                outcome=ModelCall.Outcome.SUCCEEDED,
+                output__has_key="file",
+                **of_the_first,
+            )
+            .order_by("-created_at", "-pk")
+            .first()
+        )
+        if found is not None and isinstance(found.output, dict):
+            return str(found.output["file"])
+        # A failed attempt alone does not end the wait: the gateway tries a picture again,
+        # and a call that fails for good ends the first shot's step.
+        if _first_shot_ended(call, group) or monotonic() > deadline:
+            return None
+        sleep(MATCH_LOOK_SECONDS)
+
+
+def _first_shot_ended(call: ToolCall, group: dict[str, Any]) -> bool:
+    """Whether the group's first shot's newest draw step has ended (failed, refused before any
+    paid call, or cancelled by a pause): its picture will not come."""
+    newest = (
+        SceneStep.objects.filter(
+            tool_call__session=call.session_id,
+            tool_call__tool=SHOT_TOOL,
+            tool_call__arguments__wide__group=group["group"],
+            tool_call__arguments__index=0,
+        )
+        .order_by("-pk")
+        .values_list("status", flat=True)
+        .first()
+    )
+    return newest is not None and newest != SceneStep.Status.RUNNING
 
 
 def _filter_refused(call: ToolCall, purpose: str) -> bool:

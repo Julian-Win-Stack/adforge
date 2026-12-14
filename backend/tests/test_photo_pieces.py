@@ -373,7 +373,7 @@ def test_the_splits_paid_calls_are_in_the_catalog_with_a_price_and_an_answer_tim
 
     assert catalog.MODEL_FOR_PURPOSE["split_photo_into_things"] == "gpt-6.2-sol"
     assert catalog.MODEL_FOR_PURPOSE["cut_thing_from_photo"] == "fal-ai/sam-3/image"
-    assert catalog.segment_cost_usd("fal-ai/sam-3/image") > 0
+    assert catalog.see_cost_usd("fal-ai/sam-3/image") > 0
     assert catalog.SLOW_ANSWER_SECONDS["cut_thing_from_photo"] == 300
     kind = notices.PHOTO_SPLIT_FAILED
     assert (kind.name, kind.for_owner, kind.failure) == ("photo_split_failed", False, True)

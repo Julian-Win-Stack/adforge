@@ -36,7 +36,17 @@ when the box names something, adds it in a picture edit that keeps the product a
 (`draw_product_shot_add`). The check, the product redraw and the true-size step run on the final
 picture. A redo draws both calls again with the change. All shots of one call are one group.
 People, clothes, room and light are kept matched through `people_place_light` and the cast
-pictures.
+pictures. What the words leave open (the table, loose props, cloth, the light) drifted between
+shots without the wide picture: in the prototype's bench the loose wool in the background changed
+colour in every later shot. So every later shot's first call also sends, last, the first shot's
+final picture (call 2's when it ran, else call 1's), with a line to match its table, background
+props, cloth, loose things and light only, the product still coming from the shop's real photos.
+All shots start together, so a later shot looks for that picture every 3 s for at most 420 s, and
+draws without it when the first shot's step ended without a picture, the time is up, or the
+picture model's reference limit is already reached; a failed attempt alone does not end the wait,
+because the gateway tries a picture again. Nothing is
+refused or told for it. Measured: background props matched the first shot in 6 of 6 pictures
+(without it they changed every time) and the carder head stayed right (1.42 to 1.52, real 1.46).
 
 ## Turned down
 
@@ -55,6 +65,8 @@ the product gains.
 
 - One picture edit more per shot that has something on the product; one wide picture fewer per
   call.
+- A call of several shots takes about one shot's drawing time longer: the later shots wait for
+  the first shot's final picture.
 - What no shop photo shows is still made up (a watch's band ends, a word on its dial).
 - With the product bare and whole, the picture model may draw print on a side that has none; the
   picture check fails it and a redo fixes it.

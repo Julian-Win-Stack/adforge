@@ -24,6 +24,7 @@ from jobs import body_measure, new_place, notices, product_cut_out, real_photo
 from jobs.assembly import FRAME_HEIGHT, FRAME_WIDTH
 from jobs.drawn_size import product_mm
 from jobs.models import ProducedItem
+from jobs.real_paste import as_picture, bgr
 
 from . import new_place_photo
 from .picture_check import PICTURE_HEIGHT, PRODUCT_HEIGHT, REAL_PRODUCT
@@ -49,6 +50,8 @@ END_COPY = (
     "The product in this end picture is the picture model's copy: code couldn't find it to "
     "paste the real product again ({why})."
 )
+# The name of the photo with each separate thing moved to where a new drawing has it.
+RE_LAID = "re-laid-photo.png"
 # The record keys an edit carries over from the picture it edits, so it is known for the same
 # shop photo (`real_photo`), made the same way (`how`) and with as many of its own pixels.
 CARRIED = ("how", "real_photo", "own_pixels")
@@ -86,11 +89,14 @@ def paste_into(source: ProducedItem, key: str, name: str) -> Pasted | str:
     with the real product `source` holds pasted again over the model's copy, saved as `name`;
     or why not (the caller then keeps the model's drawing)."""
     form = (source.sent or {}).get("form") or {}
+    made_from = form
     if not new_place_photo.holds_paste(source):
         fitted = _own_photo_paste(source)
         if isinstance(fitted, str):
             return not_pasted(source, name, fitted)
         form = fitted
+    if _things_may_move(made_from):
+        form = {**form, **_each_by_itself(form, key)}
     job = source.job
     true_scale = form.get("true_scale")
     found = new_place.find_and_paste(
@@ -167,6 +173,91 @@ def not_pasted(source: ProducedItem, name: str, why: str) -> str:
         scene=source.scene.number if source.scene else None,
     )
     return why
+
+
+def things(body: np.ndarray) -> list[np.ndarray]:
+    """The separate things of a body (0 or 255): each connected piece at least PIECE_SHARE of
+    the biggest, 0 or 255 on its own. Things that touch are one piece, so one thing."""
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((body > 0).astype(np.uint8))
+    if count <= 1:
+        return []
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    return [
+        (labels == piece).astype(np.uint8) * 255
+        for piece in 1 + np.flatnonzero(areas >= product_cut_out.PIECE_SHARE * areas.max())
+    ]
+
+
+def _things_may_move(form: dict[str, object]) -> bool:
+    """Whether the things of the picture this form records may be placed by themselves (spec
+    #1688 part 15.1): a shop photo fitted to the frame, or an edit of one, with no true size
+    and no people setting it."""
+    return form.get("how") in FITTED and form.get("true_scale") is None and not form.get("in_scene")
+
+
+def _each_by_itself(form: dict[str, object], key: str) -> dict[str, object]:
+    """When the body to paste again holds several separate things and each one lines up on
+    its own in the new drawing at `key`, a re-laid photo with each thing moved to where the
+    drawing has it, its joined body, and no move: the record keys the flow then pastes from
+    (spec #1688 part 15). The picture model doesn't keep loose things rigid among themselves
+    when it redraws a frame, so one fit for all of them can leave a thing beside its copy (two
+    lids). Nothing (the flow runs on the joined body as before) when there is only one thing
+    or any one thing has no line-up of its own: all or nothing."""
+    try:
+        photo = bgr(
+            real_photo.opened_or_raise(
+                str(form["pasted_photo"]), real_photo.PixelsNotPasted, "the photo"
+            )
+        )
+        drawn = real_photo.opened_or_raise(key, real_photo.PixelsNotPasted, "the picture")
+        body = product_cut_out.open_mask(str(form["body_mask"]))
+    except real_photo.PixelsNotPasted, OSError:
+        return {}  # The flow says it couldn't open a file.
+    separate = things(body)
+    if len(separate) <= 1:
+        logger.info("One thing in the fitted shop photo: it is pasted again as one body")
+        return {}
+    scene = bgr(drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS))
+    near = np.asarray(form["matrix"], np.float32)
+    matrices: list[np.ndarray] = []
+    errors: list[str] = []
+    for number, thing in enumerate(separate, start=1):
+        found, _ = new_place.find_copy(photo, thing, scene, near)
+        if not isinstance(found, str):
+            found = new_place._not_collapsed(found, near)
+        if isinstance(found, str) or found.error > new_place.most_error(thing, found.matrix):
+            why = found if isinstance(found, str) else f"line-up error {found.error:.1f} px"
+            logger.info(
+                "%d things of the fitted shop photo, placed together: thing %d has no line-up "
+                "of its own (%s)",
+                len(separate),
+                number,
+                why,
+            )
+            return {}
+        matrices.append(found.matrix)
+        errors.append(f"{found.error:.2f}")
+    re_laid = np.zeros((FRAME_HEIGHT, FRAME_WIDTH, 3), np.uint8)
+    joined = np.zeros((FRAME_HEIGHT, FRAME_WIDTH), np.uint8)
+    size = (FRAME_WIDTH, FRAME_HEIGHT)
+    for thing, matrix in zip(separate, matrices, strict=True):
+        moved = cv2.warpAffine(photo, matrix, size, flags=cv2.INTER_LANCZOS4)
+        solid = cv2.warpAffine(thing, matrix, size, flags=cv2.INTER_LINEAR) > product_cut_out.SOLID
+        re_laid[solid] = moved[solid]
+        joined[solid] = 255
+    photo_key = real_photo.save_picture(as_picture(re_laid), RE_LAID)
+    # The cut-out model never runs on the re-laid photo: its cut-out is the body just built.
+    product_cut_out.remember_soft_mask(photo_key, joined)
+    logger.info(
+        "%d things of the fitted shop photo, each placed by itself (line-up errors %s px)",
+        len(separate),
+        ", ".join(errors),
+    )
+    return {
+        "pasted_photo": photo_key,
+        "body_mask": product_cut_out.save_mask(joined, "re-laid-body.png"),
+        "matrix": NO_MOVE,
+    }
 
 
 def _every_thing(soft: np.ndarray, body: np.ndarray) -> np.ndarray:

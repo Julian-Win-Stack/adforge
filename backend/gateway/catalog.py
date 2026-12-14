@@ -169,6 +169,11 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # cut by its box into one whole mask.
     "split_photo_into_things": "gpt-6.2-sol",
     "cut_thing_from_photo": "fal-ai/sam-3/image",
+    # Where the pasted product is still seen in a drawing, and where the drawn hands are
+    # (spec #1688 part 8.1): SAM 3 by words.
+    "see_in_picture": "fal-ai/sam-3/image",
+    # A drawn hand redrawn once to grip the real pasted product (spec #1688 part 8.4).
+    "fix_hand_on_product": "gpt-image-2.5-sunburst",
 }
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it
@@ -200,6 +205,7 @@ SLOW_ANSWER_SECONDS: dict[str, float] = {
     "probe_video": 600,
     "sharpen_shop_photo": 300,
     "cut_thing_from_photo": 300,
+    "see_in_picture": 300,
 }
 
 
@@ -356,15 +362,15 @@ def sharpen_cost_usd(model: str) -> Decimal:
     return PRICE_PER_SHARPENED_PICTURE[model]
 
 
-# US dollars per request to cut a thing from a picture, from fal's SAM 3 image model page
+# US dollars per request to find things in a picture, from fal's SAM 3 model page
 # (fal.ai/models/fal-ai/sam-3/image, read Dec 14 2026: "$0.005 per request").
-PRICE_PER_SEGMENT_REQUEST: dict[str, Decimal] = {
+PRICE_PER_SEEN_PICTURE: dict[str, Decimal] = {
     "fal-ai/sam-3/image": Decimal("0.005"),
 }
 
 
-def segment_cost_usd(model: str) -> Decimal:
-    return PRICE_PER_SEGMENT_REQUEST[model]
+def see_cost_usd(model: str) -> Decimal:
+    return PRICE_PER_SEEN_PICTURE[model]
 
 
 # The picture model draws at any size whose sides are multiples of this, no longer than

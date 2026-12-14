@@ -88,3 +88,12 @@ def test_what_the_producer_is_told_reads_as_approved() -> None:
         "photos with the product bare, then what touches it is added, checked, and arrives on "
         "its own."
     )
+
+
+def test_the_first_shot_match_line_reads_as_approved() -> None:
+    assert product_shots.MATCH_LINE.format(number=4) == (
+        "Image 4: an earlier shot of this same ad. Match its table, background props, cloth, "
+        "loose things and light only. The product comes from the shop's real photos and the "
+        "written look, not from this picture."
+    )
+    assert (product_shots.MATCH_LOOK_SECONDS, product_shots.MATCH_WAIT_SECONDS) == (3, 420)

@@ -42,6 +42,7 @@ from gateway.gateway import (
     edit_picture,
     make_music,
     relight_picture,
+    see_in_picture,
     segment_by_box,
     submit_broll_clip,
     take_turn,
@@ -62,6 +63,7 @@ from gateway.types import (
     RefusedForMoney,
     RelightFailed,
     Said,
+    SeeFailed,
     SegmentFailed,
     UpscaleFailed,
     Word,
@@ -647,6 +649,82 @@ def test_an_upscaled_picture_that_cannot_be_fetched_is_still_billed(
 
     (made,) = ModelCall.objects.all()
     assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.004"))
+
+
+def test_a_picture_is_looked_in_through_fal_once_and_each_mask_fetched(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("see-sent.jpg", b"the drawing")
+    httpserver.expect_oneshot_request(
+        "/fal-ai/sam-3/image",
+        method="POST",
+        headers={"Authorization": "Key fal-test-key"},
+        json={
+            "image_url": "data:image/jpeg;base64," + base64.b64encode(b"the drawing").decode(),
+            "prompt": "hand",
+            "return_multiple_masks": True,
+            "max_masks": 8,
+            "apply_mask": False,
+        },
+    ).respond_with_json(
+        {
+            "masks": [
+                {"url": httpserver.url_for("/files/one.png")},
+                {"url": httpserver.url_for("/files/two.png")},
+            ]
+        }
+    )
+    httpserver.expect_oneshot_request("/files/one.png", method="GET").respond_with_data(b"one")
+    httpserver.expect_oneshot_request("/files/two.png", method="GET").respond_with_data(b"two")
+
+    with use_model(fal):
+        keys = see_in_picture(job=None, purpose="see_in_picture", picture=sent, prompt="hand")
+
+    assert [file_store.read(key) for key in keys] == [b"one", b"two"]
+    assert "Authorization" not in httpserver.log[-1][0].headers
+    (made,) = ModelCall.objects.all()
+    assert (made.provider, made.model) == ("fal", "fal-ai/sam-3/image")
+    assert made.cost_usd == Decimal("0.005")
+    httpserver.check_assertions()
+
+
+def test_a_look_that_finds_nothing_gives_no_masks(httpserver: HTTPServer, fal: FalProvider) -> None:
+    sent = file_store.save("see-sent.jpg", b"the drawing")
+    httpserver.expect_oneshot_request("/fal-ai/sam-3/image").respond_with_json({"masks": []})
+
+    with use_model(fal):
+        keys = see_in_picture(job=None, purpose="see_in_picture", picture=sent, prompt="hand")
+
+    assert keys == []
+
+
+def test_a_look_is_asked_once_even_when_fal_is_down(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("see-sent.jpg", b"the drawing")
+    httpserver.expect_request("/fal-ai/sam-3/image").respond_with_data("busy", status=503)
+
+    with use_model(fal), pytest.raises(OutsideServiceDown):
+        see_in_picture(job=None, purpose="see_in_picture", picture=sent, prompt="hand")
+
+    (made,) = ModelCall.objects.all()
+    assert (made.outcome, made.cost_usd) == ("failed", None)
+
+
+def test_a_look_whose_mask_cannot_be_fetched_is_still_billed(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("see-sent.jpg", b"the drawing")
+    httpserver.expect_oneshot_request("/fal-ai/sam-3/image").respond_with_json(
+        {"masks": [{"url": httpserver.url_for("/files/one.png")}]}
+    )
+    httpserver.expect_request("/files/one.png").respond_with_data("gone", status=404)
+
+    with use_model(fal), pytest.raises(SeeFailed):
+        see_in_picture(job=None, purpose="see_in_picture", picture=sent, prompt="hand")
+
+    (made,) = ModelCall.objects.all()
+    assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.005"))
 
 
 def test_a_thing_is_cut_from_a_photo_by_its_box_through_fal_and_its_masks_fetched(

@@ -68,6 +68,7 @@ from .types import (
     PictureProvider,
     PictureQuality,
     PictureRelighter,
+    PictureSeer,
     PictureSegmenter,
     PictureUpscaler,
     PortraitHandoff,
@@ -75,6 +76,8 @@ from .types import (
     RefusedForMoney,
     RelightFailed,
     RelightHandoff,
+    SeeFailed,
+    SeeHandoff,
     SegmentFailed,
     SegmentHandoff,
     ToolInputSoFar,
@@ -286,6 +289,10 @@ def _upscaler() -> PictureUpscaler:
 
 def _segmenter() -> PictureSegmenter:
     return cast(PictureSegmenter, _override) if _override is not None else _fal()
+
+
+def _seer() -> PictureSeer:
+    return cast(PictureSeer, _override) if _override is not None else _fal()
 
 
 @cache
@@ -1472,12 +1479,37 @@ def segment_by_box(
         return _Made(
             result=masks,
             output={"masks": len(masks)},
-            bill=_Bill(cost_usd=catalog.segment_cost_usd(model)),
+            bill=_Bill(cost_usd=catalog.see_cost_usd(model)),
         )
 
     return _recorded(
         job, purpose, model, provider.name, handoff, segment, remake=False, retry=False
     )
+
+
+def see_in_picture(*, job: Job | None, purpose: str, picture: str, prompt: str) -> list[str]:
+    """Have a model find what `prompt` names in the picture whose key in the file store is
+    `picture` (a JPEG). Asked once: neither a failure nor a refusal is asked again. Returns the
+    key of each mask found (white where the thing is), none when nothing is."""
+    before_paying(purpose)
+    handoff = SeeHandoff(picture=picture, prompt=prompt)
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    provider = _seer()
+    timeout = catalog.SLOW_ANSWER_SECONDS.get(purpose, catalog.ANSWER_SECONDS)
+
+    def see() -> _Made[list[str]]:
+        masks = provider.see(
+            model=model,
+            picture=file_store.read(handoff.picture),
+            prompt=handoff.prompt,
+            timeout=timeout,
+        )
+        keys = [file_store.save(f"see-mask-{n}.png", mask) for n, mask in enumerate(masks, 1)]
+        return _Made(
+            result=keys, output={"files": keys}, bill=_Bill(cost_usd=catalog.see_cost_usd(model))
+        )
+
+    return _recorded(job, purpose, model, provider.name, handoff, see, remake=False, retry=False)
 
 
 @dataclass(frozen=True)
@@ -1809,7 +1841,9 @@ def _recorded[Result](
                 if isinstance(error, UpscaleFailed) and error.billable_units is not None:
                     cost = catalog.sharpen_cost_usd(model) * error.billable_units
                 if isinstance(error, SegmentFailed) and error.billable_units is not None:
-                    cost = catalog.segment_cost_usd(model) * error.billable_units
+                    cost = catalog.see_cost_usd(model) * error.billable_units
+                if isinstance(error, SeeFailed) and error.billable_units is not None:
+                    cost = catalog.see_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",

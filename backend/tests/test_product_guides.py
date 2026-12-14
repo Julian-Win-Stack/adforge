@@ -336,9 +336,10 @@ def test_a_product_shots_bare_call_carries_the_guides_last_and_its_add_call_none
     for add in adds:
         assert set(files).isdisjoint(add["pictures"])
         assert SHAPE not in add["prompt"]
-    for request in handoffs(product_shots.SHOT_PURPOSE):
-        assert request["pictures"][-2:] == files
-        count = len(request["pictures"])
+    for index, request in enumerate(handoffs(product_shots.SHOT_PURPOSE)):
+        # A later shot sends the first shot's final picture after the guides (part 16.7).
+        count = len(request["pictures"]) - (1 if index else 0)
+        assert request["pictures"][count - 2 : count] == files
         assert guide_lines(request["prompt"]) == [
             f"Image {count - 1}: {SHAPE}",
             f"Image {count}: {COLOUR}",

@@ -901,6 +901,7 @@ def _drawn(
             before_drawing=partial(mark_picture_request, step),
             on_drawing=on_drawing,
             checkpoint_key=f"new-place-step-{step.pk}.png",
+            scene_number=scene.number,
         )
     except BlockedBySafetyFilter as error:
         notices.post_refused_by_the_filter(

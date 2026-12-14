@@ -215,6 +215,12 @@ RECRAFT_NOT_USED = _developer("recraft_not_used", failure=False)
 # A shop photo couldn't be split into its separate things (jobs/photo_pieces.py), or the split
 # found no piece that is the product, so that photo uses today's single cut-out.
 PHOTO_SPLIT_FAILED = _developer("photo_split_failed")
+# The hand fix ran on a pasted picture and its answer wasn't kept, so the plain paste was
+# (jobs/hand_front.py, spec #1688 part 8.4): a fallback that worked, not a failure.
+HAND_FIX_NOT_KEPT = _developer("hand_fix_not_kept", failure=False)
+# Looking for what lies on the pasted product failed, so the paste went on as if nothing does
+# (jobs/hand_front.py, spec #1688 part 8.2).
+ON_PRODUCT_NOT_SEEN = _developer("on_product_not_seen")
 STARTING_PICTURE_LOGO = _developer("starting_picture_logo")
 PAGE_PHOTOS_NOT_KEPT = _developer("page_photos_not_kept", product_wide=True)
 # A product photo the producer couldn't be shown once the page was read (#769): it plans
