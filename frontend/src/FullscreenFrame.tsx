@@ -58,7 +58,7 @@ export function FullscreenFrame({
       {children}
       <button
         type="button"
-        className="fullscreen-button"
+        className="fullscreen-button tap-area"
         onClick={toggle}
         aria-label={open ? "Exit full screen" : name}
         title={open ? "Exit full screen" : "Full screen"}

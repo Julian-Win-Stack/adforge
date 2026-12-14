@@ -4906,26 +4906,42 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
     max-height: none;
   }
 
+  /* The video takes all the height the rest leaves. The fixes sit in a strip of their own that
+     is as tall with fixes as without, and scrolls, so adding fixes never shrinks the video. */
   .mark-fix-video-area,
   .mark-fix-sidebar {
+    gap: 8px;
     padding: 12px;
   }
 
+  .mark-fix-video-area {
+    flex: 1 1 0;
+    min-height: auto;
+    padding-bottom: 8px;
+  }
+
+  /* Pictures added to a fix make the note box taller: the video stops at 160 px and the sheet
+     scrolls instead of the video shrinking to nothing. */
   .mark-fix-frame {
-    height: min(35dvh, 400px);
+    flex: 1 1 0;
+    height: auto;
+    min-height: 160px;
   }
 
   .mark-fix-sidebar {
-    flex: 1 1 0;
-    height: 0;
+    flex: none;
+    padding-top: 0;
   }
 
+  .mark-fix-list,
   .mark-fix-empty {
-    min-height: 42px;
+    flex: none;
+    height: 56px;
   }
 
-  .mark-fix-list {
-    min-height: 62px;
+  /* A smaller picture keeps one fix fully inside the strip. */
+  .mark-fix-thumbnail {
+    width: 24px;
   }
 }
 
@@ -7433,6 +7449,66 @@ button.plan-card-row:not([data-picked="true"]):not(:disabled):hover,
   white-space: nowrap;
   transform: translateX(-50%);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* Touch screens: a small control answers a finger anywhere in a 44 by 44 px area centred on
+   it, without looking any bigger. A control opts in with the class `tap-area`; an invisible
+   layer grows round it. A row of controls closer together than that sets `--tap-room-x` or
+   `--tap-room-y` to half the gap between them, so each control's area stops at the midpoint
+   and no tap lands on its neighbour. */
+@media (pointer: coarse) {
+  :where(.tap-area) {
+    position: relative;
+  }
+
+  .tap-area::before {
+    content: "";
+    position: absolute;
+    inset-block: max(min(0px, calc((100% - 44px) / 2)), calc(var(--tap-room-y, 22px) * -1));
+    inset-inline: max(min(0px, calc((100% - 44px) / 2)), calc(var(--tap-room-x, 22px) * -1));
+  }
+
+  /* Half the gap to the next control in the row. The ad tabs and the scene bar's parts are wide
+     today, but narrow ones (many ads, many short scenes) stop at their neighbours too. */
+  .results-panel-tabs {
+    --tap-room-x: 1px;
+  }
+
+  .scene-bar {
+    --tap-room-x: 2px;
+  }
+
+  .mark-fix-controls {
+    --tap-room-x: 4px;
+  }
+
+  .mark-fix-note-tools,
+  .plan-card-steps {
+    --tap-room-x: 3px;
+  }
+
+  .results-panel-earlier {
+    --tap-room-x: 4px;
+    --tap-room-y: 6px;
+  }
+
+  /* Download, Share and Mark a fix wrap above Earlier versions on a phone. */
+  .results-panel-actions {
+    --tap-room-y: 4px;
+  }
+
+  .folders-title {
+    --tap-room-y: 4px;
+  }
+
+  /* A chat's or folder's options, and a fix's Remove, stay inside their own row: they never
+     cover the next row or the row's own main button beside them. */
+  .session-item,
+  .folder-row,
+  .mark-fix-row {
+    --tap-room-x: 0px;
+    --tap-room-y: 3px;
+  }
 }
 
 /* iPhone Safari zooms the page when a text box under 16 px is tapped, and stays zoomed.

@@ -234,7 +234,11 @@ export function NoticeText({
       <span>{line}</span>
       {checked}
       {open && <span className="notice-details">{rest.join("\n")}</span>}
-      <button type="button" className="notice-toggle" onClick={() => setOpen((was) => !was)}>
+      <button
+        type="button"
+        className="notice-toggle tap-area"
+        onClick={() => setOpen((was) => !was)}
+      >
         {open ? "Hide details" : "Show details"}
       </button>
     </div>

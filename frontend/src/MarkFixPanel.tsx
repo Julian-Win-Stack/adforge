@@ -324,7 +324,7 @@ export function MarkFixPanel({
           </div>
           <div className="mark-fix-controls">
             <button
-              className="mark-fix-play"
+              className="mark-fix-play tap-area"
               type="button"
               aria-label={playing ? "Pause" : "Play"}
               onClick={togglePlayback}
@@ -338,7 +338,7 @@ export function MarkFixPanel({
               )}
             </button>
             <button
-              className="mark-fix-step"
+              className="mark-fix-step tap-area"
               type="button"
               aria-label="Back a tenth of a second"
               onClick={() => seek(stepTime(player.current?.currentTime ?? at, -1, duration))}
@@ -346,7 +346,7 @@ export function MarkFixPanel({
               ‹
             </button>
             <button
-              className="mark-fix-step"
+              className="mark-fix-step tap-area"
               type="button"
               aria-label="Forward a tenth of a second"
               onClick={() => seek(stepTime(player.current?.currentTime ?? at, 1, duration))}
@@ -370,7 +370,7 @@ export function MarkFixPanel({
             <h3>{marked.length ? `Fixes · ${marked.length}` : "Fixes"}</h3>
             <button
               type="button"
-              className="mark-fix-send"
+              className="mark-fix-send tap-area"
               onClick={() => void sendFixes()}
               disabled={sending || marked.length === 0 || typedNotAdded}
             >
@@ -382,7 +382,7 @@ export function MarkFixPanel({
             </button>
             <button
               ref={closeButton}
-              className="mark-fix-close"
+              className="mark-fix-close tap-area"
               type="button"
               aria-label="Close Mark a fix"
               onClick={requestClose}
@@ -435,7 +435,7 @@ export function MarkFixPanel({
                     </button>
                     <button
                       type="button"
-                      className="mark-fix-remove"
+                      className="mark-fix-remove tap-area"
                       aria-label={`Remove fix: ${fix.words}`}
                       onClick={() => {
                         releasePhotos(fix.photos);
@@ -502,6 +502,7 @@ export function MarkFixPanel({
               <div className="mark-fix-box-buttons">
                 <button
                   type="button"
+                  className="tap-area"
                   aria-label="Draw a box"
                   title="Draw a box"
                   aria-pressed={drawingBoxes}
@@ -512,6 +513,7 @@ export function MarkFixPanel({
                 </button>
                 <button
                   type="button"
+                  className="tap-area"
                   aria-label="Undo the last box"
                   title="Undo the last box"
                   disabled={sending || boxes.length === 0}
@@ -534,7 +536,7 @@ export function MarkFixPanel({
               />
               <button
                 type="button"
-                className="mark-fix-photo"
+                className="mark-fix-photo tap-area"
                 aria-label="Add a picture"
                 title="Add a picture"
                 disabled={sending || atLimit || photosFull}
@@ -568,10 +570,15 @@ export function MarkFixPanel({
             <h3 id={leaveId}>Leave without sending?</h3>
             <p>Your unsent fixes will be lost.</p>
             <div className="mark-fix-leave-actions">
-              <button type="button" onClick={onClose}>
+              <button type="button" className="tap-area" onClick={onClose}>
                 Leave
               </button>
-              <button type="button" ref={keepMarking} onClick={() => setConfirming(false)}>
+              <button
+                type="button"
+                className="tap-area"
+                ref={keepMarking}
+                onClick={() => setConfirming(false)}
+              >
                 Keep marking
               </button>
             </div>
@@ -634,7 +641,7 @@ function MarkFixTrack({
 
   return (
     <div
-      className="mark-fix-track"
+      className="mark-fix-track tap-area"
       role="slider"
       tabIndex={0}
       aria-label="Scenes and time"

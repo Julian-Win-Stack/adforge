@@ -117,7 +117,7 @@ export function AdsPanel({
         <h2>Your ads</h2>
         <button
           type="button"
-          className="icon-button results-panel-close"
+          className="icon-button results-panel-close tap-area"
           aria-label="Close your ads"
           title="Close"
           onClick={onClose}
@@ -134,6 +134,7 @@ export function AdsPanel({
                 tabs.current[index] = button;
               }}
               type="button"
+              className="tap-area"
               role="tab"
               id={`${id}-tab-${one.ad}`}
               aria-selected={one.ad === shown.ad}
@@ -191,10 +192,16 @@ function EarlierVersion({
   return (
     <li aria-current={playing ? "true" : undefined}>
       <span>Version {number}</span>
-      <button type="button" aria-label={`Play version ${number}`} onClick={onPlay}>
+      <button
+        type="button"
+        className="tap-area"
+        aria-label={`Play version ${number}`}
+        onClick={onPlay}
+      >
         Play
       </button>
       <DownloadVideo
+        className="tap-area"
         url={video.attachment.url}
         early={false}
         label={`Download version ${number}`}
@@ -311,7 +318,7 @@ function AdView({
           {!isNewest && (
             <p className="results-panel-earlier-on" role="status">
               <span>Playing an earlier version.</span>
-              <button type="button" onClick={() => play(null)}>
+              <button type="button" className="tap-area" onClick={() => play(null)}>
                 Back to the newest
               </button>
             </p>
@@ -319,14 +326,14 @@ function AdView({
           <div className="results-panel-actions">
             <DownloadVideo
               key={newest.attachment.url}
-              className="results-panel-download"
+              className="results-panel-download tap-area"
               url={newest.attachment.url}
               early
             />
             {sessionId !== null && <ShareButton share={newestShare} />}
             <button
               type="button"
-              className="results-panel-mark-fix"
+              className="results-panel-mark-fix tap-area"
               onClick={(event) => {
                 const player = video.current;
                 cancelPreparing(player);
@@ -348,7 +355,7 @@ function AdView({
             {older.length > 0 && (
               <button
                 type="button"
-                className="results-panel-earlier-button"
+                className="results-panel-earlier-button tap-area"
                 aria-expanded={listOpen}
                 onClick={() => showList(!listOpen)}
               >
@@ -388,7 +395,7 @@ function AdView({
               <button
                 key={number}
                 type="button"
-                className={`scene-bar-part${playsNow ? " playing" : ""}${isNoted ? " noted" : ""}`}
+                className={`scene-bar-part tap-area${playsNow ? " playing" : ""}${isNoted ? " noted" : ""}`}
                 style={time ? { flexGrow: time.end - time.start } : undefined}
                 aria-pressed={scene !== null && opened === scene}
                 aria-label={
@@ -471,7 +478,7 @@ function WholeAdBox({ work }: { work: SceneWork }) {
         />
         <button
           type="button"
-          className="scene-note-add"
+          className="scene-note-add tap-area"
           aria-label="Add a note on the whole ad"
           disabled={!canAdd}
           onClick={addNote}

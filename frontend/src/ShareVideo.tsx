@@ -78,7 +78,7 @@ export function ShareButton({ share, label }: { share: Share; label?: string }) 
   return (
     <button
       type="button"
-      className="share-button"
+      className="share-button tap-area"
       aria-label={label}
       disabled={share.state.at === "asking"}
       onClick={() => void share.share()}

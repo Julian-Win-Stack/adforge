@@ -913,7 +913,7 @@ export function Chat({
     <section className="chat">
       <header className="chat-top">
         {!sidebarOpen && (
-          <button className="icon-button" onClick={onShowSidebar} aria-label="Show chats">
+          <button className="icon-button tap-area" onClick={onShowSidebar} aria-label="Show chats">
             <SidebarIcon />
           </button>
         )}
@@ -924,7 +924,7 @@ export function Chat({
         {panelAds.length > 0 && (
           <button
             type="button"
-            className="results-panel-pill"
+            className="results-panel-pill tap-area"
             aria-expanded={adsOpen}
             aria-controls={adsOpen ? panelId : undefined}
             onClick={() => {
@@ -1010,7 +1010,7 @@ export function Chat({
                   {cardOutOfSight && (
                     <button
                       type="button"
-                      className="working-waiting-link"
+                      className="working-waiting-link tap-area"
                       onClick={() =>
                         thread.current
                           ?.querySelector(`[data-plan-card="${openCard.plan_card!.id}"]`)
@@ -1042,7 +1042,7 @@ export function Chat({
             {scrolledUp && (
               <button
                 type="button"
-                className="to-bottom"
+                className="to-bottom tap-area"
                 aria-label="Scroll to the newest message"
                 title="Scroll to the newest message"
                 onClick={backToBottom}

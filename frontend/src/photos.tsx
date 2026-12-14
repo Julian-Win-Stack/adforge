@@ -164,7 +164,12 @@ export function Thumb({
         title={photo.name}
       />
       {onRemove && (
-        <button type="button" aria-label={`Remove ${photo.name}`} onClick={onRemove}>
+        <button
+          type="button"
+          className="tap-area"
+          aria-label={`Remove ${photo.name}`}
+          onClick={onRemove}
+        >
           <CloseIcon />
         </button>
       )}
