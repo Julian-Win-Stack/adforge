@@ -20,6 +20,7 @@ from django.db import transaction
 
 from adforge import file_store
 
+from . import plan_form
 from .models import Job
 
 logger = logging.getLogger(__name__)
@@ -172,5 +173,5 @@ def _table(job: Job) -> str:
         "Code cut the product out of every shop photo when the page was read and tested it "
         "for use_shop_photo with real_product_in_scene. Before writing the shots: a shot that "
         "shows the product holds the shop's real product when it sees the product from the "
-        "side one of these photos shows.\n" + "\n".join(lines)
+        "side one of these photos shows. " + plan_form.SHOTS_FROM_PHOTOS + "\n" + "\n".join(lines)
     )

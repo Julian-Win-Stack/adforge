@@ -175,6 +175,23 @@ PRODUCT_MOTION_FACT = (
 )
 
 # Prototype paste-by-default change 2: what a shop photo's real product fits.
+# Julian, Dec 13 9:27 PM PT: shots are engineered at the plan step around the photos' views.
+SHOTS_FROM_PHOTOS = (
+    "How product shots are made here: the shop's real product can appear only the way a listed "
+    "shop photo shows it (that side, that state), and in that view it can be moved, sized, "
+    "tilted, held, handed over, have things lie on it or stand beside it; any other look is "
+    "drawn by the picture model, which gets the product's details wrong. So write each shot "
+    "that shows the product around one of those photo views. An action that would change how "
+    "the product itself looks (opening or closing it, taking a piece out, cutting it, turning "
+    "it to a side no photo shows) is written so the product still looks as photographed: the "
+    "extra thing is drawn beside it (the full real box with a drawn slice in a hand, the real "
+    "bag with a drawn piece), or the change happens out of frame or between shots. When the "
+    "shop owner asks for something no photo shows, first find the shot that gives them what "
+    "they asked for with the product as photographed, and say in one line what you did; when "
+    "no such shot exists, their words win and that shot is drawn."
+)
+
+
 REAL_PRODUCT_FACT = (
     "A drawn product is close to the real one and never the same, and shop owners notice; "
     "a shop photo is the real product. Only the product's solid main part is taken from a "
@@ -193,6 +210,7 @@ REAL_PRODUCT_FACT = (
     " Things may lie on a pasted product or be held in front of it (wool on a carder's "
     "pins, food on a board, a hand): code pastes the real product only where it is still "
     "seen and keeps them as drawn, so something covering part of it is no reason to draw it."
+    f" {SHOTS_FROM_PHOTOS}"
 )
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]
