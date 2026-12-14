@@ -38,7 +38,7 @@ def pending_cards(session: Session) -> QuerySet[PlanCard]:
 
 def for_card(card: PlanCard) -> str:
     """Freeze the first kept list, including an empty one, for every later turn."""
-    if not card.photo_list:
+    if not card.photo_list and not card._state.adding:
         first_ad = Job.objects.filter(session_id=card.session_id).order_by("number").first()
         text = _table(first_ad) if first_ad is not None else ""
         kept = text or _NO_PHOTOS
