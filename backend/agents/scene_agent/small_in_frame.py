@@ -42,16 +42,28 @@ REAL_PRODUCT_FILM_FACT = (
     "close_frame and a push in, the action kept small."
 )
 REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FACT}"
-# Prototype paste-by-default change 4: what is measured, told for a real product big in the
-# frame, which films free (settings.BIG_REAL_FILMS_FREE).
-BIG_REAL_PRODUCT_FILM_FACT = (
-    "This picture holds the shop's real product, big in the frame. Measured with the video "
-    "model: a still real product whose clip's last frame was pinned to a picture made from it "
-    "held in 14 of 16 clips; an unpinned clip of a small pendant kept it in 0 of 2; a card "
-    "swung by a hand lost its letters mid-clip even with an end picture. A clip where a hand "
-    "moves a big real product, pinned or not, is not measured yet. Pinning the last frame "
-    "(end_picture, or show_close_frame with a push in) holds the product at the clip's end."
+# Prototype paste-by-default (Julian Dec 13 8:14 PM PT): the real-product film refusal is gone
+# while settings.BIG_REAL_FILMS_FREE is on; told as model facts instead. The turning fact is
+# from the Dec 13 film test (tin and brush turned in the clip: the video model invented sides
+# and states no photo shows, pinned or not; a box moved without turning kept its print).
+TURNING_FACT = (
+    "Measured with the video model: a real product moved without turning kept its print, with or "
+    "without a pinned last frame; one that turns in the clip shows sides no shop photo has, and "
+    "the video model invents them (a closed tin opened by itself)."
 )
+SMALL_REAL_PRODUCT_FACT = (
+    "This picture holds the shop's real product, small in the frame. The video model redraws "
+    "a small product's small parts within a second unless the clip's last frame is pinned to a "
+    "close picture made from the real product (end_picture, or show_close_frame with a push in): "
+    "pinned, a still real product held in 14 of 16 clips; unpinned, a small pendant in 0 of 2."
+)
+
+
+def settings_films_free() -> bool:
+    """Whether the real-product film refusal is off (the prototype's switch)."""
+    from django.conf import settings
+
+    return bool(settings.BIG_REAL_FILMS_FREE)
 
 
 def big_real_films_free(ruling: Mapping[str, object] | None) -> bool:
@@ -161,8 +173,10 @@ def line(job: Job, ruling: dict[str, object] | None) -> str:
     """What the starting picture's answer adds when it holds the shop's real product, else when
     its tiny product is small in the frame."""
     if big_real_films_free(ruling):
-        return f" {BIG_REAL_PRODUCT_FILM_FACT}"
+        return f" {TURNING_FACT}"
     if holds_real_product(ruling):
+        if settings_films_free():
+            return f" {SMALL_REAL_PRODUCT_FACT} {TURNING_FACT}"
         return f" {REAL_PRODUCT_FILM_FACT}"
     small = of_tiny(job, ruling)
     if small is None:

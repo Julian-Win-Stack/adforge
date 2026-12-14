@@ -495,11 +495,10 @@ def ensure(job: Job) -> str:
             logger.exception("Job %s: the look line couldn't be written", job.pk)
             _failed(product, str(error) or type(error).__name__)
             return ""
-        test = LookTest(job, product, photos, written, started, writing_seconds)
-        with charged_to(None):
-            parts = test.run()
-        kept = _keep_unless_ready(product, parts)
-        test.report(kept)
+        # Prototype (paste by default, Julian Dec 13): the test-and-rewrite rounds are gone;
+        # the look line is written once and kept.
+        del writing_seconds
+        kept = _keep_unless_ready(product, written.parts)
         if kept:
             _size_from_photos(job)
     # A plan card shown while it was written left the owner's message to whoever saves it.

@@ -207,7 +207,19 @@ def photo_showing_shot_saved(saved: str) -> PhotoShowingShot | None:
     return "none" if saved == "none" else int(saved)
 
 
+def _photo_box_required(schema: dict[str, Any]) -> None:
+    """Prototype paste-by-default (Julian Dec 13 8:14 PM PT): the which-photo box is required in
+    the form ("none" is a choice), so a plan is never sent back for leaving it blank."""
+    required = schema.setdefault("required", [])
+    if "photo_showing_shot" in schema.get("properties", {}) and "photo_showing_shot" not in (
+        required
+    ):
+        required.append("photo_showing_shot")
+
+
 class ProductShotChoices(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_photo_box_required)
+
     product_setting: str = Field(
         default="",
         description="For a product shot, where it happens, what surface the product sits on, "

@@ -426,14 +426,8 @@ DRAWN_BECAUSE_BOX = (
 def refuse_unexplained_draw(scene: Scene, drawn_because: str) -> None:
     """A shot whose plan names the shop photo its real product comes from is drawn only with a
     reason, the plan's or the call's. Only blanks are refused; no reason is judged."""
-    photo = scene.photo_showing_shot
-    if photo.isdigit() and not scene.draw_reason.strip() and not drawn_because.strip():
-        raise Refused(
-            f"Scene {scene.number}'s plan puts the shop's real product in from library photo "
-            f"{photo}. Make it with use_shop_photo, library_item {photo} and "
-            "real_product_in_scene, or fill drawn_because with why this picture is drawn "
-            "instead."
-        )
+    # Prototype paste-by-default (Julian Dec 13 8:14 PM PT): this refusal is removed.
+    del scene, drawn_because
 
 
 class DrawScenePicture(AdTool):

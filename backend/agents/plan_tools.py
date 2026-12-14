@@ -299,7 +299,7 @@ class _SavedPlan(_PlanTarget, PlanForm):
                         planned[number - 1],
                     )
                 }
-                checked.problems.extend(
+                checked.warnings.extend(
                     real_photo_first_problems(planned, checking=photo_asked, reused=reused_views)
                 )
             checked.problems.extend(
