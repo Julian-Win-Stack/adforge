@@ -420,8 +420,9 @@ def with_pieces(
 # Prototype: SAM's mask of a small thing in a big photo is coarse (it fills skin between a
 # cross and its chain and misses the cross's edge), so a piece takes today's cut-out's own
 # edge, within this share of the photo's longer side around the piece, when today's cut-out
-# covers this much of the piece where it looks. A piece today's cut-out mostly misses (a
-# board it dropped) keeps the piece's own mask.
+# covers this much of the piece where it looks; the piece's middle (its mask pulled in by
+# EDGE_REACH) is kept whole either way. A piece today's cut-out mostly misses keeps the
+# piece's own mask.
 EDGE_REACH = 0.006
 CUT_OUT_COVERS = 0.8
 
@@ -467,6 +468,10 @@ def _with_cut_out_edges(
             if seen.any() and covered >= CUT_OUT_COVERS:
                 around = cv2.dilate(own.astype(np.uint8), near) > 0
                 edged = np.maximum(edged, np.where(around, ours, 0).astype(np.uint8))
+                # Today's cut-out gives only the edge: the piece's middle is always whole, so
+                # a hole today's cut-out leaves inside it (a board's wood band, a jar's glass
+                # base) is filled.
+                edged = np.maximum(edged, core.astype(np.uint8) * 255)
             else:
                 edged = np.maximum(edged, own.astype(np.uint8) * 255)
         # Every thing not chosen (a clove, a leaf, a hand, a product piece not named) never
