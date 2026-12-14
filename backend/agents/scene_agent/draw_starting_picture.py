@@ -675,6 +675,11 @@ def result(made: ProducedItem) -> ToolResult:
         else None
     )
     pictures = [Image(label=f"Starting picture {made.pk}", key=made.file)]
+    # Prototype agent hands: the product pasted by code, close up beside its shop photo.
+    from agents.workbench import close_up
+
+    if (near := close_up(made)) is not None:
+        pictures.append(near)
     comparison = ""
     dropped = (
         " The old end picture was dropped because the starting picture changed."
@@ -703,6 +708,13 @@ def result(made: ProducedItem) -> ToolResult:
             + lifecycle.picture_words(made)
             + (f" {changes}" if changes else "")
             + unused_starts(made)
+            + (
+                f" The last picture is a close-up of the product in starting picture {made.pk} "
+                "(left) beside the shop photo it was pasted from (right); run_python and "
+                "use_workbench_picture can fix a paste."
+                if near is not None
+                else ""
+            )
         ),
         pictures=pictures,
     )

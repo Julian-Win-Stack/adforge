@@ -138,6 +138,7 @@ from .one_agent_pictures import (
 )
 from .one_agent_scenes import DrawScenePicture, SetOwnerPart
 from .owner_footage import UseOwnerFootage
+from .workbench import RunPython, UseWorkbenchPicture
 from .plan_card import ChangeIdeas, OneAgentShowPlanCard, TakeOwnersIdea
 from .plan_tools import OneAgentWritePlan
 from .producer_common import ReadEarlierCall as ReadEarlierCall
@@ -324,6 +325,8 @@ PRODUCER = Agent(
         DrawScenePicture,
         DrawProductShots,
         UseShopPhoto,
+        RunPython,
+        UseWorkbenchPicture,
         EditScenePicture,
         MakeSceneEndPicture,
         ShowSceneCloseFrame,

@@ -174,6 +174,12 @@ NEW_PLACE_STEP_FAILED = _developer("new_place_step_failed")
 # The picture model's copy never lined up, so code covered it and pasted the real product over
 # it as a stand-in (spec #1640 parts 4 and 7.11).
 NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
+# Prototype agent hands (agents/workbench.py): the Producer's workbench code was stopped at its
+# time or memory limit; no close-up could be made of a pasted picture; the Producer handed back
+# no workbench picture (not a failure, recorded with its reason).
+WORKBENCH_CODE_STOPPED = _developer("workbench_code_stopped")
+WORKBENCH_CLOSE_UP_FAILED = _developer("workbench_close_up_failed")
+WORKBENCH_NONE = _developer("workbench_none", failure=False)
 # An edit, end picture or closer cut of a picture holding the shop's real product couldn't get
 # the real product pasted again, so it holds the picture model's copy (or an enlarged crop of
 # the real product) instead (spec #1640 part 8, agents/scene_agent/real_product_again.py).
