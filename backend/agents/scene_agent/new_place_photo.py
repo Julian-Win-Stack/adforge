@@ -7,9 +7,10 @@ the Producer writes around it, and code pastes the photo's own product pixels ba
 
 With `real_product_in_scene` (spec #1640 part 7) the Producer may ask for the shop's real
 product in any shot, people too: code cuts the product out of a shop photo (a worn or held one
-is first cut to a square around the product), lays it at its true size by the frame when the
-product's real size is known, the picture model draws the scene and its people around it, and
-code pastes the photo's own pixels of the product's solid body back over the model's copy.
+is first cut around the product, never smaller than it), lays it at its true size by the frame
+when the product's real size is known, the picture model draws the scene and its people around
+it, and code pastes the photo's own pixels of the product's solid body back over the model's
+copy.
 """
 
 import io
@@ -90,11 +91,12 @@ IN_SCENE_FACT = (
 )
 # The cut of a worn or held photo is CROP_AROUND times its main part's longer side, so the
 # part is about a third of it (the prototype's text said 60 percent; its code cuts at 3 times).
+# Where that is more than the photo, the cut stops at the photo's edges (`cut_around`).
 CUT_WIDTH_FACT = (
     "For a worn or held photo with real_product_in_scene, the photo laid is a square cut "
-    "around the product (its main part's longer side is about a third of the cut), not the "
-    "whole photo. When the product's real size is known, frame_shows_cm sets its size, not "
-    "photo_width."
+    "around the product (its main part's longer side is about a third of the cut; where the "
+    "photo ends sooner, the cut stops at the photo's edges), not the whole photo. When the "
+    "product's real size is known, frame_shows_cm sets its size, not photo_width."
 )
 FRAME_CM_FACT = (
     "With real_product_in_scene, for a product whose real size is known: how many centimetres "
@@ -133,7 +135,7 @@ MATCH_LINE = (
     "light; don't copy its framing, its pose or its product."
 )
 # A worn or held photo is cut to a square this many times its main part's longer side around
-# it, and that cut is used as the photo.
+# it (clamped per side to the photo), and that cut is used as the photo.
 CROP_AROUND = 3.0
 # The real scene a frame's width shows, in cm.
 LEAST_FRAME_CM = 3.0
@@ -191,11 +193,12 @@ def in_scene_photo(original: library.LibraryEntry, scene: Scene) -> bool:
 
 
 def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryEntry:
-    """For real_product_in_scene: a photo where the product is worn or held becomes a square
-    cut of the photo around the product's main part (found by the finder, paid once per photo),
-    its box remembered so the cut-out is made only around it: no skin, finger or cloth comes
-    along. A photo of the product alone, one already cut, or one whose main part isn't found is
-    returned as it is."""
+    """For real_product_in_scene: a photo where the product is worn or held becomes a cut of
+    the photo around the product's main part (found by the finder, paid once per photo): a
+    square CROP_AROUND times its longer side, clamped per side to the photo, so the cut always
+    keeps the whole part. Its box is remembered so the cut-out is made only around it: no skin,
+    finger or cloth comes along. A photo of the product alone, one already cut, or one whose
+    main part isn't found is returned as it is."""
     if original.alone == "yes" or product_cut_out.saved_box(original.file) is not None:
         return original
     try:
@@ -213,23 +216,20 @@ def in_scene_entry(job: Job, original: library.LibraryEntry) -> library.LibraryE
         return original
     picture = product_guides.open_picture(original.file)
     width, height = picture.size
-    box_w = (found.right - found.left) * width
-    box_h = (found.bottom - found.top) * height
-    side = max(16, min(round(CROP_AROUND * max(box_w, box_h)), width, height))
-    middle_x = (found.left + found.right) / 2 * width
-    middle_y = (found.top + found.bottom) / 2 * height
-    x0 = min(max(round(middle_x - side / 2), 0), width - side)
-    y0 = min(max(round(middle_y - side / 2), 0), height - side)
+    x0, y0, x1, y1 = product_cut_out.cut_around(
+        picture.size, (found.left, found.top, found.right, found.bottom), CROP_AROUND
+    )
     buffer = io.BytesIO()
-    picture.crop((x0, y0, x0 + side, y0 + side)).save(buffer, format="PNG")
+    picture.crop((x0, y0, x1, y1)).save(buffer, format="PNG")
     key = file_store.save(f"in-scene/photo-{original.number}.png", buffer.getvalue())
+    cut_w, cut_h = x1 - x0, y1 - y0
     product_cut_out.remember_box(
         key,
         (
-            (found.left * width - x0) / side,
-            (found.top * height - y0) / side,
-            (found.right * width - x0) / side,
-            (found.bottom * height - y0) / side,
+            (found.left * width - x0) / cut_w,
+            (found.top * height - y0) / cut_h,
+            (found.right * width - x0) / cut_w,
+            (found.bottom * height - y0) / cut_h,
         ),
     )
     return original.model_copy(update={"file": key})
@@ -247,8 +247,10 @@ def cut_product_height(original: library.LibraryEntry, share: float) -> int | No
     box = product_cut_out.saved_box(original.file)
     if box is None:
         return None
+    width, height = real_photo.opened(original.file).size
     _, top, _, bottom = box
-    return round((bottom - top) * share * FRAME_WIDTH)
+    # The cut is laid `share` of the frame's width; a cut clamped to its photo is not square.
+    return round((bottom - top) * share * FRAME_WIDTH * height / width)
 
 
 def current_scene_picture(job: Job, number: int) -> ProducedItem | str:
