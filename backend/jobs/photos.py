@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from typing import Any, Literal, NamedTuple, Self
 from urllib.parse import urlparse
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageOps, ImageStat
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
@@ -126,10 +126,11 @@ list says which box each one sits in and which drawn pictures share that box: a 
 that shares the gallery's box with gallery pictures is usually another gallery photo. Judge them \
 by the same rules and answer with their I numbers in gallery_images or more_images.
 
-- Official photos R1, R2, ... come from the shop's own gallery and can include photos the \
-screenshot didn't show. Apply the same keep rules and put each kept R number in record_images \
-when no picked I picture is a copy of that shot. Use the page itself to decide which I pictures \
-to keep; use the official photos for finding copies and completing the gallery.
+- Official photos R1, R2, ... are the shop's own gallery list and can include photos the \
+screenshot didn't show. Every one of them is kept, so put every R number in record_images and \
+give each an entry in pictures: label it for what it shows, even when that is another product, \
+a card or packaging, and give it the copy_group of the I picture it is a copy of. Use the page \
+itself to decide which I pictures to keep.
 
 - Video players V1, V2, ... are the page's videos, each shown as its poster or first frame, \
 with where it sits (box, position, and which pictures share its box). Answer gallery_videos \
@@ -179,10 +180,6 @@ LONGEST_TEXT_PIECE = 2_000
 MOST_BITS_APART = 12
 # A picture under this many pixels on either side is never a product photo.
 SMALLEST_PHOTO = 100
-# A picked picture the picker saw drawn under this many px on a side (or not at all) is
-# labelled again from its own file, and its copies found by comparing files: what the picker
-# said of it was a guess (round 13, root cause 1).
-SEEN_BIG = 150
 
 
 class PickHandoff(Handoff):
@@ -483,14 +480,20 @@ class PickedLink(NamedTuple):
 
 
 def picked_links(
-    picked: PickedPhotos, marks: dict[str, Any], record_urls: list[str]
+    picked: PickedPhotos,
+    marks: dict[str, Any],
+    record_urls: list[str],
+    *,
+    gallery_first: bool = False,
 ) -> tuple[list[PickedLink], frozenset[str]]:
-    """The picked photos' links, the gallery's, then the rest of the page's, then the
-    record's official photos. Numbers the page or record didn't show are dropped, and so are
-    marks of pictures that weren't picked. Review links are returned separately as exclusion
-    keys so a photo marked as a review stays out if the declared photos are used later."""
+    """The picked photos' links, the gallery's then the rest of the page's, and every one of
+    the record's official photos, whether picked or not: after the page's, or first when
+    `gallery_first` (a list read from the shop itself, in its gallery order). Numbers the page
+    didn't show are dropped, and so are marks of pictures that weren't picked. Review links
+    are returned separately as exclusion keys so a photo marked as a review stays out if the
+    declared photos are used later."""
     by_number = {picture["n"]: picture for picture in numbered(marks)}
-    links = [
+    page_links = [
         PickedLink(
             best_url(by_number[number]),
             widest_url(by_number[number]),
@@ -499,18 +502,23 @@ def picked_links(
         )
         for number in [*picked.gallery_images, *picked.more_images]
         if number in by_number
-    ] + [
-        PickedLink(full_size(record_urls[number - 1]), record_urls[number - 1], None, f"R{number}")
-        for number in picked.record_images
-        if 1 <= number <= len(record_urls)
     ]
+    # Code keeps every official photo, the shop's own gallery, whatever the picker answered
+    # (#1689); a copy of a page picture is merged when the files are compared. A list read
+    # from the shop itself is in its gallery order, so it comes first.
+    record_links = [
+        PickedLink(full_size(url), url, None, f"R{number}")
+        for number, url in enumerate(record_urls, 1)
+    ]
+    links = [*record_links, *page_links] if gallery_first else [*page_links, *record_links]
     review_marks = {picture.picture for picture in picked.pictures if picture.place == "reviews"}
+    # Only the page's own gallery or description pictures clear a file of a review: an
+    # official photo the page shows only in its reviews is still dropped (#1689).
     shop_marks = {
         picture.picture
         for picture in picked.pictures
-        if picture.place in ("gallery", "description")
+        if picture.place in ("gallery", "description") and picture.picture.startswith("I")
     }
-    shop_marks.update(f"R{number}" for number in range(1, len(record_urls) + 1))
 
     def keys_for(wanted: set[str]) -> set[str]:
         keys = {
@@ -535,24 +543,6 @@ def picked_links(
         and not from_reviews(link.as_given)
     ]
     return kept, frozenset(review_keys)
-
-
-def seen_small(mark: str, marks: dict[str, Any], shown_tiles: set[str]) -> bool:
-    """Whether the picker saw the picture it knows as `mark` only small, or not at all: a
-    picture drawn in the screenshot under SEEN_BIG px on a side (when its drawn size is
-    known), or a hidden picture or official photo whose tile isn't among the `shown_tiles` of
-    the grids it was shown (as when the safety filter left its grid out)."""
-    if mark.startswith("R"):
-        return mark not in shown_tiles
-    picture = next((picture for picture in numbered(marks) if f"I{picture['n']}" == mark), None)
-    if picture is None:
-        return True
-    if picture.get("shown") is False:
-        return f"{mark} (hidden)" not in shown_tiles
-    # A drawn picture whose drawn size the page reader didn't give is taken at the picker's
-    # word, as before.
-    drawn = (_side(picture, "w"), _side(picture, "h"))
-    return 0 < min(drawn) < SEEN_BIG
 
 
 def record_photo_urls(record: dict[str, Any]) -> list[str]:
@@ -804,19 +794,38 @@ def _photo_crops(image: Image.Image, shape: float) -> Iterator[Image.Image]:
             yield image.crop((0, top, width, top + crop_height))
 
 
+# Two copies of one photo differ in no cell of an 8 x 8 colour grid by more than this, as the
+# mean of its three channels' differences. Measured (#1689): copies at 0 to 2; the same shot
+# with another wrapper colour at 17 and up.
+MOST_CELL_APART = 8
+COLOUR_GRID = (8, 8)
+
+
 def same_photo(one: PhotoLook, other: PhotoLook) -> bool:
-    """Match the smaller picture's fingerprint and colour against the original or its crops."""
+    """Match the smaller picture's fingerprint and colours against the original or its
+    crops: its colour overall and part by part, so the same shot of another colour is
+    another photo."""
     small, large = sorted((one, other), key=lambda look: (look.pixels, look.size))
     width, height = small.size
     fingerprint = _fingerprint(small.sample)
     mean = ImageStat.Stat(small.sample).mean
+    grid = small.sample.resize(COLOUR_GRID, Image.Resampling.BOX)
     return any(
         alike(fingerprint, _fingerprint(crop))
         and all(
             abs(channel - candidate) <= 10
             for channel, candidate in zip(mean, ImageStat.Stat(crop).mean, strict=True)
         )
+        and _same_colours(grid, crop.resize(COLOUR_GRID, Image.Resampling.BOX))
         for crop in _photo_crops(large.sample, width / height)
+    )
+
+
+def _same_colours(one: Image.Image, other: Image.Image) -> bool:
+    """Whether no cell of two colour grids differs by more than MOST_CELL_APART."""
+    apart = ImageChops.difference(one, other).tobytes()
+    return all(
+        sum(apart[cell : cell + 3]) / 3 <= MOST_CELL_APART for cell in range(0, len(apart), 3)
     )
 
 

@@ -23,12 +23,14 @@ from jobs.library import library_of
 from jobs.models import Job
 
 from .conftest import (
+    LABELLED,
     READABLE,
     SHAMPOO_PHOTO_PATH,
     FakeFirecrawl,
     paid_for,
     photo,
     recorded,
+    relabelled,
     shampoo_picked,
 )
 from .test_photo_matching import png, product_photo
@@ -41,14 +43,24 @@ from .test_producer_page import (
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
-    pytest.mark.usefixtures("producer_starts_page_read"),
+    pytest.mark.usefixtures("producer_starts_page_read", "no_shop_list"),
 ]
+
+
+@pytest.fixture
+def no_shop_list(firecrawl: FakeFirecrawl) -> None:
+    """The shop gives no gallery list of its own, so the official photos are those of
+    Firecrawl's record, which these tests are about."""
+    firecrawl.gives_no_shop_list()
+
 
 SCREENSHOT_PARTS = [
     "Part 1 of 3 (from 0 px down the page):",
     "Part 2 of 3 (from 1200 px down the page):",
     "Part 3 of 3 (from 2400 px down the page):",
 ]
+# The file name of the shampoo's front photo, I8.
+FRONT = SHAMPOO_PHOTO_PATH.rsplit("/", 1)[-1]
 OFFICIAL_R1 = "Official photos: R1 (each labelled in its black bar)"
 # The gallery's box on the marked page: its big photo I8 is drawn, its other slides aren't.
 GALLERY_BOX = {
@@ -295,7 +307,8 @@ def test_every_record_photo_is_offered_and_a_picked_one_is_kept_once(
     record_with_photos(firecrawl, httpserver, 9)
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
-    # R1 is the same photo as I8, in its copy group, so only R7 is kept from the record.
+    # R1 is the same photo as I8, in its copy group. Every other official photo is kept,
+    # whatever the picker answered (#1689), but R5, which can't be read.
     fake_model.respond(
         "pick_photos",
         # R0 and R10 aren't in the record.
@@ -321,10 +334,10 @@ def test_every_record_photo_is_offered_and_a_picked_one_is_kept_once(
     shop = firecrawl.shop
     assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
         f"{shop}{SHAMPOO_PHOTO_PATH}?v=1783623478",
-        f"{shop}/cdn/record/7.png",
+        *(f"{shop}/cdn/record/{k}.png" for k in (2, 3, 4, 6, 7, 8, 9)),
     ]
-    # The picker notes faces only on the page's pictures: the record's photo gets its own call.
-    assert paid_for().count("note_face") == 1
+    # The picker notes faces only on the page's pictures: each record photo gets its own call.
+    assert paid_for().count("note_face") == 7
 
 
 @pytest.mark.parametrize("also_in_gallery", [False, True])
@@ -356,8 +369,9 @@ def test_a_review_pick_is_left_out_even_when_listed_in_the_gallery(
     assert list(job.product.photos.values_list("source_url", flat=True)) == [
         f"{firecrawl.shop}{SHAMPOO_PHOTO_PATH}?v=1783623478"
     ]
+    # It is labelled from its own file (#1689), so the review's fields never reach it.
     assert len(library_of(job)) == 1
-    assert library_of(job)[0].label == "The product, in picture I8."
+    assert library_of(job)[0].label == LABELLED["label"]
 
 
 def test_review_redirect_leaves_the_declared_shop_photo_available(
@@ -376,6 +390,7 @@ def test_review_redirect_leaves_the_declared_shop_photo_available(
     marks["imgs"].append(hidden_picture(firecrawl, 40, src=picked, shown=True))
     mark(firecrawl, marks)
     product = {"@type": "Product", "name": "Shampoo", "image": [declared]}
+    del firecrawl.product["data"]["product"]
     firecrawl.page_read["data"]["rawHtml"] = (
         "<html><body>Shampoo</body>"
         f'<script type="application/ld+json">{json.dumps(product)}</script>'
@@ -439,7 +454,8 @@ def test_picked_etsy_photo_keeps_the_biggest_available_page_copy(
     fake_model.respond("pick_photos", shampoo_picked({"gallery_images": [40, 41]}))
     say(f"Make an ad for {shampoo_page_url}")
 
-    [kept] = Job.objects.get().product.photos.all()
+    # Kept beside the record's official photo, which code keeps whatever is picked (#1689).
+    [kept] = Job.objects.get().product.photos.filter(source_url__startswith=base)
     assert requests.count(original) == 1
     assert kept.source_url == large
     assert small in kept.copy_links
@@ -461,6 +477,7 @@ def test_declared_etsy_photo_uses_the_original_and_leaves_out_reviews(
     thumbnail = base + "il_340x270.987_xyz.jpg"
     review = "https://i.etsystatic.com/iap/abcd/123/il_340x270.988_xyz.jpg"
     product = {"@type": "Product", "name": "Shampoo", "image": [thumbnail, review]}
+    del firecrawl.product["data"]["product"]
     firecrawl.page_read["data"]["rawHtml"] = (
         "<html><body>Shampoo</body>"
         f'<script type="application/ld+json">{json.dumps(product)}</script>'
@@ -485,9 +502,12 @@ def test_declared_etsy_photo_uses_the_original_and_leaves_out_reviews(
     monkeypatch.setattr(page, "download", download_etsy)
     say(f"Make an ad for {shampoo_page_url}")
 
-    assert requests == ([original] if full_available else [original, thumbnail])
+    # The photos the page declares are the shop's own list (#1689): the picker is shown them
+    # all, and the review photo among them is still never kept.
+    assert original in requests and (full_available or thumbnail in requests)
     job = Job.objects.get()
     [stored] = job.product.photos.all()
+    assert "/iap/" not in stored.source_url
     assert len(library_of(job)) == 1
     expected = 720 if full_available else 300
     with PIL.Image.open(io.BytesIO(file_store.read(stored.file))) as image:
@@ -508,6 +528,8 @@ def test_page_reads_keep_one_photo_and_only_replace_a_copy_from_the_same_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with_hidden_gallery(firecrawl, httpserver)
+    # No official photos, which are kept whatever the picker picks (#1689).
+    del firecrawl.product["data"]["product"]
     small_url = f"{firecrawl.shop}/copies/small.png"
     full_url = f"{firecrawl.shop}/copies/full.png"
     marks = marks_of(firecrawl)
@@ -733,7 +755,9 @@ def test_a_page_with_many_hidden_pictures_record_photos_and_videos_stays_under_5
         .splitlines()[0]
         .endswith("box shared with drawn pictures I200, I201, I202, I203, I204, I205, I206, I207")
     )
-    assert read_page_result().endswith("Kept 2 product photos.")
+    # Every official photo is kept whatever the picker picks (#1689): the record's 24 that are
+    # shown (R1 a copy of I8), and I159.
+    assert read_page_result().endswith("Kept 25 product photos.")
 
 
 def test_a_page_read_again_shows_the_picker_the_same_grids_and_pays_once(
@@ -1266,7 +1290,7 @@ def gallery_behind_a_refused_grid(
     fake_model.answer_unscripted("label_photo", labelled_from_its_file)
 
 
-def test_photos_the_picker_saw_only_small_are_labelled_from_their_files_and_copies_by_file(
+def test_photos_behind_a_refused_grid_are_labelled_from_their_files_and_kept_by_copy_group(
     api: APIClient,
     fake_model: FakeModel,
     httpserver: HTTPServer,
@@ -1282,35 +1306,29 @@ def test_photos_the_picker_saw_only_small_are_labelled_from_their_files_and_copi
     # The picker went without the slides' grid, and isn't told it had none.
     answered = ModelCall.objects.get(purpose="pick_photos", outcome="succeeded")
     assert answered.handoff["hidden_pictures"] == "(3 hidden pictures couldn't be shown)"
-    # I41 is kept though the picker took it for a copy of I40; I42 isn't, though it didn't,
-    # as its file is I40's photo.
+    # I41 is kept though the picker took it for a copy of I40, as its file isn't; I42 is kept
+    # though its file is I40's photo, as the picker put the two in different copy groups
+    # (#1689).
     job = Job.objects.get()
     assert [
         photo.source_url.split("?")[0].rsplit("/", 1)[-1]
         for photo in job.product.photos.order_by("position")
-    ] == [
-        SHAMPOO_PHOTO_PATH.rsplit("/", 1)[-1],
-        "40.png",
-        "41.png",
-    ]
-    # Each slide's library label is the labelling call's, from its own file; I8, which the
-    # picker saw big, keeps the picker's.
+    ] == [FRONT, "40.png", "41.png", "42.png"]
+    # Each kept photo's library label is the labelling call's, from its own file (#1689).
     assert [item.label for item in library_of(job)] == [
-        "The product, in picture I8.",
+        f"The product in use, as file {FRONT}?v=1783623478 shows.",
         "The product in use, as file 40.png shows.",
         "The product in use, as file 41.png shows.",
+        "The product in use, as file 42.png shows.",
     ]
     labelled = ModelCall.objects.filter(purpose="label_photo")
-    assert sorted(call.handoff["photo"].rsplit("/", 1)[-1] for call in labelled) == [
+    assert sorted(call.handoff["photo"].split("?")[0].rsplit("/", 1)[-1] for call in labelled) == [
         "40.png",
         "41.png",
+        "42.png",
+        FRONT,
     ]
-    assert (
-        "info",
-        "The photo picker saw product photos 2, 3 only small or not at all, so each was "
-        "labelled again from its own file for the ad's picture library, in place of the "
-        "picker's guess.",
-    ) in recorded(api, session_id)
+    assert relabelled(1, 2, 3, 4) in recorded(api, session_id)
 
 
 def test_a_photo_that_cant_be_labelled_from_its_file_keeps_the_pickers_label(
@@ -1334,9 +1352,10 @@ def test_a_photo_that_cant_be_labelled_from_its_file_keeps_the_pickers_label(
     say(f"Make an ad for {shampoo_page_url}")
 
     assert [item.label for item in library_of(Job.objects.get())] == [
-        "The product, in picture I8.",
+        f"The product in use, as file {FRONT}?v=1783623478 shows.",
         "The product in use, as file 40.png shows.",
         "The product, in picture I41.",
+        "The product in use, as file 42.png shows.",
     ]
     said = recorded(api, session_id)
     assert (
@@ -1346,12 +1365,8 @@ def test_a_photo_that_cant_be_labelled_from_its_file_keeps_the_pickers_label(
         "filter refused the photo), so the picker's guess at what it shows is kept in the ad's "
         "picture library.",
     ) in said
-    # Only the photo labelled from its file is said to be.
-    assert (
-        "info",
-        "The photo picker saw product photo 2 only small or not at all, so it was labelled "
-        "again from its own file for the ad's picture library, in place of the picker's guess.",
-    ) in said
+    # Only the photos labelled from their files are said to be.
+    assert relabelled(1, 2, 4) in said
     assert notices(api, session_id) == []
 
 
@@ -1400,6 +1415,6 @@ def test_a_thumbnail_drawn_small_is_labelled_from_its_file_and_kept_though_group
     say(f"Make an ad for {shampoo_page_url}")
 
     assert [item.label for item in library_of(Job.objects.get())] == [
-        "The product, in picture I8.",
+        f"The product in use, as file {FRONT}?v=1783623478 shows.",
         "The product in use, as file 50.png shows.",
     ]

@@ -259,6 +259,19 @@ ON_SCREEN: dict[str, Any] = {
 }
 
 
+def relabelled(*positions: int) -> tuple[str, str]:
+    """The notice that the kept page photos at `positions` were labelled again from their own
+    files: every kept page photo the picker gave fields is (#1689)."""
+    many = len(positions) > 1
+    return (
+        "info",
+        f"The photo picker saw product photo{'s' if many else ''} "
+        f"{', '.join(map(str, positions))} only small or not at all, so "
+        f"{'each' if many else 'it'} was labelled again from its own file for the ad's picture "
+        "library, in place of the picker's guess.",
+    )
+
+
 def labelled_by_the_call(count: int) -> str:
     """The notice saying the labelling call labelled `count` of the page's photos, which the
     photo picker didn't, as the mug page's two declared photos are."""
@@ -1087,7 +1100,17 @@ class FakeFirecrawl:
         self.marked: dict[str, Any] = json.loads(re.sub(shop_links, self.shop, FIRECRAWL_MARKED))
         self.marked["data"]["actions"]["screenshots"] = [f"{self.shop}/firecrawl/screenshot.png"]
         self.product: dict[str, Any] = json.loads(re.sub(shop_links, self.shop, FIRECRAWL_PRODUCT))
+        # Code keeps every official photo (#1689), so the record names only the one the local
+        # shop serves: the real record's second, the splash photo, isn't served here.
+        for variant in self.product["data"]["product"]["variants"]:
+            variant["images"] = variant["images"][:1]
         self.screenshot = FIRECRAWL_SCREENSHOT
+        # The shop's own product records (/products/<handle>.js) by handle, as Shopify gives
+        # them: a handle not here answers 404, as a shop that isn't on Shopify does.
+        self.shop_records: dict[str, dict[str, Any]] = {}
+        httpserver.expect_request(re.compile(r"^/products/[^/]+\.js$")).respond_with_handler(
+            self._shop_record
+        )
         httpserver.expect_request("/v2/scrape", method="POST").respond_with_handler(self._answer)
         httpserver.expect_request("/firecrawl/screenshot.png").respond_with_handler(
             lambda _: Response(self.screenshot, content_type="image/png")
@@ -1105,6 +1128,21 @@ class FakeFirecrawl:
         """Have the next `times` requests for `call` answered with an error, as when Firecrawl
         is busy."""
         self.first[call] += [(status, {"success": False, "error": error}, headers or {})] * times
+
+    def gives_no_shop_list(self) -> None:
+        """The page's schema.org data without its photos, so the shop gives no gallery list
+        of its own (its /products/<handle>.js answers 404 unless a test sets one): the photos
+        the picker sees beside the screenshot are Firecrawl's record's, as before #1689, and
+        the photo the page declares is its og:image."""
+        read = self.page_read["data"]
+        read["rawHtml"], removed = re.subn(r'"image":\s*\[[^\]]*\],\s*', "", read["rawHtml"])
+        assert removed == 1
+
+    def _shop_record(self, request: Request) -> Response:
+        handle = request.path.removeprefix("/products/").removesuffix(".js")
+        if handle not in self.shop_records:
+            return Response("Not found", status=404)
+        return Response(json.dumps(self.shop_records[handle]), content_type="application/json")
 
     def asked(self, call: FirecrawlCall) -> list[dict[str, Any]]:
         """What every request for `call` asked for, oldest first."""

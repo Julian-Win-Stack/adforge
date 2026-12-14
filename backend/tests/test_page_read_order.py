@@ -189,6 +189,8 @@ def test_a_failed_or_missing_record_still_filters_the_text_early_without_it(
 ) -> None:
     _reads(fake_model, shampoo_page_url)
     filtered_while_held = _screenshot_held_until_filtered(fake_model, firecrawl)
+    # The shop gives no gallery list of its own, which would stand in for the record.
+    firecrawl.gives_no_shop_list()
     if record == "failed":
         firecrawl.answers_first(400, "No product here.", call="product")
     else:

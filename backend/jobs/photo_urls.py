@@ -38,6 +38,10 @@ def full_size(url: str) -> str:
         return urlunparse(
             parts._replace(path=BIGCOMMERCE_SIZE.sub("/images/stencil/original/", parts.path))
         )
+    if _host_is((parts.hostname or "").rstrip("."), "wixstatic.com") and "/v1/" in parts.path:
+        # Wix's image server: /media/<file>/v1/<fill or fit>/<size>/<name> is a sized copy and
+        # /media/<file> alone the uploaded photo (a 3000 px photo was read at 488 px).
+        return urlunparse(parts._replace(path=parts.path.split("/v1/")[0], query=""))
     if "/wp-content/uploads/" in parts.path and WORDPRESS_SIZE.search(parts.path):
         # WordPress (WooCommerce) keeps the upload and adds -<w>x<h> copies of it.
         return urlunparse(parts._replace(path=WORDPRESS_SIZE.sub("", parts.path)))

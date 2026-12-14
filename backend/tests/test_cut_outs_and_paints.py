@@ -217,7 +217,13 @@ def test_every_call_that_names_a_colour_picks_from_the_products_list(
     )
 
     listed = [1, 2, 3]
-    labelled = [asked for asked in fake_model.asked if asked.purpose == "label_photo"]
+    # Every kept photo is labelled from its own file (#1689); the top view by the call alone.
+    labelled = [
+        asked
+        for asked in fake_model.asked
+        if asked.purpose == "label_photo"
+        and str(asked.handoff.model_dump()["photo"]).endswith("/103.png")
+    ]
     assert len(labelled) == 1
     assert colours_allowed(labelled[0].output, "colour") == [0, *listed]
     (watched_video,) = [asked for asked in fake_model.asked if asked.purpose == "watch_video"]

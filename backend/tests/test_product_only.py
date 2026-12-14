@@ -36,7 +36,13 @@ from jobs.notices import warnings_for_ad
 from jobs.product_only import Unusable, for_clip, to_send
 
 from .conftest import CUT_OUT_OK, LABELLED, READABLE, SHAMPOO_PICKED, photo, recorded
-from .test_picker_labels import LABELS, label, labelled_page, notices  # noqa: F401 (a fixture)
+from .test_picker_labels import (  # noqa: F401 (a fixture)
+    LABELS,
+    label,
+    labelled_page,
+    notices,
+    other_labelling,
+)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -139,7 +145,7 @@ def test_a_side_photo_with_other_things_is_cut_out_when_first_sent_and_kept_besi
         LABELLED["alone"],
         LABELLED["label"],
     )
-    (labelling,) = asked("label_photo")
+    (labelling,) = other_labelling()
     assert labelling.images[0]["key"] == version.file
     # Sent again, it is the same version, paid for once; the rest go whole.
     assert for_clip(job, side) == version

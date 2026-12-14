@@ -119,7 +119,15 @@ def test_a_page_with_2_or_more_photos_picked_is_planned_straight_away(
     assert Job.objects.get().scenes.count() == 3
 
 
+def _no_official_photos(firecrawl: FakeFirecrawl) -> None:
+    """Neither the shop nor Firecrawl lists the product's photos: official photos are kept
+    whatever the picker picks (#1689)."""
+    firecrawl.gives_no_shop_list()
+    firecrawl.product["data"].pop("product")
+
+
 def _picks_nothing(httpserver: HTTPServer, firecrawl: FakeFirecrawl) -> dict[str, object] | None:
+    _no_official_photos(firecrawl)
     return shampoo_picked({"gallery_images": []})
 
 
@@ -127,6 +135,7 @@ def _picks_photos_that_wont_download(
     httpserver: HTTPServer, firecrawl: FakeFirecrawl
 ) -> dict[str, object] | None:
     # The shop doesn't serve I10 or I15, so the page's declared photos are used instead.
+    _no_official_photos(firecrawl)
     return shampoo_picked({"gallery_images": [10, 15]})
 
 

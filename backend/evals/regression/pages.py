@@ -135,7 +135,7 @@ def save_page(store: Store, scenario: Scenario, *, refresh: bool = False) -> boo
     if not settings.FIRECRAWL_API_KEY:
         raise ValueError("FIRECRAWL_API_KEY is required to save pages; no page was read")
     # Imported after Django is set up by the CLI (or the test/app caller).
-    from jobs import photos, product_videos
+    from jobs import photos, product_videos, shop_gallery
 
     page.check_where_it_points(scenario.link)
     answer = firecrawl.read_page(scenario.link)
@@ -151,6 +151,11 @@ def save_page(store: Store, scenario: Scenario, *, refresh: bool = False) -> boo
     for picture in photos.numbered(marks):
         urls.update((photos.best_url(picture), photos.widest_url(picture)))
     for url in photos.record_photo_urls(record or {}):
+        urls.update((url, photos.full_size(url)))
+    # The shop's own gallery list (#1689): its record is saved below, its photos with the rest.
+    for url in shop_gallery.gallery(
+        download.final_url, download.content.decode("utf-8", "replace")
+    ):
         urls.update((url, photos.full_size(url)))
     videos = [video for video in marks.get("vids", []) if isinstance(video, dict)]
     for video in videos:
@@ -185,6 +190,18 @@ def save_page(store: Store, scenario: Scenario, *, refresh: bool = False) -> boo
         keep(scenario.link, download)
         if download.final_url != scenario.link:
             keep(download.final_url, download)
+        if record_url := shop_gallery.shopify_record_url(download.final_url):
+            try:
+                keep(
+                    record_url,
+                    page.download(
+                        record_url,
+                        max_bytes=shop_gallery.MOST_RECORD_BYTES,
+                        what="shop product record",
+                    ),
+                )
+            except (page.PageUnreadable, OutsideServiceDown) as error:
+                downloads[record_url] = _failed_download(error)
         for url in sorted(urls):
             try:
                 keep(url, page.download(url, max_bytes=page.MAX_PHOTO_BYTES, what="product photo"))
