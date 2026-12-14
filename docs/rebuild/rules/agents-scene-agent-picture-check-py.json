@@ -65,7 +65,7 @@
   },
   {
    "id": "a3-232",
-   "rule": "Starting picture check question 3: the product is ready for the action (pack torn, cap off); a problem-only scene, an action that doesn't open it, or an action already begun in the first frame passes.",
+   "rule": "Starting picture check question 3: the product is ready for the action (pack torn, cap off); a problem-only scene, an action that doesn't open it, or an action already begun in the first frame passes (still closed when it must be open fails).",
    "where": [
     "backend/agents/scene_agent/picture_check.py:STARTING_PICTURE_QUESTIONS (line 46)"
    ],
