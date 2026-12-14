@@ -85,16 +85,25 @@ class Small:
         )
 
 
-def measured(ruling: Mapping[str, object] | None) -> Small | None:
-    """The measurement on a picture's ruling when the product is small in the frame; None when
-    it isn't, or nothing was measured."""
+def _heights(ruling: Mapping[str, object] | None) -> Small | None:
+    """The measured product height and picture height on a picture's ruling; None when either is
+    missing or not a positive whole number."""
     product = (ruling or {}).get(PRODUCT_HEIGHT)
     picture = (ruling or {}).get(PICTURE_HEIGHT)
     if not isinstance(product, int) or not isinstance(picture, int):
         return None
-    if product <= 0 or picture <= 0 or product / picture >= SMALL_IN_FRAME:
+    if product <= 0 or picture <= 0:
         return None
     return Small(product, picture)
+
+
+def measured(ruling: Mapping[str, object] | None) -> Small | None:
+    """The measurement on a picture's ruling when the product is small in the frame; None when
+    it isn't, or nothing was measured."""
+    heights = _heights(ruling)
+    if heights is None or heights.product / heights.picture >= SMALL_IN_FRAME:
+        return None
+    return heights
 
 
 def of_tiny(job: Job, ruling: dict[str, object] | None) -> Small | None:
@@ -157,16 +166,9 @@ def line(job: Job, ruling: dict[str, object] | None) -> str:
     tiny = "" if small is None else f" {small.told()} {VIDEO_FACT} {HOW_TO_PIN}"
     if not holds_real_product(ruling):
         return tiny
-    if measured(ruling) is None and _has_heights(ruling):
+    if measured(ruling) is None and _heights(ruling) is not None:
         return f" {TURNING_FACT}"
     return f" {SMALL_REAL_PRODUCT_FACT} {TURNING_FACT}{tiny}"
-
-
-def _has_heights(ruling: Mapping[str, object] | None) -> bool:
-    """Whether the ruling holds a usable measured product height and picture height."""
-    product = (ruling or {}).get(PRODUCT_HEIGHT)
-    picture = (ruling or {}).get(PICTURE_HEIGHT)
-    return isinstance(product, int) and isinstance(picture, int) and product > 0 and picture > 0
 
 
 def refusal(small: Small) -> str:
