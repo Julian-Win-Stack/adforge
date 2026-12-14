@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { openSharedLink } from "./api";
+import { DownloadVideo } from "./DownloadVideo";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
 import { usePlayThrough } from "./usePlayThrough";
 
@@ -55,9 +56,7 @@ export function WatchPage({ code }: { code: string }) {
       ) : (
         <>
           <SharedVideo url={video} />
-          <a className="watch-download" href={video} download="video.mp4">
-            Download
-          </a>
+          <DownloadVideo className="watch-download" url={video} fileName="video.mp4" early />
         </>
       )}
     </main>

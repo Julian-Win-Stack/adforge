@@ -12,6 +12,7 @@ import { CloseIcon } from "./icons";
 import type { MarkFixSource } from "./MarkFixPanel";
 import { SceneCardView } from "./ScenePanel";
 import type { SceneAsk, SceneWork, WatchClip } from "./sceneWork";
+import { DownloadVideo } from "./DownloadVideo";
 import { FullscreenFrame } from "./FullscreenFrame";
 import { ShareBox, ShareButton, useShare } from "./ShareVideo";
 import { pictureLook, PlayThroughButton } from "./PlayThroughButton";
@@ -192,9 +193,11 @@ function EarlierVersion({
       <button type="button" aria-label={`Play version ${number}`} onClick={onPlay}>
         Play
       </button>
-      <a href={video.attachment.url} download aria-label={`Download version ${number}`}>
-        Download
-      </a>
+      <DownloadVideo
+        url={video.attachment.url}
+        early={false}
+        label={`Download version ${number}`}
+      />
       {sessionId !== null && (
         <>
           <ShareButton share={share} label={`Share version ${number}`} />
@@ -313,9 +316,9 @@ function AdView({
             </p>
           )}
           <div className="results-panel-actions">
-            <a className="results-panel-download" href={newest?.attachment.url} download>
-              Download
-            </a>
+            {newest && (
+              <DownloadVideo className="results-panel-download" url={newest.attachment.url} early />
+            )}
             {sessionId !== null && <ShareButton share={newestShare} />}
             <button
               type="button"
