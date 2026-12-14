@@ -398,7 +398,9 @@ def _sharpened(scene: Scene, photo: _ShopPhoto) -> real_photo.DetailSource | Non
     None, with a notice, when it can't be made."""
     try:
         return real_photo.detail_source(
-            sharpen.doubled(photo.key),
+            sharpen.doubled(
+                photo.key, sharpen.telling(scene.job, scene.number, photo.number), job=scene.job
+            ),
             photo.how,
             photo.focus_x,
             photo.focus_y,
