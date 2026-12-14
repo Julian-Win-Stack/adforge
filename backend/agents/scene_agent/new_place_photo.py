@@ -247,10 +247,7 @@ def cut_product_height(original: library.LibraryEntry, share: float) -> int | No
     box = product_cut_out.saved_box(original.file)
     if box is None:
         return None
-    try:
-        width, height = real_photo.opened(original.file).size
-    except OSError, PIL.Image.DecompressionBombError:
-        return None
+    width, height = real_photo.opened(original.file).size
     _, top, _, bottom = box
     # The cut is laid `share` of the frame's width; a cut clamped to its photo is not square.
     return round((bottom - top) * share * FRAME_WIDTH * height / width)

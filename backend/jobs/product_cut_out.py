@@ -161,15 +161,12 @@ def soft_mask_in(
     where = "-".join(str(round(share * 1000)) for share in box)
     if (around, margin) != (AROUND, BOX_MARGIN):
         where += f"-a{round(around * 100)}-m{round(margin * 100)}"
-    picture = _upright(key)
-    cut = cut_around(picture.size, box, around)
-    if cut[2] - cut[0] != cut[3] - cut[1]:
-        # Masks kept before Dec 14 2026 came from a square cut that chopped such a product.
-        where += "-r"
     name = f"cut-outs/{_model_name()}-{_sha24(data)}-{where}.png"
 
     def make() -> Pixels:
+        picture = _upright(key)
         width, height = picture.size
+        cut = cut_around(picture.size, box, around)
         left, top, right, bottom = cut
         mask = np.zeros((height, width), np.uint8)
         mask[top:bottom, left:right] = run(picture.crop(cut))

@@ -290,7 +290,7 @@ def test_a_product_taller_than_the_photo_is_wide_is_cut_out_whole(
 def test_a_small_products_cut_is_a_square_three_times_its_longer_side() -> None:
     cut = product_cut_out.cut_around((1000, 800), (0.45, 0.45, 0.55, 0.55), 3.0)
 
-    assert cut == (350, 280, 650, 520)
+    assert cut == (350, 250, 650, 550)
 
 
 def test_a_cut_too_big_for_the_photo_is_clamped_per_side_and_keeps_the_product() -> None:
