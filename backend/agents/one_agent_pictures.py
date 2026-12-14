@@ -33,7 +33,6 @@ from . import (
 )
 from .loop import Refused, ToolResult
 from .models import ToolCall
-from .on_screen_gate import shop_photo_refusal
 from .producer_common import AdTool
 from .scene_agent import lifecycle, make_end_picture, new_place_photo
 from .scene_agent.close_frame import ShowCloseFrame, close_frame_images
@@ -158,24 +157,23 @@ class UseShopPhoto(AdTool, PhotoFit):
             return override
         # After the detail check, so a photo too small or unreadable is refused for that.
         # The library's own photo, not a cut of it: the on-screen verdict is kept for that.
-        if laid is not None:
-            # Prototype (Julian, Dec 13 9:24 PM PT): a photo whose product is cut out and pasted
-            # into a new place is never refused by the on-screen check; its reason is a fact.
-            from jobs import on_screen_check
+        # Prototype (Julian, Dec 13 9:24 PM PT, pasted photo; Dec 14 9:29 AM PT, a shop photo
+        # used as the shot itself): the on-screen check never refuses; its reason is a fact.
+        from jobs import on_screen_check
 
-            verdict = on_screen_check.verdicts_for_files(scene.job, [library_photo.file]).get(
-                library_photo.file
+        verdict = on_screen_check.verdicts_for_files(scene.job, [library_photo.file]).get(
+            library_photo.file
+        )
+        if verdict is not None and not verdict.passes:
+            how = (
+                "whose real product is pasted as it is"
+                if laid is not None
+                else "used as the shot itself"
             )
-            if verdict is not None and not verdict.passes:
-                changes.append(
-                    f"The on-screen check found this about library photo {self.library_item}, "
-                    f"whose real product is pasted as it is: {verdict.reason}"
-                )
-        elif not_on_screen := shop_photo_refusal(
-            call, library_photo, self.owner_photo_quote, scene
-        ):
-            # Returned, not raised, so its notice is kept.
-            return Refused(not_on_screen)
+            changes.append(
+                f"The on-screen check found this about library photo {self.library_item}, "
+                f"{how}: {verdict.reason}"
+            )
         try:
             # Roll back a failed fit without losing the notices from the measurement.
             with transaction.atomic():
