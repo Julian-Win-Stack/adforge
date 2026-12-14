@@ -126,6 +126,10 @@ RATIO = 0.8
 ANYWHERE_THRESHOLD = 10.0
 # The look search over the whole frame tries the product at these sizes of where it was laid.
 ANYWHERE_SIZES = np.arange(0.6, 1.5, 0.02)
+# The longest side of the smallest copy of a photo find_copy lines up when the photo as it is
+# lines up badly (a 3000 px shop photo's 3 pouch shots lined up at 0.9 to 2.9 px on copies of
+# about 500 to 1080 px, Dec 14).
+COPY_SIDE = 500
 # A line-up that lays the product under this share of the laid size has collapsed (a few
 # matches close together map everything to one point and pass the error limit).
 LEAST_FIT_SHARE = 0.25
@@ -812,6 +816,53 @@ def most_error(body: Pixels, matrix: Floats) -> float:
 
 
 def find_copy(photo: Pixels, body: Pixels, scene: Pixels, start: Floats) -> tuple[Fit | str, str]:
+    """`_find_copy_at` on the photo as it is; when that finds no line-up within `most_error`,
+    again on copies of the photo brought to about the size it is laid at (COPY_SIZES): a photo
+    much bigger than the frame shows it (a 3000 px shop photo laid 1080 px wide) has fine detail
+    the drawing never got, and its matches disagree. The best fit, back in the photo's own
+    pixels, so the full-size pixels are pasted."""
+    found, how = _find_copy_at(photo, body, scene, start)
+    if not isinstance(found, str) and found.error <= most_error(body, found.matrix):
+        return found, how
+    best: tuple[float, Fit, str] | None = None
+    if not isinstance(found, str):
+        best = (found.error / most_error(body, found.matrix), found, how)
+    height, width = photo.shape[:2]
+    laid = scale_of(start)
+    factors = sorted(
+        {round(f, 3) for f in (2 * laid, laid, laid / 2, COPY_SIDE / max(height, width))},
+        reverse=True,
+    )
+    for factor in factors:
+        if factor >= 0.95 or factor * max(height, width) < 64:
+            continue
+        size = (max(8, round(width * factor)), max(8, round(height * factor)))
+        sx, sy = size[0] / width, size[1] / height
+        small = np.asarray(cv2.resize(photo, size, interpolation=cv2.INTER_AREA), np.uint8)
+        small_body = np.asarray(
+            (cv2.resize(body, size, interpolation=cv2.INTER_AREA) > 127) * 255, np.uint8
+        )
+        small_start = start.copy()
+        small_start[:, 0] /= sx
+        small_start[:, 1] /= sy
+        got, got_how = _find_copy_at(small, small_body, scene, floats(small_start))
+        if isinstance(got, str) or isinstance(_not_collapsed(got, small_start), str):
+            continue
+        matrix = got.matrix.copy()
+        matrix[:, 0] *= sx
+        matrix[:, 1] *= sy
+        fit = Fit(floats(matrix), got.error, got.points)
+        share = fit.error / most_error(body, fit.matrix)
+        if best is None or share < best[0]:
+            best = (share, fit, f"{got_how}, on a {size[0]} px copy of the photo")
+    if best is None:
+        return found, how
+    return best[1], best[2]
+
+
+def _find_copy_at(
+    photo: Pixels, body: Pixels, scene: Pixels, start: Floats
+) -> tuple[Fit | str, str]:
     """Where the drawing's copy of the product body lies, and how it was found: lined up near
     where `start` lays it first; if that fails, matched by points over the whole frame, then
     searched by its look over it at many sizes, each lined up again from there. When nothing
