@@ -203,7 +203,8 @@ def test_the_real_product_is_pasted_into_a_scene_with_a_person(
         "picture model's copy, where the model drew it"
     )
     assert which < answer.index("Starting picture ")
-    assert f" {small_in_frame.REAL_PRODUCT_FILM_FACT}" in answer
+    assert f" {small_in_frame.TURNING_FACT}" in answer
+    assert small_in_frame.SMALL_REAL_PRODUCT_FACT not in answer
     ruling = ruling_of()
     assert ruling[REAL_PRODUCT] is True
     assert ruling["picture_height_px"] == FRAME_HEIGHT
@@ -790,7 +791,11 @@ def test_the_boxes_and_facts_read_as_the_spec_gives_them() -> None:
     assert PHOTO_DETAIL_FACT in IN_SCENE_FACT
     assert fields["real_product_in_scene"].description == (
         f"{IN_SCENE_FACT} Write the whole scene, people included, in "
-        f"place_and_light. {small_in_frame.REAL_PRODUCT_FILM_FACT}"
+        "place_and_light. A picture holding the real product small in the frame (under 4.5% of "
+        "its height) keeps it on film only pinned: the video model redraws a small product's "
+        "small parts within a second unless the clip's last frame is pinned to a close picture "
+        "made from the real product (end_picture, or show_close_frame with its close_frame and "
+        "a push in). Big in the frame it films either way."
     )
     assert fields["photo_across"].description == PHOTO_ACROSS
     assert fields["photo_turn"].description == PHOTO_TURN

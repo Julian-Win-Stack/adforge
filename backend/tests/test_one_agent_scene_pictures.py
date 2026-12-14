@@ -979,14 +979,8 @@ def test_planned_words_that_no_longer_match_the_scenes_are_not_repeated(
 
 # --- A scene whose plan names the photo its real product comes from (#1656) --------------------
 
-UNEXPLAINED_DRAW = (
-    "Scene 1's plan puts the shop's real product in from library photo 2. Make it with "
-    "use_shop_photo, library_item 2 and real_product_in_scene, or fill drawn_because with why "
-    "this picture is drawn instead."
-)
 
-
-def test_a_scene_whose_plan_names_a_shop_photo_is_drawn_only_with_a_reason(
+def test_a_scene_whose_plan_names_a_shop_photo_is_drawn_without_any_reason(
     fake_model: FakeModel, say: Callable[..., None], steps: HeldSteps
 ) -> None:
     Scene.objects.filter(number=1).update(photo_showing_shot="2", draw_reason="")
@@ -995,16 +989,6 @@ def test_a_scene_whose_plan_names_a_shop_photo_is_drawn_only_with_a_reason(
     fake_model.respond("produce", turn(calls=[draw()]))
     say("Draw the first scene.")
 
-    [refused] = results_of("draw_scene_picture")
-    assert refused.startswith(f"Refused: {UNEXPLAINED_DRAW}")
-    assert not steps.held
-    assert not SceneStep.objects.exists()
-    assert not handoffs("draw_scene_picture")
-
-    fake_model.respond(
-        "produce", turn(calls=[draw(drawn_because="She holds it so its back faces the camera.")])
-    )
-    say("Draw it anyway.")
     assert results_of("draw_scene_picture")[-1].startswith("Started")
     steps.run_next()
     assert len(handoffs("draw_scene_picture")) == 1

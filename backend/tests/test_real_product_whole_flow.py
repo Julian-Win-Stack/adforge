@@ -345,7 +345,7 @@ def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed
     lines = [
         new_place_photo.pasted_fact(2, round(form["line_up_error"], 1)),
         f"Starting picture {start.pk}: ",
-        small_in_frame.REAL_PRODUCT_FILM_FACT,
+        small_in_frame.TURNING_FACT,
         f"In this picture {form['sized']}.",
         f"In this picture {paste_relight.RELIT}.",
     ]
@@ -353,12 +353,6 @@ def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed
     assert places == sorted(places)
     asked, done = form["body_size"]["s_asked"], form["body_size"]["s_done"]
     assert form["sized"] == resized_line(1 / asked, asked / done, beside_person(rough=False))
-
-    # Filmed unpinned: refused, nothing charged.
-    refused = filmed(producer, move="action")
-    assert refused.startswith("Refused")
-    assert f"Not filmed, nothing was charged. {small_in_frame.REAL_PRODUCT_FILM_FACT}" in refused
-    assert not SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).exists()
 
     # An end picture: the model redraws the scene, code pastes the real product again.
     fake_model.draws("make_end_picture", redrawn)
@@ -372,8 +366,8 @@ def test_flow_1_a_real_product_on_a_person_is_laid_pasted_sized_relit_and_filmed
     end_box = record["body_box"]
     assert end_box[3] - end_box[1] == pytest.approx(bottom - top, abs=3)
 
-    # Filmed pinned to the end picture: started.
-    assert filmed(producer, move="action", end_picture=end.pk).startswith("Started filming")
+    # Big in the frame, it films without a pin.
+    assert filmed(producer, move="action").startswith("Started filming")
     assert SceneStep.objects.filter(kind=SceneStep.Kind.FILM_SCENE).count() == 1
 
 
