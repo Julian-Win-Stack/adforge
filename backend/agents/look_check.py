@@ -552,7 +552,7 @@ def drawn_from(picture: ProducedItem) -> tuple[ToolCall, list[str]] | None:
 def _shot(call: ToolCall, ad: int | None, scene: Scene, root: ToolCall, change: str) -> None:
     """Redo a product shot from its same panel, as draw_product_shots' redo does."""
     group: dict[str, Any] = root.arguments["wide"]
-    if product_shots.drawn_wide(group["group"]) is None:
+    if not product_shots.wide_ready(group["group"]):
         raise Refused(product_shots.NOT_DRAWN.format(scenes=scene.number))
     product_shots._start_shot(call, ad, group, int(root.arguments["index"]), change)
 
