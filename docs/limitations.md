@@ -71,3 +71,10 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
 - **A checked take can still have findings.** The Producer can keep an imperfect clip and
   report the finding with the clean seconds. Each direct run has six starting pictures,
   six end pictures and up to four filmed tries. [H3 limits](h3-limits.md)
+
+- **A gallery thumbnail cut off-centre can be kept as a second photo.** Every photo of the
+  shop's own gallery list is kept, and two files count as copies only when their colour grid
+  matches part by part (at most 8 apart per cell). A thumbnail the shop cut from an off-centre
+  part of a big photo, rather than from its centre, top, bottom or sides, can miss that match,
+  so the same shot is kept twice. Not measured on a real shop; the 12-product test on main
+  looks for a photo kept twice. (Spec #1688 part 1.5, 2026-12-14.)

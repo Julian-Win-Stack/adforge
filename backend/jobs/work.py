@@ -93,6 +93,7 @@ from . import (
     product_look,
     product_options,
     reference_photos,
+    shop_gallery,
     side_photos,
     step_lines,
 )
@@ -709,8 +710,9 @@ class Picked:
     colours: tuple[str, ...] = ()
     # The product options the page sells, as the picker named them (#780).
     options: tuple[str, ...] = ()
-    # The picked links the picker saw only small or not at all (photos.seen_small): each is
-    # labelled again from its own file, and its copies found by comparing files.
+    # Each picked link's copy group, as the picker answered it (_copy_groups).
+    copy_groups: Mapping[str, int] = field(default_factory=dict)
+    # The picked links labelled again from their own files: every kept link (#1689).
     seen_small: frozenset[str] = frozenset()
     review_keys: frozenset[str] = frozenset()
 
@@ -780,7 +782,25 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         )
     told: list[tuple[str, Message.Level]] = []
     record = read.record
-    if isinstance(record, firecrawl.FirecrawlFailed):
+    marked = read.marked
+    # The shop's own gallery list, read from the shop itself, stands in for Firecrawl's
+    # record's photos (#1689): Firecrawl's record is cut short.
+    gallery = shop_gallery.gallery(
+        read.download.final_url, read.download.content.decode("utf-8", "replace")
+    )
+    if gallery:
+        # Firecrawl's record's photos the shop's list doesn't name stay, after the list.
+        firecrawl_photos = photos.record_photo_urls(record) if isinstance(record, dict) else []
+        named = {photos.same_key(url) for url in gallery}
+        record = {
+            **(record if isinstance(record, dict) else {"title": marked.title}),
+            "images": [
+                *gallery,
+                *(url for url in firecrawl_photos if photos.same_key(url) not in named),
+            ],
+            "variants": [],
+        }
+    elif isinstance(record, firecrawl.FirecrawlFailed):
         told.append(
             (
                 f"Firecrawl couldn't get the shop's record of the product ({record}), so the "
@@ -797,7 +817,6 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
                 Message.Level.INFO,
             )
         )
-    marked = read.marked
     images, shown = _picker_images(job, record, marked.marks, marked.screenshot)
 
     def pick(images: list[Image], shown: photos.ShownLines) -> photos.PickedPhotos:
@@ -828,7 +847,10 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         told.append((PAGE_BLOCKED, Message.Level.PROBLEM))
         return Picked(None, told, blocked=True)
     links, review_keys = photos.picked_links(
-        picked, read.marked.marks, photos.record_photo_urls(record) if record else []
+        picked,
+        read.marked.marks,
+        photos.record_photo_urls(record) if record else [],
+        gallery_first=bool(gallery),
     )
     videos = tuple(_picked_videos(picked, read.marked.marks))
     if not links:
@@ -840,16 +862,11 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         )
         return Picked(None, told, videos=videos, review_keys=review_keys)
     labels, unlabelled = _picked_labels(picked, links)
+    # An official photo the picker gave no fields is labelled from its own file, as every
+    # kept photo is: the notice lists only page pictures.
+    unlabelled = [mark for mark in unlabelled if not mark.startswith("R")]
     if unlabelled:
         told.append((_kept_unlabelled(unlabelled), Message.Level.PROBLEM))
-    shown_tiles = {tile for image in images for tile in picker_grids.tiles_of(image.label)} - set(
-        left_out
-    )
-    seen_big = {
-        link.url
-        for link in links
-        if not photos.seen_small(link.mark, read.marked.marks, shown_tiles)
-    }
     as_given: dict[str, list[str]] = {}
     for link in links:
         if link.as_given != link.url:
@@ -858,15 +875,28 @@ def pick_photos(job: Job, read: PageRead) -> Picked:
         list(dict.fromkeys(link.url for link in links)),
         told,
         frozenset(link.url for link in links if link.has_face),
-        unnoted=frozenset(link.url for link in links if link.has_face is None),
+        # An official photo at the same link as a page picture keeps the picker's note on it.
+        unnoted=frozenset(link.url for link in links if link.has_face is None)
+        - {link.url for link in links if link.has_face is not None},
         videos=videos,
         as_given={url: tuple(dict.fromkeys(copies)) for url, copies in as_given.items()},
         labels=labels,
         colours=tuple(picked.colours),
         options=tuple(picked.options),
-        seen_small=frozenset(link.url for link in links if link.url not in seen_big),
+        # Every kept photo is labelled from its own full-size file, the picker's fields
+        # standing only when that fails (#1689): a gallery photo of a card, a box or another
+        # product is then labelled as what it shows.
+        seen_small=frozenset(link.url for link in links),
+        copy_groups=_copy_groups(picked, links),
         review_keys=review_keys,
     )
+
+
+def _copy_groups(picked: photos.PickedPhotos, links: list[photos.PickedLink]) -> dict[str, int]:
+    """Each picked link's copy group, as the picker answered it for the link's mark: links
+    the picker put in different groups are never merged as copies of one photo."""
+    by_mark = {picture.picture: picture.copy_group for picture in picked.pictures}
+    return {link.url: by_mark[link.mark] for link in links if link.mark in by_mark}
 
 
 def _picked_labels(
@@ -1166,6 +1196,8 @@ class _StagedPagePhoto:
     label: PictureLabel | None
     seen_small: bool
     copy_links: list[str] = field(default_factory=list)
+    # The picker's copy group for it, if it gave one: never merged with another group's.
+    copy_group: int | None = None
 
 
 def save_photos(
@@ -1177,6 +1209,7 @@ def save_photos(
     unnoted: frozenset[str] = frozenset(),
     as_given: Mapping[str, Sequence[str]] | None = None,
     seen_small: frozenset[str] = frozenset(),
+    copy_groups: Mapping[str, int] | None = None,
 ) -> list[SkippedPhoto]:
     """Keep distinct shop photos up to MAX_PHOTOS, preserving earlier reads and their numbers.
 
@@ -1212,7 +1245,8 @@ def save_photos(
             look = photos.photo_look(downloaded.content)
             if look is not None and any(photos.same_photo(look, prior) for prior in earlier_looks):
                 continue
-            kept = _matching_staged_photo(staged, look)
+            group = (copy_groups or {}).get(url)
+            kept = _matching_staged_photo(staged, look, group)
             face = url in faces if faces is not None and url not in unnoted else None
             if kept is None and len(staged) >= capacity:
                 continue
@@ -1226,6 +1260,7 @@ def save_photos(
                 (labels or {}).get(url),
                 url in seen_small,
                 [url, *alternatives] if alternatives else [],
+                group,
             )
             if kept is None:
                 candidate.file.write_bytes(downloaded.content)
@@ -1289,15 +1324,19 @@ def _page_photo_urls(
 
 
 def _matching_staged_photo(
-    staged: Sequence[_StagedPagePhoto], look: photos.PhotoLook | None
+    staged: Sequence[_StagedPagePhoto], look: photos.PhotoLook | None, group: int | None = None
 ) -> _StagedPagePhoto | None:
+    """The staged photo `look` is a copy of: one the picker put in another copy group than
+    `group` never is; with no group on either side, the files alone decide."""
     if look is None:
         return None
     return next(
         (
             photo
             for photo in staged
-            if photo.look is not None and photos.same_photo(look, photo.look)
+            if photo.look is not None
+            and (group is None or photo.copy_group is None or photo.copy_group == group)
+            and photos.same_photo(look, photo.look)
         ),
         None,
     )
@@ -4499,11 +4538,9 @@ def clip_presenter_is_current(scene: Scene, clip: ProducedItem) -> bool:
     later free restore copied it.
     """
     if scene.people is not None:
-        from .cast import portrait_keys
+        from .cast import recorded_portraits_fit
 
-        return bool(
-            clip.step and clip.step.plan_choices.get("cast_portraits") == portrait_keys(scene)
-        )
+        return recorded_portraits_fit(clip.step.plan_choices if clip.step else None, scene)
     if scene.kind != Scene.Kind.TALKING or (clip.step and clip.step.portrait_id is not None):
         return True
     current = _presenter_portrait(scene.job)

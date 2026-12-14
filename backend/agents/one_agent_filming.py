@@ -124,8 +124,9 @@ FILM_FIRST_LOOK_RULE = (
 FILM_PICTURE_HELP = (
     "Starting picture number in this chat. Null uses this scene's last draw. "
     "A starting picture made before the scene's people, colour, start photo or place "
-    "changed is out of date: draw or fit a new one. Reuse only a picture that shows this "
-    "scene's saved cast."
+    "changed is out of date: draw or fit a new one. A person's first portrait, saved after "
+    "the picture was made, does not make it out of date. Reuse only a picture that shows "
+    "this scene's saved cast."
 )
 FILM_SECONDS_HELP = (
     "The video model stretches the action to fill its time. Ask a little more than the "

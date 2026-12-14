@@ -79,11 +79,9 @@ def mismatch(picture: ProducedItem, scene: Scene) -> str:
                 return f"the plan's {field} changed since it was made"
     record = picture.sent or {}
     if scene.people is not None:
-        from .cast import portrait_keys
+        from .cast import recorded_portraits_fit
 
-        if picture.step is None or picture.step.plan_choices.get("cast_portraits") != portrait_keys(
-            scene
-        ):
+        if not recorded_portraits_fit(picture.step.plan_choices if picture.step else None, scene):
             return "a person's portrait in the scene changed since it was made"
     for field, value in record.get("scene", {}).items():
         if getattr(scene, field) != value:

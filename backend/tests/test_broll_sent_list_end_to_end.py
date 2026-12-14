@@ -15,7 +15,7 @@ from adforge import file_store
 from agents.scene_prompts import REFERENCE_START
 from chat.models import Attachment, Message
 from gateway.fake import FakeModel, turn
-from gateway.types import Turn
+from gateway.types import ModelRequest, Turn
 from jobs.library import LookFrame, PagePhoto, ProductOnly, Recoloured, library_of, sent_list_of
 from jobs.models import Job, ProducedItem
 from jobs.pace import h3_clip_seconds
@@ -36,7 +36,7 @@ from .conftest import (
 from .legacy_ads import save_legacy_ad
 from .test_one_agent_film import film, keep
 from .test_one_agent_scene_pictures import draw
-from .test_picker_labels import label, labelled_page  # noqa: F401 (a fixture)
+from .test_picker_labels import label, labelled_page, picked_fields  # noqa: F401 (a fixture)
 from .test_product_videos import picks_videos, player  # noqa: F401 (a fixture)
 from .test_scene_pictures import PICTURE_PASSES
 
@@ -150,6 +150,12 @@ def page_with_a_video(
     return labelled_page
 
 
+def labelled_as_picked(request: ModelRequest[Any]) -> dict[str, Any]:
+    """The labelling call's answer: for a kept page photo, which is labelled from its own file
+    (#1689), the fields the picker gave it; for the back's product-only version, BACK_ALONE."""
+    return picked_fields(request) or BACK_ALONE
+
+
 def make_the_ad(
     fake_model: FakeModel,
     say: Callable[..., None],
@@ -173,8 +179,7 @@ def make_the_ad(
     fake_model.respond("check_page", READABLE)
     fake_model.respond("pick_photos", picked)
     fake_model.answer_unscripted("produce", lambda _: turn())
-    # The back's product-only version, as the labelling call labels it.
-    fake_model.answer_unscripted("label_photo", lambda _: BACK_ALONE)
+    fake_model.answer_unscripted("label_photo", labelled_as_picked)
     chatting(
         f"Make an ad for {link}",
         turn(calls=[("read_page", {"link": link, "target_seconds": None})]),

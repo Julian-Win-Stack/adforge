@@ -16,7 +16,15 @@ from jobs import page, threads
 from jobs.library import library_of
 from jobs.models import Job
 
-from .conftest import READABLE, SHAMPOO_PHOTO_PATH, FakeFirecrawl, photo, recorded, shampoo_picked
+from .conftest import (
+    LABELLED,
+    READABLE,
+    SHAMPOO_PHOTO_PATH,
+    FakeFirecrawl,
+    photo,
+    recorded,
+    shampoo_picked,
+)
 from .test_photo_matching import png, product_photo
 from .test_producer_page import reading
 from .test_producer_page_media import hidden_picture, mark, marks_of
@@ -99,12 +107,8 @@ def test_a_pages_photos_download_together_and_keep_their_page_order_and_skips(
         f"{shop}/cdn/hidden/42.png",
         f"{shop}/cdn/hidden/43.png",
     ]
-    assert [item.label for item in library_of(job)] == [
-        "The product, in picture I8.",
-        "The product, in picture I40.",
-        "The product, in picture I42.",
-        "The product, in picture I43.",
-    ]
+    # Each is labelled from its own file (#1689).
+    assert [item.label for item in library_of(job)] == [LABELLED["label"]] * 4
     [skipped] = [
         text for _, text in recorded(api, session_id) if "couldn't be kept, so the ad" in text
     ]
@@ -148,6 +152,9 @@ def test_two_copies_of_one_picture_keep_the_larger_whichever_downloads_first(
     httpserver.expect_request("/copies/full.png").respond_with_data(
         png(full), content_type="image/png"
     )
+    # No official photos, which are kept whatever the picker picks (#1689).
+    firecrawl.gives_no_shop_list()
+    del firecrawl.product["data"]["product"]
     both_began = threading.Barrier(2, timeout=PATIENCE)
     first, second = (small_url, full_url) if finishes_first == "small" else (full_url, small_url)
 

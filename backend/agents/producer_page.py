@@ -574,6 +574,7 @@ class ReadPage(Tool):
                     unnoted=picked.unnoted,
                     as_given=picked.as_given,
                     seen_small=picked.seen_small,
+                    copy_groups=picked.copy_groups,
                 )
                 if skipped and not job.product.photos.exclude(source_url="").exists():
                     post_notice(

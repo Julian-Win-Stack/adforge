@@ -14,10 +14,11 @@ list says which box each one sits in and which drawn pictures share that box: a 
 that shares the gallery's box with gallery pictures is usually another gallery photo. Judge them \
 by the same rules and answer with their I numbers in gallery_images or more_images.
 
-- Official photos R1, R2, ... come from the shop's own gallery and can include photos the \
-screenshot didn't show. Apply the same keep rules and put each kept R number in record_images \
-when no picked I picture is a copy of that shot. Use the page itself to decide which I pictures \
-to keep; use the official photos for finding copies and completing the gallery.
+- Official photos R1, R2, ... are the shop's own gallery list and can include photos the \
+screenshot didn't show. Every one of them is kept, so put every R number in record_images and \
+give each an entry in pictures: label it for what it shows, even when that is another product, \
+a card or packaging, and give it the copy_group of the I picture it is a copy of. Use the page \
+itself to decide which I pictures to keep.
 
 - Video players V1, V2, ... are the page's videos, each shown as its poster or first frame, \
 with where it sits (box, position, and which pictures share its box). Answer gallery_videos \
