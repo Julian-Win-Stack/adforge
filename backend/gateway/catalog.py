@@ -166,6 +166,9 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "make_music": "fal-ai/lyria3/pro",
     # The real product pasted into a drawn picture, relit to the picture's light (#1640 part 6).
     "relight_pasted_product": "fal-ai/nano-banana-pro/edit",
+    # Prototype paste-by-default: the hands in a drawing painted one colour, so the drawn
+    # fingers in front of the pasted product are kept (jobs/hand_front.py).
+    "mark_hands_in_picture": "fal-ai/nano-banana-pro/edit",
 }
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it

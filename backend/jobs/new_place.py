@@ -30,6 +30,7 @@ from jobs.models import Job
 
 from . import (
     copy_finder,
+    hand_front,
     notices,
     paste_not_lined_up,
     paste_over_copy,
@@ -307,7 +308,22 @@ def make(
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
     record = partial(NewPlace, prompt=prompt, placed=placed)
 
+    hands: Pixels | None = None
+    if not no_people and body.any():
+        # Prototype paste-by-default: the drawn hands go back over the pasted product.
+        laid_at = floats(
+            [
+                [placed.width / picture.size[0], 0, placed.left],
+                [0, placed.height / picture.size[1], placed.top],
+            ]
+        )
+        near = np.asarray(cv2.warpAffine(body, laid_at, (FRAME_WIDTH, FRAME_HEIGHT)), np.uint8)
+        found_hands = _guarded(job, "hands", partial(hand_front.hand_mask, job, bgr(drawn), near))
+        hands = None if isinstance(found_hands, str) else found_hands
+
     def save(pixels: Pixels) -> str:
+        if hands is not None:
+            pixels = hand_front.put_back(pixels, bgr(drawn), hands)
         return save_picture(as_picture(pixels), "new-place.png", checkpoint_key=checkpoint_key)
 
     def as_drawn(note: str, error: float | None = None, points: int = 0) -> NewPlace:
