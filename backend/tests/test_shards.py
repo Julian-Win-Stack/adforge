@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from .shards import (
+    blend_seconds,
     file_weights,
     files_of_shard,
     measured_seconds,
@@ -65,3 +66,12 @@ def test_a_shard_is_counted_from_one() -> None:
     for wrong in ("0/4", "5/4", "4"):
         with pytest.raises(ValueError):
             parse_shard(wrong)
+
+
+def test_new_seconds_are_averaged_with_the_kept_ones_per_test() -> None:
+    # a.py: 2 tests took 100 s before, 3 tests take 210 s now -> 60 s a test on average, x3.
+    # b.py is new; c.py is gone.
+    kept = {"tests/test_a.py": (100.0, 2), "tests/test_c.py": (9.0, 1)}
+    now = {"tests/test_a.py": (210.0, 3), "tests/test_b.py": (4.0, 2)}
+
+    assert blend_seconds(kept, now) == {"tests/test_a.py": (180.0, 3), "tests/test_b.py": (4.0, 2)}

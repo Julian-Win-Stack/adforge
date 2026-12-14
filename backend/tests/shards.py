@@ -11,9 +11,10 @@ run never saw is guessed from its tests: 5 s for a slow one, a twentieth of a se
 fast one, about what they cost on average.
 
 `python -m tests.shards report.xml ...` writes `test_seconds.json` again from the JUnit reports
-of a whole run. CI does that after every green main run and keeps the file in its cache; each
-later run picks the newest one once and hands that same file to all its shards
-(`.github/workflows/ci.yml`), so the committed file is only the fallback."""
+of a whole run, averaged with the seconds already there (`blend_seconds`). CI does that after
+every green main run and keeps the file in its cache; each later run picks the newest one once
+and hands that same file to all its shards (`.github/workflows/ci.yml`), so the committed file
+is only the fallback."""
 
 import json
 import sys
@@ -101,6 +102,22 @@ def _file_of(classname: str) -> str:
 _BACKEND = Path(__file__).parent.parent
 
 
+def blend_seconds(
+    kept: Mapping[str, tuple[float, int]], now: Mapping[str, tuple[float, int]]
+) -> dict[str, tuple[float, int]]:
+    """Each file's seconds now, averaged per test with what was kept: picture-heavy files take
+    up to half again as long on one run as on another, by what shares their machine, and the
+    average of several runs predicts the next better than any one run. Files gone now drop out."""
+    blended = {}
+    for file, (seconds, tests) in now.items():
+        if file in kept and tests:
+            kept_seconds, kept_tests = kept[file]
+            per_test = (kept_seconds / max(kept_tests, 1) + seconds / tests) / 2
+            seconds = round(per_test * tests, 1)
+        blended[file] = (seconds, tests)
+    return blended
+
+
 def write_seconds(found: Mapping[str, tuple[float, int]], path: Path = SECONDS_FILE) -> None:
     """Keep each file's seconds and test count where `measured_seconds` reads them."""
     rows = (f"{json.dumps(file)}: [{seconds}, {tests}]" for file, (seconds, tests) in found.items())
@@ -111,5 +128,5 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit("Give the JUnit reports of a whole run: python -m tests.shards a.xml ...")
     found = seconds_from_reports(Path(report) for report in sys.argv[1:])
-    write_seconds(found)
+    write_seconds(blend_seconds(measured_seconds(), found))
     print(f"Wrote {len(found)} files' seconds to {SECONDS_FILE}")

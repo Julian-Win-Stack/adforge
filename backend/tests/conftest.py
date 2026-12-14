@@ -131,6 +131,14 @@ def anthropic_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> Ite
     gateway._anthropic.cache_clear()
 
 
+@pytest.fixture(scope="session")
+def django_db_modify_db_settings(django_db_modify_db_settings_parallel_suffix: None) -> None:
+    """With `TEST_DB_TEMPLATE` (CI), each worker's test database is copied from that database,
+    migrated once beforehand, instead of every worker running every migration (~20 s each)."""
+    if template := os.environ.get("TEST_DB_TEMPLATE"):
+        settings.DATABASES["default"].setdefault("TEST", {})["TEMPLATE"] = template
+
+
 def _commits(item: pytest.Item) -> bool:
     marker = item.get_closest_marker("django_db")
     return marker is not None and bool(marker.kwargs.get("transaction"))

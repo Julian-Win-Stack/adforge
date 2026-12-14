@@ -105,6 +105,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
+      - run: uv sync --frozen
+      # Migrated once into the service's own database while ffmpeg installs; every pytest
+      # worker's test database is then copied from it (TEST_DB_TEMPLATE, tests/conftest.py)
+      # instead of each worker running every migration itself.
+      - name: Start migrating the template database
+        run: (uv run python manage.py migrate -v0 > migrate.log 2>&1; echo $? > migrate.exit) &
       # The package files come from GitHub's cache: Ubuntu's mirror some days takes up to half
       # an hour to send them, and one slow shard holds up the whole run. The cache is kept per
       # runner image, since what an image already has decides which files the install needs.
@@ -157,7 +163,11 @@ jobs:
         with:
           path: ${{ steps.apt-files.outputs.folder }}
           key: ${{ steps.apt-files.outputs.key }}
-      - run: uv sync --frozen
+      - name: Finish migrating the template database
+        run: |
+          while [ ! -f migrate.exit ]; do sleep 1; done
+          cat migrate.log
+          exit "$(cat migrate.exit)"
       - uses: actions/download-artifact@v4
         with:
           name: shard-seconds
@@ -182,6 +192,7 @@ jobs:
       - run: uv run pytest -q -n auto --dist worksteal --junitxml=test-report.xml
         env:
           TEST_SHARD: ${{ matrix.shard }}/24
+          TEST_DB_TEMPLATE: adforge
       # Each test's seconds, kept a week: `python -m tests.shards` evens the shards out from them.
       - if: always()
         uses: actions/upload-artifact@v4
@@ -223,6 +234,11 @@ jobs:
         with:
           pattern: test-report-*
           path: reports
+      # The seconds this run split by: averaged with this run's, so no one run's swings decide.
+      - uses: actions/download-artifact@v4
+        with:
+          name: shard-seconds
+          path: backend/tests
       - run: python3 -m tests.shards ../reports/*/test-report.xml
       - uses: actions/cache/save@v4
         with:
