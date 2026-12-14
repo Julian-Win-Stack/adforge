@@ -378,7 +378,7 @@ The picture model's copy of the product used only as a place-holder: when the co
 _Avoid_: Replacement, swap
 
 **Guide** (of a tiny product):
-An enlarged cut of the **main part** from one **real photo**: a square four times the main part's longer side, centred on it, kept inside the photo, enlarged to 1024x1024 (`jobs/product_guides.py`). At most two per product, made once and shared by all its ads: the photo with the most pixels on the main part, and the true-colour photo when it is usable and different. A photo with under 60 px on the main part's longer side makes none. Made again when the product's real photos change. Sent last, each with its own numbered line, with every starting picture, edit and full-size product shot that sends a real photo as the product; never with the wide picture of product shots or an end picture. Not the wide picture of product shots, which is also called a guide in `draw_product_shots`.
+An enlarged cut of the **main part** from one **real photo**: a square four times the main part's longer side, centred on it, kept inside the photo, enlarged to 1024x1024 (`jobs/product_guides.py`). At most two per product, made once and shared by all its ads: the photo with the most pixels on the main part, and the true-colour photo when it is usable and different. A photo with under 60 px on the main part's longer side makes none. Made again when the product's real photos change. Sent last, each with its own numbered line, with every starting picture, edit and product shot's bare call that sends a real photo as the product; never with a product shot's add call or an end picture.
 _Avoid_: Zoom, enlarged reference
 
 **Pose**:
@@ -419,12 +419,11 @@ The one real photo the look line's proportions are measured on: the one that sho
 **Measuring cut**:
 The product cut out of the measuring photo and enlarged, so the writer can read its proportions.
 
-**Wide picture** (of an ad's product shots):
-One picture that holds an ad's product shots side by side, each in its own tall panel, drawn by `draw_product_shots` as a guide for the people, clothes, room and light. Never filmed, never checked, never cut into a starting picture and never put in the library. Two to four shots share one; five or more go in a second that gets the first as its guide.
-_Avoid_: Contact sheet, grid
+**Bare picture** (of a product shot):
+Call 1's picture of a product shot drawn by `draw_product_shots`: the product whole with nothing on it and no hand touching it. Kept on the picture's record; never filmed or checked when a second call ran, since only the final picture is.
 
-**Panel**:
-One shot's part of the wide picture, cut out as it is (the dividing line trimmed) and not enlarged. Sent as a guide, after the real photos, when that shot is drawn alone at full size; a redo of the shot is drawn from the same panel.
+**Add call**:
+The second call of a product shot, made when its `on_product` names something: an edit of the bare picture that adds what touches, holds or lies on the product and keeps the product as drawn.
 
 **Product photo**:
 A photo the shop uses to sell what's on the page. The picker keeps these from the numbered screenshot and adds distinct shots from the shop's own gallery. It leaves out distractions such as cross-sells, pop-ups and logos. The labels identify which version each photo shows.

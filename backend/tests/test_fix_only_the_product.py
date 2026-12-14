@@ -246,7 +246,7 @@ def test_when_the_product_cannot_be_redrawn_nothing_is_drawn_and_the_scene_still
     assert BLOCKED in results_of("draw_product_shots")[-1]
     # Answered again with "draw the picture again", the scene is redrawn as before.
     told(fake_model, say, "Draw it again.", checked("right", CHANGE))
-    assert "from its same panel" in results_of("check_product_look")[-1]
+    assert "from its saved shot" in results_of("check_product_look")[-1]
 
 
 # --- What the look check starts with -----------------------------------------------------------

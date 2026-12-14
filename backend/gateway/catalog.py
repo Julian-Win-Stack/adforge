@@ -129,11 +129,11 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     "extend_real_photo": "gpt-image-2.5-sunburst",
     # A plain shop photo's product kept where it is, a place and light drawn around it (#1507).
     "new_place_real_photo": "gpt-image-2.5-sunburst",
-    # One wide picture holding an ad's product shots side by side, a guide for the people,
-    # room and light (agents.product_shots); never filmed.
-    "draw_product_shots": "gpt-image-2.5-sunburst",
-    # One product shot drawn alone at full size from the real photo and its panel.
+    # One product shot drawn alone at full size from the real photos, the product bare and
+    # whole (agents.product_shots).
     "draw_product_shot": "gpt-image-2.5-sunburst",
+    # What touches, holds or lies on the product added to its bare shot (agents.product_shots).
+    "draw_product_shot_add": "gpt-image-2.5-sunburst",
     # A tiny product's main part in each real photo, once per product (jobs.product_guides).
     "find_product_in_photo": "gpt-6.2-sol",
     # The picture model's copy of the product boxed in a drawing, from the shop photo it was
