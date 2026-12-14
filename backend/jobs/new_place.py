@@ -23,6 +23,7 @@ from functools import partial
 import cv2
 import numpy as np
 import PIL.Image
+from django.conf import settings
 
 from chat.models import Message
 from gateway.gateway import edit_picture
@@ -30,6 +31,7 @@ from jobs.models import Job
 
 from . import (
     copy_finder,
+    hand_front,
     notices,
     paste_not_lined_up,
     paste_over_copy,
@@ -282,6 +284,7 @@ def make(
     before_drawing: Callable[[str], None] | None = None,
     on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
+    scene_number: int | None = None,
 ) -> NewPlace:
     """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
     `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
@@ -292,7 +295,9 @@ def make(
     `mm`) measures the person in the picture for its size. `drawn_before` reuses a picture the
     model drew for this call before. `before_drawing` is given the request just before the
     paid call and `on_drawing` called as it starts; the result is saved once under
-    `checkpoint_key` when one is given."""
+    `checkpoint_key` when one is given. What lies on the product in the drawing is kept, and
+    a drawn hand that comes to it is redrawn to grip the real product (spec #1688 part 8);
+    `scene_number` names the scene in what is recorded about that."""
     if locate is None and job is not None:
         locate = partial(copy_finder.locate, job, photo)
     picture = opened_or_raise(photo, PixelsNotPasted, "the photo file")
@@ -318,9 +323,80 @@ def make(
     drawn = opened_or_raise(key, PixelsNotPasted, "the drawn picture")
     drawn = drawn.resize((FRAME_WIDTH, FRAME_HEIGHT), PIL.Image.Resampling.LANCZOS)
     record = partial(NewPlace, prompt=prompt, placed=placed)
+    said_scene = f"Scene {scene_number}: " if scene_number is not None else ""
+    name = hand_front.plain_name(job.product.product_name if job is not None else "")
+    looked = _on_product(job, drawn, body, placed, picture.size, name, no_people, scene_number)
+    trail = list(looked.trail)
 
-    def save(pixels: Pixels) -> str:
-        return save_picture(as_picture(pixels), "new-place.png", checkpoint_key=checkpoint_key)
+    def relit_kept(
+        pixels: Pixels, solid: Pixels, matrix: Floats, covered: Floats | None
+    ) -> tuple[Pixels, str]:
+        out, relit = _relit(job, pixels, solid, matrix, STARTING_PICTURE, covered)
+        trail.append(
+            "relit" if relit == paste_relight.RELIT else f"relight not kept: {relit or 'off'}"
+        )
+        return out, relit
+
+    def save(pixels: Pixels, matrix: Floats | None = None, solid: Pixels | None = None) -> str:
+        """The pasted picture saved, after the hand fix where a drawn hand comes to the
+        product and code holds one matrix for it, else with the drawing put back where
+        something lies on the product (spec #1688 parts 8.3, 8.4)."""
+        if looked.near_hand and (matrix is None or solid is None):
+            trail.append("hand fix not run: the product was resized after the line-up")
+        elif looked.near_hand and matrix is not None and solid is not None:
+            fix = _guarded(
+                job,
+                "hand fix",
+                partial(
+                    hand_front.fix_hand,
+                    job,
+                    pixels,
+                    own,
+                    solid,
+                    matrix,
+                    photo,
+                    place_and_light,
+                    name,
+                ),
+            )
+            if isinstance(fix, hand_front.HandFix):
+                trail.append(
+                    f"hand fix ran: lined up again {fix.error:.1f} px in {fix.seconds:.0f} s"
+                )
+                return saved(fix.pixels)
+            trail.append(f"hand fix fell back: {fix}")
+            if job is not None:
+                notices.post_notice(
+                    job,
+                    notices.HAND_FIX_NOT_KEPT,
+                    f"{said_scene}The hand fix wasn't kept, the pasted picture was: {fix}",
+                    Message.Level.INFO,
+                    scene=scene_number,
+                )
+        if looked.covered is not None:
+            place = (
+                looked.near
+                if matrix is None or solid is None
+                else np.asarray(
+                    cv2.warpAffine(
+                        solid, np.asarray(matrix, np.float32), (FRAME_WIDTH, FRAME_HEIGHT)
+                    ),
+                    np.uint8,
+                )
+            )
+            on_top = hand_front.inside_product(looked.covered, place)
+            if on_top is not None:
+                pixels = hand_front.put_back(pixels, bgr(drawn), on_top)
+                trail.append(
+                    "drawing put back where something lies on the product "
+                    f"({int((on_top > 0).sum())} px)"
+                )
+        return saved(pixels)
+
+    def saved(pixels: Pixels) -> str:
+        file = save_picture(as_picture(pixels), "new-place.png", checkpoint_key=checkpoint_key)
+        logger.info("Paste steps: %s", "; ".join([*trail, f"final {file}"]))
+        return file
 
     def as_drawn(note: str, error: float | None = None, points: int = 0) -> NewPlace:
         file = save_picture(drawn, "new-place-drawn.png", checkpoint_key=checkpoint_key)
@@ -368,12 +444,10 @@ def make(
         )
         if isinstance(made, str):
             return made
-        out, relit = _relit(
-            job, made.picture, made.solid, made.matrix, STARTING_PICTURE, made.covered
-        )
+        out, relit = relit_kept(made.picture, made.solid, made.matrix, made.covered)
         done = scale_of(made.matrix)
         return record(
-            file=save(out),
+            file=save(out, made.matrix, made.solid),
             lined_up=True,
             scale=done / laid,
             matrix=rows(made.matrix),
@@ -467,14 +541,14 @@ def make(
             return dataclasses.replace(instead, person=sizing.person)
     elif isinstance(sizing, paste_size.Resized):
         out, matrix, warp = sizing.picture, sizing.matrix, sizing.warp
-    out, relit = _relit(job, out, body, matrix, STARTING_PICTURE, None)
+    out, relit = relit_kept(out, body, matrix, None)
     middle = floats([own.shape[1] / 2, own.shape[0] / 2])
     shift = at(fit.matrix, middle) - at(start, middle)
     note = ""
     if drawn_share > NOTED_DRAWN_SHARE:
         note = f"{drawn_share:.0%} of the product kept the picture model's copy"
     return record(
-        file=save(out),
+        file=save(out, matrix if warp is None else None, body),
         lined_up=True,
         shift_x=float(shift[0]),
         shift_y=float(shift[1]),
@@ -835,6 +909,79 @@ def _guarded[T](job: Job | None, step: str, seam: Callable[[], T]) -> T | str:
         return seam()
     except Exception as error:  # A seam never loses the picture.
         return _failed(job, step, error)
+
+
+@dataclass(frozen=True)
+class _OnProduct:
+    """What the drawing has on the product before the paste: `near`, the body laid where the
+    photo was laid (0/255, frame pixels); `covered`, where something lies on it (0/255, an
+    empty mask when only a hand comes to it), or None; `near_hand`, whether a drawn hand comes
+    to it; and the log's words."""
+
+    near: Pixels
+    covered: Pixels | None
+    near_hand: bool
+    trail: tuple[str, ...]
+
+
+def _on_product(
+    job: Job | None,
+    drawn: PIL.Image.Image,
+    body: Pixels,
+    placed: Placed,
+    photo_size: tuple[int, int],
+    name: str,
+    no_people: bool,
+    scene_number: int | None,
+) -> _OnProduct:
+    """Before the paste (spec #1688 part 8.2): what lies on the product in the drawing and,
+    in a scene with people, whether a drawn hand comes to it. Not looked for with no fal key;
+    a look that fails is taken as nothing there and recorded."""
+    laid_at = floats(
+        [
+            [placed.width / photo_size[0], 0, placed.left],
+            [0, placed.height / photo_size[1], placed.top],
+        ]
+    )
+    near = np.asarray(cv2.warpAffine(body, laid_at, (FRAME_WIDTH, FRAME_HEIGHT)), np.uint8)
+    if not settings.FAL_KEY or not body.any():
+        return _OnProduct(near, None, False, ())
+    scene = bgr(drawn)
+    covered = _looked(job, scene_number, partial(hand_front.covered_mask, job, scene, near, name))
+    if no_people:
+        return _OnProduct(near, covered, False, ())
+    hand = _looked(job, scene_number, partial(hand_front.hand_at_product, job, scene, near))
+    if hand is None:
+        return _OnProduct(near, covered, False, ("no drawn hand at the product",))
+    if covered is None:
+        covered = np.zeros(hand.shape, np.uint8)
+    return _OnProduct(near, covered, True, ("a drawn hand comes to the product",))
+
+
+def _looked(
+    job: Job | None, scene_number: int | None, look: Callable[[], Pixels | None]
+) -> Pixels | None:
+    """What `look` finds; None, recorded, when it fails."""
+    from agents.pause import StoppedByPause
+
+    said_scene = f"Scene {scene_number}: " if scene_number is not None else ""
+    try:
+        return look()
+    except StoppedByPause:
+        raise
+    except Exception as error:  # A look never loses the picture.
+        logger.exception("Looking for what lies on the pasted product failed")
+        if job is not None:
+            notices.post_notice(
+                job,
+                notices.ON_PRODUCT_NOT_SEEN,
+                f"{said_scene}{'code' if said_scene else 'Code'} couldn't look for what lies on "
+                f"the pasted product ({type(error).__name__}: {error}), so the paste went on as "
+                "if nothing does.",
+                Message.Level.PROBLEM,
+                scene=scene_number,
+            )
+        return None
 
 
 def _relit(
