@@ -436,7 +436,7 @@ def test_restarting_a_draw_with_no_provider_receipt_never_resubmits_it(
     fake_model.answer_unscripted("produce", lambda _: turn())
     fake_model.respond("produce", turn(calls=[draw()]))
     fake_model.respond("draw_scene_picture", WorkerStopped())
-    # The look line and its test pictures are made before the scene is drawn.
+    # The look line is written before the scene is drawn.
     product_look.ensure(Job.objects.get())
     asked_before, made_before = len(fake_model.edits_asked), fake_model.edits
     say("Draw the first scene.")

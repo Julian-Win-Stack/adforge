@@ -41,3 +41,5 @@ for example because the picture model follows a measure in words worse than the 
   too; the owner sees it and can correct it (#1558).
 - One extra background step per product (about $0.10 for the writer and measuring pick).
 - The first product drawing waits for the look line if it is still being written.
+
+Dec 14 2026: the test-and-rewrite rounds (#1557) were removed; the look line is written once (spec #1688).
