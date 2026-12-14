@@ -99,19 +99,8 @@ def put_back(pixels: Pixels, drawing: Pixels, hands: Pixels) -> Pixels:
 # lays the pasted (relit) product back everywhere the hand is not. By-hand test: 18 of 18 hands
 # fixed, 15 of 15 lined up again at 0.6 to 1.3 px.
 FIX_PURPOSE = "fix_hand_on_product"
-FIX_PROMPT = (
-    "Edit image 1. Change only the hand or hands that hold the product, or are about to move "
-    "it or take a piece of it: each comes to it from the camera's side and is already clearly "
-    "touching what it holds, in front of it, not behind or above it. A hand holding the "
-    "product holds it naturally and firmly, fingers and thumbs resting on the product's front "
-    "near its edges rather than cut off by it. A hand taking a piece of it (food from a plate "
-    "or box) has its thumb and fingertips already closed on the near edge of that piece. The "
-    "product's printed words, logo and pictures stay fully visible. Keep the product exactly "
-    "as it is in image 1: same place, size and angle, same colours, same print and words in "
-    "the same places. Keep everything else exactly as in image 1. Image 2 is the shop's own "
-    "photo of the product: the product must stay exactly like it. Do not alter the product "
-    "design.\nScene: {scene}"
-)
+# Design thread (4), Dec 14 11:15 PM PT, word for word (takeover4/hand-behind/G-words.txt).
+FIX_PROMPT = "Edit image 1. Change only the hand or hands that hold the product, or are about to move it or take a piece of it, and the arm of each such hand. Each such hand is between the camera and the product, already clearly touching it. A hand that reaches for a product lying on a surface (to lift it, slide it or take a piece of it) comes in with its forearm from the bottom edge of the frame, the camera's side, not from behind the product and not from above it; its thumb and fingertips are already closed on the edge nearest the camera of the product, or of the piece it takes. A person who faces the camera and holds the product up keeps their arms where they are and holds it naturally and firmly, fingers and thumbs resting on the product's front near its edges rather than cut off by it. It is the same person as in image 1: the same skin, sleeve and cuff. The product's printed words, logo and pictures stay fully visible. Keep the product exactly as it is in image 1: same place, size and angle, same colours, same print and words in the same places. Keep everything else exactly as in image 1. Image 2 is the shop's own photo of the product: the product must stay exactly like it. Do not alter the product design.\nScene, for the place and who the person is; where it says how a hand comes in or where it is, the lines above win: {scene}"  # noqa: E501
 # The drawn hands cross the laid product on at least this share of its area.
 CROSSING_SHARE = 0.005
 
@@ -171,8 +160,11 @@ def fix_hand(
     product = np.asarray(cv2.warpAffine(body, found.matrix, size), np.uint8)
     product = np.asarray(cv2.erode(product, np.ones((3, 3), np.uint8)), np.uint8)
     on_it = covered_mask(job, edited, product, name)
-    if on_it is not None:
-        on_it = inside_product(on_it, product)
+    # The redrawn hand (its arm may move) stays wherever it is, even at the product's edge.
+    hand = seen_mask(edited, "hand")
+    if hand.any():
+        hand = np.asarray(cv2.dilate(hand, np.ones((7, 7), np.uint8)), np.uint8)
+        on_it = hand if on_it is None else np.maximum(on_it, hand)
     keep = product.copy()
     if on_it is not None:
         keep[on_it > 0] = 0
