@@ -272,6 +272,7 @@ def _box(
     lines: str,
     button: str,
     small_print: str,
+    *,
     note: str = "",
     button_note: str = "",
     **numbers: str,
@@ -322,16 +323,16 @@ def offer_for(user: User) -> dict[str, Any] | None:
             offer.after_lines,
             offer.after_button,
             offer.after_small_print,
-            offer.after_note,
-            offer.after_button_note,
+            note=offer.after_note,
+            button_note=offer.after_button_note,
         )
     return _box(
         "card",
         offer.before_lines,
         offer.before_button,
         offer.before_small_print,
-        offer.before_note,
-        offer.before_button_note,
+        note=offer.before_note,
+        button_note=offer.before_button_note,
     )
 
 
