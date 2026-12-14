@@ -512,12 +512,13 @@ def picked_links(
     ]
     links = [*record_links, *page_links] if gallery_first else [*page_links, *record_links]
     review_marks = {picture.picture for picture in picked.pictures if picture.place == "reviews"}
+    # Only the page's own gallery or description pictures clear a file of a review: an
+    # official photo the page shows only in its reviews is still dropped (#1689).
     shop_marks = {
         picture.picture
         for picture in picked.pictures
-        if picture.place in ("gallery", "description")
+        if picture.place in ("gallery", "description") and picture.picture.startswith("I")
     }
-    shop_marks.update(f"R{number}" for number in range(1, len(record_urls) + 1))
 
     def keys_for(wanted: set[str]) -> set[str]:
         keys = {

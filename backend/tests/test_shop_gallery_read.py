@@ -35,6 +35,8 @@ from .test_producer_page_media import hidden_picture, mark, marks_of
 LID_PATH = "/cdn/shop/files/box-lid-closed.jpg"
 BACK_PATH = "/cdn/shop/files/box-back.jpg"
 LID, BACK = photo(31, 900, 900), photo(32, 900, 900)
+# A photo only Firecrawl's record names.
+CARD_PATH = "/cdn/shop/files/box-gift-card.jpg"
 SHOP_LIST = [SHAMPOO_PHOTO_PATH, SPLASH_PATH, LID_PATH, BACK_PATH]
 
 
@@ -106,9 +108,11 @@ def test_every_photo_of_the_shops_own_list_is_kept_in_its_order_and_labelled_fro
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("producer_starts_page_read", "shop_lists_four_photos")
 def test_official_photos_are_kept_when_the_picker_keeps_none_of_them(
+    api: APIClient,
     fake_model: FakeModel,
     firecrawl: FakeFirecrawl,
     shampoo_page_url: str,
+    session_id: str,
     say: Callable[..., None],
 ) -> None:
     reading(fake_model, shampoo_page_url)
@@ -121,6 +125,38 @@ def test_official_photos_are_kept_when_the_picker_keeps_none_of_them(
     assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
         f"{shop}{path}" for path in SHOP_LIST
     ]
+    # The official photos the picker gave no fields are labelled from their files, and no
+    # notice names them as kept without fields.
+    told = " ".join(text for _, text in recorded(api, session_id))
+    assert "without usable fields" not in told
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("producer_starts_page_read", "shop_lists_four_photos")
+def test_a_firecrawl_record_photo_the_shops_list_doesnt_name_is_kept_after_the_list(
+    httpserver: HTTPServer,
+    fake_model: FakeModel,
+    firecrawl: FakeFirecrawl,
+    shampoo_page_url: str,
+    say: Callable[..., None],
+) -> None:
+    shop = firecrawl.shop
+    firecrawl.product["data"]["product"]["images"].append(f"{shop}{CARD_PATH}")
+    httpserver.expect_request(CARD_PATH).respond_with_data(
+        photo(33, 900, 900), content_type="image/jpeg"
+    )
+    reading(fake_model, shampoo_page_url)
+    fake_model.respond("check_page", READABLE)
+    fake_model.respond("pick_photos", picked_with_records([1, 2, 3, 4, 5]))
+
+    say(f"Make an ad for {shampoo_page_url}")
+
+    assert [photo.source_url for photo in Job.objects.get().product.photos.all()] == [
+        *(f"{shop}{path}" for path in SHOP_LIST),
+        f"{shop}{CARD_PATH}",
+    ]
+    (picker,) = ModelCall.objects.filter(purpose="pick_photos")
+    assert picker.handoff["official_photos"].splitlines()[-1].startswith(f"R5: {shop}{CARD_PATH}")
 
 
 @pytest.mark.django_db(transaction=True)
@@ -145,9 +181,10 @@ def test_a_review_photo_is_never_kept_and_neither_is_an_official_photo_shown_onl
     )
     answer = picked_with_records([1, 2, 3, 4], more_images=[41])
     in_reviews = {"copy_group": 9, "place": "reviews", "label": "A buyer's photo."}
+    # The picker marks only the buyer photos as reviews: R4 is dropped for its file alone.
     answer["pictures"] = [
-        *(picture for picture in answer["pictures"] if picture["picture"] != "R4"),
-        *({**answer["pictures"][0], **in_reviews, "picture": m} for m in ("I40", "I41", "R4")),
+        *answer["pictures"],
+        *({**answer["pictures"][0], **in_reviews, "picture": m} for m in ("I40", "I41")),
     ]
     reading(fake_model, shampoo_page_url)
     fake_model.respond("check_page", READABLE)
