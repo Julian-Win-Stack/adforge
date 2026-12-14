@@ -397,54 +397,134 @@ def with_pieces(
         note = f"Pasted piece {said} of library photo {original.number}."
     covered = photo_pieces.covered([p for _, p in picked])
     note = f"{note} {covered}".strip()
+    # Today's path: a worn or held photo's finder cut, then the cut-out.
+    today = original if original.alone == "yes" else in_scene_entry(job, original)
+    at = photo_pieces.origin(today.file)
+    chosen = [p for _, p in picked]
+    edged = _with_cut_out_edges(original.file, today.file, at, chosen)
+    key = photo_pieces.cut_around(original.file, original.number, chosen, edged)
+    _carry_box(today.file, at, key)
     if not named:
-        # Least change: today's path (a worn or held photo's finder cut, then the cut-out) is
-        # kept when the pieces agree with it.
-        today = original if original.alone == "yes" else in_scene_entry(job, original)
-        at = photo_pieces.origin(today.file)
+        # Least change: today's path is kept when the pieces agree with it.
         comparable = today.file == original.file or at is not None
         others = [p for p in pieces if not p.product]
         if (
             comparable
-            and _agrees(today.file, [p for _, p in picked], at)
+            and _agrees(today.file, at, key)
             and not _others_inside(today.file, others, at)
         ):
             return None, note
-    key = photo_pieces.cut_around(original.file, original.number, [p for _, p in picked])
     return original.model_copy(update={"file": key}), note
 
 
-def _agrees(cut: str, pieces: list[photo_pieces.Piece], origin: tuple[int, int] | None) -> bool:
-    """Whether the pieces joined and today's cut-out of `cut` (the photo, or a cut of it at
-    `origin`) mostly cover the same pixels."""
+# Prototype: SAM's mask of a small thing in a big photo is coarse (it fills skin between a
+# cross and its chain and misses the cross's edge), so a piece takes today's cut-out's own
+# edge, within this share of the photo's longer side around the piece, when today's cut-out
+# covers this much of the piece where it looks. A piece today's cut-out mostly misses (a
+# board it dropped) keeps the piece's own mask.
+EDGE_REACH = 0.006
+CUT_OUT_COVERS = 0.8
+
+
+def _with_cut_out_edges(
+    photo: str, today: str, at: tuple[int, int] | None, pieces: list[photo_pieces.Piece]
+) -> np.ndarray | None:
+    """0-255 at the photo's size: each piece as today's cut-out of `today` (the photo, or a
+    cut of it at `at`) shows it, kept to near the piece, so it has the cut-out's fine, soft
+    edge and leaves out every other thing; None when today's cut-out can't be had."""
     try:
-        _, body = product_cut_out.body_of(cut)
-        joint: np.ndarray | None = None
-        for piece in pieces:
-            mask = product_cut_out.open_mask(piece.mask) > 127
-            joint = mask if joint is None else joint | mask
-        if joint is None:
-            return False
-        x0, y0 = origin or (0, 0)
-        height, width = body.shape[:2]
-        if origin is None and joint.shape != body.shape:
-            joint = (
-                np.asarray(
-                    cv2.resize(
-                        joint.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST
-                    )
-                )
-                > 0
-            )
+        soft, _ = product_cut_out.body_of(today)
+        joint = photo_pieces.joint_mask(photo, pieces)
+        height, width = joint.shape
+        if today == photo:
+            if soft.shape != joint.shape:
+                soft = np.asarray(cv2.resize(soft, (width, height)), np.uint8)
+            ours = soft
+            looked = np.ones((height, width), bool)
         else:
-            joint = joint[y0 : y0 + height, x0 : x0 + width]
-        ours = body > 127
-        if joint.shape != ours.shape:
-            return False
-        union = (joint | ours).sum()
-        return bool(union) and float((joint & ours).sum() / union) >= PIECES_AGREE
+            if at is None:
+                return None
+            x0, y0 = at
+            ours = np.zeros((height, width), np.uint8)
+            looked = np.zeros((height, width), bool)
+            part = soft[: height - y0, : width - x0]
+            ours[y0 : y0 + part.shape[0], x0 : x0 + part.shape[1]] = part
+            box = product_cut_out.saved_box(today)
+            if box is None:
+                looked[y0 : y0 + part.shape[0], x0 : x0 + part.shape[1]] = True
+            else:
+                gx0, gy0, gx1, gy1 = product_cut_out.grown_box(box, soft.shape[1], soft.shape[0])
+                looked[y0 + gy0 : y0 + gy1, x0 + gx0 : x0 + gx1] = True
+        reach = max(3, round(EDGE_REACH * max(height, width)))
+        near = np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)
+        edged = np.zeros((height, width), np.uint8)
+        for piece in pieces:
+            own = photo_pieces.joint_mask(photo, [piece])
+            # Its middle, away from where its coarse edge may wander.
+            core = cv2.erode(own.astype(np.uint8), near) > 0
+            seen = (core if core.any() else own) & looked
+            covered = (seen & (ours > 127)).sum() / max(int(seen.sum()), 1)
+            if seen.any() and covered >= CUT_OUT_COVERS:
+                around = cv2.dilate(own.astype(np.uint8), near) > 0
+                edged = np.maximum(edged, np.where(around, ours, 0).astype(np.uint8))
+            else:
+                edged = np.maximum(edged, own.astype(np.uint8) * 255)
+        # Another thing the split found (a clove, a leaf, a hand) never comes along.
+        others = [p for p in photo_pieces.kept(photo) or [] if p not in pieces and not p.product]
+        if others:
+            mine = photo_pieces.joint_mask(photo, pieces)
+            edged[photo_pieces.joint_mask(photo, others) & ~mine] = 0
+        return edged
     except Exception as error:
-        logger.warning("Pieces not compared with the cut-out of %s: %s", cut, error)
+        logger.warning("Pieces of %s not given today's cut-out's edge: %s", photo, error)
+        return None
+
+
+def _carry_box(today: str, at: tuple[int, int] | None, cut: str) -> None:
+    """A worn or held photo: the finder's main-part box of today's cut, moved onto the cut
+    around the pieces, so the pieces' cut-out leaves a chain or strap out as today's does."""
+    box = product_cut_out.saved_box(today)
+    where = photo_pieces.origin(cut)
+    if box is None or at is None or where is None:
+        return
+    with PIL.Image.open(io.BytesIO(file_store.read(today))) as opened:
+        today_w, today_h = opened.size
+    with PIL.Image.open(io.BytesIO(file_store.read(cut))) as opened:
+        cut_w, cut_h = opened.size
+    left, top, right, bottom = box
+    product_cut_out.remember_box(
+        cut,
+        (
+            (at[0] + left * today_w - where[0]) / cut_w,
+            (at[1] + top * today_h - where[1]) / cut_h,
+            (at[0] + right * today_w - where[0]) / cut_w,
+            (at[1] + bottom * today_h - where[1]) / cut_h,
+        ),
+    )
+
+
+def _agrees(today: str, at: tuple[int, int] | None, cut: str) -> bool:
+    """Whether the bodies of today's cut-out (of `today`, the photo or a cut of it at `at`) and
+    of the cut around the pieces mostly cover the same pixels of the photo."""
+    try:
+        _, ours = product_cut_out.body_of(today)
+        _, theirs = product_cut_out.body_of(cut)
+        where = photo_pieces.origin(cut)
+        if where is None:
+            return False
+        x0, y0 = at or (0, 0)
+        height = max(y0 + ours.shape[0], where[1] + theirs.shape[0])
+        width = max(x0 + ours.shape[1], where[0] + theirs.shape[1])
+        a = np.zeros((height, width), bool)
+        b = np.zeros((height, width), bool)
+        a[y0 : y0 + ours.shape[0], x0 : x0 + ours.shape[1]] = ours > 127
+        b[where[1] : where[1] + theirs.shape[0], where[0] : where[0] + theirs.shape[1]] = (
+            theirs > 127
+        )
+        union = (a | b).sum()
+        return bool(union) and float((a & b).sum() / union) >= PIECES_AGREE
+    except Exception as error:
+        logger.warning("Pieces not compared with the cut-out of %s: %s", today, error)
         return False
 
 
