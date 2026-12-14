@@ -419,9 +419,27 @@ def make(
                         f"The hand fix wasn't kept, the pasted picture was: {fix}",
                         Message.Level.INFO,
                     )
-        if hands is not None and hands.any():
-            pixels = hand_front.put_back(pixels, bgr(drawn), hands)
-            trail.append("drawing put back where something lies on the product")
+        on_top = (
+            None
+            if hands is None or not hands.any()
+            else hand_front.inside_product(
+                hands,
+                near
+                if matrix is None or solid is None
+                else np.asarray(
+                    cv2.warpAffine(
+                        solid, np.asarray(matrix, np.float32), (FRAME_WIDTH, FRAME_HEIGHT)
+                    ),
+                    np.uint8,
+                ),
+            )
+        )
+        if on_top is not None:
+            pixels = hand_front.put_back(pixels, bgr(drawn), on_top)
+            trail.append(
+                "drawing put back where something lies on the product "
+                f"({int((on_top > 0).sum())} px)"
+            )
         kept = save_picture(as_picture(pixels), "new-place.png", checkpoint_key=checkpoint_key)
         steps_told(kept)
         return kept

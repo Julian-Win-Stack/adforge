@@ -171,6 +171,8 @@ def fix_hand(
     product = np.asarray(cv2.warpAffine(body, found.matrix, size), np.uint8)
     product = np.asarray(cv2.erode(product, np.ones((3, 3), np.uint8)), np.uint8)
     on_it = covered_mask(job, edited, product, name)
+    if on_it is not None:
+        on_it = inside_product(on_it, product)
     keep = product.copy()
     if on_it is not None:
         keep[on_it > 0] = 0
@@ -293,3 +295,25 @@ def hand_at_product(scene: Pixels, near: Pixels) -> Pixels | None:
     if kept.sum() < 50:
         return None
     return np.asarray(kept, np.uint8) * 255
+
+
+# The mark of what lies on the product keeps off its own outline, base, shadow and reflection:
+# only what is this far inside the product's final place counts (Dec 14: on a pouch alone, the
+# outline and the base's shadow were put back to the drawing, 35,000 px, nothing lay on it).
+INSIDE_SHARE = 0.03
+
+
+def inside_product(covered: Pixels, place: Pixels) -> Pixels | None:
+    """`covered` (0/255) kept only well inside the product's final `place` (0/255), and only
+    parts big enough to be a thing lying on it; None when nothing is left."""
+    inside = np.asarray(place > 127, np.uint8)
+    if not inside.any():
+        return None
+    ys, xs = np.nonzero(inside)
+    cut = max(4, int(INSIDE_SHARE * max(xs.max() - xs.min(), ys.max() - ys.min())))
+    inside = np.asarray(cv2.erode(inside, np.ones((2 * cut + 1, 2 * cut + 1), np.uint8)), np.uint8)
+    kept = np.asarray((covered > 0) & (inside > 0), np.uint8)
+    kept = np.asarray(cv2.morphologyEx(kept, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8)), np.uint8)
+    if kept.sum() < COVERED_SHARE * max(1, int(inside.sum())):
+        return None
+    return np.asarray(cv2.dilate(kept * 255, np.ones((5, 5), np.uint8)), np.uint8)
