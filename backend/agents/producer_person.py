@@ -11,6 +11,7 @@ from jobs import cast as ad_cast
 from jobs import (
     library,
     library_items,
+    scene_pictures,
     stale,
 )
 from jobs.models import (
@@ -51,6 +52,13 @@ from .producer_common import (
     _the_ad,
 )
 from .scene_agent.lifecycle import PLACE_NAMES
+
+# Told when a person's first portrait is saved after pictures of them were made.
+MADE_BEFORE = (
+    'These scenes already have a starting picture that shows "{name}", made before this '
+    "portrait: {scenes}. They are not out of date. Look at each one: make it again only if "
+    '"{name}" looks different from the portrait.'
+)
 
 
 def _presenter_photo(call: ToolCall, number: int) -> str:
@@ -348,12 +356,32 @@ class CreateCastPerson(CreatePerson):
         with transaction.atomic():
             locked = Job.with_dropped.select_for_update().get(pk=job.pk)
             portrait = ad_cast.portrait(locked, member.name)
+            first = portrait is None
             if portrait is None:
                 portrait = keep_cast_portrait(locked, member.name, file)
             number = _show_cast_portrait(call, locked, member, portrait)
-        return (
+        answer = (
             f'Showed the portrait of "{member.name}" in the chat and saved library item {number}.'
         )
+        if first and (scenes := _pictured_before_portrait(job, member.name)):
+            joined = ", ".join(str(scene_number) for scene_number in scenes)
+            answer += " " + MADE_BEFORE.format(name=member.name, scenes=joined)
+        return answer
+
+
+def _pictured_before_portrait(job: Job, name: str) -> list[int]:
+    """The scenes showing `name` whose current starting picture was made before the person's
+    first portrait, in order."""
+    found = []
+    for scene in job.scenes.exclude(kind=Scene.Kind.TEXT).order_by("number"):
+        if name not in ad_cast.visible(scene):
+            continue
+        picture = scene_pictures.current(scene)
+        if picture is not None and ad_cast.made_before_first_portrait(
+            picture.step.plan_choices if picture.step else None, name
+        ):
+            found.append(scene.number)
+    return found
 
 
 class RemakeCastPerson(RemakePerson):
