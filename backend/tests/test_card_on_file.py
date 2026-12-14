@@ -418,7 +418,7 @@ def test_after_launch_the_box_asks_to_pay_and_a_failed_charge_asks_to_retry() ->
 
 
 @pytest.mark.usefixtures("offer_on")
-def test_with_every_spot_taken_a_shop_without_a_card_gets_the_ask_box(
+def test_with_more_cards_than_spots_a_shop_without_a_card_still_gets_the_offer(
     stripe: FakeStripe,
 ) -> None:
     offer = founding_offer.current()
@@ -426,21 +426,17 @@ def test_with_every_spot_taken_a_shop_without_a_card_gets_the_ask_box(
     offer.save()
     _card_on_file(_shop(1))
     _card_on_file(_shop(2), paid_at=timezone.now(), payment_id="pi_1")
-    _card_on_file(_shop(3), removed_at=timezone.now())
+    _card_on_file(_shop(3))
     api, chat = signed_in_client(), _chat()
     _use(chat, 3)
-
-    assert _limit(api, chat)["offer"] is None
-    refused = api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json")
-    assert refused.status_code == 409
-    assert stripe.pages == {}
-
-    Card.objects.filter(user__username="shop1@shop.test").update(removed_at=timezone.now())
 
     assert _limit(api, chat)["offer"] == {
         **CARD_OFFER,
         "lines": ["Founding shop offer. First 2 shops only.", *LINES[1:]],
     }
+    opened = api.post("/api/auth/card/", {"session": str(chat.pk)}, format="json")
+    assert opened.status_code == 201
+    assert len(stripe.pages) == 1
 
 
 # Months.

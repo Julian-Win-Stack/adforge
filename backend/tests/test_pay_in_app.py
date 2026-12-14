@@ -227,7 +227,7 @@ def test_leaving_the_pay_page_without_paying_changes_nothing(stripe: FakeStripeW
 
 
 @pytest.mark.usefixtures("offer_on")
-def test_with_no_spot_free_after_launch_a_new_shop_gets_the_ask_box(
+def test_with_more_payers_than_spots_after_launch_a_new_shop_can_still_pay(
     stripe: FakeStripeWithPay,
 ) -> None:
     offer = founding_offer.current()
@@ -238,9 +238,9 @@ def test_with_no_spot_free_after_launch_a_new_shop_gets_the_ask_box(
     _use(chat, 3)
     _launch()
 
-    assert _limit(api, chat)["offer"] is None
-    assert _start_pay(api, chat).status_code == 409
-    assert stripe.pay_pages == {}
+    assert _limit(api, chat)["offer"]["kind"] == "pay"
+    assert _start_pay(api, chat).status_code == 201
+    assert len(stripe.pay_pages) == 1
 
 
 @pytest.mark.usefixtures("offer_on")

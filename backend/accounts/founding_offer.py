@@ -277,8 +277,9 @@ def _agreed(card: Card) -> dict[str, str]:
 
 def offer_for(user: User) -> dict[str, Any] | None:
     """The box the account is offered (spec #1544 "The chat JSON"), or None: for staff,
-    while the offer is off, with no spot free, and for an account with a card on file or
-    that has paid."""
+    while the offer is off, and for an account with a card on file or that has paid. The
+    spots number is only words on the box: the offer never closes however many shops took
+    it (Julian, Dec 14 2026)."""
     if not is_on() or not ad_limit.limited(user):
         return None
     cards = list(Card.objects.filter(user=user))
@@ -294,7 +295,7 @@ def offer_for(user: User) -> dict[str, Any] | None:
             offer.after_small_print,
             **_agreed(live),
         )
-    if live is not None or spots_taken() >= offer.spots:
+    if live is not None:
         return None
     if offer.launched_at is not None:
         return _box("pay", offer.after_lines, offer.after_button, offer.after_small_print)
