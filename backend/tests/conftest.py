@@ -143,6 +143,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if _commits(item) or item.get_closest_marker("real_words_page") is not None:
             item.add_marker(pytest.mark.slow)
+        if _commits(item):
+            # Read from CI's JUnit report by tests/added_time.py.
+            item.user_properties.append(("commits", "1"))
     shard = os.environ.get("TEST_SHARD")
     if not shard:
         return
