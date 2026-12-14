@@ -1,6 +1,13 @@
 from pathlib import Path
 
-from .added_time import Timed, added_tests, report, timings_of_reports, worth_a_comment
+from .added_time import (
+    Timed,
+    added_tests,
+    modules_of_changed_files,
+    report,
+    timings_of_reports,
+    worth_a_comment,
+)
 
 
 def _reports(folder: Path, cases: list[tuple[str, str, float, bool]]) -> list[Path]:
@@ -33,6 +40,21 @@ def test_the_tests_main_does_not_have_are_the_added_ones_slowest_first() -> None
     assert added_tests(pr, {"old", "gone_from_pr"}) == [
         ("new_chat", Timed(6.0, True)),
         ("new_fast", Timed(0.2, False)),
+    ]
+
+
+def test_only_tests_in_files_the_pr_changed_count_as_added() -> None:
+    # Main's newest green run can lag behind main: tests other PRs just merged aren't this PR's.
+    pr = {
+        "tests.test_mine::test_new": Timed(6.0, True),
+        "tests.test_mine.TestBox::test_new": Timed(1.0, False),
+        "tests.test_merged_elsewhere::test_new": Timed(9.0, True),
+    }
+    changed = modules_of_changed_files(["backend/tests/test_mine.py", "frontend/src/App.tsx"])
+
+    assert added_tests(pr, set(), changed) == [
+        ("tests.test_mine::test_new", Timed(6.0, True)),
+        ("tests.test_mine.TestBox::test_new", Timed(1.0, False)),
     ]
 
 

@@ -263,7 +263,13 @@ jobs:
           path: backend
       - id: report
         if: steps.main-ids.outcome == 'success'
-        run: python3 -m tests.added_time report main-test-ids.json comment.md ../reports/*/test-report.xml >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          gh api --paginate "$FILES" --jq '.[].filename' > changed.txt
+          python3 -m tests.added_time report main-test-ids.json comment.md changed.txt \
+            ../reports/*/test-report.xml >> "$GITHUB_STEP_SUMMARY"
       - if: steps.main-ids.outcome != 'success'
         run: echo "No test ids from a green main run yet, so no count of added test time." >> "$GITHUB_STEP_SUMMARY"
       # A PR from a fork gets a read-only token: no comment there.
@@ -273,7 +279,7 @@ jobs:
           WORTH_IT: ${{ steps.report.outputs.comment }}
           COMMENTS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments
         run: |
-          earlier=$(gh api "$COMMENTS?per_page=100" --jq '[.[] | select(.body | startswith("<!-- added-test-time -->")) | .id][0] // empty')
+          earlier=$(gh api --paginate "$COMMENTS" --jq '[.[] | select(.body | startswith("<!-- added-test-time -->")) | .id][0] // empty' | head -n 1)
           if [ -n "$earlier" ]; then
             gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$earlier" -F body=@comment.md > /dev/null
           elif [ "$WORTH_IT" = true ]; then
