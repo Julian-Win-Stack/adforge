@@ -128,7 +128,7 @@ def test_six_shots_all_match_the_first(
 
 
 @pytest.mark.usefixtures("six_scenes")
-def test_with_the_first_shots_call_failed_later_shots_are_drawn_without_it(
+def test_with_the_first_shots_call_refused_later_shots_are_drawn_without_it(
     api: APIClient,
     session_id: str,
     fake_model: FakeModel,
@@ -244,3 +244,44 @@ def test_a_redo_of_a_later_shot_matches_the_first_shots_newest_picture(
     newest = handoffs(product_shots.SHOT_PURPOSE)[-1]
     assert newest["details"]["scene"] == 2
     assert matched(newest, starting_pictures()[1].file)
+
+
+@pytest.mark.usefixtures("six_scenes")
+def test_a_failed_attempt_of_the_first_shot_keeps_the_wait_and_its_picture_is_taken(
+    fake_model: FakeModel,
+    say: Callable[..., None],
+    steps: HeldSteps,
+    sleeps: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first shot's step still runs and one attempt of its call failed (the gateway tries
+    a picture again): the later shot keeps waiting and takes the picture when it comes."""
+    fake_model.respond("produce", turn(calls=[shots(1, 2)]))
+    say("Draw the product shots.")
+    first_step = SceneStep.objects.get(pk=steps.held.pop(0))
+    group = first_step.tool_call.arguments["wide"]["group"]
+    ModelCall.objects.create(
+        session=first_step.tool_call.session,
+        job=first_step.tool_call.job,
+        tool_call=first_step.tool_call,
+        purpose=product_shots.SHOT_PURPOSE,
+        provider="openai",
+        model="picture",
+        attempt=1,
+        duration_ms=1,
+        handoff={"prompt": "", "pictures": [], "details": {"group": group, "scene": 1}},
+        outcome=ModelCall.Outcome.FAILED,
+        error="OutsideServiceDown: 500",
+    )
+
+    def first_drawn_meanwhile(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            steps.held.insert(0, first_step.pk)
+            steps.run_next()
+
+    monkeypatch.setattr("agents.product_shots.sleep", first_drawn_meanwhile)
+    steps.run_held()
+
+    assert len(sleeps) >= 2
+    assert matched(first_calls()[2], final_of(1, product_shots.SHOT_PURPOSE))

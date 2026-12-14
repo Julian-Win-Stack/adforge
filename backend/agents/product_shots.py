@@ -508,7 +508,7 @@ def draw_shot(step: SceneStep) -> ProducedItem:
         # A later shot matches the first shot's table, props and light; left out, never
         # refused, when the picture model's reference limit is already reached.
         if tool.index and len(files) < page_views.MOST_PICTURES:
-            match = _first_shot_picture(group)
+            match = _first_shot_picture(call, group)
             if match is not None:
                 files.append(match)
                 lines.append(MATCH_LINE.format(number=len(files)))
@@ -606,15 +606,17 @@ def draw_shot(step: SceneStep) -> ProducedItem:
     )
 
 
-def _first_shot_picture(group: dict[str, Any]) -> str | None:
+def _first_shot_picture(call: ToolCall, group: dict[str, Any]) -> str | None:
     """The final picture of the group's first shot (call 2's when its on_product names
     something, else call 1's): the newest succeeded one, so a redo of a later shot takes the
     first shot's newest picture and does not wait for a redo of it still running. While it is
-    drawn, looked for every MATCH_LOOK_SECONDS; None once a call of the first shot failed, its
-    draw step ended without a picture, or MATCH_WAIT_SECONDS are up."""
+    drawn, looked for every MATCH_LOOK_SECONDS; None once its draw step ended without a picture
+    or MATCH_WAIT_SECONDS are up."""
     first = group["shots"][0]
     purpose = ADD_PURPOSE if adds_on_product(str(first.get("on_product") or "")) else SHOT_PURPOSE
+    # Narrowed to this ad's calls (an indexed key) before the details are read, every look.
     of_the_first = {
+        "job": call.job_id,
         "handoff__details__group": group["group"],
         "handoff__details__scene": first["scene"],
     }
@@ -632,24 +634,19 @@ def _first_shot_picture(group: dict[str, Any]) -> str | None:
         )
         if found is not None and isinstance(found.output, dict):
             return str(found.output["file"])
-        if (
-            ModelCall.objects.filter(
-                purpose__in=[SHOT_PURPOSE, ADD_PURPOSE],
-                outcome=ModelCall.Outcome.FAILED,
-                **of_the_first,
-            ).exists()
-            or _first_shot_ended(group)
-            or monotonic() > deadline
-        ):
+        # A failed attempt alone does not end the wait: the gateway tries a picture again,
+        # and a call that fails for good ends the first shot's step.
+        if _first_shot_ended(call, group) or monotonic() > deadline:
             return None
         sleep(MATCH_LOOK_SECONDS)
 
 
-def _first_shot_ended(group: dict[str, Any]) -> bool:
+def _first_shot_ended(call: ToolCall, group: dict[str, Any]) -> bool:
     """Whether the group's first shot's newest draw step has ended (failed, refused before any
     paid call, or cancelled by a pause): its picture will not come."""
     newest = (
         SceneStep.objects.filter(
+            tool_call__session=call.session_id,
             tool_call__tool=SHOT_TOOL,
             tool_call__arguments__wide__group=group["group"],
             tool_call__arguments__index=0,
