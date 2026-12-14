@@ -111,12 +111,45 @@ def test_soon(job: Job) -> None:
 
 
 def table(job: Job) -> str:
-    """Per original shop photo of the chosen option: whether it can hold the real product."""
+    """Per original shop photo of the chosen option: whether it can hold the real product. Never
+    waits for a test (on the Dec 13 test box one took 40 to 545 s and held the Producer back):
+    the first read keeps its text, so later reads match (ADR 0026); a photo not tested by then
+    says so."""
+    key = f"paste-ready/{job.pk}-table.txt"
+    if file_store.exists(key):
+        try:
+            return file_store.read(key).decode()
+        except OSError:
+            pass
+    text = _table(job)
+    if not file_store.exists(key):
+        file_store.save(key, text.encode())
+    return text
+
+
+def _kept(job: Job, number: int) -> dict[str, object] | None:
+    key = _key(job, number)
+    if not file_store.exists(key):
+        return None
+    try:
+        return dict(json.loads(file_store.read(key)))
+    except OSError, ValueError:
+        return None
+
+
+def _table(job: Job) -> str:
     from agents.scene_agent import new_place_photo
 
     lines = []
     for item in _photos(job, chosen_option=True):
-        verdict = str(verdict_for(job, item)["verdict"])
+        kept = _kept(job, item.number)
+        if kept is None:
+            lines.append(
+                f"Library photo {item.number}: not tested yet; use_shop_photo with "
+                "real_product_in_scene tests it when called."
+            )
+            continue
+        verdict = str(kept["verdict"])
         if verdict.startswith(new_place_photo.BLOCKS):
             said = f"can't hold the real product: {new_place_photo.verdict_words(verdict)}."
         elif verdict:
