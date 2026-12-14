@@ -96,6 +96,14 @@ IN_SCENE_FACT = (
     "pins, food on a board, a hand): code pastes the real product only where it is still "
     "seen and keeps them as drawn, so something covering part of it is no reason to draw it."
 )
+# Julian Dec 13 10:38 PM PT ("Yes, both parts"): told where the picture is written.
+HAND_CONTACT_FACT = (
+    "The video model makes up any contact the starting picture does not show (a hand drawn "
+    "behind a piece it is meant to take ends up grabbing through it), so write a hand that "
+    "holds or is about to move the product already touching it from the camera's side: "
+    "fingers and thumbs on its front near the edges, or closed on the near edge of the piece "
+    "it takes. Code has the picture model redraw such a hand that way after the paste."
+)
 # The cut of a worn or held photo is CROP_AROUND times its main part's longer side, so the
 # part is about a third of it (the prototype's text said 60 percent; its code cuts at 3 times).
 CUT_WIDTH_FACT = (
@@ -676,7 +684,20 @@ def make(
     ):
         if laid.sharpens(asked_sharpen):
             try:
-                photo, sharpened = sharpen.doubled(original.file), True
+                photo, sharpened = (
+                    sharpen.doubled(
+                        original.file,
+                        lambda why: notices.post_notice(
+                            scene.job,
+                            notices.RECRAFT_NOT_USED,
+                            f"Scene {scene.number}: library item {number} was sharpened by "
+                            f"today's model, not Recraft: {why}",
+                            Message.Level.INFO,
+                            scene=scene.number,
+                        ),
+                    ),
+                    True,
+                )
                 if (box := product_cut_out.saved_box(original.file)) is not None:
                     # The sharpened copy of a worn or held photo's cut keeps its box.
                     product_cut_out.remember_box(photo, box)

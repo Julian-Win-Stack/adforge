@@ -100,13 +100,17 @@ def put_back(pixels: Pixels, drawing: Pixels, hands: Pixels) -> Pixels:
 # fixed, 15 of 15 lined up again at 0.6 to 1.3 px.
 FIX_PURPOSE = "fix_hand_on_product"
 FIX_PROMPT = (
-    "Edit image 1. Change only the hand or hands touching the product: they hold it naturally "
-    "and firmly from the front, the way this scene has it, fingers and thumbs resting on the "
-    "product's front near its edges rather than cut off by it. The product's printed words, logo "
-    "and pictures stay fully visible. Keep the product exactly as it is in image 1: same place, "
-    "size and angle, same colours, same print and words in the same places. Keep everything "
-    "else exactly as in image 1. Image 2 is the shop's own photo of the product: the product "
-    "must stay exactly like it. Do not alter the product design.\nScene: {scene}"
+    "Edit image 1. Change only the hand or hands that hold the product, or are about to move "
+    "it or take a piece of it: each comes to it from the camera's side and is already clearly "
+    "touching what it holds, in front of it, not behind or above it. A hand holding the "
+    "product holds it naturally and firmly, fingers and thumbs resting on the product's front "
+    "near its edges rather than cut off by it. A hand taking a piece of it (food from a plate "
+    "or box) has its thumb and fingertips already closed on the near edge of that piece. The "
+    "product's printed words, logo and pictures stay fully visible. Keep the product exactly "
+    "as it is in image 1: same place, size and angle, same colours, same print and words in "
+    "the same places. Keep everything else exactly as in image 1. Image 2 is the shop's own "
+    "photo of the product: the product must stay exactly like it. Do not alter the product "
+    "design.\nScene: {scene}"
 )
 # The drawn hands cross the laid product on at least this share of its area.
 CROSSING_SHARE = 0.005
@@ -129,16 +133,20 @@ def fix_hand(
     photo_key: str,
     scene_words: str,
     name: str = "product",
+    near_hand: bool = False,
 ) -> HandFix | str | None:
-    """None when the drawn `hands` don't cross the product laid at `matrix` on `picture`; else
-    the fixed picture, or why the pasted picture is kept as it is."""
+    """None when the drawn `hands` don't cross the product laid at `matrix` on `picture` and no
+    drawn hand is `near_hand` (Julian Dec 13 10:38 PM PT: a hand that holds or moves the
+    product is redrawn already touching it); else the fixed picture, or why the pasted
+    picture is kept as it is."""
     from .new_place import find_copy, most_error
     from .real_paste import as_picture
     from .real_photo import save_picture
 
     size = (picture.shape[1], picture.shape[0])
     laid = np.asarray(cv2.warpAffine(body, matrix, size), np.uint8) > 127
-    if (laid & (hands > 0)).sum() < CROSSING_SHARE * max(1, int(laid.sum())):
+    crossing = (laid & (hands > 0)).sum() >= CROSSING_SHARE * max(1, int(laid.sum()))
+    if not crossing and not near_hand:
         return None
     started = time.monotonic()
     sent = save_picture(as_picture(picture), "hand-fix-sent.png")
@@ -255,3 +263,33 @@ def covered_mask(job: Job | None, scene: Pixels, near: Pixels, name: str) -> Pix
     return np.asarray(
         cv2.dilate(covered.astype(np.uint8) * 255, np.ones((7, 7), np.uint8)), np.uint8
     )
+
+
+# --- A hand at the product (Julian Dec 13 10:38 PM PT, "Yes, both parts"): the drawn hand
+# beside or behind the product is redrawn too, since the video model makes up any contact the
+# starting picture doesn't show. SAM 3 marks the hands; one within NEAR_SHARE of the product's
+# size from its laid place counts.
+NEAR_SHARE = 0.25
+
+
+def hand_at_product(scene: Pixels, near: Pixels) -> Pixels | None:
+    """0/255: the drawn hands in `scene` that come within NEAR_SHARE of the product's size of
+    its laid place `near` (0/255); None when none does."""
+    place = np.asarray(near > 127, np.uint8)
+    if not place.any():
+        return None
+    hands = seen_mask(scene, "hand")
+    if not hands.any():
+        return None
+    ys, xs = np.nonzero(place)
+    reach = max(3, int(NEAR_SHARE * max(xs.max() - xs.min(), ys.max() - ys.min())))
+    grown = cv2.dilate(place * 255, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8))
+    count, labels = cv2.connectedComponents(np.asarray(hands > 127, np.uint8))
+    kept = np.zeros(hands.shape, bool)
+    for label in range(1, count):
+        part = labels == label
+        if (part & (grown > 0)).any():
+            kept |= part
+    if kept.sum() < 50:
+        return None
+    return np.asarray(kept, np.uint8) * 255

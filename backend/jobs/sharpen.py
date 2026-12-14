@@ -10,6 +10,7 @@ and a different photo never reuses it."""
 import hashlib
 import io
 import threading
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,14 +45,68 @@ class SharpeningFailed(Exception):
     """The photo could not be enlarged; the message says why."""
 
 
-def doubled(key: str) -> str:
+# Prototype paste-by-default (Julian Dec 13 10:40 PM PT, "Yes, Recraft with ours as fallback"):
+# Recraft's crisp upscale enlarges the photo (it keeps small printed words right where
+# Real-ESRGAN rewrote them); its answer is brought to exactly twice the photo's size so every
+# later step is unchanged. Today's model is the fallback.
+RECRAFT_MODEL = "fal-ai/recraft/upscale/crisp"
+
+
+def _recraft(photo: PIL.Image.Image) -> PIL.Image.Image:
+    import base64
+
+    import requests
+
+    buffer = io.BytesIO()
+    photo.convert("RGB").save(buffer, "PNG")
+    answer = requests.post(
+        f"{settings.FAL_BASE_URL}/{RECRAFT_MODEL}",
+        headers={"Authorization": f"Key {settings.FAL_KEY}", "Content-Type": "application/json"},
+        json={"image_url": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()},
+        timeout=300,
+    )
+    if answer.status_code != 200:
+        raise SharpeningFailed(f"Recraft answered {answer.status_code}: {answer.text[:200]}")
+    got = requests.get(answer.json()["image"]["url"], timeout=120)
+    got.raise_for_status()
+    with PIL.Image.open(io.BytesIO(got.content)) as opened:
+        big = opened.convert("RGB")
+    return big.resize((photo.width * SCALE, photo.height * SCALE), PIL.Image.Resampling.LANCZOS)
+
+
+def doubled(key: str, on_fallback: Callable[[str], object] | None = None) -> str:
     """The stored file of the photo at `key`, upright and enlarged to exactly twice its width
-    and height by the sharpening model. Made on first use; asking again finds the same copy."""
+    and height, by Recraft, else by the sharpening model (`on_fallback` is told why). Made on
+    first use; asking again finds the same copy."""
     try:
         data = file_store.read(key)
     except OSError as error:
         raise SharpeningFailed(f"the photo can't be read ({error})") from error
-    name = f"sharpened-x{SCALE}/{hashlib.sha256(data).hexdigest()}.png"
+    digest = hashlib.sha256(data).hexdigest()
+    if settings.FAL_KEY:
+
+        def by_recraft() -> bytes:
+            try:
+                photo = real_photo.opened(key)
+                big = _recraft(photo)
+            except SharpeningFailed:
+                raise
+            except Exception as error:
+                raise SharpeningFailed(f"Recraft failed ({error!r})") from error
+            out = io.BytesIO()
+            big.save(out, format="PNG")
+            return out.getvalue()
+
+        try:
+            return file_store.save_once(
+                f"sharpened-recraft-x{SCALE}/{digest}.png",
+                by_recraft,
+                whole=file_store.whole_picture,
+            )
+        except (SharpeningFailed, OSError) as error:
+            if on_fallback is not None:
+                on_fallback(str(error))
+    name = f"sharpened-x{SCALE}/{digest}.png"
 
     def make() -> bytes:
         try:

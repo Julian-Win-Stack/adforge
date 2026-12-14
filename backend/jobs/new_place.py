@@ -315,6 +315,8 @@ def make(
     record = partial(NewPlace, prompt=prompt, placed=placed)
 
     hands: Pixels | None = None
+    near_hand = False
+    trail: list[str] = []
     name = (
         hand_front.plain_name(job.product.product_name or product_name)
         if job is not None
@@ -334,8 +336,45 @@ def make(
             job, "on the product", partial(hand_front.covered_mask, job, bgr(drawn), near, name)
         )
         hands = None if isinstance(found_hands, str) else found_hands
+        if not no_people:
+            at_hand = _guarded(
+                job, "hand at the product", partial(hand_front.hand_at_product, bgr(drawn), near)
+            )
+            if not isinstance(at_hand, str) and at_hand is not None:
+                near_hand = True
+                if hands is None:
+                    hands = np.zeros(at_hand.shape, np.uint8)
+                trail.append("a drawn hand comes to the product")
+            else:
+                trail.append(
+                    "no drawn hand at the product"
+                    + (f" ({at_hand})" if isinstance(at_hand, str) else "")
+                )
+
+    def steps_told(final: str) -> None:
+        # Prototype: what each pasted picture went through, its in-between pictures named.
+        if job is not None:
+            notices.post_notice(
+                job,
+                notices.PASTE_STEPS,
+                f"{checkpoint_key or 'picture'}: " + "; ".join([*trail, f"final {final}"]) + ".",
+                Message.Level.INFO,
+            )
+
+    def relit_kept(
+        picture: Pixels, solid: Pixels, matrix: Floats, covered: Floats | None
+    ) -> tuple[Pixels, str]:
+        trail.append("after paste " + save_picture(as_picture(picture), "step-pasted.png"))
+        out, relit = _relit(job, picture, solid, matrix, STARTING_PICTURE, covered)
+        if relit:
+            trail.append("relit, after relight " + save_picture(as_picture(out), "step-relit.png"))
+        else:
+            trail.append("relight not kept (its notice says which test and numbers)")
+        return out, relit
 
     def save(pixels: Pixels, matrix: Floats | None = None, solid: Pixels | None = None) -> str:
+        if hands is not None and not no_people and (matrix is None or solid is None):
+            trail.append("hand fix not run: the product was resized after the line-up")
         if hands is not None and not no_people and matrix is not None and solid is not None:
             # Prototype (Julian Dec 13 8:44 PM PT): the AI hand fix where the drawn hand
             # crosses the product; else the drawn hand put back as before.
@@ -353,14 +392,23 @@ def make(
                     photo,
                     place_and_light,
                     name,
+                    near_hand,
                 ),
             )
             if isinstance(fix, hand_front.HandFix):
                 logger.info("Hand fix: lined up %.1f px, %.0f s", fix.error, fix.seconds)
-                return save_picture(
+                trail.append(
+                    f"hand fix ran: lined up again {fix.error:.1f} px in {fix.seconds:.0f} s"
+                )
+                kept = save_picture(
                     as_picture(fix.pixels), "new-place.png", checkpoint_key=checkpoint_key
                 )
+                steps_told(kept)
+                return kept
+            if fix is None:
+                trail.append("hand fix not run: no drawn hand crosses or comes to the product")
             if isinstance(fix, str):
+                trail.append(f"hand fix fell back: {fix}")
                 logger.warning("Hand fix not kept: %s", fix)
                 if job is not None:
                     notices.post_notice(
@@ -369,9 +417,12 @@ def make(
                         f"The hand fix wasn't kept, the pasted picture was: {fix}",
                         Message.Level.INFO,
                     )
-        if hands is not None:
+        if hands is not None and hands.any():
             pixels = hand_front.put_back(pixels, bgr(drawn), hands)
-        return save_picture(as_picture(pixels), "new-place.png", checkpoint_key=checkpoint_key)
+            trail.append("drawing put back where something lies on the product")
+        kept = save_picture(as_picture(pixels), "new-place.png", checkpoint_key=checkpoint_key)
+        steps_told(kept)
+        return kept
 
     def as_drawn(note: str, error: float | None = None, points: int = 0) -> NewPlace:
         file = save_picture(drawn, "new-place-drawn.png", checkpoint_key=checkpoint_key)
@@ -419,9 +470,7 @@ def make(
         )
         if isinstance(made, str):
             return made
-        out, relit = _relit(
-            job, made.picture, made.solid, made.matrix, STARTING_PICTURE, made.covered
-        )
+        out, relit = relit_kept(made.picture, made.solid, made.matrix, made.covered)
         done = scale_of(made.matrix)
         return record(
             file=save(out, made.matrix, made.solid),
@@ -518,7 +567,7 @@ def make(
             return dataclasses.replace(instead, person=sizing.person)
     elif isinstance(sizing, paste_size.Resized):
         out, matrix, warp = sizing.picture, sizing.matrix, sizing.warp
-    out, relit = _relit(job, out, body, matrix, STARTING_PICTURE, None)
+    out, relit = relit_kept(out, body, matrix, None)
     middle = floats([own.shape[1] / 2, own.shape[0] / 2])
     shift = at(fit.matrix, middle) - at(start, middle)
     note = ""

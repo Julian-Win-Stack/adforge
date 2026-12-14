@@ -90,7 +90,7 @@ class PhotoFit(BaseModel):
         description="For a plain photo or real_product_in_scene: the scene drawn around the "
         "real product, in your own words: the surface it sits on or the person wearing it, what "
         "is around it, where the light comes from. Blank uses the scene's product_setting. "
-        f"{new_place_photo.FACT}",
+        f"{new_place_photo.FACT} {new_place_photo.HAND_CONTACT_FACT}",
     )
     real_product_in_scene: bool = Field(
         default=False,
