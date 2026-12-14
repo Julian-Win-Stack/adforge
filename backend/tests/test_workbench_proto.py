@@ -39,6 +39,8 @@ bench.save(mine, "mine.png")
 bench.show(bench.side_by_side(bench.load("app.png"), mine), "app | mine")
 kept_matrix = ctx["matrix"]
 print("pasted", photo.shape, int((body > 0).sum()))
+def twice(x):
+    return 2 * x
 """
 
 
@@ -60,7 +62,7 @@ def test_the_producer_fixes_a_paste_on_its_workbench_and_hands_it_back(
     ran = results_of("run_python")[-1]
     print("\n--- run_python ---\n", ran)
     assert "pasted" in ran and "ERROR" not in ran
-    producer.told("Again.", ("run_python", {"scene": 1, "code": "print(kept_matrix)"}), "Looking.")
+    producer.told("Again.", ("run_python", {"scene": 1, "code": "print(kept_matrix, twice(1), json.dumps(2))"}), "Looking.")
     print("\n--- run_python 2 ---\n", results_of("run_python")[-1])
     assert "ERROR" not in results_of("run_python")[-1]
 

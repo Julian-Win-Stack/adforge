@@ -372,8 +372,8 @@ class RunPython(AdTool):
         "the app's own paste steps (cut_out, pieces, find_copy, copy_box, warp, corners_matrix, "
         "paste, relight, seen_product, lies_on_product, put_back, hand_near, fix_hand, "
         "redraw, and the helpers load, save, zoom, side_by_side, show): print bench.help() for "
-        "each one's arguments and cost. Names you set stay for your next call on the same "
-        "picture (arrays, numbers, text); files stay too. Each call runs at most "
+        "each one's arguments and cost. Names you set (arrays, numbers, text), your imports and "
+        "your functions stay for your next call on the same picture; files stay too. Each call runs at most "
         f"{SECONDS // 60} minutes. A starting picture has {MOST_CALLS} workbench calls (run_python and "
         f"use_workbench_picture together) and {MOST_REDRAWS} redraws. " + FACTS
     )

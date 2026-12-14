@@ -34,6 +34,21 @@ import PIL.Image  # noqa: E402
 from agents import workbench_bench as bench  # noqa: E402
 
 KEPT = "_names.pkl"
+# The code's own imports and functions, run again before each later call (they can't be pickled).
+DEFS = "_defs.py"
+
+
+def definitions(code: str) -> str:
+    import ast
+
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return ""
+    kinds = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.ClassDef)
+    return "\n".join(
+        ast.get_source_segment(code, node) or "" for node in tree.body if isinstance(node, kinds)
+    )
 
 
 def main() -> None:
@@ -45,6 +60,17 @@ def main() -> None:
                 names.update(pickle.load(kept))
         except Exception:
             pass
+    if os.path.exists(DEFS):
+        for chunk in open(DEFS).read().split("\n#--\n"):
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    exec(compile(chunk, "<your earlier code>", "exec"), names)
+            except BaseException:
+                pass
+    found = definitions(request["code"])
+    if found:
+        with open(DEFS, "a") as kept:
+            kept.write(found + "\n#--\n")
     buffer = io.StringIO()
     error = None
     try:
