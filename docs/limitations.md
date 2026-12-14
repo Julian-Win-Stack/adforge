@@ -88,3 +88,10 @@ Things AdForge doesn't do yet, on purpose. Don't build these without Julian's go
   part of a big photo, rather than from its centre, top, bottom or sides, can miss that match,
   so the same shot is kept twice. Not measured on a real shop; the 12-product test on main
   looks for a photo kept twice. (Spec #1688 part 1.5, 2026-12-14.)
+
+- **Redrawing only the product can leave a fault when something covers it.** In a test on
+  three pictures of two products, a covered product's fault stayed in 2 of 2 product-only
+  redraws (46 and 60 seconds). Drawing the product bare first fixed the same scene in
+  2 of 2 pictures. On the other pictures, the redraw improved the proportions in 2 of 2
+  tries and kept an already-correct product right in 2 of 2 tries. The rate of faults left
+  by this fix on covered products in real ads is unknown. (Spec #1688 part 21, 2026-12-14.)

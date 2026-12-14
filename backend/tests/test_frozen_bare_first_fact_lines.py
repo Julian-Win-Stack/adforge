@@ -67,6 +67,25 @@ def test_the_look_checks_third_choice_reads_as_approved() -> None:
     )
 
 
+def test_the_look_check_explains_when_the_product_redraw_leaves_the_fault() -> None:
+    approved = (
+        "A hand that holds the product and anything that lies on it stay in that square, and the "
+        "picture model redraws a product wrong when something covers it, so with something on the "
+        "product this fix often leaves the fault. Then the product drawn bare first fixes it: "
+        '"draw the picture again" for a picture from draw_product_shots, "I draw it myself" with '
+        "draw_product_shots for any other picture."
+    )
+    assert look_check.COVERED_FACT == approved
+    assert (
+        f'Everything else in the picture stays. {approved} "draw the picture again":'
+        in look_check.FIX_FACTS
+    )
+    assert look_check.FIX_FACTS.count(approved) == 1
+    fix = look_check.CheckProductLook.model_json_schema()["properties"]["fix"]
+    assert approved in fix["description"]
+    assert approved in look_check.FIX_BLANK
+
+
 def test_the_too_small_photo_sentences_name_no_drawing_tool() -> None:
     assert (one_agent_pictures.UseShopPhoto.__doc__ or "").endswith(
         "A photo below that line can still be a reference for a drawn picture."
