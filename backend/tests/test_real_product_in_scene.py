@@ -856,7 +856,10 @@ def test_a_close_framing_lays_the_photo_wider_than_the_frame_at_the_true_length(
 
 def test_a_framing_too_close_lays_the_photo_at_most_300_percent_and_says_so() -> None:
     changed = laid_lines(3, mm=50)
-    assert changed[0].startswith("Code laid the product ")
+    # As the prototype does: the product's length stops at the frame's width.
+    assert (
+        changed[0] == "Code laid the product 1080 px long: its real 50 mm in a frame showing 3 cm."
+    )
     assert changed[1] == (
         "At this framing the real product would be 1800 px long, more than the photo laid at "
         "300% of the frame's width gives, so it is laid at that."
@@ -978,7 +981,9 @@ def test_a_turned_product_is_pasted_turned_from_the_upright_photos_cut_out(
     assert turned.size not in cut_out.sizes
     # The pasted photo is the turned one, laid as wide as asked across its turned width.
     assert form["placed"][2] == pytest.approx(0.6 * FRAME_WIDTH * turned.size[0] / 1200, abs=1)
-    assert np.hypot(matrix[0][0], matrix[1][0]) > 0
+    # Lined up where it was laid: the paste's scale is the turned photo's laid scale.
+    laid_scale = form["placed"][2] / turned.size[0]
+    assert np.hypot(matrix[0][0], matrix[1][0]) == pytest.approx(laid_scale, rel=0.05)
 
 
 def test_a_shop_photo_that_failed_the_on_screen_check_is_fitted_as_the_shot_and_told(
