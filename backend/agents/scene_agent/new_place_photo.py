@@ -809,7 +809,19 @@ def turned(photo: str, laid: Laying) -> tuple[str, Laying]:
     )
     buffer = io.BytesIO()
     out.save(buffer, format="PNG")
-    key = file_store.save("in-scene/turned.png", buffer.getvalue())
+    data = buffer.getvalue()
+    key = file_store.save("in-scene/turned.png", data)
+    if product_cut_out.saved_box(photo) is None:
+        # The cut-out of the upright photo, turned with it: cut again, the turned photo's filled
+        # corners read as part of the product (a brown patch round a pouch, Dec 13).
+        soft = product_cut_out.soft_mask(photo)
+        turned_soft = PIL.Image.fromarray(soft.astype(np.uint8), mode="L").rotate(
+            laid.turn, resample=PIL.Image.Resampling.BILINEAR, expand=True, fillcolor=0
+        )
+        product_cut_out._kept_mask(
+            f"cut-outs/{product_cut_out._model_name()}-{product_cut_out._sha24(data)}.png",
+            lambda: np.asarray(turned_soft, np.uint8),
+        )
     if (box := product_cut_out.saved_box(photo)) is not None:
         w, h = picture.size
         corners = np.array(
