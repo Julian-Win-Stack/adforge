@@ -314,7 +314,7 @@ class FilmScene(AdTool):
         "boxes to write the request in the video model's labeled format. It adds the reference, "
         "product lock, the ad's clip look and the scene's speech or no-speech instructions. "
         f"You'll see the frames, checks and words heard as each clip finishes. {SHINY_DARK_FACT} "
-        f"{SIDE_RULE} " + FILM_FIRST_LOOK_RULE
+        f"{SIDE_RULE} {small_in_frame.REFILM_FACT} " + FILM_FIRST_LOOK_RULE
     )
 
     name = "film"

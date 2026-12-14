@@ -46,10 +46,20 @@ REAL_PRODUCT_REFUSAL = f"Not filmed, nothing was charged. {REAL_PRODUCT_FILM_FAC
 # while settings.BIG_REAL_FILMS_FREE is on; told as model facts instead. The turning fact is
 # from the Dec 13 film test (tin and brush turned in the clip: the video model invented sides
 # and states no photo shows, pinned or not; a box moved without turning kept its print).
+# Dec 13 film tests (takeover/no-turn, Julian's "ok" 8:45 PM PT): told at the film step.
 TURNING_FACT = (
-    "Measured with the video model: a real product moved without turning kept its print, with or "
-    "without a pinned last frame; one that turns in the clip shows sides no shop photo has, and "
-    "the video model invents them (a closed tin opened by itself)."
+    "Measured with the video model on pictures holding the shop's real product: a product that "
+    "moves in the clip keeps its look when the clip also lands on an end picture holding the "
+    "real product (make_end_picture pastes it back), facing the camera the same way as at the "
+    "start: 0.7 to 1.4 px off in every frame measured. Words alone don't hold it: the same "
+    "start with 'the label stays facing the camera' and no end picture turned the product away "
+    "within 3 s. Time the move doesn't need gets a made-up move even with both pictures real "
+    "(a brush flipped over in a 4 s clip and stayed flat in 3 s), so a clip no longer than the "
+    "move between the two pictures needs holds best."
+)
+REFILM_FACT = (
+    "The same film request gives the same clip (3 of 3 identical), so filming again unchanged "
+    "gives the same result; a change in the length, the end picture or the move gives a new one."
 )
 SMALL_REAL_PRODUCT_FACT = (
     "This picture holds the shop's real product, small in the frame. The video model redraws "

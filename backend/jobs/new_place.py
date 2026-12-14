@@ -321,7 +321,39 @@ def make(
         found_hands = _guarded(job, "hands", partial(hand_front.hand_mask, job, bgr(drawn), near))
         hands = None if isinstance(found_hands, str) else found_hands
 
-    def save(pixels: Pixels) -> str:
+    def save(pixels: Pixels, matrix: Floats | None = None, solid: Pixels | None = None) -> str:
+        if hands is not None and matrix is not None and solid is not None:
+            # Prototype (Julian Dec 13 8:44 PM PT): the AI hand fix where the drawn hand
+            # crosses the product; else the drawn hand put back as before.
+            fix = _guarded(
+                job,
+                "hand fix",
+                partial(
+                    hand_front.fix_hand,
+                    job,
+                    pixels,
+                    hands,
+                    own,
+                    solid,
+                    matrix,
+                    photo,
+                    place_and_light,
+                ),
+            )
+            if isinstance(fix, hand_front.HandFix):
+                logger.info("Hand fix: lined up %.1f px, %.0f s", fix.error, fix.seconds)
+                return save_picture(
+                    as_picture(fix.pixels), "new-place.png", checkpoint_key=checkpoint_key
+                )
+            if isinstance(fix, str):
+                logger.warning("Hand fix not kept: %s", fix)
+                if job is not None:
+                    notices.post_notice(
+                        job,
+                        notices.HAND_FIX_NOT_KEPT,
+                        f"The hand fix wasn't kept, the pasted picture was: {fix}",
+                        Message.Level.INFO,
+                    )
         if hands is not None:
             pixels = hand_front.put_back(pixels, bgr(drawn), hands)
         return save_picture(as_picture(pixels), "new-place.png", checkpoint_key=checkpoint_key)
@@ -377,7 +409,7 @@ def make(
         )
         done = scale_of(made.matrix)
         return record(
-            file=save(out),
+            file=save(out, made.matrix, made.solid),
             lined_up=True,
             scale=done / laid,
             matrix=rows(made.matrix),
@@ -478,7 +510,7 @@ def make(
     if drawn_share > NOTED_DRAWN_SHARE:
         note = f"{drawn_share:.0%} of the product kept the picture model's copy"
     return record(
-        file=save(out),
+        file=save(out, matrix if warp is None else None, body),
         lined_up=True,
         shift_x=float(shift[0]),
         shift_y=float(shift[1]),

@@ -178,6 +178,9 @@ NEW_PLACE_STAND_IN = _developer("new_place_stand_in")
 # the real product pasted again, so it holds the picture model's copy (or an enlarged crop of
 # the real product) instead (spec #1640 part 8, agents/scene_agent/real_product_again.py).
 REAL_PRODUCT_NOT_PASTED_AGAIN = _developer("real_product_not_pasted_again")
+# Prototype paste-by-default: the AI hand fix's picture did not line up again, so the pasted
+# picture was kept (jobs.hand_front.fix_hand).
+HAND_FIX_NOT_KEPT = _developer("hand_fix_not_kept", failure=False)
 # With real_product_in_scene: a photo couldn't be cut out (so it was refused as not fitting),
 # or the product couldn't be found in a worn or held photo (so the whole photo was used).
 IN_SCENE_PHOTO_FAILED = _developer("in_scene_photo_failed")

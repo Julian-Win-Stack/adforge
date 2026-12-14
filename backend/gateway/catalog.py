@@ -169,6 +169,7 @@ MODEL_FOR_PURPOSE: dict[str, str] = {
     # Prototype paste-by-default: the hands in a drawing painted one colour, so the drawn
     # fingers in front of the pasted product are kept (jobs/hand_front.py).
     "mark_hands_in_picture": "fal-ai/nano-banana-pro/edit",
+    "fix_hand_on_product": "gpt-image-2.5-sunburst",
 }
 
 # How long a model may take to answer, in seconds. A slow purpose has its own time, and once it

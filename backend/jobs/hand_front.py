@@ -9,6 +9,8 @@ after the paste. Throwaway code.
 
 import io
 import logging
+import time
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -90,3 +92,88 @@ def put_back(pixels: Pixels, drawing: Pixels, hands: Pixels) -> Pixels:
     alpha = (cv2.GaussianBlur(hands, (0, 0), 1.5).astype(np.float32) / 255.0)[..., None]
     mixed = drawing.astype(np.float32) * alpha + pixels.astype(np.float32) * (1 - alpha)
     return np.asarray(np.clip(mixed, 0, 255), np.uint8)
+
+
+# --- The AI hand fix (Julian, Dec 13 8:44 PM PT): the picture model redraws only the hand on the
+# pasted picture so it grips the real product; code lines the shop photo up on its answer and
+# lays the pasted (relit) product back everywhere the hand is not. By-hand test: 18 of 18 hands
+# fixed, 15 of 15 lined up again at 0.6 to 1.3 px.
+FIX_PURPOSE = "fix_hand_on_product"
+FIX_PROMPT = (
+    "Edit image 1. Change only the hand or hands touching the product: they hold it naturally "
+    "and firmly from the front, the way this scene has it, fingers and thumbs resting on the "
+    "product's front near its edges rather than cut off by it. The product's printed words, logo "
+    "and pictures stay fully visible. Keep the product exactly as it is in image 1: same place, "
+    "size and angle, same colours, same print and words in the same places. Keep everything "
+    "else exactly as in image 1. Image 2 is the shop's own photo of the product: the product "
+    "must stay exactly like it. Do not alter the product design.\nScene: {scene}"
+)
+# The drawn hands cross the laid product on at least this share of its area.
+CROSSING_SHARE = 0.005
+
+
+@dataclass(frozen=True)
+class HandFix:
+    pixels: Pixels
+    error: float
+    seconds: float
+
+
+def fix_hand(
+    job: Job | None,
+    picture: Pixels,
+    hands: Pixels,
+    own: Pixels,
+    body: Pixels,
+    matrix: np.ndarray,
+    photo_key: str,
+    scene_words: str,
+) -> HandFix | str | None:
+    """None when the drawn `hands` don't cross the product laid at `matrix` on `picture`; else
+    the fixed picture, or why the pasted picture is kept as it is."""
+    from .new_place import find_copy, most_error
+    from .real_paste import as_picture
+    from .real_photo import save_picture
+
+    size = (picture.shape[1], picture.shape[0])
+    laid = np.asarray(cv2.warpAffine(body, matrix, size), np.uint8) > 127
+    if (laid & (hands > 0)).sum() < CROSSING_SHARE * max(1, int(laid.sum())):
+        return None
+    started = time.monotonic()
+    sent = save_picture(as_picture(picture), "hand-fix-sent.png")
+    answer = gateway.edit_picture(
+        job=job,
+        purpose=FIX_PURPOSE,
+        prompt=FIX_PROMPT.format(scene=" ".join(scene_words.split())),
+        pictures=[sent, photo_key],
+        keep_shape=True,
+    )
+    with PIL.Image.open(io.BytesIO(file_store.read(answer))) as opened:
+        edited_picture = opened.convert("RGB").resize(size, PIL.Image.Resampling.LANCZOS)
+    edited = np.ascontiguousarray(np.asarray(edited_picture)[:, :, ::-1])
+    found, _ = find_copy(own, body, edited, np.asarray(matrix, np.float32))
+    if isinstance(found, str):
+        return f"the hand fix's picture didn't line up: {found}"
+    if found.error > most_error(body, found.matrix):
+        return f"the hand fix's picture lined up {found.error:.1f} px off"
+    # Picture pixels to edited pixels: the paste's (relit) product moves with the line-up.
+    to_edited = _three(found.matrix) @ np.linalg.inv(_three(matrix))
+    moved = np.asarray(cv2.warpAffine(picture, to_edited[:2], size, flags=cv2.INTER_LINEAR))
+    product = np.asarray(cv2.warpAffine(body, found.matrix, size), np.uint8)
+    product = np.asarray(cv2.erode(product, np.ones((3, 3), np.uint8)), np.uint8)
+    new_hands = hand_mask(job, edited, product)
+    keep = product.copy()
+    if new_hands is not None:
+        grown = cv2.dilate(new_hands, np.ones((5, 5), np.uint8))
+        keep[grown > 0] = 0
+    alpha = (cv2.GaussianBlur(keep, (0, 0), 1.0).astype(np.float32) / 255.0)[..., None]
+    mixed = moved.astype(np.float32) * alpha + edited.astype(np.float32) * (1 - alpha)
+    return HandFix(
+        pixels=np.asarray(np.clip(mixed, 0, 255), np.uint8),
+        error=float(found.error),
+        seconds=round(time.monotonic() - started, 1),
+    )
+
+
+def _three(matrix: np.ndarray) -> np.ndarray:
+    return np.vstack([np.asarray(matrix, np.float64), [0.0, 0.0, 1.0]])
