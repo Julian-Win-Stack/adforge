@@ -82,25 +82,7 @@ def test_all(job_id: str) -> None:
         return
     from concurrent.futures import ThreadPoolExecutor
 
-    from django.db import close_old_connections
-
-    from . import job_locks, notices, photo_pieces
-
-    def one(item: Any) -> None:
-        close_old_connections()
-        try:
-            photo_pieces.split(job, item.file, item.number)
-        except Exception as error:
-            logger.warning("Photo %s not split: %s", item.number, error)
-            notices.post_notice(
-                job,
-                notices.PHOTO_SPLIT_FAILED,
-                f"Library photo {item.number} wasn't split into its separate things at page "
-                f"read: {error}",
-                Message.Level.INFO,
-            )
-        finally:
-            close_old_connections()
+    from . import job_locks, photo_pieces
 
     with job_locks.try_one_at_a_time(PASTE_READY_LOCK, str(job.product_id)) as mine:
         if not mine:
@@ -111,7 +93,53 @@ def test_all(job_id: str) -> None:
             if photo_pieces.kept(item.file) is None
         ]
         with ThreadPoolExecutor(SPLIT_AT_ONCE) as pool:
-            list(pool.map(one, left))
+            list(pool.map(lambda item: _split_one(job, item), left))
+
+
+def _split_one(job: Job, item: Any) -> None:
+    """Split one shop photo into its things (kept per photo); a failure is a developer notice."""
+    from django.db import close_old_connections
+
+    from . import notices, photo_pieces
+
+    close_old_connections()
+    try:
+        photo_pieces.split(job, item.file, item.number)
+    except Exception as error:
+        logger.warning("Photo %s not split: %s", item.number, error)
+        notices.post_notice(
+            job,
+            notices.PHOTO_SPLIT_FAILED,
+            f"Library photo {item.number} wasn't split into its separate things: {error}",
+            Message.Level.INFO,
+        )
+    finally:
+        close_old_connections()
+
+
+# Prototype (design thread, Dec 14): the list is built once, so the photos not split yet are
+# split right there, this long at most, so its Pieces lines are there when the shots are written.
+SPLIT_WAIT_SECONDS = 120
+
+
+def _split_the_rest(job: Job, items: list[Any]) -> None:
+    """Split, 4 at once, every photo of `items` with no kept split; stop waiting after
+    SPLIT_WAIT_SECONDS (a split still running finishes and is kept for later)."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+
+    from . import photo_pieces
+
+    left = [item for item in items if photo_pieces.kept(item.file) is None]
+    if not left:
+        return
+    pool = ThreadPoolExecutor(SPLIT_AT_ONCE)
+    try:
+        wait(
+            [pool.submit(_split_one, job, item) for item in left],
+            timeout=SPLIT_WAIT_SECONDS,
+        )
+    finally:
+        pool.shutdown(wait=False)
 
 
 def test_soon(job: Job) -> None:
@@ -161,7 +189,12 @@ def _table(job: Job) -> str:
     from . import photo_pieces
 
     lines = []
-    for item in _photos(job, chosen_option=True):
+    photos = _photos(job, chosen_option=True)
+    try:
+        _split_the_rest(job, photos)
+    except Exception as error:
+        logger.warning("Photos not split before the list: %s", error)
+    for item in photos:
         line = f"Library photo {item.number}: usable; shows {item.label.rstrip('.')}."
         try:
             pieces = photo_pieces.kept(item.file)
@@ -170,6 +203,8 @@ def _table(job: Job) -> str:
         if pieces:
             line = f"{line} {photo_pieces.words(pieces)}".rstrip()
             line = f"{line} {photo_pieces.covered(pieces)}".rstrip()
+        else:
+            line = f"{line} Its pieces are not read yet: use_shop_photo's answer names them."
         lines.append(line)
     if not lines:
         return ""
