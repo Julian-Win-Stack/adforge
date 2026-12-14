@@ -162,9 +162,22 @@ def _saved_cast(original: ProducedItem) -> dict[str, str] | None:
     return {EARLIER_PRESENTER: presenter.file} if presenter is not None else {}
 
 
+def _shows_saved_cast(scene: Scene, original: ProducedItem, expected: dict[str, str]) -> bool:
+    """Whether `original` (a picture or film, before any adoption) shows the scene's cast with
+    the portraits `expected`; a person's first portrait saved after it still fits."""
+    saved = _saved_cast(original)
+    if (
+        saved is not None
+        and original.step is not None
+        and "cast_portraits" in original.step.plan_choices
+    ):
+        return cast.recorded_portraits_fit(original.step.plan_choices, scene)
+    return saved == expected
+
+
 def check_picture_presenter(scene: Scene, picture: ProducedItem) -> None:
     if scene.people is not None:
-        if _saved_cast(_original_picture(picture)) != _required_cast(scene):
+        if not _shows_saved_cast(scene, _original_picture(picture), _required_cast(scene)):
             raise loop.Refused(
                 f"Starting picture {picture.pk} doesn't show scene {scene.number}'s saved cast. "
                 "Choose a picture of those people."
@@ -218,9 +231,9 @@ def _check_clip_people(scene: Scene, clip: ProducedItem) -> None:
     original = _original_clip(clip)
     if scene.people is not None:
         expected = _required_cast(scene)
-        if _saved_cast(original) != expected or (
+        if not _shows_saved_cast(scene, original, expected) or (
             original.picture is not None
-            and _saved_cast(_original_picture(original.picture)) != expected
+            and not _shows_saved_cast(scene, _original_picture(original.picture), expected)
         ):
             raise loop.Refused(
                 f"Clip {clip.pk} doesn't show scene {scene.number}'s saved cast. "

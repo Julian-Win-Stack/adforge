@@ -1,6 +1,7 @@
 """The named cast, its scene roles and the portraits used to draw them."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from .models import Job, ProducedItem, Scene
 from .plan_form import EARLIER_PRESENTER, CastMember, ScenePlan, SceneWithPurpose
@@ -83,6 +84,59 @@ def scene_portraits(scene: Scene) -> dict[str, ProducedItem]:
 
 def portrait_keys(scene: Scene) -> dict[str, str]:
     return {name: item.file for name, item in scene_portraits(scene).items()}
+
+
+def portraits_fit(
+    record: Mapping[str, Any] | None,
+    shown: Sequence[str],
+    now: Mapping[str, str],
+    first: Mapping[str, str],
+) -> bool:
+    """Whether the people and portraits recorded with a picture or clip (its step's plan
+    choices) still fit a scene that shows `shown` with portraits `now`, where `first` is each
+    person's first portrait. A person's first portrait, saved after the record, fits; a
+    replaced or removed one, or a change of the scene's people, does not. A record without
+    both fields is compared as it always was."""
+    if record is None:
+        return False
+    people, portraits = record.get("people"), record.get("cast_portraits")
+    if not isinstance(people, list) or not isinstance(portraits, dict):
+        return portraits == now
+    if not portraits.keys() <= set(shown):
+        return False
+    return all(
+        now.get(name) == portraits[name]
+        if name in portraits
+        else name in people and now.get(name) in (None, first.get(name))
+        for name in shown
+    )
+
+
+def recorded_portraits_fit(record: Mapping[str, Any] | None, scene: Scene) -> bool:
+    shown = visible(scene)
+    first = {name: item.file for name in shown if (item := _first_portrait(scene.job, name))}
+    return portraits_fit(record, shown, portrait_keys(scene), first)
+
+
+def _first_portrait(job: Job, name: str) -> ProducedItem | None:
+    portraits = job.produced.filter(kind=ProducedItem.Kind.PORTRAIT).exclude(file="")
+    found = portraits.filter(cast_name=name).order_by("version").first()
+    if found is None and name == EARLIER_PRESENTER:
+        return portraits.filter(cast_name="").order_by("version").first()
+    return found
+
+
+def made_before_first_portrait(record: Mapping[str, Any] | None, name: str) -> bool:
+    """Whether a record names `name` among its people but holds no portrait for them."""
+    if record is None:
+        return False
+    people, portraits = record.get("people"), record.get("cast_portraits")
+    return (
+        isinstance(people, list)
+        and isinstance(portraits, dict)
+        and name in people
+        and name not in portraits
+    )
 
 
 def plan_findings(

@@ -4499,11 +4499,9 @@ def clip_presenter_is_current(scene: Scene, clip: ProducedItem) -> bool:
     later free restore copied it.
     """
     if scene.people is not None:
-        from .cast import portrait_keys
+        from .cast import recorded_portraits_fit
 
-        return bool(
-            clip.step and clip.step.plan_choices.get("cast_portraits") == portrait_keys(scene)
-        )
+        return recorded_portraits_fit(clip.step.plan_choices if clip.step else None, scene)
     if scene.kind != Scene.Kind.TALKING or (clip.step and clip.step.portrait_id is not None):
         return True
     current = _presenter_portrait(scene.job)

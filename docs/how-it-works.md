@@ -61,7 +61,12 @@ One Producer handles every chat on Claude Opus 5.5. Saved conversations still sh
    replan the Producer asks the owner about waits, until the owner writes
    ([Replan go](../backend/agents/replan_go.py)). [Plan tools](../backend/agents/plan_tools.py) · [Plan form](../backend/jobs/plan_form.py) · [Cast](../backend/jobs/cast.py) · [Look](../backend/jobs/scene_look.py)
 3. **Make pictures in parallel.** The Producer uses `create_person` with each visible cast
-   member's name to draw their portrait or save an owner photo. A cast member who wears the
+   member's name to draw their portrait or save an owner photo. A starting picture or clip
+   records the scene's people and their portraits; it is out of date once one of those
+   portraits is replaced or the scene's people change (`jobs/cast.py: portraits_fit`). A
+   pasted shop photo needs no portrait, so a person's first portrait, saved after such a
+   picture, does not make it out of date; `create_person`'s answer names those scenes and the
+   Producer looks and decides whether to make one again. A cast member who wears the
    product gets a whole-person picture at eye level. The tool includes their age, a worn
    shop photo when selected for fit, and product photos for design. The Producer calls
    `draw_scene_picture`
