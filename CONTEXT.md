@@ -411,6 +411,27 @@ The model call that writes the look line. It is not the Producer.
 
 **Real photo** (of the product):
 A product photo from the shop's page or sent by the owner, as it came, or a true crop of one. Not a video frame, not a face-swapped copy, not a picture the app drew. A how-to photo is not used for the look line or sent as the product. Only real photos go to the picture model as the product, never repainted.
+
+**Shop's gallery list**:
+The product photos the shop itself lists for the product, read from the shop. Each listed original keeps its place in the list and gets its own label.
+
+**Thing** and **piece** (in a shop photo):
+A thing is a separate object someone could pick up on its own, with its own mask when the photo is split. A piece of the product is a thing the shop sells or part of it, named by a letter. The Producer can choose those pieces for a paste.
+
+**Photo list** (the Producer's):
+One line per original shop photo, saying the view and any separate or covered product pieces. The Producer reads it at the end of the Ideas-card go before it fills the plan form. That card keeps its first list.
+
+**Laid** (a product):
+Where the cut-out sits before the scene is drawn, set by its place across and down the frame, its width and its turn.
+
+**Put-back**:
+Keeping the drawing's pixels wherever a thing named on or in front of the pasted product has been traced.
+
+**Hand fix**:
+One edit that redraws a hand to grip the pasted product. Code lays the photo's pixels back wherever the new hand and other traced things leave the product visible.
+
+**Fitted shop photo**:
+An original shop photo used as the scene's picture itself, fitted by crop or extension to the frame. It counts as the real product when the product is found in it.
 _Avoid_: Reference (for these), source photo
 
 **Measuring photo**:
