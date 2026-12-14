@@ -1,4 +1,5 @@
-"""Makes background music, relights pictures and enlarges them, through fal's HTTP API."""
+"""Makes background music, relights pictures, enlarges them and cuts things out of them,
+through fal's HTTP API."""
 
 import base64
 from decimal import Decimal, InvalidOperation
@@ -10,7 +11,13 @@ from django.conf import settings
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
 from .money import refuse_if_out_of_money
-from .types import MusicDownloadFailed, MusicRefused, RelightFailed, UpscaleFailed
+from .types import (
+    MusicDownloadFailed,
+    MusicRefused,
+    RelightFailed,
+    SegmentFailed,
+    UpscaleFailed,
+)
 
 
 class FalProvider:
@@ -68,12 +75,43 @@ class FalProvider:
                 billable_units=Decimal(1),
             ) from error
 
+    def segment_by_box(
+        self, *, model: str, picture: bytes, box: tuple[int, int, int, int], timeout: float
+    ) -> list[bytes]:
+        # fal.run answers once the masks are made, with a link to each.
+        x_min, y_min, x_max, y_max = box
+        made = self._post(
+            f"/{model}",
+            {
+                "image_url": "data:image/jpeg;base64," + base64.b64encode(picture).decode(),
+                "box_prompts": [{"x_min": x_min, "y_min": y_min, "x_max": x_max, "y_max": y_max}],
+                "return_multiple_masks": False,
+                "apply_mask": False,
+            },
+            refused=SegmentFailed,
+            timeout=timeout,
+        )
+        # The request has been billed: masks that can't be fetched are still paid for.
+        try:
+            return [
+                _download(str(mask["url"]), what="mask", timeout=FETCH_SECONDS)
+                for mask in made.get("masks") or []
+            ]
+        except (OutsideServiceDown, httpx.HTTPStatusError, KeyError, TypeError) as error:
+            raise SegmentFailed(
+                f"fal cut the thing out, but its mask could not be fetched: {error}",
+                billable_units=Decimal(1),
+            ) from error
+
     def _post(
         self,
         path: str,
         body: dict[str, Any],
         *,
-        refused: type[MusicRefused] | type[RelightFailed] | type[UpscaleFailed] = MusicRefused,
+        refused: type[MusicRefused]
+        | type[RelightFailed]
+        | type[UpscaleFailed]
+        | type[SegmentFailed] = MusicRefused,
         timeout: float | None = None,
     ) -> dict[str, Any]:
         try:
@@ -103,6 +141,7 @@ _ASKED: dict[type[Exception], str] = {
     MusicRefused: "music",
     RelightFailed: "relight",
     UpscaleFailed: "upscale",
+    SegmentFailed: "cut-out",
 }
 
 

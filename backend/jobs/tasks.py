@@ -232,3 +232,11 @@ def _logo_picture(content: bytes) -> tuple[bytes, list[str]]:
         if all(max(abs(a - b) for a, b in zip(rgb, other, strict=True)) >= 24 for other in colours):
             colours.append(rgb)
     return output.getvalue(), [f"#{r:02x}{g:02x}{b:02x}" for r, g, b in colours]
+
+
+@shared_task
+def split_shop_photos(job_id: str) -> None:
+    """Split the product's shop photos into their separate things (spec #1688 part 3.3)."""
+    from . import photo_pieces
+
+    photo_pieces.split_all(job_id)

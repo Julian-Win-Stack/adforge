@@ -793,3 +793,35 @@ class PictureUpscaler(Protocol):
     def upscale(self, *, model: str, picture: bytes, timeout: float) -> bytes:
         """Return `picture` (PNG) enlarged, waiting at most `timeout` seconds for the answer."""
         ...
+
+
+class SegmentHandoff(Handoff):
+    """A picture to cut one thing from: its key in the file store, and the thing's box in
+    pixels (left, top, right, bottom)."""
+
+    picture: str = Field(min_length=1)
+    box: tuple[int, int, int, int]
+
+
+class SegmentFailed(Exception):
+    """A cut ended without masks the app can use: the service refused it under its content
+    policy, or a mask it made couldn't be fetched. `billable_units` is what it billed, when it
+    did."""
+
+    def __init__(self, message: str, *, billable_units: Decimal | None = None) -> None:
+        super().__init__(message)
+        self.billable_units = billable_units
+
+
+class PictureSegmenter(Protocol):
+    """Cuts a thing out of a picture. Raises OutsideServiceDown when the service can't be
+    reached or answers that it is busy or down."""
+
+    name: str
+
+    def segment_by_box(
+        self, *, model: str, picture: bytes, box: tuple[int, int, int, int], timeout: float
+    ) -> list[bytes]:
+        """The masks (pictures) of the thing in `box` (pixels) of `picture` (a JPEG), waiting
+        at most `timeout` seconds for the answer."""
+        ...

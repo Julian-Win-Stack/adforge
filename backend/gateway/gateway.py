@@ -68,12 +68,15 @@ from .types import (
     PictureProvider,
     PictureQuality,
     PictureRelighter,
+    PictureSegmenter,
     PictureUpscaler,
     PortraitHandoff,
     ReferenceVideo,
     RefusedForMoney,
     RelightFailed,
     RelightHandoff,
+    SegmentFailed,
+    SegmentHandoff,
     ToolInputSoFar,
     ToolRequest,
     ToolSpec,
@@ -279,6 +282,10 @@ def _relighter() -> PictureRelighter:
 
 def _upscaler() -> PictureUpscaler:
     return cast(PictureUpscaler, _override) if _override is not None else _fal()
+
+
+def _segmenter() -> PictureSegmenter:
+    return cast(PictureSegmenter, _override) if _override is not None else _fal()
 
 
 @cache
@@ -1446,6 +1453,33 @@ def upscale_picture(*, job: Job | None, purpose: str, picture: str) -> str:
     )
 
 
+def segment_by_box(
+    *, job: Job | None, purpose: str, picture: str, box: tuple[int, int, int, int]
+) -> list[bytes]:
+    """Have a model cut the thing in `box` (left, top, right, bottom in pixels) out of the
+    picture whose key in the file store is `picture` (a JPEG). Asked once: neither a failure nor
+    a refusal is asked again. Returns the thing's masks, as pictures."""
+    before_paying(purpose)
+    handoff = SegmentHandoff(picture=picture, box=box)
+    model = catalog.MODEL_FOR_PURPOSE[purpose]
+    provider = _segmenter()
+    timeout = catalog.SLOW_ANSWER_SECONDS.get(purpose, catalog.ANSWER_SECONDS)
+
+    def segment() -> _Made[list[bytes]]:
+        masks = provider.segment_by_box(
+            model=model, picture=file_store.read(handoff.picture), box=handoff.box, timeout=timeout
+        )
+        return _Made(
+            result=masks,
+            output={"masks": len(masks)},
+            bill=_Bill(cost_usd=catalog.segment_cost_usd(model)),
+        )
+
+    return _recorded(
+        job, purpose, model, provider.name, handoff, segment, remake=False, retry=False
+    )
+
+
 @dataclass(frozen=True)
 class _Bill:
     """What one call was billed for."""
@@ -1774,6 +1808,8 @@ def _recorded[Result](
                     cost = catalog.relight_cost_usd(model) * error.billable_units
                 if isinstance(error, UpscaleFailed) and error.billable_units is not None:
                     cost = catalog.sharpen_cost_usd(model) * error.billable_units
+                if isinstance(error, SegmentFailed) and error.billable_units is not None:
+                    cost = catalog.segment_cost_usd(model) * error.billable_units
                 failed_call = keep_attempt(
                     outcome=ModelCall.Outcome.FAILED,
                     error=f"{type(error).__name__}: {error}",
