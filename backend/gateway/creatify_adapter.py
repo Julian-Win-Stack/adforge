@@ -79,23 +79,23 @@ class CreatifyProvider:
             "prompt_enhancement": "auto" if prompt_enhancement else "none",
         }
         if starting_picture is not None:
-            body["image_url"] = self._store(
+            body["image_url"] = self.store(
                 starting_picture, "starting-picture", _picture_type(starting_picture)
             )
             if end_picture is not None:
-                body["end_image_url"] = self._store(
+                body["end_image_url"] = self.store(
                     end_picture, "end-picture", _picture_type(end_picture)
                 )
         else:
             # Any picture's shape works: the video's is set here (shape check, 2026-10-03).
             body["aspect_ratio"] = "9:16"
             body["reference_image_urls"] = [
-                self._store(picture, f"example-picture-{number}", _picture_type(picture))
+                self.store(picture, f"example-picture-{number}", _picture_type(picture))
                 for number, picture in enumerate(example_pictures, start=1)
             ]
         if reference_videos:
             body["reference_video_urls"] = [
-                self._store(video.data, f"reference-video-{number}", video.media_type)
+                self.store(video.data, f"reference-video-{number}", video.media_type)
                 for number, video in enumerate(reference_videos, start=1)
             ]
         created = self._send("POST", "/api/boreal/", paid=True, json=body)
@@ -126,7 +126,7 @@ class CreatifyProvider:
             headers={"User-Agent": USER_AGENT},
         ).content
 
-    def _store(self, data: bytes, name: str, media_type: str) -> str:
+    def store(self, data: bytes, name: str, media_type: str) -> str:
         """Put a picture or a video in fal's storage, as the `media_type` it is, named `name`
         and that type's extension. Gives the link to it."""
         extension = media_type.split("/")[1]

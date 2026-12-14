@@ -19,7 +19,7 @@ from adforge import file_store
 from agents.scene_agent import new_place_photo
 from gateway.fake import CUT_THING, FakeModel
 from gateway.types import ModelRequestFailed
-from jobs import notices, photo_pieces, product_cut_out, tasks
+from jobs import notices, photo_pieces, product_cut_out, product_guides, tasks
 from jobs.models import Job, SceneStep
 
 from .conftest import ScriptedProducer, handoffs, recorded
@@ -33,7 +33,7 @@ from .test_real_product_in_scene import (
     picture_of,
     the_part_is_boxed,
 )
-from .test_use_shop_photo_new_place import printed
+from .test_use_shop_photo_new_place import opened, printed
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -136,20 +136,27 @@ def test_only_the_product_is_pasted_from_a_photo_with_a_prop_touching_it(
         fake_model,
         product_page_url,
         picture((BLOCK, None), (prop, RED)),
+        alone="no",
         person=False,
     )
     splitting(settings)
+    fake_model.answer_unscripted(
+        product_guides.PURPOSE, lambda _: {"box": thing("jar", BLOCK)["box"]}
+    )
     things_are(fake_model, thing("jar", BLOCK), thing("chili", prop, product=False))
 
     told, _ = made(producer, fake_model, place_and_light=NECK, **ON)
 
-    assert "Pasted" not in told
+    assert "Pasted piece a) jar of library photo 2." in told
     cut = sent_file()
     assert "pieces-1" in cut
     pasted = in_photo(cut)
     assert (pasted[350:850, 400:800] == 255).all()
     assert not pasted[700:900, 845:960].any()
-    assert new_place_photo.holds_paste(picture_of())
+    made_picture = picture_of()
+    assert new_place_photo.holds_paste(made_picture)
+    prop_colour = np.abs(opened(made_picture.file).astype(np.int16) - RED).max(axis=2) < 8
+    assert np.count_nonzero(prop_colour) < 100
 
 
 # --- (c), (d), (e) two product pieces -------------------------------------------------------

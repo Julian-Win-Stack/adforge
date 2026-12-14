@@ -347,7 +347,9 @@ def laying_mask(key: str, soft: Pixels, body: Pixels) -> Pixels:
     """The soft mask the photo at `key` is laid on the canvas with: the product's body and its
     own strand, nothing else the cut-out took. For a worn or held photo (a remembered box) the
     strand's ends come from a wider cut-out: the thin pieces that leave the body, never skin
-    or cloth. Laid without them, the picture model invents how the product hangs."""
+    or cloth. A cut around selected pieces uses its saved mask for that wider area, so other
+    things do not come back. Laid without strands, the picture model invents how the product
+    hangs."""
     box = saved_box(key)
     if box is None:
         return product_only(soft, body)
@@ -430,7 +432,9 @@ def open_mask(key: str) -> Pixels:
 
 
 def _with_strand_ends(key: str, box: Box, soft: Pixels, body: Pixels) -> Pixels:
-    wide = soft_mask_in(key, box, around=STRAND_AROUND, margin=STRAND_MARGIN)
+    wide = pieces_mask(key)
+    if wide is None:
+        wide = soft_mask_in(key, box, around=STRAND_AROUND, margin=STRAND_MARGIN)
     real = (body > SOLID).astype(np.uint8)
     count, labels = cv2.connectedComponents((wide > SOLID).astype(np.uint8) & (1 - real))
     near = cv2.dilate(real, np.ones((5, 5), np.uint8)) > 0
