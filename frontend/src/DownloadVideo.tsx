@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { isTouchScreen } from "./touchScreen";
 
 /** The name a download link gives a video: the last part of its address. */
@@ -9,14 +9,8 @@ function lastPart(url: string): string {
 /** Whether this browser, on a touch screen, can hand a video file to the phone's share menu. */
 function sharesVideoFiles(name: string): boolean {
   if (!isTouchScreen() || typeof navigator.canShare !== "function") return false;
-  try {
-    return navigator.canShare({ files: [new File([], name, { type: "video/mp4" })] });
-  } catch {
-    return false;
-  }
+  return navigator.canShare({ files: [new File([], name, { type: "video/mp4" })] });
 }
-
-type Mode = "rest" | "busy" | "again";
 
 /** Download for a finished video (ticket #1680). On a touch screen whose browser can share
  * files, it opens the phone's own share menu holding the video, so the owner can tap Save
@@ -25,7 +19,8 @@ type Mode = "rest" | "busy" | "again";
  *
  * Safari opens the share menu only inside the tap itself, so the file is fetched ahead when
  * `early` (the player beside it loads the same address, so the browser's cache usually
- * serves it), or else on the first tap. */
+ * serves it), or else on the first tap. One control serves one address: give it a new `key`
+ * when its video changes, so the old file goes with the old control. */
 export function DownloadVideo({
   url,
   fileName,
@@ -43,66 +38,46 @@ export function DownloadVideo({
   const name = fileName ?? lastPart(url);
   const [shares] = useState(() => sharesVideoFiles(name));
   const link = useRef<HTMLAnchorElement>(null);
-  // The fetch of this address's file, and the file once it is here.
+  // The fetch of the video's file, and the file once it is here.
   const fetching = useRef<Promise<File> | null>(null);
   const ready = useRef<File | null>(null);
-  const failed = useRef(false);
   // Set just before the link is clicked again to download it the plain way.
   const plain = useRef(false);
-  const [mode, setMode] = useState<{ url: string; mode: Mode }>({ url, mode: "rest" });
-  const shown = mode.url === url ? mode.mode : "rest";
-  const showMode = useCallback((next: Mode) => setMode({ url, mode: next }), [url]);
-  const current = useRef(url);
+  const [mode, setMode] = useState<"rest" | "busy" | "again">("rest");
 
-  const fetchFile = useCallback((): Promise<File> => {
-    if (fetching.current) return fetching.current;
-    const promise = fetch(url)
+  function fetchFile(): Promise<File> {
+    fetching.current ??= fetch(url)
       .then((response) => {
         if (!response.ok) throw new Error(`The video answered ${response.status}`);
-        return response.arrayBuffer();
+        return response.blob();
       })
-      .then((bytes) => {
-        const file = new File([bytes], name, { type: "video/mp4" });
-        if (fetching.current === promise) ready.current = file;
-        return file;
-      });
-    promise.catch(() => {
-      if (fetching.current === promise) failed.current = true;
-    });
-    fetching.current = promise;
-    return promise;
-  }, [url, name]);
+      .then((blob) => (ready.current = new File([blob], name, { type: "video/mp4" })));
+    return fetching.current;
+  }
 
   useEffect(() => {
-    current.current = url;
     if (shares && early) void fetchFile().catch(() => undefined);
-    // Let the file go when the control goes away or its video changes.
-    return () => {
-      fetching.current = null;
-      ready.current = null;
-      failed.current = false;
-    };
-  }, [shares, early, url, fetchFile]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one address per control (see above)
+  }, []);
 
   function downloadPlainly() {
     plain.current = true;
     link.current?.click();
   }
 
-  async function share(file: File, waited: boolean, forUrl: string) {
+  async function share(file: File, waited: boolean) {
     try {
       await navigator.share({ files: [file] });
-      if (current.current === forUrl) showMode("rest");
+      setMode("rest");
     } catch (error) {
-      if (current.current !== forUrl) return;
       const kind = error instanceof DOMException ? error.name : "";
       if (kind === "AbortError") {
-        showMode("rest");
+        setMode("rest");
       } else if (kind === "NotAllowedError" && waited) {
         // The tap went stale while the file arrived; the next tap shares it at once.
-        showMode("again");
+        setMode("again");
       } else {
-        showMode("rest");
+        setMode("rest");
         downloadPlainly();
       }
     }
@@ -113,28 +88,24 @@ export function DownloadVideo({
       plain.current = false;
       return;
     }
-    if (!shares || failed.current) return;
+    if (!shares) return;
     event.preventDefault();
-    if (shown === "busy") return;
-    const forUrl = url;
+    if (mode === "busy") return;
     if (ready.current) {
-      void share(ready.current, false, forUrl);
+      void share(ready.current, false);
       return;
     }
-    showMode("busy");
+    setMode("busy");
     fetchFile().then(
-      (file) => {
-        if (current.current === forUrl) void share(file, true, forUrl);
-      },
+      (file) => share(file, true),
       () => {
-        if (current.current !== forUrl) return;
-        showMode("rest");
+        setMode("rest");
         downloadPlainly();
       },
     );
   }
 
-  const words = shown === "busy" ? "Getting the video…" : shown === "again" ? "Save video" : null;
+  const words = mode === "busy" ? "Getting the video…" : mode === "again" ? "Save video" : null;
   return (
     <a
       ref={link}
@@ -142,7 +113,7 @@ export function DownloadVideo({
       href={url}
       download={fileName ?? ""}
       aria-label={words ? undefined : label}
-      aria-disabled={shown === "busy" ? "true" : undefined}
+      aria-disabled={mode === "busy" ? "true" : undefined}
       onClick={onClick}
     >
       {words ?? "Download"}

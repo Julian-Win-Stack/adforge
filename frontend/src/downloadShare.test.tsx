@@ -58,7 +58,9 @@ function videoServer() {
     fetched.push(path);
     if (failing) throw new TypeError("Failed to fetch");
     if (holding) await new Promise<void>((resolve) => held.set(path, resolve));
-    return new Response(new Uint8Array(1234), { headers: { "Content-Type": "video/mp4" } });
+    // The page's own Blob, as a browser's fetch gives it.
+    const bytes = new Blob([new Uint8Array(1234)], { type: "video/mp4" });
+    return { ok: true, status: 200, blob: async () => bytes } as unknown as Response;
   }
   return {
     fetched,
@@ -281,6 +283,25 @@ test("a share that fails another way falls back to downloading the same address"
 
   await waitFor(() => expect(left).toEqual(["/media/take.mp4"]));
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a share refused on a file already here falls back to downloading the same address", async () => {
+  const shared = phone({
+    share: async () => {
+      throw new DOMException("not now", "NotAllowedError");
+    },
+  });
+  const videos = videoServer();
+  const left = downloads();
+  const user = await chatWithAds(["/media/take.mp4"], videos);
+  await waitFor(() => expect(videos.fetched).toHaveLength(1));
+  await act(() => Promise.resolve());
+
+  await user.click(panel().getByRole("link", { name: "Download" }));
+
+  await waitFor(() => expect(left).toEqual(["/media/take.mp4"]));
+  expect(shared).toHaveLength(1);
+  expect(panel().getByRole("link", { name: "Download" })).toBeTruthy();
 });
 
 test("a failed fetch falls back to downloading the same address", async () => {

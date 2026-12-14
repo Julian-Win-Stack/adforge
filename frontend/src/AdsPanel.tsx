@@ -282,7 +282,7 @@ function AdView({
 
   return (
     <div className="results-panel-item">
-      {showing ? (
+      {showing && newest ? (
         <>
           <FullscreenFrame
             video={video}
@@ -316,9 +316,12 @@ function AdView({
             </p>
           )}
           <div className="results-panel-actions">
-            {newest && (
-              <DownloadVideo className="results-panel-download" url={newest.attachment.url} early />
-            )}
+            <DownloadVideo
+              key={newest.attachment.url}
+              className="results-panel-download"
+              url={newest.attachment.url}
+              early
+            />
             {sessionId !== null && <ShareButton share={newestShare} />}
             <button
               type="button"
