@@ -124,8 +124,10 @@ NOT_IN_SCENE = (
 NOT_FOUND = "the product's main part wasn't found in it"
 NOTHING_CUT = "no product was found in it"
 CUT_OFF = (
-    "the photo cuts the product off at its {edge} edge, so code lays that edge on the frame's "
-    "{edge} edge and the frame shows the product's exact part"
+    "the photo cuts the product off at its {edge} edge: paste it all the same, laid anywhere; "
+    "put that cut side on the frame's {edge} edge or behind something in the scene (a hand, an "
+    "object), or, where only a sliver is cut, anywhere: the picture model draws the cut-off "
+    "sliver past it"
 )
 STRAND_AT_CUT = (
     "a chain, cord or strap runs out of the cut around the product, so the product's body "
@@ -214,8 +216,8 @@ def in_scene_verdict(original: library.LibraryEntry, job: Job | None = None) -> 
         _, body = product_cut_out.body_of(original.file)
         if not body.any():
             return f"{BLOCKS} {NOTHING_CUT}"
-        if product_cut_out.reaches_cut_edge(original.file, body):
-            return f"{BLOCKS} {STRAND_AT_CUT}"
+        # Prototype (design thread, Dec 13 9:03 PM PT): a thin piece at the photo's cut (a
+        # hand or arm as often as a strand) no longer blocks the photo.
         rows = np.flatnonzero(body.any(axis=1))
         edge = product_cut_out.EDGE
         if rows[0] <= edge:
@@ -245,7 +247,9 @@ def verdict_words(verdict: str) -> str:
 def edge_on_frame(verdict: str, laid: Laying, number: int) -> Laying:
     """A photo cutting its product off at its top or bottom laid with that edge on the frame's
     same edge (or past it), said in `changed`; any other laying as it is."""
-    if verdict not in ("top", "bottom"):
+    # Prototype (design thread, Dec 13 9:03 PM PT): the Producer lays the cut side itself (on
+    # the frame's edge, behind something, or anywhere for a sliver); code no longer moves it.
+    if True:
         return laid
     placed = laid.placed
     if verdict == "top":

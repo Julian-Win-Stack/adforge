@@ -28,7 +28,7 @@ TIMES = "paste-ready/{product}-times.json"
 
 
 def _key(job: Job, number: int) -> str:
-    return f"paste-ready/{job.product_id}-{number}.json"
+    return f"paste-ready/v2-{job.product_id}-{number}.json"
 
 
 def _photos(job: Job, *, chosen_option: bool) -> list[Any]:
@@ -115,7 +115,7 @@ def table(job: Job) -> str:
     waits for a test (on the Dec 13 test box one took 40 to 545 s and held the Producer back):
     the first read keeps its text, so later reads match (ADR 0026); a photo not tested by then
     says so."""
-    key = f"paste-ready/{job.pk}-table.txt"
+    key = f"paste-ready/v2-{job.pk}-table.txt"
     if file_store.exists(key):
         try:
             return file_store.read(key).decode()
@@ -150,6 +150,15 @@ def _table(job: Job) -> str:
             )
             continue
         verdict = str(kept["verdict"])
+        if verdict.startswith(new_place_photo.BLOCKS) and not verdict.endswith(
+            new_place_photo.NOTHING_CUT
+        ):
+            # Not judged (finder missed, cut-out failed, test crashed): still usable.
+            lines.append(
+                f"Library photo {item.number}: not judged yet; use_shop_photo with "
+                "real_product_in_scene tests it again when called."
+            )
+            continue
         if verdict.startswith(new_place_photo.BLOCKS):
             said = f"can't hold the real product: {new_place_photo.verdict_words(verdict)}."
         elif verdict:
