@@ -3,6 +3,7 @@ panel, then what touches it is added in a second call. Outside services faked. P
 call sends, for reading scene by scene."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from django.conf import settings
@@ -32,7 +33,7 @@ def bare_first() -> None:
     settings.BARE_FIRST_PANEL = False
 
 
-def _shots() -> tuple[str, dict]:
+def _shots() -> tuple[str, dict[str, Any]]:
     return "draw_product_shots", {
         "people_place_light": PEOPLE,
         "shots": [
@@ -43,7 +44,7 @@ def _shots() -> tuple[str, dict]:
     }
 
 
-def show(title: str, request: dict) -> None:
+def show(title: str, request: dict[str, Any]) -> None:
     print(f"\n===== {title}: {len(request['pictures'])} pictures {request['pictures']}")
     print(request["prompt"])
 
