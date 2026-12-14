@@ -866,7 +866,6 @@ def fake_model(
     fake.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
     fake.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
     fake.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
-    fake.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
     # No person wears or holds the product in a picture, unless a test says.
     fake.answer_unscripted(body_measure.PURPOSE, lambda _: NO_PERSON_MEASURED)
     with use_model(fake), _product_card_workers(monkeypatch):
@@ -927,8 +926,8 @@ NO_PERSON_MEASURED = {
     "fingertip": None,
     "face": None,
 }
-# The look test's calls, answered for every test that doesn't script them: the product fills
-# the test picture's middle and is drawn as it really is, so the first round passes.
+# The drawn-product finder's answers, for every test that doesn't script it: the product fills
+# the picture's middle, or isn't there.
 DRAWN_PRODUCT_FOUND = {"box": {"left": 0.2, "top": 0.2, "right": 0.8, "bottom": 0.8}}
 NOTHING_FOUND = {"box": {"left": 0.5, "top": 0.5, "right": 0.5, "bottom": 0.5}}
 
@@ -943,12 +942,6 @@ def drawn_product_found(request: Any) -> dict[str, Any]:
     if searching == small_in_frame.SEARCHING_REAL_PRODUCT:
         return NOTHING_FOUND
     return DRAWN_PRODUCT_FOUND
-
-
-LOOK_MATCHES = {
-    **{part: {"same": True, "what_differs": ""} for part in product_look.COMPARED_PARTS},
-    "measures": [{"name": "mug width / mug height", "share": 0.95}],
-}
 
 
 def product_card_from_the_fixture(request: ModelRequest[Any]) -> dict[str, Any]:
@@ -1236,15 +1229,12 @@ def chat(api: APIClient, session_id: str) -> list[tuple[str, str]]:
 def recorded(api: APIClient, session_id: str, *, kind: str | None = None) -> list[tuple[str, str]]:
     """Every warning recorded for the session's ad, as (level, text), in order, as the run
     scripts read them (spec #272): the shop owner's chat shows only the ones they can act on,
-    but every fallback and failure is here. The look line's routine "passed its test" note,
-    made once a page is read, is left out unless asked for by kind (tests/test_product_look.py
-    reads it)."""
+    but every fallback and failure is here."""
     warnings = api.get(f"/api/sessions/{session_id}/warnings/").json()
     return [
         (warning["level"], warning["text"])
         for warning in warnings
-        if (kind is None and warning["kind"] != notices.PRODUCT_LOOK_TESTED.name)
-        or warning["kind"] == kind
+        if kind is None or warning["kind"] == kind
     ]
 
 
@@ -1309,16 +1299,6 @@ FIRST_CLIP_JUDGED = SENT_LIST_JUDGED
 _JUDGE_ORDER = [*SENT_LIST_JUDGED, "check_clip_motion"]
 
 
-def developer_warnings(job: Job) -> list[dict[str, Any]]:
-    """The ad's recorded warnings (notices.warnings_for_ad), the look line's routine "passed
-    its test" note left out: it is made once a page is read (tests/test_product_look.py)."""
-    return [
-        warning
-        for warning in notices.warnings_for_ad(job)
-        if warning["kind"] != notices.PRODUCT_LOOK_TESTED.name
-    ]
-
-
 def paid_for(*, including_card: bool = True) -> list[str]:
     """The purpose of every model call the tools made, oldest first: the agents' own turns,
     the producer's, aside. A clip judge's asks are made all at once, so the
@@ -1333,9 +1313,7 @@ def paid_for(*, including_card: bool = True) -> list[str]:
             "check_on_screen",
             product_look.MEASURE_PURPOSE,
             product_look.PURPOSE,
-            product_look.TEST_PURPOSE,
             product_look.BOX_PURPOSE,
-            product_look.COMPARE_PURPOSE,
         )
     )
     if not including_card:
@@ -1815,7 +1793,6 @@ class OpenAIText(FakeModel):
         self.answer_unscripted(product_look.MEASURE_PURPOSE, lambda _: MEASURED_FIRST_PHOTO)
         self.answer_unscripted(product_look.PURPOSE, lambda _: LOOK_WRITTEN)
         self.answer_unscripted(product_look.BOX_PURPOSE, drawn_product_found)
-        self.answer_unscripted(product_look.COMPARE_PURPOSE, lambda _: LOOK_MATCHES)
 
     def complete[Out: BaseModel](
         self, request: ModelRequest[Out], *, on_openai: bool = False
@@ -1827,7 +1804,6 @@ class OpenAIText(FakeModel):
             product_look.MEASURE_PURPOSE,
             product_look.PURPOSE,
             product_look.BOX_PURPOSE,
-            product_look.COMPARE_PURPOSE,
         ):
             return super().complete(request, on_openai=on_openai)
         return self._openai.complete(request, on_openai=on_openai)

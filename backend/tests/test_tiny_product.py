@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from gateway.fake import FakeModel, turn
-from gateway.types import Happened, ModelRequest
+from gateway.types import Happened
 from jobs import product_card, product_look, tiny_product
 from jobs.models import Job, Product
 
@@ -17,7 +17,7 @@ from .test_changing_facts import _given
 from .test_one_agent_scene_pictures import saved_plan  # noqa: F401
 from .test_producer_page import reading
 from .test_producer_page_once import _card_shown, _texts
-from .test_product_look import _settled, compared, round_of
+from .test_product_look import _settled
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -77,20 +77,15 @@ def test_a_product_of_30_mm_or_more_or_of_no_known_size_is_told_as_before(
 
 
 @pytest.mark.usefixtures("saved_plan")
-def test_the_size_survives_a_rewrite_round_of_the_look_test(fake_model: FakeModel) -> None:
-    # The rewrite gives no number: the first writing's stays, like its measures.
-    fake_model.respond(product_look.PURPOSE, written(9), written(None))
-
-    def comparer(request: ModelRequest[Any]) -> dict[str, Any]:
-        if round_of(request) == (1, product_look.IN_HAND):
-            return compared("joins")
-        return compared()
-
-    fake_model.answer_unscripted(product_look.COMPARE_PURPOSE, comparer)
+def test_the_size_is_kept_with_the_first_writing(fake_model: FakeModel) -> None:
+    # One writer call, its number kept with the look line (spec #1688 part 12.1).
+    Product.objects.update(product_look="", product_look_parts={}, product_look_status="")
+    fake_model.respond(product_look.PURPOSE, written(9))
     product_look.ensure(Job.objects.get())
 
-    assert len(handoffs(product_look.PURPOSE)) == 2
+    assert len(handoffs(product_look.PURPOSE)) == 1
     product = Product.objects.get()
+    assert product.product_look_status == product_look.READY
     assert product.longest_side_mm == 9
     assert tiny_told("9") in product_card.look_for_producer(product)
 
