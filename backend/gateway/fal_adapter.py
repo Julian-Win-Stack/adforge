@@ -1,4 +1,4 @@
-"""Makes background music, and relights pictures, through fal's HTTP API."""
+"""Makes background music, relights pictures and enlarges them, through fal's HTTP API."""
 
 import base64
 from decimal import Decimal, InvalidOperation
@@ -10,7 +10,7 @@ from django.conf import settings
 from adforge.retry import OutsideServiceDown, retry_after, with_retries
 
 from .money import refuse_if_out_of_money
-from .types import MusicDownloadFailed, MusicRefused, RelightFailed
+from .types import MusicDownloadFailed, MusicRefused, RelightFailed, UpscaleFailed
 
 
 class FalProvider:
@@ -55,15 +55,32 @@ class FalProvider:
                 billable_units=Decimal(1),
             ) from error
 
+    def upscale(self, *, model: str, picture: bytes, timeout: float) -> bytes:
+        # fal.run answers once the picture is made, with a link to it. The model takes a PNG.
+        uri = "data:image/png;base64," + base64.b64encode(picture).decode()
+        made = self._post(f"/{model}", {"image_url": uri}, refused=UpscaleFailed, timeout=timeout)
+        # A picture has been billed: one that can't be fetched is still paid for.
+        try:
+            return _download(str(made["image"]["url"]), what="picture", timeout=FETCH_SECONDS)
+        except (OutsideServiceDown, httpx.HTTPStatusError, KeyError, TypeError) as error:
+            raise UpscaleFailed(
+                f"fal enlarged the picture, but it could not be fetched: {error}",
+                billable_units=Decimal(1),
+            ) from error
+
     def _post(
         self,
         path: str,
         body: dict[str, Any],
         *,
-        refused: type[MusicRefused] | type[RelightFailed] = MusicRefused,
+        refused: type[MusicRefused] | type[RelightFailed] | type[UpscaleFailed] = MusicRefused,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         try:
-            response = self._client.post(path, json=body)
+            if timeout is None:
+                response = self._client.post(path, json=body)
+            else:
+                response = self._client.post(path, json=body, timeout=timeout)
         except httpx.TransportError as error:
             raise OutsideServiceDown(f"fal could not be reached: {error}") from error
         refuse_if_out_of_money(response, "fal")
@@ -73,13 +90,20 @@ class FalProvider:
             )
         if response.status_code == 422 and _content_policy_refusal(response):
             raise refused(
-                f"fal rejected the {'music' if refused is MusicRefused else 'relight'} request "
-                "under its content policy",
+                f"fal rejected the {_ASKED[refused]} request under its content policy",
                 billable_units=_billable_units(response),
             )
         response.raise_for_status()
         reply: dict[str, Any] = response.json()
         return reply
+
+
+# What each kind of request is called in a refusal's words.
+_ASKED: dict[type[Exception], str] = {
+    MusicRefused: "music",
+    RelightFailed: "relight",
+    UpscaleFailed: "upscale",
+}
 
 
 def _content_policy_refusal(response: httpx.Response) -> bool:

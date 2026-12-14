@@ -250,7 +250,12 @@ class PhotoFit(BaseModel):
         ):
             if self.sharpens(scene.job, original):
                 try:
-                    photo, sharpened = sharpen.doubled(original.file), True
+                    photo = sharpen.doubled(
+                        original.file,
+                        sharpen.telling(scene.job, scene.number, number),
+                        job=scene.job,
+                    )
+                    sharpened = True
                 except sharpen.SharpeningFailed as error:
                     notices.post_notice(
                         scene.job,
