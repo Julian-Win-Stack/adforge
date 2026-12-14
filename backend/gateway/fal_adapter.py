@@ -91,12 +91,16 @@ class FalProvider:
             refused=SegmentFailed,
             timeout=timeout,
         )
-        # The request has been billed: masks that can't be fetched are still paid for.
+        # The request has been billed: masks that can't be fetched are still paid for, and an
+        # answer with no mask is no cut (the thing would be lost from its photo's split).
         try:
-            return [
+            masks = [
                 _download(str(mask["url"]), what="mask", timeout=FETCH_SECONDS)
-                for mask in made.get("masks") or []
+                for mask in made["masks"]
             ]
+            if not masks:
+                raise KeyError("no mask in the answer")
+            return masks
         except (OutsideServiceDown, httpx.HTTPStatusError, KeyError, TypeError) as error:
             raise SegmentFailed(
                 f"fal cut the thing out, but its mask could not be fetched: {error}",

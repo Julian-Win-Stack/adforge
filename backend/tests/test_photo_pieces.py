@@ -383,6 +383,13 @@ def test_nothing_outside_the_gateway_posts_to_fal() -> None:
     from pathlib import Path
 
     backend = Path(__file__).resolve().parents[1]
-    for path in (backend / "jobs").glob("photo_pieces.py"):
+    outside = [
+        path
+        for path in backend.rglob("*.py")
+        if not {".venv", "gateway", "tests"} & set(path.relative_to(backend).parts)
+        and path != backend / "adforge" / "settings.py"
+    ]
+    assert outside
+    for path in outside:
         text = path.read_text()
-        assert "FAL_BASE_URL" not in text and "requests" not in text and "httpx" not in text
+        assert "FAL_BASE_URL" not in text and "fal.run" not in text, path

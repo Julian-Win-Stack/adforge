@@ -306,17 +306,24 @@ PIECE_IN_BOX = 0.8
 
 
 def with_pieces(
-    job: Job, original: library.LibraryEntry, named: list[str]
+    job: Job,
+    original: library.LibraryEntry,
+    named: list[str],
+    failed: Exception | None = None,
 ) -> tuple[library.LibraryEntry | None, str]:
     """For real_product_in_scene (spec #1688 part 3.5): the photo as a cut around the product
     pieces the shot pastes (`named` letters, else every product piece), whose cut-out is
     exactly their masks, so props, hands and pieces not chosen never come along; and what to
     tell the Producer. None leaves the photo to today's path (`in_scene_entry`): no fal key,
     the split failed or found no product (a developer notice; the Producer is told nothing),
-    or, with no piece named, today's cut-out agrees with the pieces and holds nothing else."""
+    or, with no piece named, today's cut-out agrees with the pieces and holds nothing else.
+    `failed` is how this photo's split failed earlier in the same call, if it did."""
     if not photo_pieces.can_split():
         return None, ""
     try:
+        if failed is not None and photo_pieces.kept(original.file) is None:
+            # This photo's split already failed in this call: not paid for again.
+            raise failed
         pieces = photo_pieces.split(job, original.file, original.number)
     except Exception as error:
         logger.warning("Library photo %s not split: %s", original.number, error)

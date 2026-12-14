@@ -23,6 +23,7 @@ import json
 import logging
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import asdict, dataclass
 from functools import partial
 from typing import Any
@@ -38,7 +39,7 @@ from chat.models import Message
 from gateway.gateway import call_model, charged_to, segment_by_box
 from gateway.types import Handoff, Image
 
-from . import job_locks, notices, product_cut_out, real_photo
+from . import job_locks, notices, product_cut_out, real_photo, threads
 from .models import Job
 
 logger = logging.getLogger(__name__)
@@ -179,8 +180,7 @@ def split(job: Job, photo: str, number: int) -> list[Piece]:
             # record of its call would wait on that lock: cut one at a time here.
             masks = [cut(box) for _, box in boxed]
         else:
-            with ThreadPoolExecutor(SAM_AT_ONCE) as pool:
-                masks = list(pool.map(_own_connection(cut), [box for _, box in boxed]))
+            masks = _each_in_its_thread(SAM_AT_ONCE, cut, [box for _, box in boxed])
     sha = _sha24(file_store.read(photo))
     pieces: list[Piece] = []
     for (thing, _), mask in zip(boxed, masks, strict=True):
@@ -236,16 +236,16 @@ def _mask(job: Job, sent: str, size: tuple[int, int], box: tuple[int, int, int, 
     return total
 
 
-def _own_connection[T, R](work: Callable[[T], R]) -> Callable[[T], R]:
-    """`work` run in a worker thread with its own database connection, closed after."""
-
-    def run(item: T) -> R:
-        try:
-            return work(item)
-        finally:
-            connection.close()
-
-    return run
+def _each_in_its_thread[T, R](at_once: int, work: Callable[[T], R], items: Sequence[T]) -> list[R]:
+    """`work` on each of `items`, `at_once` at a time, in order: each in a thread of its own
+    with this one's context (so a gateway call is charged and paused as here) and its own
+    database connection, closed after."""
+    with ThreadPoolExecutor(at_once) as pool:
+        asked = [
+            pool.submit(copy_context().run, threads.closing_its_connection, work, item)
+            for item in items
+        ]
+        return [each.result() for each in asked]
 
 
 # --- Which pieces a shot pastes, and what the Producer reads ------------------------------
@@ -353,14 +353,7 @@ def split_soon(job: Job) -> None:
     3.3). Nothing waits for it. With no fal key nothing is queued."""
     if not can_split():
         return
-    queued = partial(_queue, str(job.pk))
-    connection_now = transaction.get_connection()
-    if connection_now.in_atomic_block and any(
-        isinstance(waiting, partial) and waiting == queued
-        for _, waiting, _ in connection_now.run_on_commit
-    ):
-        return
-    transaction.on_commit(queued, robust=True)
+    transaction.on_commit(partial(_queue, str(job.pk)), robust=True)
 
 
 def _queue(job_id: str) -> None:
@@ -376,14 +369,24 @@ def _queue(job_id: str) -> None:
 def split_all(job_id: str) -> None:
     """Split every original shop photo of the job's product (all options) that has no kept
     split, SPLIT_AT_ONCE at a time, under a per-product lock taken without waiting: a run
-    already going covers the new photos. A failed photo is only noticed."""
+    already going covers the new photos, so it lists them again until none is left, and once
+    more after letting go of the lock for any added as it did. A failed photo is only noticed,
+    and tried once per run."""
     job = Job.objects.select_related("product").filter(pk=job_id).first()
     if job is None or not can_split():
         return
-    with job_locks.try_one_at_a_time(job_locks.PHOTO_SPLIT_LOCK, str(job.product_id)) as mine:
-        if not mine:
-            return
-        split_each(job, shop_photos(job), "at page read")
+    tried: set[str] = set()
+
+    def left() -> list[Any]:
+        return [i for i in shop_photos(job) if i.file not in tried and kept(i.file) is None]
+
+    while left():
+        with job_locks.try_one_at_a_time(job_locks.PHOTO_SPLIT_LOCK, str(job.product_id)) as mine:
+            if not mine:
+                return
+            while photos := left():
+                tried.update(item.file for item in photos)
+                split_each(job, photos, "at page read")
 
 
 def shop_photos(job: Job) -> list[Any]:
@@ -405,8 +408,7 @@ def split_each(job: Job, items: Sequence[Any], when: str = "") -> None:
     left = [item for item in items if kept(item.file) is None]
     if not left:
         return
-    with ThreadPoolExecutor(SPLIT_AT_ONCE) as pool:
-        list(pool.map(_own_connection(partial(_split_one, job, when)), left))
+    _each_in_its_thread(SPLIT_AT_ONCE, partial(_split_one, job, when), left)
 
 
 def _split_one(job: Job, when: str, item: Any) -> None:

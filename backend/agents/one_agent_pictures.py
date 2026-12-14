@@ -96,29 +96,35 @@ class UseShopPhoto(AdTool, PhotoFit):
         return original
 
     def run(self, call: ToolCall) -> str | ToolResult:
-        if self.real_product_in_scene:
-            self._split_first(call)
+        failed = self._split_first(call) if self.real_product_in_scene else None
         with transaction.atomic():
-            answer = self._run(call)
+            answer = self._run(call, failed)
         if isinstance(answer, Refused):
             raise answer
         return answer
 
-    def _split_first(self, call: ToolCall) -> None:
+    def _split_first(self, call: ToolCall) -> tuple[str, Exception] | None:
         """Split the named photo into its separate things before the tool's transaction, so
         its things are cut several at a time (jobs/photo_pieces.py): inside it, each cut's
-        record would wait on the ad's lock. A refusal or failure here is left to `_run`, which
-        splits a photo not kept yet itself and says what went wrong."""
+        record would wait on the ad's lock. A refusal is left to `_run`; a failed split is
+        given back with its photo's file, so `_run` says so without paying for it again."""
         if not photo_pieces.can_split():
-            return
+            return None
         try:
             scene = _a_planned_scene(call, self.scene, ad=self.ad)
             original = self.photo(scene)
-            photo_pieces.split(scene.job, original.file, original.number)
         except Exception as error:
             logger.info("Library photo %s not split before its use: %s", self.library_item, error)
+            return None
+        try:
+            photo_pieces.split(scene.job, original.file, original.number)
+        except Exception as error:
+            return original.file, error
+        return None
 
-    def _run(self, call: ToolCall) -> str | ToolResult | Refused:
+    def _run(
+        self, call: ToolCall, failed: tuple[str, Exception] | None = None
+    ) -> str | ToolResult | Refused:
         existing = call.scene_steps.filter(kind=DRAW).first()
         if existing is not None:
             if existing.status == SceneStep.Status.FINISHED and not existing.result:
@@ -135,7 +141,10 @@ class UseShopPhoto(AdTool, PhotoFit):
             # The photo is cut around the pieces the shot pastes (spec #1688 part 3.5);
             # otherwise a worn or held photo is used as a cut around the product.
             pieces, pieces_note = new_place_photo.with_pieces(
-                scene.job, original, self.photo_pieces
+                scene.job,
+                original,
+                self.photo_pieces,
+                failed[1] if failed is not None and failed[0] == original.file else None,
             )
             original = pieces or new_place_photo.in_scene_entry(scene.job, original)
             if not new_place_photo.is_new_place(original, scene, asked):

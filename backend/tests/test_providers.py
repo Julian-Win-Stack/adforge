@@ -710,6 +710,19 @@ def test_a_cut_by_box_whose_mask_cannot_be_fetched_is_still_billed(
     assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.005"))
 
 
+def test_a_cut_by_box_answered_with_no_mask_is_a_failure_and_still_billed(
+    httpserver: HTTPServer, fal: FalProvider
+) -> None:
+    sent = file_store.save("split-sent.jpg", b"the photo")
+    httpserver.expect_oneshot_request("/fal-ai/sam-3/image").respond_with_json({"masks": []})
+
+    with use_model(fal), pytest.raises(SegmentFailed):
+        segment_by_box(job=None, purpose="cut_thing_from_photo", picture=sent, box=(0, 0, 9, 9))
+
+    (made,) = ModelCall.objects.all()
+    assert (made.outcome, made.cost_usd) == ("failed", Decimal("0.005"))
+
+
 def test_fal_is_tried_again_when_it_is_down_and_every_try_is_recorded(
     httpserver: HTTPServer, fal: FalProvider, fal_music: bytes
 ) -> None:

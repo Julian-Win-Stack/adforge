@@ -261,8 +261,7 @@ def test_a_failed_cut_of_one_thing_keeps_nothing_of_the_split(
     photo = job.product.library.get(number=2).file
     splitting(settings)
     things_are(fake_model, thing("jar", BLOCK))
-    # Asked before the tool's transaction and again inside it: both fail.
-    fake_model.respond(CUT_THING, ModelRequestFailed("fal is down"), ModelRequestFailed("down"))
+    fake_model.respond(CUT_THING, ModelRequestFailed("fal is down"))
 
     told, _ = made(producer, fake_model, place_and_light=NECK, **ON)
 
@@ -270,6 +269,34 @@ def test_a_failed_cut_of_one_thing_keeps_nothing_of_the_split(
     assert sent_file() == photo
     assert photo_pieces.kept(photo) is None
     assert recorded(api, producer.session_id, kind=notices.PHOTO_SPLIT_FAILED.name)
+    # The split failed before the tool's transaction and was not paid for again inside it.
+    assert fake_model.cuts_sent == [BLOCK]
+
+
+def test_a_split_with_no_product_piece_leaves_todays_cut_out_and_is_noticed(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    api: APIClient,
+) -> None:
+    job = in_chat(producer, fake_model, product_page_url, picture((BLOCK, None)), person=False)
+    photo = job.product.library.get(number=2).file
+    splitting(settings)
+    things_are(fake_model, thing("a vase", BLOCK, product=False))
+
+    told, _ = made(producer, fake_model, place_and_light=NECK, photo_pieces=["a"], **ON)
+
+    assert "Pasted" not in told and "piece" not in told
+    assert sent_file() == photo
+    assert new_place_photo.holds_paste(picture_of())
+    assert recorded(api, producer.session_id, kind=notices.PHOTO_SPLIT_FAILED.name) == [
+        (
+            "problem",
+            "Library photo 2's split found no piece that is the product, so today's cut-out "
+            "was used.",
+        )
+    ]
 
 
 # --- (g) a held photo whose hand is a thing ---------------------------------------------------
@@ -406,8 +433,33 @@ def test_each_shop_photo_is_split_once_in_the_background_after_the_page_read(
     assert all(photo_pieces.kept(item.file) is not None for item in shop_photos if item.number != 2)
 
     tasks.split_shop_photos(str(job.pk))
+    assert len(handoffs(LIST)) == len(split) + 1  # only photo 2's new file
+
+    # A second ad of the same product splits nothing again.
+    second = Job.objects.create(session=job.session, product=job.product, number=2)
+    tasks.split_shop_photos(str(second.pk))
+    assert len(handoffs(LIST)) == len(split) + 1
+
+
+def test_photos_added_while_a_background_run_goes_are_split_by_it(
+    producer: ScriptedProducer,
+    fake_model: FakeModel,
+    product_page_url: str,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = in_chat(producer, fake_model, product_page_url, picture((BLOCK, None)), person=False)
+    splitting(settings)
+    things_are(fake_model, thing("mug", BLOCK))
+    every = photo_pieces.shop_photos(job)
+    listed = iter([every[:1], every, every, every])
+    # The first listing sees one photo; the others are added (and their own runs skip, the
+    # lock being held) while it is split.
+    monkeypatch.setattr(photo_pieces, "shop_photos", lambda _: next(listed, every))
+
     tasks.split_shop_photos(str(job.pk))
-    assert len(handoffs(LIST)) == len(split) + 1  # only photo 2's new file, once
+
+    assert sorted(asked["photo"] for asked in handoffs(LIST)) == [i.number for i in every]
 
 
 def test_nothing_is_split_without_a_fal_key(
