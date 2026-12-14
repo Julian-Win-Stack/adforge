@@ -128,6 +128,7 @@ def fix_hand(
     matrix: np.ndarray,
     photo_key: str,
     scene_words: str,
+    name: str = "product",
 ) -> HandFix | str | None:
     """None when the drawn `hands` don't cross the product laid at `matrix` on `picture`; else
     the fixed picture, or why the pasted picture is kept as it is."""
@@ -161,11 +162,10 @@ def fix_hand(
     moved = np.asarray(cv2.warpAffine(picture, to_edited[:2], size, flags=cv2.INTER_LINEAR))
     product = np.asarray(cv2.warpAffine(body, found.matrix, size), np.uint8)
     product = np.asarray(cv2.erode(product, np.ones((3, 3), np.uint8)), np.uint8)
-    new_hands = hand_mask(job, edited, product)
+    on_it = covered_mask(job, edited, product, name)
     keep = product.copy()
-    if new_hands is not None:
-        grown = cv2.dilate(new_hands, np.ones((5, 5), np.uint8))
-        keep[grown > 0] = 0
+    if on_it is not None:
+        keep[on_it > 0] = 0
     alpha = (cv2.GaussianBlur(keep, (0, 0), 1.0).astype(np.float32) / 255.0)[..., None]
     mixed = moved.astype(np.float32) * alpha + edited.astype(np.float32) * (1 - alpha)
     return HandFix(
@@ -177,3 +177,81 @@ def fix_hand(
 
 def _three(matrix: np.ndarray) -> np.ndarray:
     return np.vstack([np.asarray(matrix, np.float64), [0.0, 0.0, 1.0]])
+
+
+# --- Whatever lies on the product (Julian, Dec 13 9:19 PM PT, "Yes, anything that lies on it"):
+# SAM 3 marks the product still seen in the picture; inside the product's laid place, the
+# drawing is kept wherever the product is no longer seen (a hand, wool on the pins, food on a
+# board). By-hand test: 3 of 3 wool pictures kept the wool and hand, line-up 1.07 to 1.09 px.
+SAM_MODEL = "fal-ai/sam-3/image"
+# The covered part counts when it is at least this share of the product's laid place.
+COVERED_SHARE = 0.005
+
+
+def plain_name(name: str) -> str:
+    """The product's name without its long tail, for SAM 3."""
+    for cut in (" — ", " – ", " - ", " | ", "(", ","):
+        name = name.split(cut)[0]
+    return " ".join(name.split()[:5]) or "product"
+
+
+def seen_mask(scene: Pixels, name: str) -> Pixels:
+    """0/255: where SAM 3 sees the product `name` in `scene` (BGR)."""
+    import base64
+
+    import requests
+    from django.conf import settings
+
+    picture = PIL.Image.fromarray(np.ascontiguousarray(scene[:, :, ::-1]))
+    buffer = io.BytesIO()
+    picture.save(buffer, "JPEG", quality=95)
+    answer = requests.post(
+        f"{settings.FAL_BASE_URL}/{SAM_MODEL}",
+        headers={"Authorization": f"Key {settings.FAL_KEY}", "Content-Type": "application/json"},
+        json={
+            "image_url": "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode(),
+            "prompt": name,
+            "return_multiple_masks": True,
+            "max_masks": 8,
+            "apply_mask": False,
+        },
+        timeout=300,
+    )
+    answer.raise_for_status()
+    total = np.zeros(scene.shape[:2], bool)
+    for mask in answer.json().get("masks") or []:
+        got = requests.get(mask["url"], timeout=120)
+        got.raise_for_status()
+        with PIL.Image.open(io.BytesIO(got.content)) as opened:
+            marked = opened.convert("L").resize((scene.shape[1], scene.shape[0]))
+        total |= np.asarray(marked) > 127
+    return np.asarray(total, np.uint8) * 255
+
+
+def covered_mask(job: Job | None, scene: Pixels, near: Pixels, name: str) -> Pixels | None:
+    """0/255: inside the product's laid place `near` (0/255), where the product isn't seen in
+    `scene` any more (something lies on it or is held in front of it); None when that is too
+    little to count, or SAM 3 sees no product at all."""
+    del job
+    place = near > 127
+    if not place.any():
+        return None
+    seen = seen_mask(scene, name)
+    if not seen.any():
+        return None
+    seen = np.asarray(cv2.morphologyEx(seen, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)), np.uint8)
+    covered = place & (seen < 128)
+    covered = (
+        np.asarray(
+            cv2.morphologyEx(
+                covered.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)
+            ),
+            np.uint8,
+        )
+        > 127
+    )
+    if covered.sum() < COVERED_SHARE * place.sum():
+        return None
+    return np.asarray(
+        cv2.dilate(covered.astype(np.uint8) * 255, np.ones((7, 7), np.uint8)), np.uint8
+    )

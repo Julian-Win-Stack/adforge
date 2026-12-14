@@ -149,7 +149,22 @@ class UseShopPhoto(AdTool, PhotoFit):
             return override
         # After the detail check, so a photo too small or unreadable is refused for that.
         # The library's own photo, not a cut of it: the on-screen verdict is kept for that.
-        if not_on_screen := shop_photo_refusal(call, library_photo, self.owner_photo_quote, scene):
+        if laid is not None:
+            # Prototype (Julian, Dec 13 9:24 PM PT): a photo whose product is cut out and pasted
+            # into a new place is never refused by the on-screen check; its reason is a fact.
+            from jobs import on_screen_check
+
+            verdict = on_screen_check.verdicts_for_files(scene.job, [library_photo.file]).get(
+                library_photo.file
+            )
+            if verdict is not None and not verdict.passes:
+                changes.append(
+                    f"The on-screen check found this about library photo {self.library_item}, "
+                    f"whose real product is pasted as it is: {verdict.reason}"
+                )
+        elif not_on_screen := shop_photo_refusal(
+            call, library_photo, self.owner_photo_quote, scene
+        ):
             # Returned, not raised, so its notice is kept.
             return Refused(not_on_screen)
         try:

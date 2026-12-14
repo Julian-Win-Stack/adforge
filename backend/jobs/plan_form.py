@@ -190,6 +190,9 @@ REAL_PRODUCT_FACT = (
     "cuts the product out and the picture model draws the rest. Any other side of the product "
     "is drawn by the picture model, which gets small details wrong. "
     f"{PRODUCT_MOTION_FACT} {PHOTO_DETAIL_FACT}"
+    " Things may lie on a pasted product or be held in front of it (wool on a carder's "
+    "pins, food on a board, a hand): code pastes the real product only where it is still "
+    "seen and keeps them as drawn, so something covering part of it is no reason to draw it."
 )
 
 type PhotoShowingShot = Annotated[int, Field(ge=1, le=99_999_999)] | Literal["none"]

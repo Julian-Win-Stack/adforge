@@ -92,6 +92,9 @@ IN_SCENE_FACT = (
     "plain light (a white or studio background, a size chart's product picture) pastes "
     "cleanly, and one taken at an angle or outdoors comes out turned or pale. "
     f"{PHOTO_DETAIL_FACT}"
+    " Things may lie on a pasted product or be held in front of it (wool on a carder's "
+    "pins, food on a board, a hand): code pastes the real product only where it is still "
+    "seen and keeps them as drawn, so something covering part of it is no reason to draw it."
 )
 # The cut of a worn or held photo is CROP_AROUND times its main part's longer side, so the
 # part is about a third of it (the prototype's text said 60 percent; its code cuts at 3 times).

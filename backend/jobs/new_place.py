@@ -78,7 +78,9 @@ CUT_OUT_PROMPT = (
 )
 # Whether anything may be in front of the product (prototype paste-by-default): with people,
 # a hand may hold it at its edges.
-UNCOVERED = "Nothing covers any part of the product."
+UNCOVERED = (
+    "Things the scene lays on the product may lie on it; nothing else covers any part of it."
+)
 HELD = (
     "When the scene has a hand holding or using the product, draw the hand gripping it at its "
     "edges, fingers in front of the product only where they grip it, the rest of the product "
@@ -274,6 +276,7 @@ def make(
     before_drawing: Callable[[str], None] | None = None,
     on_drawing: Callable[[], None] | None = None,
     checkpoint_key: str | None = None,
+    product_name: str = "product",
 ) -> NewPlace:
     """The product of the photo at `photo`, cut out by the cut-out model, in a drawn
     `place_and_light`, laid as `placement` says. `people` are (picture key, line) of the cast
@@ -312,8 +315,14 @@ def make(
     record = partial(NewPlace, prompt=prompt, placed=placed)
 
     hands: Pixels | None = None
-    if not no_people and body.any():
-        # Prototype paste-by-default: the drawn hands go back over the pasted product.
+    name = (
+        hand_front.plain_name(job.product.product_name or product_name)
+        if job is not None
+        else product_name
+    )
+    if body.any():
+        # Prototype paste-by-default: whatever lies on the product (a hand, wool, food) goes
+        # back over the pasted product.
         laid_at = floats(
             [
                 [placed.width / picture.size[0], 0, placed.left],
@@ -321,11 +330,13 @@ def make(
             ]
         )
         near = np.asarray(cv2.warpAffine(body, laid_at, (FRAME_WIDTH, FRAME_HEIGHT)), np.uint8)
-        found_hands = _guarded(job, "hands", partial(hand_front.hand_mask, job, bgr(drawn), near))
+        found_hands = _guarded(
+            job, "on the product", partial(hand_front.covered_mask, job, bgr(drawn), near, name)
+        )
         hands = None if isinstance(found_hands, str) else found_hands
 
     def save(pixels: Pixels, matrix: Floats | None = None, solid: Pixels | None = None) -> str:
-        if hands is not None and matrix is not None and solid is not None:
+        if hands is not None and not no_people and matrix is not None and solid is not None:
             # Prototype (Julian Dec 13 8:44 PM PT): the AI hand fix where the drawn hand
             # crosses the product; else the drawn hand put back as before.
             fix = _guarded(
@@ -341,6 +352,7 @@ def make(
                     matrix,
                     photo,
                     place_and_light,
+                    name,
                 ),
             )
             if isinstance(fix, hand_front.HandFix):
